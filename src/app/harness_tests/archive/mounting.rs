@@ -555,7 +555,7 @@ fn a_failed_read_leaves_its_error_on_screen() {
         // "reading zip <path>", so the wording overlaps the progress message and
         // only the kind distinguishes them.
         assert!(
-            flash.text.contains("Could not find EOCD"),
+            flash.text.contains("it is damaged or cut short"),
             "and it still names the cause: {}",
             flash.text
         );

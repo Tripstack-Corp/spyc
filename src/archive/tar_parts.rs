@@ -18,6 +18,84 @@ use anyhow::{Context as _, Result, ensure};
 
 const BLOCK: u64 = 512;
 
+/// The place of a header's size, of its kind and what kind a volume label is.
+const SIZE: std::ops::Range<usize> = 124..136;
+const KIND: usize = 156;
+const LABEL: u8 = b'V';
+
+/// The tar in `from`, for the crate to read.
+pub fn open<R: Read>(from: R) -> tar::Archive<Labelled<R>> {
+    tar::Archive::new(Labelled {
+        from,
+        first: Vec::new(),
+        at: 0,
+    })
+}
+
+/// A tar whose first header says a size. GNU tar leaves it blank in a volume
+/// label, which the crate takes for damage.
+pub struct Labelled<R> {
+    from: R,
+    first: Vec<u8>,
+    /// How much of the first block is read.
+    at: usize,
+}
+
+impl<R: Read> Read for Labelled<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        const WHOLE: usize = BLOCK as usize;
+        if self.at == WHOLE {
+            return self.from.read(buf);
+        }
+        if self.at == 0 {
+            let missing = BLOCK - self.first.len() as u64;
+            let from = &mut self.from;
+            from.take(missing).read_to_end(&mut self.first)?;
+            if let Some(header) = sized_label(&self.first) {
+                self.first = header.as_bytes().to_vec();
+            }
+        }
+        let n = (&self.first[self.at..]).read(buf)?;
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// The header `block` with a size of nothing, if it is a whole label's with none.
+fn sized_label(block: &[u8]) -> Option<tar::Header> {
+    let is_blank = |b: &u8| matches!(b, 0 | b' ');
+    if *block.get(KIND)? != LABEL || !block.get(SIZE)?.iter().all(is_blank) {
+        return None;
+    }
+    let mut header = tar::Header::new_old();
+    if block.len() != header.as_bytes().len() {
+        return None;
+    }
+    header.as_mut_bytes().copy_from_slice(block);
+    let told = header.cksum().ok()?;
+    header.set_cksum();
+    if header.cksum().ok()? != told {
+        return None;
+    }
+    header.set_size(0);
+    header.set_cksum();
+    Some(header)
+}
+
+/// Whether `entry` is a volume label: GNU tar's own, or the pax header for all
+/// members that says nothing else. Reads the data of the latter.
+pub fn is_label<R: Read>(entry: &mut tar::Entry<'_, R>) -> bool {
+    let kind = entry.header().entry_type();
+    if !kind.is_pax_global_extensions() {
+        return kind.as_byte() == LABEL;
+    }
+    let Ok(Some(records)) = entry.pax_extensions() else {
+        return false;
+    };
+    let mut keys = records.map(|record| record.is_ok_and(|r| r.key_bytes() == b"GNU.volume.label"));
+    keys.next() == Some(true) && keys.all(|is_it| is_it)
+}
+
 /// What went by in a [`Tap`] from `from` on.
 #[derive(Default)]
 struct Kept {
@@ -49,14 +127,14 @@ impl<R: Read> Read for Tap<R> {
 /// follows the last.
 pub fn each_member<R: Read>(
     from: R,
-    mut each: impl FnMut(&[u8], &mut tar::Entry<'_, Tap<R>>) -> Result<()>,
+    mut each: impl FnMut(&[u8], &mut tar::Entry<'_, Labelled<Tap<R>>>) -> Result<()>,
 ) -> Result<bool> {
     let kept = Rc::new(RefCell::new(Kept::default()));
     let tap = Tap {
         from,
         kept: Rc::clone(&kept),
     };
-    let mut tar = tar::Archive::new(tap);
+    let mut tar = open(tap);
     for entry in tar.entries()? {
         let mut entry = entry?;
         let headers = {
@@ -67,7 +145,7 @@ pub fn each_member<R: Read>(
         each(&headers, &mut entry)?;
     }
     Ok(only_zeros_follow(
-        tar.into_inner().from,
+        tar.into_inner().from.from,
         &AtomicBool::new(false),
     ))
 }
@@ -117,22 +195,93 @@ fn pax_record(key: &[u8], value: &[u8]) -> Vec<u8> {
     [len.to_string().into_bytes(), rest].concat()
 }
 
-/// Write the member `entry` under the name `out`, with `staged` for its data if
-/// that is another's: its own header but for the name, and what its pax header
-/// has of anything but the name, the link and the size.
-pub fn write_renamed<R: Read, W: Write>(
-    to: &mut tar::Builder<W>,
-    entry: &mut tar::Entry<'_, R>,
-    out: &str,
-    staged: Option<&[u8]>,
+/// The name `out` in the way of the member's name `old`: after a `./`.
+pub fn named_like(old: &[u8], out: &str) -> String {
+    let before = if old.starts_with(b"./") { "./" } else { "" };
+    format!("{before}{out}")
+}
+
+/// A value too long for its field in a header, in one of GNU's of its own.
+fn long_value(kind: u8, value: &[u8]) -> Result<Vec<u8>> {
+    const NAME: &[u8] = b"././@LongLink";
+    let value = [value, b"\0"].concat();
+    let mut header = tar::Header::new_gnu();
+    header.as_old_mut().name[..NAME.len()].copy_from_slice(NAME);
+    header.set_mode(0o644);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(0);
+    header.set_size(value.len() as u64);
+    header.set_entry_type(tar::EntryType::new(kind));
+    header.set_cksum();
+    let mut out = Vec::new();
+    write_as_stored(
+        &mut out,
+        header.as_bytes(),
+        &mut &*value,
+        value.len() as u64,
+    )?;
+    Ok(out)
+}
+
+/// Write a member of `size` bytes of `data`: `header`, under the name `name`, a
+/// link to `link`.
+pub fn write_named(
+    to: &mut impl Write,
+    mut header: tar::Header,
+    name: &[u8],
+    link: Option<&[u8]>,
+    data: &mut impl Read,
+    size: u64,
 ) -> Result<()> {
-    let link = entry.link_name_bytes().map(Cow::into_owned);
-    let mut header = entry.header().clone();
+    let mut headers = Vec::new();
+    let mut fit = |field: &mut [u8], value: &[u8], kind| -> Result<()> {
+        if value.len() > field.len() {
+            headers.extend(long_value(kind, value)?);
+        }
+        let fits = value.len().min(field.len());
+        field.fill(0);
+        field[..fits].copy_from_slice(&value[..fits]);
+        Ok(())
+    };
+    if let Some(link) = link {
+        fit(&mut header.as_old_mut().linkname, link, b'K')?;
+    }
     // The crate sets a name that fits its field and leaves the old one's
     // folders in front of it.
     if let Some(ustar) = header.as_ustar_mut() {
         ustar.prefix.fill(0);
     }
+    let unnamed = header.clone();
+    // The crate puts folders in front where the header has room for them, and
+    // leaves out a `./`.
+    if name.starts_with(b"./") || header.set_path(OsStr::from_bytes(name)).is_err() {
+        header = unnamed;
+        let field = &mut header.as_old_mut().name;
+        let is_cut = name.len() > field.len();
+        fit(field, name, b'L')?;
+        // Nothing else says that this is one, once the `/` is cut off.
+        if is_cut && name.ends_with(b"/") {
+            header.set_entry_type(tar::EntryType::Directory);
+        }
+    }
+    header.set_size(size);
+    header.set_cksum();
+    headers.extend(header.as_bytes());
+    write_as_stored(to, &headers, data, size)
+}
+
+/// Write the member `entry` under the name `name`, with `staged` for its data if
+/// that is another's: its own header but for the name, and what its pax header
+/// has of anything but the name, the link and the size.
+pub fn write_renamed<R: Read>(
+    to: &mut impl Write,
+    entry: &mut tar::Entry<'_, R>,
+    name: &str,
+    staged: Option<&[u8]>,
+) -> Result<()> {
+    let link = entry.link_name_bytes().map(Cow::into_owned);
+    let header = entry.header().clone();
     let mut records = Vec::new();
     for record in entry.pax_extensions()?.into_iter().flatten() {
         let record = record.context("reading a pax header")?;
@@ -145,24 +294,24 @@ pub fn write_renamed<R: Read, W: Write>(
         // With a name, which the crate's own has none of: some readers take a
         // header without one for the end of the tar.
         let mut pax = tar::Header::new_ustar();
-        pax.set_path("PaxHeaders/member")?;
         pax.set_mode(0o644);
-        pax.set_size(records.len() as u64);
         pax.set_entry_type(tar::EntryType::XHeader);
-        pax.set_cksum();
-        to.append(&pax, &*records)?;
+        let size = records.len() as u64;
+        write_named(to, pax, b"PaxHeaders/member", None, &mut &*records, size)?;
     }
-    if let Some(link) = link.filter(|_| header.entry_type().is_symlink()) {
-        header.set_size(0);
-        to.append_link(&mut header, out, OsStr::from_bytes(&link))?;
-    } else if let Some(staged) = staged {
-        header.set_size(staged.len() as u64);
-        to.append_data(&mut header, out, staged)?;
-    } else {
-        header.set_size(entry.size());
-        to.append_data(&mut header, out, entry)?;
+    let link = link.filter(|_| header.entry_type().is_symlink());
+    let (name, link) = (name.as_bytes(), link.as_deref());
+    match (link, staged) {
+        (Some(_), _) => write_named(to, header, name, link, &mut io::empty(), 0),
+        (None, Some(mut staged)) => {
+            let size = staged.len() as u64;
+            write_named(to, header, name, None, &mut staged, size)
+        }
+        (None, None) => {
+            let size = entry.size();
+            write_named(to, header, name, None, entry, size)
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]

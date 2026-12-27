@@ -1141,7 +1141,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "materialize_telling",
+        "extract",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (

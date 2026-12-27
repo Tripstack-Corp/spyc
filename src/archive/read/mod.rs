@@ -11,17 +11,18 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 use super::ArchiveFormat;
+use super::dates;
 use super::index::{
     ArchiveEntryKind, ArchiveIndex, Draft, IndexBuilder, IndexEntry, Locator, Pushed, normalize,
 };
 use super::journal::StagedStat;
 use super::scan::IndexFacts;
-use super::tar_parts::only_zeros_follow;
+use super::tar_parts::{self, only_zeros_follow};
 use super::zip_parts::ZipParts;
 use crate::state::private;
 use print::Origin;
@@ -62,8 +63,17 @@ pub fn index_with(archive: &Path, format: ArchiveFormat, builder: IndexBuilder) 
 fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
-    let mut zip = zip::ZipArchive::new(BufReader::new(&file))
-        .with_context(|| format!("reading zip {}", archive.display()))?;
+    let mut zip = match zip::ZipArchive::new(BufReader::new(&file)) {
+        Err(zip::result::ZipError::InvalidArchive(why)) => {
+            let what = if why.to_lowercase().contains("multi-disk") {
+                "one part of a split zip"
+            } else {
+                "damaged or cut short"
+            };
+            bail!("reading zip {}: it is {what}", archive.display())
+        }
+        zip => zip.with_context(|| format!("reading zip {}", archive.display()))?,
+    };
     // The crate has one member for each name, so what it left out is told by
     // the directory itself.
     let parts =
@@ -73,6 +83,7 @@ fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let mut unread = 0;
     let mut print = print::ZipPrint::default();
     for i in 0..zip.len() {
+        builder.at = i;
         // `by_index_raw` reads the member's central-directory record and does
         // not decompress — the reason indexing a multi-gigabyte zip is instant.
         let Ok(member) = zip.by_index_raw(i) else {
@@ -114,7 +125,7 @@ fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         let draft = Draft {
             kind,
             size: member.size(),
-            mtime: member.last_modified().and_then(zip_mtime),
+            mtime: member.last_modified().and_then(dates::of_zip),
             mode: member.unix_mode(),
             uid: None,
             gid: None,
@@ -141,17 +152,25 @@ fn index_tar(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
     let mut printing = print::Printing::new(file);
-    let mut tar = tar::Archive::new(BufReader::new(&mut printing));
+    let mut tar = tar_parts::open(BufReader::new(&mut printing));
     let entries = tar
         .entries()
         .with_context(|| format!("reading tar {}", archive.display()))?;
     let mut to_the_end = true;
-    for entry in entries {
+    for (at, entry) in entries.enumerate() {
+        builder.at = at;
         let Ok(mut entry) = entry else {
             builder.facts.damaged += 1;
             to_the_end = false;
             break;
         };
+        if tar_parts::is_label(&mut entry) {
+            if builder.carry_unlisted() == Pushed::Full {
+                to_the_end = false;
+                break;
+            }
+            continue;
+        }
         let offset = entry.raw_file_position();
         let locator = Locator::TarData { offset };
         let (name, draft) = tar_draft(&mut entry, locator, &mut builder.facts);
@@ -216,34 +235,40 @@ pub fn stream_mount_telling(
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
 
     let mut written: u64 = 0;
-    let mut tar = tar::Archive::new(reader);
+    let mut tar = tar_parts::open(reader);
     let entries = tar
         .entries()
         .with_context(|| format!("reading {}", archive.display()))?;
     let mut to_the_end = true;
-    for entry in entries {
+    for (at, entry) in entries.enumerate() {
+        builder.at = at;
         if cancel.load(Ordering::Relaxed) {
             bail!("cancelled");
         }
         let mut entry = entry.with_context(|| format!("reading {}", archive.display()))?;
-        let (name, draft) = tar_draft(&mut entry, Locator::Staged, &mut builder.facts);
-        let Some(draft) = draft else {
-            builder.leave_out(&name, unmodelled(&entry));
-            continue;
-        };
         // Index BEFORE extracting, and take the destination from the index. A
         // member's staging path depends on its case rank, which is the builder's
         // to assign — deriving it here instead is how the streamed writer came
         // to put bytes where no reader looks.
-        let staged = match builder.push(&name, draft.clone()) {
-            Pushed::Staged(rel) => rel,
-            // A refused name has no entry, so nothing would ever read what we
-            // wrote for it.
-            Pushed::Skipped => continue,
-            Pushed::Full => {
+        let (pushed, draft) = if tar_parts::is_label(&mut entry) {
+            (builder.carry_unlisted(), None)
+        } else {
+            let (name, draft) = tar_draft(&mut entry, Locator::Staged, &mut builder.facts);
+            let Some(draft) = draft else {
+                builder.leave_out(&name, unmodelled(&entry));
+                continue;
+            };
+            (builder.push(&name, draft.clone()), Some(draft))
+        };
+        let (staged, draft) = match (pushed, draft) {
+            (Pushed::Staged(rel), Some(draft)) => (rel, draft),
+            (Pushed::Full, _) => {
                 to_the_end = false;
                 break;
             }
+            // One without an entry, so nothing would ever read what we wrote
+            // for it.
+            _ => continue,
         };
         // Budgeted on bytes that actually arrive, not on what the header
         // claims. A tar header's size field is attacker input: declaring 0
@@ -260,7 +285,8 @@ pub fn stream_mount_telling(
             allowance,
             &mut builder.facts,
             put,
-        )?;
+        )
+        .map_err(|e| plainly(e, &staged.to_string_lossy()))?;
         written = written.saturating_add(wrote);
         if written > budget {
             bail!(
@@ -301,7 +327,7 @@ pub(super) fn decompressed<'a>(
     format: ArchiveFormat,
 ) -> Result<Box<dyn Read + 'a>> {
     Ok(match format {
-        ArchiveFormat::TarGz => Box::new(flate2::bufread::MultiGzDecoder::new(from)),
+        ArchiveFormat::TarGz => Box::new(super::gzip::Parts::new(from)),
         ArchiveFormat::TarZst => Box::new(zstd::stream::read::Decoder::with_buffer(from)?),
         _ => bail!("{} is not a streamed format", format.label()),
     })
@@ -334,7 +360,7 @@ pub fn restage_missing(
     let mut facts = super::scan::IndexFacts::default();
     let mut restored = 0;
     let mut seen = 0;
-    let mut tar = tar::Archive::new(reader);
+    let mut tar = tar_parts::open(reader);
     for entry in tar
         .entries()
         .with_context(|| format!("reading {}", archive.display()))?
@@ -436,6 +462,19 @@ fn write_member<R: Read>(
     Ok(0)
 }
 
+/// `e`, met as the member `inner` was extracted, in plain words if its name is
+/// why.
+fn plainly(e: anyhow::Error, inner: &str) -> anyhow::Error {
+    let too_long = e.chain().any(|e| {
+        e.downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::InvalidFilename)
+    });
+    if too_long {
+        return anyhow!("{inner}: its name is too long for this disk, so spyc can't extract it");
+    }
+    e
+}
+
 fn stat_of(md: &std::fs::Metadata) -> StagedStat {
     StagedStat {
         size: md.len(),
@@ -467,6 +506,15 @@ pub fn materialize(from: &mut Origin, entry: &IndexEntry, staging_root: &Path) -
 /// and its stat. A file another program puts there first stays, and is what
 /// the member is.
 pub fn materialize_telling(
+    from: &mut Origin,
+    entry: &IndexEntry,
+    staging_root: &Path,
+    put: &mut dyn FnMut(&Path, StagedStat),
+) -> Result<PathBuf> {
+    extract(from, entry, staging_root, put).map_err(|e| plainly(e, &entry.inner))
+}
+
+fn extract(
     from: &mut Origin,
     entry: &IndexEntry,
     staging_root: &Path,
@@ -614,7 +662,7 @@ fn read_streamed_member(from: &mut Origin, entry: &IndexEntry, limit: u64) -> Re
     let format = from.format();
     let found = from.read(|mut file| {
         file.seek(SeekFrom::Start(0))?;
-        let mut tar = tar::Archive::new(decompressed(BufReader::new(file), format)?);
+        let mut tar = tar_parts::open(decompressed(BufReader::new(file), format)?);
         let mut found = None;
         for member in tar.entries()? {
             let mut member = member?;
@@ -640,17 +688,21 @@ pub(super) fn tar_draft<R: Read>(
     facts: &mut IndexFacts,
 ) -> (String, Option<Draft>) {
     let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
-    // Its data is a map of the file and the parts that aren't zeros.
-    let is_sparse = entry
-        .pax_extensions()
-        .ok()
-        .flatten()
-        .is_some_and(|records| {
-            (records.flatten()).any(|record| record.key_bytes().starts_with(b"GNU.sparse."))
-        });
+    let (mut is_sparse, mut time) = (false, None);
+    for record in entry.pax_extensions().ok().flatten().into_iter().flatten() {
+        let Ok(record) = record else { continue };
+        let key = record.key_bytes();
+        // Its data is a map of the file and the parts that aren't zeros.
+        is_sparse |= key.starts_with(b"GNU.sparse.");
+        if key == b"mtime" {
+            time = Some(record.value_bytes().to_vec());
+        }
+    }
     let header = entry.header();
     let entry_type = header.entry_type();
-    let kind = if entry_type.is_dir() {
+    // The first tars had no kind for a folder, only the `/` after its name.
+    let is_old_dir = entry_type.is_file() && entry.size() == 0 && name.ends_with('/');
+    let kind = if entry_type.is_dir() || is_old_dir {
         ArchiveEntryKind::Dir
     } else if entry_type.is_symlink() {
         ArchiveEntryKind::Symlink
@@ -668,10 +720,7 @@ pub(super) fn tar_draft<R: Read>(
         kind,
         // Not the header's: a pax header has it for a file too large for one.
         size: entry.size(),
-        mtime: header
-            .mtime()
-            .ok()
-            .map(|secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+        mtime: dates::of_tar(header, time.as_deref()),
         mode: header.mode().ok(),
         uid: header.uid().ok(),
         gid: header.gid().ok(),
@@ -926,39 +975,6 @@ fn apply_mode(file: &File, mode: Option<u32>) {
 
 #[cfg(not(unix))]
 fn apply_mode(_file: &File, _mode: Option<u32>) {}
-
-/// A zip's DOS timestamp carries no timezone; every tool reads it as local wall
-/// time. We take it as UTC so the same archive lists identically everywhere,
-/// which matters more here than agreeing with the machine that wrote it.
-///
-/// The `.ok()?` chain is belt-and-braces, not the live guard: `zip` validates on
-/// parse (`try_from_msdos(..).ok()`), so a corrupt DOS field reaches this as
-/// `last_modified() == None` and never gets here. Reaching it would take
-/// `DateTime::from_msdos_unchecked`, which is `unsafe`. The user-visible half —
-/// a corrupt date lists with no mtime rather than an invented one — is pinned by
-/// `an_impossible_date_reads_as_no_timestamp`.
-fn zip_mtime(dt: zip::DateTime) -> Option<SystemTime> {
-    let date = jiff::civil::Date::new(
-        i16::try_from(dt.year()).ok()?,
-        i8::try_from(dt.month()).ok()?,
-        i8::try_from(dt.day()).ok()?,
-    )
-    .ok()?;
-    let civil = date.at(
-        i8::try_from(dt.hour()).ok()?,
-        i8::try_from(dt.minute()).ok()?,
-        i8::try_from(dt.second()).ok()?,
-        0,
-    );
-    let secs = civil
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .ok()?
-        .timestamp()
-        .as_second();
-    u64::try_from(secs)
-        .ok()
-        .map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s))
-}
 
 #[cfg(test)]
 mod tests;

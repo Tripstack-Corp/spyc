@@ -23,6 +23,7 @@ use super::{
 use crate::archive::index::{ArchiveEntryKind, Locator};
 use crate::archive::scan::IndexFacts;
 use crate::archive::taking::{Left, Piece, What};
+use crate::archive::tar_parts;
 use crate::state::private;
 
 /// A file still to be read out of the archive, and where it goes.
@@ -306,7 +307,7 @@ fn read_streamed(
     let mut found: HashMap<String, Vec<Left>> = HashMap::new();
     from.read(|mut file| {
         file.seek(SeekFrom::Start(0))?;
-        let mut tar = tar::Archive::new(decompressed(BufReader::new(file), format)?);
+        let mut tar = tar_parts::open(decompressed(BufReader::new(file), format)?);
         for member in tar.entries()? {
             let mut member = member?;
             let (name, draft) = tar_draft(&mut member, Locator::Staged, &mut IndexFacts::default());

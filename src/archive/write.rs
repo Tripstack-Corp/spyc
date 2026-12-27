@@ -24,14 +24,16 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
-use super::index::{ArchiveEntryKind, ArchiveIndex, Locator, normalize};
+use super::index::{
+    ArchiveEntryKind, ArchiveIndex, IndexEntry, Locator, inner_of_staged, normalize,
+};
 use super::journal::{RepackStep, StepSource};
 use super::read::print::Stat;
 use super::scan::IndexFacts;
 use super::zip_parts::{NewZip, Renamed, ZipParts};
-use super::{ArchiveFormat, read, tar_parts};
+use super::{ArchiveFormat, dates, gzip, read, tar_parts};
 use crate::fs::ops::mode_for;
 use crate::state::private;
 
@@ -84,7 +86,11 @@ impl Original {
     /// The zip `index` was read from, to copy its members out of by their
     /// places in the directory checked here.
     fn zip_read_as(&self, index: &ArchiveIndex) -> Result<zip::ZipArchive<BufReader<&File>>> {
-        let mut zip = zip::ZipArchive::new(BufReader::new(&self.file))?;
+        let mut zip = match zip::ZipArchive::new(BufReader::new(&self.file)) {
+            // It was one when it was listed.
+            Err(zip::result::ZipError::InvalidArchive(_)) => return Err(changed_since()),
+            zip => zip?,
+        };
         same_print(&read::print::of_zip(&mut zip), index)?;
         Ok(zip)
     }
@@ -124,9 +130,13 @@ impl Original {
 
 fn same_print(now: &[u8], index: &ArchiveIndex) -> Result<()> {
     if index.print.is_empty() || now != index.print {
-        bail!("another program changed it on disk since spyc opened it: {CHANGED}");
+        return Err(changed_since());
     }
     Ok(())
+}
+
+fn changed_since() -> anyhow::Error {
+    anyhow!("another program changed it on disk since spyc opened it: {CHANGED}")
 }
 
 /// Write `steps` over the archive's [`ArchiveIndex::source`] file.
@@ -186,7 +196,7 @@ pub fn repack(
         write_tar(index, &original.file, steps, staging_root, tmp.path())?
     };
 
-    verify(tmp.path(), index.format, steps, opts.verify_budget)
+    verify(tmp.path(), index, steps, opts.verify_budget)
         .with_context(|| format!("verifying the new {}", archive.display()))?;
 
     let snapshot = if opts.snapshot_original {
@@ -318,7 +328,7 @@ fn refill_staging(
             index,
             staging_root,
             |inner| missing.contains(inner),
-            index.entries.len().saturating_add(1024),
+            members_of(index).saturating_add(1024),
         )
         .context("refilling the staging tree from the archive")?;
     }
@@ -334,25 +344,19 @@ fn write_zip(
     dest: &Path,
 ) -> Result<Sums> {
     let parts = ZipParts::of(original, src)?;
-    parts.check(listed(index))?;
-    let mut carried = Vec::new();
-    let mut staged = Vec::new();
-    for step in steps {
-        match &step.source {
-            StepSource::Archived { inner } => {
-                let entry = index
-                    .get(inner)
-                    .with_context(|| format!("{inner} vanished from the index"))?;
-                let Locator::Zip { index: pos } = entry.locator else {
-                    bail!("{inner} is not a zip member");
-                };
-                carried.push((pos, entry, &step.out));
-            }
-            StepSource::Staging { rel, mode } => {
-                staged.push((staging_root.join(rel), &step.out, *mode));
-            }
-        }
+    parts.check(members_of(index))?;
+    let (placed, new) = by_place(index, steps)?;
+    let mut members: Vec<(usize, Option<(&IndexEntry, &RepackStep)>)> =
+        index.carried.iter().map(|&pos| (pos, None)).collect();
+    for (entry, step) in placed.into_values() {
+        let Locator::Zip { index: pos } = entry.locator else {
+            bail!("{} is not a zip member", entry.inner);
+        };
+        members.push((pos, Some((entry, step))));
     }
+    // In the zip's own order, which some formats go by: an `.epub` starts with
+    // its `mimetype`, a `.jar` with its manifest.
+    members.sort_unstable_by_key(|(pos, _)| *pos);
 
     let out_file = std::fs::OpenOptions::new()
         .read(true)
@@ -361,46 +365,93 @@ fn write_zip(
         .truncate(true)
         .open(dest)
         .with_context(|| format!("writing {}", dest.display()))?;
-    let mut new = NewZip::new(out_file);
-    // In the zip's own order, which some formats go by: an `.epub` starts with
-    // its `mimetype`, a `.jar` with its manifest.
-    carried.sort_unstable_by_key(|(pos, ..)| *pos);
-    for (pos, entry, out) in carried {
-        let renamed = if *out == entry.inner {
+    let mut zip = NewZip::new(out_file);
+    let mut sums = Sums::new();
+    let mut add_staged = |zip: &mut _, step: &RepackStep, rel: &Path, name: &str, mode| {
+        let sum = write_from_staging_zip(zip, &staging_root.join(rel), name, mode)?;
+        sums.insert(step.out.clone(), sum);
+        anyhow::Ok(())
+    };
+    for (pos, member) in members {
+        let Some((entry, step)) = member else {
+            zip.carry(original, &parts, pos, None)?;
+            continue;
+        };
+        if let StepSource::Staging { rel, mode } = &step.source {
+            let name = tar_parts::named_like(src.by_index_raw(pos)?.name_raw(), &step.out);
+            zip = zip.with_new(|zip| add_staged(zip, step, rel, &name, *mode))?;
+            continue;
+        }
+        let renamed = if step.out == entry.inner {
             None
         } else {
-            let slash = if entry.kind == ArchiveEntryKind::Dir {
-                "/"
-            } else {
-                ""
-            };
-            Some(Renamed {
-                name: format!("{out}{slash}"),
-                comment: src.by_index_raw(pos)?.comment().to_string(),
-            })
-        };
-        new.carry(original, &parts, pos, renamed.as_ref())?;
-    }
-
-    let mut sums = Sums::new();
-    if !staged.is_empty() {
-        new = new.with_new(|zip| {
-            for (from, out, mode) in staged {
-                let sum = write_from_staging_zip(zip, &from, out, mode)?;
-                sums.insert(out.clone(), sum);
+            let old = src.by_index_raw(pos)?;
+            let mut name = tar_parts::named_like(old.name_raw(), &step.out);
+            if entry.kind == ArchiveEntryKind::Dir {
+                name.push('/');
             }
-            Ok(())
+            let comment = old.comment().to_string();
+            Some(Renamed { name, comment })
+        };
+        zip.carry(original, &parts, pos, renamed.as_ref())?;
+    }
+    if !new.is_empty() {
+        zip = zip.with_new(|zip| {
+            (new.into_iter()).try_for_each(|(step, rel, mode)| {
+                add_staged(zip, step, rel, &new_name(index, &step.out), mode)
+            })
         })?;
     }
-    new.finish(src.comment())?;
+    zip.finish(src.comment(), &parts)?;
     Ok(sums)
 }
 
-/// How many members of the archive `index` holds, spyc's own directories left
-/// out.
-fn listed(index: &ArchiveIndex) -> usize {
+/// How many members of the archive a write by `index` knows of, spyc's own
+/// directories left out.
+fn members_of(index: &ArchiveIndex) -> usize {
     let entries = index.entries.iter();
-    entries.filter(|e| e.locator != Locator::Implied).count()
+    entries.filter(|e| e.locator != Locator::Implied).count() + index.carried.len()
+}
+
+/// The steps that write a member of the archive, by its name there, and the
+/// others, each with its staged copy and its mode.
+type ByPlace<'a> = (
+    HashMap<&'a str, (&'a IndexEntry, &'a RepackStep)>,
+    Vec<(&'a RepackStep, &'a Path, Option<u32>)>,
+);
+
+/// Tell the `steps` that write a member of the archive, which stays in its place,
+/// from those that add one after the others. The staged copy of a file brought in
+/// can be where that of a renamed member would be.
+fn by_place<'a>(index: &'a ArchiveIndex, steps: &'a [RepackStep]) -> Result<ByPlace<'a>> {
+    let mut placed = HashMap::new();
+    let mut new = Vec::new();
+    for step in steps {
+        let (inner, staged) = match &step.source {
+            StepSource::Archived { inner } => (Some(inner.as_str()), None),
+            StepSource::Staging { rel, mode } => {
+                (inner_of_staged(rel).to_str(), Some((rel.as_path(), *mode)))
+            }
+        };
+        let entry = inner.and_then(|inner| index.get(inner)).filter(|entry| {
+            entry.locator != Locator::Implied
+                && staged.is_none_or(|(rel, _)| entry.staging_rel() == rel)
+                && !placed.contains_key(entry.inner.as_str())
+        });
+        match (entry, staged) {
+            (Some(entry), _) => {
+                placed.insert(entry.inner.as_str(), (entry, step));
+            }
+            (None, Some((rel, mode))) => new.push((step, rel, mode)),
+            (None, None) => bail!("{} vanished from the index", step.out),
+        }
+    }
+    Ok((placed, new))
+}
+
+/// The name in the archive of the new member `out`: the way the others are named.
+fn new_name(index: &ArchiveIndex, out: &str) -> String {
+    format!("{}{out}", if index.dotted { "./" } else { "" })
 }
 
 /// Write the staged copy `staged` as `name`, and return what [`Sums`] has for it.
@@ -443,52 +494,37 @@ fn write_tar(
     let out_file = File::create(dest).with_context(|| format!("writing {}", dest.display()))?;
     let sink: Box<dyn Write> = match index.format {
         ArchiveFormat::Tar => Box::new(BufWriter::new(out_file)),
-        ArchiveFormat::TarGz => Box::new(flate2::write::GzEncoder::new(
-            BufWriter::new(out_file),
-            flate2::Compression::default(),
-        )),
+        ArchiveFormat::TarGz => Box::new(gzip::like(original, BufWriter::new(out_file))?),
         ArchiveFormat::TarZst => {
             Box::new(zstd::stream::write::Encoder::new(BufWriter::new(out_file), 0)?.auto_finish())
         }
         ArchiveFormat::Zip => bail!("a zip is not written as a tar"),
     };
+    // It ends the tar; every member is written past it.
     let mut builder = tar::Builder::new(sink);
-    carry_tar_members(
-        index,
-        original,
-        steps,
-        staging_root,
-        &mut builder,
-        &mut sums,
-    )?;
-    for step in steps {
-        if let StepSource::Staging { rel, mode } = &step.source {
-            let sum =
-                write_from_staging_tar(&mut builder, &staging_root.join(rel), &step.out, *mode)?;
-            sums.insert(step.out.clone(), sum);
-        }
+    let to = builder.get_mut();
+    let (placed, new) = by_place(index, steps)?;
+    write_tar_members(index, original, placed, staging_root, to, &mut sums)?;
+    for (step, rel, mode) in new {
+        let name = new_name(index, &step.out);
+        let sum = write_from_staging_tar(to, &staging_root.join(rel), &name, mode)?;
+        sums.insert(step.out.clone(), sum);
     }
     builder.into_inner()?.flush()?;
     Ok(sums)
 }
 
-/// Write the members `steps` carry across as the tar `original` has them, in
-/// its order: the blocks of their headers, and their data. A streamed mount
-/// extracted everything, and there the data is the staged copy's.
-fn carry_tar_members(
+/// Write the members the steps `placed` are of, in the order the tar `original`
+/// has them. One carried across has the blocks of its headers, and its data. A
+/// streamed mount extracted everything, and there the data is the staged copy's.
+fn write_tar_members(
     index: &ArchiveIndex,
     mut original: &File,
-    steps: &[RepackStep],
+    mut placed: HashMap<&str, (&IndexEntry, &RepackStep)>,
     staging_root: &Path,
-    to: &mut tar::Builder<Box<dyn Write>>,
+    to: &mut impl Write,
     sums: &mut Sums,
 ) -> Result<()> {
-    let mut carried: HashMap<&str, &str> = (steps.iter())
-        .filter_map(|step| match &step.source {
-            StepSource::Archived { inner } => Some((inner.as_str(), step.out.as_str())),
-            StepSource::Staging { .. } => None,
-        })
-        .collect();
     original.seek(SeekFrom::Start(0))?;
     let from = BufReader::new(original);
     let from: Box<dyn Read> = if index.format.is_seekable() {
@@ -498,32 +534,49 @@ fn carry_tar_members(
     };
     let mut members = 0;
     let whole = tar_parts::each_member(from, |headers, member| {
+        let at = members;
         members += 1;
+        let size = member.size();
+        if index.carried.binary_search(&at).is_ok() {
+            return tar_parts::write_as_stored(to, headers, member, size);
+        }
         let facts = &mut IndexFacts::default();
         let (name, _) = read::tar_draft(member, Locator::Staged, facts);
         let inner = normalize(&name).ok().map(|name| name.inner);
         let entry = (inner.and_then(|inner| index.get(&inner))).context(UNLISTED)?;
-        let Some(out) = carried.remove(entry.inner.as_str()) else {
+        let Some((_, step)) = placed.remove(entry.inner.as_str()) else {
             return Ok(());
         };
+        let out = &step.out;
+        let name = tar_parts::named_like(&member.path_bytes(), out);
+        if let StepSource::Staging { rel, mode } = &step.source {
+            let sum = write_from_staging_tar(to, &staging_root.join(rel), &name, *mode)?;
+            sums.insert(out.clone(), sum);
+            return Ok(());
+        }
         let staged = (entry.kind == ArchiveEntryKind::File && entry.locator == Locator::Staged)
             .then(|| staged_bytes(&staging_root.join(entry.staging_rel()), &entry.inner))
             .transpose()?;
         if let Some(bytes) = &staged {
-            sums.insert(out.to_string(), read::print::of(bytes));
+            sums.insert(out.clone(), read::print::of(bytes));
         }
-        let size = member.size();
         match staged {
-            Some(bytes) if out == entry.inner && bytes.len() as u64 == size => {
-                tar_parts::write_as_stored(to.get_mut(), headers, &mut &*bytes, size)
+            Some(bytes) if *out == entry.inner && bytes.len() as u64 == size => {
+                tar_parts::write_as_stored(to, headers, &mut &*bytes, size)
             }
-            None if out == entry.inner => {
-                tar_parts::write_as_stored(to.get_mut(), headers, member, size)
+            None if *out == entry.inner => tar_parts::write_as_stored(to, headers, member, size),
+            staged => {
+                // A folder of the v7 format is one by the `/` after its name.
+                let slash = if member.path_bytes().ends_with(b"/") {
+                    "/"
+                } else {
+                    ""
+                };
+                tar_parts::write_renamed(to, member, &format!("{name}{slash}"), staged.as_deref())
             }
-            staged => tar_parts::write_renamed(to, member, out, staged.as_deref()),
         }
     })?;
-    if !whole || !carried.is_empty() || members != listed(index) {
+    if !whole || !placed.is_empty() || members != members_of(index) {
         bail!(UNLISTED);
     }
     Ok(())
@@ -541,39 +594,40 @@ fn staged_bytes(staged: &Path, inner: &str) -> Result<Vec<u8>> {
 }
 
 /// Write the staged copy `staged` as `name`, and return what [`Sums`] has for it.
-fn write_from_staging_tar<W: Write>(
-    to: &mut tar::Builder<W>,
+fn write_from_staging_tar(
+    to: &mut impl Write,
     staged: &Path,
     name: &str,
     archived_mode: Option<u32>,
 ) -> Result<Vec<u8>> {
     let md = private::look(staged).with_context(|| format!("reading {}", staged.display()))?;
     let mode = archived_mode.unwrap_or_else(|| md.mode()) & 0o777;
+    let name = name.as_bytes();
     let mut header = tar::Header::new_gnu();
+    header.set_mode(mode);
     if md.is_link() {
         let target = private::read_link(staged)?;
         header.set_entry_type(tar::EntryType::Symlink);
-        header.set_mode(mode);
-        header.set_size(0);
-        to.append_link(&mut header, name, &target)?;
+        let link = Some(target.as_os_str().as_encoded_bytes());
+        tar_parts::write_named(to, header, name, link, &mut std::io::empty(), 0)?;
         return Ok(link_sum(&target));
     }
     if md.is_dir() {
         header.set_entry_type(tar::EntryType::Directory);
-        header.set_mode(mode);
-        header.set_size(0);
-        to.append_data(&mut header, name, std::io::empty())?;
+        tar_parts::write_named(to, header, name, None, &mut std::io::empty(), 0)?;
         return Ok(Vec::new());
     }
-    // `set_metadata` is what `append_file` does internally; doing it here leaves
-    // room to override the one field that must not come off the staged copy,
-    // which is spyc's cache.
     let f =
         private::open_member(staged).with_context(|| format!("reading {}", staged.display()))?;
-    header.set_metadata(&f.metadata()?);
+    let md = f.metadata()?;
+    header.set_metadata(&md);
+    dates::set_in_tar(&mut header, md.mtime());
+    // The one field that must not come off the staged copy, which is spyc's
+    // cache.
     header.set_mode(mode);
     let mut f = read::print::Printing::new(f);
-    to.append_data(&mut header, name, &mut f)?;
+    tar_parts::write_named(to, header, name, None, &mut f, md.len())
+        .with_context(|| format!("copying {}", staged.display()))?;
     Ok(f.print()?)
 }
 
@@ -583,9 +637,11 @@ fn write_from_staging_tar<W: Write>(
 /// stream, a member that failed to compress, or a name the writer mangled all
 /// show up here — while the original is still in place and the temp file is still
 /// just a temp file.
-fn verify(written: &Path, format: ArchiveFormat, steps: &[RepackStep], budget: u64) -> Result<()> {
+fn verify(written: &Path, was: &ArchiveIndex, steps: &[RepackStep], budget: u64) -> Result<()> {
+    let format = was.format;
+    let cap = (steps.len() + was.carried.len()).saturating_add(1024);
     let indexed = if format.is_seekable() {
-        read::index_seekable(written, format, steps.len().saturating_add(1024))?
+        read::index_seekable(written, format, cap)?
     } else {
         // A compressed tar can only be read by streaming it, and verification has
         // to read it anyway; extract to a throwaway directory that is dropped with
@@ -598,11 +654,14 @@ fn verify(written: &Path, format: ArchiveFormat, steps: &[RepackStep], budget: u
             format,
             scratch.path(),
             budget,
-            steps.len().saturating_add(1024),
+            cap,
             &std::sync::atomic::AtomicBool::new(false),
         )?
     };
 
+    if indexed.index.carried.len() != was.carried.len() {
+        bail!("the written archive doesn't have what spyc doesn't list of the old one");
+    }
     let mut expected: Vec<&str> = steps.iter().map(|s| s.out.as_str()).collect();
     expected.sort_unstable();
     let mut actual: Vec<&str> = indexed
