@@ -1,4 +1,4 @@
-//! A checker's probes of a file that loads behind its view: the pieces of a
+//! A file that loads behind its view: the pieces of a
 //! load are handed to the loop one at a time, with keys between them, so what
 //! a user does while the rest lands happens at the same place each run.
 
@@ -357,6 +357,7 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                 // A mode left open takes the next keys as its own.
                 while pager(app).is_visual() || pager(app).is_placement() {
                     keys(app, "\u{1b}");
+                    going = false;
                 }
                 // `V` does nothing in an empty view, and then `Esc` closes it.
                 if k.starts_with("VV") && pager(app).lines.is_empty() {
@@ -385,9 +386,11 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                     k => keys(app, k),
                 };
                 // Any of these ends a wait, and so does whatever moved the view.
-                let acts = ["g", "jj", " ", "b", "VVjj y", "VVGy", "VV\u{1b}"];
+                let acts = ["g", "jj", " ", "b", "VVjj y", "VV\u{1b}"];
                 going = match k.as_str() {
                     "G" => true,
+                    // The selection goes on to the end, and is copied there.
+                    "VVGy" => pager(app).more_below(),
                     k if k.starts_with(':') => true,
                     "RESIZE" | "HISTORY" => going,
                     k => going && !acts.contains(&k) && place(app) == before,

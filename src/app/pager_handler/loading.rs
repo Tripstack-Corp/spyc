@@ -596,7 +596,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod probes;
+mod tests;
 
 #[cfg(test)]
 mod tests {
