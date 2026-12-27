@@ -268,7 +268,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   kill (`SIGKILL`, crash, power cut, laptop sleep) loses at most that couple of
   seconds rather than everything since launch. A tab that starts or that
   `^a R` restarts is saved as soon as its program runs, and if spyc crashes
-  before that, `spyc -r` still brings the restarted program back. It only
+  before that, `spyc -r` still brings the restarted program back. A tab whose
+  start still waited for a slow `spyc-jar` is started by it. It only
   writes when
   something actually changed, so an idle spyc does no disk work. When a
   save fails (a full disk, say) spyc says so once, with the cause, and

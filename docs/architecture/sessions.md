@@ -275,7 +275,8 @@ started none. A mark whose start
 began nothing (no process named, its jar never asked, and no jar at its socket)
 is passed over where the save names a program, which decides. A save made as
 that start stood names none, and there the mark says what the save can't: a
-start is marked once the program its tab had is found ended, so with no jar
+start is marked once the program its tab had is found ended, before it waits for
+a slow `spyc-jar` (`waiting-start-marked`, below), so with no jar
 begun, nothing of the tab runs, and `spyc -r` starts it (#2563,
 `Start::got_no_further`). That holds only once the spyc that made the mark has
 gone, which is judged only in the process table the mark names or an earlier
@@ -292,6 +293,43 @@ knows only the pid and start in it reads those. A restart with
 save lists it, its mark goes with the first save made once its program has
 ended. The sweep of gone jars spares
 the jars both the save and the marks name.
+
+<!-- SPYC-TRAP: waiting-start-marked -->
+The first jar of a session waits for the store to run `spyc-jar` once, however
+long that takes. A tab saved meanwhile names no program, and with no mark yet
+`spyc -r` refused it for good, though nothing had begun (#2563). So a start is
+marked before it waits (`start_mark::mark_waiting`), once the program its tab
+had is found ended, as one that got no further; `mark_start` writes the same
+again as it goes to its jar. That is said in the mark and never in the save. A
+save outlives what it says: a restore of part of a session leaves its record,
+its own save takes the marks, and a record that still said "nothing had begun"
+would have the next `spyc -r` start the tab a second time. With the mark gone
+nothing says so, and the tab is refused. The marks go so with the save of any
+spyc of 3.0 or since, whichever makes the restore between.
+
+What `spyc -r` does with a tab saved as it started, naming no program:
+
+| The start's mark | The tab |
+|---|---|
+| says it got no further, and its spyc has gone | starts, once |
+| the same, its spyc replaced in its process by an `:upgrade` | comes back ended, as a handover starts no tab: `^a R` starts it |
+| the same, its spyc not known to have gone (it was another machine's, say) | refused |
+| names a jar that was never asked, and has gone | starts, once |
+| says its jar was asked, and names no program | taken back from that jar, or refused |
+| names the program | taken back, or started once that has ended |
+| none: a save took it, or it couldn't be written (a full disk) | refused |
+| can't be read | refused |
+
+An `:upgrade` ends the wait before its new image starts, and an open tab's start
+then leaves its mark there as it fails (`start_mark::Waiting`). A quit takes it, its
+save saying that the tab ended.
+
+A save written before the tab was opened can land after that mark, and leaves
+it: only a start that went to its jar is over once its token has gone. A mark
+already there is an earlier start's, and stays until `mark_start` replaces it,
+unless it says nothing of a start, as that of a jar asked or taken back. A
+restart with jars off in the place of a marked tab goes no further than a mark
+of its own that can't be written: the one there would speak for it.
 
 <!-- SPYC-TRAP: jar-asked-on-disk-first -->
 A crash between a restart's jar starting and its answer left that jar with no
@@ -643,8 +681,22 @@ record second, its own session saved first, and before it gives its claim up. Ki
 name the tabs, and the next restore goes by the jars. The record keeps the id,
 time and spyc it was saved by, so it still reads as the session that spyc left,
 and a restore that read it before finds other tabs in it once it has claimed
-it, and restores it as it is now. A record changed meanwhile isn't written. A
+it, and restores it as it is now. A record changed meanwhile isn't written: it
+is compared with the file as it was once claimed, not as the marks say, which
+this restore's own starts change. A
 tab with no jar stays in it, as nothing says that another spyc has it.
+
+<!-- SPYC-TRAP: marks-into-the-record-first -->
+What the marks say of a record's tabs goes with this spyc's own save, which
+takes the mark of each tab it lists, one it keeps for a later restore too. The
+record then named the program a restarted tab had before, which had ended, and
+the next restore started another beside the one that ran. So before its own save
+the restore has the record name each program that a mark does and it doesn't
+(`names_what_runs`). Only a program is written: it is true whatever is started
+next. A mark that says a start began nothing is untrue as soon as this restore
+starts the tab, so that stays in the mark, and the tab stays as it was saved.
+A write that fails is made again once this spyc's own save is, with the claim
+still held; where both fail, that save most often fails too and the marks stay.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it
