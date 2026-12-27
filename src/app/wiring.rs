@@ -16,6 +16,8 @@ use crate::state::wiring_consent;
 use crate::threads;
 use crate::wiring::{self, Env, Status};
 
+#[cfg(test)]
+mod consent_tests;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
