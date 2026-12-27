@@ -142,8 +142,8 @@ fn a_take_back_with_no_thread_keeps_its_program() {
         ))));
         drop(app);
         let mut next = scene.app();
-        // Its stand-in has the two it needs; the worker gets none.
-        crate::threads::with_threads(2, || next.restore_session(&manifest));
+        // Its stand-in has the three it needs; the worker gets none.
+        crate::threads::with_threads(3, || next.restore_session(&manifest));
         land(&mut next);
         eventually("the tab to say why", || {
             shown(&mut next).contains("no thread could be started")

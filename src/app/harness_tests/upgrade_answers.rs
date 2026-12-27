@@ -13,7 +13,7 @@ fn an_upgrade_asked_with_no_newer_install_is_refused_before_it_starts() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
-        let answer = app.execute_mcp_command(McpCommand::Upgrade);
+        let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
         assert!(
             matches!(&answer, McpResponse::Error { message } if message.contains("no newer spyc")),
             "{answer:?}"
@@ -42,7 +42,7 @@ fn refused_in_place(what: &str, open: impl FnOnce(&mut App, &std::path::Path)) {
         app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
         open(&mut app, &dir);
         let why = format!("{what} runs outside a jar and would end");
-        let answer = app.execute_mcp_command(McpCommand::Upgrade);
+        let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
         assert!(
             matches!(&answer, McpResponse::Error { message } if *message == format!("upgrade: {why}")),
             "{answer:?}"
@@ -162,7 +162,7 @@ fn stand_in_tab(app: &mut App, dir: &std::path::Path, jar: crate::pane::jar::Jar
 
 /// The upgrade was refused, its answer naming `what`, and none is pending.
 fn refused_for(app: &mut App, what: &str) {
-    let answer = app.execute_mcp_command(McpCommand::Upgrade);
+    let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
     assert!(
         matches!(&answer, McpResponse::Error { message }
             if message.contains(what) && message.contains("still being taken back")),
@@ -173,7 +173,7 @@ fn refused_for(app: &mut App, what: &str) {
 
 /// The upgrade was taken up.
 fn taken_up(app: &mut App) {
-    let answer = app.execute_mcp_command(McpCommand::Upgrade);
+    let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
     assert!(matches!(answer, McpResponse::Ok { .. }), "{answer:?}");
     assert!(std::mem::take(&mut app.runtime.upgrade_pending));
 }

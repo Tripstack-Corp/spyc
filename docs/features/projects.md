@@ -636,6 +636,7 @@ there refuses for such a tab too, and works once it is back. When that spyc does
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
 doesn't answer, which happens as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from.
+A spyc that says it will upgrade begins once that answer is sent; `:events` says so if it may not have arrived.
 When it can see that the spyc is restarting for an upgrade, it waits for as long as that takes, on a
 busy machine too, saying after 20 s that it still does, and `^C` stops the wait. Otherwise, if it still can't reach it after a while, it
 leaves without attaching and asks nothing, and `spyc attach NAME` a moment later tries again. The

@@ -94,3 +94,31 @@ fn a_close_with_no_thread_to_be_had_kills_and_is_named() {
         !crate::running::runs(pid)
     });
 }
+
+/// With no thread to ask its host on, a tab there is named as one that may
+/// run on.
+#[test]
+fn a_tab_on_another_host_with_no_thread_to_ask_there_is_named() {
+    let saved = crate::state::sessions::SavedRemote {
+        host: "buildbox".into(),
+        instance: "5d41402abc4b2a76".into(),
+        socket: "/run/user/1000/spyc/j.sock".into(),
+    };
+    let far = super::FarTab::from_saved(
+        "tab",
+        &saved,
+        std::path::Path::new("~/src"),
+        crate::state::sessions::SavedProgramState::Running,
+    );
+    let closes = Closes::default();
+    crate::threads::with_no_threads(|| closes.end_far("tab x".into(), far));
+    assert_eq!(closes.going(), [] as [String; 0]);
+    let named = closes.wait();
+    assert!(
+        named.len() == 1
+            && named[0].what.contains("tab x")
+            && named[0].what.contains("buildbox")
+            && named[0].what.contains("no thread"),
+        "{named:?}"
+    );
+}

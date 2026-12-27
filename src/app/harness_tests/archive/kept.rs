@@ -232,7 +232,10 @@ fn a_shutdown_drops_only_the_archives_it_names() {
                 serde_json::from_value(answer["archives"][0].clone()).expect("named");
             assert!(archive.path.ends_with("/pkg.zip"), "{answer}");
             let drop = if named { vec![archive] } else { Vec::new() };
-            app.execute_mcp_command(McpCommand::Shutdown { drop });
+            app.execute_mcp_command(McpCommand::Shutdown {
+                drop,
+                unanswered: None,
+            });
             assert!(app.state.should_quit);
             app.run_teardown();
             assert_eq!(copies_changed(archives), left, "named: {named}");

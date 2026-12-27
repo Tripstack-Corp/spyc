@@ -106,7 +106,8 @@ fn a_save_made_as_a_restore_waits_names_the_program_to_look_for() {
 }
 
 /// #2585: a quit as a tab whose lease lapsed is taken back saves the program
-/// that tab ran, for a restore to look for.
+/// that tab ran, for a restore to look for. That program still has the tab, so
+/// the tab is saved as one that runs.
 #[test]
 fn a_save_made_as_a_tab_is_taken_back_names_its_program() {
     let dir = short_dir();
@@ -125,7 +126,7 @@ fn a_save_made_as_a_tab_is_taken_back_names_its_program() {
         let meanwhile = saved_now(&mut app);
         assert_eq!(
             (meanwhile.program_state, meanwhile.jar_program),
-            (SavedProgramState::Starting, landed.jar_program)
+            (SavedProgramState::Running, landed.jar_program)
         );
         lands(&mut app);
     });

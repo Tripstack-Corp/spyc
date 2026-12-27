@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::in_hand::ParserThread;
+use super::in_hand::{ParserThread, Parses};
 use super::pty_host::{PtyHost, PtySpec};
 
 use super::{Pane, PaneEngine, PaneWake, engine, jar};
@@ -273,10 +273,10 @@ impl Pane {
         (rows, cols): (u16, u16),
         wake: PaneWake,
     ) -> anyhow::Result<Self> {
-        let thread = ParserThread::start()?;
+        let parses = Parses::around(&jar)?;
         let host = PtyHost::around_jar(jar, (rows, cols))?;
         let parser = <PaneEngine as engine::Engine>::new(rows, cols, 10_000);
-        let mut pane = Self::adopt_on(thread, host, parser, wake);
+        let mut pane = Self::adopt_parsing(parses, host, parser, wake);
         pane.starting = starting;
         Ok(pane)
     }
