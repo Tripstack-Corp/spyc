@@ -141,6 +141,8 @@ pub(super) struct World {
     pub losses: Vec<String>,
     /// One of them that was about nothing on its way.
     pub false_loss: Option<String>,
+    /// How many stopped programs outlived their killed jars.
+    pub slept_on: u64,
     pub words: usize,
     pub sessions: usize,
     pub said: Vec<String>,
@@ -297,6 +299,7 @@ impl World {
             other_input: false,
             losses: Vec::new(),
             false_loss: None,
+            slept_on: 0,
             words: 0,
             sessions: 0,
             said: Vec::new(),

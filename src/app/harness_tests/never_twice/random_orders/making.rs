@@ -269,12 +269,16 @@ impl World {
     }
 
     /// Slot `n`'s jar was killed: its program has the hangup, and runs on if it
-    /// ignores that.
+    /// ignores that. macOS wakes no stopped program for it, so one runs on there
+    /// until it is continued or killed.
     fn outlives_its_jar(&mut self, n: usize) {
         let slot = &mut self.slots[n];
         let Some(pid) = slot.runs() else { return };
         if slot.kind == Kind::Stubborn {
             slot.outlived = Some(pid);
+        } else if cfg!(target_os = "macos") && stopped(Pid::from_raw(pid).unwrap()) {
+            slot.outlived = Some(pid);
+            self.slept_on += 1;
         } else {
             wait("the hangup to end the program", || !runs(pid));
         }

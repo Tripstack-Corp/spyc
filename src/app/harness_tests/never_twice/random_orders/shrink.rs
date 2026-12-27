@@ -16,6 +16,8 @@ pub(super) struct Played {
     pub broke: Option<Broken>,
     /// What spyc said at each move.
     pub said: Vec<String>,
+    /// How many stopped programs outlived their killed jars.
+    pub slept_on: u64,
 }
 
 /// Play what `next` gives until it gives no more or a promise breaks. A panic, a
@@ -54,6 +56,7 @@ fn play(mut next: impl FnMut(&World, usize) -> Option<Move>) -> Played {
                 order,
                 broke,
                 said: std::mem::take(&mut world.said),
+                slept_on: world.slept_on,
             }
         })
     })
@@ -119,6 +122,7 @@ pub(super) struct Kind {
 #[derive(Default)]
 pub(super) struct Found {
     pub orders: u64,
+    pub slept_on: u64,
     pub moves: BTreeMap<String, u64>,
     pub broke: BTreeMap<String, Kind>,
 }
@@ -127,6 +131,14 @@ impl std::fmt::Display for Found {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let made: u64 = self.moves.values().sum();
         writeln!(f, "{} orders, {made} moves: {:?}", self.orders, self.moves)?;
+        if self.slept_on > 0 {
+            writeln!(
+                f,
+                "{} programs stopped as their jar was killed run on: macOS wakes none for its \
+                 terminal's hangup",
+                self.slept_on
+            )?;
+        }
         for (promise, kind) in &self.broke {
             writeln!(f, "BROKEN {promise}: {} orders", kind.orders)?;
             writeln!(f, "  seed {}: {}", kind.seed, kind.why)?;
@@ -160,6 +172,7 @@ pub(super) fn hunt(seeds: RangeInclusive<u64>, long: usize, at_once: usize) -> F
                     let one = seeded(seed, long);
                     let mut all = lock();
                     all.orders += 1;
+                    all.slept_on += one.slept_on;
                     for mv in &one.order {
                         *all.moves.entry(format!("{mv:?}")).or_default() += 1;
                     }

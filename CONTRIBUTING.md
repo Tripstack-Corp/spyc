@@ -275,7 +275,7 @@ To show what a performance change gains, run `cargo run --release --example perf
 
 `make test` plays forty fixed orders. `make random-orders` plays many: `ORDERS=20000`, `FROM=N` the first seed, `AT_ONCE=10` side by side, `LONG=14` moves each. A change to how a tab starts, ends, is saved or is handed over runs a few thousand. An order that breaks a promise is cut to the moves it needs and printed as a line to paste into a test, `holds(&[Open, Hold, Lapse])`: it lands as the fault's own test, red first.
 
-A notice that input may be lost excuses only what was on its way to a jar just then, and one about nothing is a promise broken.
+A notice that input may be lost excuses only what was on its way to a jar just then, and one about nothing is a promise broken. On macOS a stopped program outlives its killed jar, as a hangup wakes none there: the run says how many did.
 
 A new move goes in `moves.rs` (its name and weight), `world.rs` (`can`: when a user could make it) and `making.rs` (the key's or the command's own entry into the `App`). A promise is checked once spyc has seen what happened, never after a time.
 

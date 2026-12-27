@@ -149,3 +149,26 @@ fn an_upgrade_in_place_waits_for_the_resume_of_a_claude_that_restarts() {
 fn an_upgrade_in_place_waits_for_the_resume_of_a_reopened_claude() {
     holds(&[OpenClaude, Detach, CloseProject, Hold, Reopen, Upgrade]);
 }
+
+/// A stopped program whose jar is killed: a hangup doesn't wake it on macOS, so
+/// it runs on there, and nothing starts beside it.
+#[test]
+fn a_stopped_program_whose_jar_is_killed_is_never_started_beside() {
+    holds(&[
+        Open,
+        CtrlZ,
+        JarKilled,
+        NextProject,
+        NextProject,
+        Restart,
+        Restart,
+    ]);
+    holds(&[
+        Open,
+        CtrlZ,
+        RestartJarDies,
+        NextProject,
+        NextProject,
+        Restart,
+    ]);
+}
