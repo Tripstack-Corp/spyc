@@ -202,13 +202,25 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
 
     let conflicts = submodules_in_conflict(&index, paths);
 
+    // gix's own default takes only what is below the process's directory, which
+    // is the browsed folder.
+    let mut whole = repo
+        .pathspec(
+            false,
+            None::<&str>,
+            false,
+            &index,
+            gix::worktree::stack::state::attributes::Source::IdMapping,
+        )
+        .ok()?;
+
     // Collect owned changes first so the diff resource cache (also borrowing
     // the repo's object store) isn't borrowed at the same time.
     let mut owned: Vec<OwnedIndexChange> = Vec::new();
     repo.tree_index_status(
         &head_tree_id,
         &index,
-        None,
+        Some(&mut whole),
         gix::status::tree_index::TrackRenames::Given(gix::diff::Rewrites::default()),
         |change, _tree_index, _worktree_index| -> gix::error::Result<gix::diff::index::Action> {
             if let Some(oc) = own_index_change(&change) {
