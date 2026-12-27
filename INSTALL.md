@@ -133,7 +133,8 @@ brew install --cask iterm2
 
 It has true colour, shows Nerd Font symbols and lets spyc hide the mouse pointer
 (`XTSMPOINTER`). WezTerm, Kitty, Alacritty and Ghostty work well too. Terminal.app,
-which comes with macOS, has no Nerd Font symbols unless you give it a patched font.
+which comes with macOS, has true colour and its own arrows for the status bar from
+macOS 26 on. An older one needs a patched font for the arrows.
 
 The status bar draws its arrows with a Nerd Font. Homebrew can install one:
 
@@ -191,9 +192,9 @@ Start `spyc` in a project, and look at each of these:
    runs `claude`, or what `SPYC_PANE_CMD` names. `^\` (Ctrl and backslash) hides
    the pane and shows it again.
 4. **MCP.** The first time, spyc asks whether to give Claude its tools. Press `y`.
-   Then ask Claude "What file am I looking at?" It answers with spyc's tools, such
-   as `get_spyc_context` and `navigate_to`. If it has none, restart its tab with
-   `^a R` and ask again.
+   When spyc says `claude wired`, press `^a R`, then `y`, to restart Claude, which
+   finds new tools only as it starts. Then ask it "What file am I looking at?" It
+   answers with spyc's tools, such as `get_spyc_context` and `navigate_to`.
 5. **New line.** In Claude's tab, `Ctrl+J` starts a new line without sending.
 
 ## Clipboard helper (Linux only)
@@ -207,7 +208,7 @@ keys in the pager. macOS has `pbcopy` for that. On Linux, install one of these:
 
 spyc finds the helper itself. It tries `wl-copy` if `$WAYLAND_DISPLAY` is set.
 Then, if `$DISPLAY` is set, it tries `xclip` and then `xsel`. If it finds none, it
-says `yank failed: no clipboard helper available — install xclip, xsel, or wl-copy`.
+says `no clipboard helper available — install xclip, xsel, or wl-copy`.
 
 Over SSH you don't need a helper. The copy goes through your terminal, if the
 terminal allows that. To use another command, set `[clipboard] command` or
@@ -222,7 +223,8 @@ machine there is nothing to configure.
 The first time you start an agent in spyc, it asks whether to connect that agent. If
 you say yes, spyc adds two things to the agent's own configuration, for every
 project. One is its MCP entry. The other is its status hooks, commands the agent
-runs to report its state.
+runs to report its state. An agent that is already running has spyc's tools once you
+restart it: `^a R` in its tab.
 
 | Agent | MCP entry | Status hooks |
 |---|---|---|
