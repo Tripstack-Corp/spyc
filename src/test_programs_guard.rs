@@ -18,6 +18,8 @@
 //!   the lock;
 //! - portable-pty's `spawn_command` is refused: `spawn_on`; and its
 //!   `CommandBuilder::new`: `pty_command` (#1325);
+//! - each name of [`TERMINALS`], in a call, an import or a macro, is refused:
+//!   a program started as a terminal is opened keeps it (`openpty_unforked`);
 //! - `fork_lock::writing` and `fork_lock::forking`, called or imported, are
 //!   refused: a test hands its path, bytes or command to the lock's helpers,
 //!   never a closure, so what it computes runs before the lock is taken;
@@ -96,6 +98,9 @@ const SHARED: &[&str] = &["src/test_jars.rs", "src/test_programs.rs"];
 /// The lock's helpers that write what they are handed.
 const WRITERS: &[&str] = &["write_file", "append_file", "write_program", "copy_program"];
 
+/// What opens a terminal and marks it close-on-exec only later, or never.
+const TERMINALS: &[&str] = &["native_pty_system", "openpty", "forkpty"];
+
 /// How a file is read.
 #[derive(Clone, Copy)]
 struct Reading {
@@ -123,6 +128,8 @@ struct Checker<'a> {
     /// Starts and writes seen in test code, so a reading that finds nothing
     /// fails.
     seen: usize,
+    /// Terminals test code opens through the lock, for the same reason.
+    opened: usize,
     /// The lock taken in spyc's own code.
     production: usize,
 }
@@ -141,6 +148,27 @@ impl Checker<'_> {
     fn refuse_in_test(&mut self, at: proc_macro2::Span, why: &str) {
         if self.active() {
             self.refuse(at, why);
+        }
+    }
+
+    /// A name that test code uses: one that opens a terminal is refused.
+    fn terminal(&mut self, name: &proc_macro2::Ident) {
+        if TERMINALS.iter().any(|t| name == t) {
+            self.refuse_in_test(
+                name.span(),
+                "a program started meanwhile keeps this terminal: `openpty_unforked`",
+            );
+        }
+    }
+
+    /// [`Self::terminal`] for every name in a macro, parsed or not.
+    fn terminals(&mut self, tokens: proc_macro2::TokenStream) {
+        for token in tokens {
+            match token {
+                proc_macro2::TokenTree::Ident(name) => self.terminal(&name),
+                proc_macro2::TokenTree::Group(group) => self.terminals(group.stream()),
+                _ => {}
+            }
         }
     }
 
@@ -330,6 +358,11 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 self.refuse(at, &format!("`fork_lock::{name}` imported: name the lock's path, or hand data to its helpers"));
             }
         }
+        syn::visit::visit_item_use(self, item);
+    }
+
+    fn visit_ident(&mut self, name: &'ast proc_macro2::Ident) {
+        self.terminal(name);
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
@@ -390,6 +423,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 return;
             }
             Some("spawn_on") => self.count(),
+            Some("openpty_unforked") if self.active() => self.opened += 1,
             Some("new" | "from_argv" | "new_default_prog") if parent("CommandBuilder") => {
                 self.refuse_in_test(
                     at,
@@ -431,6 +465,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.terminals(mac.tokens.clone());
         let parser = Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
         if let Ok(args) = mac.parse_body_with(parser) {
             if mac.path.is_ident("write") || mac.path.is_ident("writeln") {
@@ -446,7 +481,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
 /// What `src`, the file at `path`, breaks, how many starts and writes its
 /// test code was seen to make, and how often its own code takes the lock.
-fn check(path: &str, src: &str, reading: Reading) -> (Vec<String>, usize, usize) {
+fn check(path: &str, src: &str, reading: Reading) -> (Vec<String>, usize, usize, usize) {
     let file = syn::parse_file(src).unwrap_or_else(|e| panic!("parsing {path}: {e}"));
     let mut checker = Checker {
         path,
@@ -457,16 +492,20 @@ fn check(path: &str, src: &str, reading: Reading) -> (Vec<String>, usize, usize)
         in_lock: false,
         refused: Vec::new(),
         seen: 0,
+        opened: 0,
         production: 0,
     };
     checker.visit_file(&file);
-    (checker.refused, checker.seen, checker.production)
+    // One line may name two of [`TERMINALS`].
+    checker.refused.dedup();
+    let Checker { seen, opened, .. } = checker;
+    (checker.refused, seen, opened, checker.production)
 }
 
 /// What every file under `root` (`tests` or `src`) breaks, with how many
 /// files were read, how many starts and writes its tests were seen to make,
 /// and how often its own code takes the lock.
-fn check_all(root: &str) -> (Vec<String>, usize, usize, usize) {
+fn check_all(root: &str) -> (Vec<String>, usize, usize, usize, usize) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sources: Vec<(String, String)> = crate::size_guard::rust_sources(repo)
         .into_iter()
@@ -483,7 +522,7 @@ fn check_all(root: &str) -> (Vec<String>, usize, usize, usize) {
         .iter()
         .filter(|(p, _)| !HOMES.contains(&p.as_str()))
         .collect();
-    let (mut refused, mut seen, mut production) = (Vec::new(), 0, 0);
+    let (mut refused, mut seen, mut opened, mut production) = (Vec::new(), 0, 0, 0);
     for (path, src) in &sources {
         let reading = Reading {
             strict: root == "tests",
@@ -492,21 +531,23 @@ fn check_all(root: &str) -> (Vec<String>, usize, usize, usize) {
                 || test_files.contains(path),
             shared: root == "tests" || SHARED.contains(&path.as_str()),
         };
-        let (found, saw, took) = check(path, src, reading);
+        let (found, saw, opens, took) = check(path, src, reading);
         refused.extend(found);
         seen += saw;
+        opened += opens;
         production += took;
     }
-    (refused, sources.len(), seen, production)
+    (refused, sources.len(), seen, opened, production)
 }
 
 #[test]
 fn integration_tests_write_and_start_programs_through_the_lock() {
-    let (refused, files, seen, _) = check_all("tests");
+    let (refused, files, seen, opened, _) = check_all("tests");
     // A walk or a reading that finds nothing passes everything.
     assert!(
-        files >= 20 && seen >= 100,
-        "read {files} files and {seen} starts and writes; the walk or the reading is broken"
+        files >= 20 && seen >= 100 && opened >= 10,
+        "read {files} files, {seen} starts and writes and {opened} terminals; the walk or \
+         the reading is broken"
     );
     assert!(
         refused.is_empty(),
@@ -517,11 +558,11 @@ fn integration_tests_write_and_start_programs_through_the_lock() {
 
 #[test]
 fn the_librarys_tests_write_and_start_programs_through_the_lock() {
-    let (refused, files, seen, production) = check_all("src");
+    let (refused, files, seen, opened, production) = check_all("src");
     assert!(
-        files >= 300 && seen >= 100 && production >= 10,
-        "read {files} files, {seen} starts and writes in tests and {production} takings of \
-         the lock in spyc's code; the walk or the reading is broken"
+        files >= 300 && seen >= 100 && opened >= 4 && production >= 10,
+        "read {files} files, {seen} starts and writes and {opened} terminals in tests and \
+         {production} takings of the lock in spyc's code; the walk or the reading is broken"
     );
     assert!(
         refused.is_empty(),
@@ -552,6 +593,12 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
         r"use crate::fork_lock::*;",
         r##"fn f() { let s = "#!/bin/sh\n"; write_program(p, s).unwrap(); }"##,
         r"fn f() { assert!(cmd.status().unwrap().success()); }",
+        r"fn f() { let p = native_pty_system().openpty(size).unwrap(); }",
+        r"fn f() { let p = pty.openpty(size); }",
+        r"use portable_pty::{PtySize, native_pty_system};",
+        r"use portable_pty::native_pty_system as terminals;",
+        r"fn f() { let r = unsafe { libc::openpty(m, s, n, t, w) }; }",
+        r"fn f() { assert!(matches!(pty.openpty(size), Ok(p) if p.slave.is_some())); }",
     ];
     for src in bad {
         assert_eq!(refused(src).len(), 1, "{src}: {:?}", refused(src));
@@ -560,6 +607,7 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
         r"fn f() { cmd.fork_status().unwrap(); }",
         r"fn f() { spawn_on(&*pair.slave, cmd).unwrap(); }",
         r"fn f() { let c = pty_command(p); }",
+        r"fn f() { let p = openpty_unforked(PtySize::default()).unwrap(); }",
         r"fn f() { copy_program(a, b).unwrap(); }",
         r##"fn f() { write_program(p, format!("#!/bin/sh\n{}", jar().display())).unwrap(); }"##,
         r##"fn f() { write_file(p, "#!/bin/sh\n").unwrap(); append_file(p, "x").unwrap(); }"##,
@@ -631,6 +679,7 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
         r"fn spyc() { crate::fork_lock::writing(|| std::fs::write(p, b)) }",
         r"use crate::fork_lock::forking;",
         r"fn spyc() { c.spawn(); }",
+        r"#[test] fn t() { let p = portable_pty::native_pty_system().openpty(size); }",
         r"#[cfg(not(test))] fn spyc() { c.output(); }",
     ];
     for src in bad {
@@ -651,6 +700,7 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
         "a listed write that calls what its list doesn't name"
     );
     let good = [
+        r"fn spyc() { let p = pty.openpty(size); }",
         r"fn spyc() { hooks.status(); thread::Builder::new().spawn(f); }",
         r##"#[test] fn t() { let s = "#!/bin/sh"; assert!(body.starts_with("#!/bin/sh")); }"##,
         r##"#[test] fn t() { crate::fork_lock::write_file(p, "#!/bin/sh\n").unwrap(); }"##,

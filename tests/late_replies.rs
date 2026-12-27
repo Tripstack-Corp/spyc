@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -29,7 +29,7 @@ mod test_jars;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{pty_command, spawn_on};
+use fork_lock::{openpty_unforked, pty_command, spawn_on};
 
 /// The queries the terminal answers before the probe, at once.
 const AT_ONCE: &[(&[u8], &[u8])] = &[
@@ -180,14 +180,13 @@ struct Spyc {
 
 impl Spyc {
     fn start(root: &Path, terminal: Terminal) -> Self {
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 120,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
+        let pair = openpty_unforked(PtySize {
+            rows: 30,
+            cols: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
         let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc"));
         cmd.cwd(root);
         cmd.env_clear();

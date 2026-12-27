@@ -115,9 +115,8 @@ fn commands_together() {
             s.spawn(|| {
                 together.wait();
                 for _ in 0..STARTS {
-                    let pair = portable_pty::native_pty_system()
-                        .openpty(portable_pty::PtySize::default())
-                        .expect("open a PTY");
+                    let size = portable_pty::PtySize::default();
+                    let pair = crate::fork_lock::openpty_unforked(size).expect("open a PTY");
                     let mut cmd = pty_command("/bin/sh");
                     cmd.args(["-c", ":"]);
                     // With no SHELL of its own, its start looks one up too.

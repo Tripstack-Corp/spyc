@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{self, Event};
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 
 /// Set in the copy of the test binary, naming the socket it reports to.
 const CHILD: &str = "SPYC_IMAGE_PROBE_CHILD";
@@ -158,14 +158,13 @@ fn run_on_a_fake_terminal(test: &str, answers: Answers) -> Report {
     let sock = dir.path().join("probe.sock");
     let listener = UnixListener::bind(&sock).unwrap();
     listener.set_nonblocking(true).unwrap();
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
+    let pair = crate::fork_lock::openpty_unforked(PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    })
+    .unwrap();
     let mut cmd = crate::fork_lock::pty_command(std::env::current_exe().unwrap());
     cmd.args([
         "--exact",

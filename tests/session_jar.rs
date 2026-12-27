@@ -30,7 +30,7 @@ mod saved_sessions;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, pty_command, spawn_on};
+use fork_lock::{Fork, openpty_unforked, pty_command, spawn_on};
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -703,16 +703,15 @@ impl Attached {
         extra: &[(&str, &Path)],
         answers: &'static [(&'static [u8], &'static [u8])],
     ) -> Self {
-        use portable_pty::{PtySize, native_pty_system};
+        use portable_pty::PtySize;
         use std::io::Read;
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 100,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
+        let pair = openpty_unforked(PtySize {
+            rows: 30,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
         let mut cmd = pty_command(program);
         cmd.args(args);
         cmd.cwd(&dirs.project);

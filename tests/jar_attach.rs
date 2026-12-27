@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 use spyc_jar::pause::Gate;
 
 #[path = "../src/patience.rs"]
@@ -26,7 +26,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, pty_command, spawn_on};
+use fork_lock::{Fork, openpty_unforked, pty_command, spawn_on};
 
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 
@@ -148,14 +148,13 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
     let token_file = jar.dir.path().join("token");
     std::fs::write(&token_file, TOKEN).unwrap();
 
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
+    let pair = openpty_unforked(PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    })
+    .unwrap();
     let mut keys = pair.master.take_writer().unwrap();
     // In the terminal's input before the client starts.
     keys.write_all(b"early\r").unwrap();
@@ -307,14 +306,13 @@ impl Attached {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
+        let pair = openpty_unforked(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
         let keys = pair.master.take_writer().unwrap();
         let client = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
@@ -1509,14 +1507,13 @@ fn attached_through(
 ) -> Panicking {
     let token_file = dir.join("token");
     std::fs::write(&token_file, TOKEN).unwrap();
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
+    let pair = openpty_unforked(PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    })
+    .unwrap();
     let keys = pair.master.take_writer().unwrap();
     let mut cmd = pty_command("/bin/sh");
     cmd.args(["-c", script, env!("CARGO_BIN_EXE_spyc-jar")]);

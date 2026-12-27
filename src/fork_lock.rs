@@ -27,14 +27,15 @@
 //! `pty_host::own_fds`). A clipboard command that stays running can.
 //!
 //! The write side also covers a test's accept of a connection, so no process
-//! started meanwhile keeps the new end open ([`accept_unforked`], #2187).
+//! started meanwhile keeps the new end open ([`accept_unforked`], #2187), and
+//! its opening of a terminal ([`openpty_unforked`]).
 //!
 //! Nothing but the write or the start runs while the lock is held, so no
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
 //! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
-//! [`pipe_unforked`], [`accept_unforked`], [`spawn_on`], [`spawn_as_a_jar`]
-//! or a [`Fork`] method, each argument made before the lock is taken; never a
+//! [`pipe_unforked`], [`accept_unforked`], [`openpty_unforked`], [`spawn_on`],
+//! [`spawn_as_a_jar`] or a [`Fork`] method, each argument made before the lock is taken; never a
 //! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
 //! closure that does the write or the start and nothing more (#1891: a
 //! closure that named this build's jar took another lock, held by a thread
@@ -159,6 +160,16 @@ pub fn pair_unforked() -> io::Result<(
 #[cfg(test)]
 pub fn pipe_unforked() -> io::Result<(io::PipeReader, io::PipeWriter)> {
     writing(io::pipe)
+}
+
+/// A terminal of `size` for a test's program, opened while no process is
+/// started: portable-pty makes its ends close-on-exec a moment after it opens
+/// them, and a program started in that moment keeps the terminal open for its
+/// life, so whoever reads the terminal never reaches its end.
+#[cfg(test)]
+pub fn openpty_unforked(size: portable_pty::PtySize) -> anyhow::Result<portable_pty::PtyPair> {
+    let system = portable_pty::native_pty_system();
+    writing(|| system.openpty(size))
 }
 
 /// The next connection to `listener`, accepted while no process is started.

@@ -1572,14 +1572,13 @@ mod foreground_exec_tests {
         /// `helper`, a test of this module, run there with [`FG_HELPER`] set.
         fn running(helper: &str) -> Self {
             use std::io::Read;
-            let pair = portable_pty::native_pty_system()
-                .openpty(portable_pty::PtySize {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })
-                .unwrap();
+            let pair = crate::fork_lock::openpty_unforked(portable_pty::PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
             let mut cmd = crate::fork_lock::pty_command(std::env::current_exe().unwrap());
             let helper = format!("app::proc::foreground_exec_tests::{helper}");
             cmd.args([
