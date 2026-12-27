@@ -793,34 +793,6 @@ impl App {
         dirs.extend(self.view.covered_folders());
         dirs
     }
-
-    /// Archives that must not be evicted: one a column is standing in, one
-    /// carrying changes the user hasn't written back, or one that an archive inside
-    /// it is being read from. `Mounts::insert` spares one that another open one is
-    /// inside.
-    fn protected_archives(&self) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = Vec::new();
-        for (_, dir) in self.column_dirs() {
-            if let Some((mount, _)) = self.state.mounts.resolve(&dir) {
-                out.push(mount.archive().to_path_buf());
-            }
-        }
-        out.extend(
-            self.state
-                .mounts
-                .iter()
-                .filter(|m| m.is_dirty())
-                .map(|m| m.archive().to_path_buf()),
-        );
-        // No mount is of an archive while it is read, and one inside another is read
-        // from that one's tree.
-        out.extend(
-            (self.state.mounts.iter())
-                .filter(|m| self.is_reading_in(&m.staging_root))
-                .map(|m| m.archive().to_path_buf()),
-        );
-        out
-    }
 }
 
 /// Remove staging trees left by spyc processes that are gone.
