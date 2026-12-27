@@ -1,5 +1,7 @@
 # spyc — about
 
+Your files, agents and builds in one place, for the terminally inclined.
+
 Starting on SGI IRIX boxes in the 90s, I never really left the terminal except
 as management duties necessitated. My editor is vim and unlikely to change -
 it's just as natural as breathing now. What has changed though is that agents
@@ -28,6 +30,8 @@ to be portable and easily deployable to various production systems. To keep
 things simple there is no async runtime. spyc has an MVU architecture with a
 single event loop and std threads for anything slow. As much as possible is
 kept as native Rust.
+
+Agents can build it. You have to live it.
 
 The code was written by agents. I review everything (to a reasonable extent — I
 am NOT a Rust native). Quality is enforced through several layers of testing

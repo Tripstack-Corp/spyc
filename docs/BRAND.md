@@ -8,12 +8,15 @@ product itself: people who live in the terminal. Write for them.
 
 ## What spyc is
 
+Your files, agents and builds in one place, for the terminally inclined.
+
 A terminal workspace for coding agents, built around a file commander you
 share. Keyboard-driven and MCP-native. Two panes — a vi-flavoured file
 commander on top, your coding agent below (Claude Code by
 default, any program in practice) — sharing a local MCP socket so the agent
 sees exactly what you're looking at: cursor, picks, inventory, branch. No
-copy-paste, no path description. macOS and Linux. Rust.
+copy-paste, no path description. Builds run in the background beside them, and
+say when they pass or fail. macOS and Linux. Rust.
 
 Everything below is how it should look, sound, and be named.
 
@@ -158,13 +161,35 @@ into anchors in `ARCHITECTURE.md`; the MCP context tool `get_spyc_context`.
 
 ## Messaging
 
+**What we believe:**
+> Agents can build it. You have to live it.
+
+An agent can write the code and say it's done. You're the one who uses the
+result every day, looks after it and answers for it. So the details matter, and
+so does reading what was written. Where a reader meets this line for the first
+time, follow it with a plain sentence that says what "it" is.
+
 **Positioning line (north star — don't change lightly):**
 > The file commander is the noun the agent operates on.
 
-**Tagline (recommended):**
+This one is for deciding what spyc should do. It isn't copy.
+
+**Tagline:**
+> Your files, agents and builds in one place, for the terminally inclined.
+
+Files come first, because sharing them with the agent is what sets spyc apart.
+No quotation marks around the joke, and once on a page is enough.
+
+Where there's less room:
+> A workbench for the terminally inclined.
+
+**Descriptor**, wherever someone needs to know what spyc is before they'll get a
+joke, such as a package registry, `--help` or a search result:
 > A terminal workspace for coding agents, built around a file commander you share.
 
-Alternates, if the line above needs to flex:
+The README has both, the tagline first.
+
+Alternates, if a line above needs to flex:
 - A file commander your agent can see.
 - Heat for the agentic terminal.
 - Keyboard-first file commanding, wired to your agent.
@@ -177,7 +202,8 @@ what it's looking at. spyc runs the agent in a pane beside a keyboard-driven
 file commander and gives it live, structured access to exactly what you're
 looking at over a local MCP socket. Pick three files and ask; the agent sees the
 selection. When it names a path in its reply, press `gf` to jump there. Context
-flows both ways.
+flows both ways. Your builds run beside it, and a red tag tells you when one
+fails.
 
 **Crate / package description** (`Cargo.toml` `description`, ~one line):
 > A terminal workspace for coding agents, built around a file commander you share.
