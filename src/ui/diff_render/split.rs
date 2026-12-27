@@ -36,15 +36,15 @@ const MAX_WRAP_ROWS_PER_CELL: usize = 512;
 /// per-`char` shortcut.
 ///
 /// `unicode_width` scores a `\t` as ONE column, but the pager rewrites every
-/// `\t` to `tab_width` spaces before drawing (`pager::render::expand_tabs`). The
+/// `\t` to `tab_width` spaces before drawing (`ui::pager::TabStops`). The
 /// side-by-side layout pads each cell to an exact width, so measuring with
 /// `display_width` alone under-counts a tab-indented line by
 /// `tab_width - 1` per tab — the cell then renders wider than its budget and
 /// shoves the `│` separator (and the whole right column) right by that much.
 /// Since indent depth varies line to line, so does the shove: the columns come
 /// out visibly ragged on any tab-indented file (gofmt, Makefiles, plenty of C).
-/// Tabs expand to a fixed width rather than to the next tab stop, which is what
-/// makes a flat `tab_width` per tab exact.
+/// A diff's tabs have a fixed width and no stops, which is what makes a flat
+/// `tab_width` per tab exact.
 ///
 /// A hidden character counts as the columns of the mark the pager draws for it
 /// (`ui::hidden`).

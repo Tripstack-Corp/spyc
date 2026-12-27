@@ -13,6 +13,9 @@
 //! start's welcome or its spawn's pid names the next one. One that refuses
 //! started nothing, so the tab looks for the same program again (#1910), and
 //! so did one that failed before it looked (#2494).
+//!
+//! Every state a tab can be in, and what each move does to it:
+//! `docs/architecture/tab-states.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -508,6 +511,26 @@ pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow:
     }
 }
 
+/// A tab's program whose end was seen, and the variable its environment had
+/// that no other tab's has (#1937).
+#[derive(Debug, Clone)]
+pub struct LastProgram {
+    program: JarProcess,
+    variable: (&'static str, std::ffi::OsString),
+}
+
+impl LastProgram {
+    /// What it left running, each pid with its command, where its environment
+    /// ties it to the program. Off the loop.
+    pub fn left_running(&self) -> Vec<(u32, Option<String>)> {
+        let (program, (name, value)) = (self.program, &self.variable);
+        crate::proc_group::left_running(
+            (program.pid, program.started, program.exact),
+            (*name, value.as_os_str()),
+        )
+    }
+}
+
 impl super::Pane {
     /// A restart's kill of the program this tab runs on a PTY of spyc's,
     /// its exit seen within [`RESTART_REAP`] so the start in its place finds
@@ -558,6 +581,22 @@ impl super::Pane {
             Earlier::Ended => self.host.forget.restored(),
             _ => None,
         }
+    }
+
+    /// The program this tab, `id`, had, once its end was seen; `None` while it
+    /// may run, or where nothing names it.
+    pub fn last_program(&self, id: &str) -> Option<LastProgram> {
+        if self.earlier() != Earlier::Ended {
+            return None;
+        }
+        let variable = match self.jar_socket() {
+            Some(socket) => ("SPYC_JAR_SOCKET", socket.as_os_str().to_owned()),
+            None => ("SPYC_PANE_ID", id.into()),
+        };
+        Some(LastProgram {
+            program: self.host.jar_facts().program()?,
+            variable,
+        })
     }
 
     /// The program this tab had, as a start in its place looks for it, as

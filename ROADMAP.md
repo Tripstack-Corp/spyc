@@ -279,7 +279,7 @@ general-purpose multiplexer, no cross-machine protocols (remote rides SSH),
 and no binary state-replication ambitions — that is Superlogical's fight and
 zellij's category, and neither is ours. The protocol is private to spyc and
 froze at version 1 on 2026-11-24, after reopening on 2026-11-12 and 2026-11-15
-([`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md), proved by
+([`docs/architecture/jars/decisions.md`](docs/architecture/jars/decisions.md), proved by
 [`docs/archive/PANE_JAR_SPIKE.md`](docs/archive/PANE_JAR_SPIKE.md),
 [#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)).
 
@@ -777,7 +777,7 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
   jar upgrading itself). The jar is spyc's own crate and binary, shipped with
   it, with a private protocol and no standalone tool. Version 1 froze on this
   date after a six-stage spike measured it on macOS and Linux
-  (`docs/JAR_PROTOCOL.md`, `docs/archive/PANE_JAR_SPIKE.md`), reopened on
+  (`docs/architecture/jars/decisions.md`, `docs/archive/PANE_JAR_SPIKE.md`), reopened on
   2026-11-15 for the upgrade step, and froze again on 2026-11-24. The
   competitive review's "resilient autosave, not a daemon" is superseded with
   it: the objection was a daemon fighting the single-process MVU core, and a
@@ -813,7 +813,7 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
 | `docs/archive/CLICKABLE_MENUS_PLAN.md` | Archived — the proposal to make the which-key popup clickable (#478). Absorbed into `UX_2_0_PLAN.md` as its slices 1–2, and archived in its slice 0 when that plan was approved (#881). |
 | `docs/archive/AUTO_APPROVAL_PLAN.md` | Archived, not built — [#57](https://github.com/Tripstack-Corp/spyc/issues/57) closed as not planned once Claude Code shipped its own auto mode. |
 | `docs/drafts/PATH_HANDOFF_PLAN.md` | Split — Option A shipped for 2.2 ([#9](https://github.com/Tripstack-Corp/spyc/issues/9)); the rest stays exploration ([#59](https://github.com/Tripstack-Corp/spyc/issues/59)). |
-| [`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md) | The `spyc-jar` requirements and its protocol, version 1, frozen 2026-11-24 ([#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)): use cases, a verdict per requirement, the wire format with byte fixtures, sharing, fuzzing, and the owner's decisions. |
+| [`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md) | What a `spyc-jar` is and promises, in brief ([#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)). Its details are in `docs/architecture/jars/`: use cases and a verdict per requirement, a jar's lifetime, who may connect, version 1's wire format with byte fixtures, frozen 2026-11-24, and the owner's decisions. |
 | [`docs/archive/PANE_JAR_SPIKE.md`](docs/archive/PANE_JAR_SPIKE.md) | Archived — the staged spike that proved the jar, stages 0b to 6, and the freeze. |
 | [`docs/archive/JAR_PRODUCTION_PLAN.md`](docs/archive/JAR_PRODUCTION_PLAN.md) | Archived — the plan that took the jar to production, approved 2026-11-12 and revised 2026-11-15 for the upgrade step, with the owner's decisions. |
 | [`docs/archive/JAR_UPGRADE_BRIEF.md`](docs/archive/JAR_UPGRADE_BRIEF.md) | Archived — the brief for the jar's upgrade step, built before version 1 froze again on 2026-11-24. |

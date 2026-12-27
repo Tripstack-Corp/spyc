@@ -323,7 +323,6 @@ impl App {
         // The tab's agent: the hint's for a wrapper, else the command's. It
         // decides the env and the wiring; the command still runs as written.
         let kind = hint.unwrap_or_else(|| crate::agent::detect(cmd).kind());
-        let (rows, cols) = self.tab_start_size(kind);
         let shell = crate::shell::command_is_shell(cmd);
         // Build the tab metadata up front so its stable id is available to
         // inject as `SPYC_PANE_ID` (below). Option B: a `codex resume <uuid>`
@@ -349,6 +348,9 @@ impl App {
             }
             _ => {}
         }
+        info.conversation_saved =
+            (record.restoring()).is_some_and(|s| s.agent_session_id.is_some());
+        let (rows, cols) = self.tab_start_size(kind, info.feeds_strip());
         // Agent and shell panes get SPYC_MCP_SOCK + SPYC_PANE_ID in their env so
         // the `report_status` hook (a child of the agent, inheriting its env) can
         // reach this spyc instance's socket and target THIS tab by id; a shell's
@@ -424,7 +426,7 @@ impl App {
     }
 
     /// Give the active project the tab `entry`, in `slot`.
-    fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
+    pub(super) fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
         let closes = self.closes().clone();
         match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
             (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry, &closes),
@@ -440,7 +442,8 @@ impl App {
     /// `^z`/SIGTSTP, has a handler that trips the macOS false-exit), so the tab
     /// tracks the state deterministically and the divider shows 💤. The
     /// `suspended` flip + flash are pure state here; only the signal is the
-    /// `Effect` (`SignalPane`, which uses the uncatchable `SIGSTOP`). A shell
+    /// `Effect` (`SignalPane`, which uses the uncatchable `SIGSTOP`, and
+    /// undoes the flip if it can't be sent). A shell
     /// tab's `^z` is forwarded for its own job control and never reaches this.
     /// No-op (flash) on a non-unix build.
     pub(super) fn toggle_pane_suspend(&mut self) -> Vec<Effect> {
@@ -555,7 +558,7 @@ impl App {
             self.ask_of_active_tab(Prompt::simple(PromptKind::ClosePane, question));
             return;
         }
-        if self.asked_to_end_unseen() {
+        if self.asked_to_end_unseen() || self.asked_to_end_far() {
             return;
         }
         self.close_active_tab_now();
@@ -687,7 +690,8 @@ impl App {
             return;
         };
         let cmd = &tabs.active_info().command;
-        if crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex
+        if tabs.active_info().far.is_none()
+            && crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex
             && tabs.active_info().codex_home.is_none()
         {
             self.state
@@ -714,6 +718,10 @@ impl App {
         let cwd = info.cwd.clone();
         let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
         let owner = info.claim_owner.clone();
+        // SPYC-TRAP(remote-never-local): before anything of a local tab's.
+        if self.restarts_far(idx, &label) {
+            return;
+        }
         let restart = match self.restart_of(idx) {
             Ok(restart) => restart,
             Err(why) => {
@@ -721,6 +729,7 @@ impl App {
                 return;
             }
         };
+        let last = self.last_program_of(idx);
         let replaced = self.held_jar_of(idx);
         let lost = self.lost_jar_of(idx);
         between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
@@ -776,22 +785,25 @@ impl App {
         }
         // Reclaim the replaced tab's parked scrollback stream, if it had one.
         self.prune_orphaned_pager_streams();
-        let origin = self
-            .runtime
-            .project()
-            .pane_tabs
-            .as_ref()
-            .and_then(|tabs| tabs.tabs().get(idx))
-            .map(|entry| entry.info.id.clone())
-            .map(|id| self.tab_origin(&id));
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let tab = (tabs.and_then(|tabs| tabs.tabs().get(idx))).map(|e| e.info.id.clone());
+        let origin = tab.as_deref().map(|id| self.tab_origin(id));
         let shown = spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
         let note = restart.note(&shown);
         let entry = self.runtime.project_mut().pane_tabs.as_mut();
         match entry.and_then(|tabs| tabs.tabs_mut().get_mut(idx)) {
             // A stand-in's restart is said once it has started its program.
-            Some(e) if e.pane.starting() => e.info.when_started.push((note, true)),
+            Some(e) if e.pane.starting() => {
+                e.info.when_started.push((note, true));
+                e.info.last_program = last;
+            }
             Some(e) if e.pane.process_id().is_none() => {}
-            _ => self.noting_from(origin, |app| app.state.flash_info(note)),
+            _ => {
+                if let Some((last, tab)) = last.zip(tab) {
+                    self.look_for_what_it_left(last, &tab, &note);
+                }
+                self.noting_from(origin, |app| app.state.flash_info(note));
+            }
         }
     }
 

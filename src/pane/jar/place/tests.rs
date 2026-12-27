@@ -63,8 +63,8 @@ fn a_gone_sessions_terminal_is_swept() {
         stale_socket(&gone);
         let _live = std::os::unix::net::UnixListener::bind(&live).unwrap();
         for socket in [&gone, &live] {
-            super::super::session::name_terminal(socket, &crate::terminal::named::Named::default())
-                .unwrap();
+            let named = crate::terminal::named::Named::default();
+            super::super::session::name_terminal(socket, &named, None).unwrap();
         }
         let kept = |name: &str| {
             let root = crate::state::state_root().unwrap();
@@ -1498,9 +1498,10 @@ fn every_owners_hello_clears_the_start_mark_first() {
     roads.sort();
     assert_eq!(
         roads,
-        ["end_held", "end_left", "mod", "orphans", "take"].map(|f| format!("src/pane/jar/{f}.rs")),
+        ["end_held", "end_left", "mod", "orphans", "remote", "take"]
+            .map(|f| format!("src/pane/jar/{f}.rs")),
         "the roads to a jar's program: a start, a take-back, a restart's end, the end of what a \
-         start gone was to take back, a discard"
+         start gone was to take back, a discard, a remote tab's"
     );
 }
 

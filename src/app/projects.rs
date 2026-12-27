@@ -495,6 +495,7 @@ impl App {
             user_keymap,
             pane,
         );
+        project.pane.agent_hud.choice = self.state.agent_hud_said;
         project.config_key = Some((dir.clone(), anchor));
         let id = project.id;
         self.state.insert_project(project);

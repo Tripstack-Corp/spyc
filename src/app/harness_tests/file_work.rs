@@ -61,6 +61,29 @@ fn asks(app: &App, verb: &str) {
     );
 }
 
+/// `spyc attach -d` in another terminal, whose user can't see that a copy runs.
+#[test]
+fn a_session_isnt_taken_while_a_copy_runs_and_is_after() {
+    use crate::mcp_cmd::McpCommand;
+    while_copying(|app, finish| {
+        app.state.session_id = Some(7);
+        let asked = |app: &mut App| {
+            let (ask, _outcome) = crate::mcp::DetachAsk::of(7, 1);
+            app.execute_mcp_command(McpCommand::Detach { ask })
+        };
+        let during = asked(app);
+        let begun = app.runtime.handover_state.asked;
+        finish(app);
+        assert!(!begun, "refused and begun");
+        assert!(
+            matches!(&during, McpResponse::Error { message }
+                if message.contains("the copy to ") && message.ends_with(SAID)),
+            "{during:?}"
+        );
+        assert!(matches!(asked(app), McpResponse::Ok { .. }));
+    });
+}
+
 #[test]
 fn a_quit_asks_while_a_copy_runs_and_not_after() {
     while_copying(|app, finish| {

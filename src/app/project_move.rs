@@ -52,7 +52,7 @@ use std::time::{Duration, Instant};
 use super::landing::{Landing, spawn_worker};
 
 mod moved_start;
-use super::detach::{Unjarred, unread_tab};
+use super::detach::{Unjarred, not_in_its_conversation, unread_tab};
 use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
@@ -150,16 +150,19 @@ impl App {
     }
 
     /// What in project `id` would end, or not come along, if it moved: an
-    /// editor, a tab that runs outside a jar, or may, or hasn't started yet, or
-    /// what a tab's program hasn't read.
-    fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
+    /// editor, a tab that runs outside a jar, or may, or hasn't started yet here, one
+    /// not back in its conversation, or what a tab's program hasn't read.
+    pub(super) fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
         self.in_project(id, |app| {
             let project = app.runtime.project_mut();
             if project.top_overlay.is_some() || project.top_overlay_right.is_some() {
                 return Some("its editor would end; quit it first".into());
             }
             let tabs = project.pane_tabs.as_mut()?.tabs_mut();
-            if let Some(e) = tabs.iter().find(|e| e.pane.starting()) {
+            if let Some(e) = tabs
+                .iter()
+                .find(|e| e.pane.starting() && !e.waits_for_its_host())
+            {
                 return Some(format!(
                     "the tab {} is still starting",
                     e.info.shown_label()
@@ -167,6 +170,7 @@ impl App {
             }
             Unjarred::tab_in(tabs)
                 .map(|what| what.said(" and would end", ""))
+                .or_else(|| not_in_its_conversation(tabs.iter()))
                 .or_else(|| unread_tab(tabs))
         })
     }
@@ -237,7 +241,7 @@ impl App {
     /// Let project `id` go, its programs running on: end the connection to
     /// each of its jars, close its agents' MCP connections as they next speak,
     /// and drop it, its claims gone with it, and save this session without it.
-    fn let_project_go(&mut self, id: ProjectId, name: &str) {
+    pub(super) fn let_project_go(&mut self, id: ProjectId, name: &str) {
         let _step = crate::handover_fault::step();
         if id == self.state.active
             && let Some(to) = self.landing_after(id)
@@ -249,6 +253,9 @@ impl App {
             tabs.map_or(&[][..], |t| t.tabs())
                 .iter()
                 .map(|e| {
+                    if e.lets_far_go() {
+                        handover_fault::reached(Point::MoveReleased);
+                    }
                     e.pane.host.sever_jar();
                     handover_fault::reached(Point::MoveReleased);
                     e.info.id.clone()
@@ -717,7 +724,7 @@ impl App {
         // No one need be at this spyc's terminal to answer a question.
         self.unwritten_archives()
             .or_else(|| self.files_cut_short())
-            .or_else(|| self.unread_input())
+            .or_else(|| self.unread_in_jars())
     }
 }
 
@@ -787,20 +794,19 @@ fn unused_session_name(sessions: Option<&std::path::Path>) -> anyhow::Result<Str
     Ok(name)
 }
 
-/// A session name no running session in `sessions` and no saved one has.
+/// A session name no running session in `sessions` and no saved one has, nor one
+/// whose jar holds the name yet, only its spyc's exit left in it.
 fn unused_name(sessions: Option<&std::path::Path>) -> String {
     let saved: HashSet<String> = crate::state::sessions::load_manifests()
         .into_iter()
         .map(|m| m.name)
         .collect();
-    let running: HashSet<String> = sessions
-        .map_or_default(crate::pane::jar::attach::running)
-        .into_iter()
-        .flat_map(|r| [r.name, r.address])
-        .collect();
+    let held = |name: &str| {
+        sessions.is_some_and(|s| crate::pane::jar::attach::named_elsewhere(s, name, None))
+    };
     (0..64)
         .map(|_| crate::state::session_names::generate())
-        .find(|n| !saved.contains(n) && !running.contains(n))
+        .find(|n| !saved.contains(n) && !held(n))
         .unwrap_or_else(|| {
             format!(
                 "{}_{}",
@@ -915,6 +921,43 @@ mod tests {
                 "the detached session's jar {jar} runs on after the stop"
             );
         });
+    }
+
+    /// A session whose spyc has quit holds its name for as long as its jar keeps
+    /// that exit: a detached project is given another, or its session couldn't
+    /// start.
+    #[test]
+    fn a_name_an_ended_sessions_jar_holds_isnt_given_to_a_detached_project() {
+        let dir = crate::pane::jar::test_dir::TestDir::new("jen");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::test_dir::built_jar(),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc/jars")],
+            tokens: dir.path().join("tokens"),
+            hold: Duration::from_secs(1),
+            repaint_hold: Duration::from_secs(1),
+        };
+        let argv = vec!["true".into()];
+        let started =
+            crate::pane::jar::session::start(Some(place), "ENDED_NAME", argv, dir.path(), (24, 80));
+        let socket = started.expect("a session's jar");
+        crate::patience::until("its spyc to end", Duration::from_millis(20), || {
+            spyc_jar::client::describe(&socket)
+                .is_ok_and(|said| said.iter().any(|(k, _)| k == "exit"))
+        });
+        let sessions = socket.parent().unwrap();
+        assert!(
+            crate::pane::jar::attach::running(sessions).is_empty(),
+            "premise: no session runs"
+        );
+        let name = crate::state::with_state_root(&dir.path().join("state"), || {
+            crate::state::session_names::FORCED.with(|f| {
+                (f.borrow_mut()).extend(["ENDED_NAME", "FREE_NAME"].map(String::from));
+            });
+            let name = unused_session_name(Some(sessions)).expect("a name");
+            crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+            name
+        });
+        assert_eq!(name, "FREE_NAME");
     }
 
     /// A place for jars in `dir` whose jar stops at its `lock-taken` pause

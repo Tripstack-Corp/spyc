@@ -413,6 +413,10 @@ pub enum McpCommand {
     /// question to name (`spyc/unwritten`):
     /// `{"archives": [{"path": …, "state": …}, …]}` ([`UnwrittenArchive`]).
     UnwrittenArchives,
+    /// `spyc attach -d` asks this spyc, in no session jar, to hand its session
+    /// to one (`spyc/detach`), as `^d` does: answered once the handover is
+    /// asked for, or why not, and `ask` is told how it went.
+    Detach { ask: crate::mcp::DetachAsk },
     /// Another spyc's look for jars no spyc owns asks whether this spyc holds
     /// the jars at `sockets` (`spyc/holds`, #2037): its saved session lists
     /// each, and each says it has no owner. Answered `{"holds": [bool, …]}`,

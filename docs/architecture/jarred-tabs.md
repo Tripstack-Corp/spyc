@@ -2,6 +2,10 @@
 
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's side of a jar.
 
+This page is for changing how spyc uses its jars. What a jar is and promises
+any client is in [the jar's overview](../JAR_PROTOCOL.md) and the pages it links
+to.
+
 ## spyc upgrades its jars one at a time, between turns
 
 A jar replaces its binary only when spyc asks (R33), and spyc asks only for its
@@ -144,6 +148,16 @@ setting alike: nothing decides what a build does by its version
   landed would leave the jar told nothing, named by a directory. The jar
   keeps them when its owner goes: after a crash, `spyc --jars`
   (`jar::listing`, which only reads) names an orphaned tab by them.
+- **A jar is told that its program is stopped** (`suspended`, R18), since the
+  saved session, written later or not at all, can't say so of a program that
+  outlives it. `jar::Signals::send` tells it `yes` before the `STOP` and
+  nothing after the `CONT`, whoever sends them (`^z`, `:pause`, `:fg`). A take-back
+  asks for the word on the thread that asks who turned the kitty flags on, so
+  a busy jar holds up no tab, and `App::settle_stopped_programs` marks the
+  tab or task. A spyc killed between the word and the signal, somebody else's
+  `CONT` or an older spyc's, which clears no word, leaves a program that runs shown
+  as stopped: one `^z` mends it. The other order would show a stopped one
+  as running, which takes two, and would let typed keys go to it.
 - **A `!` capture runs in a jar too** (S2c, `src/app/capture_starts.rs`),
   started off the loop as a tab's is: the capture opens on a stand-in host
   that prints nothing, and the jar's host takes its place when it lands, in

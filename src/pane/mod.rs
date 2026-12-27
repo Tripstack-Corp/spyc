@@ -34,6 +34,7 @@ pub mod closes;
 pub mod earlier;
 #[cfg(unix)]
 mod end_wake;
+pub mod in_hand;
 mod in_turn;
 pub mod jar;
 mod kitty;
@@ -78,7 +79,7 @@ use waits::Waits;
 /// An opaque wake callback the parser worker fires when new output arrives,
 /// so the unified event loop can sleep instead of polling the pane.
 /// `crate::app` builds the closure (capturing its `msg_tx` clone + the pane's
-/// `SinkId`) and hands it in at `adopt`; the worker only ever sees `dyn Fn()`
+/// `SinkId`) and hands it in at `adopt_on`; the worker only ever sees `dyn Fn()`
 /// and never names `app::Message` — the pane → app layering stays
 /// one-directional. Tests pass `Arc::new(|| {})`.
 pub type PaneWake = Arc<dyn Fn() + Send + Sync>;
@@ -95,7 +96,7 @@ pub struct Pane {
     pub host: PtyHost,
     /// Terminal emulator parser — keeps the cell grid we render.
     /// v1.50.84: shared with the parser worker thread via Mutex.
-    /// The worker thread (spawned in `adopt`) consumes bytes from
+    /// The worker thread (`adopt_on`'s) consumes bytes from
     /// the reader-thread channel and parses them into this state;
     /// the main thread locks it to read the grid, and for a draw only
     /// to copy out what changed ([`Pane::with_frame`]).
@@ -177,11 +178,16 @@ impl Pane {
     /// task's captured output), and the pty keeps running through the
     /// transition.
     ///
-    /// Takes the byte-event receiver out of the host and spawns a parser
-    /// worker thread. The thread owns the receiver and consumes bytes into
+    /// Takes the byte-event receiver out of the host and gives it to the parser
+    /// worker, on `thread`. The thread owns the receiver and consumes bytes into
     /// the (mutex-wrapped) parser. Main thread reads grid state via
     /// `with_screen` / `with_screen_mut`.
-    pub fn adopt(mut host: PtyHost, parser: PaneEngine, wake: PaneWake) -> Self {
+    pub fn adopt_on(
+        thread: in_hand::ParserThread,
+        mut host: PtyHost,
+        parser: PaneEngine,
+        wake: PaneWake,
+    ) -> Self {
         let modes = parser.modes().clone();
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
@@ -225,9 +231,8 @@ impl Pane {
         };
         #[cfg(test)]
         let waits = Arc::clone(&opts.waits);
-        let handle = thread::spawn(move || {
-            parser_worker(rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
-        });
+        let work = (rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
+        let handle = thread.0.give(work);
         let bell = host.bell();
         Self {
             host,
@@ -514,12 +519,29 @@ impl Pane {
     /// The thread dies with the process, so a quit and a handover wait for
     /// what `closes` still ends. `what` names the tab for them.
     pub fn shutdown_detached(mut self, grace: std::time::Duration, what: String, closes: &Closes) {
+        self.leave_its_start();
+        closes.end_off_loop(grace, what, closes::Closed::Pane(Box::new(self)));
+    }
+
+    /// [`Self::shutdown_detached`] for a tab on another host, `far` what it
+    /// may run there.
+    pub fn shutdown_far_detached(
+        mut self,
+        grace: std::time::Duration,
+        what: String,
+        closes: &Closes,
+        far: jar::remote::FarTab,
+    ) {
+        self.leave_its_start();
+        closes.end_far_off_loop(grace, what, self, far);
+    }
+
+    fn leave_its_start(&mut self) {
         if self.starting {
             // The worker starting it sees the tab go now, not once the
             // thread below has dropped it (`jar::Watch::wanted`).
             self.try_kill();
         }
-        closes.end_off_loop(grace, what, closes::Closed::Pane(Box::new(self)));
     }
 
     /// The visible-grid text of a selection, for a clipboard copy; see
@@ -573,47 +595,6 @@ impl Pane {
     pub fn with_screen_mut<R, F: FnOnce(&mut PaneScreen) -> R>(&self, f: F) -> R {
         let mut guard = self.lock_parser();
         f(engine::Engine::screen_mut(&mut *guard))
-    }
-
-    /// True when the child has switched to the xterm alternate screen
-    /// (`\e[?1049h` or `\e[?47h`). Full-screen TUIs (codex, claude
-    /// post-startup, vim, htop, lazygit) live there. Content drawn in
-    /// alt-screen never enters main-screen scrollback, so spyc's
-    /// `^a v` scroll-back has nothing to show in that mode — callers
-    /// can flash a hint pointing the user at the app's own history
-    /// viewer instead.
-    pub fn is_alternate_screen(&self) -> bool {
-        self.modes.get().alternate_screen
-    }
-
-    /// Has the child enabled bracketed-paste mode (DECSET 2004)? Gates paste
-    /// wrapping: claude/codex/a shell with the mode on want the `\e[200~`…`\e[201~`
-    /// markers; a plain shell that never turned it on (e.g. a remote `/bin/sh`
-    /// over ssh) would take those bytes as literal input.
-    pub fn bracketed_paste_enabled(&self) -> bool {
-        self.modes.get().bracketed_paste
-    }
-
-    /// Has the child asked for mouse reporting, and in which protocol/encoding?
-    ///
-    /// The gate on forwarding: when the mode is `None` the child never opted in,
-    /// and the escape bytes would land as literal input at its prompt — the same
-    /// failure [`Self::bracketed_paste_enabled`] exists to prevent (#170).
-    pub fn mouse_protocol(&self) -> (engine::MouseMode, engine::MouseEncoding) {
-        self.modes.get().mouse
-    }
-
-    /// True when the child requested any mouse reporting.
-    pub fn wants_mouse(&self) -> bool {
-        self.mouse_protocol().0 != engine::MouseMode::None
-    }
-
-    /// Has the child switched its cursor keys to application mode (DECCKM,
-    /// `\e[?1h`)? Selects the SS3 arrow form in [`input::encode_key`] — a strict
-    /// child in this mode drops the CSI form, which presents as a pane whose
-    /// arrows do nothing while bare control bytes (`^C`) still land.
-    pub fn application_cursor(&self) -> bool {
-        self.modes.get().application_cursor
     }
 
     /// Return visible screen content as individual lines (plain text,

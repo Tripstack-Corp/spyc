@@ -24,7 +24,13 @@ impl TabInfo {
     /// The agent the tab was launched as: its `agent_hint`, else the one its
     /// command names. What restore and restart bring back, so a shell tab
     /// running an agent is saved as its shell.
+    ///
+    /// A tab on another host has none here: its agent's files, hooks and
+    /// conversations are that host's.
     pub fn launched_agent(&self) -> &'static dyn crate::agent::AgentProfile {
+        if self.far.is_some() {
+            return crate::agent::profile_for(crate::state::sessions::AgentKind::Other);
+        }
         self.agent_hint.map_or_else(
             || crate::agent::detect(&self.command),
             crate::agent::profile_for,

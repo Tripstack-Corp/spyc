@@ -139,6 +139,11 @@ impl App {
     /// else asked. Whether it was either; a live tab is left to the usual
     /// confirm, and one that saw its program exit starts again.
     pub(in crate::app) fn asked_to_restart_beside_its_jar(&mut self) -> bool {
+        // SPYC-TRAP(remote-never-local): what this machine shows of a jar says
+        // nothing of one on another host.
+        if let Some(asked) = self.asked_to_restart_far() {
+            return asked;
+        }
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return false;
         };

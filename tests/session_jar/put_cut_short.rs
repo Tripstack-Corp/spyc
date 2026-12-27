@@ -24,7 +24,7 @@ fn names(dir: &Path) -> Vec<String> {
 const ENDS: [Option<Signal>; 3] = [Some(Signal::HUP), Some(Signal::TERM), None];
 
 /// End `spyc`, and wait until it is at it: it has given its terminal back, or has
-/// gone, as a signal that comes while it draws may not get to give that back.
+/// gone, its second over before the terminal had taken that.
 fn end(spyc: &mut Attached, how: Option<Signal>) {
     if let Some(signal) = how {
         send_signal(spyc.child.process_id().expect("its pid"), signal);
@@ -73,6 +73,10 @@ fn a_put_cut_short_leaves_no_part_and_keeps_the_item() {
         let (mut spyc, _held) = at(&dirs, PUT, b"p", Has::TheTime);
         end(&mut spyc, how);
         let _ = spyc.exit();
+        assert!(
+            spyc.text().contains("\x1b[?1049l"),
+            "{how:?}: not given back"
+        );
         assert_eq!(names(&dirs.project), [] as [&str; 0], "{how:?}");
         assert_eq!(names(&dirs.state.join("spyc/inventory")).len(), 2);
     }
@@ -140,13 +144,7 @@ fn undone(dirs: &Dirs, thing: &Path, many: bool, len: u64) {
 /// still in the graveyard, none. Beside it there is nothing, or, when spyc had but a
 /// second, what the undo made its files in, which goes with the next one.
 fn an_undo_cut_short(many: bool, has: Has) {
-    // A signal may stop spyc's loop with a lock that the undo's thread then waits for,
-    // which only the second ends. `fs::ops`' own tests have a signal with no such loop.
-    let ends = match has {
-        Has::ASecond => &ENDS[..],
-        Has::TheTime => &[None],
-    };
-    for &how in ends {
+    for how in ENDS {
         let dirs = Dirs::new();
         let thing = thing(&dirs, many);
         let len = std::fs::metadata(&thing).unwrap().len();
@@ -183,13 +181,31 @@ fn an_undo_of_a_folder_cut_short_leaves_all_of_it_or_none() {
 }
 
 #[test]
-fn a_quit_given_the_time_takes_an_undo_of_a_large_file_along() {
+fn a_spyc_given_the_time_takes_an_undo_of_a_large_file_along() {
     an_undo_cut_short(false, Has::TheTime);
 }
 
 #[test]
-fn a_quit_given_the_time_takes_an_undo_of_a_folder_along() {
+fn a_spyc_given_the_time_takes_an_undo_of_a_folder_along() {
     an_undo_cut_short(true, Has::TheTime);
+}
+
+/// The terminal is the shell's again before the undo has gone: what is typed then is
+/// no command to spyc.
+#[test]
+fn a_spyc_that_has_given_its_terminal_back_obeys_no_key() {
+    let dirs = Dirs::new();
+    let thing = thing(&dirs, false);
+    removed(&dirs, &thing);
+    let (mut spyc, held) = at(&dirs, UNDO, b":undo\r", Has::TheTime);
+    end(&mut spyc, Some(Signal::TERM));
+    // Enter as a terminal's own keyboard protocol sends it, then a line's end, which the
+    // shell's settings wait for.
+    spyc.type_keys(b"!touch made\x1b[13u\n");
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+    assert_eq!(spyc.exit().exit_code(), 128 + 15);
+    assert_eq!(names(&dirs.project), [] as [&str; 0]);
 }
 
 /// What a killed spyc's undo had of a folder goes with the next one, which

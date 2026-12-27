@@ -35,6 +35,15 @@ pub fn counting() -> (Jar, Client, Seen) {
     counting_in(Jar::start(&[], &counter()))
 }
 
+/// [`counting`], in a jar that keeps the parked validation's own limit.
+pub fn counting_with_the_parked_limit() -> (Jar, Client, Seen) {
+    counting_in(Jar::start_env(
+        &[parked_validation_limit()],
+        &[],
+        &counter(),
+    ))
+}
+
 /// [`counting`], in `jar`, which runs [`counter`].
 pub fn counting_in(mut jar: Jar) -> (Jar, Client, Seen) {
     let mut owner = jar.connect(Role::Owner);
@@ -240,6 +249,61 @@ fn a_first_run_slower_than_a_parked_validation_still_upgrades() {
     assert_program_survives(&mut jar, owner, "a slow first run");
 }
 
+/// (1b) A second check of a good binary that takes longer than a parked
+/// validation may, as a slow machine's does (#2042), refuses no test's
+/// upgrade: a test's jar has both checks' limits stretched (`STRETCHED`).
+/// A second jar, which keeps the parked limit, tells when this one's check
+/// has run past it: its own check begins after this one's and never ends, so
+/// once it has answered busy, this one's has run longer than the limit too.
+#[test]
+fn a_slow_second_check_still_upgrades() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let (mut control, mut control_owner, mut control_seen) = counting_with_the_parked_limit();
+    let held_check = |jar: &Jar| {
+        let dir = jar.dir.path();
+        let (calls, go) = (dir.join("validations"), dir.join("go"));
+        let step = on_call(&calls, 2, &held_until(&go));
+        let binary = jar_script(
+            dir,
+            "jar-slow-second",
+            &format!("validate-handover) {step};;"),
+        );
+        (binary, calls, go)
+    };
+    let (slow, calls, go) = held_check(&jar);
+    let (late, _, _) = held_check(&control);
+    let (answer, told) = std::thread::scope(|s| {
+        // Twice, as this answer comes only after the second jar's.
+        let asked = s.spawn(|| upgrade_answer(&mut owner, &mut seen, &slow, 2 * UPGRADE_AT_MOST).0);
+        let mut patience = Patience::new("the second check to begin");
+        while std::fs::read_to_string(&calls).map_or(true, |n| n.trim() != "2") {
+            patience.tick(String::new);
+            // Its owner reads on meanwhile, or it loses its lease.
+            count_on(&mut control_owner, &mut control_seen, 1, "before its ask");
+        }
+        let (told, _) = upgrade_answer(
+            &mut control_owner,
+            &mut control_seen,
+            &late,
+            UPGRADE_AT_MOST,
+        );
+        std::fs::write(&go, "").expect("let the second check go on");
+        (asked.join().expect("the upgrade's answer"), told)
+    });
+    assert_eq!(
+        reason_of(told.as_ref()),
+        Some(reason::UPGRADE_BUSY),
+        "premise: a second check held as long is past the limit: {told:?}"
+    );
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "a good binary, only slow to check, takes over on the one ask: {answer:?}"
+    );
+    assert_unbroken(&seen);
+    assert_program_survives(&mut jar, owner, "a slow second check");
+    assert_program_survives(&mut control, control_owner, "a second check past its limit");
+}
+
 /// (2) A parked validation that outlasts its limit refuses the upgrade as
 /// busy (worth asking again), not rejected: the binary is good, the jar
 /// only couldn't wait for it parked. The refusal comes while the stalled
@@ -248,7 +312,7 @@ fn a_first_run_slower_than_a_parked_validation_still_upgrades() {
 /// goes through.
 #[test]
 fn a_parked_validation_past_its_limit_is_busy_and_a_retry_succeeds() {
-    let (mut jar, mut owner, mut seen) = counting();
+    let (mut jar, mut owner, mut seen) = counting_with_the_parked_limit();
     let calls = jar.dir.path().join("validations");
     let go = jar.dir.path().join("go");
     let slow_parked = jar_script(
@@ -280,7 +344,7 @@ fn a_parked_validation_past_its_limit_is_busy_and_a_retry_succeeds() {
 /// ended, and the jar serves on.
 #[test]
 fn a_parked_validator_that_never_answers_is_busy_and_ended_with_its_group() {
-    let (mut jar, mut owner, mut seen) = counting();
+    let (mut jar, mut owner, mut seen) = counting_with_the_parked_limit();
     let calls = jar.dir.path().join("validations");
     let pidfile = jar.dir.path().join("validator-child.pid");
     let hung = jar_script(
@@ -332,7 +396,7 @@ fn late_checks(dir: &Path, go: &Path) -> [(&'static str, PathBuf); 2] {
 /// (#1780).
 #[test]
 fn a_check_past_its_limit_says_so_and_blames_no_binary() {
-    let (mut jar, mut owner, mut seen) = counting();
+    let (mut jar, mut owner, mut seen) = counting_with_the_parked_limit();
     let dir = jar.dir.path().to_path_buf();
     let go = dir.join("go");
     for (name, binary) in late_checks(&dir, &go) {
@@ -367,7 +431,7 @@ fn a_check_past_its_limit_says_so_and_blames_no_binary() {
 /// same binary, asked for again, upgrades the jar (#1780).
 #[test]
 fn a_binary_whose_check_was_late_upgrades_when_asked_again() {
-    let (mut jar, mut owner, mut seen) = counting();
+    let (mut jar, mut owner, mut seen) = counting_with_the_parked_limit();
     let dir = jar.dir.path().to_path_buf();
     for (name, binary) in late_checks(&dir, &dir.join("go")) {
         let (answer, _) = upgrade_answer(&mut owner, &mut seen, &binary, Duration::from_secs(60));

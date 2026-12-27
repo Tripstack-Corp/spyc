@@ -657,10 +657,9 @@ impl SshHost {
         found
     }
 
-    /// Fault point: kill the far side of the connection, as a link that
-    /// dies does, and wait for the master to see it. Every forward goes
-    /// with it; [`Self::reconnect`] brings them back.
-    pub fn kill_link(&mut self) {
+    /// Fault point: kill the far side of every connection, as a link that
+    /// drops does, and leave each master to find out.
+    pub fn drop_link(&self) {
         let far = self.far_end_pids();
         assert!(
             !far.is_empty(),
@@ -670,6 +669,12 @@ impl SshHost {
         for &pid in &far {
             signal(pid, rustix::process::Signal::KILL);
         }
+    }
+
+    /// Fault point: [`Self::drop_link`], and wait for the master to see it.
+    /// Every forward goes with it; [`Self::reconnect`] brings them back.
+    pub fn kill_link(&mut self) {
+        self.drop_link();
         let mut master = self.master.take().expect("premise: a connection is up");
         let mut patience = Patience::new("ssh's master to end with its link");
         while master.try_wait().ok().flatten().is_none() {

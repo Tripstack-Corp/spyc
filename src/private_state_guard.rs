@@ -252,6 +252,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the jars' socket directories in the runtime directory, made 0700 and checked with private_dir, and a failed jar's record there",
     ),
     (
+        "src/pane/jar/remote/forwards.rs",
+        "DirBuilder::new().mode(0o700)",
+        "the directory the forwards to other hosts' jars listen in, beside the jars' in the runtime directory, made 0700 and checked with private_dir",
+    ),
+    (
         "src/context.rs",
         "crate::fs::write_atomic_unsynced(path",
         "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files: write_atomic_unsynced's 0600 file put in place whole",

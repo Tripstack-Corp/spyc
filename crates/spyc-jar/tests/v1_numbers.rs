@@ -4,8 +4,8 @@
 //! a frame carries one signal and one reason, so two that swapped numbers
 //! would pass it while a jar released with version 1 read each as the other.
 //! Here every number is written out beside its name and checked both ways, as
-//! `docs/JAR_PROTOCOL.md` gives it; each table names the part of that text it
-//! holds. A number here never changes: another number is a later version.
+//! `docs/architecture/jars/wire-v1.md` gives it; each table names the part of
+//! that text it holds. A number here never changes: another number is a later version.
 use std::time::Duration;
 
 use spyc_jar::proto::{self, JarSignal, Msg, ReadError, Role, Snapshot, reason};

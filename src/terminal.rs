@@ -10,7 +10,9 @@ mod image_probe;
 pub mod looks;
 pub mod named;
 pub mod reply_strings;
+mod signal_end;
 pub mod stranded;
+pub mod taken;
 mod typed_early;
 
 use std::io;
@@ -35,6 +37,9 @@ use crate::term_title;
 
 pub use ask::ask_at_start;
 pub use named::Named;
+pub use signal_end::{
+    install_signal_handlers, interrupts, leave_terminate_to_a_wait, stop_if_ending,
+};
 
 pub type Tui = Terminal<CrosstermBackend<crate::term_out::TermOut>>;
 
@@ -271,14 +276,13 @@ fn mouse_mode_seq(capture: bool) -> String {
 }
 
 /// Everything [`restore_terminal`] writes, precomputed at startup, and as
-/// each terminal attaches, so the SIGTERM/SIGHUP handler can restore the
-/// terminal with one `write`: outside tmux, then in it.
+/// each terminal attaches, for the SIGTERM/SIGHUP handler (`signal_end`):
+/// outside tmux, then in it.
 ///
 /// SPYC-TRAP(signal-teardown-precomputed): built here, never inside the
 /// handler. A signal handler may only call async-signal-safe functions, and
 /// building this calls into crossterm's formatting and asks whether the
-/// terminal is tmux — neither is safe there. Nothing but `write` +
-/// `tcsetattr` + `_exit` may run in the handler itself.
+/// terminal is tmux — neither is safe there.
 static RESTORE_SEQ: [std::sync::OnceLock<String>; 2] = [const { std::sync::OnceLock::new() }; 2];
 
 /// Which of [`RESTORE_SEQ`] is the terminal's: the second in tmux, whose
@@ -296,13 +300,13 @@ static ORIGINAL_TERMIOS: std::sync::OnceLock<libc::termios> = std::sync::OnceLoc
 /// restore, non-blocking (`own_terminal`).
 ///
 /// SPYC-TRAP(restore-write-never-waits): the teardown writes through this,
-/// never standard output. A terminal that stopped reading takes what fits and
-/// the handler goes on to its `_exit`; written to standard output, it waited
-/// in the write, and a takeover's SIGTERM never ended a client whose terminal
-/// had stalled (#2189).
+/// never standard output. A write the terminal has no room for is refused, and
+/// tried again for as long as the handler has; written to standard output, it
+/// waited in the write, and a takeover's SIGTERM never ended a client whose
+/// terminal had stalled (#2189).
 static RESTORE_OUT: std::sync::OnceLock<std::os::fd::OwnedFd> = std::sync::OnceLock::new();
 
-/// The line [`signal_terminate`] leaves on the terminal for a SIGTERM, built
+/// The line the signal teardown leaves on the terminal for a SIGTERM, built
 /// with [`RESTORE_SEQ`]: `spyc attach`'s, which says why it ended (#2191).
 static TERMINATED_SAYS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -340,14 +344,16 @@ fn terminal_path(_out: &io::Stdout) -> Option<std::path::PathBuf> {
 
 /// The escape sequence that undoes every mode spyc sets: what quit, a panic,
 /// a signal and `^d` in spyc's own jar each write, so none can lack one. It
-/// ends the synchronized update a frame may have left open.
+/// ends the synchronized update a frame may have left open, and first the string
+/// (a title, an image) that a frame cut short may have: tmux takes nothing else
+/// for a string's end, and a terminal outside one takes it for nothing.
 ///
 /// A function so a test can read the bytes: `restore_terminal` takes `&mut
 /// Tui`, which no test can construct.
 fn terminal_restore_seq() -> String {
     use crossterm::Command as _;
-    let mut s = String::new();
-    // First: a spyc ended mid-frame leaves the terminal holding output until
+    let mut s = String::from("\x1b\\");
+    // Then: a spyc ended mid-frame leaves the terminal holding output until
     // its own timeout.
     let _ = crossterm::terminal::EndSynchronizedUpdate.write_ansi(&mut s);
     let _ = PopKeyboardEnhancementFlags.write_ansi(&mut s);
@@ -363,164 +369,6 @@ fn terminal_restore_seq() -> String {
     s
 }
 
-/// Set while spyc waits for its own jar at start (`pane::jar::session`): a
-/// SIGTERM then stops that wait, which says where the jar is, and doesn't
-/// end spyc in [`signal_terminate`].
-static TERMINATE_STOPS_A_WAIT: AtomicBool = AtomicBool::new(false);
-
-/// Leave SIGTERM to spyc's wait for its own jar, or take it back.
-pub fn leave_terminate_to_a_wait(on: bool) {
-    TERMINATE_STOPS_A_WAIT.store(on, Ordering::SeqCst);
-}
-
-/// No-op handler for SIGINT / SIGQUIT. Replaces the default
-/// "terminate-the-process" disposition so spyc can survive a stray
-/// `^C` (or `^\`) that arrives while raw mode is off and the kernel
-/// is generating signals from tty input.
-// Intentionally empty -- we want SIGINT/SIGQUIT to be a no-op
-// for spyc, NOT inherited as SIG_IGN by children. Can't be const
-// since extern "C" fn pointers don't work with const-fn.
-#[allow(clippy::missing_const_for_fn)]
-extern "C" fn signal_noop(_: libc::c_int) {}
-
-/// Restore the terminal, then die, for signals that mean "terminate": SIGTERM
-/// (`pkill spyc`, a service manager, an OOM-adjacent kill) and SIGHUP (the
-/// terminal closed, or a logout).
-///
-/// Without this the default disposition kills spyc with no cleanup, handing the
-/// shell back on the alt screen, in raw mode, and — since `[mouse] capture`
-/// defaults on — with `?1000h` still armed, so every pointer move and click
-/// emits escape garbage into the shell for the rest of the session.
-///
-/// The remote hosts' ssh masters end with it, first: each is in a session of
-/// its own, which no hangup of the terminal reaches.
-///
-/// Async-signal-safe by construction: a signal to each master (one still being
-/// started waited for, two seconds at most), two atomic reads, a `write` each of at most two strings built at startup
-/// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, the folder of each copy still running
-/// removed (`fs::ops::take_away_running`), then `_exit`. No allocation, no locks, no stdio (`exit`
-/// would run atexit handlers and flush buffers — neither is safe here).
-extern "C" fn signal_terminate(sig: libc::c_int) {
-    // A stop of spyc's wait for its own jar: signal-hook's handler calls this
-    // one first, then hands the signal to that wait.
-    if sig == libc::SIGTERM && TERMINATE_STOPS_A_WAIT.load(Ordering::SeqCst) {
-        return;
-    }
-    crate::remote::own_session::end_from_a_signal_handler();
-    // SAFETY: the only calls here are `write`, `tcsetattr`, `signal`, `alarm`,
-    // `_exit` and those of `take_away_running`, all async-signal-safe. The statics are read-only by now; an
-    // uninitialized one (signal before `setup_terminal`) just skips its step.
-    unsafe {
-        let in_tmux = RESTORE_IN_TMUX.load(Ordering::SeqCst);
-        let out = RESTORE_OUT
-            .get()
-            .map_or(libc::STDOUT_FILENO, std::os::fd::AsRawFd::as_raw_fd);
-        // Best-effort: a partial or failed write can't be retried safely, and
-        // we're about to exit regardless.
-        if let Some(seq) = RESTORE_SEQ[usize::from(in_tmux)].get() {
-            libc::write(out, seq.as_ptr().cast::<libc::c_void>(), seq.len());
-        }
-        if let Some(said) = TERMINATED_SAYS.get().filter(|_| sig == libc::SIGTERM) {
-            libc::write(out, said.as_ptr().cast::<libc::c_void>(), said.len());
-        }
-        if let Some(termios) = ORIGINAL_TERMIOS.get() {
-            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, termios);
-        }
-        // The one step here that waits, on a copy and the disk it goes to: last, and
-        // ended after a second, which another signal doesn't begin again.
-        ENDED_BY.store(sig, Ordering::SeqCst);
-        if !ENDED_IN_TIME.load(Ordering::SeqCst) {
-            let late = signal_late as *const () as libc::sighandler_t;
-            libc::signal(libc::SIGALRM, late);
-            libc::alarm(1);
-            ENDED_IN_TIME.store(true, Ordering::SeqCst);
-        }
-        crate::fs::ops::take_away_running();
-        // 128 + signum is the shell's own convention for death by signal.
-        libc::_exit(128 + sig);
-    }
-}
-
-/// The signal [`signal_terminate`] ends spyc for.
-static ENDED_BY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-/// Set once the alarm that bounds [`signal_terminate`]'s wait is, and from the start
-/// when a test asks for none (`fs::ops::untimed`).
-static ENDED_IN_TIME: AtomicBool = AtomicBool::new(false);
-
-/// `SIGALRM` once [`signal_terminate`] has waited long enough: die without the rest.
-extern "C" fn signal_late(_: libc::c_int) {
-    // SAFETY: `_exit` is async-signal-safe.
-    unsafe { libc::_exit(128 + ENDED_BY.load(Ordering::SeqCst)) }
-}
-
-/// Install no-op handlers for SIGINT and SIGQUIT so spyc never dies
-/// from a Ctrl+C / Ctrl+\ that wasn't intended for it, plus SIG_IGN
-/// for SIGTTOU so the post-child `tcsetpgrp` restore succeeds.
-///
-/// **The bug this fixes:** spyc runs in raw mode, where the kernel's
-/// tty signal generation (`ISIG`) is disabled and `^C` arrives as a
-/// regular key event. But `p` → `$PAGER`, `v` → `$EDITOR`, and `;`
-/// foreground commands all call `suspend_tui` first, which restores
-/// canonical mode + `ISIG`. Now a `^C` from the tty driver is sent
-/// as `SIGINT` to the *foreground process group* of the controlling
-/// terminal — which is spyc's process group, since the child
-/// inherited it. Both spyc and the child receive the signal:
-///   - The child (less, vim) installs its own `SIGINT` handler at
-///     startup and treats it as "interrupt current operation" (less
-///     stops counting lines, vim cancels current input).
-///   - spyc, with the default disposition, *terminates*. The tty
-///     session leader exits, the kernel sends `SIGHUP` to remaining
-///     foreground processes, less + sh die too. From the user's
-///     perspective: "spyc died on ^C in less."
-///
-/// Fix: install a custom no-op handler for SIGINT (and SIGQUIT for
-/// the same reason). spyc receives the signal, ignores it. Per
-/// POSIX `execve(2)` semantics, custom handlers are reset to
-/// `SIG_DFL` in the child, so the child receives the signal with
-/// normal disposition and handles it correctly. (Pure `SIG_IGN`
-/// would inherit across exec, breaking the child's signal handling.)
-///
-/// SIGTTOU is raised on a process not in the FG process group when
-/// it calls `tcsetpgrp()`. We use `tcsetpgrp` to hand tty foreground
-/// to/from children for `p` / `v` / `;` takeovers — the *restore*
-/// call after the child exits comes from a process that's no longer
-/// the FG group. POSIX `tcsetpgrp(3)` succeeds in that situation
-/// only if SIGTTOU is **blocked or ignored**. A custom Rust handler
-/// (signal-hook style) does NOT satisfy this: the kernel still
-/// delivers SIGTTOU, the syscall returns `EINTR`, and the FG group
-/// stays pointed at the dead child's group — leaving spyc unable to
-/// read stdin without first being SIGTTIN'd. So we use raw `SIG_IGN`
-/// here. An ignored signal stays ignored across exec, so it is put back at
-/// its default before a program runs: a foreground child's in the child, once
-/// it holds the terminal (`app::proc::take_terminal_in_child`, #1718), a
-/// jarred program's by its jar (SPYC-TRAP `jar-program-ttou-default`). A tab
-/// without a jar runs with it ignored.
-pub fn install_signal_handlers() {
-    // Here, since the handler can't ask.
-    if crate::fs::ops::untimed() {
-        ENDED_IN_TIME.store(true, Ordering::SeqCst);
-    }
-    // Signal handler installation is not exposed safely through `rustix` /
-    // `signal-hook` for our exact need (SIG_IGN inheritance for SIGTTOU) — see
-    // the function-level doc above.
-    // SAFETY: each disposition is `SIG_IGN` or an `extern "C" fn(c_int)`, and
-    // both handlers are async-signal-safe (see `signal_terminate`).
-    unsafe {
-        // libc::signal returns the previous handler; we don't care
-        // about it. SIG_ERR ⇒ failure, but on a sane Unix this
-        // doesn't fail for a regular handler install.
-        let h = signal_noop as *const () as libc::sighandler_t;
-        libc::signal(libc::SIGINT, h);
-        libc::signal(libc::SIGQUIT, h);
-        libc::signal(libc::SIGTTOU, libc::SIG_IGN);
-        // SIGTERM / SIGHUP mean "terminate" and must not skip the terminal
-        // restore — see `signal_terminate`.
-        let t = signal_terminate as *const () as libc::sighandler_t;
-        libc::signal(libc::SIGTERM, t);
-        libc::signal(libc::SIGHUP, t);
-    }
-}
-
 /// Take the terminal for the TUI. Nothing is asked of it here: the one probe
 /// asks everything ([`ask_at_start`]).
 pub fn setup_terminal() -> Result<Tui> {
@@ -528,7 +376,7 @@ pub fn setup_terminal() -> Result<Tui> {
     // `$NO_COLOR` is `ui::color_depth`'s to settle, not crossterm's.
     crossterm::style::force_color_output(true);
 
-    enable_raw_mode()?;
+    set_modes(enable_raw_mode)?;
     let mut stdout = io::stdout();
     execute!(
         stdout,
@@ -562,7 +410,7 @@ pub fn setup_terminal() -> Result<Tui> {
 
 /// Stash what the signal teardown needs BEFORE the terminal is touched: the
 /// pre-raw termios, and the restore string (built here because the handler may
-/// not build it — see `signal_terminate`).
+/// not build it — see `signal_end`).
 fn stash_restore() {
     let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
     // SAFETY: `termios` is a writable `libc::termios`.
@@ -625,6 +473,13 @@ fn crossterm_tty() -> io::Result<std::os::fd::OwnedFd> {
     Ok(std::fs::File::open("/dev/tty")?.into())
 }
 
+/// Set modes that a signal's handler undoes, never after it has (`signal_end`): one
+/// that comes to another thread waits for this one.
+fn set_modes<T>(set: impl FnOnce() -> T) -> T {
+    let _elsewhere = crate::signals_elsewhere::SignalsElsewhere::now();
+    spyc_jar::last_word::set_modes(set)
+}
+
 /// Set the terminal raw, whatever crossterm believes, never by way of its line
 /// mode: a line holds 4095 bytes on Linux, and the terminal drops what is
 /// typed past them (#2620).
@@ -646,8 +501,10 @@ fn set_raw(tty: impl std::os::fd::AsFd) -> io::Result<()> {
 /// holds one of spyc's whatever the shell did to it. Mouse reporting and key
 /// event types come back through their reconciles.
 pub fn continued(terminal: &mut Tui) -> Result<()> {
-    enable_raw_mode()?;
-    set_raw(crossterm_tty()?)?;
+    set_modes(|| -> io::Result<()> {
+        enable_raw_mode()?;
+        set_raw(crossterm_tty()?)
+    })?;
     crate::pause::at_once_made("continued.modes");
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
@@ -693,7 +550,7 @@ pub fn reattach(
     stash_restore();
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
-    enable_raw_mode()?;
+    set_modes(enable_raw_mode)?;
     execute!(
         terminal.backend_mut(),
         EnterAlternateScreen,
@@ -903,7 +760,7 @@ pub fn suspend_tui(terminal: &mut Tui) -> Result<()> {
 /// we bounce right back before anything is visible.
 pub fn resume_tui(terminal: &mut Tui) -> Result<()> {
     crate::stderr_capture::reclaim();
-    enable_raw_mode()?;
+    set_modes(enable_raw_mode)?;
     execute!(
         terminal.backend_mut(),
         EnterAlternateScreen,

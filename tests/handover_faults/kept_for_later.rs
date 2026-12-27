@@ -67,7 +67,7 @@ fn spyc_r_looking_late(world: &World, home: &str, exe: &Path) -> Spyc {
 
 /// A spyc in a project of its own, `project`, its home `home` with no
 /// tabs, logging its look.
-fn another_spyc(world: &World, home: &str, project: &str) -> Spyc {
+pub fn another_spyc(world: &World, home: &str, project: &str) -> Spyc {
     let home = world.home(home, 0);
     let dir = world.project(project);
     Spyc::start_with(
@@ -97,7 +97,7 @@ pub fn looks(world: &World) -> Vec<String> {
 }
 
 /// The look lines once there are `n`.
-fn looks_landed(world: &World, n: usize, at: &Spyc) -> Vec<String> {
+pub fn looks_landed(world: &World, n: usize, at: &Spyc) -> Vec<String> {
     looks_landed_while(world, n, || at.tail())
 }
 
@@ -564,7 +564,7 @@ const DROPPED: &str = "orphan jars: key dropped: read before the pop-up was draw
 /// Type `key` at `at`'s pop-up about jars no spyc owns until `done` holds,
 /// typing it again once for each key the pop-up logs it dropped
 /// ([`DROPPED`]), so one key is in flight at a time.
-fn answer(world: &World, at: &Spyc, key: &[u8], what: &str, done: impl Fn() -> bool) {
+pub fn answer(world: &World, at: &Spyc, key: &[u8], what: &str, done: impl Fn() -> bool) {
     assert!(
         include_str!("../../src/app/orphan_jars.rs")
             .contains(&format!("spyc_debug!(\"{DROPPED}\")")),
@@ -600,8 +600,8 @@ fn answer(world: &World, at: &Spyc, key: &[u8], what: &str, done: impl Fn() -> b
 /// opens; the first tab's jar, stopped, doesn't answer, and its row says
 /// `no answer`. The jar then answers while the picker is open, and a spyc
 /// started meanwhile (C) offers it as a jar no spyc owns. C's user types
-/// `d`; D's user picks the row, and D's restore keeps the jar saved for a
-/// later restore on the picker's old verdict and saves. C's user types `Y`:
+/// `d`; the jar stops again, D's user picks the row, and D's restore keeps
+/// the jar saved for a later restore and saves. C's user types `Y`:
 /// the discard reads the saved sessions again and asks the spyc whose
 /// session lists the jar, which holds it, so it ends nothing and says why.
 #[test]
@@ -636,6 +636,7 @@ fn a_discard_ends_no_jar_a_pick_kept_while_its_question_stood() {
         "C asks whether to end the programs",
         || squeezed(c.text().get(offered..).unwrap_or_default()).contains("endtheirprograms?"),
     );
+    let stopped = Stopped::jars(&jars[..1]);
     let asked = d.text().len();
     spyc_r_picks(&world, &d, number);
     // The restore saves before it says what it kept (#2340), so the flash
@@ -647,6 +648,12 @@ fn a_discard_ends_no_jar_a_pick_kept_while_its_question_stood() {
                 .contains("keptsavedforalaterrestore")
         },
         || d.tail(),
+    );
+    drop(stopped);
+    eventually(
+        "the kept jar answers again",
+        || described(&jars[0], "pid").is_some(),
+        String::new,
     );
     let shown = c.text().len();
     let refused = || squeezed(c.text().get(shown..).unwrap_or_default()).contains("notended");

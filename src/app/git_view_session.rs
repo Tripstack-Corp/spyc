@@ -332,13 +332,19 @@ impl App {
         // SideBySide is the product default for diff/show.
         let layout = DiffLayout::SideBySide;
         let (width, ctx) = (git_view_body_width(false), self.render_ctx(false));
-        std::thread::spawn(move || {
+        let thread = crate::threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             let look = |content: &GitViewContent| colouring::look(content, layout, width, &ctx);
             let payload = build_payload(kind, look, &worker_progress);
             drop(cooking);
             let _ = tx.send(payload);
             final_wake();
         });
+        if let Err(e) = started {
+            let why = crate::threads::refused(&e);
+            self.state.flash_error(format!("git: {why}"));
+            return;
+        }
         self.runtime.project_mut().pending_git_view = Some(PendingGitView {
             id,
             rx,

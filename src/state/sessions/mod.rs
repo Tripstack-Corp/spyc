@@ -20,6 +20,7 @@ pub mod mid_read;
 mod named_sockets;
 mod program_state;
 mod prune;
+mod remote;
 mod resume_token;
 mod saved_path;
 mod spared;
@@ -36,6 +37,7 @@ pub use program_state::SavedProgramState;
 use prune::prune_old;
 #[cfg(test)]
 use prune::prune_victims;
+pub use remote::SavedRemote;
 pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
@@ -188,6 +190,17 @@ pub struct SavedTab {
     #[serde(default, skip_serializing_if = "is_false")]
     #[serde(deserialize_with = "manifest::only_true")]
     pub built_by_spyc: bool,
+    /// A tab whose program runs on another host (#2182): the host and its
+    /// jar there. Absent on a local tab and on every file saved before it. A
+    /// remote tab saves no `jar_socket`, `jar_process` or `jar_program`, and
+    /// its `copy_of` names its host too, so a 3.0 spyc, which knows no remote
+    /// tab, leaves it unstarted (SPYC-TRAP `remote-never-local`).
+    #[serde(
+        default,
+        deserialize_with = "remote::record",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub remote: Option<SavedRemote>,
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the
@@ -210,6 +223,17 @@ const fn is_false(value: &bool) -> bool {
 }
 
 impl SavedTab {
+    /// A remote tab names no jar or process of this machine, even in a file
+    /// that gives one: nothing here judges, takes back or ends another
+    /// host's.
+    pub(super) fn names_no_jar_here_if_remote(&mut self) {
+        if self.remote.is_some() {
+            self.jar_socket = None;
+            self.jar_process = None;
+            self.jar_program = None;
+        }
+    }
+
     /// Agent kind, inferring Claude for older saves that didn't
     /// carry the field but recorded a session id (only Claude was
     /// supported then).

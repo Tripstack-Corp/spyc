@@ -1473,10 +1473,7 @@ fn a_put_finished_after_leaving_x_relists_xs_column_and_names_x() {
             .collect();
         assert_eq!(ids.len(), 1, "the yank ran");
         assert!(!lists(app, "two.txt"));
-        app.file_inventory_outcome(run_inventory_op(InventoryOp::Put {
-            dest_dir: t.x_home.clone(),
-            ids,
-        }));
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::put(t.x_home.clone(), ids)));
         assert!(t.x_home.join("two.txt").exists(), "the put ran");
         app.make_active(t.y);
         app.apply_inventory_outcomes();

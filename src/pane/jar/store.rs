@@ -440,17 +440,33 @@ fn reported_builds(sockets: &Path) -> Option<std::collections::HashSet<String>> 
 /// The store's outcome for this session, once the worker has it.
 static READY: Mutex<Option<Binary>> = Mutex::new(None);
 static READY_CV: Condvar = Condvar::new();
-static STARTED: std::sync::Once = std::sync::Once::new();
+/// Whether the worker was started, held while it is.
+static STARTED: Mutex<bool> = Mutex::new(false);
 /// When the worker was started.
 static SINCE: OnceLock<Instant> = OnceLock::new();
 /// spyc is quitting: the worker waits for no binary ([`give_up`]).
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
-/// Start the store's worker, once a session: copy, check, then sweep.
-pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) {
-    STARTED.call_once(|| {
-        let _ = SINCE.set(Instant::now());
-        std::thread::spawn(move || {
+/// Start the store's worker, once a session: copy, check, then sweep. With no
+/// thread to be had it is an error, and the next to ask starts it.
+pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) -> anyhow::Result<()> {
+    start_unless(&STARTED, root, source, sockets)
+}
+
+/// [`start`], unless `started` says it was.
+pub(super) fn start_unless(
+    started: &Mutex<bool>,
+    root: PathBuf,
+    source: PathBuf,
+    sockets: PathBuf,
+) -> anyhow::Result<()> {
+    let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
+    if *started {
+        return Ok(());
+    }
+    let since = Instant::now();
+    crate::threads::refusable(std::thread::Builder::new())
+        .spawn(move || {
             let wanted = || !GIVEN_UP.load(Ordering::Relaxed);
             let binary = install_while(&root, &source, OURS, &wanted);
             match &binary {
@@ -473,8 +489,12 @@ pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) {
             READY_CV.notify_all();
             let removed = sweep(&root, &sockets, &ours, UNTOUCHED);
             crate::spyc_debug!("jar store sweep: {} entries removed", removed.len());
-        });
-    });
+        })
+        .context("no thread could be started to ready spyc-jar")?;
+    let _ = SINCE.set(since);
+    *started = true;
+    drop(started);
+    Ok(())
 }
 
 /// What jars start from this session, once the worker [`start`]ed has it;

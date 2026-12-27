@@ -437,19 +437,21 @@ starting a jar saves it and stops.
   own save and in the same loop step, before it sets the flash that says it
   kept the jar, and so before that spyc draws it or answers any look's
   `spyc/holds` (#2340). Until then only the crashed spyc's record names
-  the jar, so a look elsewhere offers it if it answers: the window left runs
-  from the restore's ask that found the jar silent to that save. For a
-  take-over, and a restore that asks on the loop, that is the hop of the
-  asks' result to the loop (none when the restore asks on the loop) and the
-  restore's work before its save, and no debounce or clock widens it. A
-  `spyc -r` pick acts on what the jars said when its picker opened, so for
-  a pick the window starts at the picker's ask and runs as long as the
-  picker stays open (#2380). So `d`'s `Y` asks again before it ends
+  the jar, so a restore puts this spyc's start mark beside each jar of the
+  session before it asks them (#2360, `start_mark::mark_asked`), what a mark
+  already there says of the jar's start kept in it: a look elsewhere leaves
+  the jar. The save that lists the jar takes the mark; one of a jar the
+  restore neither took nor kept, or of a pick dropped, is put back as it was;
+  and a killed spyc's names no running spyc, so it hides nothing. A
+  `spyc -r` picker asks with no marks, as an open list of sessions is no
+  claim, so a pick asks again, marks first, whatever the picker heard.
+  `d`'s `Y` asks again too before it ends
   anything: it reads the saved sessions again and asks each running spyc
   whose session lists the jar, as the look does, and leaves running a jar
-  one of them holds, by its answer or its silence, saying which, the
-  jars asked side by side. A `Y` answered before the pick, or between the
-  pick and its save, still ends the jar: a listing in an open picker is not
+  one of them holds, by its answer or its silence, or whose mark names a
+  spyc that runs, saying which, the
+  jars asked side by side. A `Y` answered before the pick still ends the
+  jar: a listing in an open picker is not
   a claim (owner ruling 92). The pick then finds the jar gone, by the
   evidence a judge takes (`socket_state`: a free lock, or no socket and no
   lock held), whether it answered the picker with no owner or naming a

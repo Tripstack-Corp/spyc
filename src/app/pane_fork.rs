@@ -58,6 +58,9 @@ pub(super) fn fork_source_known(info: &TabInfo) -> bool {
 
 impl App {
     pub fn fork_active_tab(&mut self) {
+        if self.forks_far() {
+            return;
+        }
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return;
         };

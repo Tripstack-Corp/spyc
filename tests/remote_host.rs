@@ -49,6 +49,9 @@ mod store_rules;
 #[path = "remote_host/forwards.rs"]
 mod forwards;
 
+#[path = "remote_host/far_jar.rs"]
+mod far_jar;
+
 #[path = "remote_host/old_tools.rs"]
 mod old_tools;
 

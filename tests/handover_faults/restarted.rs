@@ -11,6 +11,8 @@ use super::*;
 
 #[path = "began_nothing.rs"]
 mod began_nothing;
+#[path = "handed_states.rs"]
+mod handed_states;
 #[path = "mid_start.rs"]
 mod mid_start;
 #[path = "waits_for_its_jar.rs"]

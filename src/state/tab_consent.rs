@@ -36,6 +36,10 @@ struct Identity {
     /// tabs without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<crate::state::sessions::AgentKind>,
+    /// The host the tab runs on (#2182). Absent in records from before the
+    /// key, which still match tabs without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,6 +55,7 @@ fn identity(tabs: &[PaneTabConfig]) -> Vec<Identity> {
             command: t.command.clone(),
             cwd: t.cwd.clone(),
             agent: t.agent,
+            host: t.host.clone(),
         })
         .collect()
 }
@@ -130,6 +135,7 @@ mod tests {
 
     fn tab(command: &str, cwd: Option<&str>, label: Option<&str>) -> PaneTabConfig {
         PaneTabConfig {
+            host: None,
             command: command.to_string(),
             cwd: cwd.map(PathBuf::from),
             label: label.map(str::to_string),
@@ -203,6 +209,7 @@ mod tests {
         crate::state::with_state_root(tmp.path(), || {
             let rc = Path::new("/repo/.spycrc.toml");
             let hinted = |agent| PaneTabConfig {
+                host: None,
                 agent,
                 ..tab("npx @openai/codex", None, None)
             };

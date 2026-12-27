@@ -469,7 +469,7 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
     );
 }
 
-/// `JAR_PROTOCOL.md`'s version-1 text names every key a version-1 jar's
+/// `wire-v1.md`'s version-1 text names every key a version-1 jar's
 /// description carries, each in the list it belongs to, so a client knows
 /// what it may read: the `("key", …)` pairs `describe.rs` builds in the
 /// paragraph that lists a jar's keys, and those `held.rs` builds in "Contain,
@@ -480,10 +480,10 @@ fn the_protocol_names_every_key_a_jar_describes() {
     let doc = protocol_doc();
     let (_, rest) = doc
         .split_once("### What freezes for good")
-        .expect("premise: JAR_PROTOCOL.md has its version-1 sections' opening heading");
+        .expect("premise: wire-v1.md has its version-1 sections' opening heading");
     let (v1, _) = rest
         .split_once("### A jar's time limits")
-        .expect("premise: JAR_PROTOCOL.md has the heading that closes its version-1 sections");
+        .expect("premise: wire-v1.md has the heading that closes its version-1 sections");
     let mut keys = Vec::new();
     for (file, opening) in [
         (
@@ -539,7 +539,7 @@ fn the_protocol_names_every_key_a_jar_describes() {
 fn passage<'a>(text: &'a str, opening: &str) -> &'a str {
     let at = text
         .find(opening)
-        .unwrap_or_else(|| panic!("premise: JAR_PROTOCOL.md's version-1 text has {opening:?}"));
+        .unwrap_or_else(|| panic!("premise: wire-v1.md's version-1 text has {opening:?}"));
     let rest = &text[at..];
     let end = [rest.find("\n\n"), rest.find("\n- ")]
         .into_iter()
@@ -568,10 +568,11 @@ fn unique_rows<K: Ord + std::fmt::Debug, V>(
     map
 }
 
-/// `docs/JAR_PROTOCOL.md`, read whole.
+/// `docs/architecture/jars/wire-v1.md`, version 1's text, read whole.
 fn protocol_doc() -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/JAR_PROTOCOL.md"))
-        .expect("premise: docs/JAR_PROTOCOL.md reads")
+    let page = "docs/architecture/jars/wire-v1.md";
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(page))
+        .unwrap_or_else(|e| panic!("premise: {page} reads: {e}"))
 }
 
 /// The cells of each row of the first table after `heading` in `doc`, its
@@ -579,7 +580,7 @@ fn protocol_doc() -> String {
 fn table_after<'a>(doc: &'a str, heading: &str) -> Vec<Vec<&'a str>> {
     let (_, rest) = doc
         .split_once(heading)
-        .unwrap_or_else(|| panic!("premise: JAR_PROTOCOL.md has {heading:?}"));
+        .unwrap_or_else(|| panic!("premise: wire-v1.md has {heading:?}"));
     rest.lines()
         .map(str::trim)
         .skip_while(|l| !l.starts_with('|'))

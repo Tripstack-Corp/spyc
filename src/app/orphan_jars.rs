@@ -893,7 +893,7 @@ fn not_ended(
     socket: &Path,
     name: &str,
 ) -> Option<NotEnded> {
-    if let Some((pid, answered)) = crate::pane::jar::orphans::held_now(socket) {
+    if let Some((pid, answered)) = crate::pane::jar::orphans::held_now(place.as_ref(), socket) {
         return Some(NotEnded::Held {
             name: name.to_owned(),
             pid,
@@ -983,6 +983,7 @@ fn saved_tab(o: Orphan) -> SavedTab {
         program_state: crate::state::sessions::SavedProgramState::Running,
         copy_of: None,
         built_by_spyc: false,
+        remote: None,
     }
 }
 

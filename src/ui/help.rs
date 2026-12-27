@@ -522,6 +522,10 @@ const SECTIONS: &[Section] = &[
                 ":remote connect <host>",
                 "connect to a [remote.hosts] host, put this build there",
             ),
+            (
+                ":tab @<host> [cmd]",
+                "a pane tab whose program runs on that host",
+            ),
             (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),
             (
@@ -591,7 +595,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":agent hud off|compact|full",
-                "native Codex / Claude Code / Antigravity strip (off by default)",
+                "strip under Codex, Claude Code and Antigravity tabs (full by default; or right-click it)",
             ),
             (
                 ":agent hud info|dump",
@@ -621,7 +625,7 @@ const SECTIONS: &[Section] = &[
             ("-r --resume", "pick a saved session to restore"),
             (
                 "attach [NAME]",
-                "attach this terminal to a running session (spyc attach)",
+                "attach this terminal to a running session (spyc attach); -d takes it from another",
             ),
             (
                 "shutdown [NAME]",

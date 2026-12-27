@@ -8,44 +8,95 @@ use ratatui::layout::Rect;
 use super::state::agent_hud::{Binding, ConsumerChange, Feed, Target, Update};
 use super::{App, Deadline, Effect, RunCtx};
 use crate::config::AgentHudMode;
+use crate::pane::{TabEntry, TabInfo};
 use crate::state::sessions::AgentKind;
+use crate::ui::agent_hud::Strip;
 
 pub(in crate::app) mod collector;
 mod diagnostics;
 
+/// What `learned.json` counts the strip's hint under.
+const HINT: &str = "agent_hud";
+
 impl App {
-    pub(super) fn agent_hud_mode(&self) -> AgentHudMode {
-        if self.view.image_view.is_some() {
-            return AgentHudMode::Off;
-        }
+    /// The strip under the tab in view. An image shown over the window covers
+    /// it and leaves its rows, or the agent would be told two sizes for a look.
+    pub(super) fn active_strip(&self) -> Strip {
         let tabs = self.runtime.project().pane_tabs.as_ref();
-        tabs.map_or(AgentHudMode::Off, |tabs| {
-            self.tab_hud_mode(tabs.active_info().agent().kind(), tabs.active().is_closed())
+        tabs.map_or(Strip::NONE, |tabs| {
+            self.tab_strip(&tabs.tabs()[tabs.active_index()])
         })
     }
 
-    /// The strip under a tab of the active project running `kind`, once the
-    /// tab is in view: none once its program is `closed`.
-    pub(super) fn tab_hud_mode(&self, kind: AgentKind, closed: bool) -> AgentHudMode {
-        if closed || feed(kind).is_none() {
-            AgentHudMode::Off
-        } else {
-            self.agent_hud_preference()
+    /// The strip under the active project's tab `entry`, once it is in view:
+    /// none where no program runs, as one that ended or a tab brought back so.
+    pub(super) fn tab_strip(&self, entry: &TabEntry) -> Strip {
+        if entry.pane.is_closed() || entry.pane.exit_status().is_some() {
+            return Strip::NONE;
+        }
+        self.strip_for(entry.info.agent().kind(), entry.info.feeds_strip())
+    }
+
+    /// The strip under a program that runs as `kind`, its size decided before
+    /// it starts. One nobody asked for shows only where something is `fed` to
+    /// it: with no hooks and no conversation its rows would stay empty.
+    pub(super) fn strip_for(&self, kind: AgentKind, fed: bool) -> Strip {
+        match self.agent_hud_asked() {
+            _ if feed(kind).is_none() => Strip::NONE,
+            Some(mode) => Strip::Asked(mode),
+            None if fed => Strip::Unasked,
+            None => Strip::NONE,
         }
     }
 
-    /// The mode asked for, whether or not the active pane can show it.
+    /// The mode the user named, by `:agent hud` or in a file of their own.
+    pub(super) fn agent_hud_asked(&self) -> Option<AgentHudMode> {
+        let project = self.state.active_project();
+        project.pane.agent_hud.mode(project.config.pane.agent_hud)
+    }
+
+    /// The mode in force, whether or not the active pane can show it.
     pub(super) fn agent_hud_preference(&self) -> AgentHudMode {
-        self.state
-            .active_project()
-            .pane
-            .agent_hud
-            .mode(self.state.active_project().config.pane.agent_hud)
+        self.agent_hud_asked().unwrap_or_default()
+    }
+
+    /// How to turn the strip off, on its rule until the user names a mode,
+    /// opens the strip's menu or turns hints off.
+    pub(super) fn agent_hud_hint(&self) -> Option<&'static str> {
+        let shown = self.agent_hud_asked().is_none()
+            && self.key_hints().teaches()
+            && self.state.learned.count(HINT) == 0;
+        shown.then_some(":agent hud off hides this")
+    }
+
+    /// The hint has served: the write that records it.
+    pub(super) fn learn_agent_hud(&mut self) -> Option<Effect> {
+        self.learn(HINT)
+    }
+
+    /// Whether the active agent has nothing to show yet under a strip the user
+    /// didn't ask for, whose rows then say what they will hold.
+    pub(super) fn introduces_agent_hud(&self, info: &TabInfo) -> bool {
+        let hud = &self.state.active_project().pane.agent_hud;
+        let waiting = match self.active_agent_hud_update() {
+            Some(Update::Codex(_)) => false,
+            Some(update) => update.availability() == crate::agent::tail::Availability::Missing,
+            None => hud.looked_again || self.agent_hud_target().is_none(),
+        };
+        waiting && self.agent_hud_asked().is_none() && info.statusline.is_none()
+    }
+
+    /// The strip's rows as the window shows them: none under an image.
+    fn agent_hud_rect(&self) -> Option<Rect> {
+        if self.view.image_view.is_some() {
+            return None;
+        }
+        let (cols, rows) = self.view.term_size;
+        self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud
     }
 
     pub(super) fn agent_hud_target(&self) -> Option<Target> {
-        let (cols, rows) = self.view.term_size;
-        self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud?;
+        self.agent_hud_rect()?;
         let info = self.runtime.project().pane_tabs.as_ref()?.active_info();
         let feed = feed(info.agent().kind())?;
         let hud = &self.state.active_project().pane.agent_hud;
@@ -73,9 +124,7 @@ impl App {
 
     /// Whether terminal row `y` is one of the visible strip's rows.
     pub(super) fn on_agent_hud(&self, y: u16) -> bool {
-        let (cols, rows) = self.view.term_size;
-        self.frame_layout(Rect::new(0, 0, cols, rows))
-            .agent_hud
+        self.agent_hud_rect()
             .is_some_and(|strip| (strip.y..strip.bottom()).contains(&y))
     }
 
@@ -140,8 +189,7 @@ impl App {
     }
 
     fn land_agent_hud_update(&mut self, update: Update, work: (u64, u64), now: Timestamp) -> bool {
-        let (cols, rows) = self.view.term_size;
-        let Some(rect) = self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud else {
+        let Some(rect) = self.agent_hud_rect() else {
             return false;
         };
         let before = self.agent_hud_lines(rect);
@@ -170,8 +218,7 @@ impl App {
             ctx.draw.mark(3);
         }
         let wall = Timestamp::now();
-        let (cols, rows) = self.view.term_size;
-        let rect = self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud;
+        let rect = self.agent_hud_rect();
         // What can change the strip on its own since the last settle: a plan
         // window reset or a countdown ticked over, a sample gone stale, the
         // system's zone. Its lines are laid out, to compare, only then.
@@ -290,11 +337,15 @@ impl App {
         let Some(mode) = command.and_then(AgentHudMode::parse) else {
             return self.agent_hud_usage();
         };
-        self.state.active_project_mut().pane.agent_hud.choice = Some(mode);
+        self.state.say_agent_hud(mode);
         self.clear_pane_selection();
-        self.state
-            .flash_info(format!("agent HUD: {}", mode.as_str()));
-        Vec::new()
+        self.state.flash_info(match mode {
+            AgentHudMode::Off => {
+                "agent HUD: off in every project; for good: [pane] agent_hud = \"off\" in ~/.spycrc.toml".to_owned()
+            }
+            _ => format!("agent HUD: {} in every project", mode.as_str()),
+        });
+        self.learn_agent_hud().into_iter().collect()
     }
 
     fn agent_hud_usage(&mut self) -> Vec<Effect> {

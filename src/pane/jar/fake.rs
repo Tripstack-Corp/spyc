@@ -58,7 +58,7 @@ pub struct FakeJar {
     /// Listening, so the jar counts as running. Dropped before the
     /// directory, whose sweep then finds no jar to end.
     _listener: UnixListener,
-    _dir: test_dir::TestDir,
+    dir: test_dir::TestDir,
 }
 
 impl FakeJar {
@@ -82,11 +82,18 @@ impl FakeJar {
     /// [`crate::fork_lock::accept_unforked`]. Never a shutdown of the reading
     /// half, which macOS answers by taking every later write without a word
     /// (#2187).
-    pub fn vanish(mut self) {
+    pub fn vanish(self) {
+        drop(self.vanish_leaving_files());
+    }
+
+    /// [`Self::vanish`], its files left in what this returns, for the owner to
+    /// look at.
+    pub fn vanish_leaving_files(mut self) -> test_dir::TestDir {
         let _ = self.to_owner.shutdown(std::net::Shutdown::Write);
         self.reading.end();
         let _ = self.wake.write_all(&[1]);
         let _ = self.reader.join();
+        self.dir
     }
 
     /// Refuse the next `n` `Input` frames that carry bytes, with `reason`,
@@ -528,7 +535,7 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
         reader,
         wake,
         _listener: listener,
-        _dir: dir,
+        dir,
     };
     let asked = jar.next();
     assert!(
@@ -601,6 +608,7 @@ pub fn host_from(socket: &Path, from: u64, head: u64) -> PtyHost {
         } else {
             ReplayGate::until(head)
         },
+        far: None,
     };
     let jarred = connect(
         client,

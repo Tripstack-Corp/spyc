@@ -63,12 +63,14 @@ pub mod place;
 mod ps_name;
 mod quit_ended;
 mod refused;
+pub mod remote;
 mod repaint;
 mod said;
 pub mod session;
 pub mod shutdown;
 pub mod snapshots;
 mod spec;
+mod stand_ins;
 pub mod start_mark;
 mod start_token;
 pub mod store;
@@ -160,13 +162,15 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held, wait_to_
 pub use end_left::LeftJar;
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
-pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
+pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
+pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, caught_starting, jar_of, spec_for};
+pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
     OwnedElsewhere, a_giver_runs, held_says, instance_to_hand, may_answer_later, owned,
@@ -367,46 +371,15 @@ pub struct Adoption {
     /// The jar's answer to who turned the kitty keyboard flags on, asked off
     /// the take-back (`kitty_owner.rs`).
     pub kitty_owner: KittyOwnerAnswer,
-    /// Wakes the loop once that answer has come: set when the pane is built.
+    /// Its word on whether its program was stopped, asked with it. The host
+    /// takes it.
+    pub suspended: Option<SuspendedAnswer>,
+    /// Wakes the loop once those answers have come: set when the pane is built,
+    /// or the task's host lands.
     pub kitty_wake: KittyWake,
-}
-
-/// A tab's stand-ins while its jar starts or is taken back: `note` on its
-/// screen, what's typed dropped, open until spyc replaces them. `socket` is a
-/// restored tab's jar, which a session saved meanwhile still records. The
-/// [`Watch`] is what its worker sees it through.
-pub fn starting_watched(note: &str, socket: Option<&Path>, size: (u16, u16)) -> (Jarred, Watch) {
-    link::stand_in(as_screen(note).as_bytes(), socket, None, size)
-}
-
-/// A tab with no program here: `why` on its screen, the tab ended as `lost`
-/// labels it.
-pub fn ended(why: &str, lost: Lost, size: (u16, u16)) -> Jarred {
-    ended_at(why, lost, None, size)
-}
-
-/// [`ended`], keeping the record of the jar at `socket`, which may still
-/// hold the program: a session saved meanwhile records it, and a restart
-/// asks it first.
-pub fn ended_at(why: &str, lost: Lost, socket: Option<&Path>, size: (u16, u16)) -> Jarred {
-    link::stand_in(as_screen(why).as_bytes(), socket, Some(lost.label()), size).0
-}
-
-/// A tab whose program ended, its exit not kept: `why` on its screen.
-pub fn ended_unknown(why: &str, size: (u16, u16)) -> Jarred {
-    link::stand_in(as_screen(why).as_bytes(), None, Some(EXIT_UNKNOWN), size).0
-}
-
-/// A tab whose jar at `socket` runs on without this spyc: `why` on its
-/// screen, the tab labelled `[detached]`, nothing started.
-pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
-    link::detached(socket, why, size)
-}
-
-/// The screen of a tab whose jar this spyc has no token for; `told` once a
-/// kill went to its program, its end unseen.
-pub fn no_token_screen(socket: &Path, told: bool) -> String {
-    take::no_token_told(socket, told)
+    /// The (rows, cols) the program has: the tab's, or its own
+    /// ([`Watch::may_keep`]).
+    pub size: (u16, u16),
 }
 
 /// `text`'s lines as a terminal shows them.
@@ -508,8 +481,24 @@ impl Signals {
         self.0.answer_upgrade(UpgradeAnswer::NoAnswer);
     }
 
+    /// Ask the jar to signal its program, which it is told of when that stops
+    /// or continues it, for the spyc that takes it back ([`kitty_owner`]): of a
+    /// stop first and of a continue after, so a spyc that dies between the two
+    /// leaves a program shown stopped that runs, which one `^z` mends. Shown
+    /// running while stopped, it would take two.
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
-        self.0.signal(signal)
+        let suspended = |word| self.tell(&[(kitty_owner::SUSPENDED, word)]);
+        if signal == JarSignal::Stop {
+            suspended("yes");
+        }
+        let sent = self.0.signal(signal);
+        if matches!(
+            (signal, &sent),
+            (JarSignal::Continue, Ok(())) | (JarSignal::Stop, Err(_))
+        ) {
+            suspended("");
+        }
+        sent
     }
 
     /// The program's output is wanted no more: it is read and dropped up to
@@ -549,7 +538,10 @@ impl Signals {
 
     /// What the jar refused of this connection since last asked.
     pub fn take_notes(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
+        let kept = &mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut notes = std::mem::take(kept);
+        notes.extend((self.0.far.as_deref()).and_then(|h| self.0.undelivered.take_note(h)));
+        notes
     }
 
     /// Have `wake` called whenever the jar refuses something, so its note
@@ -793,6 +785,7 @@ pub fn spawn(
         replay: base,
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
+        far: None,
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
@@ -854,10 +847,10 @@ fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
 /// inherits it does), saying on `:stderr` a jar that ended other than well,
 /// with its record (#1427). That line doesn't count as the record shown: the
 /// user may never open `:stderr`, so the record stays until a tab's note or
-/// `spyc --jars` names it.
+/// `spyc --jars` names it. With no thread to be had it is left to spyc's exit.
 fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> {
     let process = process_of(jar.id());
-    std::thread::spawn(move || {
+    let _ = crate::threads::refusable(std::thread::Builder::new()).spawn(move || {
         if let Ok(status) = jar.wait()
             && !status.success()
         {
@@ -877,6 +870,9 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
+    /// The host of a jar on another one (#2182), whose pids are its own:
+    /// `pid` is then 0.
+    far: Option<String>,
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -951,11 +947,12 @@ fn connect(
     }
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
-    let program = process_of(from.pid);
+    let here = from.far.is_none();
+    let program = here.then(|| process_of(from.pid)).flatten();
     let jar = client
         .peer_pid()
         .ok()
-        .filter(|pid| *pid != 0)
+        .filter(|pid| here && *pid != 0)
         .and_then(process_of);
     let (rx, out) = client
         .split_queued(PING_EVERY, WRITE_STALL)
@@ -964,7 +961,7 @@ fn connect(
     // The jar names its owner's MCP socket to the pane's proxy and hooks, which
     // follow it to this spyc after a crash, a handover or an upgrade. The jar
     // forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path() {
+    if let Some(mcp) = crate::mcp::socket_path().filter(|_| here) {
         out.send(&Msg::SetInfo {
             key: OWNER_MCP.into(),
             value: mcp.display().to_string(),
@@ -978,6 +975,7 @@ fn connect(
     let link = Arc::new(Link {
         out,
         pid: from.pid,
+        far: from.far,
         jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),
@@ -1006,8 +1004,10 @@ fn connect(
         handed: std::sync::atomic::AtomicBool::new(false),
         untaken: std::sync::atomic::AtomicBool::new(false),
         severed: std::sync::atomic::AtomicBool::new(false),
+        stalled: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
+        undelivered: link::Undelivered::default(),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

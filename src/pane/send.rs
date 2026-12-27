@@ -31,6 +31,18 @@ pub(super) enum Held {
 #[derive(Default)]
 pub struct HeldInput(pub(super) Vec<Held>);
 
+impl HeldInput {
+    /// How much was typed, a key as one byte.
+    pub(crate) fn bytes(&self) -> usize {
+        let len = |held: &Held| match held {
+            Held::Key(_) => 1,
+            Held::Bytes(bytes) | Held::Pipe(bytes) => bytes.len(),
+            Held::Paste(text) => text.len(),
+        };
+        self.0.iter().map(len).sum()
+    }
+}
+
 impl Pane {
     /// Forward a crossterm key to the child as ANSI bytes; held, in order,
     /// while a taken-back tab awaits its jar's answer.
@@ -96,6 +108,38 @@ impl Pane {
         let mut all: Vec<Held> = unsent.into_iter().map(Held::Bytes).collect();
         all.append(&mut self.held_input.0);
         HeldInput(all)
+    }
+
+    /// Whether what this pane holds has nowhere left to go: its jar or program
+    /// has ended, and why is known. A tab whose lease lapsed is taken back, and
+    /// what it holds goes on to the pane that takes its place.
+    pub(crate) fn left_for_good(&self) -> bool {
+        self.is_closed() && !self.starting && self.exit_status().is_some() && !self.lease_lapsed()
+    }
+
+    /// How many bytes typed into this pane reached no program: those a link to
+    /// another host lost (`PtyHost::undelivered_input`), and those held on a
+    /// stand-in or [left for good](Self::left_for_good).
+    pub(crate) fn undelivered_input(&self) -> usize {
+        let held = if self.starting || self.left_for_good() {
+            self.held_input.bytes()
+        } else {
+            0
+        };
+        self.host.undelivered_input() + held
+    }
+
+    /// Whether something typed waits here for the jar, or for the pane that
+    /// takes this one's place, and would go with this spyc.
+    pub(crate) const fn holds_input(&self) -> bool {
+        !self.held_input.0.is_empty()
+    }
+
+    /// The bytes [`Self::undelivered_input`] counts, when the user wasn't told
+    /// of that many as the tab was to move; told by this.
+    pub(crate) fn undelivered_unsaid(&self) -> Option<usize> {
+        let bytes = self.undelivered_input();
+        self.host.tell_undelivered(bytes).then_some(bytes)
     }
 
     /// Hold `earlier`, what the pane this one replaces held, ahead of what

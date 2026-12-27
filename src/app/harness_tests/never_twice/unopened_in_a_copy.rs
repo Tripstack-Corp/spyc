@@ -10,6 +10,7 @@ use super::super::projects_close::leader_from_pane;
 use super::super::projects_open::{Three, leader, with_three};
 use super::unclaimed::Blocked;
 use super::*;
+use crate::pane::jar::start_mark::AskedMarks;
 use crate::state::sessions::{Judged, Manifest};
 use std::collections::HashSet;
 
@@ -100,7 +101,7 @@ impl Original {
             app.restore_session(&self.saved);
         } else {
             let runs = Judged::running(&self.saved);
-            app.restore_session_judged(&self.saved, &runs, &HashSet::new());
+            app.restore_session_judged(&self.saved, &runs, &HashSet::new(), AskedMarks::default());
         }
         assert_ne!(app.state.session_id, Some(self.saved.id), "premise: a copy");
         settled(app);
@@ -150,6 +151,14 @@ fn names_none(app: &mut App, when: &str) {
             tab.command
         );
     }
+}
+
+/// The marks in `dir` that a spyc starts or asks a jar.
+fn starts_marked(dir: &Path) -> Vec<PathBuf> {
+    let kept = std::fs::read_dir(dir.join("tokens")).unwrap();
+    (kept.map(|e| e.unwrap().path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "starting"))
+        .collect()
 }
 
 /// Every tab's start in the project in view over.
@@ -245,10 +254,22 @@ fn a_copy_keeps_no_jar_that_didnt_answer() {
             unanswered: original.jars.iter().cloned().collect(),
             ..Judged::default()
         };
-        app.restore_session_judged(&original.saved, &silent, &HashSet::new());
+        app.restore_session_judged(
+            &original.saved,
+            &silent,
+            &HashSet::new(),
+            AskedMarks::default(),
+        );
         let kept = app.state.active_project().deferred_tabs.len();
         assert_eq!(kept, CODEXES.len() + 1, "premise: it keeps them all");
+        // As a save that lists them leaves the jars.
+        let marks = || starts_marked(dir.path());
+        for mark in marks() {
+            std::fs::remove_file(mark).unwrap();
+        }
         original.copied_into(&mut app, Made::Unclaimed);
+        let left = marks();
+        assert!(left.is_empty(), "it hides the original's jars: {left:?}");
         original.is_left_alone_by(&mut app, dir.path(), "after a silent jar");
         original.comes_back_whole(dir.path());
     });

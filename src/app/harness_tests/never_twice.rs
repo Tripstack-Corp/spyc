@@ -14,10 +14,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod earlier;
+mod ended_elsewhere;
 mod exited;
 mod failed_first;
 mod files_gone;
 mod landed;
+mod leaves_running;
 mod left_to_end;
 mod let_go;
 mod looks_first;
@@ -31,6 +33,7 @@ mod saved;
 mod starting;
 mod starts_again;
 mod survivors;
+mod tab_states;
 mod told_right;
 mod unclaimed;
 mod unopened_in_a_copy;
@@ -152,6 +155,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
+        remote: None,
     }
 }
 
@@ -2095,6 +2099,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         };
         assert!(app.spawn_pane_tab(
             &command,

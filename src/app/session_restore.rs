@@ -1,6 +1,8 @@
 //! Rebuild safe tabs and workspace layout without losing refused saved records,
 //! and drive the `/resume` keystrokes that recover a Claude conversation.
 
+use std::collections::HashSet;
+
 use super::navigate::SavedB;
 use super::pane_starts::Record;
 use super::pane_tabs::TabSlot;
@@ -12,6 +14,7 @@ use super::{
     RESTORE_RESUME_VERIFY_RETRIES, RESTORE_RESUME_VERIFY_TAIL,
 };
 use crate::config::ConfigPlaces;
+use crate::pane::jar::start_mark::AskedMarks;
 use crate::pane::tabs::StartEnv;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
@@ -257,18 +260,21 @@ impl App {
     /// Its jars are asked here, on the caller's thread; the `-r` picker and a
     /// take-over ask them off the loop, through [`Self::restore_session_judged`].
     pub fn restore_session(&mut self, manifest: &Manifest) -> Vec<Effect> {
+        let marks = self.mark_the_jars_of(manifest);
         let judged = manifest.judge();
-        self.restore_session_judged(manifest, &judged, &std::collections::HashSet::new())
+        self.restore_session_judged(manifest, &judged, &HashSet::new(), marks)
     }
 
     /// [`Self::restore_session`], with what `manifest`'s jars said, and the
     /// jars a picker found there before its pick asked again, `asked_first`
-    /// ([`flash::ended_since_asked`]).
+    /// ([`flash::ended_since_asked`]), and the marks made before they were
+    /// asked, which go as this returns but for the jars it took or kept.
     pub(super) fn restore_session_judged(
         &mut self,
         manifest: &Manifest,
         judged: &crate::state::sessions::Judged,
-        asked_first: &std::collections::HashSet<std::path::PathBuf>,
+        asked_first: &HashSet<std::path::PathBuf>,
+        marks: AskedMarks,
     ) -> Vec<Effect> {
         // A test holds a restore here, its session read, while another spyc
         // restores the same session (#1882).
@@ -279,7 +285,10 @@ impl App {
         let found = asked_first | &judged.asked(manifest);
         let claimed = match take::claimed(manifest, judged) {
             Ok(claimed) => claimed,
-            Err(saved_last) => return self.restore_saved_since(*saved_last, found),
+            Err(saved_last) => {
+                drop(marks);
+                return self.restore_saved_since(*saved_last, found);
+            }
         };
         let judged = &claimed.judged;
         // A session saved elsewhere comes back as a copy, as a running one's
@@ -317,7 +326,7 @@ impl App {
         };
         let copy_of = copy_of(manifest, judged.taken);
         self.leave_an_originals_jars(read, judged.taken);
-        let from = BackFrom::of(manifest, copy_of.as_ref());
+        let from = BackFrom::of(manifest, copy_of.as_ref(), self.runtime.handed_save);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
             tabs: saved_tabs,
@@ -336,6 +345,7 @@ impl App {
         let Some(effects) = self.restore_column_a(project, true) else {
             return Vec::new();
         };
+        self.state.restore_agent_hud_said(&manifest.projects);
         self.restore_project(project, &saved_tabs, plans, from);
         let mut others = self.restore_other_projects(manifest, project, from, &held);
         others.held.extend(held_here);
@@ -374,6 +384,7 @@ impl App {
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
         self.save_and_settle_claim(claimed.claim, (read, &judged.held), adopt);
+        self.settle_the_marks(marks, running);
         self.flash_restored(manifest, judged, &others);
         effects
     }
@@ -633,6 +644,7 @@ impl App {
         from: BackFrom<'_>,
         restored: &mut Vec<usize>,
     ) {
+        let far = tab.remote.is_some();
         let back = self.comes_back(tab, &plan, from);
         if let ComesBack::Unopened(reason) = back {
             self.state
@@ -663,6 +675,10 @@ impl App {
         // restored pane, and we'd type `/resume <sid>` into the wrong
         // agent.
         let spawned = match back {
+            _ if far => {
+                let copy = from.copy().map(|copy| copy.host.as_str());
+                self.restore_far_tab(tab, copy, matches!(from, BackFrom::Handover))
+            }
             ComesBack::FromItsJar => self.take_back_restored_tab(&plan.command, cwd, tab),
             ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, &plan, cwd),
             ComesBack::Ended => self.open_ended(tab, cwd),
@@ -693,7 +709,9 @@ impl App {
             entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
             (entry.info.carried_session).clone_from(&tab.agent_session_id);
-            if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume {
+            if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume
+                && !far
+            {
                 // Pin the exact session this pane is resuming so the next
                 // save persists it directly, never re-deriving it from the
                 // spawn-proximity heuristic that crosses panes restored
@@ -746,6 +764,8 @@ impl App {
     /// The restored project's own settings apart from its tabs and split.
     fn restore_project_settings(&mut self, project: &SavedProject, copy_of: Option<&CopyOf>) {
         self.state.keeps_session = true;
+        // What this run has said holds over what the project saved.
+        let hud = self.state.agent_hud_said.or(project.agent_hud);
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
         restored.home = project.home.clone().filter(|p| p.is_dir());
@@ -758,8 +778,8 @@ impl App {
         } else {
             crate::envset::ProjectEnv::restored(&project.env)
         };
-        if let Some(mode) = project.agent_hud {
-            restored.pane.agent_hud.choice = Some(mode);
+        if hud.is_some() {
+            restored.pane.agent_hud.choice = hud;
         }
     }
 

@@ -436,6 +436,9 @@ pub struct AppState {
     pub learned: crate::state::Learned,
     /// `:hints off`: this run names no key, whatever `[ui] menu_hints` says.
     pub hints_off: bool,
+    /// The mode `:agent hud` named in this run, for the projects opened after.
+    /// None before, and once the user's own `agent_hud` is edited.
+    pub agent_hud_said: Option<crate::config::AgentHudMode>,
     /// Every open project, in switcher order; looked up by `active` via
     /// [`Self::active_project`] / [`Self::active_project_mut`]
     /// (`docs/archive/PROJECTS_PLAN.md`, #99). Action handlers reach the active
@@ -956,6 +959,7 @@ impl AppState {
             frecency: Frecency::default(),
             learned: crate::state::Learned::load(),
             hints_off: false,
+            agent_hud_said: None,
         }
     }
 }

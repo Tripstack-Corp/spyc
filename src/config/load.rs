@@ -64,6 +64,13 @@ impl ConfigPlaces {
         let files = self.projects.as_deref().map_or_default(scan);
         Config::load_for_project_of(self.home.as_deref(), start_dir, anchor, &files)
     }
+
+    /// [`Config::stand_in`], with the project files listed first.
+    pub fn stand_in(&self, anchor: &Path) -> Config {
+        let scan = super::project_file::scan_dir;
+        let files = self.projects.as_deref().map_or_default(scan);
+        Config::stand_in_of(self.home.as_deref(), anchor, &files)
+    }
 }
 
 impl Config {
@@ -117,6 +124,26 @@ impl Config {
         Ok(cfg)
     }
 
+    /// What stands in for the config of the project at `anchor` when a file of
+    /// the user's own can't be loaded: the defaults, with the `agent_hud` those
+    /// files name where it can still be read, so a strip turned off stays off.
+    pub fn stand_in(anchor: &Path, files: &[super::project_file::Entry]) -> Self {
+        Self::stand_in_of(home_dir().as_deref(), anchor, files)
+    }
+
+    fn stand_in_of(
+        home: Option<&Path>,
+        anchor: &Path,
+        files: &[super::project_file::Entry],
+    ) -> Self {
+        let named = super::agent_hud::named_in;
+        let own = super::project_file::find(files, anchor).0;
+        let mut cfg = Self::default();
+        cfg.pane.agent_hud_home = home.and_then(|h| named(&h.join(".spycrc.toml")));
+        cfg.pane.agent_hud = own.and_then(|f| named(&f.path)).or(cfg.pane.agent_hud_home);
+        cfg
+    }
+
     /// `home`'s `.spycrc.toml` alone, for a setting whose effect reaches every
     /// project, which a project's rc must not decide.
     pub fn load_home(home: &Path) -> anyhow::Result<Self> {
@@ -131,6 +158,7 @@ impl Config {
         let mut cfg = Self::default();
         if let Some(u) = user {
             cfg.load_one(u, Trust::Trusted)?;
+            cfg.pane.agent_hud_home = cfg.pane.agent_hud;
         }
         if !user.is_some_and(|u| same_file(u, project)) {
             // Merged into a copy, so a repo rc that fails partway leaves
@@ -366,7 +394,7 @@ impl Config {
         if trust == Trust::Trusted
             && let Some(mode) = file.agent_hud
         {
-            self.pane.agent_hud = mode;
+            self.pane.agent_hud = Some(mode);
         }
         if trust == Trust::Trusted
             && let Some(b) = file.jars
@@ -410,6 +438,14 @@ impl Config {
                 }
             }
             Trust::Project => match declared {
+                // A repository may not send a command to the user's hosts.
+                Ok(Some(tabs)) if tabs.iter().any(|t| t.host.is_some()) => {
+                    self.warnings.push(format!(
+                        "{}: a [[pane.tab]] names a `host`, which only your own config files \
+                         may — project startup tabs ignored",
+                        source.display()
+                    ));
+                }
                 Ok(Some(tabs)) => {
                     self.pane.project_tabs = Some(ProjectTabs {
                         source: source.to_path_buf(),
@@ -584,6 +620,7 @@ fn startup_tabs_from(
         (Some(cmds), None) => cmds
             .into_iter()
             .map(|command| PaneTabConfig {
+                host: None,
                 command,
                 cwd: None,
                 label: None,
@@ -596,6 +633,7 @@ fn startup_tabs_from(
                 Ok(PaneTabConfig {
                     agent: e.agent.map(|name| agent_named(&name, source)).transpose()?,
                     command: e.command,
+                    host: e.host,
                     cwd: e.cwd,
                     label: e.label,
                 })

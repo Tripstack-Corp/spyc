@@ -1,7 +1,7 @@
 # Architecture: Remote hosts
 
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's ssh connection to a
-remote host, and its store there.
+remote host, its store there, and the tabs that run there.
 
 ## One ssh connection, owned off the loop
 
@@ -76,8 +76,12 @@ the terminal reaches it, spyc itself ends it in each of these:
   that restores the terminal signals each group first, from a fixed table of
   atomics, as it can take no lock.
 
-A spyc ended by `SIGKILL` leaves its masters running until their links end
-(#2278). A jump host's own master that the user's `ControlPersist` keeps has
+A spyc ended by `SIGKILL` leaves its masters running. The next spyc to make a
+connection ends them (`remote/control.rs`): a control socket's name holds the pid of its
+spyc and a hash of that spyc's process table, and a master whose spyc has gone from
+this table is asked to exit over that socket, with `ssh -O exit`. No pid is signalled,
+and what a pid could name wrongly, a container's spyc or a later program with the
+number, is left alone. A jump host's own master that the user's `ControlPersist` keeps has
 taken itself out of the group, and stays as the user asked.
 
 ## The far store
@@ -128,3 +132,114 @@ and compares its inode and time with the file it started from (on Linux
 or none, sends nothing for any target, and the message says to restart spyc. Each
 binary is opened once, then hashed and sent from that open file, so an install
 that renames a new one into place during the push changes nothing.
+
+<!-- SPYC-TRAP: far-build-run-where-checked -->
+**The build is run from where it was checked.** A check of a path and a run of
+the same path are two lookups, and whoever can write a directory on the way can
+swap one between them. So the script that runs the far `spyc-jar` goes into its
+store entry first, checks the directory it is in and the file there by
+`./spyc-jar`, and runs that name (`bootstrap::in_its_entry`): the entry it
+checked is the one it stands in, whatever its path names by then.
+
+## A tab there, started once
+
+A remote tab's program runs in a `spyc-jar` on the host, started detached over
+the master with the start on its standard input, and reached through a
+Unix-socket forward (`-L`) the master carries. The forwards listen in
+`remote/` beside the local jars' directory, so nothing that sweeps this
+machine's jars reads one. Each spyc's master listens at a path of its own there: ssh
+takes a path that is there already for its own, so with one path between two spycs a
+tab that left for another session and came back would find its forward taken and then
+dropped. A jar's token is kept by its host and socket alone, the same for them all. `pane::jar::remote::FarTab` is what the tab keeps, and
+`FarStart::run_far_start` its start, on a worker.
+
+<!-- SPYC-TRAP: remote-start-once -->
+**A start is sent once, and only its host says what became of it.** The answer
+to a start can be lost with the link after the program began, so a start with no
+answer is never read as not started. Its name, its socket there and its token
+are chosen here and kept before it is sent: in the tab, which the next save
+reads, and in a file of its own (`remote/mark.rs`), which covers a spyc that dies
+before that save. The host keeps one directory for each start, by that name,
+which `mkdir` lets only one of two make: the start makes it before it runs
+anything, and a question about a start that never came makes it instead, so that
+start, come late, runs nothing (`remote::far_jar`). The jar holds its program
+until its owner connects, so one no spyc takes ends having run nothing. A
+command that gives an agent a prompt is part of the same promise: a restore only
+takes such a tab back (`Why::OnlyBack`), as starting it would send the prompt
+again.
+
+<!-- SPYC-TRAP: remote-gone-on-evidence -->
+**A jar there has gone on its host's word alone.** Nothing on this machine says
+it: the forward's socket stays while the jar has gone, and goes with the master
+while the jar runs, and a pid there names something else here. The host reads
+the jar's lock and, with its files gone, the process its start named. Anything
+less is unknown, and the tab asks again for as long as it is open. Until then the
+token, the mark and the saved socket all stay.
+
+A jar gone isn't a program gone. Each program first notes its own pid and start
+time in its start's record, then `exec`s, so the host can look for that very
+process once the jar has ended, and for what it left in its session when the jar
+was killed rather than ended. Nor does a host with no record of a start speak for
+the one that ran it. A start's name opens with a hash of the far boot it was sent
+to, and its record holds the boot, the pid namespace and the machine. So another
+machine behind the name is told from the first, a shared home included, and a
+restart of the same machine is told from both: every program of that boot has gone.
+No saved field was needed, as the save already names the jar and whether its
+program ran. What is left is a `Doubt`: the tab stops there, keeps naming the
+program in every save, and only a yes to that very doubt starts another. A
+doubt that a later look settles, the host having the jar after all, takes the
+program back.
+
+A jar lets an owner go that it hears nothing from for 10 s, and ssh's keepalive gives
+a silent link 45 s. So a link that stands still between the two takes every tab's
+connection and leaves the ssh connection. The reader thread that sees a far tab's
+connection end asks the jar why, over the same ssh connection, and a jar that let spyc go
+for its silence has the loop take the tab back (`remote/stall.rs`, `Why::Stalled`). That
+take-back starts nothing and connects no host anew, and leaves the program to an owner
+that took it first. Input that never went goes after it, as for a local tab whose lease
+lapsed; a frame that went unanswered is said to be lost and never sent again.
+
+A stall and a drop are told apart by facts. The link has dropped once the ssh
+connection has ended, or nothing listens on the forward's socket and ssh is seen to go. While
+ssh lives the jar is asked again, for as long as it takes. A link can stand still again in
+the middle of a hello, and the jar answers one it didn't get whole with `INVALID`: that
+refuses nobody, so the look and the take-back both ask again. Any other refusal is final.
+
+What was typed and not answered for is counted on the connection
+(`link/undelivered.rs`), whether it never went or may have gone. After a stall the first kind
+goes to the take-back's stand-in, which holds it. After a drop nothing is sent again, as no
+later spyc could tell what the program had: the tab says the count, and `^d`, `:upgrade` and
+`:detach` ask by it. A key the jar has answered for is in the jar, and isn't counted.
+
+<!-- SPYC-TRAP: remote-never-local -->
+**A remote tab is one whatever its pane shows.** `TabInfo::far` holds the host
+from the tab's making to its close, over a stand-in, a failed start and an ended
+program, and a save, `^a R`, `^a F` and a restore read that and never the pane. A
+restore, a restart or a fork that took it for a local tab would run its command
+here, in this machine's directories. Its saved record is `remote`, and one that
+can't be read whole is still a remote tab's, and starts nothing. A 3.0 spyc reads
+no `remote`, so the same save sets `copy_of` to the host, which has it hold the tab
+unstarted. A tab's saved `jar_socket`, `jar_process` and `jar_program` are this
+machine's, so a remote tab saves none and none is read for it.
+
+<!-- SPYC-TRAP: remote-env-is-the-hosts -->
+**The program gets the host's environment.** A local path, an agent socket or
+spyc's MCP socket names nothing there, or something else. So the start carries
+`TERM` and `COLORTERM` only, beside what the host's own login gives.
+
+A tab that leaves for another spyc (`^d`, `:upgrade`, `spyc/release`, `:detach`) has
+its half marked passed on before it is dropped (`TabEntry::lets_far_go`): severing
+its jar's connection, enough for a local tab, would leave its close to end the
+program through the host. A start on its worker then sends nothing more, and a
+connection it has just made is severed as it is made, or by the let-go.
+
+What a tab may run there is ended by one pane of it. A close, a quit and `^a R`
+each mark the old pane's half as passed on or closed under one lock before
+anything ends, and a start in flight asks that lock before it names a jar and
+before it takes one, so it can't start a program its closed tab would leave. The
+end is asked of the jar as its owner, and is believed once the host says the jar
+has gone. A quit waits for that as it waits for a local close, and names the tab
+and the host when it can't be had. That wait can be as long as ssh's keepalive on a link
+that stands still, so a `SIGINT` ends it for other hosts' programs, which the save keeps,
+and never for this machine's, which nothing would end later (#2468). The masters end after
+those, not before.

@@ -19,12 +19,12 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 
 use portable_pty::{MasterPty, PtySize};
 use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
+use super::in_hand::InHand;
 
 #[cfg(test)]
 mod closed_tests;
@@ -196,6 +196,9 @@ pub struct PtyHost {
     pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
+    /// Its jar's word, once it comes, on whether its program was stopped
+    /// ([`Self::found_suspended`]).
+    suspended: Option<super::jar::SuspendedAnswer>,
     adopted: bool,
     /// Taken back from its jar by a start not finished yet (`finish_start`):
     /// one that panics leaves the program there.
@@ -262,6 +265,7 @@ impl PtyHost {
         // A test's program runs in the run's slot (`crate::test_jars`).
         #[cfg(test)]
         crate::test_jars::take_slot();
+        let reads = Self::reads()?;
         let (shell, mut shell_args) = crate::shell::pane_invocation(
             spec.command,
             spec.exec_replace,
@@ -313,7 +317,9 @@ impl PtyHost {
             }
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
-        let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
+        let adopted = jar.as_ref().and_then(|j| j.adoption.as_ref());
+        let size = adopted.map_or((spec.rows, spec.cols), |a| a.size);
+        let mut host = Self::running(reads, spawned, size, spec.debug_dump);
         host.launch_env = launch_env;
         host.forget = spec.forget.clone();
         if let Some(jar) = jar {
@@ -327,8 +333,8 @@ impl PtyHost {
             // Send SIGWINCH so rc-file shells re-query the pty size
             // and render their first prompt at the right geometry.
             let _ = host.master.resize(PtySize {
-                rows: spec.rows,
-                cols: spec.cols,
+                rows: size.0,
+                cols: size.1,
                 pixel_width: 0,
                 pixel_height: 0,
             });
@@ -343,8 +349,9 @@ impl PtyHost {
 
     /// A host around a program already running in a jar, or a stand-in's.
     pub(crate) fn around_jar(j: super::jar::Jarred, size: (u16, u16)) -> anyhow::Result<Self> {
+        let reads = Self::reads()?;
         let (jar, spawned) = jar_parts(j)?;
-        let mut host = Self::running(spawned, size, false);
+        let mut host = Self::running(reads, spawned, size, false);
         if let Some(jar) = jar {
             host.set_jar(jar);
         }
@@ -360,6 +367,7 @@ impl PtyHost {
         self.adopted = jar.adoption.is_some();
         self.taking_back = self.adopted;
         self.adoption = jar.adoption;
+        self.suspended = (self.adoption.as_mut()).and_then(|a| a.suspended.take());
     }
 
     /// The adoption's snapshot, once: the pane's engine starts from it.
@@ -380,8 +388,16 @@ impl PtyHost {
             })
     }
 
-    /// The host of a running program, its reader thread started.
+    /// The thread a host's reader will run on.
+    fn reads() -> anyhow::Result<InHand<Reads>> {
+        InHand::start(|(reader, tx, closed, no_taker, wake)| {
+            reader_loop(reader, &tx, &closed, &no_taker, &wake);
+        })
+    }
+
+    /// The host of a running program, its reader given to the thread `reads`.
     fn running(
+        reads: InHand<Reads>,
         (master, reader, input, child): Spawned,
         size: (u16, u16),
         debug_dump: bool,
@@ -402,7 +418,7 @@ impl PtyHost {
         let wake_reader = Arc::clone(&wake);
         let untaken = Arc::new(AtomicBool::new(false));
         let no_taker = Arc::clone(&untaken);
-        thread::spawn(move || reader_loop(reader, &tx, &closed_flag, &no_taker, &wake_reader));
+        reads.give((reader, tx, closed_flag, no_taker, wake_reader));
         Self {
             launch_env: None,
             jar: None,
@@ -413,6 +429,7 @@ impl PtyHost {
             start: None,
             forget: super::earlier::Forget::default(),
             adoption: None,
+            suspended: None,
             adopted: false,
             taking_back: false,
             unfinished: super::jar::start_mark::Unfinished::NONE,
@@ -601,7 +618,7 @@ impl PtyHost {
         // past that is cut short, and it reads as ended by signal 9 (#1927).
         #[cfg(unix)]
         if let Some(pid) = self.child.process_id() {
-            self.signal_group(pid, JarSignal::Kill);
+            self.signal_group(Some(pid), JarSignal::Kill);
         } else {
             let _ = self.child.kill();
         }
@@ -680,7 +697,7 @@ impl PtyHost {
     /// when it runs in one, which knows whether that pid is still its
     /// program's.
     #[cfg(unix)]
-    fn signal_group(&self, pid: u32, signal: JarSignal) {
+    fn signal_group(&self, pid: Option<u32>, signal: JarSignal) {
         // SPYC-TRAP(jar-signals-through-the-jar): never `pid` for a jarred
         // program; after its exit the pid may be anyone's.
         if let Some(jar) = &self.jar {
@@ -689,7 +706,9 @@ impl PtyHost {
             }
             return;
         }
-        kill_group(pid, local_signal(signal));
+        if let Some(pid) = pid {
+            kill_group(pid, local_signal(signal));
+        }
     }
 
     /// Signal the program's process group, as `:pause`, `:resume` and a
@@ -805,7 +824,7 @@ impl Drop for PtyHost {
         }
         if let Some(pid) = self.child.process_id() {
             #[cfg(unix)]
-            self.signal_group(pid, JarSignal::Kill);
+            self.signal_group(Some(pid), JarSignal::Kill);
         } else {
             let _ = self.child.kill();
         }
@@ -870,6 +889,15 @@ type Spawned = (
     Box<dyn Read + Send>,
     InputWriter,
     Box<dyn portable_pty::Child + Send + Sync>,
+);
+
+/// What [`reader_loop`] works on.
+type Reads = (
+    Box<dyn Read + Send>,
+    Arc<mpsc::SyncSender<PtyEvent>>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<Mutex<Option<Wake>>>,
 );
 
 /// What a host keeps of its program's jar.

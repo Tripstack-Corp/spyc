@@ -136,7 +136,11 @@ impl Drop for HeldElsewhere {
 pub struct TestDir(tempfile::TempDir);
 
 impl TestDir {
+    /// The test slot is taken first: a test starts its jars, often on a thread
+    /// it then waits for, only once it has a directory for them, so no guarded
+    /// wait holds the wait for another run's slot (#2255).
     pub fn new(prefix: &str) -> Self {
+        crate::test_jars::take_slot();
         Self(
             tempfile::Builder::new()
                 .prefix(prefix)

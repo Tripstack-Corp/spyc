@@ -37,18 +37,25 @@ struct Jar {
     stderr: tempfile::NamedTempFile,
 }
 
-/// The deadline every test's jar stretches to an hour (a debug build's
+/// The deadlines every test's jar stretches to an hour (a debug build's
 /// `SPYC_JAR_STRETCH`), unless the test sets `SPYC_JAR_STRETCH` itself:
-/// the first validation of a new binary, whose 30 s a loaded machine can
-/// outrun with a good binary (#1780, #1748), so an upgrade asked once is
-/// never refused as busy by that clock. A test of that limit keeps it
-/// ([`first_validation_limit`]).
-const STRETCHED: &str = "validation";
+/// both validations of a new binary, whose 30 s (#1780, #1748) and 5 s
+/// (#2042) a loaded machine can outrun with a good binary, so an upgrade
+/// asked once is never refused as busy by either clock. A test of one of
+/// those limits keeps it ([`first_validation_limit`],
+/// [`parked_validation_limit`]).
+const STRETCHED: &str = "validation,parked";
 
 /// The environment for a jar that keeps the first validation's own limit,
 /// for a test of it.
 fn first_validation_limit() -> (&'static str, &'static std::path::Path) {
-    ("SPYC_JAR_STRETCH", std::path::Path::new(""))
+    ("SPYC_JAR_STRETCH", std::path::Path::new("parked"))
+}
+
+/// The environment for a jar that keeps the parked validation's own limit,
+/// for a test of it.
+fn parked_validation_limit() -> (&'static str, &'static std::path::Path) {
+    ("SPYC_JAR_STRETCH", std::path::Path::new("validation"))
 }
 
 /// A start for a jar at `socket` running `argv` at 24×80, held for its

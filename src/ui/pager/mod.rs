@@ -18,12 +18,14 @@ mod place;
 mod render;
 mod scroll_search;
 mod selection;
+mod tabs;
 
 pub use construct::{build_pager_help, build_scrollback_help};
 pub use display_only::{DisplayOnly, TIME_GUTTER_COLS};
 pub use layout::pager_inner_area;
 pub use layout::{centered_body_width, centered_col_width};
 pub use render::render;
+pub use tabs::{TabStops, tabs_as_spaces};
 
 /// Search mode inside the pager.
 enum Search {
@@ -115,7 +117,8 @@ pub enum VisualKind {
 ///
 /// Column indices are character indices (chars(), not display
 /// columns), so wide-char glyphs (CJK / emoji) count as 1 in
-/// the rectangle even though they paint as 2 cells. Vim does the
+/// the rectangle even though they paint as 2 cells, and a tab
+/// counts as each of the cells it is laid out in (`tabs`). Vim does the
 /// same — full display-width-aware block selection is future
 /// work.
 #[derive(Debug, Clone, Copy)]
@@ -215,10 +218,11 @@ pub struct PagerView {
     pub show_times: bool,
     /// When true, show whitespace markers (·, ↲, etc.).
     pub show_whitespace: bool,
-    /// Columns a tab expands to (render + scroll math share this so wrap
-    /// and scroll-clamp agree). Defaults to 4; set from `[pager] tab_width`
-    /// where a pager shows file / transcript content.
+    /// Columns a tab takes where `tab_stops` doesn't say. Defaults to 4; set
+    /// from `[pager] tab_width`.
     pub tab_width: usize,
+    /// Where the view's tabs reach, if not each `tab_width` columns on.
+    pub tab_stops: Option<TabStops>,
     /// When true, `s` saves the content to a file. Only for command
     /// output — not for files the user opened with `d`/Enter (they
     /// already exist on disk).

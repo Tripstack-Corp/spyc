@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::landing::spawn_worker;
 use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Wake};
 use crate::keymap::PanePrefix;
 
@@ -71,10 +72,9 @@ impl App {
             self.state.flash_error("inventory is empty");
             return Vec::new();
         }
-        vec![Effect::Inventory(super::inventory_ops::InventoryOp::Put {
-            dest_dir: dest,
-            ids,
-        })]
+        vec![Effect::Inventory(super::inventory_ops::InventoryOp::put(
+            dest, ids,
+        ))]
     }
 
     /// ^W s — write the current selection as shell-quoted paths to the
@@ -495,9 +495,7 @@ impl super::App {
             .runtime
             .clipboard_copy_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::ClipboardCopy);
-        std::thread::spawn(move || {
-            let _ = results.send(write().err());
-        });
+        spawn_worker(results, || write().err(), Some);
     }
 
     /// Drain every landed clipboard write and flash whichever failed. Called
@@ -533,8 +531,8 @@ impl super::App {
             .runtime
             .clipboard_paste_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::ClipboardPaste);
-        std::thread::spawn(move || {
-            let _ = results.send(crate::clipboard::paste());
+        spawn_worker(results, crate::clipboard::paste, |why| {
+            Err(std::io::Error::other(why))
         });
     }
 

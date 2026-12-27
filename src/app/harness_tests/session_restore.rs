@@ -185,6 +185,7 @@ fn a_refused_selected_tab_falls_forward_and_new_restore_clears_old_refusals() {
             1
         );
         assert_eq!(app.state.active_project().deferred_tabs.len(), 1);
+        app.state.note_flash_drawn();
         let supported = saved_session(&dir, &[command], 0);
         app.restore_session(&supported);
         assert!(app.state.active_project().deferred_tabs.is_empty());

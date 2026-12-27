@@ -410,6 +410,7 @@ mod tests {
             resets: crate::config::AgentHudResets::Clock,
             hooks: Hooks::Reported,
             mcp_connections: 1,
+            introduce: false,
         }
     }
 

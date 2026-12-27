@@ -156,6 +156,7 @@ fn forget_agent(info: &mut TabInfo) {
     info.codex_home = None;
     info.claude_home = None;
     info.pending_resume_send = None;
+    info.conversation_saved = false;
     info.status_hooks_restart_needed = false;
 }
 
@@ -259,6 +260,7 @@ impl App {
             schedule_look(&mut entry.info, now);
         } else {
             entry.info.fg_unread = 0;
+            entry.info.size_kept = false;
         }
         self.apply_shell_agent_change(idx, looked.change)
     }

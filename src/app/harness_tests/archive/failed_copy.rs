@@ -183,9 +183,11 @@ fn started_of(app: &mut App, archive: &Path, from: PathBuf) -> (CopyIn, [(PathBu
         dest: archive.to_path_buf(),
     });
     assert!(app.screen_archive_effect(op).is_some(), "copied");
-    let staging = &app.state.mounts.get(archive).unwrap().staging_root;
-    let (dest, at) = (staging.clone(), staging.join(from.file_name().unwrap()));
-    let copy = app.copy_in(&dest, || vec![at.clone()]).expect("in it");
+    let name = from.file_name().unwrap();
+    let mount = app.state.mounts.get(archive).unwrap();
+    let at = mount.bytes_at(&archive.join(name)).expect("pending");
+    let dest = at.parent().unwrap();
+    let copy = app.copy_in(dest, || vec![at.clone()]).expect("in it");
     (copy, [(from, at)])
 }
 
@@ -294,15 +296,6 @@ fn a_copy_taken_back_doesnt_go_over_the_file_copied_in_again() {
     });
 }
 
-/// Whether the disk has one file for two names that differ only by case.
-fn ignores_case(app: &App, archive: &Path) -> bool {
-    let staging = &app.state.mounts.get(archive).unwrap().staging_root;
-    std::fs::write(staging.join("case"), "").unwrap();
-    let one = staging.join("CASE").exists();
-    std::fs::remove_file(staging.join("case")).unwrap();
-    one
-}
-
 /// A file `K.txt` in a folder of its own beside the archive, holding [`SAVED`].
 fn upper(archive: &Path) -> PathBuf {
     let folder = archive.with_file_name("upper");
@@ -385,39 +378,23 @@ fn a_file_named_as_another_but_for_case_that_one_of_two_copies_brought_is_pendin
     });
 }
 
-/// What a disk that ignores case has at the name `another`: the file `name`.
-/// Any other disk gets a second name for it.
-fn also_named(app: &App, archive: &Path, name: &str, another: &str) {
-    let staging = &app.state.mounts.get(archive).unwrap().staging_root;
-    if !staging.join(another).exists() {
-        std::fs::hard_link(staging.join(name), staging.join(another)).unwrap();
-    }
-}
-
-/// A copy over the member `a.txt` fails beside `A.txt`, brought in before: the
-/// file found at the member's name is no change to it. In the archives that open
-/// with no member extracted: where `a.txt` is, a disk that ignores case has its
-/// bytes replaced as `A.txt` is brought in.
+/// A copy over the member `a.txt` fails beside `A.txt`, brought in before: that is
+/// no change to the member.
 #[test]
 fn a_member_isnt_changed_by_a_file_named_as_it_but_for_case() {
-    let checked = std::cell::Cell::new(0);
     each(|app, archive, how| {
-        if in_staging(app, archive, "a.txt") {
-            return;
-        }
-        checked.set(checked.get() + 1);
         let folder = archive.with_file_name("upper");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("A.txt"), SAVED).unwrap();
         copy_in(app, folder.join("A.txt"), archive.to_path_buf());
         assert_eq!(badge(app, archive), "+1", "{how}, brought in");
         let held = fifo(archive, "a.txt");
-        fails(app, archive, vec![held.clone()], &held, |app| {
-            also_named(app, archive, "A.txt", "a.txt");
-        });
+        fails(app, archive, vec![held.clone()], &held, |_| {});
         assert_eq!(badge(app, archive), "+1", "{how}");
+        let _ = opened(app, archive, "a.txt");
+        assert_eq!(text(app, archive, "a.txt"), "original a\n", "{how}");
+        assert_eq!(text(app, archive, "A.txt"), SAVED, "{how}");
     });
-    assert_eq!(checked.get(), 2, "the zip and the plain tar");
 }
 
 /// `p` of every file in `sources` into the archive, on its worker's code.
@@ -428,10 +405,7 @@ fn put_all(app: &mut App, archive: &Path, sources: Vec<PathBuf>) {
     settle(app, vec![Effect::Inventory(InventoryOp::Yank { sources })]);
     let ids: Vec<_> = app.state.inventory.items().map(|i| i.id.clone()).collect();
     assert_eq!(ids.len(), count, "yanked");
-    let put = Effect::Inventory(InventoryOp::Put {
-        dest_dir: archive.to_path_buf(),
-        ids,
-    });
+    let put = Effect::Inventory(InventoryOp::put(archive.to_path_buf(), ids));
     let Some(Effect::Inventory(op)) = app.screen_archive_effect(put) else {
         panic!("not put: {:?}", app.flash_text());
     };
@@ -440,37 +414,32 @@ fn put_all(app: &mut App, archive: &Path, sources: Vec<PathBuf>) {
     app.apply_inventory_outcomes();
 }
 
-/// `p` of `K.txt` beside `k.txt`, brought in before: the name is taken, so it isn't
-/// put, and the file found there isn't it.
+/// `p` of `K.txt` beside `k.txt`, brought in before: each is there.
 #[test]
-fn an_item_not_put_as_its_name_is_taken_but_for_case_isnt_pending() {
+fn an_item_named_as_a_file_brought_in_but_for_case_is_put_beside_it() {
     each(|app, archive, how| {
         copy_in(app, outside(archive, "k.txt"), archive.to_path_buf());
-        also_named(app, archive, "k.txt", "K.txt");
         put_all(app, archive, vec![upper(archive)]);
         let said = app.flash_text().unwrap_or_default().to_string();
-        assert!(said.contains("already exists"), "{how}: {said}");
-        assert_eq!(badge(app, archive), "+1", "{how}: {said}");
+        assert_eq!(badge(app, archive), "+2", "{how}: {said}");
+        assert_eq!(text(app, archive, "k.txt"), NEW, "{how}");
+        assert_eq!(text(app, archive, "K.txt"), SAVED, "{how}");
     });
 }
 
-/// `p` of two items whose names differ only by case: a disk that ignores case
-/// has room for the first of them.
+/// `p` of two items whose names differ only by case.
 #[test]
-fn of_two_items_named_the_same_but_for_case_the_one_put_is_pending() {
+fn two_items_named_the_same_but_for_case_are_both_put() {
     each(|app, archive, how| {
         put_all(
             app,
             archive,
             vec![outside(archive, "k.txt"), upper(archive)],
         );
-        let arrived = if ignores_case(app, archive) {
-            "+1"
-        } else {
-            "+2"
-        };
         let said = app.flash_text().unwrap_or_default().to_string();
-        assert_eq!(badge(app, archive), arrived, "{how}: {said}");
+        assert_eq!(badge(app, archive), "+2", "{how}: {said}");
+        assert_eq!(text(app, archive, "k.txt"), NEW, "{how}");
+        assert_eq!(text(app, archive, "K.txt"), SAVED, "{how}");
     });
 }
 

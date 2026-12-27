@@ -445,6 +445,8 @@ pub fn in_this_test_shell<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 }
 
 /// Controlled rc fixture; every other test still uses the rc-free system shell.
+/// A real zsh or bash reads this machine's startup files, which may ask and
+/// wait: give it a script that turns them off.
 #[cfg(test)]
 pub fn with_test_shell<T>(shell: &str, run: impl FnOnce() -> T) -> T {
     let previous = TEST_SHELL.with(|value| value.replace(Some(shell.to_string())));

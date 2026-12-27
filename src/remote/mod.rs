@@ -3,7 +3,8 @@
 //! It keeps one ssh connection to each host, a `ControlMaster` every helper command runs through
 //! ([`ssh`]), and the bootstrap through it ([`bootstrap`]): the far side's
 //! target and directories, the store entry this build needs there, and the
-//! push of this build's `spyc-jar` and `spyc` when it isn't there. Where
+//! push of this build's `spyc-jar` and `spyc` when it isn't there. A tab's jar
+//! there is started, and asked after, by [`far_jar`]. Where
 //! this build keeps the binaries of the other targets is [`binaries`]'s.
 //!
 //! spyc never reads ssh's configuration or keys: a host is an alias handed
@@ -16,17 +17,49 @@
 
 pub mod binaries;
 pub mod bootstrap;
+mod control;
+pub mod far_jar;
 pub mod own_session;
 pub mod ssh;
 pub mod target;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use binaries::Source;
 pub use bootstrap::{Ready, Sources, connect, word};
 pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
 pub use target::Target;
+
+/// Where this build's binaries for a target are, for a push.
+pub type SourcesOf = Arc<dyn Fn(Target) -> Result<Sources, Failure> + Send + Sync>;
+
+/// How spyc connects one host: `ssh` as it runs it, the host's alias, and
+/// where this build's binaries for its target are.
+#[derive(Clone)]
+pub struct Way {
+    pub ssh: Ssh,
+    pub alias: String,
+    pub sources: SourcesOf,
+}
+
+impl Way {
+    /// spyc's own way to `alias`: `ssh` as the user runs it, and the binaries
+    /// this spyc carries ([`binaries::for_target`]).
+    pub fn system(alias: &str) -> Self {
+        Self {
+            ssh: Ssh::system(Ssh::this_users_control_dir()),
+            alias: alias.to_string(),
+            sources: Arc::new(binaries::for_target),
+        }
+    }
+
+    /// Connect host `name` this way and ready it ([`connect`]).
+    pub fn ready(&self, hosts: &Hosts, name: &str) -> Result<Ready, Failure> {
+        connect(hosts, &self.ssh, name, &self.alias, &*self.sources)
+    }
+}
 
 /// Why a host couldn't be readied, as the user is told.
 #[derive(Debug, Clone, PartialEq, Eq)]

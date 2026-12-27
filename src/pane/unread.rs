@@ -16,6 +16,10 @@
 //! have its terminal empty at every look while the paste goes through, and one
 //! slower has it full at every look, on macOS above all, where a terminal
 //! holds 1022 bytes and each read has the jar fill it again.
+//!
+//! Neither can be read of a program on another host, so nothing is said of
+//! what its jar has: only input its jar hasn't answered for, at every look,
+//! counts.
 
 use std::time::Duration;
 
@@ -117,11 +121,14 @@ impl Looks {
 }
 
 /// Those of `hosts` whose jar may hold input its program hasn't read, by what
-/// each is called. It takes [`LOOKS`] looks for one that has read all of a
-/// long paste, and none for one that was sent little.
+/// each is called; on another host, those it is still being sent to. It takes
+/// [`LOOKS`] looks for one that has read all of a long paste, and none for one
+/// that was sent little.
 pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
     let mut hosts: Vec<(T, &PtyHost, Looks, Option<bool>)> = hosts
-        .filter(|(_, host)| host.input_outran_terminal())
+        .filter(|(_, host)| {
+            host.input_outran_terminal() || (host.runs_far() && host.input_writing())
+        })
         .map(|(what, host)| (what, host, Looks::default(), None))
         .collect();
     for look in 0..ENOUGH_LOOKS {
@@ -132,7 +139,9 @@ pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
             std::thread::sleep(LOOK_EVERY);
         }
         for (_, host, looks, unread) in &mut hosts {
-            if unread.is_none() {
+            if unread.is_none() && host.runs_far() {
+                *unread = (!host.input_writing()).then_some(false);
+            } else if unread.is_none() {
                 let look = host.input_look();
                 if looks.settled(look) {
                     *unread = Some(false);

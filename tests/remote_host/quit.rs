@@ -26,6 +26,9 @@ mod left_behind;
 #[path = "second_look.rs"]
 mod second_look;
 
+#[path = "moved_tab.rs"]
+mod moved_tab;
+
 #[path = "as_a_master_starts.rs"]
 mod as_a_master_starts;
 
@@ -128,7 +131,8 @@ impl Spyc {
                 pixel_height: 0,
             })
             .expect("a PTY");
-        let script = format!("\"$0\"; echo {ENDED}; exec cat");
+        // It goes on after a `^c`, as the user's own shell does.
+        let script = format!("trap : INT; \"$0\"; echo {ENDED}; exec cat");
         let mut cmd = pty_command("/bin/sh");
         cmd.args(["-c", script.as_str()]);
         cmd.arg(spyc);

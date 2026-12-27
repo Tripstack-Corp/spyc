@@ -71,6 +71,7 @@ mod test_jars;
 mod test_jars_tests;
 #[cfg(test)]
 mod test_programs;
+mod threads;
 mod ui;
 mod version_order;
 mod wiring;
@@ -262,12 +263,17 @@ struct Cli {
 
 #[derive(clap::Subcommand, Debug)]
 enum Sub {
-    /// Attach this terminal to a session that runs in a jar of its own. With
-    /// no name, the one running, or a choice of several. A session attached
-    /// in another terminal moves to this one.
+    /// Attach this terminal to a session. With no name, the one that is
+    /// detached or whose terminal has closed, or a choice of several. One that
+    /// another terminal has moves here only with `-d`.
     Attach {
         /// The session's name, as spyc shows it (e.g. `CORIANDER_CLOVE`).
         name: Option<String>,
+        /// Take the session from the terminal it is attached or open in, as
+        /// `^d` there would, and say so there. A terminal whose SSH link hangs,
+        /// or whose computer sleeps, still has it.
+        #[arg(short, long)]
+        detach: bool,
         /// Attach from inside spyc too: a pane, or a shell a spyc started,
         /// which would show the session inside itself.
         #[arg(long)]
@@ -317,8 +323,12 @@ fn cwd_file_target(cli: &Cli, env: Option<&OsStr>, launch_dir: &Path) -> Option<
 /// none was asked for.
 fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     match &cli.sub {
-        Some(Sub::Attach { name, force }) => {
-            return Some(pane::jar::attach::run(name.as_deref(), *force));
+        Some(Sub::Attach {
+            name,
+            detach,
+            force,
+        }) => {
+            return Some(pane::jar::attach::run(name.as_deref(), *detach, *force));
         }
         Some(Sub::Shutdown { name, yes }) => {
             return Some(pane::jar::shutdown::run(name.as_deref(), *yes));
@@ -460,6 +470,7 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
     if let Some(jar) = own_jar.as_ref().filter(|_| probe) {
+        // The line it left, if any, was shown before the upgrade spyc comes from.
         jar.follow_terminal();
     }
     Ok((terminal_or_why(setup_terminal())?, own_jar, probe))
@@ -667,23 +678,27 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     // restore error is deferred so teardown still runs unconditionally (pane
     // children are always SIGTERM-graced on exit).
     let lost = App::lost_its_terminal(&result);
+    let taken = app.taken_from_here().filter(|_| !lost);
     let restore = if lost {
         terminal::restore_screen(terminal)
+    } else if let Some((said, typed)) = &taken {
+        terminal::taken::leave(said, *typed);
+        Ok(())
     } else {
         restore_terminal(terminal)
     };
     crate::pause::at("terminal.restored");
-    // The remote hosts' connections end with this spyc, however it ends: a
-    // handover's and a lost terminal's too.
-    app.end_remote_hosts();
     if lost {
         // The restore's error is the lost terminal's own.
         end_without_terminal(app, &result);
+        app.end_remote_hosts();
         return result;
     }
     if let Some(handover) = app.take_handover() {
         mcp::stop_status_trace();
-        let _ = stderr_capture::finish();
+        if taken.is_none() {
+            let _ = stderr_capture::finish();
+        }
         fs::ops::end_running();
         // Whatever the terminal answered: a session not handed over ends its
         // tabs as they drop.
@@ -692,6 +707,10 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     }
     app.end_loop(&result);
     fs::ops::end_running();
+    // The remote hosts' connections end with this spyc, however it ends, once
+    // its remote tabs have: a quit ends each through its host. A handover's go
+    // in `hand_over`.
+    app.end_remote_hosts();
     say_worker_panics();
     mcp::stop_status_trace();
     // A print that fails panics: a terminal gone since the restore must not
@@ -912,6 +931,9 @@ mod ssh_guard;
 
 #[cfg(test)]
 mod style_guard;
+
+#[cfg(test)]
+mod thread_guard;
 
 #[cfg(test)]
 mod test_programs_guard;

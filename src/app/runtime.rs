@@ -139,8 +139,18 @@ pub(super) struct HandoverState {
     pub(super) name_hold: Option<crate::state::name_hold::NameHold>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// Who asked for this handover from another terminal (`spyc attach -d`).
+    pub(super) taker: Option<crate::mcp::Taker>,
+    /// What was typed at this terminal for that session wasn't kept: a prompt
+    /// left open, or input dropped as its jar started.
+    pub(super) typed: bool,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
+    /// How many `^c` had come as this quit began (`App::quit_begins`).
+    pub(super) quit_at: Option<u32>,
+    /// A test's `^c`, beside the process's.
+    #[cfg(test)]
+    pub(super) interrupts: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,
@@ -262,10 +272,6 @@ pub(super) struct Runtime {
     pub(super) next_sink_id: u64,
     /// The debounced autosave: what was last saved, and the next save.
     pub(super) autosave: super::session::Autosave,
-    /// How many jars this spyc has taken back. A take-back marks its jar until
-    /// a save lists it (#1793), so each is a change the next autosave writes,
-    /// though nothing the session lists has changed.
-    pub(super) jar_takes: u64,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
@@ -447,6 +453,9 @@ pub(super) struct Runtime {
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
     pub(super) pane_starts: Landing<super::pane_starts::PaneStart>,
+    /// A restarted tab, and what its last program was found to have left running
+    /// (`App::look_for_what_it_left`), said by `apply_pane_starts`.
+    pub(super) left_running: Landing<Option<(String, String)>>,
     /// Where a capture's host lands once a worker started its jar
     /// (`capture_host`); `apply_capture_starts` puts it in its capture or
     /// task.
@@ -608,7 +617,6 @@ impl Runtime {
             loop_wake: std::sync::Arc::default(),
             next_sink_id: 0,
             autosave: super::session::Autosave::default(),
-            jar_takes: 0,
             autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
@@ -654,6 +662,7 @@ impl Runtime {
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
+            left_running: Landing::default(),
             capture_starts: Landing::default(),
             capture_start_ids: super::capture_starts::StartIds::default(),
             orphan_jars: super::orphan_jars::OrphanJars::default(),

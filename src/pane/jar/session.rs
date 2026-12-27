@@ -116,17 +116,20 @@ impl OwnJar {
 
     /// Take the terminal attached now for the one spyc draws on
     /// (`terminal::named`), as its `spyc attach` named it (#1864); one whose
-    /// client didn't is taken for the terminal spyc started in.
-    pub fn follow_terminal(&self) {
+    /// client didn't is taken for the terminal spyc started in. The line that
+    /// `spyc attach` left to show on it, if any, and that client's pid.
+    pub fn follow_terminal(&self) -> Option<(i32, String)> {
         let client = super::place::describe(&self.socket)
             .ok()
             .and_then(|fields| {
                 let (_, pid) = fields.iter().find(|(k, _)| k == "owner_pid")?;
-                pid.parse().ok()
+                pid.parse::<i32>().ok()
             });
-        crate::terminal::named::attached(
-            client.and_then(|pid| terminal_file::terminal_named(&self.socket, pid)),
-        );
+        let (named, line) = client
+            .and_then(|pid| terminal_file::terminal_named(&self.socket, pid))
+            .unzip();
+        crate::terminal::named::attached(named);
+        client.zip(line.flatten())
     }
 
     /// Why the terminal attached last left, as the jar recorded it. `None`

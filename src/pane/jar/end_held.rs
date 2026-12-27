@@ -426,7 +426,7 @@ fn end_met(e: anyhow::Error) -> anyhow::Error {
 
 /// Whether `e` is a connection the jar closed without answering, as a jar
 /// does once it is ending.
-fn closed_unanswered(e: &anyhow::Error) -> bool {
+pub(super) fn closed_unanswered(e: &anyhow::Error) -> bool {
     use std::io::ErrorKind;
     e.chain().any(|cause| {
         let io =

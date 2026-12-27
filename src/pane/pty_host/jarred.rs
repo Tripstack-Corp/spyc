@@ -3,6 +3,7 @@
 //! as a crash would.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use super::PtyHost;
 use crate::pane::PaneWake;
@@ -108,10 +109,50 @@ impl PtyHost {
         Some((self.jar_socket.clone()?, jar.reached()))
     }
 
+    /// Whether the jar, on another host, let this spyc go while the link there
+    /// stood still, the ssh connection living on (`jar::remote`): its tab is to
+    /// be taken back.
+    pub(crate) fn let_go_in_a_stall(&self) -> bool {
+        self.jar
+            .as_ref()
+            .is_some_and(crate::pane::jar::Signals::let_go_in_a_stall)
+    }
+
+    /// Whether the link to its jar, on another host, dropped.
+    pub(crate) fn link_dropped(&self) -> bool {
+        let jar = self.jar.as_ref();
+        jar.is_some_and(crate::pane::jar::Signals::link_dropped)
+    }
+
     /// What was typed once the jar's connection had ended and never went, in
     /// order, for the host that takes the jar back to send (#2535).
     pub(crate) fn take_unsent_input(&self) -> Vec<Vec<u8>> {
         self.input.take_unsent()
+    }
+
+    /// How many bytes typed into this tab, on another host, never reached its
+    /// program for sure, its connection failed; what is still on its way
+    /// aside.
+    pub(crate) fn undelivered_input(&self) -> usize {
+        let jar = self.jar.as_ref();
+        jar.map_or(0, crate::pane::jar::Signals::undelivered)
+            + self.input.lost.load(Ordering::Acquire)
+    }
+
+    /// Count `bytes` typed into the tab that no program had.
+    pub(crate) fn note_lost_input(&self, bytes: usize) {
+        self.input.lost.fetch_add(bytes, Ordering::AcqRel);
+    }
+
+    /// Whether the user was told of fewer than `bytes` undelivered: they are
+    /// now.
+    pub(crate) fn tell_undelivered(&self, bytes: usize) -> bool {
+        self.input.told.swap(bytes, Ordering::AcqRel) < bytes
+    }
+
+    /// Input still queued for a connection that has failed.
+    pub(crate) fn input_queued(&self) -> usize {
+        self.input.queued()
     }
 
     /// The critical kind the program's jar sent that spyc doesn't know, once
@@ -151,6 +192,34 @@ impl PtyHost {
         }
     }
 
+    /// Whether its jar has just said that its program was stopped by the spyc
+    /// that had it before. Its word is taken once, and a signal sent since is
+    /// later than that.
+    pub fn found_suspended(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let said = self
+            .suspended
+            .as_ref()
+            .map(std::sync::mpsc::Receiver::try_recv);
+        if !matches!(said, Some(Err(TryRecvError::Empty))) {
+            self.suspended = None;
+        }
+        said == Some(Ok(true))
+    }
+
+    /// The user has stopped or continued the program here.
+    pub fn suspended_here(&mut self) {
+        self.suspended = None;
+    }
+
+    /// Fire `wake` once its jar has said what it knows of the program, for a
+    /// host no pane is made of.
+    pub fn wake_on_its_jars_word(&self, wake: PaneWake) {
+        if let Some(adoption) = &self.adoption {
+            let _ = adoption.kitty_wake.set(wake);
+        }
+    }
+
     /// Whether the program was taken back from its jar rather than started.
     pub const fn adopted(&self) -> bool {
         self.adopted
@@ -158,9 +227,17 @@ impl PtyHost {
 
     /// Whether its jar was given more input than a terminal surely holds,
     /// since it was last known to hold none: some may wait there, and the jar
-    /// drops it as spyc goes (`pane::unread`).
+    /// drops it as spyc goes (`pane::unread`). Of a program on another host
+    /// that can't be told, and isn't said.
     pub(crate) fn input_outran_terminal(&self) -> bool {
-        self.jar.is_some() && self.input.given() > crate::pane::unread::SURE
+        self.jar.is_some() && !self.runs_far() && self.input.given() > crate::pane::unread::SURE
+    }
+
+    /// Whether its jar is on another host.
+    pub(crate) fn runs_far(&self) -> bool {
+        self.jar
+            .as_ref()
+            .is_some_and(crate::pane::jar::Signals::runs_far)
     }
 
     /// A look at its program's terminal and at its jar.
@@ -171,7 +248,8 @@ impl PtyHost {
     /// Whether input sent here may not have reached the program: spyc is still
     /// sending it to the jar, or the jar may hold some.
     pub(crate) fn input_on_its_way(&self) -> bool {
-        self.input_writing() || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
+        (self.input_writing() && !self.runs_far())
+            || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
     }
 
     /// Whether spyc is still sending the jar input.
@@ -198,6 +276,13 @@ impl PtyHost {
         if let Some(jar) = &self.jar {
             jar.sever();
         }
+    }
+
+    /// How much spyc has queued for the jar and not written to it.
+    pub(crate) fn jar_queued(&self) -> usize {
+        self.jar
+            .as_ref()
+            .map_or(0, crate::pane::jar::Signals::queued)
     }
 
     /// Leave the start this host stands in for where it stands, as a crash
