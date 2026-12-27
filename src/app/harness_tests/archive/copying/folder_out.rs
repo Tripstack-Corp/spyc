@@ -581,7 +581,7 @@ fn several_to_a_new_name_make_nothing() {
         let archive = fx.archive.clone();
         pick(&mut fx.app, &archive, &["in", "top.txt"]);
         fx.copy_selected("no-such");
-        assert!(fx.told().contains("existing directory"), "{}", fx.told());
+        assert!(fx.told().contains("it isn't a folder"), "{}", fx.told());
         assert!(tree(&fx.out()).is_empty(), "{:?}", tree(&fx.out()));
     });
 }
