@@ -219,6 +219,38 @@ mod tests {
         }
     }
 
+    /// The shell is found behind the words in front, in quotes, and where a
+    /// program runs it for the user elsewhere.
+    #[test]
+    fn a_shell_is_found_behind_the_words_in_front() {
+        let runs = "exec zsh|exec -a name zsh|exec $SHELL|env zsh|env -u A B=1 zsh|nice zsh|\
+                    nice -n 5 zsh|arch -arm64 zsh|arch -arch arm64 zsh|time caffeinate -i zsh|\
+                    sudo -s|sudo -i|sudo -u me -i|sudo su -|sudo zsh|doas zsh|doas -s|\
+                    cd /tmp && zsh|cd '/a && b'; exec zsh|FOO='a b' zsh|'/bin/zsh'|\
+                    \"/opt/my shells/zsh\" -l|bash -s one|bash -eo pipefail|bash --rcfile=x|\
+                    zsh -o vi|zsh --emulate sh|fish -C 'set x 1'|fish --init-command 'set x 1'|\
+                    bash -ic 'x; exec bash'|rbash|nu|pwsh -NoLogo|xonsh|tmux|\
+                    docker exec -it box bash|podman run -it --rm box sh|\
+                    docker compose exec web sh|kubectl exec -it pod -- bash|\
+                    ssh -p 22 -t host|/usr/bin/ssh host|ssh host zsh|autossh -M 0 host|\
+                    mosh host|et host|su - me|su me -c zsh|exec claude|env A=1 codex";
+        let doesnt = "ssh host 'cat > file'|ssh host vim x|ssh -N host|ssh -L 1:h:2 -N host|\
+                      su me -c vim|sudo vim x|sudo -u me cat|zsh run.zsh|bash -x run.sh|\
+                      bash < run.sh|env|env FOO=1|env vim|exec cat|cd /tmp && vim x|\
+                      echo zsh|vim zsh|claude -p hello|claude --print hi|codex exec hi|\
+                      codex -m o3 exec hi|docker exec box ls|docker exec -it box vim x|\
+                      pwsh -Command ls|nu -c ls|mosh host -- vim";
+        let mut wrong = Vec::new();
+        for (wanted, commands) in [(true, runs), (false, doesnt)] {
+            let commands = commands.split('|').map(str::trim);
+            wrong.extend(commands.filter(|c| runs_its_input(c) != wanted));
+        }
+        // What a pipe feeds reads that, not the pane.
+        let piped = ["cat notes | sh", "FOO=1 cat notes | zsh"];
+        wrong.extend(piped.into_iter().filter(|c| runs_its_input(c)));
+        assert_eq!(wrong, Vec::<&str>::new(), "each read the other way");
+    }
+
     #[test]
     fn lines_are_counted_however_they_end() {
         for (text, lines) in [

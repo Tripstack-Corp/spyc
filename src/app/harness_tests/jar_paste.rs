@@ -26,7 +26,7 @@ pub(super) fn paste(app: &mut App, text: &str) {
 }
 
 /// Send the pane what `effects`, a key's or a paste's, hold for it.
-fn deliver(app: &mut App, effects: Vec<Effect>) {
+pub(super) fn deliver(app: &mut App, effects: Vec<Effect>) {
     for effect in effects {
         let Effect::SendToPane {
             target,
@@ -437,18 +437,18 @@ fn a_pane_that_read_the_asking_says_so_before_its_replay_ends() {
 /// A program that reads nothing until the test opens `go`, a pipe, as a shell in
 /// its startup file does, then prints what it is told to and notes all it is sent
 /// in `got`.
-struct Slow {
-    dir: crate::pane::jar::test_dir::TestDir,
+pub(super) struct Slow {
+    pub(super) dir: crate::pane::jar::test_dir::TestDir,
 }
 
 impl Slow {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self { dir: short_dir() }
     }
 
     /// A tab running it as `name`, landed, while it is still busy; it prints
     /// `says` once it goes on.
-    fn open(&self, name: &str, says: &str) -> App {
+    pub(super) fn open(&self, name: &str, says: &str) -> App {
         let dir = self.dir.path();
         let body = format!(
             "stty raw -echo\nmkfifo '{dir}/go'\nprintf 'starting up'\n\
@@ -463,17 +463,17 @@ impl Slow {
         app
     }
 
-    fn goes_on(&self) {
+    pub(super) fn goes_on(&self) {
         std::fs::write(self.dir.path().join("go"), "").unwrap();
     }
 
-    fn got(&self) -> String {
+    pub(super) fn got(&self) -> String {
         let got = std::fs::read(self.dir.path().join("got")).unwrap_or_default();
         String::from_utf8(got).expect("text")
     }
 
     /// What it was sent, once that ends with `last`.
-    fn got_up_to(&self, app: &mut App, last: char) -> String {
+    pub(super) fn got_up_to(&self, app: &mut App, last: char) -> String {
         eventually("the program to read what was sent", || {
             app.drain_pane_output();
             self.got().ends_with(last)
@@ -484,7 +484,7 @@ impl Slow {
 
 /// The question the loop has up `after` the last thing held, if any; with
 /// nothing held, after the program's last output.
-fn asked_after(app: &mut App, after: Duration) -> Option<String> {
+pub(super) fn asked_after(app: &mut App, after: Duration) -> Option<String> {
     let tab = tabs(app);
     let held = tab.active().paste_question().map(|held| held.since);
     let from = held.or(tab.active_info().last_output_at);
@@ -497,7 +497,7 @@ fn asked_after(app: &mut App, after: Duration) -> Option<String> {
 }
 
 /// Past any wait for a program to ask for marks.
-const LATER: Duration = Duration::from_secs(3600);
+pub(super) const LATER: Duration = Duration::from_secs(3600);
 
 /// #2635: lines pasted into a shell still reading its startup file wait for it
 /// to ask for marks, or it would run them one by one; a key typed behind them
