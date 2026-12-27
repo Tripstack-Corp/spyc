@@ -190,7 +190,7 @@ impl App {
             },
             |doubt| doubt.question(&self.active_tab_label(), host),
         );
-        self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
+        self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
         Some(true)
     }
 
@@ -205,8 +205,9 @@ impl App {
             "close '{}'? its program may still run on {host}; this ends it there if it can [y/N] ",
             strip_exit_suffix(&label)
         );
-        self.state.mode =
-            Mode::Prompting(Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn());
+        self.ask_of_active_tab(
+            Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn(),
+        );
         true
     }
 
