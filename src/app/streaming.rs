@@ -537,12 +537,7 @@ impl App {
             }
         }
         self.runtime.attach.shown |= shown;
-        let refused = refused.pop();
-        let said = self.say_never_read(never_read) || refused.is_some();
-        if let Some(note) = refused {
-            self.state.flash_error(note);
-        }
-        if said {
+        if self.say_not_sent(never_read, refused.pop()) {
             needs_draw = true;
             draw_reason = 1;
         }

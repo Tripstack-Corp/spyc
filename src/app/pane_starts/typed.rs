@@ -57,6 +57,19 @@ impl App {
         }
     }
 
+    /// Say what tabs held for programs that ended, and what a jar `refused`.
+    /// Whether any was said.
+    pub(in crate::app) fn say_not_sent(
+        &mut self,
+        held: Vec<(String, usize)>,
+        refused: Option<String>,
+    ) -> bool {
+        let said = self.say_never_read(held);
+        let Some(note) = refused else { return said };
+        self.state.flash_error(note);
+        true
+    }
+
     /// [`Self::say_never_sent`] of each tab `held` names, as that tab's own
     /// event, wherever the user is. Whether any was said.
     pub(in crate::app) fn say_never_read(&mut self, held: Vec<(String, usize)>) -> bool {
