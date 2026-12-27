@@ -596,7 +596,10 @@ that.
 - **A restore's `/resume` waits for the pane.** Whether the program was taken
   back is known only when the pane lands: one another spyc left gets none; one
   started afresh, or one this spyc had and took back, gets it once its banner
-  settles.
+  settles. An `:upgrade` in place waits for that too, from when the tab's earlier
+  program is known to have ended, its jar still going
+  (`Watch::waits_for_its_jar`, #2763). A Claude not known yet to start again is
+  named instead, with the `/resume` to type if it does.
 - **A tab whose jar ended its lease is taken back** (S2b, decision G). A spyc
   stopped past the jar's deadline finds its connection ended with the jar
   still holding the program; the tab stays `[detached]` on a stand-in while

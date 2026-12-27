@@ -34,6 +34,7 @@ pub(super) fn once_settled(world: &mut World) -> Result<(), Broken> {
     words_agree(world)?;
     every_program_is_named(world)?;
     typed_once(world)?;
+    loss_said_is_one(world)?;
     back_in_conversation(world)
 }
 
@@ -108,12 +109,16 @@ fn words_agree(world: &World) -> Result<(), Broken> {
             let pid = world.slots[n].runs();
             let said = e.info.shown_label();
             let ended = said.contains(" [exited ") && !said.ends_with("[exited ?]");
+            let lost = said.ends_with("[jar lost]") && pid != world.slots[n].outlived;
             // A program that ignores the hangup outlives its jar.
             let gone = said.ends_with("[detached]")
                 && world.slots[n].kind != Kind::Stubborn
+                && (pid.is_none() || pid != world.slots[n].outlived)
                 && (e.pane.jar_socket()).is_some_and(|s| jar_says(s, "pid").is_none());
             let why = if ended && pid.is_some() {
                 "has ended, and its program runs"
+            } else if lost && pid.is_some() {
+                "has lost its jar, and its program runs in it"
             } else if gone {
                 "is detached, and its jar has gone"
             } else if e.info.suspended && !asleep(pid) && (ended || !e.pane.is_closed()) {
@@ -232,18 +237,17 @@ fn read_in_order(world: &mut World, n: usize) -> Result<(), Broken> {
             .map(|t| t.word.clone());
         let owed: Vec<String> = owed.collect();
         let read = slot.read_by(pid);
-        let got: Vec<String> = read.iter().filter(|l| owed.contains(l)).cloned().collect();
+        let maybe: String = (slot.typed.iter())
+            .filter(|t| t.owed == Owed::AtMostOnce && t.start == start)
+            .map(|t| t.word.as_str())
+            .collect();
+        let got: Vec<String> = (read.iter())
+            .filter_map(|l| owed.iter().find(|o| reads_as(l, o, &maybe)).cloned())
+            .collect();
         if got == owed {
             return Ok(());
         }
-        // The user was told of what may be missing, and a line may lack its end.
         let through = (read.last().zip(owed.last())).is_some_and(|(r, o)| r.ends_with(o));
-        if through && world.told_of_loss {
-            for t in &mut world.slots[n].typed {
-                t.owed = Owed::AtMostOnce;
-            }
-            return Ok(());
-        }
         if through {
             let why = format!("slot {n} was typed {owed:?} and read {got:?}, of {read:?}");
             return broken("typed once", why);
@@ -261,6 +265,24 @@ fn read_in_order(world: &mut World, n: usize) -> Result<(), Broken> {
         std::thread::sleep(Duration::from_millis(2));
     }
     unreachable!("the patience ends it")
+}
+
+/// Whether `line` is `word`, maybe after what came of the lines `maybe`, which the
+/// user was told may be lost: one of those may lack its end. Never `word` twice.
+fn reads_as(line: &str, word: &str, maybe: &str) -> bool {
+    let mut rest = maybe.chars();
+    line.strip_suffix(word).is_some_and(|before| {
+        !before.contains(word) && before.chars().all(|c| rest.any(|r| r == c))
+    })
+}
+
+/// Input said to be lost was on its way (docs/features/pane.md): a notice about
+/// nothing teaches the user to pass over the true one.
+fn loss_said_is_one(world: &mut World) -> Result<(), Broken> {
+    let Some(said) = world.false_loss.take() else {
+        return Ok(());
+    };
+    broken("a loss said is one there may be", said)
 }
 
 /// Whether slot `n`'s claude is in its conversation: its first start began it, a

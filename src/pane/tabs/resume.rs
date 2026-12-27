@@ -70,13 +70,15 @@ impl super::TabEntry {
     /// time whatever Claude does, and the checks are counted, so this ends;
     /// with no pane to type into yet, at [`START_WAITED_FOR`]. A stand-in with
     /// a jar's socket stands for a program another spyc left, which is typed
-    /// nothing, unless this one had it or ends it to start the tab's again.
+    /// nothing, unless this one had it, ends it to start the tab's again, or
+    /// has found it ended and waits only for its jar to go.
     pub fn awaits_its_conversation(&self) -> bool {
         let Some(send) = &self.info.pending_resume_send else {
             return false;
         };
+        let ours = self.pane.stands_in_for_ours() || self.pane.starts_once_its_jar_goes();
         let nothing_to_type_into = self.pane.starting()
-            && ((self.pane.jar_socket().is_some() && !self.pane.stands_in_for_ours())
+            && ((self.pane.jar_socket().is_some() && !ours)
                 || send.due().elapsed() >= START_WAITED_FOR);
         !nothing_to_type_into && !self.pane.is_closed() && !self.waits_for_its_host()
     }

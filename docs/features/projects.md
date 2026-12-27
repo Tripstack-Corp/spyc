@@ -76,7 +76,9 @@ them still runs, or while the program of an `[exited ?]` tab may.
   names the project.
 - spyc keeps the project as it was, tabs and all, so `Space j` can open it again. If a tab
   was still starting as you closed the project, spyc ends that tab first. Until it has,
-  spyc says so and doesn't open the project. Try again in a moment.
+  spyc says so and doesn't open the project. Try again in a moment. A tab on another host
+  never holds that up, however long its host takes to answer. Once the project is open again,
+  the tab asks the host what became of its program.
 - You can't close the only open project this way. `:q` quits.
 - From inside an editor, spyc says to quit the editor first, since closing would end it.
 

@@ -1,4 +1,7 @@
 //! The end of what a closed remote tab may run on its host.
+//!
+//! Its project may be open again meanwhile (#2764), the tab then asking the
+//! same host for the same jar: from there on only that tab decides.
 
 use super::{Doubt, FarStart, FarTab, Next, Pace, Reached, Unsettled, Why, ssh};
 
@@ -24,9 +27,28 @@ impl NotEnded {
     }
 }
 
+impl FarTab {
+    /// The closed project of this tab, which is being ended, is open again: its
+    /// program is that project's, so the end stops. Whether nothing was left
+    /// for it to stop, the tab's jar having gone.
+    pub fn reopens(&self) -> bool {
+        let mut jar = self.lock();
+        jar.reopened = !jar.gone;
+        jar.gone
+    }
+}
+
 /// End what the closed tab `tab` may run on its host, asked once more each
 /// time it can't say, a few times. `Err` when its program may run on there.
+/// Once its project is open again ([`FarTab::reopens`]) it asks no more, gives
+/// up the `ssh` it waits for, and has nothing to say.
 pub fn end_there(tab: &FarTab) -> Result<(), NotEnded> {
+    let asked = tab.clone();
+    let _asking = spyc_jar::client::rest::while_wanted(move || !asked.jar().reopened);
+    end_unless_reopened(tab).or_else(|e| if tab.jar().reopened { Ok(()) } else { Err(e) })
+}
+
+fn end_unless_reopened(tab: &FarTab) -> Result<(), NotEnded> {
     let refused = |e: anyhow::Error| NotEnded::refused(format!("{e:#}"));
     let place = tab.this_place().map_err(refused)?;
     let start = FarStart {
@@ -44,6 +66,9 @@ pub fn end_there(tab: &FarTab) -> Result<(), NotEnded> {
     let mut pace = Pace::new();
     let mut last = NotEnded::unavailable(String::new());
     for _ in 0..END_TRIES {
+        if tab.jar().reopened {
+            return Ok(());
+        }
         let (link, at) = ssh::hosts()
             .reach(&tab.host)
             .map_err(|e| NotEnded::unavailable(e.to_string()))?;

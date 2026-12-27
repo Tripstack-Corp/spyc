@@ -21,6 +21,7 @@ use crate::state::sessions::{Manifest, SavedProgramState};
 mod ssh_host;
 use ssh_host::SshHost;
 
+mod checker;
 mod copies;
 mod dropped;
 mod joined;
@@ -29,6 +30,7 @@ mod moved_on;
 mod no_record;
 mod prompts;
 mod refused;
+mod reopened;
 mod stall;
 mod typing;
 mod unread;

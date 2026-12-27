@@ -38,6 +38,8 @@ struct State {
     unseen: Vec<Unseen>,
     /// Since when spyc has been leaving.
     leaving: Option<Instant>,
+    /// What each closed tab on another host may run there, the last by its id.
+    far: Vec<FarTab>,
 }
 
 struct Ending {
@@ -162,6 +164,25 @@ impl Closes {
         }
     }
 
+    /// [`Self::begin`] for the tab `what` on another host.
+    fn begin_far(&self, what: String, far: &FarTab) -> Going {
+        let mut state = self.0.lock();
+        state.far.retain(|f| f.id != far.id);
+        state.far.push(far.clone());
+        drop(state);
+        self.begin(what, Some(&far.host))
+    }
+
+    /// The closed project of the tab `id`, on another host, is open again: it
+    /// isn't ended there any more. What the tab had there, once that has gone.
+    pub fn reopens_far(&self, id: &str) -> Option<FarTab> {
+        let mut state = self.0.lock();
+        let at = state.far.iter().position(|f| f.id == id)?;
+        let far = state.far.swap_remove(at);
+        drop(state);
+        far.reopens().then_some(far)
+    }
+
     /// End the program of `closed`, which `what` names, on a thread of its
     /// own, given `grace` to end once asked. With no thread to be had it is
     /// killed at once, as its host drops, and is one whose end wasn't seen.
@@ -204,7 +225,7 @@ impl Closes {
     /// its host, and named when that can't say it has, or with no thread to
     /// ask it on.
     pub fn end_far_off_loop(&self, grace: Duration, what: String, pane: Pane, far: FarTab) {
-        let going = self.begin(what.clone(), Some(&far.host));
+        let going = self.begin_far(what.clone(), &far);
         let (asked, host) = (what.clone(), far.host.clone());
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {
@@ -226,7 +247,7 @@ impl Closes {
 
     /// End what `far`, the tab `what`, may still run on its host.
     pub fn end_far(&self, what: String, far: FarTab) {
-        let going = self.begin(what.clone(), Some(&far.host));
+        let going = self.begin_far(what.clone(), &far);
         let (asked, host) = (what.clone(), far.host.clone());
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {

@@ -148,6 +148,7 @@ impl World {
                 Owed::Read
             },
             start,
+            on_its_way: !front.starting,
         });
     }
 
@@ -175,12 +176,14 @@ impl World {
             word,
             owed: Owed::Read,
             start: slot.starts().len(),
+            on_its_way: true,
         });
     }
 
     fn exits(&mut self) {
         let slot = self.front().expect("a tab").slot;
         let pid = self.slots[slot].runs().expect("it runs");
+        self.other_input = true;
         if !self.line("exit") {
             wait(
                 "the program to read `exit`, or its terminal to close",
@@ -266,12 +269,16 @@ impl World {
     }
 
     /// Slot `n`'s jar was killed: its program has the hangup, and runs on if it
-    /// ignores that.
+    /// ignores that. macOS wakes no stopped program for it, so one runs on there
+    /// until it is continued or killed.
     fn outlives_its_jar(&mut self, n: usize) {
         let slot = &mut self.slots[n];
         let Some(pid) = slot.runs() else { return };
         if slot.kind == Kind::Stubborn {
             slot.outlived = Some(pid);
+        } else if cfg!(target_os = "macos") && stopped(Pid::from_raw(pid).unwrap()) {
+            slot.outlived = Some(pid);
+            self.slept_on += 1;
         } else {
             wait("the hangup to end the program", || !runs(pid));
         }
@@ -284,6 +291,7 @@ impl World {
 
     fn resume_typed(&mut self) {
         let n = self.front().expect("a tab").slot;
+        self.other_input = true;
         while let Some(
             PendingResumeSend::Text { after, .. } | PendingResumeSend::Enter { after, .. },
         ) = &jar_start::tabs(self.app())
