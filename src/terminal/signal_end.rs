@@ -51,7 +51,8 @@ extern "C" fn signal_noop(sig: libc::c_int) {
 /// defaults on — with `?1000h` still armed, so every pointer move and click
 /// emits escape garbage into the shell for the rest of the session.
 ///
-/// The remote hosts' ssh masters end with it, first: each is in a session of
+/// A clipboard helper that hasn't been sent all of its text ends with it, first, lest it
+/// takes a part for the whole. So do the remote hosts' ssh masters: each is in a session of
 /// its own, which no hangup of the terminal reaches (one still being started is
 /// waited for, two seconds at most). Then the terminal is given back, and the
 /// folder of each copy still running removed, for a second at most. A folder with a
@@ -82,6 +83,7 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    crate::clipboard::helper::end_from_a_signal_handler();
     crate::remote::own_session::end_from_a_signal_handler();
     ENDED_BY.store(sig, Ordering::SeqCst);
     if !UNTIMED.load(Ordering::SeqCst) {

@@ -6,16 +6,19 @@
 //! which ends it, or the end of spyc: copies take their turn ([`Copies`]), and
 //! the clipboard keeps the newest. A script ends with the programs it runs
 //! ([`programs`]), and none of them is left to take the start of a text for all
-//! of it.
+//! of it, not even when a signal ends spyc ([`unsent`]).
 //!
 //! A helper that has its text is stopped for the next copy, not ended: it may be
 //! what serves the clipboard, and may not have stored the text yet. It ends once
 //! the newer copy is on the clipboard, and goes on if that one fails.
 
 mod programs;
+mod unsent;
 pub use programs::Group;
+pub use unsent::end_from_a_signal_handler;
 
 use programs::Programs;
+use unsent::Unsent;
 
 use std::collections::BTreeSet;
 use std::io::{self, PipeReader, Write as _};
@@ -272,6 +275,7 @@ impl Drop for Copying {
 struct Helper {
     child: Child,
     programs: Programs,
+    unsent: Unsent,
     /// The other end of what it reads: what is unread shows there. It is let go
     /// of once the helper has ended, so that a write to no reader fails.
     pipe: Option<PipeReader>,
@@ -279,13 +283,14 @@ struct Helper {
 }
 
 impl Helper {
+    /// `None` if a signal ends spyc.
     fn start(
         group: Group,
         prog: &str,
         args: &[&str],
         text: &Arc<String>,
         copies: &Arc<Copies>,
-    ) -> io::Result<Self> {
+    ) -> io::Result<Option<Self>> {
         // Nothing it prints may land on the screen; its exit status says how it
         // went.
         let (pipe, mut to_it) = io::pipe()?;
@@ -298,13 +303,19 @@ impl Helper {
         if group == Group::Its {
             command.process_group(0);
         }
-        let child = crate::fork_lock::forking(|| command.spawn())?;
+        let Some(starting) = Unsent::starts() else {
+            return Ok(None);
+        };
+        let child = crate::fork_lock::forking(|| command.spawn());
+        let child = child.inspect_err(|_| starting.is_over())?;
+        let unsent = Unsent::is(&child, group);
         // It holds an end the helper reads from.
         drop(command);
         let (done, written) = mpsc::channel();
         let mut helper = Self {
             programs: Programs::of(&child, group),
             child,
+            unsent,
             pipe: Some(pipe),
             written,
         };
@@ -312,6 +323,7 @@ impl Helper {
         // On a thread of its own, as a write waits for its reader.
         let writes = std::thread::Builder::new().spawn(move || {
             let wrote = to_it.write_all(text.as_bytes());
+            unsent.is_over();
             drop(to_it);
             let _ = done.send(wrote);
             copies.note(|_| ());
@@ -320,16 +332,20 @@ impl Helper {
             helper.end();
             return Err(e);
         }
-        Ok(helper)
+        Ok(Some(helper))
     }
 
     /// How it ended, once it has. Its pid and its group's may be another's then.
     fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
-        let status = self.child.try_wait()?;
-        if status.is_some() {
-            self.pipe = None;
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        if waitid(WaitId::Pid(Pid::from_child(&self.child)), look)?.is_none() {
+            return Ok(None);
         }
-        Ok(status)
+        self.unsent.is_over();
+        let status = self.child.wait()?;
+        self.pipe = None;
+        Ok(Some(status))
     }
 
     /// How the write went, once it has.
@@ -354,6 +370,7 @@ impl Helper {
             return;
         }
         self.programs.end();
+        self.unsent.is_over();
         let _ = self.child.wait();
     }
 }
@@ -373,7 +390,9 @@ pub fn run(
     if !copying.take_a_turn() {
         return Ok(Copied::GivenUp);
     }
-    let mut helper = Helper::start(group, prog, args, text, &copying.copies)?;
+    let Some(mut helper) = Helper::start(group, prog, args, text, &copying.copies)? else {
+        return Ok(Copied::GivenUp);
+    };
     let failed = |status| {
         Err(io::Error::other(format!(
             "{prog} exited unsuccessfully: {status}"
