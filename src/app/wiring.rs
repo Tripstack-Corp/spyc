@@ -15,6 +15,9 @@ use crate::state::wiring_consent;
 use crate::threads;
 use crate::wiring::{self, Env, Status};
 
+#[cfg(test)]
+mod restart_tests;
+
 /// What a worker does to one agent's wiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WiringOp {
@@ -454,7 +457,7 @@ mod tests {
     }
 
     /// Run `body` in an app with a throwaway state dir and agent configuration.
-    fn with_app(body: impl FnOnce(&mut App, &Path)) {
+    pub(super) fn with_app(body: impl FnOnce(&mut App, &Path)) {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         crate::state::with_state_root(&root.join("state"), || {
@@ -635,7 +638,7 @@ mod tests {
     const SHELL_TAB_RESTART: &str = "claude runs in a shell here";
 
     /// A shell tab running claude (#544), over a `cat` standing in for both.
-    fn shell_running_claude(app: &mut App, dir: &Path) -> crate::pane::TabEntry {
+    pub(super) fn shell_running_claude(app: &mut App, dir: &Path) -> crate::pane::TabEntry {
         let wake = app.make_pane_wake();
         let pane =
             crate::pane::Pane::spawn("cat", 24, 80, dir, &app.view.project().context_path, wake)
