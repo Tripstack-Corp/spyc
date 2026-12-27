@@ -658,7 +658,7 @@ fn back_or_left(
         let was_live = asked.replace(Instant::now()).is_some();
         match socket_state(socket) {
             SocketState::Stale | SocketState::Missing => {
-                if was_live && ending::comes_back(socket, spec.adopt_process, watch, &mut say) {
+                if was_live && ending::comes_back(socket, spec.adopt_process, watch, &mut say)? {
                     continue;
                 }
                 return Ok(unreached_tab(socket, spec.adopt_process, size));

@@ -53,7 +53,8 @@ there instead, and says so when it is the one you're in. **`Space x`** closes
 the project in view and takes you to the one you were in last, else a
 neighbour. While a tab or an editor in it still runs, or an `[exited ?]` tab's
 program may, it asks first, since closing ends them; its agents' scope
-claims go, and an agent waiting on one is answered. The project is kept as it was, tabs and all, for `Space j` to
+claims go, and an agent waiting on one is answered. A copy or a move it
+started goes on, and one that fails still says so, naming the project. The project is kept as it was, tabs and all, for `Space j` to
 reopen. The only project open isn't closed this way (`:q` quits), and
 from inside an editor it says to quit the editor first, since closing would
 end it.
@@ -373,6 +374,16 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   as of a running session (above): your shell starts, and your agents
   fresh, but no other program of its tabs, and it says which spyc took the
   session.
+- **A session spyc can't claim** — a restore first notes, in spyc's state
+  folder, that the session is its own. When it can't, the folder read-only or
+  its disk full say, it can't tell whether another spyc took the session too,
+  so it restores a copy and says why. Nothing starts there beside a program of
+  the original that still runs, or may: your shell and your agents wait for
+  theirs to end too, and `^a R` on such a tab says that it still runs, and its
+  pid. That program is the original's, so nothing there offers to end it or to
+  take it back, not even the pop-up about jars no spyc owns. Once
+  it has ended, `^a R` starts the tab. To have the session itself back, quit,
+  and run `spyc -r` once spyc can write there.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,
@@ -405,9 +416,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   inside a shell tab isn't seen at all.
 - **Tabs that can't be rebuilt safely** — a tab the restore would refuse,
   such as a codex started with a prompt, stays unopened even when it would
-  start fresh, so its prompt is never sent twice. A copy of a running
-  session keeps those tabs unopened too, as restoring the session itself
-  would.
+  start fresh, so its prompt is never sent twice. A copy of a session
+  keeps those tabs unopened too, and leaves their programs to the original:
+  closed and opened again, or handed on by `^d` or `:upgrade`, it takes none
+  of them back.
 - **Sessions saved on another machine** — where your home is shared with
   another machine, or with a container beside this one, the list marks a
   session a spyc saved there with that machine's name and says spyc can't

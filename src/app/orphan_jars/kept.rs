@@ -184,8 +184,12 @@ impl App {
 
     /// A restore is made: the `marks` of the jars this spyc has now or keeps
     /// stay for the save that lists them, which may have been made, and the
-    /// others go.
-    pub(in crate::app) fn settle_the_marks(&self, marks: AskedMarks) {
+    /// others go. A `copy` has none of them, and none of its saves lists one
+    /// it kept before: all go, so other spycs' looks find the original's.
+    pub(in crate::app) fn settle_the_marks(&self, marks: AskedMarks, copy: bool) {
+        if copy {
+            return;
+        }
         let mut has = self.held_jar_sockets();
         has.extend(self.runtime.orphan_jars.kept.iter().cloned());
         marks.settle(|jar| has.iter().any(|h| same_jar(h, jar)));

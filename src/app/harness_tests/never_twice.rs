@@ -27,6 +27,7 @@ mod no_thread_left;
 mod nothing_left;
 mod refused_token;
 mod refuted;
+mod reopened;
 mod replaced;
 mod said;
 mod saved;
@@ -36,6 +37,8 @@ mod starts_again;
 mod survivors;
 mod tab_states;
 mod told_right;
+mod unclaimed;
+mod unopened_in_a_copy;
 mod unreached;
 mod unsaved;
 
