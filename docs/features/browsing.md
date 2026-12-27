@@ -192,8 +192,8 @@ second, complete file list, each column labelled `a` and `b`.
   focused column carry across. The shape a split *opens* in is
   **`[layout] vsplit_mode`** — `"full_height"` by default, `"top_only"` for the
   old half-height open. The `^a |` / `^a f` aliases reach the split from the
-  **pane**, which passes every key but the `^a` family to its program. `^a a` / `^a h` focus the left pane
-  (a), `^a b` / `^a l` the right (b); `^a + / ^a -` resize the split width when
+  **pane**, which passes every key but the `^a` family to its program. `^a a` / `^a h` focus column
+  `a`, `^a b` / `^a l` column `b`; `^a + / ^a -` resize the split width when
   a column is focused. From the bottom pane only `^a b` / `^a l` work, in a
   full-height split; `^a k` leaves the pane. The divider shows where your keys go: it is bright
   beside the focused column (in a full-height split, beside the pane too when

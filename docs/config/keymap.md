@@ -181,8 +181,8 @@ verbs above (`down`, `pick`,
 | `pane_drop_held` | drop the lines held for the tab |
 | `vsplit_toggle` | vertical split: open / close |
 | `vsplit_toggle_height` | vertical split: full-height / top-only |
-| `vsplit_focus_left` | focus left pane (a) |
-| `vsplit_focus_right` | focus right pane (b) |
+| `vsplit_focus_left` | focus column a (left) |
+| `vsplit_focus_right` | focus column b (right) |
 | `toggle_dim` | toggle dimming of the inactive pane |
 | `open_second_commander` | open a second file-commander (right column) |
 | `close_second_commander` | close the second file-commander |
