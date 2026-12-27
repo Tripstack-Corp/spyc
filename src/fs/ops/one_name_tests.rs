@@ -169,16 +169,20 @@ fn two_folders_deep_in_a_folder_are_not_mixed() {
     assert!(why.contains("two/k"), "{why}");
 }
 
-/// As `lib64` may lead to `lib`: that is how the user has it, and they aren't one name.
+/// As `lib64` may lead to `lib`: that is how the user has it, and they aren't one name,
+/// whichever of them comes first.
 #[test]
 fn two_folders_that_a_link_joins_there_both_come() {
-    let three = Three::new();
-    three.write("one/usr/lib/a", "a");
-    three.write("one/usr/lib64/b", "b");
-    fs::create_dir_all(three.at("to/usr/lib")).unwrap();
-    symlink("lib", three.at("to/usr/lib64")).unwrap();
-    copy_selection_to(&[&three.at("one/usr")], &three.at("to")).unwrap();
-    assert_eq!(names(&three.at("to/usr/lib")), ["a", "b"]);
+    for (folder, link) in [("lib", "lib64"), ("lib64", "lib")] {
+        let three = Three::new();
+        three.write("one/usr/lib/a", "a");
+        three.write("one/usr/lib64/b", "b");
+        let to = three.at("to/usr");
+        fs::create_dir_all(to.join(folder)).unwrap();
+        symlink(folder, to.join(link)).unwrap();
+        copy_selection_to(&[&three.at("one/usr")], &three.at("to")).unwrap();
+        assert_eq!(names(&to.join(folder)), ["a", "b"], "{link} leads there");
+    }
 }
 
 /// The folder it is in stays whole, as with a socket in it.

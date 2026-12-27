@@ -115,17 +115,25 @@ pub(super) fn rename_each(
             };
         }
     };
-    for (src, dest) in pairs {
+    // Those that were there before take what goes to them. One that came since is an
+    // earlier source, under a name that is one with this one's.
+    let folders: Vec<bool> = pairs.iter().map(|(_, dest)| dest.is_dir()).collect();
+    for ((src, dest), was_folder) in pairs.iter().zip(folders) {
         // `dispatch_selection` with a single source + non-existent dest
         // renames; with an existing dir it moves into it — either is a
         // sensible outcome for a per-file target.
         let one = [src.as_path()];
         let missed = copies.missed();
-        let r = if is_move {
-            ops::move_selection_by(&one, dest, &mut copies)
+        let taken = if was_folder {
+            Ok(false)
         } else {
-            ops::copy_selection_by(&one, dest, &mut copies)
+            copies.is_taken(src, dest)
         };
+        let r = taken.and_then(|taken| match (taken, is_move) {
+            (true, _) => Ok(()),
+            (false, true) => ops::move_selection_by(&one, dest, &mut copies),
+            (false, false) => ops::copy_selection_by(&one, dest, &mut copies),
+        });
         if let Err(e) = r {
             result = Err(e.to_string());
             break;

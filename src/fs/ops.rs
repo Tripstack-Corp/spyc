@@ -191,11 +191,11 @@ pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<(
     }
     reject_self_or_nested(src, dst, "copy")?;
     copies.sources.look_through(src, dst)?;
-    copy_tree_recursive(src, dst, copies)
+    copies.brings(src, dst, |copies| copy_tree_recursive(src, dst, copies))
 }
 
 fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
-    if copies.is_taken(src, dst)? {
+    if copies.is_taken_within(src, dst)? {
         return Ok(());
     }
     let md = fs::symlink_metadata(src).at(src)?;
@@ -227,7 +227,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         return Ok(());
     }
     if md.is_dir() {
-        return copies.brings(src, dst, |copies| copy_folder(src, dst, &md, copies));
+        return copies.brings_within(src, dst, |copies| copy_folder(src, dst, &md, copies));
     }
     copies.sources.not_at(src, dst)?;
     if let Some(what) = special::what(md.file_type()) {
@@ -1051,7 +1051,7 @@ mod tests {
                 copy_selection_to(&picked, &dest)
             };
             let why = did.expect_err("the second has no place").to_string();
-            assert!(why.contains("one/a has its name there"), "{why}");
+            assert!(why.contains("one/a is in its place"), "{why}");
             let held = |at: &Path| fs::read_to_string(at.join("a")).unwrap();
             assert_eq!(held(&dest), one.to_str().unwrap(), "moves {moves}");
             assert_eq!(held(&two), two.to_str().unwrap(), "moves {moves}");
@@ -1070,7 +1070,7 @@ mod tests {
         fs::write(from.join("b"), "b").unwrap();
         std::os::unix::fs::symlink("a", to.join("b")).unwrap();
         let why = copy_tree(&from, &to).expect_err("one has no place");
-        assert!(why.to_string().contains("has its name there"), "{why}");
+        assert!(why.to_string().contains("is in its place"), "{why}");
     }
 
     #[test]

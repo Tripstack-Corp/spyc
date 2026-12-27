@@ -30,7 +30,7 @@ impl Skipped {
             Some(folder) => super::in_brief(Path::new(folder).join(name)),
             None => super::in_brief(name),
         };
-        format!("{first} has its name there")
+        format!("{first} is in its place")
     }
 }
 
@@ -56,11 +56,29 @@ fn ways(src: &Path) -> usize {
     if is_link { 1 } else { 2 }
 }
 
+/// [`ways`], of what a folder holds. A folder in it goes into one that a link there leads
+/// to, with what that one has: the user joined the two, and they aren't one name.
+fn ways_within(src: &Path) -> usize {
+    match fs::symlink_metadata(src) {
+        Ok(there) if there.is_dir() => 1,
+        _ => ways(src),
+    }
+}
+
 impl Copies {
     /// Whether something else was brought to `dst` before `src`, which is then skipped,
     /// and noted. An error in an archive, which isn't to be written without it.
-    pub(super) fn is_taken(&mut self, src: &Path, dst: &Path) -> io::Result<bool> {
-        let mut there = there(dst).take(ways(src));
+    pub fn is_taken(&mut self, src: &Path, dst: &Path) -> io::Result<bool> {
+        self.is_taken_by(src, dst, ways(src))
+    }
+
+    /// [`Self::is_taken`], of what a folder holds.
+    pub(super) fn is_taken_within(&mut self, src: &Path, dst: &Path) -> io::Result<bool> {
+        self.is_taken_by(src, dst, ways_within(src))
+    }
+
+    fn is_taken_by(&mut self, src: &Path, dst: &Path, ways: usize) -> io::Result<bool> {
+        let mut there = there(dst).take(ways);
         let first = there.find_map(|at| self.brought.get(&at));
         let first = first.or_else(|| self.empties.get(&empty(dst)?));
         let Some(first) = first.filter(|first| *first != src) else {
@@ -85,7 +103,26 @@ impl Copies {
         bring: impl FnOnce(&mut Self) -> io::Result<()>,
     ) -> io::Result<()> {
         // A move leaves nothing at `src` to ask.
-        let ways = ways(src);
+        self.brings_by(src, dst, ways(src), bring)
+    }
+
+    /// [`Self::brings`], of what a folder holds.
+    pub(super) fn brings_within(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        bring: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.brings_by(src, dst, ways_within(src), bring)
+    }
+
+    fn brings_by(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        ways: usize,
+        bring: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<()> {
         bring(self)?;
         for at in there(dst).take(ways) {
             self.brought.insert(at, src.to_path_buf());

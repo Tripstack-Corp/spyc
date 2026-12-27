@@ -316,7 +316,7 @@ Picks feed into file operations and shell commands, where they become
   name, as two ways to write an accent are on most: spyc brings the first and skips the
   second, a folder with all that is in it, and goes on with the rest. So it does with two
   files of one name out of two folders. It says how many it skipped and names the first
-  three, `1 not copied: src/case (Case has its name there)`, and keeps what had them
+  three, `1 not copied: src/case (Case is in its place)`, and keeps what had them
   picked. With more than three, `:events` lists them all. A second `c` or `M` of those
   alone to the same place replaces the first, as any does: give them another name there.
   A read-only file, another user's file and a file in a folder you can't write to are not

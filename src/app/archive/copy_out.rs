@@ -255,6 +255,10 @@ impl FromMount {
         for row in &mut self.rows {
             let its = left.iter().filter(|left| is_in(&left.at, &row.shown));
             row.taking.left.extend(its.cloned());
+            // An empty one is named itself, so it counts.
+            let named = |folder: &&String| left.iter().any(|left| left.at == **folder);
+            let its = taken.iter().filter(|folder| is_in(folder, &row.shown));
+            row.files += its.filter(named).count();
         }
         Ok(())
     }

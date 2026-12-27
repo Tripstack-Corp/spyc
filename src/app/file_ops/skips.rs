@@ -55,12 +55,16 @@ impl Skips {
         left.chain(taken).collect()
     }
 
+    /// The path `at` in a message.
+    fn shown(at: &str) -> String {
+        spyc_jar::clean::shown_path(at, 60)
+    }
+
     /// How many and which, the first few by name. `None` for none.
     fn in_words(&self, verb: &str) -> Option<String> {
         let all = self.all();
-        let shown = |at: &str| spyc_jar::clean::shown_path(at, 60);
         let mut names: Vec<String> = (all.iter().take(NAMED))
-            .map(|(at, why)| format!("{} ({why})", shown(at)))
+            .map(|(at, why)| format!("{} ({why})", Self::shown(at)))
             .collect();
         if all.len() > NAMED {
             names.push(format!("{} more", all.len() - NAMED));
@@ -72,7 +76,7 @@ impl Skips {
             format!("{} and {last}", names.join(", "))
         };
         let said = match &all[..] {
-            [(at, why)] if self.of == 1 => format!("{} not {verb}: {why}", shown(at)),
+            [(at, why)] if self.of == 1 => format!("{} not {verb}: {why}", Self::shown(at)),
             // A folder whose place was taken is one, however many files it has.
             _ if self.taken.is_empty() => {
                 format!("{} of {} files not {verb}: {names}", all.len(), self.of)
@@ -91,10 +95,10 @@ impl Skips {
         })
     }
 
-    /// Every one of them, where a message has no room for that.
+    /// Every one of them by its whole path, where a message has no room for that.
     fn in_full(&self, verb: &str) -> Vec<String> {
         let all = self.all();
-        if all.len() <= NAMED {
+        if all.len() <= NAMED && all.iter().all(|(at, _)| Self::shown(at) == *at) {
             return Vec::new();
         }
         let some = |(n, some): (usize, &[(String, String)])| {
@@ -165,7 +169,7 @@ mod tests {
     #[test]
     fn a_few_are_named_and_the_rest_counted() {
         assert_eq!(taken(0).in_words("copied"), None);
-        let one = "1 not copied: /from/F0 (f0 has its name there)";
+        let one = "1 not copied: /from/F0 (f0 is in its place)";
         assert_eq!(taken(1).in_words("copied").as_deref(), Some(one));
         assert!(taken(3).in_full("moved").is_empty());
         let said = taken(250).in_words("moved").unwrap();
