@@ -574,7 +574,7 @@ mod checks {
             || started.is_finished() || notes.slow.load(Ordering::SeqCst),
         );
         let said = notes.slow.load(Ordering::SeqCst);
-        let jar = jar_pid(dir.path());
+        let jar = said.then(|| super::super::test_dir::written_pid(dir.path()));
         notes.stop.store(true, Ordering::SeqCst);
         crate::patience::until("the start to end once stopped", LOOK, || {
             started.is_finished()
