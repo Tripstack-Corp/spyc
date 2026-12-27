@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
@@ -23,7 +23,7 @@ mod running;
 mod screen;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
-use fork_lock::{pty_command, spawn_on, write_program};
+use fork_lock::{openpty_unforked, pty_command, spawn_on, write_program};
 
 const SIZE: (u16, u16) = (40, 120);
 
@@ -72,14 +72,13 @@ impl Spyc {
              printf 'stand-in agy\\r\\n'\nexec tee -a \"$HOME/got\"\n",
         )
         .unwrap();
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: SIZE.0,
-                cols: SIZE.1,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
+        let pair = openpty_unforked(PtySize {
+            rows: SIZE.0,
+            cols: SIZE.1,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
         let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc"));
         cmd.env_clear();
         cmd.env(test_jars::LIFELINE, test_jars::lifeline());
