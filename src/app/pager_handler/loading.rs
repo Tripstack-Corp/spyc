@@ -628,6 +628,19 @@ mod tests {
         view.lines.iter().map(ToString::to_string).collect()
     }
 
+    /// A line without colours has room for its one span and no more, which is
+    /// most of what a large log takes beside its text.
+    #[test]
+    fn a_plain_line_holds_one_span() {
+        let text = "a line of a log\n".repeat(1000) + "\nand the start of one";
+        for part in [100, 3000, 1 << 20] {
+            let view = view_in_parts("a.unknown", text.as_bytes(), part, Limits::current());
+            assert_eq!(view.lines.len(), 1002);
+            let room = |line: &Line<'_>| line.spans.capacity();
+            assert_eq!(view.lines.iter().map(room).max(), Some(1));
+        }
+    }
+
     /// Wherever the parts end, the view has the file's lines: tabs to the same
     /// stops, a Windows line break as one, wide and odd characters whole, and
     /// a last line without a break.
@@ -645,19 +658,6 @@ mod tests {
             let view = view_in_parts("notes.unknown", text, part, Limits::current());
             assert_eq!(rows(&view), lines, "in parts of {part}");
             assert!(view.not_utf8 && !view.streaming && !view.more_below());
-        }
-    }
-
-    /// A line without colours has room for its one span and no more, which is
-    /// most of what a large log takes beside its text.
-    #[test]
-    fn a_plain_line_holds_one_span() {
-        let text = "a line of a log\n".repeat(1000) + "\nand the start of one";
-        for part in [100, 3000, 1 << 20] {
-            let view = view_in_parts("a.log", text.as_bytes(), part, Limits::current());
-            assert_eq!(view.lines.len(), 1002);
-            let room = |line: &Line<'_>| line.spans.capacity();
-            assert_eq!(view.lines.iter().map(room).max(), Some(1));
         }
     }
 
