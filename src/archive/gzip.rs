@@ -48,7 +48,8 @@ impl<R: BufRead> Read for Parts<R> {
 }
 
 /// A gzip in `out` that says of itself what `old` does: the name and the time of
-/// what is in it, and a comment.
+/// what is in it, and a comment. Not its extra field: what programs put there is
+/// about how the old one was stored, as the length `bgzip` gives each part.
 pub fn like<W: Write>(mut old: &File, out: W) -> io::Result<GzEncoder<W>> {
     old.seek(SeekFrom::Start(0))?;
     let old = GzDecoder::new(BufReader::new(old));
@@ -62,9 +63,6 @@ pub fn like<W: Write>(mut old: &File, out: W) -> io::Result<GzEncoder<W>> {
         }
         if let Some(comment) = old.comment() {
             new = new.comment(comment);
-        }
-        if let Some(extra) = old.extra() {
-            new = new.extra(extra);
         }
     }
     Ok(new.write(out, Compression::default()))
