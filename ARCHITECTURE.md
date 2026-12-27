@@ -84,6 +84,20 @@ Where threads exist today:
   output self-discards on the id mismatch — the generation-counter
   cancellation pattern above, specialized for pagers.
 
+- **Large files** (`app/pager_handler/loading.rs`) — a file over 256 KB is
+  read into its view a piece at a time, over the same wake. A file's view can
+  sit in any slot or in the pager's history, several at once, so each view
+  names its load (`PagerView::loading`) and the drain finds it there. Every
+  piece costs the loop its own lines, never the file's length. `load_whole`
+  runs the same two halves on one thread, for a small file and for a reload,
+  so there is one reading of a file.
+
+- **Closed views** (`app/pager_history.rs`) hold 128 MB together, over every
+  project, counted from their allocations (`PagerView::held`). A step before
+  `recv` counts what came or grew, so no place that closes a view has to. Past
+  the limit a file's view keeps its row, its place and the file's size and time,
+  and is read again when shown. The text is dropped on a thread of its own.
+
 **Off-thread read/parse is the default architecture** for any feature
 that fills a pager from disk or compute — it does not block the
 keypress path. A 4 MB agent-transcript tail-read + JSON parse, a

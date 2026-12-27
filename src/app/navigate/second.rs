@@ -38,6 +38,11 @@ pub(in crate::app) struct SavedB {
 }
 
 impl BeforeB {
+    /// The preview it covers.
+    pub const fn preview_mut(&mut self) -> Option<&mut PagerView> {
+        self.preview.as_mut()
+    }
+
     /// Where the `b` it covers is.
     pub fn folder(&self) -> Option<&Path> {
         self.commander.as_ref().map(|b| b.listing.dir.as_path())

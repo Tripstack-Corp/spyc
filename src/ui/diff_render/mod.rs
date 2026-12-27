@@ -28,7 +28,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use crate::config::Intraline;
-use crate::git::model::{CommitMeta, DiffKind, DiffModel, FileDiff, FileStatus, Hunk};
+use crate::git::model::{CommitMeta, DiffKind, DiffModel, FileDiff, FileStatus, Hunk, NO_NEWLINE};
 use crate::ui::theme::Theme;
 
 mod intraline;
@@ -286,25 +286,32 @@ fn unified_rows(
     out: &mut Vec<Line<'static>>,
 ) {
     for unit in units {
-        let row = match *unit {
-            Unit::Header(h) => hunk_header_line(&hunks[h as usize], theme),
+        let (side, row) = match *unit {
+            Unit::Header(h) => {
+                out.push(hunk_header_line(&hunks[h as usize], theme));
+                continue;
+            }
             Unit::Context { new, .. } => {
                 let content = side_content(hunks, new, false, None, colours, theme);
-                unified_row(' ', Style::default(), None, content)
+                (new, unified_row(' ', Style::default(), None, content))
             }
             Unit::Change { old, new } => {
                 let is_add = old.is_none();
                 let Some(side) = old.or(new) else { continue };
                 let content = side_content(hunks, side, !is_add, Some(is_add), colours, theme);
-                unified_row(
+                let row = unified_row(
                     if is_add { '+' } else { '-' },
                     theme.diff_gutter_style(is_add),
                     theme.diff_row_bg(is_add),
                     content,
-                )
+                );
+                (side, row)
             }
         };
         out.push(row);
+        if side.has_no_newline(hunks) {
+            out.push(Line::styled(NO_NEWLINE, theme.diff_meta_style()));
+        }
     }
 }
 

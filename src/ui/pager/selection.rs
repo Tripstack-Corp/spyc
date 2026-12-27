@@ -3,9 +3,7 @@
 
 use super::{PagerView, PlacementCursor, Search, VisualKind, VisualSelection};
 
-use super::layout::{
-    char_at, line_plain_text, next_word_start, prev_word_start, visual_rows_capped,
-};
+use super::layout::{char_at, line_plain_text, next_word_start, prev_word_start, rows_from};
 use super::tabs::{TabRule, Tabs};
 use crate::ui::hidden;
 use ratatui::text::Line;
@@ -26,6 +24,14 @@ impl PagerView {
     /// True while the user is selecting a line range with `V`.
     pub const fn is_visual(&self) -> bool {
         self.visual.is_some()
+    }
+
+    /// Whether the user is marking rows of this view: they placed a cursor or
+    /// opened a selection, or are `dragging` one. A drag that is over was
+    /// copied as it ended.
+    pub fn is_marking(&self, dragging: bool) -> bool {
+        let open = |v: VisualSelection| dragging || v.kind != VisualKind::Char;
+        self.placement.is_some() || self.visual.is_some_and(open)
     }
 
     /// Start a line visual selection immediately at the top visible
@@ -72,6 +78,7 @@ impl PagerView {
     }
 
     fn enter_placement_with_kind(&mut self, kind: VisualKind) {
+        self.stop_wanting();
         if self.lines.is_empty() {
             return;
         }
@@ -83,6 +90,7 @@ impl PagerView {
     }
 
     pub const fn cancel_placement(&mut self) {
+        self.stop_wanting();
         self.placement = None;
     }
 
@@ -93,6 +101,7 @@ impl PagerView {
     /// Commit placement → visual block. Anchor lands at the
     /// placement cursor; initial selection is the single cell.
     pub const fn commit_placement_to_visual_block(&mut self) {
+        self.stop_wanting();
         let Some(p) = self.placement.take() else {
             return;
         };
@@ -109,6 +118,7 @@ impl PagerView {
     /// `V` from placement: skip block setup, start a line-visual
     /// selection from the row the cursor is on.
     pub const fn commit_placement_to_visual_line(&mut self) {
+        self.stop_wanting();
         let Some(p) = self.placement.take() else {
             return;
         };
@@ -123,10 +133,9 @@ impl PagerView {
 
     /// Number of columns in `lines[row]` for cursor-clamp math.
     /// Returns 0 if the row is out of range or empty.
-    fn placement_row_len(&self, row: usize) -> usize {
+    pub(super) fn placement_row_len(&self, row: usize) -> usize {
         self.lines.get(row).map_or(0, |l| {
-            let chars = l.spans.iter().flat_map(|s| s.content.chars());
-            self.tabs(l).end(chars)
+            self.tabs(l).columns(l.spans.iter().map(|s| &*s.content))
         })
     }
 
@@ -139,6 +148,7 @@ impl PagerView {
     }
 
     pub fn placement_move(&mut self, delta_row: isize, delta_col: isize, viewport_height: u16) {
+        self.stop_wanting();
         let n = self.lines.len();
         if n == 0 {
             return;
@@ -159,12 +169,14 @@ impl PagerView {
     }
 
     pub const fn placement_line_start(&mut self) {
+        self.stop_wanting();
         if let Some(p) = self.placement.as_mut() {
             p.col = 0;
         }
     }
 
     pub fn placement_line_end(&mut self) {
+        self.stop_wanting();
         let Some(row) = self.placement.as_ref().map(|p| p.row) else {
             return;
         };
@@ -180,6 +192,7 @@ impl PagerView {
     /// default `iskeyword`); transitions in/out of that class
     /// count as a word boundary.
     pub fn placement_word_forward(&mut self) {
+        self.stop_wanting();
         let n = self.lines.len();
         if n == 0 {
             return;
@@ -216,6 +229,7 @@ impl PagerView {
     /// Wraps to the last word of the previous row when no word
     /// precedes the cursor on this row.
     pub fn placement_word_backward(&mut self) {
+        self.stop_wanting();
         if self.lines.is_empty() {
             return;
         }
@@ -244,6 +258,11 @@ impl PagerView {
     }
 
     pub fn placement_jump_to(&mut self, row: usize, viewport_height: u16) {
+        self.stop_wanting();
+        self.put_placement_on(row, viewport_height);
+    }
+
+    pub(super) fn put_placement_on(&mut self, row: usize, viewport_height: u16) {
         let n = self.lines.len();
         if n == 0 {
             return;
@@ -259,6 +278,7 @@ impl PagerView {
     }
 
     fn enter_visual_with_kind(&mut self, kind: VisualKind) {
+        self.stop_wanting();
         if self.lines.is_empty() {
             return;
         }
@@ -274,6 +294,7 @@ impl PagerView {
     }
 
     pub const fn cancel_visual(&mut self) {
+        self.stop_wanting();
         self.visual = None;
     }
 
@@ -281,6 +302,7 @@ impl PagerView {
     /// buffer), and auto-scroll the viewport so the cursor stays
     /// visible. No-op when not in visual mode.
     pub fn visual_move(&mut self, delta: isize, viewport_height: u16) {
+        self.stop_wanting();
         let Some(sel) = self.visual.as_mut() else {
             return;
         };
@@ -296,6 +318,11 @@ impl PagerView {
     /// Jump the visual-mode cursor to a specific line, scrolling as
     /// needed. Used by `g`/`G`/`:N` while a selection is active.
     pub fn visual_jump_to(&mut self, line: usize, viewport_height: u16) {
+        self.stop_wanting();
+        self.put_selection_end_on(line, viewport_height);
+    }
+
+    pub(super) fn put_selection_end_on(&mut self, line: usize, viewport_height: u16) {
         let Some(sel) = self.visual.as_mut() else {
             return;
         };
@@ -319,8 +346,7 @@ impl PagerView {
     /// the top and `line`; if they overflow the viewport, scroll down just
     /// enough to pin `line` to the bottom (walking back from `line`
     /// accumulating visual rows). A single logical line taller than the
-    /// whole viewport pins to its own top (the rest is only reachable with
-    /// wrap off — see the pager-wrap limitation note).
+    /// whole viewport pins to its own top.
     pub(super) fn scroll_to_keep_visible(&mut self, line: usize, viewport_height: u16) {
         let vh = viewport_height as usize;
         if vh == 0 {
@@ -329,6 +355,7 @@ impl PagerView {
         // Above the top → pin `line` to the top regardless of wrap.
         if line < self.scroll {
             self.scroll = line;
+            self.inside = None;
             return;
         }
         let body_w = self.last_body_w.get() as usize;
@@ -350,9 +377,12 @@ impl PagerView {
         let mut acc = 0usize;
         let mut new_top = line;
         for i in (0..=line).rev() {
+            // The top line's rows are those from the top one on.
+            let (from, before) = self.starts_at(i);
             let line = &self.lines[i];
+            let tabs = self.tabs(line).after(before);
             // One row over the budget is enough to know that it doesn't fit.
-            acc += visual_rows_capped(line, body_w, self.tabs(line), vh + 1 - acc);
+            acc += rows_from(line, from, body_w, tabs, vh + 1 - acc);
             if acc > vh {
                 break;
             }
@@ -372,6 +402,7 @@ impl PagerView {
     /// short rows in the rectangle just contribute fewer chars to
     /// the yanked output). No-op outside block mode.
     pub fn visual_col_move(&mut self, delta: isize) {
+        self.stop_wanting();
         let Some(sel) = self.visual.as_mut() else {
             return;
         };
@@ -492,8 +523,11 @@ impl PagerView {
         // this degenerates to `scroll + target`.
         let mut consumed = 0usize;
         for (offset, line) in self.lines.iter().enumerate().skip(self.scroll) {
+            // The top row can start inside its line.
+            let (from, before) = self.starts_at(offset);
+            let tabs = self.tabs(line).after(before);
             let rows = if self.wrap {
-                visual_rows_capped(line, body_w, self.tabs(line), target + 1 - consumed)
+                rows_from(line, from, body_w, tabs, target + 1 - consumed)
             } else {
                 1
             };
@@ -503,7 +537,8 @@ impl PagerView {
                 // selects to the end rather than nothing, as every editor does.
                 let at = (wrapped_row, col_off - gutter_w);
                 let width = self.wrap.then_some(body_w);
-                return Some((offset, char_at(line, width, self.tabs(line), at)));
+                let char = char_at(line, from, width, tabs, at);
+                return Some((offset, before + char));
             }
             consumed += rows;
         }
@@ -521,6 +556,7 @@ impl PagerView {
     /// Begin a charwise selection at `(line, col)` — the mouse-press half of a
     /// drag. Anchor and cursor coincide until the pointer moves.
     pub const fn begin_char_selection(&mut self, line: usize, col: usize) {
+        self.stop_wanting();
         self.visual = Some(VisualSelection {
             anchor: line,
             anchor_col: col,
@@ -578,7 +614,8 @@ impl PagerView {
             matches, cursor, ..
         } = &mut self.search
         {
-            matches.retain(|&m| m < len);
+            let lines = &self.lines;
+            matches.retain(|hit| lines.get(hit.line).is_some_and(|line| hit.is_in(line)));
             if *cursor >= matches.len() {
                 *cursor = matches.len().saturating_sub(1);
             }
@@ -589,5 +626,6 @@ impl PagerView {
         if cleared {
             self.search = Search::Off;
         }
+        self.settle_inside();
     }
 }

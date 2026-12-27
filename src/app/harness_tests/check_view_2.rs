@@ -100,6 +100,7 @@ fn a_part_moves_nothing_whatever_was_pressed() {
                 let hit = view(app)
                     .current_match_line()
                     .map(|l| view(app).lines[l].to_string());
+                let yet = view(app).has_yet_to_go_to_a_hit();
                 let next = from.saturating_sub(1 + dice.roll(900));
                 land(app, parts, older(next, from));
                 from = next;
@@ -108,13 +109,16 @@ fn a_part_moves_nothing_whatever_was_pressed() {
                 searches += usize::from(hit.is_some());
                 let case = format!("seed {seed}, {next} on, {pressed}");
                 assert!(selected(view(app)) == marked, "{case}: another selection");
-                assert_eq!(
-                    view(app)
-                        .current_match_line()
-                        .map(|l| view(app).lines[l].to_string()),
-                    hit,
-                    "{case}"
-                );
+                // One that has gone to no hit yet is on the nearest to the user.
+                if hit.is_some() && !yet {
+                    assert_eq!(
+                        view(app)
+                            .current_match_line()
+                            .map(|l| view(app).lines[l].to_string()),
+                        hit,
+                        "{case}"
+                    );
+                }
                 let _ = to_the_top;
                 if from > 0 {
                     assert_eq!(body(app), before, "{case}");
