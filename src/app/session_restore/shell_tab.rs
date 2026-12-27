@@ -108,10 +108,10 @@ pub(super) fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
 }
 
 /// What a tab [`waits_in_a_copy`] says, of a session whose original may run
-/// on `host`. An `agent`'s says what `^a R` does: it starts the saved
+/// on `host`. An agent's says what `^a R` does: it starts the saved
 /// command as it is.
-pub(super) fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
-    if agent {
+pub(super) fn unstarted_in_a_copy(host: &str, tab: &SavedTab) -> String {
+    if tab.is_an_agents() {
         format!(
             "spyc: this is a copy, so this tab's agent wasn't started.\n\
              The original may still run on {host}.\n\n\
