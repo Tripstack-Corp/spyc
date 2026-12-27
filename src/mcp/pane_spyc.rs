@@ -169,7 +169,100 @@ fn asked_pane(sock: &Path, pane: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use super::super::{framing, socket_path_for, state_dir};
     use super::*;
+
+    /// A socket that counts its connections, each served by a function, until dropped.
+    struct StandIn {
+        socket: PathBuf,
+        met: Arc<AtomicUsize>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl StandIn {
+        fn at(socket: PathBuf, serve: fn(UnixStream)) -> Self {
+            let listener = UnixListener::bind(&socket).unwrap();
+            let met = Arc::new(AtomicUsize::new(0));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (counted, stopped) = (Arc::clone(&met), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                for conn in listener.incoming().map_while(Result::ok) {
+                    if stopped.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    serve(conn);
+                }
+            });
+            Self { socket, met, stop }
+        }
+
+        /// A jar that takes a connection and says nothing on it.
+        fn silent_jar(dir: &Path, name: &str) -> Self {
+            Self::at(dir.join(format!("{name}.sock")), drop)
+        }
+    }
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = UnixStream::connect(&self.socket);
+        }
+    }
+
+    /// A folder of this user's alone, as a jar's socket is trusted in.
+    fn private_dir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("ps")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap()
+    }
+
+    /// A spyc that says it holds the pane `named`.
+    fn holds_named(conn: UnixStream) {
+        let mut writer = conn.try_clone().unwrap();
+        let mut reader = std::io::BufReader::new(conn);
+        while let Ok(msg) = framing::read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).unwrap();
+            let Some(id) = msg.get("id") else { continue };
+            let context = json!({"pane": {"id": "named"}}).to_string();
+            let result = json!({"content": [{"type": "text", "text": context}]});
+            let reply = json!({"jsonrpc": "2.0", "id": id, "result": result});
+            if framing::send_message(&mut writer, &reply.to_string()).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Each asking of a jar that doesn't answer costs its whole wait. The spyc
+    /// named and the one rooted at the agent's directory both say they hold the
+    /// pane, and neither is taken.
+    #[test]
+    fn a_silent_jar_is_asked_once_in_a_look() {
+        let (state, jars, project) = (private_dir(), private_dir(), private_dir());
+        crate::state::with_state_root(state.path(), || {
+            let pid = std::process::id();
+            let sidecar = state_dir().unwrap().join(format!("mcp-{pid}.root"));
+            std::fs::write(sidecar, project.path().to_str().unwrap()).unwrap();
+            let spyc = StandIn::at(socket_path_for(pid).unwrap(), holds_named);
+            let jar = StandIn::silent_jar(jars.path(), "0123456789abcdef");
+            let env = PaneEnv {
+                sock: Some(spyc.socket.clone()),
+                pane_id: Some("named".into()),
+                context: None,
+                jar: Some(jar.socket.clone()),
+            };
+            assert!(spyc_of(&env, project.path()).is_none(), "a spyc was taken");
+            assert_eq!(jar.met.load(Ordering::SeqCst), 1, "askings of the jar");
+        });
+    }
 
     /// Its spyc tells a jar one thing at a time, and may end between two.
     #[test]

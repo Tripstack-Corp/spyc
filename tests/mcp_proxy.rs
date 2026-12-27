@@ -657,3 +657,53 @@ fn a_line_that_isnt_json_held_past_the_proxys_wait_leaves_the_next_call_its_own_
         "call 2 got another message's answer: {answer:#?}; then: {later:#?}; the spyc heard {heard:#?}"
     );
 }
+
+/// A proxy whose jar doesn't answer has asked it once when it answers its agent's
+/// `initialize`: an agent gives a server's start 10 s or so, and each asking may
+/// take 5.
+#[test]
+fn an_initialize_waits_on_a_silent_jar_once() {
+    let temp = tempfile::Builder::new()
+        .prefix("spyc-proxy-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let jar = temp.path().join("0123456789abcdef.sock");
+    let listener = UnixListener::bind(&jar).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut parent = spawn_mcp(&["sh"], temp.path(), &temp.path().join("state"))
+        .env("SPYC_MCP_SOCK", temp.path().join("gone.sock"))
+        .env("SPYC_PANE_ID", "tab-1")
+        .env("SPYC_JAR_SOCKET", &jar)
+        .stdout(Stdio::piped())
+        .fork_spawn()
+        .unwrap();
+    let mut stdin = parent.stdin.take().unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+        .unwrap();
+    let stdout = parent.stdout.take().unwrap();
+    let (tx, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    let mut asked = 0;
+    let mut patience = patience::Patience::new("the answer to initialize");
+    let answer = loop {
+        // Closed unanswered at once.
+        while listener.accept().is_ok() {
+            asked += 1;
+        }
+        if let Ok(line) = answered.try_recv() {
+            break line;
+        }
+        patience.tick(|| format!("the jar was asked {asked} times"));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    drop(stdin);
+    reap(parent);
+    assert!(answer.contains("serverInfo"), "{answer}");
+    assert_eq!(asked, 1, "askings of the jar");
+}
