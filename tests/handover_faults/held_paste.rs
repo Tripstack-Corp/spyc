@@ -11,6 +11,21 @@ const SCREEN: (usize, usize) = (30, 120);
 
 const LINES: &[u8] = b"\x1b[200~echo one >> $RAN\necho two >> $RAN\n\x1b[201~";
 
+/// Programs that leave a terminal's paste marks to whoever comes next.
+const STAND_INS: [(&str, &str); 4] = [
+    // A far shell that asks for them, its connection then lost.
+    (
+        "ssh",
+        "printf '\\033[?2004hfar$ '; read x; echo 'reset by peer'; exit 255",
+    ),
+    // An editor that is killed outright.
+    ("killed", "printf '\\033[?2004h'; kill -9 $$"),
+    // On and off in one write.
+    ("blink", "printf '\\033[?2004h\\033[?2004l'"),
+    // A job behind the shell, once it is let go.
+    ("late", "read x < $ON; printf '\\033[?2004hasked behind'"),
+];
+
 /// A spyc whose one tab runs a shell in a home of its own, the pane in focus.
 struct Shell {
     a: Spyc,
@@ -33,8 +48,14 @@ impl Shell {
                 .fork_status();
             assert!(made.unwrap().success());
         }
+        let bin = world.root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        for (name, body) in STAND_INS {
+            write_program(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+        }
         let at = |name: &str| world.root.join(name).display().to_string();
         let vars = [
+            ("BIN", at("bin")),
             ("RAN", at("ran")),
             ("BEGAN", at("began")),
             ("GO", at("go")),
@@ -76,6 +97,22 @@ impl Shell {
             || self.file(name) == text,
             || format!("{name}: {:?}\n{}", self.file(name), self.screen()),
         );
+    }
+
+    /// Wait for the shell in front to have run what was typed before.
+    fn is_back(&self, at: usize) {
+        self.a
+            .type_keys(format!("echo back-$(({at}+1))\r").as_bytes());
+        self.shows(&format!("back-{}", at + 1));
+    }
+
+    /// Two lines pasted now wait, and go when they are dropped.
+    fn holds(&self, when: &str) {
+        self.a.type_keys(LINES);
+        self.shows("2 lines held");
+        assert_eq!(self.file("ran"), "", "a line ran by itself: {when}");
+        self.a.type_keys(b"\x01\x7f");
+        self.shows("dropped 2 lines");
     }
 
     /// Let what reads the fifo `name` go on.
@@ -156,14 +193,92 @@ fn back_in_macoss_bash(jars: bool) {
         sh.a.type_keys(format!("{runs}\r").as_bytes());
         sh.shows(up);
         sh.a.type_keys(format!("{leaves}\r").as_bytes());
-        sh.a.type_keys(format!("echo back-$(({at}+1))\r").as_bytes());
-        sh.shows(&format!("back-{}", at + 1));
-        sh.a.type_keys(LINES);
-        sh.shows("2 lines held");
-        assert_eq!(sh.file("ran"), "", "a line ran by itself after {runs}");
-        sh.a.type_keys(b"\x01\x7f");
-        sh.shows("dropped 2 lines");
+        sh.is_back(at);
+        sh.holds(runs);
     }
+    sh.quit();
+}
+
+/// Marks that a program which has gone left on, or had on for a moment, are
+/// nobody's: macOS's bash, and what it runs next, would run a marked paste.
+#[test]
+fn marks_a_gone_program_left_on_let_nothing_into_macoss_bash() {
+    marks_left_on(true);
+}
+
+#[test]
+fn marks_a_gone_program_left_on_let_nothing_into_macoss_bash_without_a_jar() {
+    marks_left_on(false);
+}
+
+fn marks_left_on(jars: bool) {
+    let _turn = Turn::take();
+    let inner = "/bin/bash --norc";
+    for (runs, up, leaves, inside) in [
+        ("$BIN/ssh far", "far$", "x\r", false),
+        ("$BIN/killed", "Killed: 9", "", false),
+        (
+            "vim -u NONE new-file; /bin/bash --norc",
+            "\"new-file\"",
+            "\x1b:q!\r",
+            true,
+        ),
+        ("$BIN/blink; /bin/bash --norc", "bash-3.2$", "", true),
+    ] {
+        let sh = Shell::open(jars, inner, "");
+        sh.shows("bash-3.2$");
+        sh.a.type_keys(format!("{runs}\r").as_bytes());
+        sh.shows(up);
+        sh.a.type_keys(leaves.as_bytes());
+        for at in 1..=2 {
+            sh.is_back(at);
+            sh.holds(runs);
+        }
+        sh.a.type_keys(b"$BIN/blink\r");
+        sh.is_back(3);
+        sh.a.type_keys(format!("{inner}\r").as_bytes());
+        sh.is_back(4);
+        sh.holds("a shell run after marks were on for a moment");
+        sh.a.type_keys(b"exit\r");
+        sh.a.type_keys(b"$BIN/blink; sh -c 'echo up-$((1+1)); read x < $GO'\r");
+        sh.shows("up-2");
+        sh.holds("a program run in one line with one that asked");
+        sh.lets_go("go");
+        if inside {
+            sh.a.type_keys(b"exit\r");
+        }
+        sh.quit();
+    }
+}
+
+/// A job behind macOS's bash asks for marks: neither the lines that wait nor
+/// new ones go in.
+#[test]
+fn marks_a_job_behind_macoss_bash_asks_for_let_nothing_in() {
+    asked_behind(true);
+}
+
+#[test]
+fn marks_a_job_behind_macoss_bash_asks_for_let_nothing_in_without_a_jar() {
+    asked_behind(false);
+}
+
+fn asked_behind(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "/bin/bash --norc", "");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"$BIN/late &\r");
+    sh.is_back(1);
+    sh.a.type_keys(LINES);
+    sh.shows("2 lines held");
+    sh.lets_go("on");
+    sh.shows("asked behind");
+    sh.shows("2 lines held");
+    assert_eq!(sh.file("ran"), "", "a line ran by itself");
+    sh.a.type_keys(b"\x01\x7f");
+    sh.shows("dropped 2 lines");
+    sh.is_back(2);
+    sh.holds("after a job behind asked");
     sh.quit();
 }
 
@@ -193,6 +308,7 @@ fn pasted_in_a_zsh_that_is_up(jars: bool) {
         sh.a.type_keys(b"vim -u NONE new-file\r");
         sh.shows("\"new-file\"");
         sh.a.type_keys(b"\x1b:q!\r");
+        sh.a.type_keys(b"$BIN/killed; $BIN/blink; $BIN/killed\r");
         sh.a.type_keys(format!("rm -f $RAN; echo back-$(({at}+1))\r").as_bytes());
         sh.shows(&format!("back-{}", at + 1));
     }

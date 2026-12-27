@@ -81,6 +81,11 @@ impl Tab {
         self.pane.send_key(key).unwrap();
     }
 
+    fn enter(&mut self) {
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        self.pane.send_key(key).unwrap();
+    }
+
     /// What the program was sent, up to a `z` typed here.
     fn sent(&mut self) -> String {
         self.key('z');
@@ -134,6 +139,111 @@ fn lines_that_wait_arent_for_the_command_typed_ahead() {
         tab.runs(SHELL, &format!("{ON}zsh% "));
         assert_eq!(tab.sent(), format!("{MARKED}z"));
     }
+}
+
+/// The marks are on for a moment before a command typed ahead starts: lines
+/// that wait are for the prompt after it, one for each line typed ahead.
+#[test]
+fn a_prompt_that_reads_a_command_typed_ahead_isnt_for_the_lines() {
+    for typed in 0..3 {
+        let mut tab = Tab::new("zsh");
+        tab.prints("starting");
+        for _ in 0..typed {
+            tab.enter();
+        }
+        tab.pane.send_paste(LINES).unwrap();
+        for _ in 0..typed {
+            tab.prints(&format!("{ON}zsh% "));
+            assert!(tab.pane.lines_held().is_some(), "{typed} typed ahead");
+            tab.prints(OFF);
+            tab.runs(JOB, "running");
+            tab.fronts(SHELL);
+        }
+        tab.prints(&format!("{ON}zsh% "));
+        assert!(tab.pane.lines_held().is_none(), "{typed} typed ahead");
+    }
+}
+
+/// Nor are they for an editor typed ahead, whose marks are its own.
+#[test]
+fn lines_that_wait_arent_for_an_editor_typed_ahead() {
+    let mut tab = Tab::new("zsh");
+    tab.prints("starting");
+    tab.enter();
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints(&format!("{ON}zsh% "));
+    tab.prints(OFF);
+    tab.runs(JOB, &format!("{ON}editor"));
+    assert!(tab.pane.lines_held().is_some(), "sent to the editor");
+    tab.prints(OFF);
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_none(), "at the shell's prompt");
+}
+
+/// Marks that a job behind the shell asks for aren't the shell's, which has
+/// read lines with none on. What it runs next isn't let in either.
+#[test]
+fn marks_a_job_behind_the_shell_asks_for_let_nothing_in() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints(ON);
+    assert!(tab.pane.drop_held_lines().is_some(), "the lines went in");
+    assert!(tab.holds(), "a new paste");
+    tab.key('l');
+    assert!(tab.holds(), "nor does a key typed under them settle it");
+    tab.prints(OFF);
+    tab.enter();
+    tab.runs(JOB, "sh-3.2$ ");
+    assert!(tab.holds(), "what the shell runs");
+}
+
+/// Marks left on by a program that isn't in front are off for the one that is,
+/// until that asks itself. Lines sent by the chord go without marks.
+#[test]
+fn marks_another_program_left_on_count_as_off() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, &format!("{ON}far$ "));
+    assert!(!tab.holds(), "its own");
+    tab.runs(SHELL, "reset by peer\r\nbash-3.2$ ");
+    assert!(tab.holds(), "the shell");
+    tab.key('l');
+    assert!(tab.holds(), "a key typed under them says nothing");
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds(), "what it runs next");
+    tab.runs(SHELL, "bash-3.2$ ");
+    tab.sent();
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.send_held_lines().is_some());
+    assert_eq!(tab.sent(), format!("{LINES}z"));
+}
+
+/// A shell that asks at its prompt has asked, though the marks were on.
+#[test]
+fn a_shell_that_asks_over_marks_left_on_has_its_pastes() {
+    let mut tab = Tab::new("sudo -i");
+    tab.prints("# ");
+    tab.runs(JOB, &format!("{ON}editor"));
+    tab.runs(SHELL, &format!("killed\r\n{ON}# "));
+    assert!(!tab.holds());
+    tab.key('c');
+    tab.prints(OFF);
+    tab.runs(JOB, "cat");
+    assert!(!tab.holds(), "what it runs");
+}
+
+/// A password typed at `ssh` isn't a command typed ahead of the far prompt.
+#[test]
+fn a_password_typed_first_costs_no_chord() {
+    let mut tab = Tab::new("ssh far");
+    tab.prints("Password:");
+    tab.enter();
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints(&format!("{ON}far$ "));
+    assert!(tab.pane.lines_held().is_none());
+    assert!(!tab.holds());
 }
 
 /// A shell that never asks isn't let in by what it ran, an editor or another
