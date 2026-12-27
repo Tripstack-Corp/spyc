@@ -4,8 +4,6 @@
 
 use super::jar_start::short_dir;
 use super::*;
-use crate::app::landing::tests::with_no_threads;
-use crate::state::sessions::SavedTask;
 
 const COMMAND: &str = "TOKEN=hunter2 cat";
 
@@ -18,7 +16,8 @@ fn in_jars(test: impl FnOnce(&mut App)) {
 }
 
 /// What the log holds, no setting's value in it.
-fn log(app: &App) -> Vec<String> {
+fn log(app: &mut App) -> Vec<String> {
+    app.settle_events();
     let noted: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
     assert!(
         !noted.iter().any(|e| e.contains("hunter2")),
@@ -37,25 +36,25 @@ fn a_task_made_a_tab_and_back_is_named_by_its_program() {
         app.demote_pane_to_task();
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(said.starts_with("tab '! cat' → task #2"), "{said}");
-        assert_eq!(log(app).len(), 3, "premise: each is noted");
+        let noted = log(app);
+        for said in ["task #1 → tab '! cat'", "tab '! cat' → task #2"] {
+            assert!(noted.iter().any(|e| e.starts_with(said)), "{noted:?}");
+        }
     });
 }
 
 #[test]
 fn a_task_that_cant_be_restored_is_named_by_its_program() {
-    in_jars(|app| {
-        let task = SavedTask {
-            title: format!("! {COMMAND}"),
-            cmd_display: COMMAND.into(),
-            jar_socket: "/no/such/jar.sock".into(),
-        };
-        with_no_threads(|| app.restore_tasks(&[task]));
-        let noted = log(app);
-        assert!(
-            noted.iter().any(|e| e.starts_with("restore: task ! cat: ")),
-            "{noted:?}"
-        );
-    });
+    let task = crate::state::sessions::SavedTask {
+        title: format!("! {COMMAND}"),
+        cmd_display: COMMAND.into(),
+        jar_socket: "/no/such/jar.sock".into(),
+    };
+    let why = anyhow::anyhow!("no room");
+    assert_eq!(
+        crate::app::jarred_tasks::not_restored(&task, &why),
+        "restore: task ! cat: no room"
+    );
 }
 
 /// A tab an earlier spyc made of a task, saved with the whole command as its

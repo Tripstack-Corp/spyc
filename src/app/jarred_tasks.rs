@@ -39,6 +39,15 @@ impl TaskStatus {
     }
 }
 
+/// Why the `saved` task isn't taken back, naming its program alone.
+pub(in crate::app) fn not_restored(saved: &SavedTask, why: &anyhow::Error) -> String {
+    let name = crate::pane::tabs::task_name(&saved.title);
+    format!(
+        "restore: task {}: {why:#}",
+        crate::pane::tabs::shown_label(&name)
+    )
+}
+
 impl App {
     /// The captures and tasks a save records: this spyc's own, and those a
     /// restore here kept for a later one.
@@ -83,10 +92,7 @@ impl App {
             let (host, jar_start) = match self.retake_task_host(&saved.jar_socket) {
                 Ok(started) => started,
                 Err(e) => {
-                    self.state.flash_error(format!(
-                        "restore: task {}: {e:#}",
-                        crate::pane::tabs::shown_label(&crate::pane::tabs::task_name(&saved.title))
-                    ));
+                    self.state.flash_error(not_restored(saved, &e));
                     continue;
                 }
             };
