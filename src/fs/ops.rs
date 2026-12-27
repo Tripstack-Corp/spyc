@@ -17,6 +17,8 @@ mod kept;
 mod own_source;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
+#[cfg(not(target_os = "macos"))]
+pub use arrive::unpack_for;
 pub use arrive::{new_file, unpack_new};
 pub use own_source::Copies;
 

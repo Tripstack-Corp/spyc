@@ -477,6 +477,7 @@ fn a_restored_cursor_leaves_bs_graveyard_cursor_on_its_version() {
         app.file_graveyard_outcome(GraveyardOutcome::Purged {
             trashed: 1,
             errors: 0,
+            why: None,
         });
         app.apply_graveyard_outcomes();
 
