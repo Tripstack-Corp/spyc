@@ -2,6 +2,7 @@
 //! replaced by the same, but for a read-only file, which nothing replaces: that one is
 //! taken as brought when it is as this one would make it.
 
+use super::moved::{attribute, attributes};
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufRead as _, BufReader};
 use std::os::unix::fs::MetadataExt as _;
@@ -12,7 +13,7 @@ const ONE_TIME: u64 = 2;
 
 /// Whether the file `at`, which is as `old` says, is what a copy of `src` would be: this
 /// user's, no more open than `src` and with its bytes. For a file that is moved, which
-/// `was` so, it has its time too.
+/// `was` so, it has its time and attributes too: the source is about to go.
 pub(super) fn is_brought(src: &Path, was: Option<&Metadata>, at: &Path, old: &Metadata) -> bool {
     let Ok(from) = fs::metadata(src) else {
         return false;
@@ -21,8 +22,18 @@ pub(super) fn is_brought(src: &Path, was: Option<&Metadata>, at: &Path, old: &Me
         && old.len() == from.len()
         && old.uid() == rustix::process::geteuid().as_raw()
         && old.mode() & 0o7777 & !from.mode() == 0
-        && was.is_none_or(|was| was.mtime().abs_diff(old.mtime()) <= ONE_TIME)
+        && was.is_none_or(|was| {
+            was.mtime().abs_diff(old.mtime()) <= ONE_TIME && has_attributes_of(at, src)
+        })
         && same_bytes(src, at).unwrap_or(false)
+}
+
+/// Whether `at` has each attribute of `src`, on macOS its resource fork among them, but
+/// for the one the system gives each file by itself.
+fn has_attributes_of(at: &Path, src: &Path) -> bool {
+    (attributes(src).iter())
+        .filter(|name| *name != b"com.apple.provenance")
+        .all(|name| attribute(src, name) == attribute(at, name))
 }
 
 fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {

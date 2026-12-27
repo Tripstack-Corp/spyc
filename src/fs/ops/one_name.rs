@@ -17,6 +17,7 @@
 //!
 //! [`Apart::given_back`]: super::Apart::given_back
 
+use super::apart::is_beside_a_file;
 use super::named::Named as _;
 use super::own_source::{Copies, Id, id, there};
 use crate::archive::given::fold;
@@ -24,7 +25,10 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Metadata};
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization as _;
 
 /// One that was skipped, and the one that has its place: brought before it, or there
 /// under another name.
@@ -66,39 +70,61 @@ fn folder_of(at: &Path) -> &Path {
     folder.unwrap_or(Path::new("."))
 }
 
-/// The names in a folder, by how a disk may compare them.
-pub(super) struct Listed(HashMap<String, Vec<OsString>>);
+/// The names in a folder, by how a disk may compare them, each with its number there.
+pub(super) struct Listed {
+    names: HashMap<String, Vec<(OsString, u64)>>,
+    /// Whether a file has the number it is listed with, which not every disk does.
+    numbered: bool,
+}
 
 impl Listed {
     fn of(folder: &Path) -> io::Result<Self> {
-        let mut names: HashMap<String, Vec<OsString>> = HashMap::new();
+        let mut names: HashMap<String, Vec<(OsString, u64)>> = HashMap::new();
         for entry in fs::read_dir(folder)? {
-            let name = entry?.file_name();
+            let entry = entry?;
+            let name = entry.file_name();
             let alike = names.entry(fold(&name.to_string_lossy())).or_default();
-            alike.push(name);
+            alike.push((name, entry.ino()));
         }
-        Ok(Self(names))
+        let numbered = true;
+        Ok(Self { names, numbered })
+    }
+
+    fn alike(&self, name: &OsStr) -> &[(OsString, u64)] {
+        let alike = self.names.get(&fold(&name.to_string_lossy()));
+        alike.map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether `there` was listed as `name`, and is still the same file.
+    fn still_has(&self, name: &OsStr, there: &Metadata) -> bool {
+        (self.alike(name).iter())
+            .any(|(listed, ino)| listed == name && (!self.numbered || *ino == there.ino()))
     }
 
     /// The name that `there`, found in `folder` as `name`, has in it: `name` itself if
     /// that is one.
     fn name_of(&self, folder: &Path, name: &OsStr, there: &Metadata) -> Option<&OsString> {
-        let alike = self.0.get(&fold(&name.to_string_lossy()));
-        let alike = || alike.into_iter().flatten();
-        let is_it = |name: &&OsString| {
-            fs::symlink_metadata(folder.join(name)).is_ok_and(|at| id(&at) == id(there))
-        };
-        alike()
-            .find(|listed| *listed == name)
-            .or_else(|| alike().find(is_it))
+        let alike = || self.alike(name).iter().map(|(listed, _)| listed);
+        (alike().find(|listed| *listed == name))
+            .or_else(|| alike().find(|listed| is_at(&folder.join(listed), there)))
     }
 
     /// The same, of one whose two names [`fold`] doesn't know for one.
     fn any_name_of(&self, folder: &Path, there: &Metadata) -> Option<&OsString> {
-        self.0.values().flatten().find(|name| {
-            fs::symlink_metadata(folder.join(name)).is_ok_and(|at| id(&at) == id(there))
-        })
+        let mut all = self.names.values().flatten().map(|(name, _)| name);
+        all.find(|name| is_at(&folder.join(name), there))
     }
+}
+
+/// Whether what is at `at` is what is `there`.
+fn is_at(at: &Path, there: &Metadata) -> bool {
+    fs::symlink_metadata(at).is_ok_and(|at| id(&at) == id(there))
+}
+
+/// Whether two names are one but for how their accents are composed.
+fn same_but_for_accents(a: &OsStr, b: &OsStr) -> bool {
+    let both = a.to_str().zip(b.to_str());
+    both.is_some_and(|(a, b)| a.nfd().eq(b.nfd()))
 }
 
 /// Whether what a link at the place of `src` leads to is written to: not by a link, which
@@ -146,11 +172,10 @@ impl Copies {
         at: Metadata,
         followed: bool,
     ) -> io::Result<bool> {
-        let first = there(dst, at.clone(), followed).find_map(|at| self.brought.get(&at));
-        let first = first.or_else(|| self.empties.get(&empty(dst, &at)?));
-        let taken_by = match first {
+        let taken_by = match self.brought_to(dst, &at, followed) {
             Some(first) if first == src => None,
             Some(first) => Some(first.clone()),
+            None if self.came_with_its_file(src, dst) => None,
             None => self.another_at(dst, &at)?,
         };
         let Some(taken_by) = taken_by else {
@@ -165,29 +190,67 @@ impl Copies {
         Ok(true)
     }
 
-    /// What is `there` at `dst`, by the name it has, if that is another. An error when its
-    /// folder can't be read, which leaves that unknown.
+    /// What was brought to `dst`, where something is `there`.
+    fn brought_to(&self, dst: &Path, at: &Metadata, followed: bool) -> Option<&PathBuf> {
+        there(dst, at.clone(), followed)
+            .find_map(|at| self.brought.get(&at))
+            .or_else(|| self.empties.get(&empty(dst, at)?))
+    }
+
+    /// Whether `src` is where macOS keeps a file's attributes on a disk with none, and
+    /// `dst` came as that file was brought.
+    fn came_with_its_file(&self, src: &Path, dst: &Path) -> bool {
+        let file = |at: &Path| {
+            let name = at.file_name().filter(|name| is_beside_a_file(name))?;
+            Some(at.with_file_name(OsStr::from_bytes(&name.as_bytes()[2..])))
+        };
+        let Some((src, dst)) = file(src).zip(file(dst)) else {
+            return false;
+        };
+        let at = fs::symlink_metadata(&dst).ok();
+        at.is_some_and(|at| self.brought_to(&dst, &at, true) == Some(&src))
+    }
+
+    /// What is `there` at `dst`, by the name it has, if that is another. An error when
+    /// that can't be known: its folder can't be read, or the disk not asked.
     fn another_at(&mut self, dst: &Path, there: &Metadata) -> io::Result<Option<PathBuf>> {
         let Some(name) = dst.file_name() else {
             return Ok(None);
         };
         let folder = folder_of(dst);
         let known = self.listed.get(folder);
-        let mut its = known.and_then(|known| known.name_of(folder, name, there).cloned());
-        if its.is_none() {
-            // It may have come since the folder was listed.
-            let now = Listed::of(folder).at(folder)?;
-            let any = || now.any_name_of(folder, there);
-            its = now.name_of(folder, name, there).or_else(any).cloned();
-            self.listed.insert(folder.to_path_buf(), now);
+        if known.is_some_and(|known| known.still_has(name, there)) {
+            return Ok(None);
         }
+        let known = known.and_then(|known| {
+            // One listed as `name` was replaced since.
+            let its = known.name_of(folder, name, there)?;
+            (its != name).then(|| its.clone())
+        });
+        let its = match known {
+            Some(its) => Some(its),
+            None => {
+                let mut now = Listed::of(folder).at(folder)?;
+                let any = || now.any_name_of(folder, there);
+                let its = now.name_of(folder, name, there).or_else(any).cloned();
+                now.numbered = its.as_deref() != Some(name) || now.still_has(name, there);
+                self.listed.insert(folder.to_path_buf(), now);
+                its
+            }
+        };
         let Some(its) = its else {
             // Gone again, or in no list, as some network disks have it.
             let there = fs::symlink_metadata(dst).is_ok();
             return Ok(there.then(|| dst.to_path_buf()));
         };
-        let same = its == name
-            || (self.apart.given_back(folder, name)).is_ok_and(|given_back| given_back == its);
+        if its == name {
+            return Ok(None);
+        }
+        let same = match self.apart.given_back(folder, name) {
+            Ok(given_back) => given_back == its,
+            Err(e) if same_but_for_accents(&its, name) => return Err(e).at(dst),
+            Err(_) => false,
+        };
         Ok((!same).then(|| folder.join(its)))
     }
 

@@ -167,6 +167,44 @@ fn on_a_disk_that_folds_accents_a_file_brought_twice_has_the_same_name() {
     }
 }
 
+/// Another program may put a file of another name in the place of one that was there
+/// when the folder was listed.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_whose_name_changed_since_the_folder_was_listed_is_never_replaced() {
+    let three = Three::new();
+    for name in ["a", "notes"] {
+        three.write(&format!("to/{name}"), "1");
+        three.write(&format!("one/{name}"), "2");
+    }
+    let to = three.at("to");
+    let from = [three.at("one/a"), three.at("one/notes")];
+    let mut copies = Copies::of(&refs(&from), Apart::default(), "copy");
+    copy_selection_by(&[&from[0]], &to, &mut copies).unwrap();
+    fs::remove_file(to.join("notes")).unwrap();
+    three.write("to/Notes", "theirs");
+    copy_selection_by(&[&from[1]], &to, &mut copies).unwrap();
+    copies.whole().expect_err("one is skipped");
+    assert_eq!(three.held("to/Notes"), "theirs");
+}
+
+/// A move removes its source, so what that one alone has beside its bytes counts.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_move_never_drops_the_attributes_of_a_read_only_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let three = Three::new();
+    let picked = [three.write("one/f", "1")];
+    let name = "com.example.tag";
+    rustix::fs::setxattr(&picked[0], name, b"red", rustix::fs::XattrFlags::empty()).unwrap();
+    for at in [&picked[0], &three.write("to/f", "1")] {
+        fs::set_permissions(at, fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    let why = ways()[2].1(&refs(&picked), &three.at("to")).expect_err("it has a tag");
+    assert!(why.to_string().contains("can't be replaced"), "{why}");
+    assert_eq!(three.held("one/f"), "1");
+}
+
 /// A move that failed part-way, made again: a read-only file it brought is there already.
 #[test]
 fn a_read_only_file_that_an_earlier_one_brought_doesnt_stop_the_next() {
