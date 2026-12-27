@@ -76,6 +76,22 @@ fn file_mtime_secs(path: &Path) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
+/// When a file was made, in epoch seconds. std can't tell in a musl build.
+#[cfg(target_os = "linux")]
+fn file_made_secs(path: &Path) -> Option<u64> {
+    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+    let stat = statx(CWD, path, AtFlags::empty(), StatxFlags::BTIME).ok()?;
+    let told = StatxFlags::from_bits_retain(stat.stx_mask).contains(StatxFlags::BTIME);
+    u64::try_from(stat.stx_btime.tv_sec).ok().filter(|_| told)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn file_made_secs(path: &Path) -> Option<u64> {
+    let made = std::fs::metadata(path).and_then(|m| m.created()).ok()?;
+    let since = made.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_secs())
+}
+
 /// Extract the session uuid from a `codex resume <uuid>` command. Returns
 /// `None` for a fresh `codex`, `codex resume --last`, or any non-uuid token.
 /// `pub` so the pane-launch path can pin a resumed session immediately
@@ -108,6 +124,9 @@ pub struct RolloutMeta {
     /// with a frozen `session_meta`, so `started_secs` can predate the pane by
     /// weeks — this is the only field that shows the file is live.
     pub mtime_secs: u64,
+    /// When the file was made, where its file system says: at the first prompt,
+    /// which can be long after the start.
+    pub made_secs: Option<u64>,
 }
 
 /// The trailing uuid of a `rollout-<ts>-<uuid>.jsonl` filename (the codex
@@ -139,6 +158,7 @@ pub fn scan_rollout_metas(home: &Path) -> Vec<RolloutMeta> {
                 cwd,
                 started_secs,
                 mtime_secs,
+                made_secs: file_made_secs(&path),
             });
         }
     }
@@ -187,8 +207,8 @@ fn rollout_files(sessions_dir: &Path) -> Vec<PathBuf> {
 struct SessionMeta {
     cwd: String,
     started_secs: u64,
-    /// Whether another conversation began it: `/review`, or an agent it
-    /// spawned. A `source` spyc doesn't know is an ordinary conversation's.
+    /// Whether another conversation began it (`/review`, an agent it spawned),
+    /// or codex itself. A `source` spyc doesn't know is an ordinary conversation's.
     sub_agent: bool,
 }
 
@@ -212,7 +232,9 @@ fn read_session_meta(path: &Path) -> Option<SessionMeta> {
     Some(SessionMeta {
         cwd,
         started_secs,
-        sub_agent: payload["source"].get("subagent").is_some(),
+        sub_agent: ["subagent", "internal"]
+            .iter()
+            .any(|kind| payload["source"].get(kind).is_some()),
     })
 }
 

@@ -485,8 +485,7 @@ That is why identifying "which rollout belongs to this pane" is genuinely hard,
 and why two codex panes in the same directory is the case that breaks it. See
 **#230**. codex's status hooks, once you trust them in codex, tell spyc a tab's
 session, and so does a `codex resume <uuid>` command. For any other tab spyc has
-only the two times of each rollout, and it uses one only where it can be one
-tab's:
+only each rollout's times, and it uses a rollout only where it can be one tab's:
 
 - **A rollout begun while a tab ran** is that tab's when no other codex tab
   there, open or since closed, could have begun it. A tab already in a session
@@ -500,8 +499,16 @@ tab's:
   you have closed, and a first prompt in a tab taken back from its jar. While
   another tab may have written the older rollout, the tab gets none, and no later
   rollout either.
-- **A sub-agent's rollout**, from `/review` for one, is no tab's. codex says in
-  its first line that another session began it.
+- **A rollout begun as a tab's codex started**, before `^d`, `:upgrade` or a
+  crash, whose file was made after spyc took the tab back from its jar, is that
+  tab's too. codex notes a session's start as it starts itself, and makes the
+  file at the first prompt. spyc goes by it only within two seconds of the
+  program's start, and only when no other codex tab there started in the same
+  seconds, or started earlier and still waits. A codex that takes longer to start, behind a slow shell rc for one,
+  gets none, and neither does one whose file system doesn't say when a file was
+  made.
+- **A sub-agent's rollout**, from `/review` for one, is no tab's, and neither is
+  one codex begins for itself. codex says so in the first line.
 
 **A tab with no session known starts fresh at the next restore and says so.**
 A wrong session would be worse. An idle codex tab therefore keeps spyc from

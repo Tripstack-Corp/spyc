@@ -298,12 +298,29 @@ fn a_scan_leaves_out_a_sub_agents_file_only() {
         scan_rollout_metas(tmp.path()).len()
     };
     let spawned = json!({"subagent": {"thread_spawn": {"parent_thread_id": OTHER_SESSION}}});
-    for source in [json!({"subagent": "review"}), spawned] {
+    let its_own = json!({"internal": "memory_consolidation"});
+    for source in [json!({"subagent": "review"}), spawned, its_own] {
         assert_eq!(found(source.clone()), 0, "{source}");
     }
     for source in [Value::Null, json!("cli"), json!({"other": 1}), json!([])] {
         assert_eq!(found(source.clone()), 1, "{source}");
     }
+}
+
+/// When a file was made isn't when its conversation began, nor its last write.
+#[test]
+fn a_scan_says_when_a_file_was_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let before = crate::sysinfo::epoch_secs();
+    let path = home_rollout(tmp.path(), HOME_SESSION);
+    let file = std::fs::File::options().append(true).open(path).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_mins(1);
+    file.set_modified(later).unwrap();
+    let after = crate::sysinfo::epoch_secs();
+    let found = scan_rollout_metas(tmp.path());
+    let made = found[0].made_secs.expect("this file system says");
+    // A file's times come from the kernel's coarser clock.
+    assert!((before - 1..=after).contains(&made), "{made}, {before}");
 }
 
 fn home_query<'a>(

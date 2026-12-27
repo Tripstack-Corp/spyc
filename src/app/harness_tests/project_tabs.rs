@@ -672,6 +672,7 @@ fn a_codex_session_claimed_in_one_project_is_not_given_to_another() {
             cwd: cwd.clone(),
             started_secs: at,
             mtime_secs: at,
+            made_secs: None,
         };
         app.runtime.codex_pin_pending.land(vec![HomeSnapshot {
             home,

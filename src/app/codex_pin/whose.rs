@@ -231,6 +231,10 @@ impl Seen {
     }
 }
 
+/// How long after its program starts codex may note the start of its first
+/// conversation, in seconds. One that takes longer is given nothing by it.
+const NOTES_WITHIN: u64 = 2;
+
 /// The matching of one scan, as far as it has come.
 struct Matching<'a> {
     unpinned: &'a [UnpinnedTab],
@@ -271,10 +275,31 @@ impl Matching<'_> {
     fn began(&self, r: &RolloutMeta) -> Option<usize> {
         let index = self.only_one(r, |seen| seen.can_begin(r.started_secs))?;
         let one = &self.seen[index];
+        let since = if one.start <= r.started_secs {
+            one.start
+        } else {
+            self.began_as_it_started(index, r).then_some(one.from)?
+        };
         // It may be in an older one, by codex's `/resume`.
-        let older = |n: &RolloutMeta| n.started_secs < one.start;
+        let older = |n: &RolloutMeta| n.started_secs < since;
         let nothing_else = !self.written_since(&one.cwd, one.start).any(older);
-        (one.start <= r.started_secs && nothing_else && !self.known(r)).then_some(index)
+        (nothing_else && !self.known(r)).then_some(index)
+    }
+
+    /// Whether the codex `index`, taken back since, noted the start of `r` as
+    /// its program started, and made the file here. One made before may be
+    /// anybody's, for which codexes ran then isn't known. No other known now may
+    /// have started in those seconds.
+    fn began_as_it_started(&self, index: usize, r: &RolloutMeta) -> bool {
+        let as_it_started = |one: &Seen| {
+            let after = r.started_secs.checked_sub(one.from);
+            after.is_some_and(|after| after <= NOTES_WITHIN)
+        };
+        let mut others = self.seen.iter().enumerate().filter(|(at, _)| *at != index);
+        let one = &self.seen[index];
+        as_it_started(one)
+            && r.made_secs.is_some_and(|made| one.start < made)
+            && !others.any(|(_, other)| other.works_in(&r.cwd) && as_it_started(other))
     }
 
     /// The codex that last wrote `r`, whoever began it, where that is the only
@@ -305,8 +330,8 @@ impl Matching<'_> {
 /// the snapshot's home.
 ///
 /// The files' times are gone through in order, so a late look comes to what one
-/// after each would have. A person can begin several in a tab: the first is
-/// kept, as a look before the second would have.
+/// after each would have, or to less. A person can begin several in a tab: the
+/// first is kept, as a look before the second would have.
 pub(super) fn assign_codex_sessions(
     unpinned: &[UnpinnedTab],
     seen: &[Seen],
