@@ -134,7 +134,7 @@ impl Hits {
 
     /// The index of the first hit at `place` or after it: a line, and a byte in
     /// it. The number of hits if there is none.
-    pub fn from_place(&self, place: (usize, usize)) -> usize {
+    pub fn first_from(&self, place: (usize, usize)) -> usize {
         self.count(|hit| hit.place() < place)
     }
 
@@ -146,7 +146,7 @@ impl Hits {
             let upto = self.count(|hit| hit.place() <= place);
             upto.checked_sub(1).unwrap_or(self.len - 1)
         } else {
-            self.from_place(place) % self.len
+            self.first_from(place) % self.len
         }
     }
 

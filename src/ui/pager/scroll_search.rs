@@ -511,7 +511,7 @@ impl PagerView {
         if matches.is_empty() {
             return;
         }
-        let next = matches.from_place(from);
+        let next = matches.first_from(from);
         *cursor = if matches.get(next).is_some_and(|hit| hit.place() == from) {
             next
         } else if *backward {
@@ -681,7 +681,7 @@ impl PagerView {
                 matches, cursor, ..
             } => (
                 matches
-                    .get(matches.from_place((line_idx, 0)))
+                    .get(matches.first_from((line_idx, 0)))
                     .is_some_and(|hit| hit.line == line_idx),
                 matches.get(*cursor).is_some_and(|hit| hit.line == line_idx),
             ),
@@ -703,7 +703,7 @@ impl PagerView {
         else {
             return None;
         };
-        let first = matches.from_place((line, shown.start));
+        let first = matches.first_from((line, shown.start));
         let of_line = |hit: Option<Hit>| hit.is_some_and(|h| h.line == line && h.bytes.1 > 0);
         let before = first.checked_sub(1).and_then(|i| matches.get(i));
         if !of_line(before) && !of_line(matches.get(first)) {

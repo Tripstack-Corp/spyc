@@ -125,14 +125,12 @@ impl App {
     fn drop_copies_left_behind(&mut self) -> bool {
         let active = self.active_pager_ref().map(std::ptr::from_ref);
         let mut dropped = false;
-        for project in self.view.projects.values_mut() {
-            project.each_view(|view| {
-                if active != Some(std::ptr::from_ref(view)) && view.drop_copy() {
-                    view.flash = Some("nothing was copied: press y again".to_owned());
-                    dropped = true;
-                }
-            });
-        }
+        self.view.each_pager(|view| {
+            if active != Some(std::ptr::from_ref(view)) && view.drop_copy() {
+                view.flash = Some("nothing was copied: press y again".to_owned());
+                dropped = true;
+            }
+        });
         if dropped {
             match active_pager_mut!(self) {
                 Some(view) => view.say_too(LEFT_TOO_EARLY),

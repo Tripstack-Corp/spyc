@@ -65,7 +65,7 @@ fn a_list_of_hits_is_the_plain_list_of_them() {
             };
             for place in [(line, byte), (line, byte + 1), (line + 1, 0), (0, 0)] {
                 let at = plain.partition_point(|hit| hit.place() < place);
-                assert_eq!(hits.from_place(place), at, "{place:?}");
+                assert_eq!(hits.first_from(place), at, "{place:?}");
                 let ahead = plain.iter().position(|hit| hit.place() >= place);
                 assert_eq!(hits.nearest(place, false), ahead.unwrap_or(0));
                 let behind = plain.iter().rposition(|hit| hit.place() <= place);

@@ -112,7 +112,7 @@ impl PagerView {
             ..
         } = &mut self.search
         {
-            matches.truncate(matches.from_place((above, 0)));
+            matches.truncate(matches.first_from((above, 0)));
             matches.append(hits_in(&lines, query, tabs), above);
             *cursor = (*cursor).min(matches.len().saturating_sub(1));
         }

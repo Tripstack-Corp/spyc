@@ -326,7 +326,7 @@ impl ProjectView {
     }
 
     /// Do `what` to each view, wherever it is kept, under a help too.
-    pub(super) fn each_view(&mut self, mut what: impl FnMut(&mut PagerView)) {
+    fn each_view(&mut self, mut what: impl FnMut(&mut PagerView)) {
         for view in self.views_mut() {
             what(view);
             if let Some(covered) = view.covered.as_deref_mut() {
@@ -645,6 +645,13 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    /// Do `what` to each pager view of each project, wherever it is kept.
+    pub(super) fn each_pager(&mut self, mut what: impl FnMut(&mut PagerView)) {
+        for project in self.projects.values_mut() {
+            project.each_view(&mut what);
+        }
+    }
+
     /// Draw with `colours` from the next frame on, for the terminal that
     /// attached. `C`'s choice stands unless this terminal's `$NO_COLOR` says
     /// other than the last one's.
