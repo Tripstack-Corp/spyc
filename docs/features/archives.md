@@ -162,7 +162,7 @@ rename. What was written isn't pending any more.
 You can write or discard changes from outside the archive too. spyc takes the
 archive under the cursor if it has changes, which is when its row shows `~`.
 Otherwise it takes the only archive with changes. When several have changes, it
-doesn't guess.
+doesn't guess: it names them, and you put the cursor on the one you mean.
 
 ### While a write runs
 
