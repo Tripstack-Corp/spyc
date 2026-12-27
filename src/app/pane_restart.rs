@@ -2,8 +2,11 @@
 //! picks its conversation back up, so updating an agent in a running tab is one
 //! key. The conversation is the one a session save records for the tab, and the
 //! command the one `spyc -r` rebuilds from that record, so a restart and a
-//! restore agree on both. A shell running an agent restarts as its shell: the
-//! agent's conversation isn't the shell's to resume.
+//! restore agree on both, but for a codex tab whose conversation spyc never
+//! learned (#2680): a restore has `codex resume --last` go on in the last one
+//! written, and a restart, beside the tabs that may have written it, starts
+//! fresh. A shell running an agent restarts as its shell: the agent's
+//! conversation isn't the shell's to resume.
 
 use super::pane_starts::Record;
 use super::pane_tabs::{TabSlot, between_read_and_start};
@@ -125,7 +128,9 @@ impl App {
         let sid = restart.claude_resume;
         let resumed = sid.is_some();
 
-        if self.refuses_restart_beside_its_jar(tab_idx) {
+        if self.leaves_the_hooks_to_its_start(tab_idx)
+            || self.refuses_restart_beside_its_jar(tab_idx)
+        {
             return;
         }
         // A program in a jar is ended there by the start, once nothing
@@ -209,6 +214,8 @@ impl App {
         }
         let saved = self.saved_as_a_save_would(idx).ok_or("that tab is gone")?;
         let own_home = self.own_claude_home();
+        // `--last` is whichever tab's was written last (#2680).
+        let unlearned = kind == AgentKind::Codex && saved.agent_session_id.is_none();
         let plan =
             crate::agent::resume::reconstruct_saved_tab(&saved, &saved.cwd, own_home.as_deref());
         Ok(match plan.resume {
@@ -235,18 +242,46 @@ impl App {
                 fresh_because: None,
             },
             ResumeAction::None => {
-                let resumes = plan.command != crate::agent::resume::fresh_command(&saved);
+                let fresh = crate::agent::resume::fresh_command(&saved);
+                let resumes = plan.command != fresh && !unlearned;
+                let fresh_because = if resumes {
+                    None
+                } else if wraps {
+                    Some("it runs through its own command, which spyc adds no resume to")
+                } else {
+                    unlearned.then_some("spyc can't tell which conversation was its own")
+                };
                 Restart {
-                    command: plan.command,
+                    command: if resumes { plan.command } else { fresh },
                     claude_resume: None,
                     agent: true,
                     resumes,
-                    fresh_because: (!resumes && wraps).then(|| {
-                        "it runs through its own command, which spyc adds no resume to".into()
-                    }),
+                    fresh_because: fresh_because.map(Into::into),
                 }
             }
         })
+    }
+
+    /// Why a restart of the tab at `idx` starts nothing: it is one a copy
+    /// holds, and the original's program, or what that left, still runs, or
+    /// may (#2476). Its start would refuse too, but offer a `kill` for what is
+    /// the original's.
+    pub(super) fn beside_its_original(&self, idx: usize) -> Option<String> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        tabs.tabs().get(idx)?.info.copy_of.as_ref()?;
+        let beside = self.earlier_of(idx).shown_ended().err()?;
+        let what = match beside.program {
+            Some(program) if crate::pane::jar::runs(program) => {
+                format!("the original's program still runs (pid {})", program.pid)
+            }
+            // Its pid may be another's by now, so nothing is named.
+            Some(_) => "something the original's program left may still run".to_owned(),
+            None => "nothing shows whether the original's program has ended".to_owned(),
+        };
+        Some(format!(
+            "restart: nothing was started; this tab is a copy, and {what}: quit, then `spyc -r` \
+             takes the original session back"
+        ))
     }
 
     /// The tab at `idx` as a session save would record it now: the save gives

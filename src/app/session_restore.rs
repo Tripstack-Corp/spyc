@@ -26,7 +26,9 @@ mod take;
 mod unsent;
 
 use plans::{TabPlans, restore_plans};
-use shell_tab::{CopyOf, copy_of, unstarted_agent, unstarted_in_a_copy};
+use shell_tab::{
+    CopyOf, copy_of, may_run_on, unstarted_agent, unstarted_in_a_copy, unstarted_unclaimed,
+};
 use unsent::{BackFrom, ComesBack};
 
 impl App {
@@ -177,10 +179,16 @@ impl App {
         let here = shell.as_deref().unwrap_or_default();
         // Held as the copy would start it, fresh, so `^a R` sends the prompt
         // and continues no conversation.
-        if let Some(copy) = copy_of
-            .filter(|copy| tab.copy_of.is_none() && copy.holds_an_agent(tab, shell.as_deref()))
-        {
-            let why = unstarted_agent(&copy.host, tab);
+        if let Some(copy) = copy_of.filter(|copy| {
+            tab.copy_of.is_none()
+                && (copy.holds_an_agent(tab, shell.as_deref())
+                    || copy.holds_beside_the_original(tab))
+        }) {
+            let why = if copy.unclaimed {
+                unstarted_unclaimed(&copy.host, tab)
+            } else {
+                unstarted_agent(&copy.host, tab)
+            };
             return self.open_unstarted_tab(tab, command, cwd, Some(&copy.host), &why);
         }
         let start = match (tab.copy_of.as_deref(), copy_of) {
@@ -200,7 +208,13 @@ impl App {
         let (command, start) = match start {
             Ok(start) => start,
             Err(host) => {
-                let why = unstarted_in_a_copy(host, tab.is_an_agents());
+                // Only a copy made without a claim keeps what the original ran.
+                let unclaimed = copy_of.is_some_and(|copy| copy.unclaimed) || may_run_on(tab);
+                let why = if unclaimed {
+                    unstarted_unclaimed(host, tab)
+                } else {
+                    unstarted_in_a_copy(host, tab.is_an_agents())
+                };
                 return self.open_unstarted_tab(tab, &tab.command, cwd, Some(host), &why);
             }
         };
@@ -311,7 +325,8 @@ impl App {
                 .flash_error(format!("session dir gone: {}", active.anchor().display()));
             return Vec::new();
         };
-        let copy_of = copy_of(manifest, running);
+        let copy_of = copy_of(manifest, judged.taken);
+        self.leave_an_originals_jars(read, judged.taken);
         let from = BackFrom::of(manifest, copy_of.as_ref(), self.runtime.handed_save);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
@@ -370,7 +385,7 @@ impl App {
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
         self.save_and_settle_claim(claimed.claim, (read, &judged.held), adopt);
-        self.settle_the_marks(marks);
+        self.settle_the_marks(marks, running);
         self.flash_restored(manifest, judged, &others);
         effects
     }
@@ -398,7 +413,8 @@ impl App {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
             for (index, (tab, plan)) in saved_tabs.iter().zip(plans).enumerate() {
-                let saved = project.tabs.get(index);
+                // A copy keeps no jar of the original's, a silent one neither.
+                let saved = project.tabs.get(index).filter(|_| copy_of.is_none());
                 if let Some(kept) = saved.filter(|t| self.keeps_for_a_later_restore(t)) {
                     self.keep_unopened_for_a_later_restore(index, kept);
                     continue;
@@ -693,6 +709,7 @@ impl App {
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
+            (entry.info.carried_session).clone_from(&tab.agent_session_id);
             if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume
                 && !far
             {

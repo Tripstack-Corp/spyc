@@ -23,6 +23,8 @@ mod mid_start;
 mod not_begun;
 #[path = "waiting_starts.rs"]
 mod waiting_starts;
+#[path = "waits_for_its_jar.rs"]
+mod waits_for_its_jar;
 
 #[cfg(target_os = "linux")]
 #[path = "mark_kept.rs"]

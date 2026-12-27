@@ -12,7 +12,7 @@ use super::two_restores::{read_fifo, session_file, spyc_r_held_at_read};
 use super::*;
 
 /// A program that marks each start as `name` with its arguments, and runs on.
-fn marking(world: &World, name: &str) -> String {
+pub fn marking(world: &World, name: &str) -> String {
     let path = world.root.join(name);
     let starts = world.starts_file();
     write_program(

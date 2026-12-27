@@ -521,6 +521,7 @@ mod agent_spawn;
 mod agent_waiting;
 mod agy_live;
 mod archive;
+mod attach_asks;
 mod autosave;
 mod autosave_worker;
 mod away_recap;
