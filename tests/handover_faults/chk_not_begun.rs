@@ -956,7 +956,7 @@ fn chk_a_detach_of_a_waiting_tab_says_so_no_more() {
 }
 
 /// The released binaries to drive, `REFUTE_OLD`'s colon-separated directories.
-fn old_spycs() -> Vec<PathBuf> {
+pub fn old_spycs() -> Vec<PathBuf> {
     let dirs = std::env::var("REFUTE_OLD").unwrap_or_default();
     dirs.split(':')
         .filter(|d| !d.is_empty())

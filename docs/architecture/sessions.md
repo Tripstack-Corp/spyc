@@ -327,7 +327,10 @@ save saying that the tab ended.
 A save written before the tab was opened can land after that mark, and leaves
 it: only a start that went to its jar is over once its token has gone. A mark
 already there is an earlier start's, and stays until `mark_start` replaces it,
-unless it says nothing of a start, as that of a jar asked or taken back. A
+unless it says nothing of a start, as that of a jar asked or taken back, or is
+that of a start that got no further in a spyc that has gone. Left there as
+`spyc -r` makes that start again, it would have a second `spyc -r`, of what the
+first left of the session, start the tab too. A
 restart with jars off in the place of a marked tab goes no further than a mark
 of its own that can't be written: the one there would speak for it.
 
@@ -691,10 +694,12 @@ What the marks say of a record's tabs goes with this spyc's own save, which
 takes the mark of each tab it lists, one it keeps for a later restore too. The
 record then named the program a restarted tab had before, which had ended, and
 the next restore started another beside the one that ran. So before its own save
-the restore has the record name each program that a mark does and it doesn't
-(`names_what_runs`). Only a program is written: it is true whatever is started
-next. A mark that says a start began nothing is untrue as soon as this restore
-starts the tab, so that stays in the mark, and the tab stays as it was saved.
+the restore has the record name each start that a mark says may have run a
+program and it doesn't name, a closed project's too (`names_what_runs`). That is
+true whatever is started next: the program, or the jar that was asked for one
+and hadn't answered. A mark that says a start began nothing is untrue as soon as
+this restore starts the tab, so that stays in the mark, and the tab stays as it
+was saved.
 A write that fails is made again once this spyc's own save is, with the claim
 still held; where both fail, that save most often fails too and the marks stay.
 

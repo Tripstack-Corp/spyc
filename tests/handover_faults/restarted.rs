@@ -13,6 +13,8 @@ use super::*;
 mod began_nothing;
 #[path = "chk_not_begun.rs"]
 mod chk_not_begun;
+#[path = "chk_not_begun_2.rs"]
+mod chk_not_begun_2;
 #[path = "handed_states.rs"]
 mod handed_states;
 #[path = "mid_start.rs"]

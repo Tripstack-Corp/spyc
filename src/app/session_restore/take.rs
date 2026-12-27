@@ -167,21 +167,23 @@ impl App {
         drop(claim);
     }
 
-    /// `record`, the file `read` was read from, saved again with each program
-    /// that a start's mark names and it doesn't; with the file as it is now,
-    /// for `leave_the_rest_of` to write what couldn't be written here. This spyc's own save takes such
-    /// a mark, and a later restore of the record would then find the program
-    /// before it ended, and start another beside the one that runs.
+    /// `record`, the file `read` was read from, saved again with each start
+    /// that a mark says may have run a program and it doesn't name; with the
+    /// file as it is now, for `leave_the_rest_of` to write what couldn't be
+    /// written here. This spyc's own save takes such a mark, or a later one
+    /// does, and a restore of the record would then find the program before it
+    /// ended, and start another beside the one that runs.
     ///
-    /// SPYC-TRAP(marks-into-the-record-first): only a program is written. That a
-    /// start began nothing stays in its mark: this restore's own start of the
-    /// tab makes it untrue.
+    /// SPYC-TRAP(marks-into-the-record-first): that a start began nothing is
+    /// never written and stays in its mark: this restore's own start of the tab
+    /// makes it untrue.
     fn names_what_runs(&mut self, record: Manifest, read: &Manifest) -> Record {
         let mut named = record.clone();
         let mut behind = false;
-        for (tab, followed) in (named.projects.iter_mut().flat_map(|p| &mut p.tabs)).zip(tabs(read))
-        {
-            if followed.jar_program.is_some() && followed.jar_program != tab.jar_program {
+        let closed = named.closed_projects.iter_mut().map(|c| &mut c.project);
+        let in_record = (named.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs);
+        for (tab, followed) in in_record.zip(tabs(read)) {
+            if followed.program_state != SavedProgramState::Ended && !same_start(tab, followed) {
                 tab.clone_from(followed);
                 behind = true;
             }
@@ -298,9 +300,16 @@ impl App {
     }
 }
 
-/// The tabs of `session`'s open projects, in their order.
+/// The tabs of `session`'s projects, the closed ones last, in their order.
 fn tabs(session: &Manifest) -> impl Iterator<Item = &SavedTab> {
-    session.projects.iter().flat_map(|p| &p.tabs)
+    let closed = session.closed_projects.iter().map(|c| &c.project);
+    (session.projects.iter().chain(closed)).flat_map(|p| &p.tabs)
+}
+
+/// Whether `a` and `b` name one start of a tab: its jar and its program.
+fn same_start(a: &SavedTab, b: &SavedTab) -> bool {
+    let named = |t: &SavedTab| (t.jar_process, t.jar_program);
+    named(a) == named(b) && (&a.pane_id, &a.jar_socket) == (&b.pane_id, &b.jar_socket)
 }
 
 /// A restore's claim on the session it takes as its own, given up as it
@@ -606,7 +615,18 @@ mod tests {
             was["jar_program"] = serde_json::json!({"pid": 4_000_000, "started": 5});
             let both = [was, tab("waits", "starting")]
                 .map(|t| serde_json::from_value::<SavedTab>(t).expect("fixture"));
-            let session = Manifest::one_project(1, 1, "SAGE", dir.path(), both.to_vec());
+            let mut session = Manifest::one_project(1, 1, "SAGE", dir.path(), both.to_vec());
+            let mut closed = Manifest::one_project(2, 1, "SAGE", dir.path(), Vec::new());
+            let mut project = closed.projects.remove(0);
+            project.tabs = [("shut", "running"), ("asks", "running")]
+                .map(|(id, state)| serde_json::from_value(tab(id, state)).expect("fixture"))
+                .to_vec();
+            session
+                .closed_projects
+                .push(crate::state::sessions::ClosedProject {
+                    closed_secs: 1,
+                    project,
+                });
             crate::state::sessions::save_session(&session).expect("save the session");
             let mark = |start: serde_json::Value| {
                 let mut said = serde_json::to_value(crate::proc_group::table::here()).unwrap();
@@ -620,6 +640,13 @@ mod tests {
                 "tab": "again", "replaces": ["was"], "socket": jar("again"), "program": runs,
             }));
             mark(serde_json::json!({"tab": "waits", "socket": jar("waits"), "unasked": true}));
+            mark(serde_json::json!({
+                "tab": "shut again", "replaces": ["shut"], "socket": jar("shut"), "program": runs,
+            }));
+            // Its jar was asked, and its spyc killed before the answer.
+            mark(serde_json::json!({
+                "tab": "asked", "replaces": ["asks"], "socket": jar("asked"),
+            }));
 
             let loaded = crate::state::sessions::load_manifests();
             let read = loaded.first().expect("the session");
@@ -631,6 +658,8 @@ mod tests {
                 [
                     ("again".to_string(), SavedProgramState::Running),
                     ("waits".to_string(), SavedProgramState::Ended),
+                    ("shut again".to_string(), SavedProgramState::Running),
+                    ("asked".to_string(), SavedProgramState::Starting),
                 ],
                 "premise: as the marks say"
             );
@@ -653,6 +682,8 @@ mod tests {
             let named = [
                 ("again".to_string(), SavedProgramState::Running),
                 ("waits".to_string(), SavedProgramState::Starting),
+                ("shut again".to_string(), SavedProgramState::Running),
+                ("asked".to_string(), SavedProgramState::Starting),
             ];
             if !first_write_fails {
                 assert_eq!(states(&saved()), named, "before this spyc's own save");

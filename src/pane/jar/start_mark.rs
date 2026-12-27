@@ -456,11 +456,12 @@ impl Drop for Waiting {
 /// since, and the tab is then refused; a word in the save would outlive it, and
 /// have the next restore start the tab a second time.
 ///
-/// A mark already there is an earlier start's last word, and stays, unless it
-/// says nothing of a start, as that of a jar asked or taken back: left there it
-/// would have this one's tab refused. Where this
-/// one can't be written the start goes on, having begun nothing: after a crash
-/// its tab is refused.
+/// A mark already there is an earlier start's last word, and stays, but for two.
+/// One that says nothing of a start, as that of a jar asked or taken back, would
+/// have this one's tab refused. One whose spyc has gone, its start no further
+/// than this one, would have another `spyc -r` start the tab as this waits.
+/// Where this one can't be written the start goes on, having begun nothing:
+/// after a crash its tab is refused.
 pub fn mark_waiting(
     place: Option<&Place>,
     forget: &Forget,
@@ -475,11 +476,14 @@ pub fn mark_waiting(
         ),
     };
     let path = path_in(&dir, &socket)?;
-    let says_no_start = |said: Starter| {
-        said.start == Start::default() && (said.is_this() || said.starter_gone(&path))
-    };
-    if path.symlink_metadata().is_ok() && !read(&path).is_some_and(says_no_start) {
-        return None;
+    if path.symlink_metadata().is_ok() {
+        let said = read(&path)?;
+        let nothing = said.start == Start::default();
+        let gone = said.starter_gone(&path);
+        if !(nothing && said.is_this() || gone && (nothing || said.start.got_no_further())) {
+            return None;
+        }
+        forget.replacing(said.start.replaces);
     }
     let start = Start::unasked_at(&socket, tab, forget.replaced());
     // Its socket is what says later whether the jar was asked.
@@ -1192,6 +1196,16 @@ mod tests {
         asked_by(&starter);
         let waiting = waits().expect("the mark of a jar asked says nothing of a start");
         assert!(said().is_some_and(|said| said.got_no_further()));
+        drop(waiting);
+        // A start that waited in a spyc gone since: this one waits now.
+        let start = super::Start::unasked_at(&socket, "tab", vec!["older".into()]);
+        let mut gone = super::Starter::this(start);
+        gone.pid = u32::MAX / 2;
+        asked_by(&gone);
+        let waiting = waits().expect("a gone spyc's waiting start is made again");
+        let marked = super::read(&path).expect("on disk");
+        assert!(marked.is_this(), "{marked:?}");
+        assert_eq!(marked.start.replaces, ["old", "older"]);
         drop(waiting);
         let runs = crate::pane::jar::process_of(std::os::unix::process::parent_id());
         let runs = runs.expect("premise: this test's parent's start is read");
