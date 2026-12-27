@@ -313,6 +313,17 @@ replaces knew. A confirmed file-pipe waits in the
 same queue, and a tab taken back again hands what it held, through its
 stand-in, to the next pane.
 
+A tab that is starting holds what is typed in that queue too, as events and
+not bytes: the program's modes, which decide the bytes, are known only once it
+runs, and a tab lands before its program has set any. So the landed pane keeps
+it until the program asks for kitty keys, marked pastes or application cursor
+keys: a paste of lines waits for the marks, and a key only the kitty flags can
+tell apart (Shift+Enter) for those. Many programs never ask, so the wait ends
+by itself, after 1 s, or 10 s for an agent, such a paste and such a key; what
+is held then goes by the modes in force, as if typed at that moment
+(`pane::early`). Sent sooner, it would meet a terminal the program hasn't set
+up, which turns an Enter into a newline.
+
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry

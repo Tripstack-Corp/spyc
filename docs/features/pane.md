@@ -452,6 +452,13 @@ spyc asked it for its program or for want of a thread, one whose directory isn't
 there when its program is started, and one whose start spyc couldn't note in its
 state folder, as on a full disk: it isn't started until that can be written.
 
+What you type or paste into a tab that is still starting is held, the tab
+reading `[input held]`, and goes to its program once that is ready for it. `^c`
+drops what you had typed there and goes on to the program. If the program
+doesn't start, or you close or restart the tab first, none of it is sent and
+spyc says how much it was. A tab holds up to 1 MiB, and says so when that is
+reached.
+
 You can quit while tabs are still coming back or starting: the quit ends
 their programs, and the next `spyc -r` starts each tab again. A tab or a task
 that is still starting can't be moved by `:pane-to-task` or `:task-to-pane`:

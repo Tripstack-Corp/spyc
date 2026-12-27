@@ -442,6 +442,39 @@ fn what_is_typed_as_a_tab_restarts_goes_to_the_new_program() {
     }
 }
 
+/// What a landed tab holds wakes the loop at the end of its wait, `cat` never
+/// asking for anything; while the tab starts, its landing does.
+#[test]
+fn what_a_landed_tab_holds_wakes_the_loop() {
+    use std::time::{Duration, Instant};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        types(&mut app, "x");
+        let mut wakes = |app: &mut App| {
+            let mut ctx = RunCtx::for_test();
+            app.handle_restore_resumes(Instant::now(), &mut ctx);
+            ctx.scheduler.next()
+        };
+        let starting = wakes(&mut app);
+        open_gate(dir.path());
+        eventually("the tab to land", || app.apply_pane_starts());
+        let by = Instant::now() + Duration::from_secs(1);
+        let landed = wakes(&mut app);
+        let still_held = tabs(&mut app).active().holds_input();
+        eventually("what it held to go", || {
+            pass(&mut app);
+            !tabs(&mut app).active().holds_input()
+        });
+        let gone = wakes(&mut app);
+        end(&mut app);
+        assert!(still_held, "landing sent it");
+        assert_eq!((starting, gone), (None, None));
+        assert!(landed.is_some_and(|at| at <= by), "nothing wakes the loop");
+    });
+}
+
 /// A Claude put back in its conversation reads its `/resume` first, whole,
 /// and what was typed as its tab started after it.
 #[test]
@@ -465,7 +498,12 @@ fn what_was_typed_goes_after_the_resume_spyc_types() {
         let mut at = Instant::now();
         eventually("the program to read all it was typed", || {
             at += Duration::from_secs(5);
-            app.send_pending_resumes(at);
+            // Once the `/resume` is over only a deadline wakes the loop.
+            let mut ctx = RunCtx::for_test();
+            app.handle_restore_resumes(at, &mut ctx);
+            let done = tabs(&mut app).tabs()[0].info.pending_resume_send.is_none();
+            let holds = tabs(&mut app).active().holds_input();
+            assert!(!done || !holds || ctx.scheduler.next().is_some());
             pass(&mut app);
             std::fs::read(dir.path().join("a")).is_ok_and(|read| read.ends_with(b"."))
         });

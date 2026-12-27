@@ -549,6 +549,13 @@ impl App {
                 .flash_error("this tab is still starting; :pane-to-task once it runs");
             return;
         }
+        // A task holds nothing for its program.
+        if tabs.active().holds_input() && !tabs.active().is_closed() {
+            self.state.flash_error(
+                "this tab holds what you typed until its program takes it; :pane-to-task then",
+            );
+            return;
+        }
         // A task is this machine's, in the tab and in a save.
         if let Some(far) = &tabs.active_info().far {
             let said = format!("this tab runs on {}, and a task runs here", far.host);

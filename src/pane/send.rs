@@ -12,10 +12,22 @@
 //! whether the program asked for pastes to be marked is known once the pane
 //! has read up to where its jar was, and a shell handed a paste without its
 //! marks runs its lines (#2607).
+//!
+//! A tab that is starting holds what is typed the same way, for the program it
+//! is to run, and hands it to the pane that lands, where it waits until the
+//! program has said how it wants its input ([`super::early`]). There a `^c`
+//! drops what was held before it, as in a terminal's line, and goes on.
 
+use super::early::{Early, Landed, Needs, TRY_AGAIN};
 use super::{Pane, input, preview_bytes};
+use std::time::Instant;
 
-/// What a taken-back tab holds while its jar's answer is awaited.
+/// The most a tab holds: far more than anyone types ahead, and well under what
+/// a program's input queue takes at once.
+const HELD_MOST: usize = 1 << 20;
+
+/// What a tab holds: one starting, or taken back while its jar's answer is
+/// awaited.
 pub(super) enum Held {
     Key(crossterm::event::KeyEvent),
     Bytes(Vec<u8>),
@@ -27,29 +39,46 @@ pub(super) enum Held {
 
 /// What a pane holds for its jar's answer, in the order it came. A tab taken
 /// back again while it holds some hands it on to the pane that replaces it
-/// ([`Pane::take_held_input`], [`Pane::carry_held_input`]).
+/// ([`Pane::take_held_input`], [`Pane::carry_held_input`]). The second is
+/// whether some was refused past [`HELD_MOST`]: nothing typed after that is
+/// held either, or it would go without what came before it.
 #[derive(Default)]
-pub struct HeldInput(pub(super) Vec<Held>);
+pub struct HeldInput(pub(super) Vec<Held>, bool);
+
+impl Held {
+    /// How much was typed, a key as one byte.
+    const fn len(&self) -> usize {
+        match self {
+            Self::Key(_) => 1,
+            Self::Bytes(bytes) | Self::Pipe(bytes) => bytes.len(),
+            Self::Paste(text) => text.len(),
+        }
+    }
+}
 
 impl HeldInput {
     /// How much was typed, a key as one byte.
     pub(crate) fn bytes(&self) -> usize {
-        let len = |held: &Held| match held {
-            Held::Key(_) => 1,
-            Held::Bytes(bytes) | Held::Pipe(bytes) => bytes.len(),
-            Held::Paste(text) => text.len(),
-        };
-        self.0.iter().map(len).sum()
+        self.0.iter().map(Held::len).sum()
     }
 }
 
 impl Pane {
     /// Forward a crossterm key to the child as ANSI bytes; held, in order,
-    /// while a taken-back tab awaits its jar's answer.
+    /// while a taken-back tab awaits its jar's answer or the tab's program is
+    /// yet to say how it wants its keys. That program had no key's press yet, so
+    /// a release is dropped.
     pub fn send_key(&mut self, key: crossterm::event::KeyEvent) -> anyhow::Result<()> {
+        if self.holds_for_its_start() {
+            if key.kind == crossterm::event::KeyEventKind::Release {
+                return Ok(());
+            }
+            if interrupts(key) {
+                self.held_input = HeldInput::default();
+            }
+        }
         if self.holding() {
-            self.held_input.0.push(Held::Key(key));
-            return Ok(());
+            return self.hold(Held::Key(key));
         }
         self.send_key_now(key)
     }
@@ -58,8 +87,7 @@ impl Pane {
     /// held, in order, while a taken-back tab awaits its jar's answer.
     pub fn send_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         if self.holding() {
-            self.held_input.0.push(Held::Bytes(bytes.to_vec()));
-            return Ok(());
+            return self.hold(Held::Bytes(bytes.to_vec()));
         }
         self.send_bytes_now(bytes)
     }
@@ -69,8 +97,7 @@ impl Pane {
     /// yet to read the replay that says the mode.
     pub fn send_paste(&mut self, text: &str) -> anyhow::Result<()> {
         if self.holding() || !self.host.replay_ended() {
-            self.held_input.0.push(Held::Paste(text.to_owned()));
-            return Ok(());
+            return self.hold(Held::Paste(text.to_owned()));
         }
         self.send_paste_now(text)
     }
@@ -89,10 +116,33 @@ impl Pane {
     /// worker; held, in order, like the rest.
     pub(crate) fn send_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
         if self.holding() {
-            self.held_input.0.push(Held::Pipe(bytes));
-            return Ok(());
+            return self.hold(Held::Pipe(bytes));
         }
         self.host.write_confirmed_pipe(bytes)
+    }
+
+    /// Hold `input` behind what is held, unless that is too much.
+    fn hold(&mut self, input: Held) -> anyhow::Result<()> {
+        let HeldInput(_, refused) = &self.held_input;
+        if *refused || self.held_input.bytes() + input.len() > HELD_MOST {
+            self.held_input.1 = true;
+            anyhow::bail!(
+                "this tab holds at most {} MiB until its program takes it: this wasn't kept, nor \
+                 is anything typed until then",
+                HELD_MOST >> 20
+            );
+        }
+        self.held_input.0.push(input);
+        Ok(())
+    }
+
+    /// Type `bytes` ahead of what is held: spyc's own `/resume`, which what was
+    /// typed as the tab started waits for.
+    pub fn send_ahead(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        if self.early.is_some() {
+            return self.send_bytes_now(bytes);
+        }
+        self.send_bytes(bytes)
     }
 
     /// What this pane holds for its jar's answer, taken: for the pane that
@@ -107,7 +157,7 @@ impl Pane {
         let unsent = self.host.take_unsent_input();
         let mut all: Vec<Held> = unsent.into_iter().map(Held::Bytes).collect();
         all.append(&mut self.held_input.0);
-        HeldInput(all)
+        HeldInput(all, std::mem::take(&mut self.held_input.1))
     }
 
     /// Whether what this pane holds has nowhere left to go: its jar or program
@@ -147,6 +197,74 @@ impl Pane {
     pub fn carry_held_input(&mut self, earlier: HeldInput) {
         let later = std::mem::replace(&mut self.held_input, earlier);
         self.held_input.0.extend(later.0);
+        self.held_input.1 |= later.1;
+    }
+
+    /// Take `held`, typed as the tab started, for the program this pane runs:
+    /// it goes once that says how it wants its input ([`super::early`]).
+    pub fn take_early(&mut self, held: HeldInput, of: Landed) {
+        if held.0.is_empty() {
+            return;
+        }
+        self.carry_held_input(held);
+        self.early = Some(Early::new(Instant::now(), of, self.adopted()));
+    }
+
+    /// Whether the tab's `/resume` is still to be typed, ahead of what it holds
+    /// from its start.
+    pub(crate) const fn set_resuming(&mut self, resuming: bool) {
+        if let Some(early) = &mut self.early {
+            early.resuming = resuming;
+        }
+    }
+
+    /// Take back what was typed as the tab started once its program has ended
+    /// without it: how much.
+    pub(crate) fn take_never_read(&mut self) -> Option<usize> {
+        if self.early.is_none() || !self.left_for_good() {
+            return None;
+        }
+        self.early = None;
+        Some(self.take_held_input().bytes()).filter(|bytes| *bytes > 0)
+    }
+
+    /// Whether what is typed is held for a program this tab has yet to start,
+    /// or that hasn't had any of it: never one that runs and is taken back.
+    fn holds_for_its_start(&self) -> bool {
+        let early = self.early.as_ref();
+        (self.starting && !self.holds_input) || early.is_some_and(|early| !early.taken_back)
+    }
+
+    /// Whether this stands in for a tab whose program was running here, being
+    /// taken back.
+    pub(crate) const fn retaking(&self) -> bool {
+        self.starting && self.holds_input
+    }
+
+    /// How much this pane holds.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.held_input.bytes()
+    }
+
+    /// When what is held is to be looked at again with no output to wake the
+    /// loop: at the end of its wait, or soon once that is over.
+    pub(crate) fn held_until(&self) -> Option<Instant> {
+        if self.starting || self.held_input.0.is_empty() || self.left_for_good() {
+            return None;
+        }
+        // The jar's answer and its replay wake the loop as they come.
+        if self.kitty_answer_pending() || self.paste_waits() {
+            return None;
+        }
+        let again = Instant::now() + TRY_AGAIN;
+        let Some(early) = &self.early else {
+            return Some(again);
+        };
+        let needs = Needs::of(&self.held_input.0);
+        if early.waits(self.modes.get(), needs, Instant::now()) {
+            return early.until(needs);
+        }
+        Some(again)
     }
 
     /// [`Self::carry_held_input`] on the stand-in of a tab taken back while it
@@ -201,10 +319,19 @@ impl Pane {
     }
 
     /// Whether input waits: for the jar's answer, taken first if it has come,
-    /// behind a paste, or on a stand-in for the pane that replaces it.
+    /// behind what is held, or on a stand-in for the pane that replaces it.
     fn holding(&mut self) -> bool {
         self.settle_kitty_answer();
-        self.holds_input || self.kitty_answer_pending() || self.paste_waits()
+        self.starting || self.kitty_answer_pending() || !self.held_input.0.is_empty()
+    }
+
+    /// Whether what was typed as the tab started still waits for its program
+    /// to say how it wants it, or for the tab to be told that has ended.
+    fn early_waits(&self) -> bool {
+        self.early.as_ref().is_some_and(|early| {
+            let needs = Needs::of(&self.held_input.0);
+            self.is_closed() || early.waits(self.modes.get(), needs, Instant::now())
+        })
     }
 
     /// Whether a paste is held that the replay, not yet read, says how to send.
@@ -220,27 +347,34 @@ impl Pane {
     /// Take the jar's answer if it has come, or drop it once moot, and with
     /// none awaited, nor a paste's replay, send what was held, in the order it
     /// came. A stand-in holds what it was handed for the pane that replaces it,
-    /// and sends nothing.
+    /// and sends nothing. What a full queue refuses stays held, with all that
+    /// came after it.
     pub(super) fn settle_kitty_answer(&mut self) {
         self.take_kitty_answer();
-        if self.starting
-            || self.kitty_answer_pending()
-            || self.held_input.0.is_empty()
-            || self.paste_waits()
+        if self.starting || self.kitty_answer_pending() || self.paste_waits() || self.early_waits()
         {
             return;
         }
-        for held in std::mem::take(&mut self.held_input).0 {
-            let sent = match held {
-                Held::Key(key) => self.send_key_now(key),
-                Held::Bytes(bytes) => self.send_bytes_now(&bytes),
-                Held::Paste(text) => self.send_paste_now(&text),
-                Held::Pipe(bytes) => self.host.write_confirmed_pipe(bytes),
+        let HeldInput(held, refused) = std::mem::take(&mut self.held_input);
+        let mut held = held.into_iter().peekable();
+        while let Some(next) = held.peek() {
+            let sent = match next {
+                Held::Key(key) => self.send_key_now(*key),
+                Held::Bytes(bytes) => self.send_bytes_now(bytes),
+                Held::Paste(text) => self.send_paste_now(text),
+                Held::Pipe(bytes) => self.host.write_confirmed_pipe(bytes.clone()),
             };
-            if let Err(e) = sent {
-                crate::spyc_debug!("input held for the jar's answer not sent: {e:#}");
+            match sent {
+                Err(e) if queue_full(&e) => {
+                    self.held_input = HeldInput(held.collect(), refused);
+                    return;
+                }
+                Err(e) => crate::spyc_debug!("held input not sent: {e:#}"),
+                Ok(()) => {}
             }
+            held.next();
         }
+        self.early = None;
     }
 
     /// Why what was typed while the jar's answer was awaited went by the
@@ -248,4 +382,17 @@ impl Pane {
     pub const fn take_kitty_note(&mut self) -> Option<String> {
         self.kitty_note.take()
     }
+}
+
+/// Whether `key` is `^c`.
+fn interrupts(key: crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL
+}
+
+/// Whether `e` says that the program's input queue had no room, none of what
+/// was sent taken.
+fn queue_full(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
 }

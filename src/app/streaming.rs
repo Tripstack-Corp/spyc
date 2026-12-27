@@ -445,6 +445,8 @@ impl App {
         let now = std::time::Instant::now();
         // What a jar refused of what its tab sent: said, never dropped.
         let mut refused = Vec::new();
+        // What was typed for a program that ended before it had it.
+        let mut never_read = 0;
         let (mark, mut shown) = (self.runtime.attach.mark, false);
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let active_idx = tabs.active_index();
@@ -457,7 +459,13 @@ impl App {
                 // Clear the wake edge BEFORE the gen load (clear-before-read).
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();
+                let held = entry.pane.holds_input();
                 let drained = entry.pane.drain_output();
+                never_read += entry.pane.take_never_read().unwrap_or(0);
+                if held && !entry.pane.holds_input() && project == in_view {
+                    needs_draw = true;
+                    draw_reason = 1;
+                }
                 // What a tab taken back held for its jar's answer, sent by
                 // the program in front when none came.
                 if let Some(note) = entry.pane.take_kitty_note() {
@@ -529,6 +537,7 @@ impl App {
             }
         }
         self.runtime.attach.shown |= shown;
+        self.say_never_sent(never_read);
         if let Some(note) = refused.pop() {
             self.state.flash_error(note);
             needs_draw = true;

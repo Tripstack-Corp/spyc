@@ -27,9 +27,8 @@
 //! `[detached]`, saying why and what to do. A retake closes the tab's old
 //! connection before it asks for the lease.
 //!
-//! What's typed into a starting tab is dropped: nothing runs to read it, and
-//! keys held back would reach a program that has drawn a prompt they weren't
-//! typed for. A tab closed or restarted while it starts takes nothing: the
+//! What's typed into a starting tab is held for the program it is to run
+//! (`typed`). A tab closed or restarted while it starts takes nothing: the
 //! pane that lands for it is ended at once. A quit waits for every start in
 //! flight and ends what it started (`in_flight`). A landing lands only on the
 //! stand-in of the start that launched it, never on a later start that took the
@@ -56,6 +55,7 @@ mod left_running;
 mod still_there;
 pub(super) mod store_wait;
 mod taking;
+mod typed;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
@@ -872,9 +872,7 @@ impl App {
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
-        if entry.info.far.is_none() || pane.jarred() {
-            pane.carry_held_input(entry.pane.take_held_input());
-        } else if let Some(said) = far::not_sent(&entry.pane, &pane) {
+        if let Some(said) = typed::hand_on(entry, &mut pane, started) {
             self.state.flash_error(said);
         }
         let stand_in = std::mem::replace(&mut entry.pane, pane);

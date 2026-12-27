@@ -69,7 +69,11 @@ impl App {
         if self.state.folders.asked != asked && self.folder_may_be_quick() {
             return Ok(());
         }
-        if !sent || self.input_may_redraw() || self.state.active_project().focus != focus {
+        if !sent
+            || self.input_may_redraw()
+            || self.holds_typed()
+            || self.state.active_project().focus != focus
+        {
             ctx.draw.mark(2);
         }
         Ok(())
@@ -89,6 +93,13 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// Whether the tab in view holds what was typed, which its label says: no
+    /// echo of it draws a frame.
+    fn holds_typed(&self) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        tabs.is_some_and(|tabs| tabs.active().holds_input())
     }
 
     /// Whether spyc shows something that the next input may take down or

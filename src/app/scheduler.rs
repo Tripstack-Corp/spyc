@@ -37,6 +37,10 @@ pub enum Deadline {
     /// Resume enter-delay (300 ms) before submitting `/resume`. Per-tab in
     /// `pending_resume_send`. PRE-recv.
     ResumeEnter,
+    /// What a tab holds from before its program ran waits no longer for it to
+    /// say how it wants its input (`pane::early`). Armed only while a landed
+    /// tab holds some. PRE-recv.
+    HeldInput,
     /// Resume verify tick (1 s): re-check that the `/resume` actually
     /// submitted and retry the `\r` if not. Per-tab in
     /// `pending_resume_send`. PRE-recv.
