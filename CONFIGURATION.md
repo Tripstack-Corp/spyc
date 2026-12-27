@@ -1,6 +1,6 @@
 # Configuring spyc
 
-Everything spyc reads at runtime, with examples. Two surfaces:
+Everything spyc reads, with examples. Two surfaces:
 
 - **`.spycrc.toml`** — TOML: layout, notifications, colours, ignore masks, and the
   keymap DSL.
@@ -9,9 +9,10 @@ Everything spyc reads at runtime, with examples. Two surfaces:
 
 Seven sections have their own page under `docs/config/`: the keymap DSL, Lua,
 the mouse, notifications, the agent HUD, colour depth and per-project files.
-Each keeps a summary here.
+Each keeps a summary here. The [glossary](docs/GLOSSARY.md) has spyc's
+words.
 
-The fastest start: `spyc --print-config` prints a fully-commented template with
+To start, `spyc --print-config` prints a commented template with
 every option at its default. With no `~/.spycrc.toml` yet, write it there and
 uncomment what you want:
 
