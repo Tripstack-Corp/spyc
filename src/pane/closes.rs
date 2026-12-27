@@ -199,7 +199,7 @@ impl Closes {
             drop(going);
         });
         if let Err(e) = ending {
-            self.never_asked(&asked, &host, &e);
+            self.had_no_thread(&asked, &host, &e);
         }
     }
 
@@ -213,12 +213,12 @@ impl Closes {
             drop(going);
         });
         if let Err(e) = ending {
-            self.never_asked(&asked, &host, &e);
+            self.had_no_thread(&asked, &host, &e);
         }
     }
 
     /// `what` may run on `host`, no thread having started to ask it.
-    fn never_asked(&self, what: &str, host: &str, e: &std::io::Error) {
+    fn had_no_thread(&self, what: &str, host: &str, e: &std::io::Error) {
         self.never_saw_end(format!("{what} (on {host}: {})", threads::refused(e)));
     }
 
