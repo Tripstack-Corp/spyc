@@ -9,6 +9,24 @@ use super::PtyHost;
 use crate::pane::PaneWake;
 
 impl PtyHost {
+    /// A host around a program already running in a jar, or a stand-in's.
+    pub(crate) fn around_jar(
+        j: crate::pane::jar::Jarred,
+        size: (u16, u16),
+    ) -> anyhow::Result<Self> {
+        let reads = if j.is_final() {
+            None
+        } else {
+            Some(Self::reads()?)
+        };
+        let (jar, spawned) = super::jar_parts(j)?;
+        let mut host = Self::running(reads, spawned, size, false);
+        if let Some(jar) = jar {
+            host.set_jar(jar);
+        }
+        Ok(host)
+    }
+
     /// That jar as a process, whether it couldn't be reached, the program it
     /// runs as a welcome or a spawn's pid named it, and a kill gone to that.
     pub const fn jar_facts(&self) -> crate::pane::jar::JarFacts {

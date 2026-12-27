@@ -591,8 +591,11 @@ program may still run, since detaching would end it: close the tab first. One wh
 ended doesn't. `:upgrade` refuses for the same tabs, and in a session's own jar too, where `^d`
 doesn't: restarting spyc ends what runs outside a jar. A tab in another project is named with its
 project. A Claude started again in its conversation, as `^a R` and `spyc -r` do, is typed its
-`/resume` about 2 s after its start: until then `:upgrade`, the moves below and, outside a session's
-own jar, `^d` say that the tab isn't back in its conversation yet, and work a moment later.
+`/resume` about 2 s after its start, and spyc sends Enter again while Claude hasn't taken it: until
+then, some 8 s at most, `:upgrade`, the moves below and, outside a session's own jar, `^d` say that
+the tab isn't back in its conversation yet, and work a moment later. In a session's own jar
+`:upgrade` stops waiting for a restored Claude that still hasn't started after 12 s. If it starts
+later, type its `/resume` yourself.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
@@ -633,6 +636,7 @@ there refuses for such a tab too, and works once it is back. When that spyc does
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
 doesn't answer, which happens as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from.
+A spyc that says it will upgrade begins once that answer is sent; `:events` says so if it may not have arrived.
 When it can see that the spyc is restarting for an upgrade, it waits for as long as that takes, on a
 busy machine too, saying after 20 s that it still does, and `^C` stops the wait. Otherwise, if it still can't reach it after a while, it
 leaves without attaching and asks nothing, and `spyc attach NAME` a moment later tries again. The
@@ -654,8 +658,9 @@ it can't start, spyc says why and the project stays, its tabs with it, and its a
 calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
 starting, an editor open, or a program that hasn't read all its input. Where a dropped link to
-[another host](pane.md#tabs-on-a-remote-host) lost some of a tab's input, spyc says so once, and
-the same command again goes ahead. A copy or other work on files that the project started goes on here.
+[another host](pane.md#tabs-on-a-remote-host) lost some of a tab's input, or a tab's jar went for
+good before it had a paste, spyc says so once, and the same command again goes ahead. A copy or
+other work on files that the project started goes on here.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside

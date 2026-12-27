@@ -449,10 +449,107 @@ fn a_paste_waiting_for_the_replay_is_asked_about() {
             offset: 0,
             bytes: REPLAY.to_vec(),
         });
-        eventually("the paste goes, and nothing is asked", || {
+        // Whether the program has read it isn't this test's: the stand-in's
+        // is the test itself, which has no terminal to say so.
+        eventually("the paste goes", || {
             app.drain_pane_output();
-            app.unread_input().is_none()
+            !tabs(&mut app).active().holds_input()
         });
+        type_into(&mut app, b"k");
+        assert_eq!(sent_up_to_k(&jar), "one\nk");
         jar.vanish();
+    });
+}
+
+/// The jar of the active tab has ended its connection, and why is known.
+fn closes(app: &mut App) {
+    eventually("the tab to have closed, saying why", || {
+        app.drain_pane_output();
+        tabs(app).mark_exited();
+        let tab = tabs(app).active();
+        tab.is_closed() && tab.exit_status().is_some()
+    });
+}
+
+/// A paste waiting for the replay as the tab's jar goes for good: it is said
+/// once, and then holds up no `:detach project`.
+#[test]
+fn a_paste_no_jar_is_left_to_take_is_said_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 5);
+        paste(&mut app, "one\n");
+        // Its lock free, as a jar that has ended leaves it.
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
+        let _files = jar.vanish_leaving_files();
+        closes(&mut app);
+        assert!(
+            !tabs(&mut app).active().lease_lapsed(),
+            "premise: it's gone"
+        );
+        assert_eq!(app.tab_to_move(""), None, "an ended tab doesn't move");
+        let why = app.flash_text().unwrap_or_default().to_owned();
+        assert!(why.contains("its program has ended"), "it says {why:?}");
+        let active = app.state.active;
+        let said = app.what_cant_move(active).unwrap_or_default();
+        assert!(
+            said.starts_with("4 bytes typed into the tab sh"),
+            "it says {said:?}"
+        );
+        assert_eq!(app.what_cant_move(active), None, "it can never move");
+    });
+}
+
+/// The same for `spyc attach -d`, whose user can't see this terminal: what no
+/// jar is left to take refuses it once, and never for good.
+#[test]
+fn a_paste_no_jar_is_left_to_take_keeps_no_session_from_another_terminal() {
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 5);
+        paste(&mut app, "one\n");
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
+        let _files = jar.vanish_leaving_files();
+        closes(&mut app);
+        app.state.session_id = Some(7);
+        app.state.session_name = Some("ANISE".into());
+        let asked = |app: &mut App| {
+            let (ask, _outcome) = crate::mcp::DetachAsk::of(7, 1);
+            app.execute_mcp_command(McpCommand::Detach { ask })
+        };
+        let first = asked(&mut app);
+        assert!(
+            matches!(&first, McpResponse::Error { message }
+                if message.starts_with("4 bytes typed into the tab sh")),
+            "{first:?}"
+        );
+        let again = asked(&mut app);
+        assert!(matches!(again, McpResponse::Ok { .. }), "{again:?}");
+    });
+}
+
+/// The same with the jar running on: the tab is to be taken back, and the
+/// paste goes to the pane that takes it, so nothing is lost and it is waited
+/// for each time.
+#[test]
+fn a_paste_held_as_the_lease_ends_is_never_said_to_be_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 5);
+        paste(&mut app, "one\n");
+        jar.vanish();
+        closes(&mut app);
+        assert!(tabs(&mut app).active().lease_lapsed(), "premise: a lapse");
+        let active = app.state.active;
+        for _ in 0..2 {
+            let said = app.what_cant_move(active).unwrap_or_default();
+            assert!(said.contains("hasn't read all its input"), "{said:?}");
+        }
     });
 }

@@ -267,32 +267,10 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 
 #[cfg(test)]
 pub mod tests {
-    use std::cell::Cell;
     use std::time::Duration;
 
     use super::*;
-
-    thread_local! {
-        static NO_THREADS: Cell<bool> = const { Cell::new(false) };
-    }
-
-    /// Run `work` with no thread to be had for a worker it starts, as at the
-    /// user's limit on processes.
-    pub fn with_no_threads(work: impl FnOnce()) {
-        NO_THREADS.set(true);
-        work();
-        NO_THREADS.set(false);
-    }
-
-    /// `thread`, asked for a stack no machine has inside [`with_no_threads`],
-    /// so that starting it fails as it does with none to be had.
-    pub(super) fn to_be_had(thread: std::thread::Builder) -> std::thread::Builder {
-        if NO_THREADS.get() {
-            thread.stack_size(1 << 50)
-        } else {
-            thread
-        }
-    }
+    pub use crate::threads::{to_be_had, with_no_threads};
 
     #[test]
     fn a_drain_returns_every_landing_in_order_once() {

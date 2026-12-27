@@ -137,6 +137,7 @@ mod tests {
             resets: crate::config::AgentHudResets::Clock,
             hooks: Hooks::Reported,
             mcp_connections: 1,
+            introduce: false,
         };
         lines(&view, AgentHudMode::Full, 160, &Theme::default())
             .iter()

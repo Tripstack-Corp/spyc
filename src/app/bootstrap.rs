@@ -50,17 +50,7 @@ impl App {
         cli_color: crate::config::ColorMode,
         colour: &crate::ui::color_depth::Hints,
     ) -> Self {
-        let (cwd, start_error) = if let Ok(d) = std::env::current_dir() {
-            (d, None)
-        } else {
-            // cwd not accessible — fall back to $HOME.
-            let home = std::env::var("HOME").map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from);
-            let _ = std::env::set_current_dir(&home);
-            (
-                home,
-                Some("cwd not accessible, started in $HOME".to_string()),
-            )
-        };
+        let (cwd, start_error) = launch_dir();
         let (config, load_note) = launch_config(&cwd);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
@@ -138,6 +128,7 @@ impl App {
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
             hints_off: false,
+            agent_hud_said: None,
             pending_delete_preview: None,
             removals_asked: 0,
             graveyard: Vec::new(),
@@ -161,9 +152,12 @@ impl App {
             jump_history: History::load_file("jump_history"),
             project_history: History::load_file("project_history"),
             command_history: History::load_file("command_history"),
-            flash: start_error.map(FlashMessage::error),
             stderr: state::StderrLog::default(),
-            events: state::EventLog::starting(&super::events::started_note()),
+            events: state::EventLog::starting(
+                &super::events::started_note(),
+                start_error.as_deref(),
+            ),
+            flash: start_error.map(FlashMessage::error),
             user_host: user_host_string(),
             should_quit: false,
         };
@@ -233,18 +227,7 @@ impl App {
         // worker channel so the first per-file markers land as early as
         // they did when the send was inline.
         app.flush_git_requests();
-        if let Some(msg) = load_note {
-            app.state.flash_info(msg);
-        }
-        // Surface non-fatal config problems (e.g. a bad scan-pattern
-        // regex) so a silently-dropped setting doesn't just look broken.
-        // Takes precedence over the benign "loaded N config file(s)" note.
-        if !app.state.active_project().config.warnings.is_empty() {
-            app.state.flash_error(format!(
-                "config: {}",
-                app.state.active_project().config.warnings.join("; ")
-            ));
-        }
+        app.flash_launch_config(load_note);
         // Surface any health check warnings so the user knows state
         // was repaired. Overrides the config load note if both exist.
         if !health_warnings.is_empty() {
@@ -281,6 +264,20 @@ impl App {
             app.maybe_offer_skill_update();
         }
         app
+    }
+
+    /// Say how the launch's config loaded, or its non-fatal problems (e.g. a
+    /// bad scan-pattern regex), so a silently dropped setting doesn't just look
+    /// broken.
+    fn flash_launch_config(&mut self, load_note: Option<String>) {
+        if let Some(msg) = load_note {
+            self.state.flash_info(msg);
+        }
+        let warnings = &self.state.active_project().config.warnings;
+        if !warnings.is_empty() {
+            let text = format!("config: {}", warnings.join("; "));
+            self.state.flash_error(text);
+        }
     }
 
     /// Flash a warning if this spyc was itself launched from inside another
@@ -352,9 +349,21 @@ fn first_column(
     }
 }
 
+/// The directory spyc starts in: its own, or `$HOME` when that can't be read,
+/// with what to say of it.
+fn launch_dir() -> (PathBuf, Option<String>) {
+    if let Ok(dir) = std::env::current_dir() {
+        return (dir, None);
+    }
+    let home = std::env::var("HOME").map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from);
+    let _ = std::env::set_current_dir(&home);
+    let said = "cwd not accessible, started in $HOME".to_string();
+    (home, Some(said))
+}
+
 /// The launch project's config, read at `cwd` as for any project, with the
 /// user's own file for it, and the note a launch flashes about it.
-fn launch_config(cwd: &std::path::Path) -> (Config, Option<String>) {
+pub(super) fn launch_config(cwd: &std::path::Path) -> (Config, Option<String>) {
     let files = crate::config::project_file::scan();
     match Config::load_for_project(cwd, cwd, &files) {
         Ok(c) => {
@@ -362,7 +371,10 @@ fn launch_config(cwd: &std::path::Path) -> (Config, Option<String>) {
                 .then(|| format!("loaded {} config file(s)", c.sources.len()));
             (c, note)
         }
-        Err(e) => (Config::default(), Some(format!("config error: {e}"))),
+        Err(e) => (
+            Config::stand_in(cwd, &files),
+            Some(format!("config error: {e}")),
+        ),
     }
 }
 

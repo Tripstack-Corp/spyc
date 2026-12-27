@@ -170,7 +170,7 @@ fn another_spyc_is_refused_while_a_copy_runs() {
     while_copying(|app, finish| {
         let a_file = app.state.cur().listing.dir.join("a.txt");
         app.runtime.started_from = crate::app::detach::BinaryStamp::of(&a_file);
-        let upgrade = app.accept_upgrade();
+        let upgrade = app.accept_upgrade(1);
         let (_say, answer) = ReleaseAnswer::new(None);
         let release = app.release_session(answer);
         finish(app);

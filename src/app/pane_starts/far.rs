@@ -8,6 +8,7 @@ use super::{
     A_LAPSED_TAB, App, END_WAIT, Earlier, Pane, PaneStart, ProjectId, Wake, jar, place_while,
     spawn_worker,
 };
+use crate::pane::in_hand::ParserThread;
 use crate::pane::jar::bytes_of;
 use crate::pane::jar::remote::{FarStart, FarTab, Why};
 
@@ -36,16 +37,32 @@ fn note(why: Why, host: &str) -> String {
     }
 }
 
-/// The stand-in for a far tab whose start failed with `e`, nothing of it
-/// running on its host.
+/// The stand-in for `tab`, whose start failed with `e`: `[detached]` when a
+/// program of it may run on its host, as with a start that got no thread.
 pub(super) fn failed(
     e: &anyhow::Error,
+    tab: &FarTab,
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let why = format!("spyc: {e:#}\n\n^a R tries again; ^a x closes this tab.\n");
-    let ended = jar::ended(&why, jar::Lost::Unstarted, size);
+    let ended = if tab.jar().may_run() {
+        may_still_run(e, tab, size)
+    } else {
+        let why = format!("spyc: {e:#}\n\n^a R tries again; ^a x closes this tab.\n");
+        jar::ended(&why, jar::Lost::Unstarted, size)
+    };
     Pane::standing_in(ended, false, size, wake)
+}
+
+/// `tab`, whose start failed with `e` while a program of it may run on its
+/// host.
+fn may_still_run(e: &anyhow::Error, tab: &FarTab, size: (u16, u16)) -> jar::Jarred {
+    let said = format!(
+        "{e:#}\nThis tab's program may still run on {}, and nothing was started.\n^a R tries \
+         again; ^a x ends it, if it can, and closes this tab.",
+        tab.host
+    );
+    jar::ended(&said, jar::Lost::Held, size)
 }
 
 /// The far tab's pane, on its worker. A start that fails while a program of
@@ -56,28 +73,25 @@ fn run_far_tab(
     command: &str,
     size: (u16, u16),
     watch: &jar::Watch,
-) -> anyhow::Result<jar::Jarred> {
-    let started = place_while(tab.place.as_ref(), watch).and_then(|place| {
-        FarStart {
+) -> anyhow::Result<(ParserThread, jar::Jarred)> {
+    // Had before anything is asked of the host, as a local tab's is.
+    let started = ParserThread::start().and_then(|thread| {
+        let start = FarStart {
             tab,
             reason: why,
             command,
             size,
-            place,
+            place: place_while(tab.place.as_ref(), watch)?,
             watch: Some(watch),
-        }
-        .run_far_start()
+        };
+        Ok((thread, start.run_far_start()?))
     });
     started.or_else(|e| {
         if !watch.wanted() || !tab.jar().may_run() {
             return Err(e);
         }
-        let said = format!(
-            "{e:#}\nThis tab's program may still run on {}, and nothing was started.\n^a R tries \
-             again; ^a x ends it, if it can, and closes this tab.",
-            tab.host
-        );
-        Ok(jar::ended(&said, jar::Lost::Held, size))
+        let thread = ParserThread::start()?;
+        Ok((thread, may_still_run(&e, tab, size)))
     })
 }
 
@@ -191,7 +205,7 @@ impl App {
             results,
             move || {
                 let pane = run_far_tab(&far, why, &command, size, &watch)
-                    .and_then(|jarred| Pane::on_its_host(jarred, size, marked, wake));
+                    .and_then(|(thread, jar)| Pane::on_its_host(thread, jar, size, marked, wake));
                 if pane.is_ok() {
                     crate::pause::at("tab.jar-started");
                 }

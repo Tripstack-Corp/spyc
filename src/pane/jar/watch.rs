@@ -24,6 +24,8 @@ pub(super) struct Starting {
     /// Whether the program wants pastes marked, as the pane this start
     /// replaces knew.
     pastes_marked: std::sync::OnceLock<bool>,
+    /// The size a program taken back keeps, when it has it.
+    may_keep: std::sync::OnceLock<(u16, u16)>,
 }
 
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
@@ -80,6 +82,24 @@ impl Watch {
     /// What [`Self::knew_pastes_marked`] kept.
     pub fn pastes_marked(&self) -> Option<bool> {
         self.tab.upgrade()?.pastes_marked.get().copied()
+    }
+
+    /// A program taken back that has this size, not its tab's, keeps it until
+    /// the tab knows what it runs: a shell's agent under its strip.
+    pub fn may_keep(&self, size: (u16, u16)) {
+        if let Some(tab) = self.tab.upgrade() {
+            let _ = tab.may_keep.set(size);
+        }
+    }
+
+    /// Whether a program of `size` was to keep it ([`Self::may_keep`]).
+    pub fn keeps(&self, size: (u16, u16)) -> bool {
+        (self.tab.upgrade()).is_some_and(|tab| tab.may_keep.get() == Some(&size))
+    }
+
+    /// The size a program at `had` whose tab has `size` is taken back at.
+    pub(super) fn taken_back_at(&self, had: (u16, u16), size: (u16, u16)) -> (u16, u16) {
+        if self.keeps(had) { had } else { size }
     }
 
     /// This watch, adding nothing to the stand-in's screen.

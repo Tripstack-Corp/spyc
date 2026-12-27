@@ -115,12 +115,14 @@ pub(super) enum Refused {
 const NAME_TRIES: u8 = 8;
 
 mod upgrade;
+mod upgrade_answer;
 mod upgrade_ask;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
 #[cfg(test)]
 use upgrade::upgrade_args;
 use upgrade::{next_image, say_it_upgrades};
+pub(super) use upgrade_answer::AnswersDue;
 pub(super) use upgrade_ask::UpgradeAsk;
 
 impl App {
@@ -682,8 +684,10 @@ impl App {
     /// reset, then has the jar end the client, which the jar does once the
     /// reset has reached it. Whether there is anything to draw.
     pub(super) fn settle_detach(&mut self, terminal: &mut Tui) -> bool {
-        let upgrade = std::mem::take(&mut self.runtime.upgrade_pending);
+        let upgrade =
+            self.runtime.upgrade_pending && self.upgrade_answers_written(std::time::Instant::now());
         if upgrade {
+            self.runtime.upgrade_pending = false;
             self.upgrade();
         }
         let handover = std::mem::take(&mut self.runtime.handover_state.asked);
@@ -899,7 +903,7 @@ impl App {
             McpCommand::UnwrittenArchives => McpResponse::Ok {
                 message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
             },
-            McpCommand::Upgrade => self.accept_upgrade(),
+            McpCommand::Upgrade { ask } => self.accept_upgrade(ask),
             McpCommand::Detach { ask } => self.accept_detach(ask),
             _ => McpResponse::Error {
                 message: "no spyc asks another for this".into(),
@@ -1615,7 +1619,10 @@ mod tests {
                 .collect();
             assert_eq!(pids, [None], "the session was saved as this spyc's");
 
-            let shut = app.execute_mcp_command(McpCommand::Shutdown { drop: Vec::new() });
+            let shut = app.execute_mcp_command(McpCommand::Shutdown {
+                drop: Vec::new(),
+                unanswered: None,
+            });
             assert!(matches!(shut, McpResponse::Error { .. }), "{shut:?}");
             assert!(!app.state.should_quit, "spyc shutdown ended the session");
             let given = app.execute_mcp_command(McpCommand::Release {

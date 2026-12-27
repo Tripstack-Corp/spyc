@@ -404,6 +404,16 @@ fn a_detach_is_refused_for_a_program_that_let_go_of_its_terminal() {
     let world = World::new();
     let mut a = with_tabs(&world, Runs::LetsGoHears, false, 1);
     let program = families(&world)[0];
+    // The start warns that jars are off, and only the cells that differ from
+    // that would be drawn of the refusal: a key clears it first.
+    let from = a.text().len();
+    a.type_keys(b"G");
+    let blank = " ".repeat(10);
+    eventually(
+        "the start's warning to go",
+        || a.text()[from..].contains(&blank),
+        || a.tail(),
+    );
     refuses(&world, &mut a, program, b"\x04", "");
 }
 

@@ -95,8 +95,7 @@ impl App {
         if let Some(mount) = self.state.mounts.get(archive) {
             for change in mount.journal.changes() {
                 match change {
-                    // A member the user brought in has no index entry; its bytes sit
-                    // under its own inner path.
+                    // A member the user brought in has no index entry.
                     crate::archive::Change::Added { inner } => {
                         brought.push(inner.clone());
                     }
@@ -116,7 +115,8 @@ impl App {
         if let Some(mount) = self.state.mounts.get_mut(archive) {
             (self.runtime.archive_shared.copies).let_go(&mount.staging_root);
             for inner in brought {
-                let _ = std::fs::remove_file(mount.staging_root.join(&inner));
+                let at = mount.journal.place_of(&inner);
+                let _ = std::fs::remove_file(mount.staging_root.join(at));
                 mount.forget_addition(&inner);
             }
             for (inner, rel) in drop_files {

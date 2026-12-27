@@ -25,7 +25,13 @@ nothing running outside a jar, nothing still being taken back from the spyc
 the session came from, no archive with unwritten changes and no work on the
 user's files, which `:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
 attaches at once (H7). Its wait for the new spyc's socket then only bounds the
-wait. What runs outside a jar would end: an upgrade in place `exec`s the new
+wait. The upgrade ends the socket thread that writes that answer, so the loop
+begins it only on the thread's word that the write has ended (#2697,
+`src/app/detach/upgrade_answer.rs`): written, or failed because whoever asked
+has gone. After 15 s with no word it goes ahead, and `:events` says that the
+answer may not have arrived. `spyc/shutdown` reaches the loop only once it was
+answered, for the same reason. `spyc/detach`, below, waits for no write: an
+asker whose connection ends first looks at the session itself. What runs outside a jar would end: an upgrade in place `exec`s the new
 binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
 in spyc's own jar as in a plain spyc, before anything is saved or let go
 (`App::ends_in_place`).
@@ -95,7 +101,11 @@ restore after a quit starts again what a signal ended (`quit_ended.rs`), and no
 quit sent this one. A jar that still holds an ended program tells its exit and
 shows its last screen; the save has neither, so a tab saved ended shows none. A
 tab caught as it started, a `^a R` still ending the program before it included,
-comes back as after a quit: the person asked for that start. One saved
+comes back as after a quit: the person asked for that start. One only being
+taken back from its jar, its lease lapsed or an earlier handover not yet done
+with it, is no start (`Taking::only_takes_back`): it is saved `running`, or
+`told_to_end`. A restore after a quit or a crash still under way is one, since
+it starts what has ended. One saved
 `told_to_end` has no start under way: its start failed, or its `^a R` was
 refused, and said so.
 

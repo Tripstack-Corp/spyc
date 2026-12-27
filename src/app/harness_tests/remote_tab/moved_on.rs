@@ -126,6 +126,37 @@ fn a_remote_tab_of_a_closed_terminal_runs_on() {
     });
 }
 
+/// `spyc -r` with no thread to be had for the tab's take-back: the tab still
+/// names the program on its host, which the next restore takes back.
+#[test]
+fn a_take_back_with_no_thread_keeps_its_program() {
+    let Some(scene) = Scene::new("rt-thread") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let first = scene.tab(&mut app);
+        let (manifest, _) = saved(&mut app);
+        app.end_loop(&Err(crate::app::proc::lost_on_write(anyhow::anyhow!(
+            "gone"
+        ))));
+        drop(app);
+        let mut next = scene.app();
+        // Its stand-in has the three it needs; the worker gets none.
+        crate::threads::with_threads(3, || next.restore_session(&manifest));
+        land(&mut next);
+        eventually("the tab to say why", || {
+            shown(&mut next).contains("no thread could be started")
+        });
+        let said = shown(&mut next);
+        assert!(said.contains("may still run on rt-thread"), "{said}");
+        let (after, tab) = saved(&mut next);
+        assert_eq!(tab.program_state, SavedProgramState::Running);
+        drop(next);
+        goes_on(scene, &after, first);
+    });
+}
+
 /// A start still on its way as spyc hands its tabs over: once let go it may
 /// not run anything the next spyc doesn't know of.
 fn handed_over_with_a_start_held(name: &'static str, sent_first: bool) {
@@ -300,8 +331,9 @@ fn a_handed_over_program_that_ended_isnt_started_again() {
         let mut next = scene.app();
         next.restore_session(&manifest);
         land(&mut next);
-        let said = shown(&mut next);
-        assert!(said.contains("ended before this spyc took"), "{said}");
+        eventually("the tab to say its program ended", || {
+            shown(&mut next).contains("ended before this spyc took")
+        });
         assert!(!tabs(&mut next).active().jarred());
         assert_eq!(scene.starts().len(), 1);
     });

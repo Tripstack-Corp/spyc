@@ -288,13 +288,18 @@ fn exited(fields: &[(String, String)]) -> bool {
 }
 
 /// The running spyc that holds the jar at `socket`, asked as [`find`] asks,
-/// just before a discard ends it (#2380): the saved sessions read again, a
-/// running spyc whose session lists the jar and doesn't answer that it
-/// doesn't hold it, with whether it answered that it does. A jar a look
-/// offered may since have been kept by a `spyc -r` pick made on what the jar
-/// said when its picker opened, which that pick's save lists. `None` once
-/// every listing spyc has said it doesn't hold the jar, or none lists it.
-pub fn held_now(socket: &Path) -> Option<(u32, bool)> {
+/// just before a discard ends it (#2380), with whether it answered that it
+/// does: one whose mark in `place` (this user's when `None`) says it is taking
+/// the jar, as a `-r` pick made since the look does (#2360); else one whose
+/// saved session, read again, lists it and that doesn't answer that it doesn't
+/// hold it. `None` once every listing spyc has said it doesn't hold the jar,
+/// or none lists it. The mark first: the save that takes it lists the jar.
+pub fn held_now(place: Option<&Place>, socket: &Path) -> Option<(u32, bool)> {
+    let marked = super::place::tokens_of(place)
+        .and_then(|dir| super::start_mark::starter_running_in(&dir, socket));
+    if let Some(pid) = marked {
+        return Some((pid, true));
+    }
     let listed = listed_by_running_spycs();
     let listers = (socket.file_name())
         .and_then(|n| listed.get(n))
@@ -338,7 +343,9 @@ pub(super) fn own_for_its_exit(
 
 /// End the jar at `socket` in `place` (this user's when `None`), and its
 /// program: a hangup, then a kill if it hasn't ended, its exit collected so
-/// the jar ends. Blocks: never on the loop.
+/// the jar ends. Its token and its start's mark go once the jar is known gone
+/// (#2522): a restore that meets it meanwhile waits for it by them. Blocks:
+/// never on the loop.
 pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
     let place = match place {
         Some(place) => place,
@@ -379,8 +386,31 @@ pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
             _ => {}
         }
     }
-    super::tokens::forget(&place, socket);
+    drop(jar);
+    if !(seen_gone(socket, DISCARD_WAIT) && super::start_token::forget_gone(&place, socket, &token))
+    {
+        crate::spyc_debug!(
+            "orphans: {} hasn't gone though its program ended, or a start has taken its place: \
+             the token there stays",
+            socket.display()
+        );
+    }
     Ok(())
+}
+
+/// Whether the jar at `socket`, ending, is seen to have gone, on its lock's
+/// evidence, within `wait`, which only bounds the looking.
+fn seen_gone(socket: &Path, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    loop {
+        if super::place::gone(socket) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(super::ENDING_POLL);
+    }
 }
 
 #[cfg(test)]

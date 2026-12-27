@@ -144,6 +144,9 @@ pretty-hex = "0.5"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 unicode-width = "0.2"
+# Whether a disk takes two names for one that differ by how an accent is composed
+# (`src/archive/given.rs`). Already in the tree through gix.
+unicode-normalization = "0.1"
 # Grapheme-cluster segmentation. `unicode-width` scores a cluster (e.g. a
 # base char + U+FE0F) wider than the sum of its chars, so anything that
 # measures text incrementally has to advance by cluster to agree with it.

@@ -304,7 +304,7 @@ impl App {
         // Grow the prompt upward to fit a long, wrapped command line (runs after
         // the carve so it uses the final, possibly column-scoped, prompt width).
         if let Some(rect) = layout.pane {
-            let parts = crate::ui::agent_hud::partition(rect, self.agent_hud_mode());
+            let parts = crate::ui::agent_hud::partition(rect, self.active_strip());
             layout.pane = Some(parts.child);
             layout.agent_hud = parts.strip;
         }

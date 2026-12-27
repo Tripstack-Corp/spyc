@@ -120,6 +120,12 @@ impl Commander {
         }
     }
 
+    /// Whether a list with no rows is a folder's that holds nothing: one still
+    /// to be read, or that can't be, isn't known to.
+    pub fn lists_a_read_folder(&self) -> bool {
+        self.view == View::Dir && !self.unread
+    }
+
     /// A column that shows `listing`, with nothing else about it known.
     pub fn showing(listing: Listing, config: &Config) -> Self {
         let sort_order = crate::fs::listing::SortMode::Name;

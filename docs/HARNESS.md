@@ -678,7 +678,7 @@ CLI execution or fresh onboarding acceptance.
 
 ### Native Codex HUD checks
 
-Enable `:agent hud compact`, then `full`; `off` is the default. The strip follows
+`full` is the default; try `:agent hud compact` and `off` too. The strip follows
 the active live Codex tab and leaves its native composer within the resized
 child. [Configuration and source semantics](config/agent-hud.md#agent-hud--pane-agent_hud)
 explain unknown values, freshness and the home-only preference.
@@ -691,14 +691,14 @@ For a local acceptance round:
    home's metrics. Resume/fork should acquire their own pinned identity.
 2. Try compact/full/off, narrow and short frames, pane zoom, both status positions,
    preview/second columns, top pagers and lower scrollback. Full collapses to two
-   rows before hiding; every visible strip leaves six child rows. Check Unicode
+   rows before hiding; a mode named leaves six child rows, the default 14. Check Unicode
    repository/branch labels and monochrome attention.
 3. Type, paste, use the native question/composer and click in the child. HUD rows
    never send mouse input to it. Start a drag and change the strip: the pane keeps
    its rect until the release. Resize the terminal instead: the held grid cancels
    and its drag/release tail stays consumed.
 4. Hide/close the pane, change to a different agent or open a fullscreen image.
-   Collection stops; returning creates a fresh generation. `:agent hud info`
+   Collection stops, and the image tells the agent no new size; returning creates a fresh generation. `:agent hud info`
    reports the pinned home/thread, availability and per-source freshness. A
    missing or ambiguous bounded lookup needs a strip toggle to retry.
 5. Leave a completed tab quiet after finite freshness expiry. Use `:activity` to check
@@ -712,7 +712,8 @@ They do not establish native CLI or fresh hook-trust acceptance.
 ### Claude Code HUD checks
 
 The same strip follows a Claude Code tab once its status hooks report a session;
-until then it reads `awaiting metrics`. For a local round:
+until then its rows say what they will hold, or `awaiting metrics` under a mode you named.
+For a local round:
 
 1. Open two Claude Code tabs at the same working directory. Their session
    suffixes, context and session totals follow the active tab.

@@ -202,6 +202,15 @@ pub fn tokens_dir() -> anyhow::Result<PathBuf> {
         .join("jar-tokens"))
 }
 
+/// The tokens directory of `place`, else [`tokens_dir`]; `None` with no state
+/// directory.
+pub fn tokens_of(place: Option<&Place>) -> Option<PathBuf> {
+    match place {
+        Some(place) => Some(place.tokens.clone()),
+        None => tokens_dir().ok(),
+    }
+}
+
 /// The directory sessions' own jars are in, for this user.
 pub fn this_users_sessions() -> PathBuf {
     sessions_dir(&socket_dirs(
@@ -231,8 +240,7 @@ pub fn start_store() -> anyhow::Result<()> {
         rustix::process::getuid().as_raw(),
     );
     let sockets = dirs.last().cloned().unwrap_or_default();
-    super::store::start(root, source, sockets);
-    Ok(())
+    super::store::start(root, source, sockets)
 }
 
 /// The socket directories for these values of `XDG_RUNTIME_DIR` and

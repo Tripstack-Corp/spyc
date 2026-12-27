@@ -547,6 +547,22 @@ pub fn dots_until_interrupted(agent: &Path) -> String {
     )
 }
 
+/// A script run as `sh FILE`: an agent slow to start. Its pid goes to
+/// `dir/pid`; it shows what is typed, and drops each Enter, noted in
+/// `dir/dropped`, until `dir/ready` is there. A line entered after goes to
+/// `dir/sent`, and the screen is cleared.
+pub fn drops_enter_until_ready(dir: &Path) -> String {
+    let d = dir.display();
+    format!(
+        "{CAP_JOB}\nstty raw -echo\necho $$ >> {d}/pid || exit 1\nline=\n\
+         while c=$(dd bs=1 count=1 2>/dev/null | od -An -to1 | tr -d ' \\n'); [ -n \"$c\" ]; do\n\
+         if [ \"$c\" != 015 ]; then t=$(printf \"\\\\$c\") || exit 1; line=\"$line$t\"; printf '%s' \"$t\" || exit 1\n\
+         elif [ -e {d}/ready ]; then echo \"$line\" >> {d}/sent || exit 1; line=; printf '\\033[2J\\033[H> ' || exit 1\n\
+         else echo >> {d}/dropped || exit 1; fi\n\
+         done\n"
+    )
+}
+
 /// A script run as `sh FILE`: prints its size on each `SIGWINCH`, prints
 /// `ready`, waits for `go`, prints 6 MB of `x` and `flooded`, then waits on.
 /// As an ncurses program does, it takes its size from `LINES` and `COLUMNS`
@@ -602,7 +618,9 @@ pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
 pub fn ssh_holding_a_start(held: &Path, go: &Path, ssh: &Path) -> String {
     format!(
         "#!/bin/sh\ncase \"$*\" in *--detach*) if mkdir '{held}' 2>/dev/null; then\n\
+         {CAP_JOB}\n\
          while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\n\
+         kill $! 2>/dev/null\n\
          fi;; esac\nexec '{ssh}' \"$@\"\n",
         held = held.display(),
         go = go.display(),
@@ -864,6 +882,11 @@ fn waiting_for_go(dir: &Path) -> Vec<Program> {
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("runs_once_written", runs_once_written(&go), Term),
         p("waits_then_prints_and_copies_to", copies, Term),
+        p(
+            "drops_enter_until_ready",
+            drops_enter_until_ready(dir),
+            Term,
+        ),
     ]
 }
 
@@ -921,8 +944,8 @@ fn leaving_a_job(dir: &Path) -> Vec<Program> {
     ]
 }
 
-/// The [`catalog`]'s stand-ins for `spyc-jar`, each running `/bin/true`
-/// as its jar, their paths under `dir` as the catalogue's.
+/// The [`catalog`]'s stand-ins for `spyc-jar` and `ssh`, each running
+/// `/bin/true` as its own, their paths under `dir` as the catalogue's.
 fn jars(dir: &Path) -> Vec<Program> {
     use Ends::WithItsDirectory as Dir;
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
@@ -952,6 +975,16 @@ fn jars(dir: &Path) -> Vec<Program> {
         p(
             "jar_stopping_its_spyc_once_saved",
             jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar),
+            Dir,
+        ),
+        p(
+            "ssh_holding_a_start",
+            ssh_holding_a_start(&dir.join("held"), &go, jar),
+            Dir,
+        ),
+        p(
+            "ssh_answering_on_go",
+            ssh_answering_on_go(&file, &go, jar),
             Dir,
         ),
     ]

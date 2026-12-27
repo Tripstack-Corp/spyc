@@ -2,8 +2,8 @@
 //!
 //! A client that waits on a jar for less than the jar's longest silence takes
 //! a busy jar for a gone one, and one heard from less often than the jar's
-//! deadline loses its lease (`JAR_PROTOCOL.md` → "A jar's time limits"). spyc
-//! checks its own waits against these when it compiles.
+//! deadline loses its lease (`docs/architecture/jars/wire-v1.md` → "A jar's time
+//! limits"). spyc checks its own waits against these when it compiles.
 
 use std::time::Duration;
 
@@ -67,17 +67,21 @@ pub(crate) enum Stretch {
     Lookup,
     /// The first validation of a new binary, while the program is served.
     Validation,
+    /// The second validation of a new binary, made with the jar parked.
+    Parked,
 }
 
 /// `deadline`, or an hour when a debug build's `SPYC_JAR_STRETCH` names
-/// `which` (`lookup`, `validation`, comma-separated): with the deadline far
-/// past any answer, a test can tell a jar that acts at once from one that
-/// waits for the deadline. A release build reads no environment for it.
+/// `which` (`lookup`, `validation`, `parked`, comma-separated): with the
+/// deadline far past any answer, a test can tell a jar that acts at once from
+/// one that waits for the deadline, and a slow machine's check of a good binary
+/// refuses no upgrade (#2042). A release build reads no environment for it.
 #[cfg(debug_assertions)]
 pub(crate) fn stretched(which: Stretch, deadline: Duration) -> Duration {
     let name = match which {
         Stretch::Lookup => "lookup",
         Stretch::Validation => "validation",
+        Stretch::Parked => "parked",
     };
     let asked =
         crate::knobs::var("SPYC_JAR_STRETCH").is_ok_and(|v| v.split(',').any(|w| w == name));

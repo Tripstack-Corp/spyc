@@ -16,8 +16,10 @@ While the prompt row is idle, it shows a few keys of the view you are in: the
 file list, the inventory, the graveyard, the pane, or a pager beside them. A key
 you have rebound shows as you bound it, and `?` opens on the same keys, above the
 full reference. `:hints off` clears the row for the rest of the run, and
-`[ui] menu_hints = "off"` for good. Where the row has no room for the menu's
-key, the status bar ends with `. menu` until you first open a menu.
+`[ui] menu_hints = "off"` for good. A key that would do nothing just now is left
+out, such as `^a v` over a full-screen program that isn't an agent. Where the
+row has no room for the menu's key, the status bar ends with `. menu` until you
+first open a menu.
 
 ## Navigation
 
@@ -383,7 +385,9 @@ global/workspace menu: `Space w l\|n\|d` (worktree list/new/delete),
 `Space Space` / `Space 1-9` / `Space ]` `Space [` (projects), `Space !` (the agent that needs you),
 `Space b` (the agent board), `Space s` (session info), `Space d` (detach), `Space ?` (help),
 `Space a` (about). Hold it to see the which-key popup. `W l` / `W n` /
-`W d` is a list-focus alias for the same worktree list / new / delete.
+`W d` is a list-focus alias for the same worktree list / new / delete. Delete
+asks about the worktree you are in, by its own path from any folder of it, and
+then lists the repository's main checkout.
 
 `PROJECT_HOME` starts as the directory you launched spyc in, a repository or
 not. New pane tabs open in `PROJECT_HOME`, or the project's start dir

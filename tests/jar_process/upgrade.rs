@@ -35,8 +35,8 @@ pub fn jar_script(dir: &std::path::Path, name: &str, cases: &str) -> PathBuf {
 
 /// Ask `owner` for an upgrade to `binary`; what the jar answers (`Upgraded`
 /// or `Refused`) and how long it took, pinging and acknowledging output
-/// meanwhile. `None`
-/// when the jar answers neither within `wait`, or the connection ends.
+/// meanwhile. `None` when the jar answers neither within `wait`, or the
+/// connection ends, which standard error then tells apart.
 pub fn upgrade_answer(
     owner: &mut Client,
     seen: &mut Seen,
@@ -44,6 +44,13 @@ pub fn upgrade_answer(
     wait: Duration,
 ) -> (Option<Msg>, Duration) {
     let w = upgrade_wait(owner, seen, binary, wait);
+    // The test that fails for want of an answer shows which it was.
+    if w.answer.is_none() {
+        eprintln!(
+            "no answer to the upgrade after {:?}, {} frames read: {:?}",
+            w.took, w.frames, w.end
+        );
+    }
     (w.answer, w.took)
 }
 
@@ -691,8 +698,10 @@ fn trickling_reader() {
     }));
     (&sock).write_all(&frames).expect("pings, then the upgrade");
     let stop = Arc::new(AtomicBool::new(false));
+    let parked = Arc::new(AtomicBool::new(false));
     let trickle = {
         let stop = Arc::clone(&stop);
+        let parked = Arc::clone(&parked);
         std::thread::spawn(move || -> Trickled {
             // Once the jar has parked, let go of the hold and take 4 KiB
             // every 0.9 s, through the flush of its outbox.
@@ -700,6 +709,7 @@ fn trickling_reader() {
             let mut taken = Vec::new();
             let mut some = [0u8; 4096];
             if parked_then_let_go(&pause, &hold, &sock).is_ok() {
+                parked.store(true, Ordering::SeqCst);
                 while !stop.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(900));
                     if let Ok(n) = (&sock).read(&mut some) {
@@ -735,10 +745,15 @@ fn trickling_reader() {
             }
         })
     };
-    let until = Instant::now() + UPGRADE_AT_MOST;
+    let asked = Instant::now();
+    let (mut ended, mut parked_by) = (None, None);
     let answer = loop {
-        if Instant::now() >= until {
+        let waited = asked.elapsed();
+        if waited >= UPGRADE_AT_MOST {
             break None;
+        }
+        if parked_by.is_none() && parked.load(Ordering::SeqCst) {
+            parked_by = Some(waited);
         }
         match owner.recv(Duration::from_millis(200)) {
             Ok(Some(m @ (Msg::Upgraded { .. } | Msg::Refused { .. }))) => break Some(m),
@@ -749,11 +764,23 @@ fn trickling_reader() {
                 }
             }
             Ok(None) => {}
-            Err(e) => panic!("the owner's connection ended: {e:#}"),
+            Err(e) => {
+                ended = Some(format!("{e:#}, {waited:?} after the ask"));
+                break None;
+            }
         }
     };
     stop.store(true, Ordering::SeqCst);
     let trickled = trickle.join().expect("the trickle");
+    // The jar tells only the reader that asked why it refused, and lets a
+    // silent owner go at its deadline: what became of the reader, and whether
+    // the jar had parked, say which (#2547).
+    if let Some(ended) = ended {
+        panic!(
+            "the owner's connection ended: {ended}; the jar was seen parked after {parked_by:?}; \
+             the reader: {trickled:?}"
+        );
+    }
     if let Trickled::Refused(why) = &trickled {
         panic!("the trickling reader heard the upgrade refused: {why}; the upgrade: {answer:?}");
     }
@@ -1498,7 +1525,7 @@ fn a_jars_pause_for_an_upgrade_starts_a_lookups_5_s_over_and_nobody_elses() {
 /// limit.
 #[test]
 fn an_upgrade_answered_busy_is_asked_again_and_upgrades_the_jar() {
-    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut jar = Jar::start_env(&[parked_validation_limit()], &[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
     let dir = jar.dir.path().to_path_buf();
     let checks = dir.join("checks");

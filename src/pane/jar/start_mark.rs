@@ -49,6 +49,9 @@ use crate::proc_group::Exact;
 use crate::proc_group::table::{self, Table, Whereabouts};
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
+mod asked;
+pub use asked::{AskedMarks, mark_asked};
+
 /// What a mark says of the spyc starting a jar: its pid, its start in
 /// seconds where read, and its exact start (#1708).
 #[derive(Debug, Serialize, Deserialize)]
@@ -94,6 +97,12 @@ impl Starter {
             Whereabouts::EarlierBoot => true,
             Whereabouts::Elsewhere => false,
         }
+    }
+
+    /// Its spyc's pid, when that is another one, still running.
+    fn names_another_running(&self) -> Option<u32> {
+        crate::state::sessions::another_spyc_runs(Some(self.pid), self.started, self.exact)
+            .then_some(self.pid)
     }
 
     fn is_this(&self) -> bool {
@@ -326,17 +335,17 @@ impl Marked {
 
     /// The start failed and `jar::spawn` has reaped its jar. One that no
     /// owner's hello had gone to, as the mark on disk says, ran nothing, nor
-    /// did one that `refused` it as its program couldn't be started
-    /// (`welcome::start_refused`): the mark goes. Else what it ran may run on,
-    /// and the mark on disk, which says that it was asked, is never taken off
-    /// it. Its token is `start_token`'s to give back.
-    pub(super) fn jar_ended(self, forget: &Forget, refused: bool) {
+    /// did one that `ran_nothing`, by its refusal or its exit
+    /// (`welcome::start_refused`, `welcome::ran_nothing`): the mark goes. Else
+    /// what it ran may run on, and the mark on disk, which says that it was
+    /// asked, is never taken off it. Its token is `start_token`'s to give back.
+    pub(super) fn jar_ended(self, forget: &Forget, ran_nothing: bool) {
         let said = self.path.as_deref().and_then(read);
-        if !refused && !said.is_some_and(|said| said.start.unasked) {
+        if !ran_nothing && !said.is_some_and(|said| said.start.unasked) {
             self.keep();
             return;
         }
-        if let Some(path) = self.path.as_deref().filter(|_| refused) {
+        if let Some(path) = self.path.as_deref().filter(|_| ran_nothing) {
             unmark(path);
         }
         forget.never_asked();
@@ -819,6 +828,12 @@ pub fn listed_in_a_save(place: Option<&Place>, manifest: &Manifest) {
 /// The mark at `path` says `said`.
 fn mark(path: &Path, said: &[u8]) -> std::io::Result<()> {
     let _changing = changing();
+    mark_held(path, said)
+}
+
+/// [`mark`], [`CHANGING`] held: every mark is written here but a failed
+/// start's last word ([`say_told`]).
+fn mark_held(path: &Path, said: &[u8]) -> std::io::Result<()> {
     crate::state::private::write(path, said).inspect_err(|e| {
         crate::spyc_debug!("jar start: {} unmarked: {e:#}", path.display());
     })
@@ -849,9 +864,12 @@ pub(super) fn forget_in(dir: &Path, socket: &Path) {
 /// that died, or whose pid another process has since, names none. This
 /// spyc's own mark is no other's, and a mark that doesn't read names none.
 pub(super) fn starter_running(place: &Place, socket: &Path) -> Option<u32> {
-    let starter = read(&path_in(&place.tokens, socket)?)?;
-    crate::state::sessions::another_spyc_runs(Some(starter.pid), starter.started, starter.exact)
-        .then_some(starter.pid)
+    starter_running_in(&place.tokens, socket)
+}
+
+/// [`starter_running`], its mark in the tokens directory `dir`.
+pub(super) fn starter_running_in(dir: &Path, socket: &Path) -> Option<u32> {
+    read(&path_in(dir, socket)?)?.names_another_running()
 }
 
 #[cfg(test)]

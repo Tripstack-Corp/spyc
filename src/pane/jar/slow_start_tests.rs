@@ -12,8 +12,14 @@ mod checks {
     /// build's `program-spawn` pause point) until a `Gate` opens
     /// `dir/program-spawn`, then drops.
     fn jar_held_at_program_spawn(dir: &Path) -> PathBuf {
+        jar_held_at(dir, "program-spawn", "")
+    }
+
+    /// A `spyc-jar` in `dir` that stops at the pause point `point` until a
+    /// `Gate` opens `dir/<point>`, then drops, with `env` (`NAME=value`) set.
+    fn jar_held_at(dir: &Path, point: &str, env: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let fifo = dir.join("program-spawn");
+        let fifo = dir.join(point);
         assert!(
             std::process::Command::new("mkfifo")
                 .arg(&fifo)
@@ -25,7 +31,7 @@ mod checks {
         crate::fork_lock::write_file(
             &held,
             format!(
-                "#!/bin/sh\nSPYC_JAR_PAUSE=program-spawn SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+                "#!/bin/sh\n{env} SPYC_JAR_PAUSE={point} SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
                 dir.display(),
                 built_jar().display()
             ),
@@ -140,6 +146,99 @@ mod checks {
             });
         }
         assert!(said.iter().all(|s| s == "unwelcomed"), "{said:#?}");
+    }
+
+    /// #2698: a jar that can't start its own threads ends before it serves
+    /// anyone, so it ran nothing, though spyc's hello was on its way to it: its
+    /// tab reads so, and `^a R` starts it. Four times, as its connection's
+    /// close and its exit come in either order.
+    #[test]
+    fn a_jar_with_no_thread_for_itself_ran_nothing_though_it_was_asked() {
+        for _ in 0..4 {
+            let dir = short_dir();
+            let jar = jar_held_at(dir.path(), "bound", "SPYC_JAR_THREAD_FAULT=jar-reaper");
+            let place = place_in(dir.path(), jar);
+            let marks = || -> Vec<String> {
+                let left = std::fs::read_dir(&place.tokens).into_iter().flatten();
+                left.flatten()
+                    .filter(|f| f.file_name().to_string_lossy().ends_with(".starting"))
+                    .map(|f| std::fs::read_to_string(f.path()).unwrap_or_default())
+                    .collect()
+            };
+            let forget = crate::pane::earlier::Forget::default();
+            let started = {
+                let (spec, forget) = (new_spec(&place, TAB), forget.clone());
+                let cwd = dir.path().to_path_buf();
+                std::thread::spawn(move || {
+                    let argv = ["/bin/cat".to_string()];
+                    let none = crate::pane::earlier::Earlier::None;
+                    super::super::super::spawn(
+                        &spec,
+                        "cat",
+                        &argv,
+                        &cwd,
+                        (24, 80),
+                        &[],
+                        (none, &forget),
+                    )
+                    .map(|_| ())
+                })
+            };
+            let (fifo, mut held) = (dir.path().join("bound"), None);
+            crate::patience::until(
+                "the jar to have its socket",
+                Duration::from_millis(10),
+                || {
+                    held = held
+                        .take()
+                        .or_else(|| spyc_jar::pause::Gate::open_now(&fifo).ok());
+                    held.is_some()
+                },
+            );
+            crate::patience::until("spyc to ask the jar", Duration::from_millis(10), || {
+                marks().iter().any(|m| !m.contains("unasked"))
+            });
+            drop(held);
+            let ended = started.join().unwrap().unwrap_err();
+            assert!(
+                forget.ran_nothing() && !ended.is::<Unwelcomed>(),
+                "what it ran is taken for lost: {ended:#}"
+            );
+            assert_eq!(marks(), [""; 0], "its mark says that it may run something");
+        }
+    }
+
+    /// #2698: a jar with no thread for spyc's connection closes it unanswered
+    /// and runs on: the start asks it again, so the tab lands and its program
+    /// has run once, whether the jar had started it by then (`jar-writer`) or
+    /// not (`jar-conn`).
+    #[test]
+    fn a_jar_with_no_thread_for_a_connection_is_asked_again() {
+        for refused in ["jar-conn", "jar-writer"] {
+            let dir = short_dir();
+            let jar = dir.path().join("short-jar");
+            crate::fork_lock::write_file(
+                &jar,
+                format!(
+                    "#!/bin/sh\nSPYC_JAR_THREAD_FAULT={refused} exec '{}' \"$@\"\n",
+                    built_jar().display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&jar, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+            let place = place_in(dir.path(), jar);
+            let ran = dir.path().join("ran");
+            let command = format!("echo ran >> {}; exec cat", ran.display());
+            let host = spawn_in(&place, &command, dir.path());
+            assert!(host.is_ok(), "{refused}: {:#}", host.err().unwrap());
+            let runs = || std::fs::read_to_string(&ran).unwrap_or_default();
+            crate::patience::until("its program to run", Duration::from_millis(20), || {
+                !runs().is_empty()
+            });
+            host.unwrap().shutdown(END);
+            assert_eq!(runs(), "ran\n", "{refused}: its program's starts");
+        }
     }
 
     /// Only a read that met the connection's end counts as a jar ending after

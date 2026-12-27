@@ -2948,6 +2948,8 @@ mod came_back;
 mod copied_in;
 #[path = "session_jar/copy_cut_short.rs"]
 mod copy_cut_short;
+#[path = "session_jar/given_back.rs"]
+mod given_back;
 #[path = "session_jar/late_reply.rs"]
 mod late_reply;
 #[path = "session_jar/name_let_go.rs"]
@@ -2964,6 +2966,8 @@ mod own_jar;
 mod own_refused;
 #[path = "session_jar/own_screen.rs"]
 mod own_screen;
+#[path = "session_jar/pager_copy.rs"]
+mod pager_copy;
 #[path = "session_jar/put_cut_short.rs"]
 mod put_cut_short;
 #[path = "session_jar/read_back.rs"]

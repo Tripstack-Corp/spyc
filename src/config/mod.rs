@@ -291,8 +291,11 @@ pub struct PaneConfig {
     /// PTY and outlives spyc (#1099). Only the user's own files decide, else
     /// [`crate::pane::jar::BY_DEFAULT`]. False: no jars.
     pub jars: bool,
-    /// Home-configured opt-in strip below the active Codex pane.
-    pub agent_hud: AgentHudMode,
+    /// The strip under an agent tab, as your own files name it. `None`, no file
+    /// saying: [`AgentHudMode::default`], where the agent keeps room enough.
+    pub agent_hud: Option<AgentHudMode>,
+    /// `~/.spycrc.toml`'s own `agent_hud`, whatever a project's file names.
+    pub agent_hud_home: Option<AgentHudMode>,
     /// How the strip says when a plan window resets: clock time, or a countdown.
     pub agent_hud_resets: AgentHudResets,
     /// Startup pane tabs. When non-empty, the bottom pane opens at launch
@@ -352,7 +355,8 @@ impl Default for PaneConfig {
             claude_esc_guard: true,
             ctrl_w_prefix: true,
             jars: crate::pane::jar::BY_DEFAULT,
-            agent_hud: AgentHudMode::Off,
+            agent_hud: None,
+            agent_hud_home: None,
             agent_hud_resets: AgentHudResets::Clock,
             tabs: Vec::new(),
             project_tabs: None,
@@ -399,7 +403,7 @@ struct FilePane {
     ctrl_w_prefix: Option<bool>,
     #[serde(default)]
     jars: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "agent_hud::in_file")]
     agent_hud: Option<AgentHudMode>,
     #[serde(default)]
     agent_hud_resets: Option<AgentHudResets>,

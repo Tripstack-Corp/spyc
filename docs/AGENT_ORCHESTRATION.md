@@ -425,7 +425,8 @@ the event on arrival, so the tab's hook history never holds it, and keeps it on
 `permission_prompt` keeps the live block's, as it keeps its label.
 `TabInfo::waiting_for` joins label and detail (`Bash · Run the test suite`) for
 the ping, the HUD and `Space !`. `BlockedDetail`'s `Debug` prints none of it,
-and no session file or diagnostic does.
+no session file or diagnostic does, and the event log, which is kept, notes the
+label alone (`AppState::flash_info_noting`).
 
 **Seen and unseen (#99).** A tab is in view when it is the active tab of the
 project in view and its pane is drawn: not hidden, not zoomed away, not under a

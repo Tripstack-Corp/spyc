@@ -2,195 +2,390 @@
 
 Part of spyc's [feature reference](../../FEATURES.md). Browsing into zip files and tarballs as if they were directories.
 
-## Archives
+You can walk into a zip file or a tarball as if it were a directory, read what
+is in it, copy files out, change it and write it back.
 
-`Enter` on a `.zip` / `.tar` / `.tar.gz` / `.tar.zst` (and the zip-derived
-formats — `.jar`, `.whl`, `.epub`, `.apk`, …) walks *into* it, as if it were a
-directory. `u` / `-` (or `:cd ..`) climbs back out to the archive file. The whole zip family
-is browsed by reading its index, so entering even a multi-gigabyte archive
-extracts **nothing** — a member's bytes are read only when you open one, and
-they land in a session-scoped staging dir that is cleaned up on exit.
+This page uses four words in spyc's own sense:
 
-- **What the rows are** — the archive's own members, with their real sizes,
-  mtimes and permission bits. Sorting, `=` filters, picks, search and the
-  cursor all work as they do in a directory.
-- **One archive, however you name it** — `:cd` through a symlinked directory
-  or a `..` (`:cd ~/link/pkg.zip`, `:cd ../pkg.zip`) reaches the same archive
-  its row does: climbing out puts the cursor on it, its row shows the `~` of
-  a pending change, and coming back finds that change still there. `:cd ..`
-  climbs inside an archive as it does in a directory.
-- **Reading a member** — `Enter` extracts just that member and opens it in the
-  pager. `D` extracts it and pages it in the top pane, as it would any file:
-  the hex view for a binary, `$PAGER` for one too big to load. `D` on the
-  archive itself still shows the raw bytes, so the hex view is never more than
-  one key away.
-- **A compressed tar is different** — `.tar.gz` / `.tar.zst` can't be listed
-  without decompressing the whole stream, so mounting one extracts as it reads.
-  `[archive] extract_budget_mb` (default 512) is the ceiling; past it the mount
-  is refused rather than filling the disk, and `:archive cancel` abandons one
-  that is taking too long. An archive is read once however often it is asked
-  for: `Enter` again, or from another column or project, while it is still
-  being read waits for that read rather than starting another.
-- **An archive that changes while you're in it** — when another program rebuilds,
-  replaces or changes an archive on disk, what you see is still the list spyc
-  read as you entered it. What spyc had extracted by then opens as it was. A
-  member it hadn't is refused, whether you open, page, yank, copy or edit it:
-  spyc says `pkg.zip was changed on disk`, and to `:archive unmount` it and open
-  it again. An archive whose contents are the same, only touched or copied over
-  itself, is read as before.
-- **It says what's odd** — unsafe member paths (`../…`, or one claiming spyc's
-  own `.spyc` staging directory), symlinks pointing out
-  of the archive, duplicate or case-colliding names, encrypted members and a
-  capped index are all reported when the mount opens, in full under
-  `:archive info`.
-- **Taking things out** — `y` yanks a member into the inventory (contents and
-  all, so `p` outside the archive writes a real file), remembered by its path
-  *inside* the archive — `pkg.zip/src/main.rs` — so the row reads as taken, a
-  re-yank refreshes that entry, and the inventory never holds a cache path that
-  outlives the session. It puts as its basename, like any other yank, `c` copies members out,
-  `^a P` pipes one to the pane, and `:filetype` / `L` report on them. Each
-  extracts what it needs first, so nothing is unpacked speculatively.
-- **Deleting a member** — `R` marks it for removal; the archive on disk is
-  untouched until you write. Because a delete is an edit to the container's
-  index, dropping a 500 MB member never extracts it.
-- **Writing back** — `:archive write` replaces the archive: untouched members are
-  carried across without being recompressed, the result is verified by reading it
-  back, and only then renamed over the original. **A failed write can't damage
-  the original** — nothing touches it until that rename. Archives up to
-  `[archive] snapshot_max_mb` are also copied into the graveyard first, so
-  `:undo` can bring the old one back. An archive that another program rebuilt,
-  replaced or changed on disk since you entered it, or while the write runs,
-  isn't written, so nothing it put there is lost and no member gets another
-  one's contents. One you opened by a symlink is written where it is, and the
-  link stays. A write keeps the archive's mode, and its owner and group where
-  you may set those. Your changes stay pending: copy your changed files out,
-  `:archive unmount` it, and enter it again. One whose contents are the same,
-  only touched or copied over itself, is written. `:archive discard` throws the
-  pending changes away instead; unmounting a changed archive offers to write it
-  first: `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts
-  it and drops the changes, or asks again when another change was saved meanwhile. `Q`, `ZZ` and `:q` warn before dropping unwritten
-  changes, and `spyc shutdown`'s question names the archives. `:upgrade`, and
-  the first `^d` after you start spyc or run `spyc -r`, which moves spyc into a
-  jar of its own, would drop them too, so each asks first (`[y/N]`); after that
-  a `^d` keeps them. A yes drops the changes there were when spyc asked. Once it
-  has written an archive, spyc reads it again, for a moment or, for a large
-  `.tar.gz`, longer. Until that is done something may have been saved that the
-  write didn't take, so each of these asks then too: `pkg.zip, just written, may
-  have later changes`. An archive changed again since the question, as by an
-  agent saving a member while it waits or while spyc ends, isn't dropped: spyc
-  says on the terminal which folder it moved its extracted files to, the earlier
-  changes among them, under `~/.local/state/spyc/archives/`, with a list of the
-  changes in its `changes.txt`, which says of a file still being copied in that
-  its copy hadn't finished. The changes of a spyc that was killed, crashed
-  or lost its terminal are kept there by the next spyc you start, and so is what
-  you had saved in an editor still open on a member. Every start says so, and
-  `:events` says where, until you delete the folder: copy out what you need
-  first. While a write runs,
-  another write, a delete, rename or put into that archive, a discard, an
-  unmount and entering an archive inside it are refused until it finishes, and
-  a write is refused while a file is still being copied into the archive. What
-  was written isn't pending any more. An edit saved to an extracted copy
-  meanwhile, by an editor or an agent, that the write didn't take comes back
-  as a pending change once the write lands, and so does one saved while spyc
-  reads the archive again, or that an editor left open saves later. Of a member
-  saved both before that read and during it, the last save is the pending one,
-  and the earlier one is kept in a folder like those above. The path of an
-  extracted copy stays good for as long as the archive is open in spyc: a save
-  there after a write, or after `:archive discard`, is a pending change, even to
-  a member nobody has opened since. To one the write renamed it is a change
-  under the new name, and one the write removed is a file to add, as is one saved
-  after `R` and before the write. That file has the name the member had last, or,
-  when another member has it by then, the same with `-2` (`notes-2.txt`): spyc
-  says which, and the other member isn't touched. A file you bring in under a
-  member's old name has that path from then on. An archive with another one mounted inside it is written only once that one is
-  unmounted.
-- **Changing an archive** — `R` marks a member for removal, `p` puts an
-  inventory item in, `c` copies files in, `M` renames a member (an index edit, so
-  no bytes move however large it is), and `e` / `V` edit a member by extracting it
-  and opening your editor on that copy. A file you bring in is a member from that
-  moment — read it, edit it, rename it — and `R` on one takes it straight back out
-  rather than recording a removal, since the archive never held it. As on disk,
-  `c` over a file of the same name replaces it, while `c` over a directory or a
-  link and `p` over any name already there are refused; so is either under a
-  name a pending rename or delete still holds, until `:archive write`. A `p` or
-  `c` that fails part-way, as on a full disk, leaves nothing of that file pending,
-  and what it was to replace stays as it was. Everything
-  else stays pending until
-  `:archive write`; the suffix carries a `+2 ~1 -3` badge meanwhile, and each
-  changed member is marked in the listing's own status gutter — and the archive
-  file itself is marked `~` in the directory it lives in, so a container holding
-  unwritten changes is visible from outside it too. Inside, `~` is an edited
-  member, `+` added, `>` renamed — the same glyphs git changes use, because it's
-  the same question: what about this row isn't written yet. An edit made
-  outside spyc — by your editor, or by an agent in the pane — counts as a change
-  too, and shows in that badge: spyc compares each extracted file against what it
-  wrote, and watches the folder it extracts into, so the badge shows an edit as
-  it is saved, however many members the archive has. From outside the archive, where the badge isn't visible, `:archive info`
-  and `:archive list` name every mount carrying unwritten changes.
-- **The archive is still a file** — where it lives, `pkg.zip` can be yanked,
-  copied, renamed and deleted like anything else, mounted or not. Leaving one and
-  pressing `Enter` again re-enters it without re-reading it, so pending changes
-  survive the round trip. Deleting or moving the archive drops its mount with it —
-  unless it carries unwritten changes, which would then have nowhere to go.
-- **An archive inside an archive** — `Enter` on a member that is itself a
-  container walks into it, browsed at its own member path (`outer.zip/bundle.zip`)
-  while its bytes are read from the copy spyc extracted. Each level costs a full
-  copy of that container in staging, since bytes have to be a real file before
-  anything can read them, so `[archive] max_depth` (default 2) bounds it. Writing
-  the inner one leaves the outer with a pending change of its own — it says so,
-  and `:archive write` there puts it back. If the member is a symlink, the
-  written archive takes the link's place in the outer one, and the file it led to
-  isn't changed.
-- **Coming back to a place inside one** — a mark (`ma`), a harpoon slot (`Ha`)
-  and the session you quit from can all point inside an archive. Jumping to one
-  mounts the archive again on the way, so it doesn't matter that nothing has it
-  open — `spyc -r` puts you back where you left off, several directories deep in
-  a tarball. A second commander (`b`) that was inside one is the exception: the
-  split comes back, but parked on the directory holding the container with the
-  cursor on it, and says so.
-- **Not yet supported inside an archive** — creating an empty directory or a new
-  file, copying a whole directory *in* (only files, since the archive would keep
-  the name and lose what's under it), moving across the archive boundary in one
-  step, `:grep` and `F` are refused with a message rather than half-working, and
-  so are `gP` and `gS`: a project's home and start directory are real
-  directories.
-- **Shell commands run outside the archive** — a directory inside one isn't on
-  disk for a command to start in, so `!`, `;`, `$`, `:make` and `:exec` are
-  refused there, typed as a key or at the `:` prompt (`:!`, `:;`, `:!!`). Climb
-  out to the directory holding the archive and run them from there.
-- **An archive spyc can't write back** — one with duplicate member names, a
-  member skipped for an unsafe path, or a tar hardlink or device node, where
-  rewriting it would lose a member. The suffix shows `ro`, and each change is
-  refused when you make it, with that reason: `R` / `dd`, `M`, `p`, copying a
-  file in, and `e` / `V` on a member, or `v` in the pager showing one. The `.`
-  menu leaves those rows out. Reading, yanking and copying members out work as
-  they do anywhere else, and `:archive info` gives the reason in full. An edit
-  saved to an extracted copy outside spyc, by an agent, can't be refused: it
-  shows as pending, `:archive write` refuses it with the same reason, and
-  `:archive discard` drops it.
-- **An agent can read a member too** — MCP `get_file_content` resolves a path
-  inside a mount, reading the container in memory (or your not-yet-written edit,
-  if there is one), so asking the agent in the pane about the file you're looking
-  at works in here as well. `search_content` / `search_paths` say why they can't
-  instead of reporting "no matches" from walking a single binary file. The
-  worktree tools keep working too: they anchor on the project rather than on the
-  container, so an agent can still set up and tear down worktrees while you read a
-  tarball.
-- **Pane tabs and editors** — one opened in here starts in the directory holding
-  the archive (the outer one, when archives nest), since no program can start
-  inside one: `^a c` offers that directory, `e` and `V` open your editor there
-  on a copy of the member in a private folder of spyc's state directory, whose
-  saves spyc puts back into the mount as a pending edit (a member over 256 MiB
-  isn't opened in an editor), and a task moved to a tab with
-  `:task-to-pane` records it as the tab's directory, where `^a R` restarts it.
-  `Space n` offers it too, as a project is a real directory.
-- **`:archive`** — `info` (this mount, or what's mounted when you're outside one),
-  `list` (every mounted archive, dirty ones marked), `write` / `discard`,
-  `unmount` (drop it and its staged bytes), `cancel`. `write` and `discard` work
-  from outside a mount too: they take the archive under the cursor — the row
-  showing `~` — else the only one with changes, and name them rather than guess
-  when several do. Inside a mount, the `.` menu (or a right-click on a member)
-  ends with `:archive write` and `:archive discard` while it has changes,
-  `write` only where the archive can be written, and `:archive unmount`; a
-  row runs as typing its command does, and none shows while a write of that
-  archive runs.
+- A **member** is a file or directory inside an archive.
+- An archive is **mounted** while spyc has it open. It stays mounted when you
+  climb out of it.
+- An **extracted copy** is the file spyc unpacks a member into.
+- A **pending change** is one that isn't in the archive file yet.
+  `:archive write` puts it there. Some of spyc's messages call it an unwritten
+  change.
+
+Other words, such as inventory and harpoon, are in the
+[glossary](../GLOSSARY.md).
+
+## Open an archive
+
+Press `Enter` on the archive. This works for `.zip`, `.tar`, `.tar.gz` and
+`.tar.zst`, and for formats built on zip, such as `.jar`, `.whl`, `.epub` and
+`.apk`. To climb back out to the archive file, press `u` or `-`, or type
+`:cd ..`.
+
+The rows are the archive's own members, with their real sizes, modification
+times and permissions. Sorting, `=` filters, picks, search and the cursor all
+work as they do in a directory.
+
+spyc browses the whole zip family by reading the archive's index, its list of
+members. So nothing is extracted when you enter one, not even from an archive of
+several gigabytes. A member is extracted only when you open it. Its copy goes in
+a temporary directory, which spyc removes when it ends.
+
+### Compressed tars
+
+A `.tar.gz` or `.tar.zst` is different. spyc can't list one without
+decompressing all of it, so it extracts the members as it reads.
+
+- `[archive] extract_budget_mb` is the most it may extract, 512 by default.
+  spyc refuses to mount an archive that needs more, rather than fill the disk.
+- `:archive cancel` stops one that is taking too long.
+
+### Leave and come back
+
+An archive stays mounted when you leave it. `Enter` takes you back in without
+reading it again, and your pending changes are still there.
+
+You can also come back to a place inside an archive by a mark (`ma`), by a
+harpoon slot (`Ha`) or by restoring the session you quit from. spyc mounts the
+archive again on the way, so it doesn't have to be open. `spyc -r` puts you back
+where you left off, even several directories deep in a tarball.
+
+There is one exception. If the second column (`b`) was inside an archive, the
+split comes back, but `b` shows the directory that holds the archive, with the
+cursor on it. spyc says so.
+
+### What spyc warns you about
+
+When spyc mounts an archive, it reports anything odd in it. `:archive info` has
+the full list:
+
+- unsafe member paths, such as `../…`, or one that claims spyc's own `.spyc`
+  directory
+- symlinks that point out of the archive, in a compressed tar
+- duplicate names, in a tar
+- names that differ only by case or by how an accent is composed (each is still its
+  own file)
+- encrypted members
+- an index that spyc cut short because it reached its limit
+
+## Read a member
+
+- `Enter` extracts that one member and opens it in the pager.
+- `D` extracts it and shows it in the top pane, as it does any file: in the hex
+  view if it's a binary, or in `$PAGER` if it's too big to load.
+- `D` on the archive itself shows the archive's raw bytes, so the hex view is
+  never more than one key away.
+
+## Copy members out
+
+- `y` yanks a member into the inventory with its contents, so `p` outside the
+  archive writes a real file.
+- `c` copies members out.
+- `^a P` pipes a member to the pane.
+- `:filetype` and `L` report on members.
+
+Each of these extracts what it needs first, and nothing else.
+
+The inventory remembers a yanked member by its path inside the archive, such as
+`pkg.zip/src/main.rs`. So the member's row shows as taken, and yanking it again
+refreshes the same entry. `p` gives the file the last part of that path as its
+name, as for any other yank. The inventory never holds the path of an extracted
+copy, which would be gone after the session.
+
+## Change an archive
+
+| Key | What it does |
+|---|---|
+| `R` | Marks a member for removal |
+| `M` | Renames a member |
+| `e` or `V` | Extracts a member and opens your editor on that copy |
+| `c` | Copies files in |
+| `p` | Puts an inventory item in |
+
+The changes stay pending, and the archive on disk stays as it is, until you run
+`:archive write`.
+
+`R` and `M` change only the archive's index. So renaming moves no bytes, however
+large the member is, and removing a 500 MB member never extracts it.
+
+A file you bring in is a member from that moment. You can read it, edit it and
+rename it. `R` takes it straight back out and records no removal, since the
+archive never held it.
+
+### See what is pending
+
+- The status bar shows a count of the changes, such as `+2 ~1 -3`.
+- In the list, each changed member has a mark: `~` for edited, `+` for added,
+  `>` for renamed. Git changes have the same marks, because they answer the same
+  question: what about this row isn't written yet?
+- In the directory where the archive lives, the archive's own row has a `~`.
+- Outside the archive, where you can't see the count, `:archive info` and
+  `:archive list` name every mounted archive with pending changes.
+
+An edit made outside spyc is a change too, whether your editor or an agent in
+the pane made it. spyc compares each extracted copy with what it wrote there, and
+it watches the directory it extracts into. So the count shows an edit as it is
+saved, however many members the archive has.
+
+### Changes spyc refuses
+
+As on disk, `c` over a file of the same name replaces it. spyc refuses:
+
+- `c` over a directory or a link
+- `p` over any name already there
+- `c` or `p` under a name that a pending rename or delete still holds, until
+  `:archive write`
+
+If a `p` or `c` fails part-way, as on a full disk, nothing of that file is
+pending. What it was to replace stays as it was.
+
+## Write your changes
+
+`:archive write` replaces the archive:
+
+1. spyc makes the new archive. It carries members you haven't touched across
+   without compressing them again.
+2. It reads the new archive back to check it.
+3. It renames the new archive over the original.
+
+**A failed write can't damage the original.** Nothing touches it until that
+rename. What was written isn't pending any more.
+
+- An archive no larger than `[archive] snapshot_max_mb` is copied into the
+  graveyard first. To bring the old one back, move or rename the new one, then use
+  `:undo`. It never replaces a file that is there.
+- The new archive keeps the old one's mode. It keeps the owner and group too,
+  where you may set those.
+- If you opened the archive by a symlink, spyc writes it where it is, and the
+  link stays.
+
+You can write or discard changes from outside the archive too. spyc takes the
+archive under the cursor if it has changes, which is when its row shows `~`.
+Otherwise it takes the only archive with changes. When several have changes, it
+doesn't guess.
+
+### While a write runs
+
+spyc refuses these until the write finishes:
+
+- another write of that archive
+- deleting or renaming a member, or bringing a file in
+- `:archive discard` and `:archive unmount`
+- entering an archive inside it
+
+It also refuses a write while a file is still being copied into the archive.
+
+### Discard or unmount
+
+`:archive discard` throws the pending changes away.
+
+`:archive unmount` closes the archive and drops its extracted copies. If it has
+pending changes, spyc offers to write them first:
+
+- `Y` writes them and leaves the archive mounted, so unmount it again.
+- `n` unmounts it and drops the changes. If another change was saved in the
+  meantime, spyc asks again.
+
+## Leave spyc with pending changes
+
+- `Q`, `ZZ` and `:q` warn you before they drop pending changes.
+- `spyc shutdown` names the archives in its question.
+- `:upgrade` would drop the changes, so it asks first (`[y/N]`).
+- The first `^d` after you start spyc or run `spyc -r` would drop them too, and
+  asks in the same way. It moves spyc into a [jar](pane.md#tabs-in-jars) of its
+  own, a small process that outlives your terminal. After that, `^d` keeps the
+  changes.
+
+If you say yes, spyc drops the changes there were when it asked.
+
+**Just after a write**, spyc reads the archive again. That takes a moment, or
+longer for a large `.tar.gz`. Until it's done, something may have been saved that
+the write didn't take. So each of these asks then too: `pkg.zip, just written,
+may have later changes`.
+
+### Changes spyc keeps for you
+
+spyc keeps some changes in a directory under `~/.local/state/spyc/archives/`:
+
+- **The archive changed again after the question.** An agent may save a member
+  while the question waits, or while spyc ends. Then spyc doesn't drop that
+  archive's changes. It moves the extracted copies, with the earlier changes
+  among them, and says on the terminal where they are.
+- **spyc was killed, crashed or lost its terminal.** The next spyc you start keeps
+  its changes there. It also keeps what you had saved in an editor that was still
+  open on a member.
+
+`changes.txt` in that directory lists the changes. If a file was still being
+copied into the archive, the list says that its copy hadn't finished.
+
+Every time spyc starts, it says that there are kept changes, and `:events` says
+where. That goes on until you delete the directory, so copy out what you need
+first.
+
+## When another program changes the archive
+
+Another program may rebuild, replace or change an archive while you have it
+mounted. You still see the list spyc read as you entered it.
+
+- **Members spyc had already extracted** open as they were.
+- **Other members** are refused, whether you open, page, yank, copy or edit them.
+  spyc says `pkg.zip was changed on disk`, and tells you to `:archive unmount` it
+  and open it again.
+- **`:archive write`** is refused, also when the archive changes while the write
+  runs. So nothing the other program put there is lost, and no member gets
+  another one's contents. Your changes stay pending. Copy your changed files out,
+  `:archive unmount` the archive and enter it again.
+
+If the archive's contents are the same, because it was only touched or copied over
+itself, spyc reads and writes it as before.
+
+## Archives spyc can't write back
+
+spyc doesn't write an archive when that would lose a member. These are read-only:
+
+- a tar with duplicate member names
+- an archive with a member that spyc skipped for an unsafe path
+- a tar with a hardlink or a device node
+
+spyc doesn't notice duplicate names in a zip. It shows the last member of that
+name, and a write drops the others.
+
+For a read-only archive the status bar shows `ro`, and `:archive info` gives the
+reason in full. Reading, yanking and copying members out work as they do anywhere
+else.
+
+spyc refuses each change when you make it, and gives that reason: `R` or `dd`,
+`M`, `p`, copying a file in, `e` or `V` on a member, and `v` in the pager that
+shows one. The `.` menu leaves those rows out.
+
+spyc can't refuse an edit that an agent saves to an extracted copy, outside spyc.
+That edit shows as pending. `:archive write` refuses it with the same reason, and
+`:archive discard` drops it.
+
+## An archive inside an archive
+
+`Enter` on a member that is itself an archive walks into it. You browse it at its
+own path, such as `outer.zip/bundle.zip`.
+
+spyc reads the inner archive from an extracted copy, since its bytes have to be a
+real file first. So each level needs disk space for a full copy of that archive.
+`[archive] max_depth` limits the levels, 2 by default.
+
+- Writing the inner archive makes a pending change in the outer one. spyc says so,
+  and `:archive write` there puts it back.
+- You can write the outer archive only once the inner one is unmounted.
+- If the inner archive is a symlink, the one you write takes the link's place in
+  the outer archive. The file the link led to isn't changed.
+
+## What you can't do inside an archive
+
+spyc refuses these with a message, rather than half do them:
+
+- making an empty directory or a new file
+- copying a whole directory in, not just files, since the archive would keep the
+  directory's name and lose what is under it
+- moving something into or out of the archive in one step
+- `:grep` and `F`
+- `gP` and `gS`, because a project's home and start directory are real directories
+- shell commands: `!`, `;`, `$`, `:make` and `:exec`, as a key or at the `:` prompt
+  (`:!`, `:;`, `:!!`)
+
+A directory inside an archive isn't on disk, so a command can't start in it. Climb
+out to the directory that holds the archive and run the command there.
+
+## Tabs, editors and projects
+
+No program can start inside an archive. So these use the directory that holds it,
+which is the outer archive's when one is inside another:
+
+- `^a C` offers that directory for the new tab.
+- `Space n` offers it for the new project, which needs a real directory.
+- `e` and `V` start your editor there.
+- `:task-to-pane` records it as the directory of the task's new tab, and `^a R`
+  restarts the tab there.
+
+Your editor opens a copy of the member in a private directory, inside spyc's state
+directory. When you save, spyc puts the edit back into the archive as a pending
+change. It doesn't open a member over 256 MiB in an editor.
+
+## What an agent can do
+
+- `get_file_content`, one of spyc's MCP tools, reads a member. It gives your
+  pending edit if there is one, and otherwise reads the archive in memory. So you
+  can ask the agent in the pane about the file you're looking at.
+- `search_content` and `search_paths` can't search inside an archive. They say
+  why, instead of reporting "no matches" from one binary file.
+- The worktree tools keep working, because they go by the project and not by the
+  archive. An agent can still set up and remove worktrees while you read a tarball.
+
+## The archive file itself
+
+In the directory where it lives, you can yank, copy, rename or delete `pkg.zip`
+like any other file, mounted or not.
+
+Deleting or moving a mounted archive unmounts it too. spyc refuses that while the
+archive has pending changes, which would have nowhere to go.
+
+## The `:archive` commands
+
+| Command | What it does |
+|---|---|
+| `:archive info` | Describes this archive, or lists what is mounted when you're outside one |
+| `:archive list` | Lists every mounted archive and marks those with pending changes |
+| `:archive write` | [Writes the pending changes](#write-your-changes) |
+| `:archive discard` | Throws the pending changes away |
+| `:archive unmount` | [Closes the archive](#discard-or-unmount) and drops its extracted copies |
+| `:archive cancel` | Stops reading an archive |
+
+Inside an archive, the `.` menu ends with up to three of these commands, and so
+does a right-click on a member. A row does what typing its command does.
+
+- `:archive write` is there while the archive has changes and can be written.
+- `:archive discard` is there while it has changes.
+- `:archive unmount` is there with or without changes.
+- While a write of that archive runs, none of the three is there.
+
+## Rare cases
+
+### One archive by different paths
+
+`:cd` reaches the same archive whatever path you give, also through a symlinked
+directory or a `..`: `:cd ~/link/pkg.zip` or `:cd ../pkg.zip`. When you climb
+out, the cursor is on the archive's row, and the row shows the `~` of a pending
+change. When you go back in, the change is still there. `:cd ..` climbs inside an
+archive as it does in a directory.
+
+### Opening an archive while spyc reads it
+
+spyc reads an archive once, however often you ask. If you press `Enter` on it
+again while it is being read, or from another column or project, that waits for the
+same read.
+
+### Saving an extracted copy around a write
+
+An editor or an agent may keep a member's extracted copy open for a long time. The
+path of that copy stays good for as long as the archive is mounted.
+
+**During a write.** The write may not take an edit that is saved while it runs. That
+edit is pending again once the write lands. So is one saved while spyc reads the
+archive again, or one that an editor you left open saves later. If a member was
+saved both before that read and during it, the last save is the pending one. spyc
+puts the earlier one in a directory like
+[those above](#changes-spyc-keeps-for-you).
+
+**After a write or `:archive discard`.** A save is a pending change, even to a
+member that nobody has opened since.
+
+**When the member was renamed or removed:**
+
+- If the write renamed the member, the save is a change under the new name.
+- If the write removed it, the save is a file to add. So is one saved after `R` and
+  before the write.
+- The file to add has the last name the member had. If another member has that name
+  by then, it gets the same name with `-2`, such as `notes-2.txt`. spyc says which,
+  and doesn't touch the other member.
+- If you bring in a file under a member's old name, that path is the new file's from
+  then on.

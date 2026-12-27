@@ -144,8 +144,12 @@ From 3.0, each tab's program, each `!` capture and each task runs in a
 `spyc-jar`: a small process that holds the program and its terminal, and
 outlives spyc, so a crash, `^d` or an upgrade doesn't end your programs.
 After `^d`, spyc itself runs in a jar of its own, a session, which
-`spyc attach` brings back to a terminal. The protocol, and every rule
-below in detail, is in [`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md).
+`spyc attach` brings back to a terminal. What a jar is, in brief, is in
+[`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md). Who may connect to one and the
+threat model, in detail, are in
+[`docs/architecture/jars/security.md`](docs/architecture/jars/security.md),
+and the protocol is in
+[`docs/architecture/jars/wire-v1.md`](docs/architecture/jars/wire-v1.md).
 
 ### Where jars listen, and who may connect
 

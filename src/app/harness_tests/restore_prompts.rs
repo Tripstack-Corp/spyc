@@ -276,6 +276,7 @@ fn a_tab_held_for_its_prompt_is_not_forked() {
             "claude",
             &format!("{program} \"fix the tests\""),
         )]));
+        app.state.note_flash_drawn();
         app.fork_active_tab();
         assert_eq!(tabs(&mut app).tabs().len(), 1);
         let flash = app.flash_text().unwrap_or_default();

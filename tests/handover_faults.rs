@@ -88,6 +88,8 @@ mod restart;
 #[path = "handover_faults/foreground.rs"]
 mod foreground;
 
+#[path = "handover_faults/about_to_keep.rs"]
+mod about_to_keep;
 #[path = "handover_faults/kept_for_later.rs"]
 mod kept_for_later;
 
@@ -149,6 +151,9 @@ mod left_for_later;
 
 #[path = "handover_faults/release.rs"]
 mod release;
+
+#[path = "handover_faults/answered_first.rs"]
+mod answered_first;
 
 #[path = "handover_faults/ended_tab.rs"]
 mod ended_tab;

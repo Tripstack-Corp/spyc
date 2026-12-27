@@ -250,8 +250,12 @@ impl App {
         let mut dirs: Vec<PathBuf> = changes
             .iter()
             .filter_map(|change| match change {
-                PendingChange::Add { archive, inner }
-                | PendingChange::Replace { archive, inner } => {
+                PendingChange::Add { archive, place, .. } => {
+                    let mount = self.state.mounts.get(archive)?;
+                    let bytes = mount.staging_root.join(place);
+                    bytes.parent().map(Path::to_path_buf)
+                }
+                PendingChange::Replace { archive, inner } => {
                     let mount = self.state.mounts.get(archive)?;
                     let bytes = mount.staging_root.join(mount.place_of(inner));
                     bytes.parent().map(Path::to_path_buf)
@@ -281,7 +285,7 @@ impl App {
                         .mounts
                         .get(&archive)
                         .filter(|mount| mount.journal.is_addition(&inner))
-                        .map(|mount| mount.staging_root.join(&inner));
+                        .map(|mount| mount.staging_root.join(mount.journal.place_of(&inner)));
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
                         let at = mount.staging_root.join(mount.place_of(&inner));
                         self.runtime.archive_shared.copies.let_go(&at);
@@ -305,12 +309,16 @@ impl App {
                 }
                 // A file copied in over one copied in before, or over a member
                 // replaced before, is still the one change.
-                PendingChange::Add { archive, inner } => {
+                PendingChange::Add {
+                    archive,
+                    inner,
+                    place,
+                } => {
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
                         if mount.journal.is_addition(&inner) {
                             replaced += 1;
                         } else {
-                            mount.journal.add(inner);
+                            mount.journal.add_at(inner, place);
                             added += 1;
                         }
                     }

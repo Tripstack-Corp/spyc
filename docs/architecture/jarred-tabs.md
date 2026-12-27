@@ -2,6 +2,10 @@
 
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's side of a jar.
 
+This page is for changing how spyc uses its jars. What a jar is and promises
+any client is in [the jar's overview](../JAR_PROTOCOL.md) and the pages it links
+to.
+
 ## spyc upgrades its jars one at a time, between turns
 
 A jar replaces its binary only when spyc asks (R33), and spyc asks only for its
@@ -301,6 +305,11 @@ setting alike: nothing decides what a build does by its version
   one that refused its first owner with reason 0, which a jar gives an owner
   only where its program's start made no process, as in a directory that has
   gone (`a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start`).
+  So does the exit status of one that ended as its own start failed, as with no
+  thread for it, whatever was read of its refusal (#2698,
+  `a_jar_ends_with_a_failure_only_where_its_program_didnt_start`). A jar with
+  no thread for the start's connection closes it and runs on, and is asked
+  again.
   Nothing else calls `Forget::nothing_ran`.
   A start refused beside the tab's program, or what it left, started nothing,
   so its stand-in looks on for that program (`JarFacts::looks_for`, #1910),

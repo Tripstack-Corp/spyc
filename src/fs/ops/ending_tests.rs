@@ -7,6 +7,7 @@ use super::*;
 use crate::fork_lock::Fork as _;
 use crate::signals_elsewhere::SignalsElsewhere;
 use libc::{SIGHUP, SIGTERM};
+use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 /// Which copy the process makes, and the folder it makes it in.
@@ -75,6 +76,35 @@ fn while_it_cant_go(dest: &Path, signals: &[libc::c_int]) {
     std::thread::sleep(crate::patience::HANG_GUARD);
 }
 
+/// Any lock that spyc's threads share, the one for memory among them.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The signal comes to a thread that has a lock, halfway in the restore, which wants
+/// it next.
+fn with_a_lock_held() {
+    let (halfway, at_it) = std::sync::mpsc::channel();
+    let (locked, held) = std::sync::mpsc::channel();
+    // Started here, where nothing keeps the signals off.
+    std::thread::spawn(move || {
+        at_it.recv().unwrap();
+        let has_it = LOCK.lock().unwrap();
+        locked.send(()).unwrap();
+        signal_here(SIGHUP);
+        drop(has_it);
+    });
+    std::thread::spawn(|| {
+        std::thread::sleep(crate::patience::HANG_GUARD);
+        eprintln!("panicked: the restore waits for good");
+        // SAFETY: `_exit` runs nothing more.
+        unsafe { libc::_exit(1) }
+    });
+    meanwhile("restore.halfway", move || {
+        halfway.send(()).unwrap();
+        held.recv().unwrap();
+        drop(LOCK.lock().unwrap());
+    });
+}
+
 /// Have the copy of `case` end spyc as it gets to a moment.
 fn end_it(case: &str, dest: PathBuf) {
     match case {
@@ -117,6 +147,42 @@ fn end_it(case: &str, dest: PathBuf) {
             std::thread::sleep(crate::patience::HANG_GUARD);
             panic!("the quit waits for good");
         }),
+        "closed" => halfway(move || {
+            let folder = folders(&dest).pop().expect("a copy runs");
+            let closed = fs::Permissions::from_mode(0o555);
+            fs::set_permissions(folder.parent().unwrap(), closed)?;
+            signal(SIGHUP);
+            std::thread::sleep(crate::patience::HANG_GUARD);
+            Ok(())
+        }),
+        "no room" => halfway(move || {
+            let made = folders(&dest).pop().expect("a copy runs");
+            assert!(made.is_file(), "premise: {}", made.display());
+            signal(SIGHUP);
+            std::thread::sleep(crate::patience::HANG_GUARD);
+            Ok(())
+        }),
+        #[cfg(target_os = "macos")]
+        "beside" | "undeletable" => {
+            let denies = match case {
+                "beside" => "everyone deny add_subdirectory,delete_child",
+                _ => "everyone deny delete_child",
+            };
+            for at in [dest.join("from/sub"), dest.join("from")] {
+                fs::create_dir_all(&at).unwrap();
+                let mut chmod = std::process::Command::new(crate::fork_lock::tool("chmod"));
+                chmod.args(["+a", denies]);
+                assert!(chmod.arg(&at).fork_status().unwrap().success());
+            }
+            let beside = case == "beside";
+            halfway(move || {
+                let made = folders(&dest).pop().expect("a copy runs");
+                assert_eq!(made.is_file(), beside, "premise: {}", made.display());
+                signal(SIGHUP);
+                std::thread::sleep(crate::patience::HANG_GUARD);
+                Ok(())
+            });
+        }
         "a child" => halfway(move || {
             let before = folders(&dest);
             // SAFETY: the child calls nothing but the handler, whose calls are all
@@ -144,6 +210,7 @@ fn end_it(case: &str, dest: PathBuf) {
             signal(SIGHUP);
             std::thread::sleep(A_WHILE);
         }),
+        "restoring, a lock held" => with_a_lock_held(),
         "restoring, itself" => meanwhile("restore.halfway", || signal_here(SIGHUP)),
         "restored" => meanwhile("copy.folder-going", || {
             signal(SIGHUP);
@@ -222,6 +289,14 @@ fn a_restore_cut_short_leaves_nothing() {
     assert_eq!(left_by_a_restore("restoring"), (vec![], BY_HANGUP));
 }
 
+/// The handler leaves the end to the restore, so that the thread it stopped goes on and
+/// lets its lock go.
+#[test]
+fn a_restore_cut_short_never_waits_for_the_thread_the_signal_stopped() {
+    let left = left_by_a_restore("restoring, a lock held");
+    assert_eq!(left, (vec![], BY_HANGUP));
+}
+
 /// The handler would wait there for the thread it stopped: the signal waits instead,
 /// until the restore is done.
 #[test]
@@ -260,10 +335,14 @@ fn a_copying_process() {
 /// The folders left by the process that copies a folder with a file and another
 /// folder in it, ended as `case` says, with its exit status.
 fn left_by(case: &str) -> (Vec<PathBuf>, Option<i32>) {
-    let tmp = tempfile::tempdir().unwrap();
-    let from = tmp.path().join("from");
+    left_by_a_copy_in(tempfile::tempdir().unwrap().path(), case)
+}
+
+/// [`left_by`], both folders in `tmp`.
+fn left_by_a_copy_in(tmp: &Path, case: &str) -> (Vec<PathBuf>, Option<i32>) {
+    let from = tmp.join("from");
     fs::create_dir_all(from.join("sub")).unwrap();
-    fs::create_dir(tmp.path().join("dest")).unwrap();
+    fs::create_dir(tmp.join("dest")).unwrap();
     fs::write(from.join("a.txt"), "all of it\n").unwrap();
     fs::write(from.join("sub/b.txt"), "all of it\n").unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -271,11 +350,11 @@ fn left_by(case: &str) -> (Vec<PathBuf>, Option<i32>) {
         .args(["--nocapture", "--test-threads=1"])
         .envs((!case.starts_with(NEVER_GOES)).then_some((UNTIMED, "1")))
         .env(CASE, case)
-        .env(AT, tmp.path())
+        .env(AT, tmp)
         .fork_output()
         .unwrap();
     for file in ["a.txt", "sub/b.txt"] {
-        let arrived = fs::read_to_string(tmp.path().join("dest/from").join(file));
+        let arrived = fs::read_to_string(tmp.join("dest/from").join(file));
         assert!(
             arrived.is_err() || arrived.unwrap() == "all of it\n",
             "{file}"
@@ -283,7 +362,7 @@ fn left_by(case: &str) -> (Vec<PathBuf>, Option<i32>) {
     }
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(!said.contains("panicked"), "{case}: {said}");
-    (folders(&tmp.path().join("dest")), out.status.code())
+    (folders(&tmp.join("dest")), out.status.code())
 }
 
 const BY_HANGUP: Option<i32> = Some(128 + SIGHUP);
@@ -321,6 +400,44 @@ fn a_folder_that_never_goes_is_left_after_a_second() {
     ] {
         let (left, ended) = left_by(case);
         assert_eq!((left.len(), ended), (1, status), "{case}");
+    }
+}
+
+/// One that can't go at all, as its place was closed to writing, keeps its mark, and
+/// goes with a later copy.
+#[test]
+fn a_folder_that_cant_go_as_spyc_ends_goes_with_a_later_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (left, status) = left_by_a_copy_in(tmp.path(), "closed");
+    assert_eq!((left.len(), status), (1, BY_HANGUP), "{left:?}");
+    let within = left[0].parent().unwrap();
+    fs::set_permissions(within, fs::Permissions::from_mode(0o755)).unwrap();
+    copy_selection_to(&[&tmp.path().join("from")], &tmp.path().join("dest")).unwrap();
+    assert_eq!(folders(&tmp.path().join("dest")), [] as [PathBuf; 0]);
+}
+
+/// The hidden file of a copy to a path with room for that and for no folder with the
+/// mark in it.
+#[test]
+fn a_copy_to_a_path_too_long_for_a_folder_leaves_nothing_with_a_closed_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Less `/dest/from` and `/sub`, there are 24 and 20 bytes for a name.
+    let deep = super::given_tests::deep(tmp.path(), libc::PATH_MAX as usize - 36);
+    assert_eq!(left_by_a_copy_in(&deep, "no room"), (vec![], BY_HANGUP));
+}
+
+/// The hidden file of a copy to a folder that takes no other folder, and the folder in
+/// one that lets nothing in it be removed.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_copy_to_a_narrow_folder_leaves_nothing_there_with_a_closed_terminal() {
+    for case in ["beside", "undeletable"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let left = left_by_a_copy_in(tmp.path(), case);
+        let mut chmod = std::process::Command::new(crate::fork_lock::tool("chmod"));
+        let chmod = chmod.args(["-R", "-N"]).arg(tmp.path());
+        assert!(chmod.fork_status().unwrap().success());
+        assert_eq!(left, (vec![], BY_HANGUP), "{case}");
     }
 }
 

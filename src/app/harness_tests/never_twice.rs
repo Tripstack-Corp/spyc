@@ -14,13 +14,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod earlier;
+mod ended_elsewhere;
 mod exited;
 mod failed_first;
 mod files_gone;
 mod landed;
+mod leaves_running;
 mod left_to_end;
 mod let_go;
 mod looks_first;
+mod no_thread_left;
 mod nothing_left;
 mod refused_token;
 mod refuted;

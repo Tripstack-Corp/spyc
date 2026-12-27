@@ -33,7 +33,7 @@ use crate::app::App;
 use crate::app::archive_ops::ArchiveOutcome;
 use crate::app::archive_route::PendingChange;
 use crate::archive::Change;
-use crate::archive::index::STAGING_RESERVED;
+use crate::archive::index::{STAGING_RESERVED, inner_of_staged};
 use crate::archive::journal::StagedStats;
 use crate::archive::mount::ArchiveMount;
 use crate::archive::write::Sums;
@@ -184,8 +184,9 @@ impl App {
         // A file brought in before has its record, and a new one gets its own only
         // once its copy landed (`App::record_staged_additions`).
         let recorded = |at: &Path| {
-            let rel = at.strip_prefix(staging).ok().and_then(Path::to_str);
-            rel.is_some_and(|rel| mount.staged.contains_key(rel))
+            let rel = at.strip_prefix(staging).ok().map(inner_of_staged);
+            let inner = rel.and_then(Path::to_str);
+            inner.is_some_and(|inner| mount.staged.contains_key(inner))
         };
         copies.lock().extend(places().into_iter().map(|at| Coming {
             copy,
@@ -221,14 +222,14 @@ impl App {
                 continue;
             };
             let rel = at.strip_prefix(&staging).unwrap_or(&at);
-            let added = rel.to_string_lossy();
+            let added = mount.journal.addition_at(rel).map(str::to_string);
             let found = private::look(&at)
                 .ok()
                 .filter(|found| there || named_in_another_case(mount, rel, found.ino()).is_none());
-            if mount.journal.is_addition(&added) {
+            if let Some(added) = added {
                 if found.is_none() {
                     mount.journal.forget_addition(&added);
-                    mount.staged.remove(&*added);
+                    mount.staged.remove(&added);
                 }
             } else if let Some(inner) = mount.placed_at(rel).map(|entry| entry.inner.clone())
                 && !found.is_some_and(|found| {
@@ -354,12 +355,15 @@ impl App {
             return;
         };
         let was = brought_back(mount, &mut held.copies);
+        let mut places = mount.places();
         let copies = held.copies.drain(..).map(|copy| {
             let member = mount.index.get(&copy.inner).is_some_and(|_| !copy.gone);
             let to = if copy.gone && copy.earlier {
                 copy.rel.clone()
-            } else {
+            } else if member {
                 mount.place_of(&copy.inner)
+            } else {
+                places.place(&copy.inner)
             };
             (copy, member, mount.staging_root.join(to))
         });
@@ -398,7 +402,8 @@ impl App {
             if member {
                 mount.journal.replace(&copy.inner);
             } else {
-                mount.journal.add(&copy.inner);
+                let place = to.strip_prefix(&mount.staging_root).unwrap_or(&to);
+                mount.journal.add_at(&copy.inner, place.to_path_buf());
             }
             pending.push(copy.inner);
         }

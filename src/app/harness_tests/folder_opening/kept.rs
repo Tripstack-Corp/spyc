@@ -154,6 +154,27 @@ fn a_copy_whose_extraction_fails_keeps_its_picks() {
     });
 }
 
+/// No thread is to be had to read the members on, so nothing is copied.
+#[test]
+fn a_copy_whose_extraction_gets_no_thread_keeps_its_picks() {
+    with_loop(|on| {
+        let root = on.here.parent().unwrap().to_path_buf();
+        std::fs::create_dir(root.join("to")).unwrap();
+        let archive = on.here.join("pkg.zip");
+        build_zip(&archive);
+        mount_inline(&mut on.app, &archive, &root.join("staging"));
+        on.app.state.chdir(&archive).unwrap();
+        pick(on, "README.md");
+        assert_eq!(picks(on), 1, "premise");
+        crate::threads::with_no_threads(|| {
+            on.keys(&format!("c{}\n", root.join("to").display()));
+            says(on, "no thread could be started for it");
+        });
+        assert!(!root.join("to/README.md").exists(), "premise");
+        assert_eq!(picks(on), 1, "{:?}", on.said());
+    });
+}
+
 /// What the user picks as a copy runs is for what they do next, so that copy's
 /// failure adds nothing to it. One of the file under the cursor picks nothing.
 #[test]

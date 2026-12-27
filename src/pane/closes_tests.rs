@@ -67,3 +67,58 @@ fn a_close_whose_thread_panics_holds_no_wait() {
     assert!(thread.join().is_err());
     assert_eq!(closes.wait(), [] as [Unseen; 0]);
 }
+
+/// With no thread to be had for it, a close kills its program at once and
+/// names it, as nobody saw its end.
+#[test]
+fn a_close_with_no_thread_to_be_had_kills_and_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let closes = Closes::default();
+    let host = deaf(dir.path());
+    let ran = dir.path().join("ran");
+    crate::patience::until("the program to run", Duration::from_millis(10), || {
+        std::fs::read_to_string(&ran).is_ok_and(|s| s.ends_with('\n'))
+    });
+    let pid = host.process_id().expect("it runs");
+    crate::threads::with_no_threads(|| {
+        closes.end_off_loop(Duration::from_mins(1), "tab x".into(), host.into());
+    });
+    assert_eq!(closes.going(), [] as [String; 0]);
+    let named = closes.wait();
+    assert!(
+        named.len() == 1 && named[0].what.contains("tab x"),
+        "{named:?}"
+    );
+    let pid = i32::try_from(pid).unwrap();
+    crate::patience::until("its end", Duration::from_millis(5), || {
+        !crate::running::runs(pid)
+    });
+}
+
+/// With no thread to ask its host on, a tab there is named as one that may
+/// run on.
+#[test]
+fn a_tab_on_another_host_with_no_thread_to_ask_there_is_named() {
+    let saved = crate::state::sessions::SavedRemote {
+        host: "buildbox".into(),
+        instance: "5d41402abc4b2a76".into(),
+        socket: "/run/user/1000/spyc/j.sock".into(),
+    };
+    let far = super::FarTab::from_saved(
+        "tab",
+        &saved,
+        std::path::Path::new("~/src"),
+        crate::state::sessions::SavedProgramState::Running,
+    );
+    let closes = Closes::default();
+    crate::threads::with_no_threads(|| closes.end_far("tab x".into(), far));
+    assert_eq!(closes.going(), [] as [String; 0]);
+    let named = closes.wait();
+    assert!(
+        named.len() == 1
+            && named[0].what.contains("tab x")
+            && named[0].what.contains("buildbox")
+            && named[0].what.contains("no thread"),
+        "{named:?}"
+    );
+}

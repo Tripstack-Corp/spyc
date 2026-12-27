@@ -469,7 +469,7 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
     );
 }
 
-/// `JAR_PROTOCOL.md`'s version-1 text names every key a version-1 jar's
+/// `wire-v1.md`'s version-1 text names every key a version-1 jar's
 /// description carries, each in the list it belongs to, so a client knows
 /// what it may read: the `("key", …)` pairs `describe.rs` builds in the
 /// paragraph that lists a jar's keys, and those `held.rs` builds in "Contain,
@@ -480,10 +480,10 @@ fn the_protocol_names_every_key_a_jar_describes() {
     let doc = protocol_doc();
     let (_, rest) = doc
         .split_once("### What freezes for good")
-        .expect("premise: JAR_PROTOCOL.md has its version-1 sections' opening heading");
+        .expect("premise: wire-v1.md has its version-1 sections' opening heading");
     let (v1, _) = rest
         .split_once("### A jar's time limits")
-        .expect("premise: JAR_PROTOCOL.md has the heading that closes its version-1 sections");
+        .expect("premise: wire-v1.md has the heading that closes its version-1 sections");
     let mut keys = Vec::new();
     for (file, opening) in [
         (
@@ -539,7 +539,7 @@ fn the_protocol_names_every_key_a_jar_describes() {
 fn passage<'a>(text: &'a str, opening: &str) -> &'a str {
     let at = text
         .find(opening)
-        .unwrap_or_else(|| panic!("premise: JAR_PROTOCOL.md's version-1 text has {opening:?}"));
+        .unwrap_or_else(|| panic!("premise: wire-v1.md's version-1 text has {opening:?}"));
     let rest = &text[at..];
     let end = [rest.find("\n\n"), rest.find("\n- ")]
         .into_iter()
@@ -568,10 +568,11 @@ fn unique_rows<K: Ord + std::fmt::Debug, V>(
     map
 }
 
-/// `docs/JAR_PROTOCOL.md`, read whole.
+/// `docs/architecture/jars/wire-v1.md`, version 1's text, read whole.
 fn protocol_doc() -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/JAR_PROTOCOL.md"))
-        .expect("premise: docs/JAR_PROTOCOL.md reads")
+    let page = "docs/architecture/jars/wire-v1.md";
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(page))
+        .unwrap_or_else(|e| panic!("premise: {page} reads: {e}"))
 }
 
 /// The cells of each row of the first table after `heading` in `doc`, its
@@ -579,7 +580,7 @@ fn protocol_doc() -> String {
 fn table_after<'a>(doc: &'a str, heading: &str) -> Vec<Vec<&'a str>> {
     let (_, rest) = doc
         .split_once(heading)
-        .unwrap_or_else(|| panic!("premise: JAR_PROTOCOL.md has {heading:?}"));
+        .unwrap_or_else(|| panic!("premise: wire-v1.md has {heading:?}"));
     rest.lines()
         .map(str::trim)
         .skip_while(|l| !l.starts_with('|'))
@@ -668,6 +669,82 @@ fn a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start() {
         assert!(
             squashed.contains(to_its_end),
             "{file}: a jar's start can fail once its program has a process"
+        );
+    }
+}
+
+/// #2698: spyc says that nothing ran where a new jar ends with 1
+/// (`welcome::ran_nothing`), so a jar may end so only where it made its program
+/// no process: here, each place that ends one with it. The jar's `main` does
+/// too, at its start's error, which comes before it takes a connection.
+#[test]
+fn a_jar_ends_with_a_failure_only_where_its_program_didnt_start() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let squashed = |file: &str| -> String {
+        let code = jar_source(file);
+        code.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let mut ends = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                let file = path.strip_prefix(&src).unwrap().to_str().unwrap();
+                let code = squashed(file);
+                let ends_with_1 =
+                    code.matches("socket, 1,").count() + code.matches("exit(1)").count();
+                ends.extend((0..ends_with_1).map(|_| file.to_string()));
+            }
+        }
+    }
+    ends.sort();
+    assert_eq!(
+        ends,
+        [
+            // `--detach`, which runs no program: its jar is a child of it.
+            "cli.rs",
+            "jar/accept.rs",
+            // A test's jar, that test gone: its program is ended first.
+            "jar/lifeline.rs",
+        ]
+    );
+    for (file, shape) in [
+        (
+            "jar/accept.rs",
+            "Ok(None) => {} Err(e) => { drop(st); let why = format!(",
+        ),
+        (
+            "jar/accept.rs",
+            "refuse(reason::UNSPECIFIED, why.clone()); \
+             super::end::end(&shared.cfg.socket, 1, &why); }",
+        ),
+        (
+            "jar/lifeline.rs",
+            "super::life::end_program(&shared); super::end::end(&shared.cfg.socket, 1,",
+        ),
+        // Nothing after the program's spawn can fail its start.
+        (
+            "pty.rs",
+            "let child = cmd.spawn().context(\"spawn the program\")?; Ok(child.id()) }",
+        ),
+        (
+            "jar/mod.rs",
+            "let pid = pid?; self.child_pid.store(pid, Ordering::SeqCst); self.wake_held(st); \
+             Ok(Some(pid)) }",
+        ),
+        // A start's error comes before a connection is taken.
+        (
+            "jar/mod.rs",
+            "let shared = self.launch()?; accept_loop(&shared) }",
+        ),
+        ("jar/mod.rs", "fn accept_loop(shared: &Arc<Shared>) -> ! {"),
+    ] {
+        assert!(
+            squashed(file).contains(shape),
+            "{file} no longer has: {shape}"
         );
     }
 }

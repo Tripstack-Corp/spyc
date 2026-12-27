@@ -9,7 +9,7 @@
 //! runs outside a jar, so it refuses for that ([`App::ends_in_place`]),
 //! and for one still being taken back from the spyc the session came from
 //! ([`App::still_taken_back`]). Each waits too for a Claude tab whose
-//! `/resume` hasn't been typed ([`App::not_in_its_conversation`]).
+//! `/resume` hasn't been typed and checked ([`App::not_in_its_conversation`]).
 //!
 //! A tab outside a jar whose terminal has closed (`[exited ?]`) counts while
 //! its program runs on, since a handover ends that program too; once its end
@@ -149,7 +149,7 @@ impl Unjarred {
     }
 }
 
-/// Of `tabs`, the first whose `/resume` is still to be typed
+/// Of `tabs`, the first whose `/resume` is still to be typed or checked
 /// (`TabEntry::awaits_its_conversation`): the next spyc would find it saved as
 /// in a conversation it was never given.
 pub(in crate::app) fn not_in_its_conversation<'a>(

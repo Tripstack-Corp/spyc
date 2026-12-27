@@ -24,10 +24,13 @@ pub(super) fn lines(app: &App) -> Vec<String> {
 
 /// The mode in force and where it came from.
 fn mode_line(app: &App) -> String {
-    let source = if app.state.active_project().pane.agent_hud.choice.is_some() {
+    let project = app.state.active_project();
+    let source = if project.pane.agent_hud.choice.is_some() {
         "chosen with :agent hud; restored by -r"
-    } else {
+    } else if project.config.pane.agent_hud.is_some() {
         "from the config file"
+    } else {
+        "the default; [pane] agent_hud changes it"
     };
     format!(
         "agent HUD: {} ({source})",
@@ -46,7 +49,7 @@ fn diagnostic_lines(app: &App) -> Vec<String> {
             layout.pane.map_or(0, |p| p.height)
         ),
         None => {
-            "not visible: off, hidden, short, closed or not an active Codex, Claude Code or Antigravity pane"
+            "not visible: off, hidden, short, narrow, closed, with no hooks to read or not an active Codex, Claude Code or Antigravity pane"
                 .to_owned()
         }
     });

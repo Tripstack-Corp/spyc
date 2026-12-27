@@ -278,6 +278,7 @@ impl App {
         read_err: &std::sync::mpsc::Receiver<std::io::Error>,
         ctx: &mut RunCtx,
     ) -> Result<DispatchFlow> {
+        crate::terminal::stop_if_ending();
         if matches!(effective, Ok(Message::Input(_))) {
             self.runtime.inputs_handled += 1;
         }
@@ -458,6 +459,7 @@ impl App {
             .inputs_read
             .load(std::sync::atomic::Ordering::Acquire);
         self.note_frame_drawn(inputs_seen);
+        self.note_flash_drawn();
         if self.view.show_activity && !activity_only {
             self.view.activity.live.draws += 1;
             self.view.activity.live.bytes +=

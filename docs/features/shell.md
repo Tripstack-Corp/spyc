@@ -418,6 +418,9 @@ it, numbered as the pane's tab bar numbers it (`web tab 2`). What a tab does
 shows that way on the status line too, so `web tab 2: claude finished` or
 `web tab 2: [mcp] created worktree …` says which agent it was.
 
+An error stays on the status line until it has been drawn once: a notice that
+comes in the same moment is in `:events` alone.
+
 - **`:events`** (or **`:log`**) opens the log in the pager, newest last: the
   time, where it happened, what happened (an error in red), then, dimmed, the
   ids to trace it by: the tab's `pane=` id (its `SPYC_PANE_ID`), the

@@ -357,7 +357,7 @@ impl App {
         self.state.scope_registry.hash(&mut h);
         self.hash_saved_tasks(&mut h);
         // A take-back's mark goes only with a save that lists its jar (#1793).
-        self.runtime.jar_takes.hash(&mut h);
+        self.runtime.autosave.jar_takes.hash(&mut h);
         for closed in &self.state.closed_projects {
             closed.project.anchor().hash(&mut h);
             closed.closed_secs.hash(&mut h);
@@ -951,7 +951,7 @@ mod tests {
             app.open_pane_tab("cat");
             assert_eq!(app.build_manifest().projects[0].agent_hud, None);
             let before = app.session_fingerprint();
-            app.cmd_agent_hud("full");
+            app.cmd_agent_hud("compact");
             assert_ne!(
                 app.session_fingerprint(),
                 before,
@@ -961,9 +961,9 @@ mod tests {
             let json = serde_json::to_string(&saved).unwrap();
             let restored = parse(&json);
             let mut fresh = App::test_app(tmp.path().to_path_buf());
-            assert_eq!(fresh.agent_hud_preference(), AgentHudMode::Off);
+            assert_eq!(fresh.agent_hud_asked(), None);
             fresh.restore_session(&restored);
-            assert_eq!(fresh.agent_hud_preference(), AgentHudMode::Full);
+            assert_eq!(fresh.agent_hud_asked(), Some(AgentHudMode::Compact));
             let mut older: serde_json::Value = serde_json::from_str(&json).unwrap();
             older["projects"][0]
                 .as_object_mut()

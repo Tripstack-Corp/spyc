@@ -41,19 +41,36 @@ pub fn resume_still_unsubmitted(tail_lines: &[String], sid: &str) -> bool {
     tail_lines.iter().any(|l| l.contains(sid))
 }
 
+impl PendingResumeSend {
+    /// When it is due.
+    const fn due(&self) -> std::time::Instant {
+        match self {
+            Self::Text { after, .. } | Self::Enter { after, .. } | Self::Verify { after, .. } => {
+                *after
+            }
+        }
+    }
+}
+
+/// How long past the time its `/resume` was due a tab whose jar hasn't
+/// started is waited for. It bounds that wait, and says nothing of the jar.
+const START_WAITED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl super::TabEntry {
     /// Whether its Claude is still to be typed the `/resume` that puts it in
-    /// the conversation the tab names, which whoever took the program over
-    /// wouldn't type. Each send goes at its time whatever Claude does, so this
-    /// ends. A stand-in with a jar's socket stands for a program that runs
-    /// already, which is typed nothing.
+    /// the conversation the tab names, or that is still to be checked, neither
+    /// of which whoever took the program over would do. Each send goes at its
+    /// time whatever Claude does, and the checks are counted, so this ends;
+    /// with no pane to type into yet, at [`START_WAITED_FOR`]. A stand-in with
+    /// a jar's socket stands for a program that runs already, which is typed
+    /// nothing.
     pub fn awaits_its_conversation(&self) -> bool {
-        let unsent = matches!(
-            self.info.pending_resume_send,
-            Some(PendingResumeSend::Text { .. } | PendingResumeSend::Enter { .. })
-        );
-        let taken_back = self.pane.starting() && self.pane.jar_socket().is_some();
-        unsent && !taken_back && !self.pane.is_closed() && !self.waits_for_its_host()
+        let Some(send) = &self.info.pending_resume_send else {
+            return false;
+        };
+        let nothing_to_type_into = self.pane.starting()
+            && (self.pane.jar_socket().is_some() || send.due().elapsed() >= START_WAITED_FOR);
+        !nothing_to_type_into && !self.pane.is_closed() && !self.waits_for_its_host()
     }
 }
 

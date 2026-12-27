@@ -18,9 +18,12 @@ fn ctrl_z(app: &mut App) {
 }
 
 /// A program of its own, no shell `^z` would go to, that adds its pid to
-/// `dir/pid`, then echoes what's typed.
+/// `dir/pid`, then echoes what's typed. It reads itself: macOS loses a SIGSTOP
+/// that arrives in an `exec` (#2710).
 fn marks(dir: &Path) -> String {
-    let body = format!("echo $$ >> {}\nexec cat\n", dir.join("pid").display());
+    let pid = dir.join("pid");
+    let reads = crate::test_programs::echoes_lines();
+    let body = format!("echo $$ >> {}\n{reads}\n", pid.display());
     let path = super::super::jar_start::script(dir, "marks", &body);
     path.display().to_string()
 }
@@ -106,6 +109,11 @@ fn a_tab_whose_stop_never_went_says_it_runs() {
         let _ends = Ends(vec![first]);
         tabs(&mut app).active().host.sever_jar();
         eventually("the jar let spyc go", || owner_none(&socket));
+        // Its writer ends a moment later, and until then takes a signal that
+        // goes nowhere.
+        eventually("its connection to take no signal", || {
+            tabs(&mut app).active().host.suspend(true).is_err()
+        });
         ctrl_z(&mut app);
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert!(said.contains("signal failed"), "premise: ^z said {said:?}");
@@ -211,24 +219,154 @@ fn a_handover_starts_no_tab_told_to_end_that_has_ended() {
     });
 }
 
-/// claude restarted, its `/resume` still to be typed: a handover, an upgrade
-/// in place and a move each refuse, naming the tab, since the next spyc would
-/// type none, and go ahead once it has been typed, whatever claude does.
+/// How a tab comes to be taken back.
+#[derive(Clone, Copy)]
+enum TakenBack {
+    /// Its lease lapsed.
+    Lapsed,
+    /// Its session was handed over already, and another spyc took it.
+    HandedOver,
+}
+
+/// A tab still being taken back as its session is handed over, its program then
+/// ended by a signal before the next spyc asks its jar, which has `gone` or
+/// holds that end: nobody asked for a start, so there is none (SPYC-TRAP
+/// `handover-starts-no-ended-tab`).
+fn a_tab_being_taken_back_ends_before_it_is_asked_for(back: TakenBack, gone: bool) {
+    ended_as_it_was_taken_back(back, gone, true);
+}
+
+/// The next spyc has the session by a `handover`, or else restores it after a
+/// crash, which starts what has ended.
+fn ended_as_it_was_taken_back(back: TakenBack, gone: bool, handover: bool) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        if matches!(back, TakenBack::Lapsed) {
+            super::super::jar_start::lapse(&mut app);
+        }
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let id = tabs(&mut app).active_info().id.clone();
+        let hold = Box::new(move || {
+            let _ = held.recv();
+        });
+        let before = &crate::app::pane_starts::BEFORE_LAUNCH;
+        before.lock().unwrap().push((id, hold));
+        match back {
+            TakenBack::Lapsed => {
+                assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+            }
+            TakenBack::HandedOver => {
+                let handed = session(&mut app, true);
+                crash_away(&mut app, &socket);
+                app.restore_session(&handed);
+            }
+        }
+        assert!(tabs(&mut app).active().starting(), "premise: not yet back");
+        let waits_on = (app.ends_in_place(), app.still_taken_back());
+        assert_eq!(waits_on, (None, None), "premise: an `:upgrade` goes ahead");
+        let handed = session(&mut app, handover);
+        let state = handed.projects[0].tabs[0].program_state;
+        rustix::process::kill_process(program(first), rustix::process::Signal::KILL).unwrap();
+        eventually("the program to end", || !runs(first));
+        if gone {
+            killed(&socket, program(jar));
+            eventually("its jar to have gone", || {
+                !runs(jar) && crate::pane::jar::held(Some(&socket), None).is_none()
+            });
+        }
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        app.restore_session(&handed);
+        eventually("the restore to start or settle", || {
+            super::saved::started_or_settled(&mut app, dir.path(), 1)
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        drop(go);
+        let copies = if handover { 1 } else { 2 };
+        assert_eq!(all.len(), copies, "saved {state:?}, its starts");
+        assert_eq!(tabs(&mut app).active().is_closed(), handover);
+    });
+}
+
+#[test]
+fn a_handover_starts_no_tab_being_taken_back_whose_jar_holds_its_end() {
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::Lapsed, false);
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::HandedOver, false);
+}
+
+#[test]
+fn a_handover_starts_no_tab_being_taken_back_whose_jar_has_gone() {
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::Lapsed, true);
+}
+
+#[test]
+fn a_second_handover_starts_no_tab_the_first_is_still_taking_back() {
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::HandedOver, true);
+}
+
+/// A crash as the tab was taken back is no handover: `spyc -r` starts it.
+#[test]
+fn a_crash_as_a_tab_is_taken_back_has_it_started_again_once() {
+    ended_as_it_was_taken_back(TakenBack::Lapsed, true, false);
+}
+
+/// A spyc whose jars are `jar`, its one tab running `claude` in the
+/// conversation [`CLAUDES`].
+fn in_a_conversation(root: &Path, jar: PathBuf, claude: &str) -> App {
+    let home = root.join("claude-home");
+    super::super::claude_home::conversation(&home, root, CLAUDES, "hello", false);
+    let mut app = jar_app(root, jar, crate::pane::jar::place::HOLD);
+    app.state.session_name = Some("OTTER".into());
+    assert!(app.open_pane_tab_in(claude, root));
+    land(&mut app);
+    let info = tabs(&mut app).active_info_mut();
+    info.claude_home = Some(home);
+    info.live_session_id = Some(CLAUDES.into());
+    app
+}
+
+/// When the next of the active tab's sends is due, if one is to come.
+fn next_send(app: &mut App) -> Option<std::time::Instant> {
+    match tabs(app).active_info().pending_resume_send.as_ref()? {
+        PendingResumeSend::Text { after, .. }
+        | PendingResumeSend::Enter { after, .. }
+        | PendingResumeSend::Verify { after, .. } => Some(*after),
+    }
+}
+
+/// Make the active tab's next send, its time come.
+fn send_due(app: &mut App) {
+    app.drain_pane_output();
+    if let Some(due) = next_send(app) {
+        app.send_pending_resumes(due);
+    }
+}
+
+/// Why an upgrade in place, in a session jar of its own, must wait.
+fn upgrade_waits_for(app: &mut App, root: &Path) -> Option<String> {
+    let own = crate::pane::jar::session::OwnJar::named("OTTER", root.join("own.sock"));
+    app.runtime.own_jar = Some(own);
+    let why = app.upgrade_too_soon();
+    app.runtime.own_jar = None;
+    why
+}
+
+/// claude restarted, its `/resume` still to be typed or its Enter to be
+/// checked: a handover, an upgrade in place and a move each refuse, naming the
+/// tab, since the next spyc would do neither, and go ahead after the last
+/// check, whatever claude does: this one never clears the line.
 #[test]
 fn a_handover_waits_for_a_conversation_to_be_handed_back() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let root = std::fs::canonicalize(dir.path()).unwrap();
-        let home = root.join("claude-home");
-        super::super::claude_home::conversation(&home, &root, CLAUDES, "hello", false);
-        let claude = fake_agent(&root, "claude").display().to_string();
-        let mut app = jar_app(&root, built_jar(), crate::pane::jar::place::HOLD);
-        app.state.session_name = Some("OTTER".into());
-        assert!(app.open_pane_tab_in(&claude, &root));
-        land(&mut app);
-        let info = tabs(&mut app).active_info_mut();
-        info.claude_home = Some(home);
-        info.live_session_id = Some(CLAUDES.into());
+        // One that reads: input left unread holds a move up by itself.
+        let claude = super::super::jar_start::script(&root, "claude", "exec cat\n");
+        let mut app = in_a_conversation(&root, built_jar(), &claude.display().to_string());
         app.restart_tab_now(0);
         land(&mut app);
         let tab = tabs(&mut app);
@@ -242,35 +380,114 @@ fn a_handover_waits_for_a_conversation_to_be_handed_back() {
         let refused = |app: &mut App| {
             let active = app.state.active;
             let detach = app.handover_refusal();
-            app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
-                "OTTER",
-                root.join("own.sock"),
-            ));
-            let upgrade = app.upgrade_too_soon();
-            app.runtime.own_jar = None;
+            let upgrade = upgrade_waits_for(app, &root);
             let project = app.what_cant_move(active);
             let tab = (app.tab_to_move("").is_none())
                 .then(|| app.flash_text().unwrap_or_default().to_string());
             [detach, upgrade, project, tab]
         };
         let why = "isn't back in its conversation yet";
-        // The text, then its Enter, each sent at its own time.
-        for step in 0..2 {
+        // The text, its Enter, then each check, at its own time.
+        let mut sends = 0;
+        while next_send(&mut app).is_some() {
             for said in refused(&mut app) {
                 let said = said.unwrap_or_default();
-                assert!(said.contains(why), "before send {step}: {said:?}");
+                assert!(said.contains(why), "before send {sends}: {said:?}");
             }
-            let due = match &tabs(&mut app).active_info().pending_resume_send {
-                Some(PendingResumeSend::Text { after, .. }) if step == 0 => *after,
-                Some(PendingResumeSend::Enter { after, .. }) if step == 1 => *after,
-                _ => panic!("send {step} isn't the one that waits"),
-            };
-            app.send_pending_resumes(due);
+            send_due(&mut app);
+            sends += 1;
+            assert!(sends < 20, "the checks don't end");
         }
+        assert!(sends > 2, "premise: the Enter was checked");
         eventually("each to go ahead", || {
             refused(&mut app).iter().all(Option::is_none)
         });
         end(&mut app);
+    });
+}
+
+/// claude restarted, its `/resume` typed and the first Enter lost to its slow
+/// start: `^d` waits for spyc's checks to send another, so the next spyc has
+/// claude in the conversation that its save names.
+#[test]
+fn a_handover_waits_for_a_lost_enter_to_be_sent_again() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let body = crate::test_programs::drops_enter_until_ready(&root);
+        let claude = super::super::jar_start::script(&root, "claude", &body);
+        let mut app = in_a_conversation(&root, built_jar(), &claude.display().to_string());
+        eventually("claude started", || starts(&root).len() == 1);
+        app.restart_tab_now(0);
+        land(&mut app);
+        eventually("claude started again", || starts(&root).len() == 2);
+        send_due(&mut app);
+        eventually("claude shows the line", || {
+            screen(&mut app).replace('\n', "").contains(CLAUDES)
+        });
+        send_due(&mut app);
+        eventually("claude drops the Enter", || root.join("dropped").exists());
+        let refused = app.handover_refusal();
+        // `^d` is asked again, as it says, claude ready by then.
+        std::fs::write(root.join("ready"), "").unwrap();
+        eventually("^d to go ahead", || {
+            send_due(&mut app);
+            app.handover_refusal().is_none()
+        });
+        let sent = std::fs::read_to_string(root.join("sent")).unwrap_or_default();
+        end(&mut app);
+        assert!(refused.is_some(), "^d went ahead, the /resume not entered");
+        assert!(sent.contains(CLAUDES), "^d went ahead, claude had {sent:?}");
+    });
+}
+
+/// A restored claude whose jar is slow to start holds up an `:upgrade` in
+/// place, and one whose jar never starts doesn't do so for ever.
+#[test]
+fn an_upgrade_isnt_held_for_ever_by_a_claude_that_never_starts() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let (go, began) = (root.join("go"), root.join("began"));
+        std::fs::write(&go, "").unwrap();
+        let mut app = in_a_conversation(&root, gated_jar(&root), &claude_in(&root));
+        let mut saved = session(&mut app, false);
+        end(&mut app);
+        drop(app.runtime.project_mut().pane_tabs.take());
+        std::fs::remove_file(&began).unwrap();
+        std::fs::remove_file(&go).unwrap();
+        // A save from before its program was named, so that it starts again.
+        let tab = &mut saved.projects[0].tabs[0];
+        (tab.jar_socket, tab.jar_process, tab.jar_program) = (None, None, None);
+        tab.program_state = SavedProgramState::WrittenBefore;
+        app.restore_session(&saved);
+        eventually("its jar began", || {
+            app.drain_pane_output();
+            began.exists()
+        });
+        assert!(tabs(&mut app).active().starting(), "premise: no jar yet");
+        // What waits, its `/resume` due then and its jar still starting.
+        let restored = next_send(&mut app).expect("premise: its /resume waits");
+        let mut waits_when_due = |due: Option<std::time::Instant>| {
+            let send = &mut tabs(&mut app).active_info_mut().pending_resume_send;
+            if let Some(PendingResumeSend::Text { after, .. }) = send {
+                *after = due.unwrap();
+            }
+            upgrade_waits_for(&mut app, &root)
+        };
+        let hour = Duration::from_secs(3600);
+        let at_first = waits_when_due(restored.checked_add(hour));
+        let later = waits_when_due(restored.checked_sub(Duration::from_secs(60)));
+        let ends = app.ends_in_place();
+        std::fs::write(&go, "").unwrap();
+        land(&mut app);
+        // Once it has started, its `/resume` is waited for again.
+        let landed = upgrade_waits_for(&mut app, &root);
+        end(&mut app);
+        assert!(at_first.is_some(), "it goes ahead as the jar starts");
+        assert_eq!(later, None, "it waits for a jar that never starts");
+        assert_eq!(ends, None, "a tab still starting isn't ended by it");
+        assert!(landed.is_some(), "it goes ahead, the /resume not typed");
     });
 }
 
@@ -309,7 +526,10 @@ fn a_paused_task_handed_over_says_it_is_paused() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let pid = dir.path().join("pid");
-        app.start_capture(&format!("echo $$ >> {}; exec cat", pid.display()), "x", "x");
+        // The shell itself reads, as in `marks`.
+        let reads = crate::test_programs::echoes_lines();
+        let command = format!("echo $$ >> {}; {reads}", pid.display());
+        app.start_capture(&command, "x", "x");
         super::super::jar_captures::land(&mut app);
         eventually("its program noted its pid", || {
             starts(dir.path()).len() == 1

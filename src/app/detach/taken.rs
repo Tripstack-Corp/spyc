@@ -60,7 +60,7 @@ impl App {
         (self.handover_refusal())
             .or_else(|| self.unwritten_by_name())
             .or_else(|| self.files_cut_short())
-            .or_else(|| self.unread_input())
+            .or_else(|| self.unread_or_unsaid())
     }
 
     /// The session's jar runs at `name`: tell who takes it, for the way out to
