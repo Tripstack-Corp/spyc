@@ -354,6 +354,41 @@ fn a_link_counts_the_claims_on_both_its_ends() {
     });
 }
 
+/// A link to a folder of another worktree has the mark that folder has, also for
+/// the glob of an agent outside any repository, which is on that worktree's file
+/// alone.
+#[test]
+fn a_link_to_another_worktrees_folder_counts_a_glob_from_outside() {
+    files(|t| {
+        let home = t.home(0);
+        let base = home.parent().unwrap().to_owned();
+        let feat = base.join("feat-tree");
+        let at = feat.to_str().unwrap();
+        run_git(&home, &["worktree", "add", "-q", "-b", "feat", at]);
+        std::fs::create_dir_all(feat.join("src")).unwrap();
+        std::fs::write(feat.join("src/a.rs"), "x\n").unwrap();
+        for (to, at) in [("../feat-tree/src", "theirs"), ("src", "ours")] {
+            std::os::unix::fs::symlink(to, home.join(at)).unwrap();
+        }
+        t.agent(0);
+        let id = t.ids[0];
+        agent_tab_in(&mut t.app, id, &base, "claude");
+        claims(t, 0, 0, &["src/a.rs"]);
+        let mark = |t: &mut Many, dir: &Path, name: &str| {
+            go(t, dir);
+            let rows = list(t);
+            let row = rows.iter().find(|row| row.contains(name)).unwrap();
+            row.chars().next().unwrap()
+        };
+        assert_eq!(mark(t, &home, "theirs"), '=', "one agent's");
+        claims(t, 0, 1, &["feat*/src/*.rs"]);
+        assert_eq!(mark(t, &feat.join("src"), "a.rs"), '#');
+        assert_eq!(mark(t, &feat, "src"), '#');
+        assert_eq!(mark(t, &home, "ours"), '=', "the glob isn't on this one");
+        assert_eq!(mark(t, &home, "theirs"), '#');
+    });
+}
+
 /// A folder has the mark of the files claimed in it: `#` over one that two
 /// agents claimed, the second by a glob, and `=` where that is on no claimed
 /// file.

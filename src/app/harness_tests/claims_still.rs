@@ -53,7 +53,7 @@ fn unmarked(rows: &[String]) -> Vec<String> {
     rows.iter().map(blank).collect()
 }
 
-fn cursor_to(t: &mut Many, index: usize) {
+pub(super) fn cursor_to(t: &mut Many, index: usize) {
     t.app.state.cur_mut().cursor.index = index;
 }
 
