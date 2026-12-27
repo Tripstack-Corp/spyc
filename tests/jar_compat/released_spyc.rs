@@ -14,14 +14,14 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use portable_pty::{Child, CommandBuilder, PtyPair, PtySize, native_pty_system};
+use portable_pty::{Child, CommandBuilder, PtyPair, PtySize};
 use spyc_jar::proto::{self, Msg, Role, reason};
 
 use super::{OLD_SPYC, OldJar, patience};
 
 #[path = "../common/saved_sessions.rs"]
 mod saved_sessions;
-use crate::fork_lock::{Fork, pty_command, spawn_on, tool, write_program};
+use crate::fork_lock::{Fork, openpty_unforked, pty_command, spawn_on, tool, write_program};
 
 /// How long one look for an event waits before the wait's patience is told.
 const POLL: Duration = Duration::from_millis(50);
@@ -63,14 +63,13 @@ impl Spyc {
     /// which a spyc passes on to the session jar `^d` starts and its spyc.
     fn start_with_env(binary: &Path, dirs: &Dirs, args: &[&str], extra: &[(&str, &str)]) -> Self {
         warm(binary);
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 100,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .expect("a PTY");
+        let pair = openpty_unforked(PtySize {
+            rows: 30,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a PTY");
         let mut cmd = pty_command(binary);
         cmd.args(args);
         cmd.cwd(&dirs.project);
@@ -190,9 +189,7 @@ fn refused_step(pair: &PtyPair) -> String {
 
 /// A terminal, and `program` for [`started_on`], in the root directory.
 fn on_a_terminal(program: &Path) -> (PtyPair, CommandBuilder) {
-    let pair = native_pty_system()
-        .openpty(PtySize::default())
-        .expect("a PTY");
+    let pair = openpty_unforked(PtySize::default()).expect("a PTY");
     let mut cmd = pty_command(program);
     cmd.cwd("/");
     (pair, cmd)

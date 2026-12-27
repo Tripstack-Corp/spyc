@@ -31,24 +31,37 @@ fn start_held_leaves_a_tab_whose_program_may_still_run_and_counts_it() {
     });
 }
 
-/// A detached tab, nothing of it running here, holds no `^d` up.
+/// A detached tab, nothing of it running here, holds no `^d` up. One asked for
+/// as the tab lands, before its stand-in's end is read, goes at the loop's pass
+/// that reads it.
 #[test]
 fn a_detached_tab_holds_no_detach_up() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (_first, _socket, other) = detached_for_another(&mut app, dir.path());
-        app.state.session_name = Some("ANISE".into());
-        app.detach();
-        let (asked, row, said) = (
-            app.runtime.handover_state.asked,
-            app.start_wait_notice(),
-            app.flash_text().map(str::to_owned),
-        );
-        drop(other);
-        assert!(
-            asked && row.is_none(),
-            "asked {asked}, row {row:?}, said {said:?}"
-        );
-    });
+    use super::super::detach_waits::{asked, flash, notice, settle};
+    let end_read = |app: &mut App| {
+        eventually("the stand-in's end to be read", || {
+            app.drain_pane_output();
+            tabs(app).active().is_closed()
+        });
+    };
+    for as_it_lands in [false, true] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let (_first, _socket, other) = landed_detached(&mut app, dir.path());
+            app.state.session_name = Some("ANISE".into());
+            if !as_it_lands {
+                end_read(&mut app);
+            }
+            app.detach();
+            let at_once = asked(&app);
+            if as_it_lands {
+                end_read(&mut app);
+                settle(&mut app);
+            }
+            let (went, row, said) = (asked(&app), notice(&app), flash(&app));
+            drop(other);
+            assert_eq!(at_once, !as_it_lands, "row {row:?}, said {said:?}");
+            assert!(went && row.is_empty(), "row {row:?}, said {said:?}");
+        });
+    }
 }

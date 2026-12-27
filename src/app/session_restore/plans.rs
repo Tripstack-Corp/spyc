@@ -56,7 +56,7 @@ pub(super) fn restore_plans(
             && held.holds(tab, cwd);
         let in_its_jar =
             is_held && crate::pane::jar::held(tab.jar_socket.as_deref(), tab.jar_process).is_some();
-        let a_copys = is_held && is_a_copys(tab);
+        let a_copys = is_held && !in_its_jar && is_a_copys(tab);
         if is_held && !in_its_jar && !a_copys {
             out.held.push(tab.claim_owner.clone());
         }
@@ -224,6 +224,41 @@ mod tests {
             json(&fresh),
             "a copy took a running session's jar"
         );
+    }
+
+    /// A tab an earlier copy left unstarted, the original's codex running again
+    /// in its directory, keeps the program it is held beside and starts nothing
+    /// fresh. One in a jar that runs keeps its whole record.
+    #[test]
+    fn a_copys_held_tab_keeps_the_program_it_is_beside() {
+        let dir = tempfile::tempdir().expect("a directory for the jars");
+        let live = dir.path().join("live.sock");
+        let _jar = std::os::unix::net::UnixListener::bind(&live).expect("bind a jar");
+        let beside = crate::pane::jar::process_of(std::process::id());
+        assert!(beside.is_some(), "premise: this test's own start is read");
+        let copys = |jar_socket| SavedTab {
+            jar_socket,
+            jar_program: beside,
+            copy_of: Some("here".into()),
+            claim_owner: "its-owner".into(),
+            ..tab("codex", None)
+        };
+        let mut held = Held::default();
+        held.add_running(
+            crate::state::sessions::AgentKind::Codex,
+            [UUID],
+            std::path::Path::new("/tmp"),
+            Some(std::path::Path::new("/tmp/codex-home")),
+        );
+        let tabs = vec![copys(None), copys(Some(live))];
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", tabs.clone());
+        let plans = restore_plans(&manifest.projects[0], BackFrom::Save, &held, None);
+        assert_eq!(plans.tabs[0].jar_program, beside);
+        assert_eq!(plans.tabs[0].copy_of.as_deref(), Some("here"));
+        assert_eq!(plans.plans[0].command, "codex", "it may resume");
+        assert!(plans.held.is_empty(), "counted as starting fresh");
+        let json = |tab: &SavedTab| serde_json::to_value(tab).expect("a tab is JSON");
+        assert_eq!(json(&plans.tabs[1]), json(&tabs[1]));
     }
 
     /// A copy's tab on another host names that host and no jar there, started

@@ -15,23 +15,21 @@ use std::io::{Read, Write};
 use std::thread;
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{pty_command, spawn_on};
+use fork_lock::{openpty_unforked, pty_command, spawn_on};
 
 #[test]
 fn cat_roundtrip_echoes_the_line_crlf_translated() {
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .expect("openpty");
+    let pair = openpty_unforked(PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    })
+    .expect("openpty");
 
     let mut child = spawn_on(&*pair.slave, pty_command("cat")).expect("spawn cat");
     drop(pair.slave);

@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 
-use super::fork_lock::{self, pty_command, spawn_on};
+use super::fork_lock::{self, openpty_unforked, pty_command, spawn_on};
 use super::ssh_host::SshHost;
 use super::{patience, processes_naming, test_jars};
 
@@ -123,14 +123,13 @@ impl Spyc {
             ),
         )
         .expect("ssh as the harness runs it");
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 200,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .expect("a PTY");
+        let pair = openpty_unforked(PtySize {
+            rows: 30,
+            cols: 200,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a PTY");
         // It goes on after a `^c`, as the user's own shell does.
         let script = format!("trap : INT; \"$0\"; echo {ENDED}; exec cat");
         let mut cmd = pty_command("/bin/sh");

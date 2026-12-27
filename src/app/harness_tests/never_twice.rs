@@ -288,6 +288,13 @@ fn own_a_jar_as_another_spyc() {
 /// A restored tab whose jar another spyc owns, landed detached: the program's
 /// pid, the jar's socket, and that spyc.
 fn detached_for_another(app: &mut App, dir: &Path) -> (i32, PathBuf, OtherSpyc) {
+    let tab = landed_detached(app, dir);
+    app.drain_pane_output();
+    tab
+}
+
+/// The same, no pass of the loop since: the end of its stand-in isn't read.
+fn landed_detached(app: &mut App, dir: &Path) -> (i32, PathBuf, OtherSpyc) {
     let (first, socket) = marked_tab(app, dir);
     let saved = saved_tab(app, dir, &socket);
     let token = token_of(app, &socket);
@@ -302,7 +309,6 @@ fn detached_for_another(app: &mut App, dir: &Path) -> (i32, PathBuf, OtherSpyc) 
         None,
     ));
     land(app);
-    app.drain_pane_output();
     assert!(
         tabs(app).active().detached(),
         "premise: the tab is detached, its jar another spyc's"
