@@ -362,6 +362,23 @@ impl PagerView {
         }
     }
 
+    /// The first line that starts below a screen of `viewport_height` rows, drawn
+    /// from the start of the top line.
+    pub(super) fn first_below(&self, viewport_height: u16) -> usize {
+        let vh = usize::from(viewport_height);
+        let Some(width) = self.wrap_width() else {
+            return self.scroll.saturating_add(vh).min(self.lines.len());
+        };
+        let mut rows = 0;
+        for (i, line) in self.lines.iter().enumerate().skip(self.scroll) {
+            if rows >= vh {
+                return i;
+            }
+            rows += visual_rows_capped(line, width, self.tabs(line), vh - rows);
+        }
+        self.lines.len()
+    }
+
     /// How far down the document `place` is, in thousandths of a line: a line
     /// taller than the screen is passed a part at a time.
     pub(super) fn depth(&self, (line, byte): (usize, usize)) -> u128 {

@@ -232,7 +232,7 @@ source), the pager knows the document's headings:
 
 | Key | Action |
 | --- | --- |
-| `za` | Fold / unfold the section you're reading — the nearest heading at or above the top of the view |
+| `za` | Fold / unfold the section you're reading — the nearest heading at or above the top of the view. With front matter at the top, the first folded section on screen, else the first one |
 | `zM` | Collapse every section |
 | `zR` | Expand everything |
 | `[[` / `]]` | Jump to the previous / next heading |

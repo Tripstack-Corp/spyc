@@ -49,7 +49,9 @@ impl PagerView {
     ///
     /// The target is the nearest heading at or above the top visible line — the
     /// pager scrolls rather than carrying a cursor, so "the section I am reading"
-    /// is the one whose heading I last passed.
+    /// is the one whose heading I last passed. With front matter on top there is
+    /// none, and on a page that all fits there never is: then it is
+    /// [`Self::section_on_screen`].
     pub fn toggle_fold(&mut self, viewport: u16) -> bool {
         if !self.has_outline() {
             return false;
@@ -58,7 +60,8 @@ impl PagerView {
         // one. Translate before asking which heading owns the line, or every
         // fold past the first lands on the wrong section. Resolved BEFORE the
         // mutable borrow below, which would otherwise lock out the read.
-        let Some(h) = self.anchor_heading() else {
+        let below = || self.section_on_screen(viewport);
+        let Some(h) = self.anchor_heading().or_else(below) else {
             return false;
         };
         let Some(fold) = self.md_fold.as_mut() else {
@@ -148,6 +151,21 @@ impl PagerView {
     fn anchor_heading(&self) -> Option<usize> {
         let fold = self.md_fold.as_ref()?;
         outline::heading_at_or_above(&fold.headings, self.unfolded_index(self.scroll))
+    }
+
+    /// The first folded heading on screen, else the first heading there: so
+    /// after `zM` each `za` opens one more section.
+    fn section_on_screen(&self, viewport: u16) -> Option<usize> {
+        let fold = self.md_fold.as_ref()?;
+        let shown = self.scroll..self.first_below(viewport);
+        let on_screen = |h: &usize| {
+            let row = self.folded_row(fold.headings[*h].line);
+            row.is_some_and(|row| shown.contains(&row))
+        };
+        let headings = || (0..fold.headings.len()).filter(on_screen);
+        headings()
+            .find(|h| fold.folded.contains(h))
+            .or_else(|| headings().next())
     }
 
     /// Rebuild `lines` from the master copy and the fold set, then put `anchor`'s
