@@ -558,8 +558,8 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   after the second it started in. The registry still keeps such a claim.
 - **The rows of a list**: `=` at the left of a file an agent claimed, `#` where
   several did. A folder that holds a claimed file has the mark too, `#` when
-  several agents claimed files in it, so a claim can be followed down to its
-  file. Only a claim that names something marks a row: the file, a folder, or
+  several agents claimed files in it or one file of it, so a claim can be followed
+  down to its file. Only a claim that names something marks a row: the file, a folder, or
   the folder shown, which marks every row in it. One on a folder around that,
   or by a glob (`src/*.rs`, `**`), marks none, but its agent counts for `#`
   beside another's claim that names the file. In a folder claimed as a whole, a

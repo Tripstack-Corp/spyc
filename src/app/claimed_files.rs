@@ -22,6 +22,7 @@
 //! of a list have a claim's mark is `marks`'s, by the claims that name them.
 
 mod marks;
+mod who;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -76,9 +77,14 @@ impl Place {
         }
     }
 
+    /// Whether this is a checkout's own folder.
+    fn is_checkout(&self) -> bool {
+        self.root.as_ref() == Some(&self.real)
+    }
+
     /// The checkout this is the root of.
     fn whole_checkout(&self) -> Option<Cover> {
-        let root = self.root.as_ref().filter(|root| **root == self.real);
+        let root = self.root.as_ref().filter(|_| self.is_checkout());
         root.cloned().map(Cover::Checkout)
     }
 }
@@ -376,26 +382,28 @@ impl App {
     pub(super) fn apply_claim_looks(&mut self) -> bool {
         let landed = self.runtime.claim_looks.drain();
         let files = &mut self.view.claimed_files;
-        let any = !landed.is_empty();
-        files.changes += u64::from(any);
+        let mut changed = false;
         for looked in landed {
             match looked {
                 Looked::At(path, place) => {
+                    changed = true;
                     if let Some(known) = files.places.get_mut(&path) {
                         *known = place;
                     }
                 }
                 Looked::Elsewhere(side, look, places) => {
-                    files.found_elsewhere(side, look, places);
+                    changed |= files.found_elsewhere(side, look, places);
                 }
                 Looked::Claim(claim, covers) => {
+                    changed = true;
                     if let Some(known) = files.claims.iter_mut().find(|c| c.claim == claim) {
                         (known.read, known.covers) = (true, covers);
                     }
                 }
             }
         }
-        any
+        files.changes += u64::from(changed);
+        changed
     }
 
     /// Bring the copy of the claims up to the registry, and start a look at

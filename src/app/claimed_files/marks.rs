@@ -4,9 +4,10 @@
 //! A row is marked by a claim that names it, names something in it, or names
 //! the folder shown. A claim on a folder around that one, or by a glob, marks
 //! none, but once a claim names a row, whoever else claimed it by either
-//! counts, so `#` is on a file the status bar names several agents for. In a
-//! folder claimed as a whole a glob counts only for a row that is also named:
-//! globs matched on every row of a large one would hold the loop up.
+//! counts, so `#` is on a file the status bar names several agents for, and on
+//! every folder over one. In a folder claimed as a whole a glob counts only for a
+//! row that is also named: globs matched on every row of a large one would hold
+//! the loop up. Who is on what is `who`'s.
 //!
 //! The marks are worked out from the claims to the rows, a claim's path giving
 //! the one name it has in the folder shown, so a large folder costs a look-up
@@ -21,8 +22,10 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
-use super::{ClaimedFiles, Cover, Covers, Looked, Place, real};
+use super::who::{Claims, Held, Who, both};
+use super::{ClaimedFiles, Cover, Looked, Place, real};
 use crate::app::landing::spawn_worker;
 use crate::app::state::{ProjectId, Side};
 use crate::app::{App, EntryKind, RowData, View, Wake};
@@ -34,7 +37,7 @@ pub(super) struct Elsewhere {
     /// The rows last seen, by project, folder and generation.
     rows: Option<(ProjectId, PathBuf, u64)>,
     /// The folders and links among them, which the last look was at.
-    asked: Vec<PathBuf>,
+    asked: Arc<Vec<PathBuf>>,
     /// Which look that was, so an older one that lands late is dropped.
     look: u64,
     landed: bool,
@@ -65,21 +68,7 @@ fn read_elsewhere(paths: &[PathBuf]) -> HashMap<PathBuf, Place> {
         .collect()
 }
 
-/// Who claimed something, as far as a mark tells.
-#[derive(Clone, Copy)]
-enum Who<'a> {
-    One(&'a str),
-    Several,
-}
-
-impl<'a> Who<'a> {
-    fn and(self, owner: &'a str) -> Self {
-        match self {
-            Self::One(first) if first == owner => self,
-            _ => Self::Several,
-        }
-    }
-
+impl Who<'_> {
     const fn mark(self) -> ClaimMark {
         match self {
             Self::One(_) => ClaimMark::One,
@@ -88,238 +77,90 @@ impl<'a> Who<'a> {
     }
 }
 
-fn add<'a>(who: &mut Option<Who<'a>>, owner: &'a str) {
-    *who = Some(who.map_or(Who::One(owner), |who| who.and(owner)));
-}
-
-/// Everyone in either.
-fn both<'a>(one: Option<Who<'a>>, other: Option<Who<'a>>) -> Option<Who<'a>> {
-    match (one, other) {
-        (Some(Who::One(first)), Some(who)) | (Some(who), Some(Who::One(first))) => {
-            Some(who.and(first))
-        }
-        (one, other) => one.or(other),
-    }
-}
-
-/// `dir` as the start of the path of what is in it.
-fn as_start(dir: &Path) -> Option<String> {
-    let dir = dir.to_str()?;
-    let whole = dir.is_empty() || dir.ends_with('/');
-    let end = if whole { "" } else { "/" };
-    Some(format!("{dir}{end}"))
-}
-
-/// A claim's glob that may match a name in one folder.
-struct Near<'a> {
-    owner: &'a str,
-    glob: &'a glob::Pattern,
-    /// What it ends in after its last special character: most names don't, and
-    /// that says so for less than a match.
-    ends: &'a str,
-    /// The folder, as the start of a path the glob matches.
-    dir: Rc<str>,
-}
-
-impl Near<'_> {
-    fn is_on(&self, name: &str) -> bool {
-        // `ends` may begin in the folder's part.
-        let ended = name.ends_with(self.ends) || self.ends.ends_with(name);
-        ended && self.glob.matches(&format!("{}{name}", self.dir))
-    }
-}
-
-/// The pattern `cover`, a glob, has for names in `dir`, and whether they are
-/// their paths in the repository or their real ones. As [`Cover::has`]: where
-/// both patterns count they are of one checkout and match the same names.
-fn glob_in<'a>(cover: &'a Cover, dir: &Place) -> Option<(&'a glob::Pattern, bool)> {
-    let Cover::Glob { root, real, repo } = cover else {
-        return None;
-    };
-    if let (Some((shared, glob)), Some((own, _))) = (repo, &dir.repo)
-        && shared == own
-    {
-        return Some((glob, true));
-    }
-    let reaches = root.is_none() || *root == dir.root;
-    reaches.then_some((real, false))
-}
-
-/// `glob`, `owner`'s, unless what it starts with is not in `dir`.
-fn near<'a>(owner: &'a str, glob: &'a glob::Pattern, dir: &Rc<str>) -> Option<Near<'a>> {
-    let special = ['*', '?', '[', ']'];
-    let starts = glob.as_str().split(special).next()?;
-    let ends = glob.as_str().rsplit(special).next()?;
-    let in_dir = starts.starts_with(&**dir) || dir.starts_with(starts);
-    in_dir.then(|| Near {
-        owner,
-        glob,
-        ends,
-        dir: Rc::clone(dir),
-    })
-}
-
-/// The name in `dir` that `path`, somewhere below it, is at or under.
-fn name_under<'a>(path: &'a Path, dir: &Path) -> Option<&'a OsStr> {
-    path.strip_prefix(dir).ok()?.iter().next()
-}
-
-/// A live claim: its agent and what it covers.
-type Held<'a> = (&'a str, &'a Covers);
-
 /// Who claims the rows of one folder.
 struct InFolder<'a> {
-    claims: &'a [Held<'a>],
-    dir: &'a Place,
-    /// By a row's name, who claimed it or something in it.
+    /// By a row's name, everyone on it once it or something in it is named.
     names: HashMap<&'a OsStr, Who<'a>>,
-    /// Who named the folder itself, and so every row.
+    /// Everyone on the folder, once a claim names that, and so every row.
     whole: Option<Who<'a>>,
-    /// Who claimed the folder in any way, a glob or a folder around it too.
-    around: Option<Who<'a>>,
-    /// The globs that aren't on the folder and may be on a name in it.
-    near: Vec<Near<'a>>,
 }
 
 impl<'a> InFolder<'a> {
-    fn new(claims: &'a [Held<'a>], dir: &'a Place) -> Self {
-        let mut it = Self {
-            claims,
-            dir,
-            names: HashMap::new(),
-            whole: None,
-            around: None,
-            near: Vec::new(),
+    fn new(claims: &mut Claims<'a>, dir: &Place) -> Self {
+        let mut names: HashMap<&OsStr, Who<'_>> = HashMap::new();
+        let mut whole = None;
+        // `at` is what a claim names, below `dir`.
+        let mut add = |at: &'a Path, who: Who<'a>| match at.iter().next() {
+            Some(name) => {
+                let known = names.get(name).copied();
+                names.extend(both(known, Some(who)).map(|who| (name, who)));
+            }
+            None => whole = both(whole, Some(who)),
         };
-        let real: Option<Rc<str>> = as_start(&dir.real).map(Rc::from);
-        let in_repo = dir.repo.as_ref().and_then(|(_, at)| as_start(at));
-        let in_repo: Option<Rc<str>> = in_repo.map(Rc::from);
-        for &(owner, covers) in claims {
-            for cover in &covers.named {
-                it.name(owner, cover);
+        for &(owner, cover) in &*Rc::clone(&claims.named) {
+            let (real, place) = match cover {
+                Cover::Checkout(root) => (root, None),
+                Cover::Under(place) => (&place.real, Some(place)),
+                Cover::Glob { .. } => continue,
+            };
+            if let Ok(at) = real.strip_prefix(&dir.real) {
+                add(at, claims.on_named((owner, cover)));
             }
-            if covers.all.iter().any(|cover| cover.has(dir)) {
-                add(&mut it.around, owner);
-                continue;
+            // The same file of another checkout, by its path in the repository.
+            let other = place.filter(|place| place.root != dir.root);
+            if let Some((shared, path)) = other.and_then(|place| place.repo.as_ref())
+                && let Some((own, start)) = &dir.repo
+                && shared == own
+                && let Ok(at) = path.strip_prefix(start)
+            {
+                let who = both(Some(Who::One(owner)), claims.on(&dir.join(at)));
+                add(at, who.unwrap_or(Who::One(owner)));
             }
-            let globs = covers.all.iter().filter_map(|cover| {
-                let (glob, by_repo) = glob_in(cover, dir)?;
-                let start = if by_repo { &in_repo } else { &real };
-                near(owner, glob, start.as_ref()?)
-            });
-            it.near.extend(globs);
         }
-        it
+        let around = claims.on(dir);
+        for who in names.values_mut() {
+            *who = both(Some(*who), around).unwrap_or(*who);
+        }
+        let whole = whole.and_then(|who| both(Some(who), around));
+        Self { names, whole }
     }
 
-    fn name(&mut self, owner: &'a str, cover: &'a Cover) {
-        let mut at = |path: &'a Path, dir: &Path| {
-            if path == dir {
-                add(&mut self.whole, owner);
-            } else if let Some(name) = name_under(path, dir) {
-                let who = self.names.entry(name);
-                who.and_modify(|who| *who = who.and(owner))
-                    .or_insert(Who::One(owner));
-            }
-        };
-        match cover {
-            Cover::Checkout(root) => at(root, &self.dir.real),
-            Cover::Under(claimed) => {
-                at(&claimed.real, &self.dir.real);
-                if let (Some((shared, path)), Some((own, dir))) = (&claimed.repo, &self.dir.repo)
-                    && shared == own
-                {
-                    at(path, dir);
-                }
-            }
-            Cover::Glob { .. } => {}
-        }
-    }
-
-    /// Who claimed the row `name`, where its name says it is.
+    /// Everyone on the row `name`, where its name says it is, once it is
+    /// marked.
     fn row(&self, name: &OsStr) -> Option<Who<'a>> {
-        let Some(&named) = self.names.get(name) else {
-            // `around` holds everyone `whole` does.
-            return self.whole.and(self.around);
-        };
-        let mut who = both(Some(named), self.around)?;
-        let name = name.to_str().unwrap_or_default();
-        for near in &self.near {
-            match who {
-                Who::Several => break,
-                Who::One(owner) if owner == near.owner => {}
-                Who::One(_) if near.is_on(name) => who = Who::Several,
-                Who::One(_) => {}
-            }
-        }
-        Some(who)
-    }
-
-    /// Who claimed `at`, which a link or another checkout's folder leads to.
-    fn elsewhere(&self, at: &Place) -> Option<Who<'a>> {
-        let checkout = at.whole_checkout().is_some();
-        let named = |cover: &Cover| match cover {
-            Cover::Checkout(root) => root.starts_with(&at.real),
-            Cover::Under(claimed) => {
-                let in_repo = || match (&claimed.repo, &at.repo) {
-                    (Some((shared, path)), Some((own, dir))) => {
-                        shared == own && path.starts_with(dir)
-                    }
-                    _ => false,
-                };
-                claimed.real.starts_with(&at.real) || !checkout && in_repo()
-            }
-            Cover::Glob { .. } => false,
-        };
-        let mut who = None;
-        for &(owner, covers) in self.claims {
-            if covers.named.iter().any(named) {
-                add(&mut who, owner);
-            }
-        }
-        who.map(|who| self.and_all_on(who, at))
-    }
-
-    /// `who`, with everyone else whose claim is on `at` in any way.
-    fn and_all_on(&self, mut who: Who<'a>, at: &Place) -> Who<'a> {
-        for &(owner, covers) in self.claims {
-            match who {
-                Who::Several => break,
-                Who::One(first) if first == owner => {}
-                Who::One(_) if covers.all.iter().any(|cover| cover.has(at)) => {
-                    who = who.and(owner);
-                }
-                Who::One(_) => {}
-            }
-        }
-        who
+        self.names.get(name).copied().or(self.whole)
     }
 }
 
 /// The mark of each of `rows`, in the folder at `dir`; none at all, rather than
 /// a blank for each, when no row has one.
 fn marks(
-    claims: &[Held<'_>],
+    held: &[Held<'_>],
     dir: &Place,
     elsewhere: &HashMap<PathBuf, Place>,
     rows: &[RowData],
 ) -> Vec<Option<ClaimMark>> {
-    let folder = InFolder::new(claims, dir);
+    let mut claims = Claims::new(held);
+    let folder = InFolder::new(&mut claims, dir);
     if folder.names.is_empty() && folder.whole.is_none() && elsewhere.is_empty() {
         return Vec::new();
     }
-    let mark = |row: &RowData| {
+    let mut who = |row: &RowData| {
         let name = row.path.file_name()?;
-        let leads = elsewhere.get(&row.path);
-        // A claim on the folder around another checkout isn't on it.
-        let here = match leads {
-            Some(at) if row.kind == EntryKind::Dir && at.whole_checkout().is_some() => None,
-            _ => folder.row(name),
+        let Some(at) = elsewhere.get(&row.path) else {
+            return folder.row(name);
         };
-        let there = leads.and_then(|at| folder.elsewhere(at));
-        both(here, there).map(Who::mark)
+        // A claim on the folder around another checkout isn't on it.
+        if row.kind == EntryKind::Dir && at.is_checkout() {
+            return claims
+                .within(at)
+                .and_then(|who| both(Some(who), claims.on(at)));
+        }
+        let named = both(folder.row(name), claims.within(at))?;
+        let here = both(Some(named), claims.on(&dir.join(Path::new(name))));
+        both(here, claims.on(at))
     };
-    let marks: Vec<Option<ClaimMark>> = rows.iter().map(mark).collect();
+    let marks: Vec<Option<ClaimMark>> = rows.iter().map(|row| who(row).map(Who::mark)).collect();
     if marks.iter().any(Option::is_some) {
         marks
     } else {
@@ -354,22 +195,28 @@ impl ClaimMarks {
 
 impl ClaimedFiles {
     /// Take the look `look` at the rows of `side`. An older one is dropped.
+    /// Returns whether it found anything new.
     pub(super) fn found_elsewhere(
         &mut self,
         side: Side,
         look: u64,
         places: HashMap<PathBuf, Place>,
-    ) {
+    ) -> bool {
         let known = &mut self.elsewhere[side as usize];
-        if known.look == look {
-            (known.landed, known.places) = (true, places);
+        if known.look != look {
+            return false;
         }
+        known.landed = true;
+        let changed = known.places != places;
+        known.places = places;
+        changed
     }
 }
 
 impl App {
-    /// Start a look at the folders and links of each open column whose rows
-    /// have changed, for those that lead elsewhere.
+    /// Start a look at the folders and links of each open column whose list was
+    /// read again, for those that lead elsewhere: a folder may be made a checkout,
+    /// or a link pointed elsewhere, under the same name.
     pub(super) fn look_elsewhere(&mut self) {
         for side in self.state.active_sides() {
             let c = self.state.col(side);
@@ -381,25 +228,29 @@ impl App {
             if was_here && seen == Some(c.list_generation) {
                 continue;
             }
-            known.rows = Some((project, dir.clone(), c.list_generation));
-            if !was_here {
-                known.places.clear();
-            }
             let may_lead = |row: &&RowData| {
                 c.view == View::Dir && matches!(row.kind, EntryKind::Dir | EntryKind::Symlink)
             };
             let paths = || c.rows.iter().filter(may_lead).map(|row| &row.path);
-            if was_here && paths().eq(&known.asked) {
+            let same_rows = was_here && paths().eq(known.asked.iter());
+            if same_rows && !known.landed {
+                // The next look at the same rows waits for this one.
                 continue;
             }
-            known.asked = paths().cloned().collect();
+            known.rows = Some((project, dir.clone(), c.list_generation));
+            if !was_here {
+                known.places.clear();
+            }
+            if !same_rows {
+                known.asked = Arc::new(paths().cloned().collect());
+            }
             known.look += 1;
             known.landed = known.asked.is_empty();
             if known.landed {
                 known.places.clear();
                 continue;
             }
-            let (look, asked) = (known.look, known.asked.clone());
+            let (look, asked) = (known.look, Arc::clone(&known.asked));
             spawn_worker(
                 self.runtime
                     .claim_looks
@@ -453,6 +304,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Covers;
     use super::*;
 
     fn rows(dir: &Path, n: usize) -> Vec<RowData> {
