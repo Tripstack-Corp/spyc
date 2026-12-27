@@ -278,7 +278,8 @@ fn without_a_pane_each_refusal_names_the_key_that_opens_one() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(std::path::PathBuf::from("/tmp/harness"));
-        let refused: [(&str, fn(&mut App) -> Vec<Effect>); 5] = [
+        type Asks = fn(&mut App) -> Vec<Effect>;
+        let refused: [(&str, Asks); 5] = [
             ("^a s", App::send_selection_to_pane),
             ("^a ^a", |app| {
                 app.send_prefix_to_pane(crate::keymap::PanePrefix::CtrlA)

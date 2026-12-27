@@ -1089,6 +1089,9 @@ mod tests {
         for (command, kind, does) in rows {
             let mut held = tab(&command, None);
             held.agent_kind = kind.unwrap_or_default();
+            if kind.is_none() {
+                (held.agent_session_id, held.codex_home) = (None, None);
+            }
             let said = unstarted_in_a_copy("elsewhere-1848", &held);
             // As a screen's lines read on.
             let said = said.replace('\n', " ");
