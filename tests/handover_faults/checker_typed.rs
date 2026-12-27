@@ -1,11 +1,9 @@
-//! A checker's measures of what somebody who types ahead gets from a real
-//! shell, or a stand-in for an agent, in a tab just opened. They print what
-//! happened and judge little: run them with `--nocapture`, on this build and on
-//! the one before it.
+//! A checker's tests of what somebody who types ahead gets from a real shell,
+//! or a stand-in for an agent, in a tab just opened. `--nocapture` shows the
+//! screens.
 
 use super::starting_tab::landed;
 use super::*;
-use std::time::Instant;
 
 /// What the program in the tab is, and how its shell starts.
 struct Shell {
@@ -70,16 +68,15 @@ impl Typist {
         self.dir.join(name).exists()
     }
 
-    /// How long until `name` is there, `secs` at the most.
-    fn until(&self, name: &str, secs: u64) -> Option<Duration> {
-        let from = Instant::now();
-        while from.elapsed() < Duration::from_secs(secs) {
-            if self.there(name) {
-                return Some(from.elapsed());
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        None
+    /// Wait for the program to have made `name`.
+    fn makes(&self, name: &str) {
+        self.sees(name, || self.there(name));
+    }
+
+    fn sees(&self, what: &str, done: impl FnMut() -> bool) {
+        eventually(what, done, || {
+            format!("{:?}\n{}", self.made(), self.a.tail())
+        });
     }
 
     fn made(&self) -> Vec<String> {
@@ -96,10 +93,6 @@ impl Typist {
         std::fs::read_to_string(self.dir.join(name)).unwrap_or_default()
     }
 
-    fn held_was_said(&self) -> bool {
-        squeezed(&self.a.text()).contains("[inputheld]")
-    }
-
     fn shows(&self) {
         let screen = screen::shown(&self.a.text(), (30, 120));
         for line in screen.lines().filter(|l| !l.trim().is_empty()) {
@@ -108,83 +101,67 @@ impl Typist {
     }
 }
 
-const fn sleep(ms: u64) -> Duration {
-    Duration::from_millis(ms)
+fn pause(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
 }
 
-/// A command typed the moment the tab is asked for: when it has run.
+const SHELLS: [(&str, &str, &str); 4] = [
+    ("zsh", ZSH, ""),
+    ("zsh, 3 s of startup files", ZSH, SLOW),
+    ("bash 3.2", BASH, ""),
+    ("bash 3.2, 3 s of startup files", BASH, SLOW),
+];
+
+/// A command typed the moment the tab is asked for runs.
 #[test]
 fn checker_a_first_command() {
     let _turn = Turn::take();
-    for (what, run, rc) in [
-        ("zsh", ZSH, ""),
-        ("zsh, 3 s of startup files", ZSH, SLOW),
-        ("bash 3.2", BASH, ""),
-        ("bash 3.2, 3 s of startup files", BASH, SLOW),
-    ] {
-        for round in 0..3 {
-            let t = Typist::new(&Shell { run, rc });
-            t.types("touch one\r");
-            let took = t.until("one", 12);
-            println!(
-                "FIRST {what} #{round}: ran after {took:?}, held said {}",
-                t.held_was_said()
-            );
-            if round == 0 {
-                t.shows();
-            }
-        }
+    for (what, run, rc) in SHELLS {
+        println!("FIRST {what}");
+        let t = Typist::new(&Shell { run, rc });
+        t.types("touch one\r");
+        t.makes("one");
+        t.shows();
     }
 }
 
-/// A command typed a key each 60 ms from the moment the tab is asked for.
+/// A command typed a key each 60 ms from the moment the tab is asked for is
+/// whole.
 #[test]
 fn checker_a_command_typed_in_steps() {
     let _turn = Turn::take();
-    for (what, run, rc) in [
-        ("zsh", ZSH, ""),
-        ("zsh, 3 s of startup files", ZSH, SLOW),
-        ("bash 3.2", BASH, ""),
-    ] {
+    for (what, run, rc) in SHELLS {
+        println!("STEPS {what}");
         let t = Typist::new(&Shell { run, rc });
         for c in "echo abcdefghijklmnopqrstuvwxyz0123456789 > steps".chars() {
             t.types(&c.to_string());
-            std::thread::sleep(sleep(60));
+            pause(60);
         }
         t.types("\r");
-        let took = t.until("steps", 12);
-        std::thread::sleep(sleep(100));
-        println!(
-            "STEPS {what}: ran {took:?} after its Enter, wrote {:?}",
-            t.read("steps")
-        );
+        t.sees("all it wrote", || t.read("steps").ends_with('\n'));
+        assert_eq!(t.read("steps"), "abcdefghijklmnopqrstuvwxyz0123456789\n");
     }
 }
 
-/// Two lines pasted at once, or 1.5 s after a first key: none runs by itself,
-/// and the chord sends what the shell doesn't ask for.
+/// Two lines pasted at once, or 1.5 s after a first key: none runs by itself.
+/// Enter runs them at a shell that asks for marks, the chord at one that
+/// doesn't.
 #[test]
 fn checker_lines_pasted() {
     let _turn = Turn::take();
-    for (what, run, rc) in [
-        ("zsh", ZSH, ""),
-        ("zsh, 3 s of startup files", ZSH, SLOW),
-        ("bash 3.2", BASH, ""),
-    ] {
-        for (when, first, wait) in [("at once", "", 0), ("a space, then 1.5 s later", " ", 1500)] {
+    for (what, run, rc) in SHELLS {
+        for (first, wait) in [("", 0), (" ", 1500)] {
+            println!("PASTE {what}, after {first:?} and {wait} ms");
             let t = Typist::new(&Shell { run, rc });
             t.types(first);
-            std::thread::sleep(sleep(wait));
+            pause(wait);
             t.types("\x1b[200~touch p1\ntouch p2\x1b[201~");
-            let ran = t.until("p1", 14);
-            println!("PASTE {what}, {when}: the first line ran by itself after {ran:?}");
-            t.types("\r");
-            println!("  after Enter: {:?}, {:?}", t.until("p2", 4), t.made());
-            assert_eq!(ran, None, "{what}, {when}: a line ran unasked");
-            if !t.there("p1") {
-                t.types("\x01>");
-                println!("  after ^a >: {:?}, {:?}", t.until("p2", 13), t.made());
-            }
+            t.sees("the shell's prompt", || t.a.text().contains("READY>"));
+            pause(2000);
+            assert!(!t.there("p1"), "{what}: a line ran unasked\n{}", t.a.tail());
+            t.types(if run == ZSH { "\r" } else { "\x01>\r" });
+            t.makes("p2");
+            assert!(t.there("p1"), "{what}: the first line was lost");
             t.shows();
         }
     }
@@ -195,104 +172,92 @@ fn checker_lines_pasted() {
 fn checker_a_shifted_backspace() {
     let _turn = Turn::take();
     for (what, run) in [("zsh", ZSH), ("bash 3.2", BASH)] {
+        println!("SHIFT {what}");
         let t = Typist::new(&Shell { run, rc: "" });
         t.types("touch oneX\x1b[127;2u\r");
-        println!(
-            "SHIFT {what}: ran after {:?}, {:?}",
-            t.until("one", 14),
-            t.made()
-        );
+        t.makes("one");
         t.shows();
     }
 }
 
-/// One line of 3000 bytes pasted, then Enter.
+/// One line of 3000 bytes pasted, then Enter, is written whole.
 #[test]
 fn checker_a_long_line_pasted() {
     let _turn = Turn::take();
-    for (what, run, rc) in [
-        ("zsh", ZSH, ""),
-        ("zsh, 3 s of startup files", ZSH, SLOW),
-        ("bash 3.2", BASH, ""),
-    ] {
+    for (what, run, rc) in SHELLS {
+        println!("LONG {what}");
         let t = Typist::new(&Shell { run, rc });
-        t.types(&format!(
-            "\x1b[200~echo {} > long\x1b[201~\r",
-            "x".repeat(3000)
-        ));
-        let took = t.until("long", 8);
-        std::thread::sleep(sleep(200));
-        let wrote = t.read("long").len();
-        println!("LONG {what}: ran after {took:?}, wrote {wrote} bytes");
-        assert_eq!(wrote, 3001, "{what}: the line was cut, or never ran");
-        t.shows();
+        let long = "x".repeat(3000);
+        t.types(&format!("\x1b[200~echo {long} > long\x1b[201~\r"));
+        t.sees("all it wrote", || t.read("long").ends_with('\n'));
+        assert_eq!(t.read("long").len(), 3001, "{what}: the line was cut");
     }
 }
 
-/// A command typed at a shell whose startup files ask something.
+/// A command typed at a shell whose startup files ask something answers them,
+/// as in any terminal.
 #[test]
 fn checker_a_question_in_the_startup_files() {
     let _turn = Turn::take();
     let t = Typist::new(&Shell { run: ZSH, rc: ASKS });
     t.types("yes_i_typed\r");
-    println!("ASKED: answered after {:?}", t.until("answer", 6));
-    std::thread::sleep(sleep(500));
-    println!("  it had {:?}", t.read("answer"));
+    t.sees("an answer", || t.read("answer").ends_with('\n'));
+    assert_eq!(t.read("answer"), "y\n");
     t.shows();
 }
 
-/// `^c` typed early at a shell with slow startup files, then a command.
+/// `^c` typed early at a shell with slow startup files drops what was typed
+/// before it, and the command after it runs.
 #[test]
 fn checker_an_early_interrupt() {
     let _turn = Turn::take();
     let t = Typist::new(&Shell { run: ZSH, rc: SLOW });
     t.types("touch wrong\x03touch after\r");
-    println!(
-        "INTERRUPT: ran after {:?}, {:?}",
-        t.until("after", 8),
-        t.made()
-    );
+    t.makes("after");
+    assert!(!t.there("wrong"), "{:?}", t.made());
     t.shows();
 }
 
-/// Words and Enter typed at an agent that asks something of its own first.
+/// Words and Enter typed at an agent that asks something of its own first: it
+/// reads them once, in order.
 #[test]
 fn checker_an_agent_that_asks_first() {
     let _turn = Turn::take();
     let t = Typist::new(&Shell { run: AGENT, rc: "" });
     t.types("fix it\r");
-    println!("AGENT: read after {:?}", t.until("reads", 14));
-    std::thread::sleep(sleep(1500));
-    println!("  a line a read:\n{}", t.read("reads"));
-    t.shows();
+    t.sees("the Enter read", || t.read("reads").contains("<0d>"));
+    println!("AGENT, a line a read:\n{}", t.read("reads"));
+    assert_eq!(t.read("reads").replace('\n', ""), "fix it<0d>");
 }
 
-/// `^d` some time after a command typed as the tab opened, or nothing typed.
+/// `^d` some time after a command typed as the tab opened, or nothing typed:
+/// spyc asks or leaves.
 #[test]
 fn checker_a_detach_soon_after() {
     let _turn = Turn::take();
     for (what, run) in [("zsh", ZSH), ("bash 3.2", BASH)] {
         for typed in ["true\r", ""] {
-            for wait in [100, 400, 800, 1200, 2000] {
+            for wait in [100, 800, 2000] {
                 let mut t = Typist::new(&Shell { run, rc: "" });
                 t.types(typed);
-                std::thread::sleep(sleep(wait));
+                pause(wait);
                 let at = t.a.seen.lock().unwrap().len();
                 t.types("\x01k\x04");
-                let from = Instant::now();
-                let said = loop {
-                    let since = super::starting_tab::drawn_since(&t.a.seen, at);
-                    if since.contains("mayloseit") || since.contains("maylose") {
-                        break "asks";
-                    }
-                    if t.a.child.try_wait().unwrap().is_some() {
-                        break "leaves";
-                    }
-                    if from.elapsed() > Duration::from_secs(15) {
-                        break "neither";
-                    }
-                    std::thread::sleep(sleep(10));
-                };
+                let Spyc { seen, child, .. } = &mut t.a;
+                let since = || super::starting_tab::drawn_since(seen, at);
+                let mut said = "";
+                eventually(
+                    "spyc asks or leaves",
+                    || {
+                        if since().contains("maylose") {
+                            said = "asks";
+                        } else if child.try_wait().unwrap().is_some() {
+                            said = "leaves";
+                        }
+                        !said.is_empty()
+                    },
+                    since,
+                );
                 println!("DETACH {what}, typed {typed:?}, {wait} ms after: {said}");
             }
         }
@@ -309,13 +274,9 @@ fn checker_a_crash_while_input_is_held() {
         rc: "",
     });
     t.types("\x1b[200~one\ntwo\x1b[201~");
-    println!("CRASH: ran after {:?}", t.until("raw", 14));
-    std::thread::sleep(sleep(800));
-    println!(
-        "  held said {}, read by then {:?}",
-        t.held_was_said(),
-        t.read("got")
-    );
+    t.makes("raw");
+    pause(800);
+    assert_eq!(t.read("got"), "", "sent before the crash");
     t.a.child.kill().unwrap();
     let _ = t.a.child.wait();
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
@@ -324,13 +285,10 @@ fn checker_a_crash_while_input_is_held() {
     b.wait_drawn("[n]");
     b.type_keys(b"1");
     b.wait_drawn("alpha-files.txt");
-    std::thread::sleep(sleep(1500));
+    pause(1500);
     b.type_keys(b"\x01jafter.");
-    let from = Instant::now();
-    while !t.read("got").ends_with('.') && from.elapsed() < Duration::from_secs(20) {
-        std::thread::sleep(sleep(50));
-    }
-    println!("  read {:?}, starts {:?}", t.read("got"), t.read("starts"));
     t.a = b;
-    t.shows();
+    t.sees("what is typed after", || t.read("got").ends_with('.'));
+    assert_eq!(t.read("got"), "after.");
+    assert_eq!(t.read("starts").lines().count(), 1);
 }

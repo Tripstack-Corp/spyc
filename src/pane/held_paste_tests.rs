@@ -651,8 +651,8 @@ fn typed_ahead(tab: &mut Tab, keys: &str, ago: Duration) {
         resuming: false,
     };
     tab.pane.take_early(held, of);
-    let landed = std::time::Instant::now().checked_sub(ago).unwrap();
-    tab.pane.early = Some((landed, Early::new(of, false)));
+    let (landed, _) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed.checked_sub(ago).unwrap(), Early::new(of, false)));
     tab.pane.drain_output();
 }
 

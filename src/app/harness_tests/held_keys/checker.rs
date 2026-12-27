@@ -93,7 +93,7 @@ impl World {
             tabs: BTreeMap::new(),
             log: format!("seed {seed}\n"),
             said: 0,
-            now: Instant::now(),
+            now: RunCtx::for_test().last_context_write,
             next: 0,
             programs: 0,
             lapses: std::env::var_os("SPYC_HK_LAPSES").is_some(),
@@ -402,8 +402,7 @@ impl World {
         for n in 0..self.programs {
             std::fs::write(self.dir.join(format!("go.{n}")), "").unwrap();
         }
-        // Sooner than a jar gives up: what never comes shows as that.
-        let until = Instant::now() + Duration::from_secs(40);
+        let mut patience = crate::patience::Patience::new("each program to read what it was typed");
         loop {
             self.let_one_go(false);
             self.pass();
@@ -411,12 +410,7 @@ impl World {
             if left.is_empty() {
                 return;
             }
-            assert!(
-                Instant::now() < until,
-                "{left}\n{:?}\n{}",
-                self.files(),
-                self.log
-            );
+            patience.tick(|| format!("{left}\n{:?}\n{}", self.files(), self.log));
             std::thread::sleep(Duration::from_millis(20));
         }
     }
