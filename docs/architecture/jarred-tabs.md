@@ -574,8 +574,9 @@ that.
   matched to its tab by id, and `^a R` gives the tab a new one, so the pane
   that lands for a tab no longer there is ended at once, its program with it.
 - **A restore's `/resume` waits for the pane.** Whether the program was taken
-  back is known only when the pane lands: one taken back, or left to another
-  spyc, gets none; one started afresh gets it once its banner settles.
+  back is known only when the pane lands: one another spyc left gets none; one
+  started afresh, or one this spyc had and took back, gets it once its banner
+  settles.
 - **A tab whose jar ended its lease is taken back** (S2b, decision G). A spyc
   stopped past the jar's deadline finds its connection ended with the jar
   still holding the program; the tab stays `[detached]` on a stand-in while

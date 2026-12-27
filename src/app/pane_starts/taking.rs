@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::still_there::jar_there;
+use crate::pane::Pane;
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
 use crate::state::sessions::SavedTab;
@@ -62,8 +63,20 @@ impl Taking {
         }
     }
 
-    /// Hand that connection to this start (`jar::OwnLink::hand_over`).
-    pub(super) fn hand_over(&mut self) {
+    /// Hand that connection to this start (`jar::OwnLink::hand_over`), whose
+    /// `stand_in` knows whether the program is another spyc's.
+    pub(super) fn hand_over(&mut self, stand_in: &mut Pane) {
+        let restores = matches!(
+            self,
+            Self::Start {
+                restoring: Some(_),
+                replacing: None,
+                ..
+            }
+        );
+        if !restores {
+            stand_in.is_for_a_start();
+        }
         if let Self::Start { own: Some(own), .. } | Self::Native(_, _, Some(own)) = self {
             own.hand_over();
         }

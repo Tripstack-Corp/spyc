@@ -169,6 +169,9 @@ pub struct Pane {
     starting: bool,
     /// The worker starting it, as a stand-in's restart sees it.
     start: Option<jar::Watch>,
+    /// A stand-in for a program this spyc had or starts, not one another spyc
+    /// left ([`Pane::stands_in_for_ours`]).
+    ours: bool,
 }
 
 impl Pane {
@@ -265,6 +268,7 @@ impl Pane {
             scrolling: false,
             starting: false,
             start: None,
+            ours: false,
         }
     }
 

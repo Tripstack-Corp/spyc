@@ -691,7 +691,7 @@ impl App {
         }
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
-        taking.hand_over();
+        taking.hand_over(&mut stand_in);
         // A startup tab starts before `run()`: its landing wakes the loop
         // once it runs.
         let results = self
@@ -846,7 +846,9 @@ impl App {
         if adopted {
             self.state.note_event(&taken_back_note(&entry.info));
         }
-        settle_landed_tab(&mut entry.info, &pane, started);
+        if let Some(said) = settle_landed_tab(&mut entry.info, &pane, started, retake) {
+            self.state.flash_error(said);
+        }
         super::project_move::land_carried_status(&mut entry.info, adopted);
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.

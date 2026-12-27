@@ -20,6 +20,7 @@ use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
 mod flash;
 mod plans;
+pub(super) mod resumes;
 pub(super) mod shell_tab;
 mod take;
 mod unsent;

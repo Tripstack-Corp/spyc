@@ -46,9 +46,23 @@ fn a_claude_made_a_task_before_its_resume_is_typed_still_gets_it() {
 }
 
 /// A claude started again and waiting for its `/resume`, whose jar let spyc go:
-/// taken back, it is never typed it, and nothing says so.
+/// taken back, it was never typed it, and nothing said so.
 #[test]
-#[ignore = "red until a tab taken back keeps the /resume it waits for"]
 fn a_claude_whose_lease_ends_before_its_resume_is_typed_still_gets_it() {
-    holds(&[OpenClaude, Restart, Lapse, NextProject]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        Lapse,
+        NextProject,
+        ResumeTyped,
+        NextProject,
+    ]);
+}
+
+/// A claude restarting as an upgrade in place is asked for: the upgrade waits
+/// until its `/resume` is typed, or the next spyc would find it running and
+/// type it none.
+#[test]
+fn an_upgrade_in_place_waits_for_the_resume_of_a_claude_that_restarts() {
+    holds(&[OpenClaude, Detach, Hold, Restart, Upgrade]);
 }

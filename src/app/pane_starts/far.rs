@@ -189,12 +189,13 @@ impl App {
             .sender_awaited(self.loop_waker(Wake::PaneStart));
         let (far, command) = (far.clone(), command.to_string());
         let (again, start_again) = (far.id.clone(), watch.clone());
+        let retake = matches!(why, Why::Stalled);
         let landed = move |tab: String, start: jar::Watch, pane| PaneStart {
             project,
             tab,
             start,
             pane,
-            retake: false,
+            retake,
             socket: None,
             process: None,
             kept: Earlier::None,

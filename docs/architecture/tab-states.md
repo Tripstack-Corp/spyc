@@ -173,7 +173,7 @@ refused.
 | two spycs that own one jar | a jar has one owner (SPYC-TRAP `one-restore-adopts`) |
 | a copy of a session that takes the original's jar | `comes_back` takes none back for a copy |
 | a start that runs on after its tab closed | `end_unwanted_start` ends it as it lands, `end_closed_tabs_starts` before a handover |
-| `/resume` typed into a conversation taken back | `settle_landed_tab` drops it for a program that spyc didn't start |
+| `/resume` typed into a conversation taken back | `resumes::settle` drops it for a program that another spyc left. One this spyc had and took back still gets its own |
 | a tab stopped while it starts | `toggle_pane_suspend` refuses with no process to stop |
 | a shell tab in 6 | `^z` in a shell tab goes to the shell |
 | an ended tab shown stopped | `mark_exited` clears the mark once the end is seen. 13 and 14 keep it, as the program may still be there |

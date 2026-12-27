@@ -154,6 +154,19 @@ impl Pane {
     pub fn hold_input(&mut self, earlier: HeldInput) {
         self.carry_held_input(earlier);
         self.holds_input = true;
+        self.ours = true;
+    }
+
+    /// Whether this is the stand-in of a tab whose program this spyc had, and
+    /// takes back, or is to start: a Claude is still to be typed its
+    /// `/resume` once it lands.
+    pub(crate) const fn stands_in_for_ours(&self) -> bool {
+        self.starting && self.ours
+    }
+
+    /// This stand-in is for a program this spyc starts.
+    pub(crate) const fn is_for_a_start(&mut self) {
+        self.ours = true;
     }
 
     /// [`Self::send_key`], now.

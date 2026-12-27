@@ -175,7 +175,8 @@ pub fn arm_resume_deadlines<'a>(
     let mut enter: Option<Instant> = None;
     let mut verify: Option<Instant> = None;
     for tabs in tab_sets {
-        for entry in tabs.tabs() {
+        // A starting tab's goes once its pane has landed, which wakes the loop.
+        for entry in tabs.tabs().iter().filter(|e| !e.pane.starting()) {
             match &entry.info.pending_resume_send {
                 Some(PendingResumeSend::Text { after, .. }) => {
                     settle = Some(settle.map_or(*after, |m: Instant| m.min(*after)));

@@ -2,6 +2,7 @@
 //! state for the pane that does.
 
 use crate::app::Pane;
+use crate::app::session_restore::resumes;
 use crate::pane::jar;
 use crate::pane::tabs::{AsGiven, TabInfo};
 
@@ -40,19 +41,18 @@ pub(super) fn taken_back_note(info: &TabInfo) -> String {
     format!("{name}: taken back from its jar")
 }
 
-/// The tab's state, for the pane that took its stand-in's place: a program
-/// taken back, or left to another spyc, is in its conversation already and
-/// gets no `/resume`; one started now gets it once its banner has settled.
-pub(super) fn settle_landed_tab(info: &mut TabInfo, pane: &Pane, started: bool) {
-    use crate::pane::tabs::PendingResumeSend;
+/// The tab's state, for the pane that took its stand-in's place, `retake` for a
+/// tab this spyc had: what to say of the `/resume` it waited for
+/// (`session_restore::resumes`).
+pub(super) fn settle_landed_tab(
+    info: &mut TabInfo,
+    pane: &Pane,
+    started: bool,
+    retake: bool,
+) -> Option<String> {
     info.label =
         crate::pane::tabs::strip_exit_suffix(info.label.as_given(AsGiven::LandedTabUnmarked))
             .into();
-    if !started || pane.adopted() || pane.detached() {
-        info.pending_resume_send = None;
-    } else if let Some(PendingResumeSend::Text { after, .. }) = &mut info.pending_resume_send {
-        *after = std::time::Instant::now() + crate::app::RESTORE_BANNER_SETTLE;
-    }
     if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex
         && info.codex_home.is_none()
     {
@@ -61,4 +61,5 @@ pub(super) fn settle_landed_tab(info: &mut TabInfo, pane: &Pane, started: bool) 
             .launch_environment()
             .and_then(|env| crate::agent::codex_home::from_launch(&env, &info.cwd));
     }
+    resumes::settle(info, pane, started, retake)
 }
