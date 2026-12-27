@@ -366,6 +366,36 @@ fn parts_sent_for_what_was_read_add_up_to_the_same_text() {
     }
 }
 
+/// A newest call that comes before what is above it was read has a blank line
+/// over it if that is a reply and none if it is a prompt.
+#[test]
+fn a_call_sent_on_its_own_is_set_apart_from_a_reply_only() {
+    let reply = r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-10T20:00:00Z","content":"a reply"}"#;
+    let call = r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-10T20:00:00Z","tool_calls":[{"name":"list"}]}"#;
+    let sizes = Sizes {
+        block: 1,
+        batch: 1,
+        read_most: 1,
+        ..Sizes::VIEW
+    };
+    for above in [format!("{reply}\n"), prompt(2, "a prompt")] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        std::fs::write(&path, prompt(1, "first") + &above + call + "\n").unwrap();
+        // A date line and its blank line are no text of the conversation.
+        let copied = |doc: &TranscriptDoc| -> Vec<String> {
+            let line = |i: usize| doc.display_only.text(i, &doc.lines[i]);
+            (0..doc.lines.len()).filter_map(line).collect()
+        };
+        let whole = copied(&read_forward(&path, true));
+        let parts = parts_of(&path, sizes, true, || ());
+        assert_eq!(copied(&parts[0].doc).len(), 1, "{above}");
+        assert_eq!(copied(&joined(parts)), whole, "{above}");
+        let apart = whole[whole.len() - 2].is_empty();
+        assert_eq!(apart, above.contains("MODEL"), "{whole:?}");
+    }
+}
+
 /// A file cut short or written over while it is read leaves what came, and the
 /// view says so.
 #[test]
