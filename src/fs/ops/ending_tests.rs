@@ -19,6 +19,9 @@ const AT: &str = "SPYC_ENDING_COPY_AT";
 const UNTIMED: &str = "SPYC_END_UNTIMED";
 const NEVER_GOES: &str = "never goes";
 
+/// The one case whose copy makes the folders its files go to.
+const IN_NEW: &str = "a quit, in a new folder";
+
 /// Long enough for a handler that doesn't wait to have ended the process.
 const A_WHILE: Duration = Duration::from_millis(100);
 
@@ -206,6 +209,7 @@ fn end_it(case: &str, dest: PathBuf) {
                 unsafe { libc::_exit(0) }
             });
         }),
+        IN_NEW => meanwhile("copy.looked", end_running),
         "restoring" => meanwhile("restore.halfway", || {
             signal(SIGHUP);
             std::thread::sleep(A_WHILE);
@@ -342,7 +346,13 @@ fn left_by(case: &str) -> (Vec<PathBuf>, Option<i32>) {
 fn left_by_a_copy_in(tmp: &Path, case: &str) -> (Vec<PathBuf>, Option<i32>) {
     let from = tmp.join("from");
     fs::create_dir_all(from.join("sub")).unwrap();
-    fs::create_dir(tmp.join("dest")).unwrap();
+    // Folders that are there already have a folder of the copy's made in them.
+    let there = if case == IN_NEW {
+        "dest"
+    } else {
+        "dest/from/sub"
+    };
+    fs::create_dir_all(tmp.join(there)).unwrap();
     fs::write(from.join("a.txt"), "all of it\n").unwrap();
     fs::write(from.join("sub/b.txt"), "all of it\n").unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -453,6 +463,18 @@ fn a_second_and_a_third_signal_dont_cut_the_first_short() {
 #[test]
 fn a_signal_to_a_child_takes_no_folder_of_its_parents() {
     assert_eq!(left_by("a child"), (vec![], Some(0)));
+}
+
+/// A copy of many files doesn't go on through them while spyc ends.
+#[test]
+fn a_quit_in_a_new_folder_has_no_more_files_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(left_by_a_copy_in(tmp.path(), IN_NEW), (vec![], Some(0)));
+    let new = tmp.path().join("dest/from");
+    assert!(new.is_dir(), "premise");
+    for file in ["a.txt", "sub/b.txt"] {
+        assert!(!new.join(file).exists(), "{file}");
+    }
 }
 
 /// The copy runs on for a moment, and makes no other folder.

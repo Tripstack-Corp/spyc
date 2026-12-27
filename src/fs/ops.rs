@@ -243,6 +243,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
     if let Some(what) = special::what(md.file_type()) {
         return special::bring(src, dst, (what, &md), copies);
     }
+    apart::reached("copy.looked");
     let was = moves.then_some(&md);
     copies.brings_within((src, &md), dst, |copies| {
         copy_file(src, dst, (free, was), &mut copies.apart)
@@ -818,6 +819,9 @@ mod given_tests;
 #[cfg(target_os = "linux")]
 #[cfg(test)]
 mod moving_tests;
+#[cfg(target_os = "macos")]
+#[cfg(test)]
+mod new_folder_tests;
 #[cfg(test)]
 mod one_name_tests;
 #[cfg(test)]
