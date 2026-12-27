@@ -370,8 +370,13 @@ impl App {
     }
 
     fn reload_inventory_rows(&mut self, is_put: bool) {
-        let picks = std::mem::take(&mut self.state.inventory.picks);
+        let mut picks = std::mem::take(&mut self.state.inventory.picks);
         self.state.inventory = Inventory::load();
+        // An item that was put, removed or cleared, here or by another spyc,
+        // takes its tag along: the next `p` would ask for it.
+        let there: std::collections::HashSet<&str> =
+            (self.state.inventory.items().map(|item| item.id.as_str())).collect();
+        picks.retain(|id| there.contains(id.as_str()));
         self.state.inventory.picks = picks;
         // Every column: a directory's rows mark the files that are taken.
         for side in self.state.active_sides() {
