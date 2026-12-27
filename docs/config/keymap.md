@@ -19,8 +19,8 @@ keymap = [
 ]
 ```
 
-Two of these keys do something already, so binding them turns that off: `H` starts
-the harpoon keys, and `z` empties the inventory.
+Two of these keys do something already, so binding them turns that off: `H`
+starts the harpoon keys, and `z` empties the inventory.
 
 ## What a line can say
 
@@ -37,15 +37,15 @@ the harpoon keys, and `z` empties the inventory.
 | `unmap <KEY>` | does nothing; the same as `map <KEY> noop` |
 
 `<KEY>` is one character (`f`), Ctrl with a key (`^P`) or a key with a name
-(`<F2>`). You can't bind a chord, which is two or more keys in a row, here or with
-`spyc.map` in `init.lua`.
+(`<F2>`). You can't bind a chord, which is two or more keys in a row, here or
+with `spyc.map` in `init.lua`.
 
-When two lines bind one key, the later line wins. So a `map` after an `unmap` of the
-same key binds it again.
+When two lines bind one key, the later line wins. So a `map` after an `unmap` of
+the same key binds it again.
 
-If you bind or `unmap` a key that starts a chord, such as `g`, `y` or `H`, you lose
-all of its chords. Binding any other key leaves the chords that end in it alone:
-`map f unix file %` doesn't change `gf`.
+If you bind or `unmap` a key that starts a chord, such as `g`, `y` or `H`, you
+lose all of its chords. Binding any other key leaves the chords that end in it
+alone: `map f unix file %` doesn't change `gf`.
 
 ## Commands with no key
 
@@ -56,9 +56,8 @@ examples for the first two.
 
 ## What only your own files can bind
 
-These work only in `~/.spycrc.toml` and in your
-[per-project files](projects.md) under `~/.config/spyc/projects/`, never in a repo's
-`.spycrc.toml`:
+These work only in `~/.spycrc.toml` and in your [per-project files](projects.md)
+under `~/.config/spyc/projects/`, never in a repo's `.spycrc.toml`:
 
 - `unix`, `command`, `lua`, `jump` and `prompt`;
 - the actions marked "your own files only" in the table below.
@@ -66,25 +65,25 @@ These work only in `~/.spycrc.toml` and in your
 ## `^a` and `^w` in the pane
 
 spyc keeps `^a` and `^w` for its pane keys, so a program in the pane doesn't get
-them. A `map` or `unmap` of `^w` changes what spyc does with it, not who gets it. To
-send one to a shell or an agent:
+them. A `map` or `unmap` of `^w` changes what spyc does with it, not who gets
+it. To send one to a shell or an agent:
 
 - `^a ↓` sends `^a`, which goes to the start of the line in many shells.
 - `^w ^w` or `^w ↓` sends `^w`, which deletes the word before the cursor.
-- With `ctrl_w_prefix = false` under `[pane]`, `^w` goes to the program as you type
-  it while the pane has the keyboard. `^a` still starts the pane keys. In the file
-  list, `^w` still starts them too.
+- With `ctrl_w_prefix = false` under `[pane]`, `^w` goes to the program as you
+  type it while the pane has the keyboard. `^a` still starts the pane keys. In
+  the file list, `^w` still starts them too.
 
 Inside tmux, choose a prefix for tmux other than `^a`. Also set
 `set -s escape-time 0` in tmux, so that keys arrive at once.
 
 ## Action names
 
-`map <KEY> <name>` binds any of these. Those with `=N`, `=LETTER` or `=MODE` need
-that value, as in `map <F8> harpoon_jump =2`. `spyc.action` in a
-[Lua script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
-`jump_mark`. Older short names, such as `pick` and `search`, still work in a `map`
-line.
+`map <KEY> <name>` binds any of these. Those with `=N`, `=LETTER` or `=MODE`
+need that value, as in `map <F8> harpoon_jump =2`. `spyc.action` in a [Lua
+script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
+`jump_mark`. Older short names, such as `pick` and `search`, still work in a
+`map` line.
 
 | Name | What it does |
 |------|------|

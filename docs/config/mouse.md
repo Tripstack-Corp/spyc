@@ -23,18 +23,18 @@ terminal can't also select text on its own when you drag. To get that back:
 
 - **For one drag,** hold a key: **Shift** in Ghostty, WezTerm, kitty, Alacritty
   and most others, **Option** or **Fn** in iTerm2.
-- **For now,** type `:mouse off`. It works at once and lasts until spyc ends, even
-  if spyc reads your config again. `:mouse on` turns the mouse on again, and
-  `:mouse auto` follows the config again.
+- **For now,** type `:mouse off`. It works at once and lasts until spyc ends,
+  even if spyc reads your config again. `:mouse on` turns the mouse on again,
+  and `:mouse auto` follows the config again.
 - **For good,** set `capture = false`.
 
 You can also copy with no mouse: `^a u` picks out URLs, paths and SHAs on the
 screen, and `y` copies in the pager.
 
-With the mouse off, your terminal turns the wheel into arrow keys. A program in the
-pane may take those as steps through its history. spyc can't tell them from arrow
-keys you type, so it takes at most 25 `Up`s or `Down`s a second. If you hold an
-arrow key down, some may be skipped.
+With the mouse off, your terminal turns the wheel into arrow keys. A program in
+the pane may take those as steps through its history. spyc can't tell them from
+arrow keys you type, so it takes at most 25 `Up`s or `Down`s a second. If you
+hold an arrow key down, some may be skipped.
 
 ## What the buttons do
 
@@ -45,12 +45,12 @@ arrow key down, some may be skipped.
 | **Right** | Opens the menu of what it lands on: a file row, the pane, a tab label, a divider, the agent strip, an open pager or a part of the status bar. Anywhere else, it opens the leader menu. |
 
 Middle and right clicks never reach the program in the pane. If you need that
-program's own right-click menu, type `:mouse off`. What each menu offers is under
-[Mouse](../features/mouse.md#right-click-the-menu-of-whats-under-it).
+program's own right-click menu, type `:mouse off`. What each menu offers is
+under [Mouse](../features/mouse.md#right-click-the-menu-of-whats-under-it).
 
-In the file list, a left click on a row moves the cursor to that row and copies its
-name. A right-click moves the cursor too, and the menu's title names the entry, so
-you can see which one it is before you choose.
+In the file list, a left click on a row moves the cursor to that row and copies
+its name. A right-click moves the cursor too, and the menu's title names the
+entry, so you can see which one it is before you choose.
 
 ## Which right-click reaches spyc
 
@@ -87,13 +87,14 @@ Drag to select, and let go to copy. In some places you also hold a key:
 | **Your terminal's own selection** | Hold **Shift** (Option or Fn on iTerm2), or type `:mouse off`. spyc doesn't see this drag, so it can't hold the pane still: new output can move the text under it. |
 
 You don't need the mouse to copy from `:activity dump`, `:grep`, `:why-git` and
-others that open a pager. There, `y` copies the source and `Y` the text as shown.
+others that open a pager. There, `y` copies the source and `Y` the text as
+shown.
 
 ### While you drag in a pane
 
-spyc holds the pane as it was when you pressed. The program keeps running, and the
-pane catches up afterwards. The agent strip, spyc's messages, the divider and the
-pane's size also wait until you let go.
+spyc holds the pane as it was when you pressed. The program keeps running, and
+the pane catches up afterwards. The agent strip, spyc's messages, the divider
+and the pane's size also wait until you let go.
 
 These cancel the drag, and nothing is copied:
 
@@ -105,33 +106,34 @@ These cancel the drag, and nothing is copied:
 
 ### Ctrl+drag
 
-Hold Ctrl when you press. The drag stays spyc's even if you let go of Ctrl first.
-A Ctrl+click that doesn't move copies nothing, and the program doesn't get it
-either. So a program's own Ctrl+click, such as vim's jump to a tag, doesn't work
-while the mouse is on.
+Hold Ctrl when you press. The drag stays spyc's even if you let go of Ctrl
+first. A Ctrl+click that doesn't move copies nothing, and the program doesn't
+get it either. So a program's own Ctrl+click, such as vim's jump to a tag,
+doesn't work while the mouse is on.
 
-Your terminal must pass Ctrl+click on to spyc. If it opens a menu instead,
-spyc never gets the click:
+Your terminal must pass Ctrl+click on to spyc. If it opens a menu instead, spyc
+never gets the click:
 
-- **iTerm2:** turn on **Settings → Pointer → “Ctrl-click reported to apps, does not
-  open menu”**, described in
-  [iTerm2's pointer reference](https://iterm2.com/documentation-preferences-pointer.html).
-- **Terminal.app** keeps Control-click for its
-  [shortcut menu](https://support.apple.com/guide/terminal/trml135fbc26/mac).
+- **iTerm2:** turn on **Settings → Pointer → “Ctrl-click reported to apps, does
+  not open menu”**, described in [iTerm2's pointer
+  reference](https://iterm2.com/documentation-preferences-pointer.html).
+- **Terminal.app** keeps Control-click for its [shortcut
+  menu](https://support.apple.com/guide/terminal/trml135fbc26/mac).
 - **In any terminal,** you can type `:mouse off` and use the terminal's own
   selection.
 
 ## How fast the wheel scrolls, and which way
 
-- **`scroll_lines`** is how many lines one tick of the wheel moves the file list and
-  the pager. It is 1, since trackpads and most terminals already send one event for
-  each line. Raise it if your mouse sends one event for each click of the wheel. A
-  program that uses the mouse isn't affected: it takes its own step.
-- **`pane_scroll_lines`** is the same for an agent that spyc scrolls by sending it
-  keys, which are codex and agy.
-- **`invert_scroll = true`** flips the wheel. Normally, down moves the cursor to a
-  later row and the pager further into the text. The change applies everywhere at
-  once: the file list, the pager, agents and programs such as vim.
+- **`scroll_lines`** is how many lines one tick of the wheel moves the file list
+  and the pager. It is 1, since trackpads and most terminals already send one
+  event for each line. Raise it if your mouse sends one event for each click of
+  the wheel. A program that uses the mouse isn't affected: it takes its own
+  step.
+- **`pane_scroll_lines`** is the same for an agent that spyc scrolls by sending
+  it keys, which are codex and agy.
+- **`invert_scroll = true`** flips the wheel. Normally, down moves the cursor to
+  a later row and the pager further into the text. The change applies everywhere
+  at once: the file list, the pager, agents and programs such as vim.
 
 For both numbers, less than 1 counts as 1.
 
@@ -144,14 +146,14 @@ codex shows its history in a view of its own, which `^T` opens.
 - **`off`** leaves it closed. The wheel scrolls only a view you opened yourself.
 - **`spyc_history`** opens spyc's own scrollback, as `^a v` does.
 
-It takes three ticks up in a row to open the view. If you pause, turn back or change
-tabs, the count starts again. A scroll down never opens it. Keep scrolling codex's
-view one way for more than about a second, and each tick then moves
-a page at a time.
+It takes three ticks up in a row to open the view. If you pause, turn back or
+change tabs, the count starts again. A scroll down never opens it. Keep
+scrolling codex's view one way for more than about a second, and each tick then
+moves a page at a time.
 
-agy scrolls its own output and has no view to open. agy always scrolls by
+agy scrolls its own output and has no view to open. It always scrolls by
 `pane_scroll_lines`.
 
-Some programs neither use the mouse nor have scroll keys that spyc knows, such as a
-shell, or claude unless it is in `/tui fullscreen`. There, three ticks up open
-spyc's own scrollback. `off` stops that too.
+Some programs neither use the mouse nor have scroll keys that spyc knows, such
+as a shell, or claude unless it is in `/tui fullscreen`. There, three ticks up
+open spyc's own scrollback. `off` stops that too.

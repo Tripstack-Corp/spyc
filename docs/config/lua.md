@@ -65,14 +65,14 @@ There are four events:
 - `agent_status`: the agent in `ev.pane` is now `ev.state`, one of `working`,
   `blocked`, `done`, `error`, `waiting` or `idle`.
 
-An event happens once for each change. A change your function makes itself doesn't
-call it again, so it can't loop. spyc skips an event that comes while a script is
-running. There is no event for a cursor move or for a pane's output.
+An event happens once for each change. A change your function makes itself
+doesn't call it again, so it can't loop. spyc skips an event that comes while a
+script is running. There is no event for a cursor move or for a pane's output.
 
 ## The `spyc.*` API
 
-- **Where you are:** `spyc.context()`, `spyc.cwd()`, `spyc.cursor()`. The context
-  has the fields in the first example, and `filter`.
+- **Where you are:** `spyc.context()`, `spyc.cwd()`, `spyc.cursor()`. The
+  context has the fields in the first example, and `filter`.
 - **Read files and git:** `spyc.worktrees()`, `spyc.git_status()`,
   `spyc.git_log{ limit = N }`, `spyc.read(path)`, `spyc.search_paths(query)` and
   `spyc.search_content(regex)`, which gives rows of `{ file, line, text }`.
@@ -88,9 +88,10 @@ A script can't set a mark or jump to one. Use `spyc.navigate` with the path.
 
 The script waits for each answer it reads. The git calls and searches cover the
 root of the worktree the focused column is in, and searches leave out what
-`.gitignore` names. `spyc.read` can read any file. A relative path starts at the
-current directory. A call that fails, for a bad path or an invalid regex, raises
-a Lua error. One that finds nothing gives an empty table.
+`.gitignore` names. `spyc.read` isn't limited to them: it takes any path. A
+relative path starts at the current directory. A call that fails, for a bad path
+or an invalid regex, raises a Lua error. One that finds nothing gives an empty
+table.
 
 ## Which files a script acts on
 
@@ -109,8 +110,8 @@ If you have gone to the other column by then:
 - A script that begins by opening a folder opens it in the column you are in.
   After `spyc.navigate` it goes on from there. `enter_or_display` and
   `enter_or_edit` open the entry under your cursor, and spyc drops the rest.
-- A folder it opens after another request opens in its own column, and spyc drops
-  the rest.
+- A folder it opens after another request opens in its own column, and spyc
+  drops the rest.
 
 spyc drops all of what the script asked for if:
 
@@ -118,17 +119,18 @@ spyc drops all of what the script asked for if:
 - It moves between columns, and one has opened or closed.
 - You have gone to another project.
 
-When it drops something, spyc tells you each time.
+spyc tells you each time it drops something.
 
 ## Stop a script, or turn Lua off
 
 spyc keeps working while a script runs. After about a second it asks
-`keep waiting? [y/N]`. Press `y` to let the script go on. Any other key stops the
-script, and spyc does nothing it asked for. The question waits while an editor or
-the `D` pager has the keyboard, so what you type there can't answer it. spyc stops
-every script after 30 seconds.
+`keep waiting? [y/N]`. Press `y` to let the script go on. Any other key stops
+the script, and spyc does nothing it asked for. The question waits while an
+editor or the `D` pager has the keyboard, so what you type there can't answer
+it. spyc stops every script after 30 seconds.
 
-Scripts run only from `~/.config/spyc/`. A project's `.spycrc.toml` can't run Lua.
+Scripts run only from `~/.config/spyc/`. A project's `.spycrc.toml` can't run
+Lua.
 
 To turn Lua off, type `:lua off`, or start spyc with `--no-lua`. `:lua on` turns
 it on again and runs `init.lua`. While Lua is on, `:lua on` does nothing.

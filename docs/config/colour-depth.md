@@ -28,8 +28,8 @@ highlighting, diffs and what programs in panes print. Without 24-bit colour, the
 
 With [`NO_COLOR`](https://no-color.org) set to anything but an empty value, spyc
 starts with no colour at all, in its own display, in highlighted code and in
-panes. Press `C` to turn the colours on, and again to turn them off, for the rest
-of the run.
+panes. Press `C` to turn the colours on, and again to turn them off, for the
+rest of the run.
 
 Bold, dim and reverse video stay. What had a background colour is in reverse
 video. Two marks look different:
@@ -40,12 +40,12 @@ video. Two marks look different:
   that needs you.
 
 Some programs paint their whole screen in one background, as vim does with many
-colour schemes. spyc draws that background plain. What differs from it is
-in reverse video, such as vim's status line or a selected row. If
-a quarter or more of its screen has no background, spyc puts every background in
-reverse video instead. Either way, two backgrounds side by side look the same
-unless one of them is the screen's own. The scrollback (`^a v`) puts every
-background in reverse video.
+colour schemes. spyc draws that background plain. What differs from it is in
+reverse video, such as vim's status line or a selected row. If a quarter or more
+of its screen has no background, spyc puts every background in reverse video
+instead. Either way, two backgrounds side by side look the same unless one of
+them is the screen's own. The scrollback (`^a v`) puts every background in
+reverse video.
 
 The first of these that applies wins:
 
@@ -80,18 +80,18 @@ To get 24-bit colour anyway, do one of these:
 
 Inside GNU screen (`$STY` is set), `auto` gives 256 colours, even when
 `$COLORTERM` is `truecolor`. screen passes that value on from the terminal
-around it, but doesn't draw 24-bit colour itself. The version that comes with macOS,
-4.00.03, can't. Version 5 can, with `truecolor on`, which is off by default. If you
-turned it on, set `color_depth = "truecolor"`.
+around it, but doesn't draw 24-bit colour itself. The version that comes with
+macOS, 4.00.03, can't. Version 5 can, with `truecolor on`, which is off by
+default. If you turned it on, set `color_depth = "truecolor"`.
 
 tmux draws 24-bit colour, so nothing changes there.
 
 ## When you attach from another terminal
 
 After `^d` and `spyc attach`, spyc follows the terminal you attach from. `auto`
-is worked out again for each terminal. A session started in 24-bit colour is drawn
-in 256 colours on a terminal that can't do better, and in 24-bit colour again when
-you come back. `NO_COLOR` is followed the same way.
+is worked out again for each terminal. A session started in 24-bit colour is
+drawn in 256 colours on a terminal that can't do better, and in 24-bit colour
+again when you come back. `NO_COLOR` is followed the same way.
 
 A program that takes over the whole terminal, such as the `$` shell, gets that
 terminal's `$COLORTERM` too, unless `:setenv` sets one. A tab or a `;` command

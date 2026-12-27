@@ -25,8 +25,8 @@ A project needs no file, and `Space n` on a directory never makes one.
 ## Make or change a project's file
 
 Type `:project config`. spyc opens the file in your editor, as `V` does: in the
-top pane, so the agents below stay in view. It reads the file again when you save
-it.
+top pane, so the agents below stay in view. It reads the file again when you
+save it.
 
 If the project has no file, spyc first makes `<name>.toml`, named for the
 project, with `home` filled in. The project uses it from then on. If another
@@ -45,8 +45,8 @@ picker. With no file, a project is named for its directory.
 
 To rename the project in view, type `:project name <name>`. spyc renames its
 file to `<name>.toml` and keeps the settings in it. If there is no file, spyc
-makes one that holds only `home`. The new name shows at once.
-`:project name` alone tells you the name.
+makes one that holds only `home`. The new name shows at once. `:project name`
+alone tells you the name.
 
 A name can have spaces, as in `:project name General Work`. It can't have a `/`
 in it or start with a `.`. spyc also refuses when:
@@ -54,25 +54,23 @@ in it or start with a `.`. spyc also refuses when:
 - another file already has the name;
 - two files are for this project. Remove one first.
 
-## While an editor is open
-
-spyc refuses both commands while an editor is open in the project, since it may
-hold the file. Close the editor first. A project with no file can still be named
-then.
+While an editor is open in the project, spyc refuses both `:project config` and
+`:project name`, since the editor may hold the file. Close the editor first. A
+project with no file can still be named then.
 
 ## Which project a file is for
 
 The file's `home` decides which project it is for. The file's name doesn't
-decide it. `home` is the directory that is its project home (`PROJECT_HOME`),
-or its start directory if it has none. It must start with `~`, which is your
-home directory, or be an absolute path.
+decide it. `home` is the directory that is its project home (`PROJECT_HOME`), or
+its start directory if it has none. It must start with `~`, which is your home
+directory, or be an absolute path.
 
 - **Two files with the same `home`:** the first by name applies. spyc warns you
   and names them.
-- **A `home` that no longer exists,** such as a worktree you removed: spyc
-  skips the file without a word.
-- **A file spyc can't read as TOML, or with no usable `home`:** spyc warns you in
-  the project that has the file's name.
+- **A `home` that no longer exists,** such as a worktree you removed: spyc skips
+  the file without a word.
+- **A file spyc can't read as TOML, or with no usable `home`:** spyc warns you
+  in the project that has the file's name.
 
 ## Which setting wins
 
