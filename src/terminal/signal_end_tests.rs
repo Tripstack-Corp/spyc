@@ -118,6 +118,8 @@ fn a_process_on_a_terminal() {
             let ended = program.fork_spawn().unwrap().wait().unwrap();
             assert_eq!(ended.into_raw() >> 8, 128 + SIGTERM);
         }
+        "a copy whose helper hasn't read it" => copy_with(UNREAD, at),
+        "a copy whose helper stays" => copy_with(STAYS, at),
         _ => {}
     }
     let cut = at.join("cut");
@@ -129,6 +131,44 @@ fn a_process_on_a_terminal() {
     std::fs::write(at.join("ready"), "").unwrap();
     std::thread::sleep(crate::patience::HANG_GUARD);
     panic!("nothing ended it");
+}
+
+/// A clipboard helper that reads once its `sleep`, whose pid is in `up`, has ended.
+const UNREAD: &str = "echo $$ > helper; sleep 1000 & echo $! > up; wait; cat > got";
+/// One that has read all, and stays until its `sleep` has ended.
+const STAYS: &str = "cat > got; sleep 1000 & echo $! > up; wait; : > stayed";
+
+/// Copy more than a pipe holds with the clipboard helper `script`, run in `at`,
+/// until it is up.
+fn copy_with(script: &str, at: &Path) {
+    let stub = at.join("helper.sh");
+    std::fs::write(&stub, format!("cd '{}'\n{script}\n", at.display())).unwrap();
+    std::thread::spawn(move || {
+        crate::clipboard::with_clipboard_override(&stub, || {
+            let mut copying = std::sync::Arc::<crate::clipboard::helper::Copies>::default().begin();
+            let text = std::sync::Arc::new("x".repeat(512 * 1024));
+            let _ = crate::clipboard::copy(&text, &mut copying, &mut || {});
+        });
+    });
+    pid_in(&at.join("up"));
+}
+
+/// The pid a helper of [`copy_with`] writes to `path`, once it has.
+fn pid_in(path: &Path) -> u32 {
+    let mut pid = None;
+    crate::patience::until("the helper", Duration::from_millis(5), || {
+        let up = std::fs::read_to_string(path).unwrap_or_default();
+        pid = up.strip_suffix('\n').and_then(|pid| pid.parse().ok());
+        pid.is_some()
+    });
+    pid.unwrap()
+}
+
+/// End the `sleep` a helper in `at` waits for, if it is still there.
+fn wake(at: &Path) {
+    let pid = i32::try_from(pid_in(&at.join("up"))).unwrap();
+    // SAFETY: a plain system call, to a program of this test's.
+    unsafe { libc::kill(pid, SIGTERM) };
 }
 
 /// Whether neither signal comes to this thread.
@@ -453,4 +493,36 @@ fn a_terminal_that_never_reads_lets_spyc_end() {
 #[test]
 fn the_restore_ends_a_string_cut_short_first() {
     assert!(terminal_restore_seq().starts_with("\x1b\\"));
+}
+
+/// A clipboard helper takes the end of its input for the end of the text, so
+/// one that spyc hasn't sent all of it ends before spyc does.
+#[test]
+fn a_signal_ends_a_clipboard_helper_that_has_a_part_of_its_text() {
+    for signal in [SIGTERM, SIGHUP] {
+        let mut it = OnATerminal::at("a copy whose helper hasn't read it", false);
+        let at = it.at.path().to_owned();
+        let helper = pid_in(&at.join("helper"));
+        it.signal(signal);
+        assert_eq!(it.ended(), Some(128 + signal));
+        wake(&at);
+        crate::patience::until("the helper ends", Duration::from_millis(5), || {
+            !crate::sysinfo::pid_alive(helper)
+        });
+        let got = std::fs::read(at.join("got")).map(|got| got.len());
+        assert!(got.is_err(), "it took {got:?} bytes for the text");
+    }
+}
+
+/// One that has all of its text serves it on, as an X11 one does.
+#[test]
+fn a_signal_leaves_a_clipboard_helper_that_has_its_text() {
+    let mut it = OnATerminal::at("a copy whose helper stays", false);
+    let at = it.at.path().to_owned();
+    it.signal(SIGHUP);
+    assert_eq!(it.ended(), Some(128 + SIGHUP));
+    wake(&at);
+    crate::patience::until("the helper goes on", Duration::from_millis(5), || {
+        at.join("stayed").exists()
+    });
 }

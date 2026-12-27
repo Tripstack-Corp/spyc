@@ -35,14 +35,31 @@ fn run(app: &mut App, effects: Vec<Effect>) {
     app.run_effects(effects, &mut terminal, &fg);
 }
 
+/// Whose the program is that a copy runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// The system's, as `pbcopy` is.
+    Systems,
+    /// The user's: `[clipboard] command` or `$SPYC_CLIPBOARD`.
+    Users,
+}
+
 /// An app in a folder of its own, whose clipboard helper is `script`, run there.
 fn with_helper(script: &str, test: impl FnOnce(&mut App, &Path)) {
+    with(Whose::Systems, script, test);
+}
+
+/// [`with_helper`], as the system's or the user's.
+fn with(whose: Whose, script: &str, test: impl FnOnce(&mut App, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let stub = dir.join("helper.sh");
     let script = format!("cd '{}'\n{script}\n", dir.display());
     crate::fork_lock::write_file(&stub, script).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
+        let users = format!("/bin/sh {}", stub.display());
+        let command = (whose == Whose::Users).then_some(users);
+        crate::envset::set("SPYC_CLIPBOARD", &command.unwrap_or_default());
         crate::clipboard::with_clipboard_override(&stub, || {
             let mut app = App::test_app(dir.to_path_buf());
             app.view.is_ssh = false;
@@ -140,8 +157,9 @@ fn a_slow_helper_gets_the_text_and_yanked_is_said_once_it_has() {
 #[test]
 fn the_next_copy_ends_a_helper_that_never_reads_and_comes_itself() {
     let stuck = "if [ ! -e first ]; then sleep 1000 & echo $! > first; wait; fi\ncat > got";
-    for len in [10, LARGE] {
-        with_helper(stuck, |app, dir| {
+    let kinds = [Whose::Systems, Whose::Users];
+    for (whose, len) in kinds.into_iter().flat_map(|w| [(w, 10), (w, LARGE)]) {
+        with(whose, stuck, |app, dir| {
             copy(app, &"x".repeat(len), true);
             let sleeps = pid_in(&dir.join("first"));
             std::thread::sleep(Duration::from_millis(200));
@@ -175,14 +193,16 @@ fn a_helper_that_stays_has_the_text_once_it_has_read_it() {
 /// part it has for the whole, and says that the copy is lost.
 #[test]
 fn the_end_of_spyc_gives_up_a_text_nobody_reads() {
-    with_helper(SLOW, |app, dir| {
-        copy(app, &"x".repeat(LARGE), false);
-        let helper = pid_in(&dir.join("up"));
-        assert!(app.runtime.copies.turns.end(), "the text is lost");
-        crate::patience::until("the helper to end", Duration::from_millis(2), || {
-            !crate::sysinfo::pid_alive(helper)
+    for whose in [Whose::Systems, Whose::Users] {
+        with(whose, SLOW, |app, dir| {
+            copy(app, &"x".repeat(LARGE), false);
+            let helper = pid_in(&dir.join("up"));
+            assert!(app.runtime.copies.turns.end(), "the text is lost");
+            crate::patience::until("the helper to end", Duration::from_millis(2), || {
+                !crate::sysinfo::pid_alive(helper)
+            });
         });
-    });
+    }
     // One whose text is all in its pipe can still take it, but hasn't yet.
     with_helper(SLOW, |app, dir| {
         copy(app, "short", false);
@@ -227,4 +247,74 @@ fn a_copy_without_a_helper_ends_one_that_is_under_way() {
         });
         assert!(!dir.join("got").exists());
     });
+}
+
+/// The system stops a program that sets the terminal's modes (`stty`, `kitten
+/// clipboard`) from another process group than the terminal's, which is
+/// spyc's. So the user's own command runs in spyc's.
+#[test]
+fn the_users_command_runs_in_the_group_that_has_the_terminal() {
+    let script = "ps -o pgid= -p $$ > group; cat > got";
+    with(Whose::Users, script, |app, dir| {
+        copy(app, "text", false);
+        until_said(app, "yanked");
+        let group = std::fs::read_to_string(dir.join("group")).unwrap();
+        let ours = rustix::process::getpgrp().as_raw_pid().to_string();
+        assert_eq!(group.trim(), ours);
+    });
+}
+
+/// A helper that stays, as `xclip -quiet` does, serves its text on when the
+/// next copy fails, and then goes on by itself.
+#[test]
+fn a_helper_that_stays_outlives_a_newer_copy_that_fails() {
+    let first_stays = "if [ ! -e first ]; then : > first; cat > got; sleep 1000 & \
+                       echo $! > up; wait; echo on > on; else cat > no; exit 3; fi";
+    for whose in [Whose::Systems, Whose::Users] {
+        with(whose, first_stays, |app, dir| {
+            copy(app, "older", false);
+            until_said(app, "yanked");
+            let sleeps = pid_in(&dir.join("up"));
+            copy(app, "newer", false);
+            until_said(app, "clipboard: /bin/sh exited unsuccessfully");
+            assert!(crate::sysinfo::pid_alive(sleeps), "{whose:?}: it was ended");
+            wake(sleeps);
+            crate::patience::until("it to go on", Duration::from_millis(2), || {
+                dir.join("on").exists()
+            });
+        });
+    }
+}
+
+/// While a newer copy is under way, an older helper that has read its text
+/// but not stored it can't store it.
+#[test]
+fn an_older_helper_stores_nothing_while_a_newer_copy_is_under_way() {
+    let each_waits = "n=1; [ -e up1 ] && n=2; t=$(cat); sleep 1000 & echo $! > up$n; wait; \
+                      printf %s \"$t\" >> got";
+    for whose in [Whose::Systems, Whose::Users] {
+        with(whose, each_waits, |app, dir| {
+            copy(app, "older", false);
+            let older = pid_in(&dir.join("up1"));
+            until_said(app, "yanked");
+            copy(app, "newer", false);
+            let newer = pid_in(&dir.join("up2"));
+            // One that was ended already has no `sleep` left to end.
+            let pid = rustix::process::Pid::from_raw(i32::try_from(older).unwrap()).unwrap();
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+            std::thread::sleep(Duration::from_millis(100));
+            wake(newer);
+            crate::patience::until("the newer text", Duration::from_millis(2), || {
+                dir.join("got").exists()
+            });
+            crate::patience::until("the older to end", Duration::from_millis(2), || {
+                !crate::sysinfo::pid_alive(older)
+            });
+            assert_eq!(
+                std::fs::read(dir.join("got")).unwrap(),
+                b"newer",
+                "{whose:?}"
+            );
+        });
+    }
 }

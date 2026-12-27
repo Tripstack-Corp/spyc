@@ -314,3 +314,26 @@ pub fn run(
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy looks at its helper with the lock let go, then waits for a
+    /// change: one that comes in between ends the wait too.
+    #[test]
+    fn a_change_since_the_last_look_ends_the_wait() {
+        for change in [|c: &Copies| c.overtake(), |c: &Copies| c.note(|_| ())] {
+            let copies = Arc::<Copies>::default();
+            let mut copying = copies.begin();
+            change(&copies);
+            let waits = std::thread::spawn(move || {
+                let mut look = crate::patience::HANG_GUARD * 2;
+                copying.wait(&mut look, Duration::MAX);
+            });
+            crate::patience::until("the wait to end", Duration::from_millis(1), || {
+                waits.is_finished()
+            });
+        }
+    }
+}
