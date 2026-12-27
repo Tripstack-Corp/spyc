@@ -2,6 +2,7 @@
 //! let go when the wait ends: an editor runs on, and what is typed reaches the
 //! program it was typed to, never the shell spyc would leave.
 
+use super::attach_window::yes_take_it;
 use super::detach_window::hold;
 use super::starting_tab::{WAITS, drawn_since, one_tab_starting};
 use super::*;
@@ -285,7 +286,14 @@ fn a_held_release_is_refused_while_a_project_moves_out() {
     );
     terminal.type_keys(format!("\x01c\x15{tab}\r").as_bytes());
     let tab_gate = hold(&tab_point, "the new tab's start stands");
+    // A save that comes between the question and the yes ends that yes.
+    eventually(
+        "the session's save names the new tab",
+        || (world.saved().iter()).any(|m| m.pid == Some(own) && m.held > jars),
+        || format!("{:?}", noted_by(&world, own)),
+    );
     c.type_keys(format!(":attach project {name}\r").as_bytes());
+    yes_take_it(&c);
     eventually(
         "the session's spyc holds the release",
         || (noted_by(&world, own).iter()).any(|l| l.contains("another spyc's :attach: waiting")),

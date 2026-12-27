@@ -123,7 +123,7 @@ fn attached_to(world: &World, name: &str) -> Spyc {
 }
 
 /// The user says yes, once `a` asks, to taking a session a terminal has.
-fn yes_take_it(a: &Spyc) {
+pub fn yes_take_it(a: &Spyc) {
     a.wait_drawn("another");
     a.type_keys(b"y");
 }
