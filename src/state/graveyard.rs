@@ -288,18 +288,17 @@ impl Graveyard {
     /// user pick a different destination. Preserves mode bits and
     /// mtime.
     pub fn restore(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
-        let tarball = Self::tarball(entry)?;
+        let tarball = zstd::stream::read::Decoder::new(Self::stored(entry)?)?;
         std::fs::create_dir_all(dest_dir)?;
         crate::fs::ops::unpack_new(tarball, &entry.filename, dest_dir)
     }
 
-    /// `entry`'s tarball, to read.
-    fn tarball(entry: &Entry) -> std::io::Result<impl std::io::Read> {
+    /// `entry`'s compressed tarball, open to read.
+    fn stored(entry: &Entry) -> std::io::Result<std::fs::File> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-        let (tar_file, _) = crate::state::private::open_stored(&tar_path)?;
-        zstd::stream::read::Decoder::new(tar_file)
+        Ok(crate::state::private::open_stored(&tar_path)?.0)
     }
 
     /// Delete `entry`'s spyc artifacts (.json and .tar.zst). Used
@@ -331,8 +330,9 @@ impl Graveyard {
     /// On the home trash's own disk ([`home_trash`]).
     #[cfg(not(target_os = "macos"))]
     fn unpack_to_trash(entry: &Entry) -> std::io::Result<()> {
-        let beside = home_trash::beside()?;
-        let tarball = Self::tarball(entry)?;
+        let stored = Self::stored(entry)?;
+        let beside = home_trash::beside(&stored)?;
+        let tarball = zstd::stream::read::Decoder::new(stored)?;
         crate::fs::ops::unpack_for(tarball, &entry.filename, &beside, |paths| {
             trash_all(paths).map_err(|e| std::io::Error::other(format!("trash: {e}")))
         })

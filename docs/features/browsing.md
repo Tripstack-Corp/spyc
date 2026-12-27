@@ -414,7 +414,8 @@ the cap. A flash tells you how many were moved. Net flow:
 On Linux, a purged file goes to the trash in your home folder, `Trash` under
 `$XDG_DATA_HOME` or `~/.local/share`. If that folder is in memory (a tmpfs), a
 restart would empty it. Then spyc purges nothing: the file stays in the graveyard,
-and spyc says why.
+and spyc says why. If the graveyard is in memory too, as on a system that runs from a
+USB stick, a restart would lose the file in either place, and spyc purges it.
 
 ## Marks
 

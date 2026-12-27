@@ -14,6 +14,8 @@ use tempfile::TempDir;
 
 /// Set in the copy: the directory with what it is to purge.
 const COPY: &str = "SPYC_PURGE_COPY";
+/// Set in the copy: spyc's own state.
+const STATE: &str = "SPYC_PURGE_STATE";
 /// Set in the copy: the keys that purge it.
 const KEYS: &str = "SPYC_PURGE_KEYS";
 const SAID: &str = "spyc said: ";
@@ -21,6 +23,8 @@ const SAID: &str = "spyc said: ";
 struct Disks {
     disk: TempDir,
     memory: TempDir,
+    /// Where the graveyard is, on the disk unless a test moves it.
+    state: PathBuf,
 }
 
 fn disks() -> Disks {
@@ -28,8 +32,10 @@ fn disks() -> Disks {
         let mut made = tempfile::Builder::new();
         made.prefix("spyc-purge-").tempdir_in(at).unwrap()
     };
+    let disk = made_in("/var/tmp");
     let disks = Disks {
-        disk: made_in("/var/tmp"),
+        state: disk.path().join("state"),
+        disk,
         memory: made_in("/dev/shm"),
     };
     assert!(!is_tmpfs(disks.disk.path()), "premise: /var/tmp is a disk");
@@ -74,6 +80,7 @@ impl Disks {
         let mut copy = std::process::Command::new(std::env::current_exe().unwrap());
         copy.args(["--exact", me, "--nocapture", "--test-threads=1"])
             .env(COPY, self.disk.path())
+            .env(STATE, &self.state)
             .env(KEYS, keys)
             .env("HOME", self.home())
             .env("TMPDIR", self.memory.path())
@@ -93,8 +100,7 @@ impl Disks {
     }
 
     fn in_graveyard(&self) -> usize {
-        let state = self.disk.path().join("state");
-        crate::state::with_state_root(&state, || Graveyard::load().entries.len())
+        crate::state::with_state_root(&self.state, || Graveyard::load().entries.len())
     }
 
     /// The file is in the trash `trash`, and nothing is left where it was unpacked.
@@ -158,7 +164,8 @@ fn a_copy_that_purges() {
         return;
     };
     let keys = std::env::var(KEYS).unwrap();
-    crate::state::with_state_root(&dir.join("state"), || {
+    let state = PathBuf::from(std::env::var_os(STATE).unwrap());
+    crate::state::with_state_root(&state, || {
         for entry in std::fs::read_dir(&dir).unwrap().map(Result::unwrap) {
             let name = entry.file_name();
             if name != "home" && name != "state" {
@@ -244,6 +251,44 @@ fn a_purge_to_a_trash_in_memory_keeps_the_file() {
         }
         disks.left_nothing(data);
     }
+}
+
+/// On a live system the graveyard is in memory as well: a restart loses the file in
+/// either place, so it is purged as anywhere else.
+#[test]
+fn a_purge_from_a_graveyard_in_memory_goes_to_a_trash_in_memory() {
+    for keys in WAYS {
+        let mut disks = disks();
+        disks.state = disks.memory.path().join("state");
+        let home = disks.memory.path().join("home");
+        let said = disks.purge(keys, &[("HOME", Some(&home))]);
+        disks.is_in(&home.join(".local/share/Trash"), &said);
+        assert!(!said.contains("failed"), "{keys}: {said}");
+    }
+}
+
+/// A graveyard in memory and a trash on the disk: the file goes where it outlasts a
+/// restart.
+#[test]
+fn a_purge_from_a_graveyard_in_memory_goes_to_the_trash_on_the_disk() {
+    let mut disks = disks();
+    disks.state = disks.memory.path().join("state");
+    let said = disks.purge("x", &[]);
+    disks.is_in(&disks.home_trash(), &said);
+}
+
+/// The graveyard's path is in memory, and a link in it leads to the disk.
+#[test]
+fn a_purge_from_a_graveyard_that_leads_to_the_disk_keeps_the_file() {
+    let mut disks = disks();
+    let link = disks.memory.path().join("link");
+    std::fs::create_dir_all(disks.home()).unwrap();
+    std::os::unix::fs::symlink(disks.home(), &link).unwrap();
+    disks.state = link.join("state");
+    let data = disks.memory.path().to_path_buf();
+    let said = disks.purge("x", &[("XDG_DATA_HOME", Some(&data))]);
+    disks.stays(&said);
+    assert!(said.contains("in memory"), "{said}");
 }
 
 /// The trash is a link from a home on the disk to a folder in memory.
