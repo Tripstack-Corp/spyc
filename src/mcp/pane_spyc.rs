@@ -4,7 +4,9 @@
 //! the owner its jar names, the spyc that launched it, or one rooted at the
 //! agent's directory or above that says it holds the pane. The jar an agent is
 //! told of may be another pane's, the one its spyc runs in, or the pane may
-//! be that one and the jar its own ([`has_pane`]).
+//! be that one and the jar its own ([`has_pane`]). One that runs and doesn't
+//! answer in time says neither: only a spyc that says it holds the pane is
+//! taken then, and none when the jar isn't named for that pane.
 //! With no such spyc, the proxy answers in place, reading only, and looks
 //! again at each request (`proxy::Start::Alone`), so it finds its spyc once
 //! `spyc -r` has the tab.
@@ -32,22 +34,34 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
     let holds = |sock: &Path| pane.is_some_and(|pane| holds_pane(sock, pane));
     let jar = env.jar.as_deref();
     let whose = jar.map(crate::pane::jar::whose);
+    let silent = matches!(&whose, Some(Err(_))) && jar.is_some_and(|jar| !place::gone(jar));
+    if let (Some(Err(e)), Some(jar)) = (&whose, jar) {
+        let jar = jar.display();
+        mcp_log(&format!("stdio: no answer from the jar {jar}: {e:#}"));
+    }
     // A jar that isn't the pane's is another pane's, passed on, where the spyc
     // that has the pane named runs in it; or it is the program's own, and the
     // pane the one its spyc runs in, whose spyc would act in its own project.
-    let another = matches!((&whose, jar, pane), (Some(Ok(whose)), Some(jar), Some(pane))
-        if isnt_the_panes(whose, jar, pane));
+    let another = match (&whose, jar, pane) {
+        (Some(Ok(whose)), Some(jar), Some(pane)) => isnt_the_panes(Some(whose), jar, pane),
+        (Some(Err(_)), Some(jar), Some(pane)) => silent && isnt_the_panes(None, jar, pane),
+        _ => false,
+    };
     let takes = |sock: &Path| holds(sock) && (!another || runs_in(sock, jar));
     // A jar that answers and names no owner may have left the launching spyc,
     // and that spyc's pid may be another's now: it is asked. So it is when the
-    // owner named hasn't the pane.
+    // owner named hasn't the pane, or the jar doesn't answer.
     let unowned = match whose.map(|whose| whose.map(|whose| whose.owner)) {
         Some(Ok(Some(owner))) if has_pane(&owner, env, &holds) => {
             mcp_log(&format!("stdio: the pane's jar names {}", owner.display()));
-            return reach(&owner).ok();
+            return reach(&owner)
+                .inspect_err(|e| {
+                    mcp_log(&format!("stdio: {} is not reached: {e}", owner.display()));
+                })
+                .ok();
         }
         Some(Ok(_)) => true,
-        Some(Err(_)) | None => false,
+        Some(Err(_)) | None => silent,
     };
     if let Some(sock) = &env.sock {
         mcp_log(&format!("stdio: trying env socket {}", sock.display()));
@@ -61,11 +75,12 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
     pane.and_then(|_| discover_spyc(cwd, &takes))
 }
 
-/// Whether `whose`, the jar at `jar`, isn't `pane`'s: it says so, or it hasn't
-/// been told its tab, as when its spyc ended just after the start, and its name
-/// isn't that pane's.
-fn isnt_the_panes(whose: &Whose, jar: &Path, pane: &str) -> bool {
-    whose.isnt_of(pane) || (whose.tab_untold() && !named_for(jar, pane))
+/// Whether the jar at `jar` isn't `pane`'s: `whose`, its answer, says so, or its
+/// name isn't that pane's and it doesn't say. It gave no answer, or hasn't been told
+/// its tab, as when its spyc ended just after the start.
+fn isnt_the_panes(whose: Option<&Whose>, jar: &Path, pane: &str) -> bool {
+    whose.is_some_and(|whose| whose.isnt_of(pane))
+        || (whose.is_none_or(Whose::tab_untold) && !named_for(jar, pane))
 }
 
 /// Whether the jar at `jar` is `pane`'s by its name, which a tab's id gives it.
@@ -172,8 +187,12 @@ mod tests {
         ] {
             let fields = told.iter().map(|(k, v)| ((*k).into(), (*v).into()));
             let whose = Whose::from(fields.collect());
-            let found = isnt_the_panes(&whose, Path::new(jar), "named");
+            let found = isnt_the_panes(Some(&whose), Path::new(jar), "named");
             assert_eq!(found, isnt, "{jar} {told:?}");
+        }
+        for (jar, isnt) in [(&*own, false), (other, true)] {
+            let found = isnt_the_panes(None, Path::new(jar), "named");
+            assert_eq!(found, isnt, "{jar}, silent");
         }
     }
 }

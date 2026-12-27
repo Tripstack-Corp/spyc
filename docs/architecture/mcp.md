@@ -75,15 +75,17 @@ new proxy whose environment names a pane asks the pane's jar for its owner
 first, and takes that spyc when it launched the agent or says it holds the
 pane, by `get_spyc_context` on a connection that names it. With no owner named,
 or one that hasn't the pane, the spyc that launched the agent is asked the
-same: its pid may be another spyc's by then. With no jar
-to ask, one gone or a tab under `[pane] jars = false`, the launching spyc's
-socket is taken when it answers. After that come the spycs rooted at the
+same: its pid may be another spyc's by then. So is it when the jar runs and
+doesn't answer in time, as on a machine under load: whose it is isn't known then.
+With no jar to ask, one gone or a tab under `[pane] jars = false`, the launching
+spyc's socket is taken when it answers. After that come the spycs rooted at the
 agent's directory or above, each only when it says it holds the pane, as a
 restored tab's does. A jar that says it holds another tab, or a capture, isn't
 the pane's (`pane::jar::whose`), nor is one not told its tab yet, its spyc having
-ended just after the start, whose socket isn't named by that pane's id
-(`place::short_name`): then a spyc that holds the pane, the launching one or one
-found by its root, is taken only when it runs in that jar. While none has it,
+ended just after the start, or one that doesn't answer, when its socket isn't named
+by that pane's id (`place::short_name`): then a spyc that holds the pane, the
+launching one or one found by its root, is taken only when it runs in that jar.
+While none has it,
 the proxy answers in place, reading only, refuses what would change something,
 and looks again at each request, so once `spyc -r` has the tab the next call
 reaches it.
