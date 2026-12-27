@@ -321,6 +321,44 @@ fn a_line_full_of_tabs_still_says_that_lines_wait() {
     });
 }
 
+/// Where the tabs leave the line no room at all, each paste and key that waits
+/// says so in the status line; where the line shows, nothing says it twice.
+#[test]
+fn lines_that_wait_are_said_where_the_tabs_leave_no_room() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("sh", "ready");
+        for _ in 0..4 {
+            assert!(app.open_pane_tab_in("cat", slow.dir.path()));
+            land(&mut app);
+        }
+        app.set_pane_focus(true);
+        ctrl_a(&mut app, KeyCode::Char('1'));
+        app.state.flash = None;
+        app.view.term_size = (40, 30);
+        let mut said = Vec::new();
+        paste(&mut app, "one\ntwo\n");
+        said.push(flash(&app));
+        type_keys(&mut app, "k");
+        said.push(flash(&app));
+        let narrow = tab_line(&mut app, 40);
+        app.state.flash = None;
+        app.view.term_size = (120, 30);
+        type_keys(&mut app, "k");
+        let twice = flash(&app);
+        let wide = tab_line(&mut app, 120);
+        end(&mut app);
+        assert!(!narrow.contains("held"), "premise: no room: {narrow:?}");
+        for (said, held) in said.iter().zip(["2 lines held", "2 lines and 1 key held"]) {
+            for part in [held, "^a >", "^a Del"] {
+                assert!(said.contains(part), "no {part:?} in {said:?}");
+            }
+        }
+        assert!(wide.contains("2 lines and 2 keys"), "{wide:?}");
+        assert_eq!(twice, "", "said twice");
+    });
+}
+
 /// A shell that asked for marks and turned them off for the program it runs
 /// gets that program's paste at once, once its tab is taken back as before.
 #[test]
