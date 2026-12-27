@@ -422,53 +422,47 @@ mod tests {
     /// Re-entrancy: an `on("dir_changed")` handler whose OWN request changes the
     /// cwd must not infinite-loop. The `applying_requests` guard makes
     /// `settle_lua_events` re-baseline (not re-fire) a Lua-caused change, so the
-    /// event fires a BOUNDED number of times.
+    /// event fires once, for the user's own change.
     #[test]
     fn dir_changed_handler_that_navigates_does_not_loop() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
             let rx = attach_lua_worker(&mut app);
-            // The handler navigates to a fixed dir on every dir_changed. Without
-            // the guard, each navigate would re-fire dir_changed forever.
-            let _cfg = load_init(
-                &mut app,
-                &rx,
-                "spyc.on('dir_changed', function(ev) spyc.navigate('/tmp') end)",
+            // The handler opens the other of two folders each time it runs, so without
+            // the guard it runs for ever.
+            let there = ["one", "two"].map(|name| tmp.path().join(name));
+            for folder in &there {
+                std::fs::create_dir(folder).unwrap();
+            }
+            let init = format!(
+                "local n, there = 0, {{ {:?}, {:?} }}\n\
+                 spyc.on('dir_changed', function() n = n + 1 spyc.navigate(there[2 - n % 2]) end)",
+                there[0], there[1]
             );
+            let _cfg = load_init(&mut app, &rx, &init);
             app.settle_lua_events(); // seed baseline
 
             // Simulate a user cwd change → fires the handler.
             app.state.active_project_mut().left.listing.dir =
                 std::path::PathBuf::from("/user/moved");
-            let mut fires = 0;
-            // Drive several loop iterations. Each: settle (may fire), drain (runs
-            // the handler → its navigate applies via effects/requests, setting
-            // applying_requests), then a follow-up settle re-baselines silently.
-            for _ in 0..6 {
+            // Each turn is one of the loop's: what landed, a finished run or the folder
+            // it opened, then the settle. A run is counted as it lands, never by the
+            // wake it shares with the folder's read.
+            let mut runs = 0;
+            crate::patience::until("the events to settle", Duration::from_millis(1), || {
+                runs += usize::from(app.handle_lua_done().0);
+                let _ = app.apply_file_outcomes();
                 app.settle_lua_events();
-                if app.runtime.lua.as_ref().unwrap().is_busy()
-                    || rx.try_recv().is_ok()
-                    || app.runtime.lua_inflight.is_some()
-                {
-                    // A job was submitted → wait + drain (the handler ran).
-                    let _ = rx.recv_timeout(Duration::from_secs(5));
-                    let (_d, fx) = app.handle_lua_done();
-                    // Apply any ChangeDir the navigate produced, mutating cwd
-                    // (mirrors run_effects(lua_fx) in the real loop).
-                    for e in &fx {
-                        if let Effect::ChangeDir { path, .. } = e {
-                            app.state.active_project_mut().left.listing.dir = path.clone();
-                        }
-                    }
-                    fires += 1;
-                }
-            }
-            // The navigate is a Lua-caused change → re-baselined, never re-fired.
-            // So exactly one fire (the user's change), not an unbounded cascade.
-            assert!(
-                fires <= 1,
-                "the re-entrancy guard must bound event fires; got {fires}"
+                let under_way =
+                    app.runtime.lua_inflight.is_some() || app.state.cur().opening.is_some();
+                runs > 3 || !under_way
+            });
+            assert_eq!(runs, 1, "the re-entrancy guard must bound event fires");
+            assert_eq!(
+                app.state.cur().listing.dir.file_name(),
+                there[0].file_name(),
+                "premise: its own folder opened"
             );
         });
     }
