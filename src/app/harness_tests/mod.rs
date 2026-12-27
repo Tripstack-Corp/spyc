@@ -544,6 +544,7 @@ mod claude_dots;
 mod claude_fixtures;
 mod claude_home;
 mod clicks;
+mod codex_elsewhere;
 mod codex_home;
 mod codex_images;
 mod codex_pins;

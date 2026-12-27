@@ -96,7 +96,27 @@ pub fn context_of(reply: &serde_json::Value) -> Option<serde_json::Value> {
 /// `:detach tab 1` in `first`: the pid of the session's spyc, once it owns
 /// the tab's jar.
 pub fn detach_tab(first: &Spyc, dirs: &Dirs, tab_socket: &Path, left: &mut Leftovers) -> i64 {
-    first.type_keys(b":detach tab 1\r");
+    detaches_tab(b":detach tab 1\r", first, dirs, tab_socket, left)
+}
+
+/// [`detach_tab`] of the tab the user is on.
+pub fn detach_active_tab(
+    first: &Spyc,
+    dirs: &Dirs,
+    tab_socket: &Path,
+    left: &mut Leftovers,
+) -> i64 {
+    detaches_tab(b":detach tab\r", first, dirs, tab_socket, left)
+}
+
+fn detaches_tab(
+    keys: &[u8],
+    first: &Spyc,
+    dirs: &Dirs,
+    tab_socket: &Path,
+    left: &mut Leftovers,
+) -> i64 {
+    first.type_keys(keys);
     let mut session = None;
     first.eventually("a session jar", || {
         session = session_jar(dirs);

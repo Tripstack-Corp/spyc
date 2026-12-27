@@ -475,6 +475,20 @@ fn boot_time() -> u64 {
     read_boot_time()
 }
 
+/// Whether a process's start, as [`start_of`] reads it, and a time that process
+/// noted itself as it started are by one clock.
+pub fn starts_hold() -> bool {
+    clock_unmoved(boot_time(), read_boot_time())
+}
+
+/// Whether the clock is as it was when the boot's start was `kept`: that start
+/// reads the same `now`. Starts on Linux are counted from the kept one, so once
+/// the clock was set back or forward each is as much later or earlier than what
+/// its process noted. 0 is unread.
+const fn clock_unmoved(kept: u64, now: u64) -> bool {
+    kept != 0 && kept == now
+}
+
 /// When the machine booted, as `sysinfo` reads it now, 0 when unread:
 /// Linux's `btime` (read only to keep the boot's start) and macOS's
 /// `kern.boottime`, each of which a clock step moves by the step; a test's
@@ -1041,6 +1055,30 @@ mod tests {
                 left.named().is_empty(),
                 "once the program's pid reads gone, {what} is named: {left:?}"
             );
+        }
+    }
+
+    /// A start and the time its process noted are by one clock only while the
+    /// boot's kept start is the one read now, to the second.
+    #[test]
+    fn starts_hold_only_while_the_clock_is_as_it_was() {
+        use super::clock_unmoved;
+        assert!(clock_unmoved(1_000, 1_000));
+        for now in [999, 1_001, 0] {
+            assert!(!clock_unmoved(1_000, now), "set to {now}");
+        }
+        assert!(!clock_unmoved(0, 0), "neither is known");
+    }
+
+    /// The same as asked on Linux, of the boot's kept start.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clock_step_parts_starts_from_what_a_process_notes() {
+        for step in [0, -1, 1, 3_600, 0] {
+            super::CLOCK_STEP.set(step);
+            let hold = super::starts_hold();
+            super::CLOCK_STEP.set(0);
+            assert_eq!(hold, step == 0, "a step of {step} s");
         }
     }
 

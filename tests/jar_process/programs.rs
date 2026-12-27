@@ -308,7 +308,10 @@ fn a_cap_signals_only_its_group_whatever_ps_prints() {
 /// run each.
 #[test]
 fn the_catalog_names_every_program() {
-    let src = include_str!("../../src/test_programs.rs");
+    let src = concat!(
+        include_str!("../../src/test_programs.rs"),
+        include_str!("../../src/test_programs/over_ssh.rs"),
+    );
     let named: Vec<&str> = catalog(std::path::Path::new("/nowhere"))
         .iter()
         .map(|p| p.name)
