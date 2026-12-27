@@ -645,6 +645,30 @@ mod tests {
         (entry, tempdir().unwrap())
     }
 
+    /// Its place is its own, not that of what it leads to.
+    #[test]
+    fn a_link_that_was_removed_comes_back_where_it_was() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let tmp = tempdir().unwrap();
+            let work = std::fs::canonicalize(tmp.path()).unwrap();
+            for folder in ["here", "far/folder"] {
+                std::fs::create_dir_all(work.join(folder)).unwrap();
+            }
+            std::fs::write(work.join("far/file"), "far").unwrap();
+            let link = work.join("here/link");
+            for target in ["file", "folder", "nowhere"] {
+                std::os::unix::fs::symlink(format!("../far/{target}"), &link).unwrap();
+                let entry = Graveyard::write_entry(&link).unwrap();
+                std::fs::remove_file(&link).unwrap();
+                assert_eq!(entry.orig_path, link, "{target}");
+                Graveyard::restore(&entry, entry.orig_path.parent().unwrap()).unwrap();
+                assert!(link.is_symlink(), "{target}");
+                std::fs::remove_file(&link).unwrap();
+            }
+            assert_eq!(names(&work.join("far")), ["file", "folder"]);
+        });
+    }
+
     /// Modes, a read-only folder's too, times and links are as they were.
     #[test]
     fn a_restored_folder_has_its_modes_times_and_links() {
