@@ -104,8 +104,8 @@ fn agent_runs(t: &mut Many, runs: bool) {
     t.edit(0, 0, |info| info.command = command.into());
 }
 
-/// Stand on the first page, the second or the last, the cell settled for an
-/// agent that `runs` or doesn't.
+/// Stand on the first page, the second, one further on or the last, the cell
+/// settled for an agent that `runs` or doesn't.
 fn stand(t: &mut Many, page: usize, runs: bool) -> Shown {
     agent_runs(t, runs);
     cursor_to(t, 0);
@@ -115,7 +115,8 @@ fn stand(t: &mut Many, page: usize, runs: bool) -> Shown {
         drawn(&mut t.app);
     }
     let c = t.app.state.cur();
-    let to = [0, c.page.next.0, c.rows.len() - 1][page];
+    let len = c.rows.len();
+    let to = [0, c.page.next.0, len * 2 / 3, len - 1][page];
     cursor_to(t, to);
     drawn(&mut t.app);
     let shown = shown(t);
@@ -123,8 +124,8 @@ fn stand(t: &mut Many, page: usize, runs: bool) -> Shown {
     shown
 }
 
-/// Every page key, from every place of the cursor on the first page, the second
-/// and the last, as an agent has started in a pane that was open or has ended.
+/// Every page key, from every place of the cursor on four pages of the list, as
+/// an agent has started in a pane that was open or has ended.
 fn from_every_place(names: usize, uneven: bool, in_b: bool) {
     files(|t| {
         t.agent(0);
@@ -135,7 +136,7 @@ fn from_every_place(names: usize, uneven: bool, in_b: bool) {
         let len = t.app.state.cur().rows.len();
         let (mut turns, mut changed) = (0, 0);
         let mut faults = Vec::new();
-        for (page, runs) in (0..3).flat_map(|page| [(page, true), (page, false)]) {
+        for (page, runs) in (0..4).flat_map(|page| [(page, true), (page, false)]) {
             let old = stand(t, page, !runs);
             for (at, forward) in (old.start..old.end).flat_map(|at| [(at, true), (at, false)]) {
                 assert_eq!(stand(t, page, !runs), old, "premise");
@@ -167,7 +168,7 @@ fn a_page_turned_passes_no_name_by() {
 
 #[test]
 fn a_page_of_names_of_many_lengths_passes_none_by() {
-    from_every_place(330, true, false);
+    from_every_place(1_400, true, false);
 }
 
 #[test]
@@ -175,10 +176,11 @@ fn a_page_turned_in_column_b_passes_no_name_by() {
     from_every_place(330, false, true);
 }
 
-/// The other page is the one after and the one before, by wrapping.
+/// The other page is the one after and the one before, by wrapping. With the cell
+/// the same names take three pages.
 #[test]
 fn a_list_of_two_pages_turns_to_the_other() {
-    from_every_place(80, false, false);
+    from_every_place(160, false, false);
 }
 
 /// Pages turned at random, and the cursor taken over a page's edge by the
