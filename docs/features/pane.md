@@ -368,6 +368,8 @@ Multiple tabs, each running an independent pty:
     `^a Del`.
   - `^a x`, `^a R`, `^d`, `:q` and a change of tab work as always and name what
     waits. `:pane-to-task` refuses, since a task holds nothing.
+  - After `exec zsh` typed in a bash, the tab can say that lines are held till
+    zsh asks though it has asked: `^a >` sends them.
   - One line that ends in a line end is held as well, since the shell would run
     it at once. A paste with no line end goes at once.
 
@@ -376,7 +378,9 @@ Multiple tabs, each running an independent pty:
   at once, and so does one spyc doesn't know for a shell. Lines pasted into a
   shell that never asks still run in three places: a bash 3.2 or `sh` run from a
   zsh or an editor, one at the far end of an `ssh` where another program asked,
-  and one whose own command substitution (`$(fzf)`) did.
+  and one whose own command substitution (`$(fzf)`) did. When a lost `ssh` left
+  its marks on and you then use `^d` and `spyc attach`, or spyc crashes, a bash
+  3.2 can run the second line of a paste.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")
