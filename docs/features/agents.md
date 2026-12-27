@@ -230,7 +230,7 @@ a pane is never stranded.
   stage-then-keep-editing checkpoint), or `base:"main"` for everything
   the branch changed since it left `main`, committed or not (`gm`'s and
   `:diff`'s view, with the same base rule); `paths` restricts to
-  specific files/subtrees. The read for reviewing your own changes
+  specific files/subtrees, and `.` is the whole worktree. The read for reviewing your own changes
   before committing.
 
 **Working in another worktree (`root`):** every read/search/git tool
