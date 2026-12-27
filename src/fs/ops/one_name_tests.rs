@@ -162,8 +162,8 @@ fn two_folders_deep_in_a_folder_are_not_mixed() {
     let ignores_case = cfg!(target_os = "macos");
     let second = if ignores_case { "to/K" } else { "to/k" };
     let second = three.at(second);
-    copy_tree_recursive(&from[0], &three.at("to/k"), &mut copies).unwrap();
-    copy_tree_recursive(&from[1], &second, &mut copies).unwrap();
+    copy_tree_recursive(&from[0], &three.at("to/k"), false, &mut copies).unwrap();
+    copy_tree_recursive(&from[1], &second, false, &mut copies).unwrap();
     let why = copies.whole().unwrap_err().to_string();
     // With the folder it makes files in.
     drop(copies);

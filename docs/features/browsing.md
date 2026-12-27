@@ -347,6 +347,8 @@ Picks feed into file operations and shell commands, where they become
   next copy there tries again. A copy runs in spyc itself, so it ends when you quit, when `^d`
   or `:upgrade` hands the session to another spyc, and when the terminal closes:
   the files that had arrived stay, and the one on its way goes with its folder.
+  On a Mac's own disk (APFS), a file in a folder that `c` has just made needs no such
+  folder: the system makes the whole file at its place in one step, or none of it.
   Where spyc can ask, it does first, for a move, a put, a removal, an undo and a
   worktree being made or removed too; a `^d` in a session that has its own jar
   only frees the terminal, and the copy goes on. A spyc killed with `kill -9`, or
