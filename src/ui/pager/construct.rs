@@ -52,6 +52,8 @@ impl PagerView {
             held_keys: None,
             more_above: false,
             top_wanted: None,
+            no_hit_yet: false,
+            hit_wanted: None,
             eof_in_content: false,
             wrap: true,
             alt_lines: None,

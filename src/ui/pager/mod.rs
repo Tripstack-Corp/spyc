@@ -317,6 +317,11 @@ pub struct PagerView {
     pub more_above: bool,
     /// Where `g` left the user before the first line had come.
     top_wanted: Option<above::Place>,
+    /// The search has gone to none of its hits yet, since it began before the
+    /// first of them was in.
+    no_hit_yet: bool,
+    /// Where that search left the user, if its hit is to come above.
+    hit_wanted: Option<above::Place>,
     /// True when the last line of `lines` is already an EOF marker
     /// (appended by the capture-finish / task-viewer paths). When
     /// set, the render-time `[EOF]` push is suppressed so it doesn't

@@ -901,7 +901,7 @@ impl PagerStream for TranscriptStream {
                     // Re-arm park-at-bottom: the mount-time flag already fired on
                     // the empty pager (content arrives async), so without this the
                     // view stays at the top instead of the newest turn.
-                    view.pending_scroll_to_bottom.set(true);
+                    view.show_the_newest();
                     view.set_more_above(part.above != Some(0));
                 }
                 Err(TryRecvError::Empty) => return outcome,

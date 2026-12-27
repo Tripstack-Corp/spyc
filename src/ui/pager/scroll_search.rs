@@ -101,7 +101,7 @@ fn in_the_original(
 
 impl Hit {
     /// The line and the byte in it to go to.
-    const fn place(&self) -> (usize, usize) {
+    pub(super) const fn place(&self) -> (usize, usize) {
         (self.line, self.bytes.0)
     }
 

@@ -16,6 +16,9 @@ use super::tall::Inside;
 use super::{DisplayOnly, Hit, PagerView, Search};
 use crate::ui::markdown::MermaidBlock;
 
+/// What a view has yet to get.
+pub(super) const LOADING_ABOVE: &str = "older lines are still loading";
+
 /// What going to the top says while lines are still to come above it.
 const MORE_ABOVE: &str = "the top so far: older lines are still loading";
 
@@ -58,6 +61,7 @@ impl PagerView {
         let inside = self.inside.filter(|inside| inside.line == self.scroll);
         let short = top.is_some() && self.leaves_rows_free();
         let to_the_top = self.is_going_to_the_top();
+        let to_a_hit = self.is_going_to_a_hit();
         let tabs = self.tab_rule();
         if let Search::Active {
             query,
@@ -103,7 +107,87 @@ impl PagerView {
             // loading, and its row goes back to the text.
             self.scroll_to_bottom(self.next_viewport_h());
         }
+        self.keep_n_near_the_reader();
         self.top_wanted = to_the_top.then(|| self.place());
+        self.hit_wanted = to_a_hit.then(|| self.place());
+    }
+
+    /// The first lines there are were put in the view, from the newest on: show
+    /// the last of them, and look for a search begun before in them.
+    pub fn show_the_newest(&mut self) {
+        // The next frame knows the height; a search goes on from here till then.
+        self.pending_scroll_to_bottom.set(true);
+        if !self.is_going_to_a_hit() {
+            return;
+        }
+        self.scroll_to_bottom(self.height_or_a_guess());
+        let rule = self.tab_rule();
+        if let Search::Active { query, matches, .. } = &mut self.search {
+            *matches = hits_in(&self.lines, query, rule);
+        }
+        self.keep_n_near_the_reader();
+        self.hit_wanted = Some(self.place());
+    }
+
+    /// Put the last lines on a screen of `height` rows, as is still owed.
+    pub fn settle_tail(&mut self, height: u16) {
+        let to_a_hit = self.is_going_to_a_hit();
+        self.scroll_to_bottom(height);
+        self.pending_scroll_to_bottom.set(false);
+        self.hit_wanted = to_a_hit.then(|| self.place());
+    }
+
+    /// Whether older lines are to come, with those there are or before any is.
+    pub(super) fn has_more_to_come_above(&self) -> bool {
+        self.more_above || (self.pane_scroll && self.streaming && self.lines.is_empty())
+    }
+
+    /// Go on with a search that found nothing in the lines still to come above,
+    /// if any are. Whether they are.
+    pub(super) fn wants_a_hit_above(&mut self) -> bool {
+        if !self.has_more_to_come_above() {
+            return false;
+        }
+        self.top_wanted = None;
+        self.hit_wanted = Some(self.place());
+        true
+    }
+
+    /// Whether a search has yet to go to a hit, and the user is still where it
+    /// left them.
+    fn is_going_to_a_hit(&self) -> bool {
+        self.hit_wanted.is_some_and(|place| place == self.place())
+            && matches!(self.search, Search::Active { .. })
+    }
+
+    /// Go to the hit a search was begun for, once it is sure which that is: the
+    /// nearest one the way the search goes, or past the end of the lines the
+    /// one furthest from it, of all of them.
+    fn go_on_to_a_hit(&mut self) {
+        if !self.is_going_to_a_hit() {
+            return;
+        }
+        let top = self.top_place();
+        let Search::Active {
+            matches, backward, ..
+        } = &self.search
+        else {
+            return;
+        };
+        let is_that_way = |hit: &Hit| {
+            let place = hit.place();
+            if *backward {
+                place <= top
+            } else {
+                place >= top
+            }
+        };
+        if matches.is_empty() || (self.more_above && !matches.iter().any(is_that_way)) {
+            return;
+        }
+        self.go_to_the_first_hit(self.height_or_a_guess());
+        self.pending_scroll_to_bottom.set(false);
+        self.unsay(LOADING_ABOVE);
     }
 
     /// The text's height in the next frame, on a screen like the last one's.
@@ -129,11 +213,14 @@ impl PagerView {
         self.top_wanted.is_some_and(|place| place == self.place())
     }
 
-    /// Give up on the first line that `g` asked for if the user has moved
-    /// since. Called before each key, so that moving away and back counts.
+    /// Give up on the first line that `g` asked for, and on a search's hit, if
+    /// the user has moved since. Called before each key, so that moving away and back counts.
     pub fn forget_the_top_if_moved(&mut self) {
         if !self.is_going_to_the_top() {
             self.top_wanted = None;
+        }
+        if !self.is_going_to_a_hit() {
+            self.hit_wanted = None;
         }
     }
 
@@ -163,19 +250,20 @@ impl PagerView {
 
     /// Whether lines are still to come above the first one, which going to the
     /// top then says ([`Self::go_top`]). Once none are, a user who went to the
-    /// top meanwhile and stayed there is taken to the first line.
+    /// top meanwhile and stayed there is taken to the first line. A search
+    /// begun meanwhile goes on to its hit.
     pub fn set_more_above(&mut self, more: bool) {
         self.more_above = more;
+        self.go_on_to_a_hit();
         if more {
             return;
         }
-        if self.flash.as_deref() == Some(MORE_ABOVE) {
-            self.flash = None;
-        }
+        self.unsay(LOADING_ABOVE);
         if self.is_going_to_the_top() {
             self.go_top(self.last_viewport_h.get());
         }
         self.top_wanted = None;
+        self.say_if_nothing_was_found();
     }
 
     /// Say that nothing has come to show yet, and that more is to come.
@@ -204,7 +292,7 @@ impl PagerView {
         let why = if self.streaming && self.lines.is_empty() && !self.more_below() {
             "nothing is here yet"
         } else if self.more_above {
-            "older lines are still loading"
+            LOADING_ABOVE
         } else {
             return false;
         };
@@ -218,6 +306,7 @@ impl PagerView {
         if self.more_above {
             self.flash = Some(MORE_ABOVE.to_owned());
             self.top_wanted = Some(self.place());
+            self.hit_wanted = None;
         }
     }
 }

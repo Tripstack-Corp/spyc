@@ -218,8 +218,7 @@ impl App {
         for view in pagers.into_iter().flatten() {
             let h = view.last_viewport_h.get();
             if view.pending_scroll_to_bottom.get() && h > 0 {
-                view.scroll_to_bottom(h);
-                view.pending_scroll_to_bottom.set(false);
+                view.settle_tail(h);
                 settled = true;
             }
         }
@@ -506,8 +505,7 @@ impl App {
             && let Some(view) = self.view.project_mut().scroll_pager.as_mut()
             && view.pending_scroll_to_bottom.get()
         {
-            view.scroll_to_bottom(rect.height);
-            view.pending_scroll_to_bottom.set(false);
+            view.settle_tail(rect.height);
         }
     }
 

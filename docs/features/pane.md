@@ -220,7 +220,8 @@ clipboard writes. How it answers:
     over while it loads leaves what was read, with a line at the top that says
     so. While older lines are still loading, the bottom row
     says so when you are at the top, a search that finds nothing says "so
-    far", lines show no number, and `:N`, `y`, `Y`, `s` and `v`, which need
+    far" and goes to its hit once that is there, unless you move meanwhile,
+    lines show no number, and `:N`, `y`, `Y`, `s` and `v`, which need
     the whole view, ask you to wait, as they do before the first line is
     there. `g` goes to the oldest line there is,
     then on to the first message once it is there, unless you move

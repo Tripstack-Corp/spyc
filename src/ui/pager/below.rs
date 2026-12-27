@@ -4,6 +4,7 @@
 
 use ratatui::text::Line;
 
+use super::above::LOADING_ABOVE;
 use super::scroll_search::hits_in;
 use super::tall::Inside;
 use super::{DisplayOnly, Hit, PagerView, Search, VisualKind, VisualSelection};
@@ -26,9 +27,6 @@ pub struct Loading {
     wanted: Option<Wanted>,
     /// What to copy once all the lines are in.
     copy: Option<Copied>,
-    /// The search has gone to none of its hits yet, since it began before the
-    /// first of them was in.
-    no_hit_yet: bool,
 }
 
 /// What a key or a drag asked to copy.
@@ -78,7 +76,6 @@ impl PagerView {
             side,
             wanted: None,
             copy: None,
-            no_hit_yet: false,
         });
     }
 
@@ -138,10 +135,21 @@ impl PagerView {
         if let Some(loading) = &mut self.loading {
             loading.more = false;
         }
-        if self.flash.as_deref().is_some_and(|f| f.ends_with(LOADING)) {
+        self.unsay(LOADING);
+        self.go_on_to_what_is_wanted();
+        self.say_if_nothing_was_found();
+        self.copy_due = self.loading.as_mut().and_then(|l| l.copy.take());
+    }
+
+    /// Take back what is said, if it ends in `why`.
+    pub(super) fn unsay(&mut self, why: &str) {
+        if self.flash.as_deref().is_some_and(|f| f.ends_with(why)) {
             self.flash = None;
         }
-        self.go_on_to_what_is_wanted();
+    }
+
+    /// End a search that has no hit, now that all the lines are in.
+    pub(super) fn say_if_nothing_was_found(&mut self) {
         let found_none =
             matches!(&self.search, Search::Active { matches, .. } if matches.is_empty());
         if found_none {
@@ -149,7 +157,6 @@ impl PagerView {
             let said = self.nothing_found();
             self.flash.get_or_insert(said);
         }
-        self.copy_due = self.loading.as_mut().and_then(|l| l.copy.take());
     }
 
     /// The rest isn't coming, so what waits for it doesn't happen.
@@ -313,29 +320,27 @@ impl PagerView {
 
     /// Until the search has gone to a hit, `n` goes to the one nearest to the
     /// reader.
-    fn keep_n_near_the_reader(&mut self) {
-        if self.loading.as_ref().is_some_and(|l| l.no_hit_yet) {
+    pub(super) fn keep_n_near_the_reader(&mut self) {
+        if self.no_hit_yet {
             self.put_search_before_the_reader();
         }
     }
 
     /// The search went to one of its hits.
     pub(super) const fn has_gone_to_a_hit(&mut self) {
-        if let Some(loading) = &mut self.loading {
-            loading.no_hit_yet = false;
-        }
+        self.no_hit_yet = false;
+        self.hit_wanted = None;
     }
 
     /// Go on with a search that found nothing in the lines there are, if more
     /// are to come. Whether they are.
     pub(super) fn search_goes_on(&mut self) -> bool {
-        if !self.more_below() {
+        if self.more_below() {
+            self.want(Goal::Hit, true);
+        } else if !self.wants_a_hit_above() {
             return false;
         }
-        self.want(Goal::Hit, true);
-        if let Some(loading) = &mut self.loading {
-            loading.no_hit_yet = true;
-        }
+        self.no_hit_yet = true;
         true
     }
 
@@ -372,9 +377,7 @@ impl PagerView {
                 }
                 if !matches.is_empty() {
                     self.go_to_the_first_hit(self.height_or_a_guess());
-                    if self.flash.as_deref().is_some_and(|f| f.ends_with(LOADING)) {
-                        self.flash = None;
-                    }
+                    self.unsay(LOADING);
                 }
             }
             None => {}
@@ -476,8 +479,8 @@ impl PagerView {
     pub fn nothing_found(&self) -> String {
         if self.more_below() {
             format!("no matches so far: {LOADING}")
-        } else if self.more_above {
-            "no matches so far: older lines are still loading".to_owned()
+        } else if self.has_more_to_come_above() {
+            format!("no matches so far: {LOADING_ABOVE}")
         } else {
             "no matches".to_owned()
         }
