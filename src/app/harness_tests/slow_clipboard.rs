@@ -264,6 +264,38 @@ fn the_users_command_runs_in_the_group_that_has_the_terminal() {
     });
 }
 
+/// A helper that is stopped, as the system stops one that sets the terminal's
+/// modes while an editor has the terminal, hasn't ended: the next copy ends it
+/// and comes itself.
+#[test]
+fn check_the_next_copy_ends_a_helper_that_is_stopped() {
+    let stops = "if [ ! -e first ]; then echo $$ > first; kill -STOP $$; fi; cat > got";
+    let mut lost = Vec::new();
+    for whose in [Whose::Systems, Whose::Users] {
+        with(whose, stops, |app, dir| {
+            copy(app, "older", false);
+            let first = pid_in(&dir.join("first"));
+            crate::patience::until("it to stop", Duration::from_millis(2), || {
+                crate::proc_group::any_stopped(rustix::process::getpgrp().as_raw_pid().unsigned_abs())
+                    || crate::proc_group::any_stopped(first)
+            });
+            std::thread::sleep(Duration::from_millis(200));
+            copy(app, "newer", false);
+            let came = (0..500).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                std::fs::read(dir.join("got")).is_ok_and(|got| got == b"newer")
+            });
+            if !came {
+                lost.push(whose);
+                // Not reaped while it is stopped, so the pid is still its own.
+                let pid = rustix::process::Pid::from_raw(i32::try_from(first).unwrap()).unwrap();
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+        });
+    }
+    assert!(lost.is_empty(), "the next copy never came: {lost:?}");
+}
+
 /// A helper that stays, as `xclip -quiet` does, serves its text on when the
 /// next copy fails, and then goes on by itself: how it ends is said.
 #[test]
