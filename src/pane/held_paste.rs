@@ -337,8 +337,7 @@ impl Pane {
 
     /// Where the first paste that waits for marks alone is among what is held.
     fn first_waiting(&self) -> Option<usize> {
-        let resuming = self.early.is_some_and(|(_, early)| early.resuming);
-        if self.starting || self.host.closed || !self.host.replay_ended() || resuming {
+        if self.starting || self.host.closed || !self.host.replay_ended() || self.resuming() {
             return None;
         }
         (self.held_input.held.iter()).position(|h| self.waits_for_marks(h))

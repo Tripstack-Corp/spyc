@@ -53,6 +53,8 @@ pub(super) enum Held {
 pub struct HeldInput {
     pub(super) held: VecDeque<Held>,
     pub(super) knew: Knew,
+    /// The wait of what was typed as the tab started, if some of it is left.
+    early: Option<(Instant, Early)>,
     /// Some was refused past [`HELD_MOST`]: nothing typed after that is held
     /// either, or it would go without what came before it.
     refused: bool,
@@ -91,8 +93,8 @@ impl Pane {
             if interrupts(key) && self.lines_held().is_none() {
                 self.held_input = HeldInput::default();
                 // A program that runs is interrupted now, not once it has
-                // asked for something.
-                if !self.starting {
+                // asked for something; but it would clear a line being typed.
+                if !self.starting && !self.resuming() {
                     return self.send_key_now(key);
                 }
             }
@@ -167,13 +169,10 @@ impl Pane {
         Ok(())
     }
 
-    /// Type `bytes` ahead of what is held: spyc's own `/resume`, which what was
-    /// typed as the tab started waits for.
+    /// Type `bytes` ahead of what is held: spyc's own `/resume`, which that
+    /// waits for ([`Self::set_resuming`]).
     pub fn send_ahead(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        if self.early.is_some() {
-            return self.send_bytes_now(bytes);
-        }
-        self.send_bytes(bytes)
+        self.send_bytes_now(bytes)
     }
 
     /// What this pane holds for its jar's answer, taken: for the pane that
@@ -182,6 +181,7 @@ impl Pane {
         let knew = self.knew();
         HeldInput {
             knew,
+            early: self.early.take(),
             ..std::mem::take(&mut self.held_input)
         }
     }
@@ -238,12 +238,14 @@ impl Pane {
     }
 
     /// Hold `earlier`, what the pane this one replaces held, ahead of what
-    /// this one holds, and send it as this pane's own once nothing is awaited.
+    /// this one holds, and send it as this pane's own once nothing is awaited:
+    /// what waited for the program to say how it wants it goes on waiting.
     pub fn carry_held_input(&mut self, earlier: HeldInput) {
         self.know(earlier.knew);
         let later = std::mem::replace(&mut self.held_input.held, earlier.held);
         self.held_input.held.extend(later);
         self.held_input.refused |= earlier.refused;
+        self.early = earlier.early.or(self.early);
     }
 
     /// Take `held`, typed as the tab started, for the program this pane runs:
@@ -256,12 +258,23 @@ impl Pane {
         self.early = Some((Instant::now(), Early::new(of, self.adopted())));
     }
 
-    /// Whether the tab's `/resume` is still to be typed, ahead of what it holds
-    /// from its start.
-    pub(crate) const fn set_resuming(&mut self, resuming: bool) {
+    /// Whether the tab's `/resume` is still to be typed, ahead of what it holds.
+    pub(crate) fn set_resuming(&mut self, resuming: bool) {
         if let Some((_, early)) = &mut self.early {
             early.resuming = resuming;
+        } else if resuming && self.holds_input() {
+            let of = Landed {
+                agent: true,
+                resuming,
+            };
+            // It waits for that alone: the program runs.
+            self.early = Some((Instant::now(), Early::new(of, true)));
         }
+    }
+
+    /// Whether what is held waits for the tab's `/resume`.
+    pub(super) fn resuming(&self) -> bool {
+        self.early.is_some_and(|(_, early)| early.resuming)
     }
 
     /// How much of what was typed as the tab started its program never had, it

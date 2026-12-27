@@ -30,6 +30,7 @@ pub(super) fn hand_on(entry: &mut TabEntry, pane: &mut Pane, started: bool) -> O
     // gone it is asked about as spyc leaves (`Pane::left_for_good`).
     if entry.pane.retaking() {
         pane.carry_held_input(entry.pane.take_held_input());
+        pane.set_resuming(entry.info.pending_resume_send.is_some());
         return None;
     }
     let held = entry.pane.take_held_input();
