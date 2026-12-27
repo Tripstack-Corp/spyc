@@ -86,3 +86,8 @@ When a project opens (`Space n`, `spyc -r`), when you edit any file here or
 press `^R`, and when the project moves: `Space P`, `:project <path>`,
 `:project clear`, `gS`, or `-r` restoring it somewhere else read again the
 file that names its new place.
+
+An edit of any config file, `~/.spycrc.toml` too, counts once the file has
+stayed the same for a quarter of a second. So an editor that empties the file or
+moves it away as it saves never costs you your settings. A file you delete or
+leave empty counts the same way. `^R` reads at once.

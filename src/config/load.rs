@@ -140,7 +140,7 @@ impl Config {
         let own = super::project_file::find(files, anchor).0;
         let mut cfg = Self::default();
         let of_home = home.map_or(Ok(None), |h| named(&h.join(".spycrc.toml")));
-        cfg.pane.agent_hud_home_untold = of_home.is_err();
+        cfg.pane.agent_hud_doubt.untold = of_home.is_err();
         cfg.pane.agent_hud_home = of_home.ok().flatten();
         let of_own = own.and_then(|f| named(&f.path).ok().flatten());
         cfg.pane.agent_hud = of_own.or(cfg.pane.agent_hud_home);

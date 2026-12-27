@@ -29,11 +29,9 @@ impl Loop {
         t.app.dispatch_command("agent hud off");
         t.app.state.flash = None;
         assert_eq!(modes(&t.app), [OFF; 2], "premise");
-        Self {
-            ctx: RunCtx::for_test(),
-            now: Instant::now(),
-            rc,
-        }
+        let ctx = RunCtx::for_test();
+        let now = ctx.last_refresh;
+        Self { ctx, now, rc }
     }
 
     /// One pass, the watcher having heard of the file.

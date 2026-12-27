@@ -71,12 +71,23 @@ pub(super) fn named_in(path: &Path) -> Result<Option<AgentHudMode>, Untold> {
     mode.map(Some).ok_or(Untold)
 }
 
+/// Whether `agent_hud_home` is what `~/.spycrc.toml` says.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Doubt {
+    /// The file couldn't be loaded, and which mode it means can't be told, so
+    /// what it says once it is whole is no edit.
+    pub untold: bool,
+    /// A read since failed, so it may be out of date: `:agent hud` said now is
+    /// newer than what the next whole read brings.
+    pub unread: bool,
+}
+
 impl super::PaneConfig {
     /// Where the home file didn't tell its mode, go by the one it gave
     /// `beside`, the config of a project open already.
     pub fn agent_hud_as_beside(&mut self, beside: &Self) {
-        if self.agent_hud_home_untold && !beside.agent_hud_home_untold {
-            self.agent_hud_home_untold = false;
+        if self.agent_hud_doubt.untold && !beside.agent_hud_doubt.untold {
+            self.agent_hud_doubt.untold = false;
             self.agent_hud_home = beside.agent_hud_home;
             self.agent_hud = self.agent_hud.or(beside.agent_hud_home);
         }

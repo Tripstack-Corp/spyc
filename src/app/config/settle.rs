@@ -77,7 +77,7 @@ impl App {
         now: Instant,
         ctx: &mut RunCtx,
     ) -> bool {
-        match &self.runtime.config_reads.waits {
+        match &self.view.config_reads.waits {
             None if heard => {
                 let look = self.look_at_config();
                 self.look_again(look, now, ctx);
@@ -87,13 +87,13 @@ impl App {
             _ => return false,
         }
         let look = self.look_at_config();
-        let waited = self.runtime.config_reads.waits.take();
+        let waited = self.view.config_reads.waits.take();
         if waited.is_none_or(|(before, _)| before != look) {
             self.look_again(look, now, ctx);
             return false;
         }
         ctx.scheduler.disarm(Deadline::ConfigWhole);
-        if self.runtime.config_reads.read.as_ref() == Some(&look) {
+        if self.view.config_reads.read.as_ref() == Some(&look) {
             return false;
         }
         let read = self.read_configs();
@@ -109,7 +109,7 @@ impl App {
 
     fn look_again(&mut self, look: Look, now: Instant, ctx: &mut RunCtx) {
         let due = now + MOMENT;
-        self.runtime.config_reads.waits = Some((look, due));
+        self.view.config_reads.waits = Some((look, due));
         ctx.scheduler.arm(Deadline::ConfigWhole, due);
     }
 }

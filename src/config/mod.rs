@@ -296,12 +296,7 @@ pub struct PaneConfig {
     pub agent_hud: Option<AgentHudMode>,
     /// `~/.spycrc.toml`'s own `agent_hud`, whatever a project's file names.
     pub agent_hud_home: Option<AgentHudMode>,
-    /// That file couldn't be loaded, and which mode it means can't be told, so
-    /// what it says once it is whole is no edit.
-    pub agent_hud_home_untold: bool,
-    /// A read since this one failed, so `agent_hud_home` may be out of date:
-    /// `:agent hud` said now is newer than what the next whole one brings.
-    pub agent_hud_home_unread: bool,
+    pub agent_hud_doubt: agent_hud::Doubt,
     /// How the strip says when a plan window resets: clock time, or a countdown.
     pub agent_hud_resets: AgentHudResets,
     /// Startup pane tabs. When non-empty, the bottom pane opens at launch
@@ -363,8 +358,7 @@ impl Default for PaneConfig {
             jars: crate::pane::jar::BY_DEFAULT,
             agent_hud: None,
             agent_hud_home: None,
-            agent_hud_home_untold: false,
-            agent_hud_home_unread: false,
+            agent_hud_doubt: agent_hud::Doubt::default(),
             agent_hud_resets: AgentHudResets::Clock,
             tabs: Vec::new(),
             project_tabs: None,

@@ -36,9 +36,6 @@ Every `.spycrc.toml` and project file is **watched** — edits take effect
 **without a restart** (`:lua reload` or `^R` re-runs `init.lua`). Each layers on
 the one before per-field, so a bare `[notify]` in a project file doesn't clobber
 your user defaults. `~/.config/spyc` is `$XDG_CONFIG_HOME/spyc` when that is set.
-A save counts once the file has stayed the same for a quarter of a second, so an
-editor that empties the file or moves it away as it saves never costs you your
-settings. A file you delete or leave empty counts the same way. `^R` reads at once.
 
 **Your own files** are `~/.spycrc.toml` and those under
 `~/.config/spyc/projects/`; a repo's `.spycrc.toml` is someone else's text.
@@ -138,7 +135,7 @@ without `regex`), or a setting breaks a rule this page gives. A repo's
 own settings apply without it, on a live reload too, until it is fixed. Your
 own file failing starts spyc on the built-in defaults with a `config error`
 flash (its `agent_hud` still counts, if the file is TOML), and a live reload
-keeps the config it already had, whichever of your own files it is.
+keeps the config it already had.
 
 ### Agent HUD — `[pane] agent_hud`
 

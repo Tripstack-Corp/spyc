@@ -46,7 +46,7 @@ impl App {
 
     /// Put `reads` in force, made of the files as `look` found them.
     fn adopt_reads(&mut self, reads: Reads, look: settle::Look) {
-        self.runtime.config_reads.read = Some(look);
+        self.view.config_reads.read = Some(look);
         let mut problem = None;
         for (id, read) in reads {
             if id == self.state.active {
@@ -109,7 +109,7 @@ impl App {
                 }
             }
             Err(e) => {
-                project.config.pane.agent_hud_home_unread = true;
+                project.config.pane.agent_hud_doubt.unread = true;
                 self.state.flash_error(format!("config error: {e:#}"));
             }
         }
@@ -216,7 +216,7 @@ impl App {
             before.ignore_masks == new_config.ignore_masks,
         );
         let users_hud_edited = before.pane.agent_hud_home != new_config.pane.agent_hud_home;
-        if !moved && !before.pane.agent_hud_home_untold {
+        if !moved && !before.pane.agent_hud_doubt.untold {
             if users_hud_edited {
                 self.home_agent_hud_edited();
             }

@@ -218,7 +218,7 @@ impl AppState {
         for project in self.open_projects_mut() {
             project.pane.agent_hud.choice = Some(mode);
             let config = &mut project.config.pane;
-            config.agent_hud_home_untold |= config.agent_hud_home_unread;
+            config.agent_hud_doubt.untold |= config.agent_hud_doubt.unread;
         }
     }
 

@@ -371,6 +371,8 @@ pub struct ViewState {
     /// Bumped when the config dirs must be sent to the watch worker again
     /// though their list is the same: one has just been made (`sync_watch`).
     pub(super) config_watch_gen: u64,
+    /// The config files as last read, and as last heard of (`settle_config`).
+    pub(super) config_reads: super::config::ConfigReads,
     // --- The remaining UI-layer ephemerals + activity counters ---
     /// Active harpoon menu overlay (interactive: reorder, delete, jump).
     // Module-private (type `HarpoonMenu` is module-private).
@@ -681,6 +683,7 @@ impl ViewState {
             clear_owed: false,
             last_term_title: None,
             config_watch_gen: 0,
+            config_reads: super::config::ConfigReads::default(),
             harpoon_menu: None,
             attention_last: None,
             chord_hint: None,

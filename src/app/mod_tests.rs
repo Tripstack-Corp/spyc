@@ -917,6 +917,7 @@ mod guard_tests {
             "activity_diagnostics",
             "agent_board",
             "commands",
+            "config",
             "detach",
             "lua",
             "mcp",
@@ -939,6 +940,7 @@ mod guard_tests {
             "run",
             "tasks",
             "watch",
+            "wiring",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
