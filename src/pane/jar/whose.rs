@@ -54,7 +54,7 @@ impl Whose {
 }
 
 /// Whose the jar at `socket` is, or why it didn't answer. Asked as a lookup,
-/// as [`super::owner_mcp`] is.
+/// as [`super::owner_mcp_answered`] is.
 pub fn whose(socket: &Path) -> anyhow::Result<Whose> {
     Ok(Whose::from(place::describe(socket)?))
 }

@@ -61,7 +61,8 @@ server's error could carry any of them. The proxy holds a request only on
 that code with `"spyc/notRun": true` in the error's `data`, so another
 server's error with the same number is the agent's answer at once. The
 status hooks and the statusline forward (`spyc --statusline`) ask the jar
-first too. A proxy that ended with its first spyc left
+first too, and send nothing when it names no spyc in reach and isn't known to be the
+pane's, by the rule below. A proxy that ended with its first spyc left
 the agent without spyc's tools for the rest of its session, and nothing said
 so: the agent's own tool calls just failed.
 

@@ -97,7 +97,7 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Result<UnixStream, Unfound> 
 /// name isn't that pane's and it doesn't say. It gave no answer, has gone, as a
 /// script's does before a program the script left running, or hasn't been told its
 /// tab, as when its spyc ended just after the start.
-fn isnt_the_panes(whose: Option<&Whose>, jar: &Path, pane: &str) -> bool {
+pub(super) fn isnt_the_panes(whose: Option<&Whose>, jar: &Path, pane: &str) -> bool {
     whose.is_some_and(|whose| whose.isnt_of(pane))
         || (whose.is_none_or(Whose::tab_untold) && !named_for(jar, pane))
 }
