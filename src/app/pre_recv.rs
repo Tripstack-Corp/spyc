@@ -26,6 +26,20 @@ impl App {
         }
     }
 
+    /// After the pieces of files being read were taken in: the `y` that waited
+    /// for the last of one, and the views closed since the last pass, with those
+    /// a file still lands in, held to what closed views may hold together.
+    fn settle_landed_files(
+        &mut self,
+        ctx: &mut RunCtx,
+        terminal: &mut Tui,
+        foreground_exec: &ForegroundExec,
+    ) {
+        let copies = self.take_due_copy();
+        self.take_landing((!copies.is_empty(), copies), ctx, terminal, foreground_exec);
+        self.settle_closed_views();
+    }
+
     /// Land every off-thread result that arrived since the last iteration:
     /// streaming sources, worker outcomes, pager streams, pane output. Each
     /// landing is drained regardless of which wake survived coalescing.
@@ -211,13 +225,7 @@ impl App {
         if self.drain_pager_stream() {
             ctx.draw.mark(3);
         }
-        // A `y` that waited for the rest of a file, which has now landed.
-        let copies = self.take_due_copy();
-        self.take_landing((!copies.is_empty(), copies), ctx, terminal, foreground_exec);
-
-        // The views closed since the last pass, and those a file still lands
-        // in, held to what closed views may hold together.
-        self.settle_closed_views();
+        self.settle_landed_files(ctx, terminal, foreground_exec);
 
         // Pre-recv pane-output scan: drain every tab + overlay, flip the
         // background-tab divider glyph, mark exited tabs (see

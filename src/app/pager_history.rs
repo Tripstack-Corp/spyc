@@ -97,7 +97,7 @@ impl Closed {
     fn count(&mut self, next: &mut u64) {
         let order = self.held.map_or(*next, |held| held.order);
         *next = (*next).max(order + 1);
-        let lines = self.view.loading.is_some().then(|| self.view.lines.len());
+        let lines = self.view.loading.is_some().then_some(self.view.lines.len());
         self.held = Some(Held {
             bytes: self.view.held(),
             order,

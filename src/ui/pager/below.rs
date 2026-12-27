@@ -156,7 +156,7 @@ impl PagerView {
     }
 
     /// The rest isn't coming, so what waits for it doesn't happen.
-    pub fn wait_no_more(&mut self) {
+    pub const fn wait_no_more(&mut self) {
         if let Some(loading) = &mut self.loading {
             loading.wanted = None;
             loading.copy = None;
