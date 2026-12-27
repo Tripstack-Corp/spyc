@@ -933,6 +933,28 @@ mod tests {
         );
     }
 
+    /// A `base` that names no commit is refused by its name, and makes neither
+    /// a branch nor a directory: a mistyped one never starts from HEAD.
+    #[test]
+    fn a_base_that_names_no_commit_is_refused() {
+        let (_tmp, main) = init_repo();
+        for base in ["mian", "main:f.txt"] {
+            let refused = add(&main, "wt", Some(base)).expect_err("a wrong base");
+            assert!(refused.to_string().contains(base), "{refused}");
+            assert_eq!(run_git(&main, &["branch", "--list", "wt"]), "", "{base}");
+        }
+        assert!(!main.with_file_name("repo.worktrees").exists());
+    }
+
+    /// An annotated tag is a start point: the branch is at its commit.
+    #[test]
+    fn a_new_branch_starts_at_an_annotated_tags_commit() {
+        let (_tmp, main) = init_repo();
+        run_git(&main, &["tag", "-a", "v1", "-m", "v1", "HEAD~1"]);
+        add(&main, "wt", Some("v1")).expect("a tag is a base");
+        assert_eq!(rev_parse(&main, "wt"), rev_parse(&main, "main~1"));
+    }
+
     #[test]
     fn add_from_inside_linked_worktree_anchors_on_main() {
         // The nesting bug: when the asking dir sits INSIDE an existing linked

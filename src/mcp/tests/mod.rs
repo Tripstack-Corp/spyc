@@ -32,6 +32,7 @@ mod private_state;
 mod search_lines;
 mod slow_replies;
 mod status_events;
+mod wrong_arguments;
 
 fn make_request(id: u64, method: &str, params: Value) -> String {
     let body = json!({
