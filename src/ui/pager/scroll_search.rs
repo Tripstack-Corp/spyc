@@ -106,8 +106,10 @@ fn in_the_original(
         }
         at
     };
-    debug_assert!(lower.len() >= len);
-    found.map(move |start| (upto(start), upto(start + len)))
+    found.map(move |start| {
+        debug_assert!(start + len <= lower.len());
+        (upto(start), upto(start + len))
+    })
 }
 
 impl Hit {
