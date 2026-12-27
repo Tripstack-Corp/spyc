@@ -36,9 +36,11 @@ end)
 
 -- add a ":" command
 spyc.command("recent", function()
-  for _, p in ipairs(spyc.git_log{ limit = 5 }) do
-    spyc.notify(p.subject)
+  local subjects = {}
+  for _, c in ipairs(spyc.git_log{ limit = 5 }) do
+    table.insert(subjects, c.subject)
   end
+  spyc.notify(table.concat(subjects, " | "))
 end)
 
 -- answer an event
@@ -53,8 +55,9 @@ end)
   built-in command keeps its name: yours can't replace it.
 - `spyc.on` calls your function at one of the four events below.
 
-Ask for things only in those functions: spyc drops the rest. `:lua status` tells
-you how many maps and commands the file added.
+Use calls such as `spyc.notify` and `spyc.navigate` only inside those functions.
+spyc drops what the file asks for outside them. `:lua status` tells you how many
+maps and commands the file added.
 
 The events:
 
@@ -62,7 +65,8 @@ The events:
 - `dir_changed`: the directory is now `ev.cwd`.
 - `project_changed`: the project home is now `ev.project_home`.
 - `agent_status`: the agent in `ev.pane` is now `ev.state`, one of `working`,
-  `blocked`, `done`, `error`, `waiting` or `idle`.
+  `blocked`, `done`, `error`, `waiting` or `idle`. `ev.pane` is a long id, not
+  the tab's number.
 
 An event happens once for each change. A change your function makes itself
 doesn't call it again, so it can't loop. spyc skips an event that comes while a
@@ -81,7 +85,7 @@ script is running. Cursor moves and a pane's output have no event.
   `spyc.action("down", 3)`.
 - **Run a command:** `spyc.cmd("<:command>")`.
 - **Show a message:** `spyc.notify(msg)`, or `spyc.warn(msg)` for one that looks
-  like an error.
+  like an error. Each message takes the place of the one before it.
 
 A script can't set a mark or jump to one. Use `spyc.navigate` with the path.
 
@@ -118,7 +122,8 @@ spyc drops all of what the script asked for if:
 - You have gone to another project.
 - spyc is detaching the session.
 
-spyc tells you each time it drops something.
+spyc tells you when it drops something, with one exception. The first `^d` in a
+session ends a script that is still running, and spyc says nothing of it.
 
 ## Stop a script, or turn Lua off
 
