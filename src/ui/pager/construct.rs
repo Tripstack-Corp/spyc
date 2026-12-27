@@ -45,6 +45,7 @@ impl PagerView {
             picker_edit_cursor: None,
             streaming: false,
             loading: None,
+            copy_due: None,
             more_above: false,
             top_wanted: None,
             eof_in_content: false,
@@ -195,15 +196,22 @@ impl PagerView {
         self.say_if_more_above();
     }
 
-    /// `G`/`End`: a picker's cursor to its last row; any other pager to its
-    /// bottom.
+    /// `G`/`End`: the cursor placed for a selection, a selection's end or a
+    /// picker's cursor to the last row; any other pager to its bottom. It says
+    /// so when more is still to come below.
     pub fn go_bottom(&mut self, viewport_height: u16) {
-        if self.picker_cursor.is_some() {
+        let last = self.lines.len().saturating_sub(1);
+        if self.is_placement() {
+            self.placement_jump_to(last, viewport_height);
+        } else if self.is_visual() {
+            self.visual_jump_to(last, viewport_height);
+        } else if self.picker_cursor.is_some() {
             self.picker_move(isize::MAX / 2, viewport_height);
+            return;
         } else {
             self.scroll_to_bottom(viewport_height);
-            self.say_if_more_below();
         }
+        self.say_if_more_below();
     }
 
     pub const fn toggle_full_width(&mut self) {

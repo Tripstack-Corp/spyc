@@ -401,8 +401,7 @@ impl App {
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') => {
-                    let last = view.lines.len().saturating_sub(1);
-                    view.placement_jump_to(last, viewport);
+                    view.go_bottom(viewport);
                     return Some(Vec::new());
                 }
                 _ => {
@@ -442,22 +441,7 @@ impl App {
                 return Some(Vec::new());
             }
             match key.code {
-                KeyCode::Char('y' | 'Y') if view.selection_waits() => {
-                    return Some(Vec::new());
-                }
-                KeyCode::Char('y' | 'Y') => {
-                    let include_title = self.state.active_project().config.yank.include_pager_title;
-                    if let Some((text, n, _)) = view.visual_yank_text(include_title) {
-                        let unit = if in_block { "row" } else { "line" };
-                        let ok_msg = format!(
-                            "yanked {n} {unit}{} to clipboard",
-                            if n == 1 { "" } else { "s" }
-                        );
-                        let ok_msg = view.copied(&text, &ok_msg);
-                        return Some(vec![Effect::CopyToPagerClipboard { text, ok_msg }]);
-                    }
-                    return Some(Vec::new());
-                }
+                KeyCode::Char('y' | 'Y') => return Some(self.yank_the_selection()),
                 KeyCode::Char('j') | KeyCode::Down => {
                     view.visual_move(1, viewport);
                     return Some(Vec::new());
@@ -503,8 +487,7 @@ impl App {
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') | KeyCode::End => {
-                    let last = view.lines.len().saturating_sub(1);
-                    view.visual_jump_to(last, viewport);
+                    view.go_bottom(viewport);
                     return Some(Vec::new());
                 }
                 _ => {

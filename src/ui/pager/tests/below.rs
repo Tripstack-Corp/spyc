@@ -2,7 +2,7 @@
 //! change of its lines does to what it holds of them.
 
 use super::*;
-use crate::ui::pager::below::OtherSide;
+use crate::ui::pager::below::{Copied, OtherSide};
 
 const H: u16 = 20;
 
@@ -118,9 +118,11 @@ fn a_selection_with_the_last_line_in_waits() {
         let mut view = loading(false);
         view.enter_visual();
         view.visual_jump_to(last, H);
-        assert_eq!(view.selection_waits(), waits);
+        assert_eq!(view.copy_waits(Copied::Selection), waits);
         view.no_more_below();
-        assert!(!view.selection_waits());
+        assert!(!view.copy_waits(Copied::Selection));
+        let due = waits.then_some(Copied::Selection);
+        assert_eq!(view.copy_due, due);
     }
 }
 

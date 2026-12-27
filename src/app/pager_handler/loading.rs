@@ -464,6 +464,7 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
             return false;
         }
         Piece::Failed(why) => {
+            view.wait_no_more();
             view.say_it_ends_here(Line::from(format!("[the rest is missing: {why}]")));
             view.flash = Some(why);
             view.line_count_hint = None;
@@ -517,6 +518,7 @@ impl App {
     /// changed.
     pub(crate) fn drain_file_loads(&mut self) -> bool {
         let mut changed = false;
+        let active = self.active_pager_ref().map(std::ptr::from_ref);
         for load in std::mem::take(&mut self.runtime.project_mut().file_loads) {
             let Some(view) = self.view.project_mut().view_of_load(load.id) else {
                 continue;
@@ -528,7 +530,15 @@ impl App {
                         changed = true;
                         break true;
                     }
-                    Ok(piece) => changed |= take_in(view, piece),
+                    Ok(piece) => {
+                        changed |= take_in(view, piece);
+                        // A copy for a view the user has left would take the
+                        // place of what they have copied since.
+                        let left = active != Some(std::ptr::from_ref(view));
+                        if left && view.copy_due.take().is_some() {
+                            view.flash = Some("nothing was copied: press y again".to_owned());
+                        }
+                    }
                     Err(TryRecvError::Empty) => break false,
                     Err(TryRecvError::Disconnected) => break true,
                 }

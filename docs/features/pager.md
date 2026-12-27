@@ -13,9 +13,11 @@ spyc.
 - **Large files open at once** — the first screen shows while the rest is
   read behind it, and the title counts the lines `so far`. What takes the
   whole file says so and goes on by itself where it can: `G` goes to the
-  end so far and then to the end, `:N` goes to its line once that is in, a
-  search says `no matches so far` and finds more as they come, and `y` and
-  `Y` say that they wait. Colours, rendered Markdown and laid-out
+  end so far and then to the end, in a selection too, `:N` goes to its line
+  once that is in, a search says `no matches so far` and goes to its first hit
+  as it comes, and `y`, `Y` and a drag to the last line say that they wait and
+  copy once the rest is in, if you are still in that file. Moving on ends a
+  wait of `G`, `:N` or a search. Colours, rendered Markdown and laid-out
   JSON follow. A file is shown up to 64 MB or a million lines; past that its
   title says `truncated`, its last line where, and `p` has all of it
 - **A line taller than the screen** — a minified file's only one, say — is

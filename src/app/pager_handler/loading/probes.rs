@@ -168,19 +168,16 @@ fn a_drag_over_the_last_line_in_copies_no_cut_line() {
         mouse(MouseEventKind::Drag(left), area.x + area.width - 1, bottom);
         let effects = mouse(MouseEventKind::Up(left), area.x + area.width - 1, bottom);
         crate::set_mouse_capture_for_test(false);
-        eprintln!(
-            "PROBE drag: area {area:?}, selection {:?}",
-            pager(app).visual
-        );
-        let Some(copy) = copied(&effects) else {
-            assert!(flash(app).contains("wait"), "{:?}", flash(app));
-            return;
-        };
-        let end = copy.lines().last().unwrap();
-        assert!(
-            text.contains(&format!("{end}\n")),
-            "a cut line was copied: {end:?}"
-        );
+        assert!(effects.is_empty(), "a cut line was copied");
+        assert_eq!(flash(app), "the copy waits: the rest is still loading");
+        while feed.next(app) {}
+        let effects = app.take_due_copy();
+        let copy = copied(&effects).expect("the copy is made");
+        let lines: Vec<_> = copy.lines().collect();
+        assert_eq!(lines.len(), 2, "{copy:?}");
+        let end = format!("{}\n", lines[1]);
+        assert!(text.contains(&end) && end.starts_with("line"), "{end:?}");
+        assert!(pager(app).is_visual(), "a drag's selection stays");
     });
 }
 
@@ -512,38 +509,150 @@ fn a_search_begun_early_ends_with_every_hit() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
-/// A search that finds nothing in the part that is in goes on in the rest, or
-/// leaves word that it didn't look there.
+/// A search that finds nothing in the part that is in goes to its first hit
+/// once that is: with `?`, the last one there is.
 #[test]
-fn a_search_with_no_hit_yet_goes_on_or_says_that_it_stopped() {
-    let text = numbered(20_000) + "needle\n";
-    with_feed("a.log", text.as_bytes(), NEXT, BIG, |app, feed| {
-        feed.next(app);
-        keys(app, "/needle\n");
-        assert!(flash(app).starts_with("no matches so far"));
-        while feed.next(app) {}
-        assert!(
-            pager(app).current_match_line().is_some() || !flash(app).is_empty(),
-            "the needle is in, not found, and nothing says so"
-        );
-    });
+fn a_search_with_no_hit_yet_goes_on_in_the_rest() {
+    let part = numbered(9_000);
+    let text = format!("{part}needle\n{part}needle\n{part}");
+    for (search, line) in [("/needle\n", 9_000), ("?needle\n", 18_001)] {
+        with_feed("a.log", text.as_bytes(), 64 * 1024, BIG, |app, feed| {
+            feed.next(app);
+            keys(app, search);
+            assert_eq!(flash(app), "no matches so far: the rest is still loading");
+            while feed.next(app) {}
+            let view = pager(app);
+            assert_eq!(view.current_match_line(), Some(line), "{search}");
+            assert!(view.scroll <= line && line < view.scroll + 30, "{search}");
+            assert_eq!(flash(app), "", "{search}");
+        });
+    }
 }
 
-/// `VVG` selects to the end, or says that the end is only the end so far.
+/// A user who moved on meanwhile stays there, and `n` goes to the nearest hit.
 #[test]
-fn a_selection_to_the_end_goes_on_to_it_or_says_that_it_did_not() {
+fn a_search_with_no_hit_yet_moves_no_one_who_went_elsewhere() {
+    let part = numbered(9_000);
+    let text = format!("{part}needle\n{part}needle\n{part}");
+    for early in [false, true] {
+        with_feed("a.log", text.as_bytes(), 64 * 1024, BIG, |app, feed| {
+            feed.next(app);
+            keys(app, "/needle\njj");
+            let at = place(app);
+            while pager(app).lines.len() < 9_001 && feed.next(app) {}
+            if early {
+                keys(app, "n");
+                assert_eq!(pager(app).current_match_line(), Some(9_000));
+            }
+            let at = if early { place(app) } else { at };
+            while feed.next(app) {}
+            assert_eq!(place(app), at);
+            keys(app, "n");
+            let next = if early { 18_001 } else { 9_000 };
+            assert_eq!(pager(app).current_match_line(), Some(next));
+        });
+    }
+}
+
+/// With no hit in all of the file, it says so once the last of it is in.
+#[test]
+fn a_search_with_no_hit_at_all_says_so_at_the_end() {
     let text = numbered(20_000);
     with_feed("a.log", text.as_bytes(), NEXT, BIG, |app, feed| {
         feed.next(app);
-        keys(app, "VVG");
-        let said = flash(app).to_owned();
+        keys(app, "/needle\n");
         while feed.next(app) {}
-        let effects = keys(app, "y");
-        let copy = copied(&effects).expect("a copy");
-        assert!(
-            copy.ends_with(text.trim_end()) || said.contains("so far"),
-            "{} lines of 20000 were copied, and `G` said {said:?}",
-            copy.lines().count() - 2
-        );
+        assert_eq!(flash(app), "no matches");
+        assert!(!pager(app).is_typing_search());
+        assert_eq!(pager(app).current_match_line(), None);
+    });
+}
+
+/// The text a due copy has, without the title's two lines.
+fn due(app: &mut App) -> Option<String> {
+    let effects = app.take_due_copy();
+    let copy = copied(&effects)?;
+    Some(copy.split_once("\n\n").expect("a title").1.to_owned())
+}
+
+/// `VVG` selects to the end, whether `y` comes before the rest is in or after.
+#[test]
+fn a_selection_to_the_end_goes_on_to_it() {
+    let text = numbered(20_000);
+    for early in [false, true] {
+        for select in ["VVG", "V\u{1b}VVG"] {
+            with_feed("a.log", text.as_bytes(), 64 * 1024, BIG, |app, feed| {
+                feed.next(app);
+                keys(app, select);
+                assert_eq!(flash(app), "the end so far: the rest is still loading");
+                if early {
+                    feed.next(app);
+                    assert!(keys(app, "y").is_empty());
+                    assert_eq!(flash(app), "y waits: the rest is still loading");
+                }
+                while feed.next(app) {}
+                let copy = if early {
+                    due(app)
+                } else {
+                    let effects = keys(app, "y");
+                    copied(&effects).map(|copy| copy.split_once("\n\n").unwrap().1.to_owned())
+                };
+                assert_eq!(copy.as_deref(), Some(text.trim_end()), "early {early}");
+            });
+        }
+    }
+}
+
+/// One moved up again after `G` ends where it was moved to.
+#[test]
+fn a_selection_moved_after_g_ends_where_the_user_put_it() {
+    let text = numbered(20_000);
+    with_feed("a.log", text.as_bytes(), 64 * 1024, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, "VVGk");
+        let sel = pager(app).visual.unwrap();
+        while feed.next(app) {}
+        let now = pager(app).visual.unwrap();
+        assert_eq!((now.anchor, now.cursor), (sel.anchor, sel.cursor));
+    });
+}
+
+/// `y` and `Y` pressed while the file loads copy it once it is all in, as they
+/// do then, and only once.
+#[test]
+fn a_copy_asked_for_early_is_made_once_the_rest_is_in() {
+    let text = numbered(20_000);
+    for key in ["y", "Y"] {
+        with_feed("a.log", text.as_bytes(), NEXT, BIG, |app, feed| {
+            feed.next(app);
+            assert!(keys(app, key).is_empty());
+            assert_eq!(
+                flash(app),
+                format!("{key} waits: the rest is still loading")
+            );
+            keys(app, "jj");
+            assert!(app.take_due_copy().is_empty(), "not all of it is in");
+            while feed.next(app) {}
+            let early = due(app);
+            assert_eq!(due(app), None, "one copy for one key");
+            let effects = keys(app, key);
+            let late = copied(&effects).unwrap().split_once("\n\n").unwrap().1;
+            assert_eq!(early.as_deref(), Some(late));
+        });
+    }
+}
+
+/// A view that the user has left copies nothing, and says so when it is back.
+#[test]
+fn a_copy_asked_for_early_is_not_made_behind_the_users_back() {
+    let text = numbered(20_000);
+    with_feed("a.log", text.as_bytes(), NEXT, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, "yH");
+        while feed.next(app) {}
+        assert!(app.take_due_copy().is_empty());
+        keys(app, "q");
+        assert_eq!(flash(app), "nothing was copied: press y again");
+        assert!(app.take_due_copy().is_empty());
     });
 }

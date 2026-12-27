@@ -211,6 +211,9 @@ impl App {
         if self.drain_pager_stream() {
             ctx.draw.mark(3);
         }
+        // A `y` that waited for the rest of a file, which has now landed.
+        let copies = self.take_due_copy();
+        self.take_landing((!copies.is_empty(), copies), ctx, terminal, foreground_exec);
 
         // Pre-recv pane-output scan: drain every tab + overlay, flip the
         // background-tab divider glyph, mark exited tabs (see

@@ -220,7 +220,10 @@ impl PagerView {
     }
 
     pub fn scroll_by(&mut self, delta: i32, viewport_height: u16) {
-        self.stop_wanting();
+        // The wheel moves the view under a selection, not the selection.
+        if !self.is_visual() {
+            self.stop_wanting();
+        }
         self.step(delta, viewport_height);
         self.clamp_scroll(viewport_height);
     }
@@ -272,9 +275,8 @@ impl PagerView {
     /// frame that learns the real height puts the tail there before it is
     /// shown (`App::render`).
     pub fn scroll_to_bottom_auto(&mut self) {
-        let h = self.last_viewport_h.get();
-        self.scroll_to_bottom(if h == 0 { 40 } else { h });
-        if h == 0 {
+        self.scroll_to_bottom(self.height_or_a_guess());
+        if self.last_viewport_h.get() == 0 {
             self.pending_scroll_to_bottom.set(true);
         }
     }
@@ -288,9 +290,15 @@ impl PagerView {
     /// itself clamp — a stale `scroll` left past the new end renders nothing,
     /// blanking the viewport.
     pub fn clamp_scroll_auto(&mut self) {
-        let h = self.last_viewport_h.get();
-        let h = if h == 0 { 40 } else { h };
-        self.clamp_scroll(h);
+        self.clamp_scroll(self.height_or_a_guess());
+    }
+
+    /// The viewport's height in the last frame, or 40 rows before the first.
+    pub(super) const fn height_or_a_guess(&self) -> u16 {
+        match self.last_viewport_h.get() {
+            0 => 40,
+            height => height,
+        }
     }
 
     /// Greatest scroll offset for a multi-column layout: the longest column
@@ -406,7 +414,8 @@ impl PagerView {
     /// Commit the typed query: find matching lines, then jump to the match
     /// nearest the current scroll in the search's direction (forward → first
     /// at/below, backward → first at/above; each wraps). No matches → revert
-    /// to Off and return false so the caller can flash.
+    /// to Off, or go on in the lines still to come, and return false so the
+    /// caller can flash.
     pub fn commit_search(&mut self, viewport_height: u16) -> bool {
         let (query, backward) = match std::mem::replace(&mut self.search, Search::Off) {
             Search::Typing { query, backward } => (query, backward),
@@ -419,22 +428,68 @@ impl PagerView {
             return true;
         }
         let matches = hits_in(&self.lines, &query);
-        if matches.is_empty() {
+        let found = !matches.is_empty();
+        if !found && !self.search_goes_on() {
             return false;
         }
-        self.stop_wanting();
-        // Land relative to the current scroll, honouring the search direction
-        // (rather than always snapping to the top of the file).
-        let places: Vec<_> = matches.iter().map(Hit::place).collect();
-        let cursor = Self::select_match(&places, self.top_place(), backward);
-        self.scroll_to_match(matches[cursor], viewport_height);
         self.search = Search::Active {
             query,
             matches,
-            cursor,
+            cursor: 0,
             backward,
         };
-        true
+        if found {
+            self.stop_wanting();
+            self.go_to_the_first_hit(viewport_height);
+        }
+        found
+    }
+
+    /// Go to the hit a new search lands on, relative to the current scroll and
+    /// honouring the search's direction (rather than always snapping to the top
+    /// of the file). There is one at least.
+    pub(super) fn go_to_the_first_hit(&mut self, viewport_height: u16) {
+        self.has_gone_to_a_hit();
+        let from = self.top_place();
+        let Search::Active {
+            matches,
+            cursor,
+            backward,
+            ..
+        } = &mut self.search
+        else {
+            return;
+        };
+        let places: Vec<_> = matches.iter().map(Hit::place).collect();
+        *cursor = Self::select_match(&places, from, *backward);
+        let hit = matches[*cursor];
+        self.scroll_to_match(hit, viewport_height);
+    }
+
+    /// Put the search where `n` goes to the hit nearest to the picker's cursor
+    /// or the top of the view, in the search's direction.
+    pub(super) fn put_search_before_the_reader(&mut self) {
+        let from = self.picker_cursor.map_or(self.top_place(), |row| (row, 0));
+        let Search::Active {
+            matches,
+            cursor,
+            backward,
+            ..
+        } = &mut self.search
+        else {
+            return;
+        };
+        if matches.is_empty() {
+            return;
+        }
+        let at = matches.binary_search_by_key(&from, Hit::place);
+        *cursor = at.unwrap_or_else(|next| {
+            if *backward {
+                next % matches.len()
+            } else {
+                next.checked_sub(1).unwrap_or(matches.len() - 1)
+            }
+        });
     }
 
     /// Search the lines again after they were replaced, so `n` and `N` go to
@@ -443,34 +498,15 @@ impl PagerView {
     /// the nearest match in the search's direction. With no match left the
     /// search ends.
     pub fn find_matches_again(&mut self) {
-        let Search::Active {
-            query, backward, ..
-        } = &self.search
-        else {
+        let Search::Active { query, matches, .. } = &mut self.search else {
             return;
         };
-        let backward = *backward;
-        let found = hits_in(&self.lines, query);
-        if found.is_empty() {
+        *matches = hits_in(&self.lines, query);
+        if matches.is_empty() {
             self.search = Search::Off;
             return;
         }
-        let from = self.picker_cursor.map_or(self.top_place(), |row| (row, 0));
-        let at = found.binary_search_by_key(&from, Hit::place);
-        let at = at.unwrap_or_else(|next| {
-            if backward {
-                next % found.len()
-            } else {
-                next.checked_sub(1).unwrap_or(found.len() - 1)
-            }
-        });
-        if let Search::Active {
-            matches, cursor, ..
-        } = &mut self.search
-        {
-            *matches = found;
-            *cursor = at;
-        }
+        self.put_search_before_the_reader();
     }
 
     /// Pick the match-list cursor for a freshly committed search, relative to
@@ -513,6 +549,7 @@ impl PagerView {
             *cursor - 1
         };
         let hit = matches[*cursor];
+        self.has_gone_to_a_hit();
         self.scroll_to_match(hit, viewport_height);
     }
 
@@ -717,6 +754,14 @@ impl PagerView {
             Search::Off => self.top_so_far().map(str::to_owned),
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
+            }
+            Search::Active {
+                query,
+                matches,
+                backward,
+                ..
+            } if matches.is_empty() => {
+                Some(format!("{}{query}  0 so far", search_sigil(*backward)))
             }
             Search::Active {
                 query,

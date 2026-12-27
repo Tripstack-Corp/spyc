@@ -5,7 +5,7 @@
 use ratatui::text::Line;
 
 use super::scroll_search::hits_in;
-use super::{DisplayOnly, Hit, PagerView, Search};
+use super::{DisplayOnly, Hit, PagerView, Search, VisualKind, VisualSelection};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a view has yet to get.
@@ -23,6 +23,22 @@ pub struct Loading {
     side: bool,
     /// Where to go once that is in.
     wanted: Option<Wanted>,
+    /// What to copy once all the lines are in.
+    copy: Option<Copied>,
+    /// The search has gone to none of its hits yet, since it began before the
+    /// first of them was in.
+    no_hit_yet: bool,
+}
+
+/// What a key or a drag asked to copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copied {
+    /// The whole view, by `y` or `Y`.
+    Whole(char),
+    /// What `V` or `^v` selects.
+    Selection,
+    /// What the mouse selects.
+    Drag,
 }
 
 /// Where the view goes once what is there is in, if it is still on `from`.
@@ -38,6 +54,8 @@ struct Wanted {
 enum Goal {
     Line(usize),
     End,
+    /// What the search finds first.
+    Hit,
 }
 
 /// A file's other side, for `m`: its markdown rendered, its JSON laid out.
@@ -45,6 +63,10 @@ pub struct OtherSide {
     pub lines: Vec<Line<'static>>,
     pub mermaid_blocks: Vec<MermaidBlock>,
     pub fold: Option<Box<super::outline::MarkdownFold>>,
+}
+
+fn chars_in(line: &Line<'_>) -> usize {
+    line.spans.iter().map(|s| s.content.chars().count()).sum()
 }
 
 impl PagerView {
@@ -57,6 +79,8 @@ impl PagerView {
             more: true,
             side,
             wanted: None,
+            copy: None,
+            no_hit_yet: false,
         });
     }
 
@@ -69,6 +93,7 @@ impl PagerView {
     /// of `lines`' first if `first_again`. An active search finds its hits in
     /// `lines` too.
     pub fn append(&mut self, lines: Vec<Line<'static>>, first_again: bool) {
+        let to_its_end = first_again && self.selects_to_the_end_of_the_last_line();
         if first_again {
             self.lines.pop_back();
         }
@@ -88,7 +113,24 @@ impl PagerView {
             *cursor = (*cursor).min(matches.len().saturating_sub(1));
         }
         self.lines.extend(lines);
+        if to_its_end && let Some(sel) = &mut self.visual {
+            sel.cursor_col = chars_in(&self.lines[sel.cursor]).saturating_sub(1);
+        }
+        self.keep_n_near_the_reader();
         self.go_on_to_what_is_wanted();
+    }
+
+    /// Whether the mouse selects to the last character of the last line, or
+    /// past it.
+    fn selects_to_the_end_of_the_last_line(&self) -> bool {
+        let Some(sel) = self.visual.filter(|sel| sel.kind == VisualKind::Char) else {
+            return false;
+        };
+        let last = self
+            .lines
+            .back()
+            .filter(|_| sel.cursor + 1 == self.lines.len());
+        last.is_some_and(|line| sel.cursor_col + 1 >= chars_in(line))
     }
 
     /// All the lines are in.
@@ -101,6 +143,22 @@ impl PagerView {
             self.flash = None;
         }
         self.go_on_to_what_is_wanted();
+        let found_none =
+            matches!(&self.search, Search::Active { matches, .. } if matches.is_empty());
+        if found_none {
+            self.cancel_search();
+            let said = self.nothing_found();
+            self.flash.get_or_insert(said);
+        }
+        self.copy_due = self.loading.as_mut().and_then(|l| l.copy.take());
+    }
+
+    /// The rest isn't coming, so what waits for it doesn't happen.
+    pub fn wait_no_more(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.wanted = None;
+            loading.copy = None;
+        }
     }
 
     /// A last line, for display only, that says why the text ends there.
@@ -188,10 +246,14 @@ impl PagerView {
         }
     }
 
-    /// The user did something here, so the view stays with it.
+    /// The user did something here, so the view stays with it. A copy of what
+    /// they had selected isn't of what they select now.
     pub(super) const fn stop_wanting(&mut self) {
         if let Some(loading) = &mut self.loading {
             loading.wanted = None;
+            if !matches!(loading.copy, Some(Copied::Whole(_))) {
+                loading.copy = None;
+            }
         }
     }
 
@@ -203,10 +265,40 @@ impl PagerView {
         }
     }
 
-    /// Where to go on to, unless the user went somewhere else meanwhile.
+    /// Where to go on to, unless the user went somewhere else meanwhile. A
+    /// selection's end stays where it is when the view scrolls.
     fn wanted(&self) -> Option<Goal> {
         let wanted = self.loading.as_ref()?.wanted?;
-        (wanted.from == self.top_place()).then_some(wanted.to)
+        let selects = self.visual.is_some() || self.placement.is_some();
+        (selects || wanted.from == self.top_place()).then_some(wanted.to)
+    }
+
+    /// Until the search has gone to a hit, `n` goes to the one nearest to the
+    /// reader.
+    fn keep_n_near_the_reader(&mut self) {
+        if self.loading.as_ref().is_some_and(|l| l.no_hit_yet) {
+            self.put_search_before_the_reader();
+        }
+    }
+
+    /// The search went to one of its hits.
+    pub(super) const fn has_gone_to_a_hit(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.no_hit_yet = false;
+        }
+    }
+
+    /// Go on with a search that found nothing in the lines there are, if more
+    /// are to come. Whether they are.
+    pub(super) fn search_goes_on(&mut self) -> bool {
+        if !self.more_below() {
+            return false;
+        }
+        self.want(Goal::Hit, true);
+        if let Some(loading) = &mut self.loading {
+            loading.no_hit_yet = true;
+        }
+        true
     }
 
     fn go_on_to_what_is_wanted(&mut self) {
@@ -227,10 +319,48 @@ impl PagerView {
                 self.go_to_line(line);
             }
             Some(Goal::End) if more => return,
-            Some(Goal::End) => self.scroll_to_bottom_auto(),
+            Some(Goal::End) => self.go_to_the_last_line(),
+            Some(Goal::Hit) => {
+                let Search::Active {
+                    matches, backward, ..
+                } = &self.search
+                else {
+                    self.forget_what_is_wanted();
+                    return;
+                };
+                // Backward, the first hit is the last of them all.
+                if more && (matches.is_empty() || *backward) {
+                    return;
+                }
+                if !matches.is_empty() {
+                    self.go_to_the_first_hit(self.height_or_a_guess());
+                    if self.flash.as_deref().is_some_and(|f| f.ends_with(LOADING)) {
+                        self.flash = None;
+                    }
+                }
+            }
             None => {}
         }
-        self.stop_wanting();
+        self.forget_what_is_wanted();
+    }
+
+    const fn forget_what_is_wanted(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.wanted = None;
+        }
+    }
+
+    /// What `G` goes on to: the cursor or the selection's end on the last line,
+    /// or the view at its bottom.
+    fn go_to_the_last_line(&mut self) {
+        let (last, height) = (self.lines.len().saturating_sub(1), self.height_or_a_guess());
+        if self.placement.is_some() {
+            self.put_placement_on(last, height);
+        } else if self.visual.is_some() {
+            self.put_selection_end_on(last, height);
+        } else {
+            self.scroll_to_bottom_auto();
+        }
     }
 
     /// Say, after going to the bottom, that it isn't the last of it, and go on
@@ -267,13 +397,33 @@ impl PagerView {
         }
     }
 
-    /// Whether a copy of the selection has to wait, which it then says: the
-    /// last line in may be only the start of one.
-    pub fn selection_waits(&mut self) -> bool {
-        let last = self.lines.len().saturating_sub(1);
-        self.more_below()
-            && self.visual.is_some_and(|v| v.anchor.max(v.cursor) >= last)
-            && self.waits_for_the_rest("y")
+    /// Whether a copy has to wait for lines still to come, which it then says.
+    /// Once they are in, [`Self::copy_due`] is `what`. A selection waits if it
+    /// is to go on to the end, or has the last line in, which may be only the
+    /// start of one.
+    pub fn copy_waits(&mut self, what: Copied) -> bool {
+        let waits = match what {
+            Copied::Whole(key) => self.waits_for_the_rest(key.encode_utf8(&mut [0; 4])),
+            Copied::Selection | Copied::Drag => {
+                let last = self.lines.len().saturating_sub(1);
+                let to_the_end = matches!(
+                    self.loading.as_ref().and_then(|loading| loading.wanted),
+                    Some(Wanted { to: Goal::End, .. })
+                );
+                let has_last = |v: VisualSelection| v.anchor.max(v.cursor) >= last;
+                self.visual.is_some_and(|v| to_the_end || has_last(v))
+                    && self.more_below()
+                    && self.waits_for_the_rest(if what == Copied::Drag {
+                        "the copy"
+                    } else {
+                        "y"
+                    })
+            }
+        };
+        if waits && let Some(loading) = &mut self.loading {
+            loading.copy = Some(what);
+        }
+        waits
     }
 
     /// Put the reader where they were in `old`, the same file as it was.

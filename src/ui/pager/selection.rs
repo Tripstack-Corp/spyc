@@ -76,6 +76,7 @@ impl PagerView {
     }
 
     pub const fn cancel_placement(&mut self) {
+        self.stop_wanting();
         self.placement = None;
     }
 
@@ -86,6 +87,7 @@ impl PagerView {
     /// Commit placement → visual block. Anchor lands at the
     /// placement cursor; initial selection is the single cell.
     pub const fn commit_placement_to_visual_block(&mut self) {
+        self.stop_wanting();
         let Some(p) = self.placement.take() else {
             return;
         };
@@ -102,6 +104,7 @@ impl PagerView {
     /// `V` from placement: skip block setup, start a line-visual
     /// selection from the row the cursor is on.
     pub const fn commit_placement_to_visual_line(&mut self) {
+        self.stop_wanting();
         let Some(p) = self.placement.take() else {
             return;
         };
@@ -131,6 +134,7 @@ impl PagerView {
     }
 
     pub fn placement_move(&mut self, delta_row: isize, delta_col: isize, viewport_height: u16) {
+        self.stop_wanting();
         let n = self.lines.len();
         if n == 0 {
             return;
@@ -151,12 +155,14 @@ impl PagerView {
     }
 
     pub const fn placement_line_start(&mut self) {
+        self.stop_wanting();
         if let Some(p) = self.placement.as_mut() {
             p.col = 0;
         }
     }
 
     pub fn placement_line_end(&mut self) {
+        self.stop_wanting();
         let Some(row) = self.placement.as_ref().map(|p| p.row) else {
             return;
         };
@@ -172,6 +178,7 @@ impl PagerView {
     /// default `iskeyword`); transitions in/out of that class
     /// count as a word boundary.
     pub fn placement_word_forward(&mut self) {
+        self.stop_wanting();
         let n = self.lines.len();
         if n == 0 {
             return;
@@ -208,6 +215,7 @@ impl PagerView {
     /// Wraps to the last word of the previous row when no word
     /// precedes the cursor on this row.
     pub fn placement_word_backward(&mut self) {
+        self.stop_wanting();
         if self.lines.is_empty() {
             return;
         }
@@ -236,6 +244,11 @@ impl PagerView {
     }
 
     pub fn placement_jump_to(&mut self, row: usize, viewport_height: u16) {
+        self.stop_wanting();
+        self.put_placement_on(row, viewport_height);
+    }
+
+    pub(super) fn put_placement_on(&mut self, row: usize, viewport_height: u16) {
         let n = self.lines.len();
         if n == 0 {
             return;
@@ -267,6 +280,7 @@ impl PagerView {
     }
 
     pub const fn cancel_visual(&mut self) {
+        self.stop_wanting();
         self.visual = None;
     }
 
@@ -274,6 +288,7 @@ impl PagerView {
     /// buffer), and auto-scroll the viewport so the cursor stays
     /// visible. No-op when not in visual mode.
     pub fn visual_move(&mut self, delta: isize, viewport_height: u16) {
+        self.stop_wanting();
         let Some(sel) = self.visual.as_mut() else {
             return;
         };
@@ -289,6 +304,11 @@ impl PagerView {
     /// Jump the visual-mode cursor to a specific line, scrolling as
     /// needed. Used by `g`/`G`/`:N` while a selection is active.
     pub fn visual_jump_to(&mut self, line: usize, viewport_height: u16) {
+        self.stop_wanting();
+        self.put_selection_end_on(line, viewport_height);
+    }
+
+    pub(super) fn put_selection_end_on(&mut self, line: usize, viewport_height: u16) {
         let Some(sel) = self.visual.as_mut() else {
             return;
         };
@@ -370,6 +390,7 @@ impl PagerView {
     /// short rows in the rectangle just contribute fewer chars to
     /// the yanked output). No-op outside block mode.
     pub fn visual_col_move(&mut self, delta: isize) {
+        self.stop_wanting();
         let Some(sel) = self.visual.as_mut() else {
             return;
         };
@@ -533,6 +554,7 @@ impl PagerView {
     /// Begin a charwise selection at `(line, col)` — the mouse-press half of a
     /// drag. Anchor and cursor coincide until the pointer moves.
     pub const fn begin_char_selection(&mut self, line: usize, col: usize) {
+        self.stop_wanting();
         self.visual = Some(VisualSelection {
             anchor: line,
             anchor_col: col,

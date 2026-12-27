@@ -298,6 +298,8 @@ pub struct PagerView {
     pub streaming: bool,
     /// The load that fills this view from a large file, while it runs.
     pub loading: Option<below::Loading>,
+    /// The copy that waited for the lines of a load, now that they are in.
+    pub copy_due: Option<below::Copied>,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).
     pub more_above: bool,
     /// Where `g` left the user before the first line had come.

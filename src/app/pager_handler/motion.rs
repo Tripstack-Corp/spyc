@@ -10,6 +10,7 @@ use crate::shell;
 use super::{PagerAction, PagerSlot};
 use crate::app::{App, Effect, PagerReturn, TaskStatus, sh_c};
 use crate::ui::pager::PagerView;
+use crate::ui::pager::below::Copied;
 
 /// The pager's text, for an editor, in a `0600` file in the viewer's private
 /// scratch directory.
@@ -28,7 +29,7 @@ impl App {
         let Some(view) = active_pager_mut!(self) else {
             return Vec::new();
         };
-        if view.waits_for_the_rest(key.encode_utf8(&mut [0; 4])) {
+        if view.copy_waits(Copied::Whole(key)) {
             return Vec::new();
         }
         let (text, what) = if key == 'y' {
@@ -40,6 +41,39 @@ impl App {
             ok_msg: view.copied(&text, &format!("yanked {what} to clipboard")),
             text,
         }]
+    }
+
+    /// `y` with a selection copies it and ends it, once all of it has come.
+    pub(super) fn yank_the_selection(&mut self) -> Vec<Effect> {
+        let include_title = self.state.active_project().config.yank.include_pager_title;
+        let Some(view) = active_pager_mut!(self) else {
+            return Vec::new();
+        };
+        if view.copy_waits(Copied::Selection) {
+            return Vec::new();
+        }
+        let Some((text, n, in_block)) = view.visual_yank_text(include_title) else {
+            return Vec::new();
+        };
+        let unit = if in_block { "row" } else { "line" };
+        let s = if n == 1 { "" } else { "s" };
+        let ok_msg = view.copied(&text, &format!("yanked {n} {unit}{s} to clipboard"));
+        vec![Effect::CopyToPagerClipboard { text, ok_msg }]
+    }
+
+    /// The copy that waited for the rest of a file, now that all of it is in,
+    /// if the user still has that file before them.
+    pub(crate) fn take_due_copy(&mut self) -> Vec<Effect> {
+        let due = active_pager_mut!(self).and_then(|view| view.copy_due.take());
+        match due {
+            Some(Copied::Whole(key)) => self.yank_the_whole_view(key),
+            Some(Copied::Selection) => self.yank_the_selection(),
+            Some(Copied::Drag) => {
+                let slot = self.active_pager_slot();
+                self.copy_dragged(slot)
+            }
+            None => Vec::new(),
+        }
     }
 
     /// Fall-through: scroll / vi-motion / toggles / close / editor handoff.
