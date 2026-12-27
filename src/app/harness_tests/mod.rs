@@ -560,6 +560,7 @@ mod handover;
 mod harpoon_columns;
 mod history_editor;
 mod hostile_label;
+mod hud_model;
 mod jar_cancel;
 mod jar_captures;
 mod jar_ends;

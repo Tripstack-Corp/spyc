@@ -254,3 +254,68 @@ fn a_closed_project_keeps_what_was_said_while_its_file_is_broken() {
         });
     });
 }
+
+/// `off` is said over x's own broken file, then the home file is edited: the
+/// edit is the newer word for x as for y, though x takes it only once its own
+/// file is mended. One x's own file names a mode against isn't about x.
+#[test]
+fn an_edit_after_what_was_said_over_a_broken_file_counts_there_too() {
+    for (own, then) in [(String::new(), FULL), (hud("compact"), OFF)] {
+        with_three(|t| {
+            with_config(t, |t, config| {
+                let x = t.x_home.clone();
+                project_file(config, "ex", &x, &own);
+                home_says(t, &hud("compact"));
+                project_file(config, "ex", &x, "[pane\n");
+                t.app.reload_config();
+                t.app.dispatch_command("agent hud off");
+                home_says(t, &hud("full"));
+                assert_eq!(modes(&t.app), [OFF, FULL], "x can't say yet");
+                project_file(config, "ex", &x, &own);
+                t.app.reload_config();
+                assert_eq!(modes(&t.app), [then, FULL], "{own:?}");
+            });
+        });
+    }
+}
+
+/// Said again after that edit, it is the newest word once more. So it is in a
+/// project that is the only one open, and for the next one to open.
+#[test]
+fn what_is_said_after_the_edit_holds_once_the_file_is_mended() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            leader(&mut t.app, '2');
+            leader(&mut t.app, 'x');
+            assert_eq!(t.app.state.open_projects().count(), 1, "premise: closed");
+            let x = t.x_home.clone();
+            project_file(config, "ex", &x, "");
+            home_says(t, &hud("compact"));
+            project_file(config, "ex", &x, "[pane\n");
+            t.app.dispatch_command("agent hud off");
+            home_says(t, &hud("full"));
+            assert_eq!(t.app.state.agent_hud_said, None, "for the next to open");
+            t.app.dispatch_command("agent hud off");
+            project_file(config, "ex", &x, "");
+            t.app.reload_config();
+            assert_eq!(modes(&t.app), [OFF]);
+        });
+    });
+}
+
+/// `:agent hud` said once a project was opened beside a broken home file holds
+/// in it as in the others, whatever mode the mended file names.
+#[test]
+fn what_is_said_after_opening_beside_a_broken_home_file_holds() {
+    with_three(|t| {
+        home_says(t, &hud("compact"));
+        home_says(t, "[pane\n");
+        let z = t.z_home.clone();
+        open(&mut t.app, &z);
+        t.app.dispatch_command("agent hud full");
+        home_says(t, &hud("off"));
+        assert_eq!(modes(&t.app), [FULL; 3], "mended");
+        home_says(t, &hud("compact"));
+        assert_eq!(modes(&t.app), [COMPACT; 3], "edited since");
+    });
+}
