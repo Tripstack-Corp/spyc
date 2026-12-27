@@ -99,3 +99,18 @@ fn a_list_of_hits_is_the_plain_list_of_them() {
         }
     }
 }
+
+/// `n` to a hit whose line has been replaced by a shorter one since, as while a
+/// git view's new layout lands.
+#[test]
+fn n_to_a_line_replaced_by_a_shorter_one_goes_to_the_line() {
+    let lines = vec!["some words".to_owned(), "more words".to_owned()];
+    let mut view = PagerView::new_plain("a", lines);
+    view.last_body_w.set(40);
+    view.begin_search();
+    "words".chars().for_each(|c| view.search_push_char(c));
+    assert!(view.commit_search(12));
+    view.lines[1] = Line::from("}");
+    view.search_repeat(12);
+    assert_eq!(view.current_match_line(), Some(1));
+}
