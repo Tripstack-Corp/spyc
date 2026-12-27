@@ -227,16 +227,15 @@ impl Copies {
             let its = known.name_of(folder, name, there)?;
             (its != name).then(|| its.clone())
         });
-        let its = match known {
-            Some(its) => Some(its),
-            None => {
-                let mut now = Listed::of(folder).at(folder)?;
-                let any = || now.any_name_of(folder, there);
-                let its = now.name_of(folder, name, there).or_else(any).cloned();
-                now.numbered = its.as_deref() != Some(name) || now.still_has(name, there);
-                self.listed.insert(folder.to_path_buf(), now);
-                its
-            }
+        let its = if known.is_some() {
+            known
+        } else {
+            let mut now = Listed::of(folder).at(folder)?;
+            let any = || now.any_name_of(folder, there);
+            let its = now.name_of(folder, name, there).or_else(any).cloned();
+            now.numbered = its.as_deref() != Some(name) || now.still_has(name, there);
+            self.listed.insert(folder.to_path_buf(), now);
+            its
         };
         let Some(its) = its else {
             // Gone again, or in no list, as some network disks have it.
