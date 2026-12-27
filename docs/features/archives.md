@@ -110,8 +110,11 @@ there, as it is now:
 
 If a member can't come, such as an encrypted one or one with an unsafe name, spyc
 copies the rest. It names what it didn't copy: `1 of 12 files not copied:
-in/key.txt (encrypted or unsupported compression)`. When the archive is damaged,
-or spyc cut its index short, spyc says that some of the folder may be missing.
+in/key.txt (encrypted or unsupported compression)`. With more than three, `:events`
+lists them all. Of two members whose names differ only by case, one comes out where the
+disk ignores case, and the other is named so too, a folder with all that is in it. When
+the archive is damaged, or spyc cut its index short, spyc says that some of the folder
+may be missing.
 
 The inventory remembers a yanked member by its path inside the archive, such as
 `pkg.zip/src/main.rs`. So the member's row shows as taken, and yanking it again

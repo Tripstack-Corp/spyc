@@ -5,9 +5,11 @@
 //! the others are read out of the archive, opened once for them all.
 //!
 //! A member that can't be read is left out and named. An archive that changed since
-//! it was listed, or a disk that is full, ends the whole of it.
+//! it was listed, or a disk that is full, ends the whole of it. Of two members that have
+//! one name on the disk, as `A` and `a` do where it ignores case, the second is left out:
+//! a folder with all that is in it, as its files would be among the first's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
@@ -22,7 +24,7 @@ use super::{
 };
 use crate::archive::index::{ArchiveEntryKind, Locator};
 use crate::archive::scan::IndexFacts;
-use crate::archive::taking::{Left, Piece, What};
+use crate::archive::taking::{Left, Piece, What, is_in};
 use crate::state::private;
 
 /// A file still to be read out of the archive, and where it goes.
@@ -46,28 +48,29 @@ struct Reads {
 }
 
 /// Make each of `pieces` under the folder `out`, from the staging tree `staging` or
-/// the archive `from`. What can't be is added to `left`.
+/// the archive `from`. What can't be is added to `left`. The folders whose name another
+/// one has are returned: what is there isn't theirs.
 pub fn take_out(
     from: &mut Origin,
     staging: &Path,
     out: &Path,
     pieces: Vec<Piece>,
     left: &mut Vec<Left>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     private::make_dir(out).with_context(|| format!("creating {}", out.display()))?;
     let (folders, files): (Vec<_>, Vec<_>) = pieces.into_iter().partition(Piece::is_folder);
-    for folder in folders {
-        match contained_dest(out, &folder.at) {
-            Ok(dest) => {
-                if let Err(e) = private::make_dir(&dest) {
-                    no_file(e, &folder.at, left)?;
-                }
-            }
-            Err(e) => left.push(Left::new(folder.at, format!("{e:#}"))),
+    let taken = make_folders(out, folders, left)?;
+    for folder in &taken {
+        if !files.iter().any(|file| is_in(&file.at, folder)) {
+            left.push(Left::new(folder, TAKEN));
         }
     }
     let mut reads = Reads::default();
     for file in files {
+        if taken.iter().any(|folder| is_in(&file.at, folder)) {
+            left.push(Left::new(file.at, TAKEN));
+            continue;
+        }
         sort_out(file, staging, out, &mut reads, left)?;
     }
     if !(reads.zip.is_empty() && reads.zip_links.is_empty()) {
@@ -86,7 +89,40 @@ pub fn take_out(
             left.push(Left::new(at, format!("{e:#}")));
         }
     }
-    Ok(())
+    Ok(taken)
+}
+
+const TAKEN: &str = "another folder has its name";
+
+/// Make `folders` under `out`, but for those whose name another one has there, which are
+/// returned.
+fn make_folders(out: &Path, mut folders: Vec<Piece>, left: &mut Vec<Left>) -> Result<Vec<String>> {
+    // Each before those in it: one that is there by then is another's.
+    folders.sort_by(|a, b| a.at.cmp(&b.at));
+    let mut made = HashSet::new();
+    let mut taken: Vec<String> = Vec::new();
+    for folder in folders {
+        let at = folder.at;
+        // Two of the rows that are copied may each have it.
+        if made.contains(&at) || taken.iter().any(|folder| is_in(&at, folder)) {
+            continue;
+        }
+        let dest = match contained_dest(out, &at) {
+            Ok(dest) => dest,
+            Err(e) => {
+                left.push(Left::new(at, format!("{e:#}")));
+                continue;
+            }
+        };
+        if private::look(&dest).is_ok() {
+            taken.push(at);
+        } else if let Err(e) = private::make_dir(&dest) {
+            no_file(e, &at, left)?;
+        } else {
+            made.insert(at);
+        }
+    }
+    Ok(taken)
 }
 
 /// Copy the piece `file` from the staging tree, or have it read.

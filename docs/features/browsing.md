@@ -312,8 +312,14 @@ Picks feed into file operations and shell commands, where they become
   `c` that failed part-way is made again, and anything else there is refused.
   A named pipe is made anew and never read. A socket or a device can't be copied: spyc
   brings the rest, names what it left out, `not copied: 'run/app.sock' (a socket)`, and
-  keeps what had it picked. A read-only file,
-  another user's file and a file in a folder you can't write to are not
+  keeps what had it picked. On a disk that ignores case, `Case` and `case` are one
+  name, as two ways to write an accent are on most: spyc brings the first and skips the
+  second, a folder with all that is in it, and goes on with the rest. So it does with two
+  files of one name out of two folders. It says how many it skipped and names the first
+  three, `1 not copied: src/case (Case has its name there)`, and keeps what had them
+  picked. With more than three, `:events` lists them all. A second `c` or `M` of those
+  alone to the same place replaces the first, as any does: give them another name there.
+  A read-only file, another user's file and a file in a folder you can't write to are not
   replaced, and spyc says why. A `c` or an `M` that fails names the file it failed
   at. The file's other hard links keep the old text.
   A new file gets the ACL entries its folder gives to files, as any file made there.
@@ -353,9 +359,9 @@ Picks feed into file operations and shell commands, where they become
   and extended attributes, as far as the other disk can hold them and you may set them. On
   macOS a folder's ACL entries and flags are not kept. A folder that was there already
   keeps what it has, also when an `M` that failed is made again. A folder with a socket
-  or a device in it isn't removed, as those can't be copied. On a disk that ignores
-  case, `Case` and `case` are one name: spyc brings the first and stops at the second,
-  with `c` too, and in a folder.
+  or a device in it isn't removed, as those can't be copied. A file or folder skipped as
+  its name is taken, as with `c`, stays where it is. So does all of a folder it is in when
+  that goes to another disk, beside the copy of the rest: `all of src is kept`.
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast

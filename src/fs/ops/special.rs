@@ -48,7 +48,7 @@ pub(super) fn bring(
         copies.left_out.push((src.to_path_buf(), what));
         return Ok(());
     }
-    copies.one_each(src, dst, |copies| {
+    copies.brings(src, dst, |copies| {
         // An earlier copy brought it.
         if fs::symlink_metadata(dst).is_ok_and(|at| at.file_type().is_fifo()) {
             return Ok(());
@@ -87,23 +87,35 @@ fn make_pipe(at: &Path, mode: u32) -> io::Result<()> {
 }
 
 impl Copies {
-    /// How many things were left out since [`Self::whole`] last said so.
-    pub const fn left_out(&self) -> usize {
-        self.left_out.len()
+    /// An error that names what was left out, or skipped, if anything was.
+    pub fn whole(&mut self) -> io::Result<()> {
+        self.none_left_out()?;
+        let skipped = self.take_skipped();
+        let missing = skipped.iter().map(|one| (&*one.at, one.why()));
+        not_brought(io::ErrorKind::AlreadyExists, missing)
     }
 
-    /// An error that names what was left out, if anything was.
-    pub fn whole(&mut self) -> io::Result<()> {
+    /// An error that names what was left out as no copy can be made of it.
+    pub(super) fn none_left_out(&mut self) -> io::Result<()> {
         let left = std::mem::take(&mut self.left_out);
-        let Some((first, what)) = left.first() else {
-            return Ok(());
-        };
-        let first = spyc_jar::clean::shown_path(&first.to_string_lossy(), 60);
-        let more = match left.len() {
-            1 => String::new(),
-            n => format!(" and {} more", n - 1),
-        };
-        let why = format!("not copied: '{first}' ({what}){more}");
-        Err(io::Error::new(io::ErrorKind::Unsupported, why))
+        let missing = left.iter().map(|(at, what)| (&**at, (*what).to_string()));
+        not_brought(io::ErrorKind::Unsupported, missing)
     }
+}
+
+/// An error of `kind` that names the first of `missing`, and says why it is.
+fn not_brought<'a>(
+    kind: io::ErrorKind,
+    mut missing: impl ExactSizeIterator<Item = (&'a Path, String)>,
+) -> io::Result<()> {
+    let Some((first, why)) = missing.next() else {
+        return Ok(());
+    };
+    let first = spyc_jar::clean::shown_path(&first.to_string_lossy(), 60);
+    let more = match missing.len() {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let why = format!("not copied: '{first}' ({why}){more}");
+    Err(io::Error::new(kind, why))
 }

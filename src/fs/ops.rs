@@ -16,11 +16,13 @@ mod arrive;
 mod kept;
 mod moved;
 mod named;
+mod one_name;
 mod own_source;
 mod special;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 pub use arrive::{new_file, unpack_new};
+pub use one_name::Skipped;
 pub use own_source::Copies;
 
 use super::atomic;
@@ -173,7 +175,8 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 ///
 /// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
 /// what arrived before a failure stays. A socket or a device in it is left out, which is
-/// an error once all else has arrived ([`special`]).
+/// an error once all else has arrived ([`special`]). So is the second of two that have
+/// one name at `dst`, skipped with all it holds ([`one_name`]).
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
     let mut copies = Copies::of(&[src], Apart::default(), "copy");
     copy_tree_by(src, dst, &mut copies)?;
@@ -182,12 +185,19 @@ pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
 
 /// [`copy_tree`], one of an operation's `copies`, which say what was left out.
 pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    // First: what is there may be a link that was just brought, and lead back.
+    if copies.is_taken(src, dst)? {
+        return Ok(());
+    }
     reject_self_or_nested(src, dst, "copy")?;
     copies.sources.look_through(src, dst)?;
-    copies.one_each(src, dst, |copies| copy_tree_recursive(src, dst, copies))
+    copy_tree_recursive(src, dst, copies)
 }
 
 fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    if copies.is_taken(src, dst)? {
+        return Ok(());
+    }
     let md = fs::symlink_metadata(src).at(src)?;
     if !md.is_dir() {
         copies.sources.copies_next(src, &md);
@@ -197,7 +207,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         #[cfg(unix)]
         {
             let target = fs::read_link(src).at(src)?;
-            copies.one_each(src, dst, |copies| {
+            copies.brings(src, dst, |copies| {
                 // An earlier copy brought it.
                 if fs::read_link(dst).is_ok_and(|there| there == target) {
                     return Ok(());
@@ -217,31 +227,36 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         return Ok(());
     }
     if md.is_dir() {
-        copies.sources.not_a_folder(dst)?;
-        // One that is there stays as it is.
-        let made_as_it_was = moves && !dst.exists();
-        if made_as_it_was {
-            moved::make_folder(&md, dst).at(dst)?;
-        } else {
-            fs::create_dir_all(dst).at(dst)?;
-        }
-        let brought = copy_entries(src, dst, copies);
-        if made_as_it_was {
-            // What spyc made the files in goes first, as that changes the folder's time.
-            copies.apart.leave();
-            // After a failure too: the next move finds the folder there, and leaves it.
-            moved::folder(src, &md, dst, copies);
-        }
-        return brought;
+        return copies.brings(src, dst, |copies| copy_folder(src, dst, &md, copies));
     }
     copies.sources.not_at(src, dst)?;
     if let Some(what) = special::what(md.file_type()) {
         return special::bring(src, dst, (what, &md), copies);
     }
     let was = moves.then_some(&md);
-    copies.one_each(src, dst, |copies| {
+    copies.brings(src, dst, |copies| {
         copy_file(src, dst, was, &mut copies.apart)
     })
+}
+
+/// Copy the folder `src`, which is as `md` says, to `dst`. One that is there stays as it
+/// is, and takes what `src` holds.
+fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -> io::Result<()> {
+    copies.sources.not_a_folder(dst)?;
+    let made_as_it_was = copies.sources.moves() && !dst.exists();
+    if made_as_it_was {
+        moved::make_folder(md, dst).at(dst)?;
+    } else {
+        fs::create_dir_all(dst).at(dst)?;
+    }
+    let brought = copy_entries(src, dst, copies);
+    if made_as_it_was {
+        // What spyc made the files in goes first, as that changes the folder's time.
+        copies.apart.leave();
+        // After a failure too: the next move finds the folder there, and leaves it.
+        moved::folder(src, md, dst, copies);
+    }
+    brought
 }
 
 /// Copy what the folder `src` holds into the folder `dst`.
@@ -416,29 +431,40 @@ pub fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
 /// destination-exists error with a sneaky copy.
 #[cfg(test)]
 pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    move_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "move"))
+    let mut copies = Copies::of(&[src], Apart::default(), "move");
+    move_tree_by(src, dst, &mut copies)?;
+    copies.whole()
 }
 
 fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    if copies.is_taken(src, dst)? {
+        return Ok(());
+    }
     // Refuse same-file / dir-into-itself up front, matching `mv(1)`.
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
     reject_self_or_nested(src, dst, "move")?;
-    copies.one_each(src, dst, |copies| match fs::rename(src, dst) {
+    copies.brings(src, dst, |copies| match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => move_by_copying(src, dst, copies),
         Err(e) => Err(named::moving(e, src, dst)),
     })
 }
 
-/// Move `src` to `dst` on another disk. What can't be copied keeps all of it.
+/// Move `src` to `dst` on another disk. What can't be copied, or was skipped, keeps all of
+/// it: the second is no error.
 fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     copies.closes.clear();
+    let skipped = copies.skipped.len();
     copy_tree_by(src, dst, copies)?;
-    copies.whole().map_err(|e| {
+    copies.none_left_out().map_err(|e| {
         let name = in_brief(src.file_name().unwrap_or_default());
         io::Error::new(e.kind(), format!("'{name}' is kept, {e}"))
     })?;
+    if copies.skipped.len() > skipped {
+        copies.kept.push(src.to_path_buf());
+        return Ok(());
+    }
     copies.sources.remove_moved(src, dst)?;
     copies.close();
     Ok(())
@@ -547,6 +573,7 @@ pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
     copies.whole()
 }
 
+#[cfg(test)]
 fn each_to<'a>(sources: &[&'a Path], dest: &'a Path) -> Vec<(&'a Path, &'a Path)> {
     sources.iter().map(|src| (*src, dest)).collect()
 }
@@ -558,9 +585,11 @@ pub fn copy_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) ->
 
 /// Move semantics, same dispatch as `copy_selection_to` but using
 /// `move_tree` underneath.
+#[cfg(test)]
 pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
     let mut copies = Copies::begin(&each_to(sources, dest), &[], "move")?;
-    move_selection_by(sources, dest, &mut copies)
+    move_selection_by(sources, dest, &mut copies)?;
+    copies.whole()
 }
 
 /// [`move_selection_to`], some of an operation's moves.
@@ -1022,7 +1051,7 @@ mod tests {
                 copy_selection_to(&picked, &dest)
             };
             let why = did.expect_err("the second has no place").to_string();
-            assert!(why.contains("was just put there"), "{why}");
+            assert!(why.contains("one/a has its name there"), "{why}");
             let held = |at: &Path| fs::read_to_string(at.join("a")).unwrap();
             assert_eq!(held(&dest), one.to_str().unwrap(), "moves {moves}");
             assert_eq!(held(&two), two.to_str().unwrap(), "moves {moves}");
@@ -1041,7 +1070,7 @@ mod tests {
         fs::write(from.join("b"), "b").unwrap();
         std::os::unix::fs::symlink("a", to.join("b")).unwrap();
         let why = copy_tree(&from, &to).expect_err("one has no place");
-        assert!(why.to_string().contains("was just put there"), "{why}");
+        assert!(why.to_string().contains("has its name there"), "{why}");
     }
 
     #[test]

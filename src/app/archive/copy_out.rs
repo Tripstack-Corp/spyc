@@ -12,15 +12,12 @@ use std::path::{Path, PathBuf};
 
 use super::sibling_of;
 use crate::app::file_ops::copying::run_copy;
-use crate::app::file_ops::{FileOp, FileOutcome, run_file_op};
+use crate::app::file_ops::{FileOp, FileOutcome, Skips, run_file_op};
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
 use crate::archive::read::take_out::take_out;
-use crate::archive::taking::{Left, Taking, is_in, taking};
+use crate::archive::taking::{Taking, is_in, taking};
 use crate::state::private;
-
-/// The most files a message names.
-const NAMED: usize = 3;
 
 #[derive(Debug)]
 pub struct CopyOut {
@@ -122,10 +119,16 @@ impl CopyOut {
         let archives: Vec<&Path> = from.iter().map(|from| from.archive.as_path()).collect();
         let mut outcome = run_copy(of_what_was_made(op, &made, &rows), &archives);
         if let FileOutcome::Copied {
-            result, arrived, ..
+            result,
+            arrived,
+            skips,
+            ..
         }
         | FileOutcome::RenamedEach {
-            result, arrived, ..
+            result,
+            arrived,
+            skips,
+            ..
         } = &mut outcome
         {
             *arrived = as_they_were_named(std::mem::take(arrived), &made, &rows);
@@ -136,12 +139,24 @@ impl CopyOut {
                     e.replace(&made, &from.archive.display().to_string())
                 })
             });
-            *result = match (failed, what_was_left(&rows)) {
-                (Some(e), Some(left)) => Err(format!("{e}; {left}")),
-                (failed, left) => failed.or(left).map_or(Ok(()), Err),
+            let unsure = rows.iter().find_map(|row| row.taking.unsure);
+            let unsure = unsure.map(|why| format!("some of it may be missing: {why}"));
+            *result = match (failed, unsure) {
+                (Some(e), Some(unsure)) => Err(format!("{e}; {unsure}")),
+                (failed, unsure) => failed.or(unsure).map_or(Ok(()), Err),
             };
+            *skips = std::mem::take(skips).named(|path| {
+                let its = |from: &FromMount| {
+                    let at = path.strip_prefix(&from.out.0).ok()?;
+                    Some(from.archive.join(at))
+                };
+                let its = from.iter().find_map(its);
+                its.unwrap_or_else(|| path.to_path_buf())
+            });
+            skips.of = rows.iter().map(|row| row.files).sum();
+            skips.left = (rows.iter().flat_map(|row| &row.taking.left).cloned()).collect();
         }
-        outcome
+        outcome.with_skips_said()
     }
 }
 
@@ -200,50 +215,17 @@ fn not_done(op: FileOp, why: String) -> FileOutcome {
             count: paths.len(),
             dest,
             arrived: Vec::new(),
+            skips: Skips::default(),
             result: Err(why),
         },
         FileOp::RenameEach { pairs, is_move } => FileOutcome::RenamedEach {
             count: pairs.len(),
             is_move,
             arrived: Vec::new(),
+            skips: Skips::default(),
             result: Err(why),
         },
         _ => FileOutcome::Stopped(why),
-    }
-}
-
-/// What the copy is without, in words: `None` when that is nothing.
-fn what_was_left(rows: &[&Row]) -> Option<String> {
-    let files: usize = rows.iter().map(|row| row.files).sum();
-    let left: Vec<&Left> = rows.iter().flat_map(|row| &row.taking.left).collect();
-    let name = |left: &Left| spyc_jar::clean::shown_path(&left.at, 60);
-    let left = match &left[..] {
-        [] => None,
-        [one] if files == 1 => Some(format!("{} not copied: {}", name(one), one.why)),
-        all => {
-            let mut names: Vec<String> = (all.iter().take(NAMED))
-                .map(|left| format!("{} ({})", name(left), left.why))
-                .collect();
-            if all.len() > NAMED {
-                names.push(format!("{} more", all.len() - NAMED));
-            }
-            let last = names.pop().unwrap_or_default();
-            let names = if names.is_empty() {
-                last
-            } else {
-                format!("{} and {last}", names.join(", "))
-            };
-            Some(format!(
-                "{} of {files} files not copied: {names}",
-                all.len()
-            ))
-        }
-    };
-    let unsure = rows.iter().find_map(|row| row.taking.unsure);
-    let unsure = unsure.map(|why| format!("some of it may be missing: {why}"));
-    match (left, unsure) {
-        (Some(left), Some(unsure)) => Some(format!("{left}; {unsure}")),
-        (left, unsure) => left.or(unsure),
     }
 }
 
@@ -254,7 +236,7 @@ impl FromMount {
             .flat_map(|row| std::mem::take(&mut row.taking.pieces))
             .collect();
         let mut left = Vec::new();
-        take_out(
+        let taken = take_out(
             &mut self.origin,
             &self.staging,
             &self.out.0,
@@ -262,8 +244,11 @@ impl FromMount {
             &mut left,
         )?;
         for row in &mut self.rows {
+            // What is at the place of one that isn't there may be another's.
+            let gone = left.iter().any(|left| left.at == row.shown)
+                || taken.iter().any(|folder| is_in(&row.shown, folder));
             let at = self.out.0.join(&row.shown);
-            if private::look(&at).is_ok() {
+            if !gone && private::look(&at).is_ok() {
                 made.insert(row.source.clone(), at);
             }
         }

@@ -18,8 +18,10 @@ use crate::state::inventory::Inventory;
 use crate::ui::pager::PagerView;
 
 pub mod copying;
+mod skips;
 
 use copying::{copied, copies_to, run_copy_in};
+pub use skips::Skips;
 
 /// Where an opened file's pager view should be installed — carried from the
 /// open site, through the (possibly off-thread) build, to the install. `Copy`
@@ -173,11 +175,13 @@ pub enum FileOutcome {
         dest: PathBuf,
         /// The sources that are there whole.
         arrived: Vec<PathBuf>,
+        skips: Skips,
         result: Result<(), String>,
     },
     Moved {
         count: usize,
         dest: PathBuf,
+        skips: Skips,
         result: Result<(), String>,
     },
     /// Outcome of a [`FileOp::RenameEach`] fan-out: `verb_move` picks the
@@ -188,6 +192,7 @@ pub enum FileOutcome {
         is_move: bool,
         /// The sources that are there whole.
         arrived: Vec<PathBuf>,
+        skips: Skips,
         result: Result<(), String>,
     },
     PipedContent {
@@ -369,20 +374,12 @@ fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
     match op {
-        FileOp::Copy { paths, dest } => copying::copy(&paths, dest, &[]),
+        FileOp::Copy { paths, dest } => copying::copy(&paths, dest, &[]).with_skips_said(),
         FileOp::CopyOut(copy) => copy.copy_it_out(),
-        FileOp::Move { paths, dest } => {
-            let count = paths.len();
-            let paths_ref: Vec<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
-            let result =
-                crate::fs::ops::move_selection_to(&paths_ref, &dest).map_err(|e| e.to_string());
-            FileOutcome::Moved {
-                count,
-                dest,
-                result,
-            }
+        FileOp::Move { paths, dest } => copying::move_all(&paths, dest).with_skips_said(),
+        FileOp::RenameEach { pairs, is_move } => {
+            copying::rename_each(&pairs, is_move, &[]).with_skips_said()
         }
-        FileOp::RenameEach { pairs, is_move } => copying::rename_each(&pairs, is_move, &[]),
         FileOp::GitRestore {
             repo_root,
             rela_path,
@@ -572,7 +569,15 @@ impl App {
             FileOutcome::PipedContent { .. } => self.drop_landing(origin, "pipe dropped"),
             other if !self.state.has_project(origin) => {
                 if let Some(why) = self.named_failure(&other) {
-                    self.land_closed(origin, |app| app.state.flash_error(why));
+                    let did = match &other {
+                        FileOutcome::OfPicks { failed, .. } => &**failed,
+                        other => other,
+                    };
+                    let skipped = did.skipped_in_full();
+                    self.land_closed(origin, |app| {
+                        skipped.iter().for_each(|line| app.state.note_event(line));
+                        app.state.flash_error(why);
+                    });
                 }
             }
             other => {
@@ -587,6 +592,9 @@ impl App {
     }
 
     fn apply_one_file_outcome(&mut self, outcome: FileOutcome, effects: &mut Vec<Effect>) {
+        for line in outcome.skipped_in_full() {
+            self.state.note_event(&line);
+        }
         match outcome {
             FileOutcome::Copied {
                 count,
@@ -612,6 +620,7 @@ impl App {
                 count,
                 dest,
                 result,
+                ..
             } => {
                 match result {
                     Ok(()) => self

@@ -1,0 +1,194 @@
+//! What a copy or a move went on without, in words. The message names a few, and the
+//! event log has the whole list.
+
+use std::path::{Path, PathBuf};
+
+use super::FileOutcome;
+use crate::archive::taking::Left;
+use crate::fs::ops::{Copies, Skipped};
+
+/// The most files a message names.
+const NAMED: usize = 3;
+
+/// The most files one event of the log names: its lines are read whole.
+const NOTED: usize = 100;
+
+#[derive(Debug, Default)]
+pub struct Skips {
+    /// Those whose place was taken by one brought before.
+    taken: Vec<Skipped>,
+    /// The sources that a move left where they are, all of each.
+    kept: Vec<PathBuf>,
+    /// The members of an archive that didn't come out.
+    pub(in crate::app) left: Vec<Left>,
+    /// How many files there were to come out of an archive.
+    pub(in crate::app) of: usize,
+}
+
+impl Skips {
+    /// What `copies` skipped.
+    pub(super) fn of(copies: &mut Copies) -> Self {
+        Self {
+            taken: copies.take_skipped(),
+            kept: copies.take_kept(),
+            ..Self::default()
+        }
+    }
+
+    /// The same, each path as `named` says.
+    pub(in crate::app) fn named(mut self, named: impl Fn(&Path) -> PathBuf) -> Self {
+        for skipped in &mut self.taken {
+            skipped.at = named(&skipped.at);
+            skipped.taken_by = named(&skipped.taken_by);
+        }
+        self
+    }
+
+    /// Each by its path and why.
+    fn all(&self) -> Vec<(String, String)> {
+        let left = self.left.iter();
+        let left = left.map(|one| (one.at.clone(), one.why.clone()));
+        let taken = self.taken.iter().map(|one| {
+            let at = one.at.display().to_string();
+            (at, one.why())
+        });
+        left.chain(taken).collect()
+    }
+
+    /// How many and which, the first few by name. `None` for none.
+    fn in_words(&self, verb: &str) -> Option<String> {
+        let all = self.all();
+        let shown = |at: &str| spyc_jar::clean::shown_path(at, 60);
+        let mut names: Vec<String> = (all.iter().take(NAMED))
+            .map(|(at, why)| format!("{} ({why})", shown(at)))
+            .collect();
+        if all.len() > NAMED {
+            names.push(format!("{} more", all.len() - NAMED));
+        }
+        let last = names.pop()?;
+        let names = if names.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", names.join(", "))
+        };
+        let said = match &all[..] {
+            [(at, why)] if self.of == 1 => format!("{} not {verb}: {why}", shown(at)),
+            // A folder whose place was taken is one, however many files it has.
+            _ if self.taken.is_empty() => {
+                format!("{} of {} files not {verb}: {names}", all.len(), self.of)
+            }
+            _ => format!("{} not {verb}: {names}", all.len()),
+        };
+        let mut kept = self.kept.iter();
+        let Some(first) = kept.next() else {
+            return Some(said);
+        };
+        let first = first.file_name().unwrap_or_default().to_string_lossy();
+        let first = spyc_jar::clean::shown_path(&first, 36);
+        Some(match kept.len() {
+            0 => format!("{said}; all of {first} is kept"),
+            n => format!("{said}; all of {first} and {n} more is kept"),
+        })
+    }
+
+    /// Every one of them, where a message has no room for that.
+    fn in_full(&self, verb: &str) -> Vec<String> {
+        let all = self.all();
+        if all.len() <= NAMED {
+            return Vec::new();
+        }
+        let some = |(n, some): (usize, &[(String, String)])| {
+            let names: Vec<_> = (some.iter())
+                .map(|(at, why)| format!("{at} ({why})"))
+                .collect();
+            let first = n * NOTED + 1;
+            let (last, of) = (first + some.len() - 1, all.len());
+            let names = names.join(", ");
+            format!("not {verb}, {first} to {last} of {of}: {names}")
+        };
+        all.chunks(NOTED).enumerate().map(some).collect()
+    }
+}
+
+impl FileOutcome {
+    /// What it went on without, and what it did with the others.
+    const fn skips(&self) -> Option<(&Skips, &'static str)> {
+        match self {
+            Self::Copied { skips, .. }
+            | Self::RenamedEach {
+                skips,
+                is_move: false,
+                ..
+            } => Some((skips, "copied")),
+            Self::Moved { skips, .. } | Self::RenamedEach { skips, .. } => Some((skips, "moved")),
+            _ => None,
+        }
+    }
+
+    /// The same, one that failed when it went on without something: its result says so.
+    pub(in crate::app) fn with_skips_said(mut self) -> Self {
+        let said = (self.skips()).and_then(|(skips, verb)| skips.in_words(verb));
+        if let Some(said) = said
+            && let Self::Copied { result, .. }
+            | Self::Moved { result, .. }
+            | Self::RenamedEach { result, .. } = &mut self
+        {
+            *result = Err(match std::mem::replace(result, Ok(())) {
+                Ok(()) => said,
+                Err(e) => format!("{e}; {said}"),
+            });
+        }
+        self
+    }
+
+    /// The lines for the event log, where its message doesn't name all it went on without.
+    pub(super) fn skipped_in_full(&self) -> Vec<String> {
+        (self.skips()).map_or_else(Vec::new, |(skips, verb)| skips.in_full(verb))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken(n: usize) -> Skips {
+        let one = |n| Skipped {
+            at: PathBuf::from(format!("/from/F{n}")),
+            taken_by: PathBuf::from(format!("/from/f{n}")),
+        };
+        Skips {
+            taken: (0..n).map(one).collect(),
+            ..Skips::default()
+        }
+    }
+
+    #[test]
+    fn a_few_are_named_and_the_rest_counted() {
+        assert_eq!(taken(0).in_words("copied"), None);
+        let one = "1 not copied: /from/F0 (f0 has its name there)";
+        assert_eq!(taken(1).in_words("copied").as_deref(), Some(one));
+        assert!(taken(3).in_full("moved").is_empty());
+        let said = taken(250).in_words("moved").unwrap();
+        assert!(said.starts_with("250 not moved: /from/F0 ("), "{said}");
+        assert!(said.ends_with(" and 247 more"), "{said}");
+    }
+
+    #[test]
+    fn what_a_move_kept_whole_is_said() {
+        let mut skips = taken(1);
+        skips.kept = vec![PathBuf::from("/from/d"), PathBuf::from("/from/e")];
+        let said = skips.in_words("moved").unwrap();
+        assert!(said.ends_with("; all of d and 1 more is kept"), "{said}");
+    }
+
+    #[test]
+    fn the_log_has_every_one_once() {
+        let lines = taken(250).in_full("copied");
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].starts_with("not copied, 201 to 250 of 250: "));
+        let all = lines.join(", ");
+        for n in 0..250 {
+            assert_eq!(all.matches(&format!("/from/F{n} (")).count(), 1, "{n}");
+        }
+    }
+}

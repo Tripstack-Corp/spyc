@@ -11,8 +11,9 @@
 use super::apart::{self, Apart};
 use super::moved::Closes;
 use super::named::Named as _;
+use super::one_name::{Empty, Skipped};
 use super::special::{self, LeftOut};
-use super::{in_brief, led_to, reject_self_or_nested};
+use super::{led_to, reject_self_or_nested};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
@@ -20,15 +21,15 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-type Id = (u64, u64);
+pub(super) type Id = (u64, u64);
 
-fn id(of: &Metadata) -> Id {
+pub(super) fn id(of: &Metadata) -> Id {
     (of.dev(), of.ino())
 }
 
 /// What is at `at`, and what a link there leads to. No empty file: those lose
 /// nothing, and macOS gives all on a FAT disk one number.
-fn there(at: &Path) -> impl Iterator<Item = Id> {
+pub(super) fn there(at: &Path) -> impl Iterator<Item = Id> {
     let both = [fs::symlink_metadata(at), fs::metadata(at)];
     let both = both.into_iter().flatten();
     both.filter(|there| !there.is_file() || there.len() > 0)
@@ -40,9 +41,15 @@ pub struct Copies {
     pub(super) apart: Apart,
     pub(super) sources: Sources,
     /// What it brought, by what is there now.
-    brought: HashMap<Id, PathBuf>,
+    pub(super) brought: HashMap<Id, PathBuf>,
+    /// The empty files among it.
+    pub(super) empties: HashMap<Empty, PathBuf>,
     /// What it didn't, though nothing failed.
     pub(super) left_out: Vec<LeftOut>,
+    /// What it skipped, as its place was taken.
+    pub(super) skipped: Vec<Skipped>,
+    /// The sources a move left whole, for what was skipped in them.
+    pub(super) kept: Vec<PathBuf>,
     /// The folders that a move is to close at its end.
     pub(super) closes: Vec<Closes>,
 }
@@ -61,44 +68,12 @@ impl Copies {
             apart,
             sources,
             brought: HashMap::new(),
+            empties: HashMap::new(),
             left_out: Vec::new(),
+            skipped: Vec::new(),
+            kept: Vec::new(),
             closes: Vec::new(),
         }
-    }
-
-    /// Bring `src` to `dst` with `bring`, unless something else was just brought
-    /// there: `a` and `A` are one name on some disks, and the first would be lost.
-    pub(super) fn one_each(
-        &mut self,
-        src: &Path,
-        dst: &Path,
-        bring: impl FnOnce(&mut Self) -> io::Result<()>,
-    ) -> io::Result<()> {
-        // A link goes to `dst` itself, whatever one there leads to. What a new one leads
-        // to wasn't brought either.
-        let is_link = fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink());
-        let ways = if is_link { 1 } else { 2 };
-        let first = (there(dst).take(ways)).find_map(|at| self.brought.get(&at));
-        if let Some(first) = first.filter(|first| *first != src) {
-            // Their names, and where those are the same the folders they are in: the
-            // two are to fit on one line.
-            let short = |at: &Path| {
-                let name = Path::new(at.file_name().unwrap_or_default());
-                let folder = at.parent().and_then(Path::file_name);
-                match folder.filter(|_| src.file_name() == first.file_name()) {
-                    Some(folder) => in_brief(Path::new(folder).join(name)),
-                    None => in_brief(name),
-                }
-            };
-            let (verb, first, src) = (self.sources.verb, short(first), short(src));
-            let why =
-                format!("cannot {verb} '{src}': '{first}' was just put there, in the same place");
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, why));
-        }
-        bring(self)?;
-        let there = there(dst).take(ways);
-        (self.brought).extend(there.map(|at| (at, src.to_path_buf())));
-        Ok(())
     }
 
     /// Those that bring each of `pairs` to its place, or into the folder there, if
