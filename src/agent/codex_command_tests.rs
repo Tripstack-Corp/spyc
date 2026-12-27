@@ -135,9 +135,6 @@ fn resume_identity_ignores_option_values_and_fork_parents() {
             crate::state::codex_transcript::resume_uuid_from_command(&command).as_deref(),
             Some(SESSION)
         );
-        assert!(!crate::state::codex_transcript::is_resume_without_id(
-            &command
-        ));
     }
     for command in [
         "codex --model resume",

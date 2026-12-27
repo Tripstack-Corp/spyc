@@ -327,7 +327,7 @@ impl App {
             return Vec::new();
         };
         let copy_of = copy_of(manifest, judged.taken);
-        self.leave_an_originals_jars(read, judged.taken);
+        self.leave_what_is_an_originals(read, judged.taken);
         let from = BackFrom::of(manifest, copy_of.as_ref(), self.runtime.handed_save);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {

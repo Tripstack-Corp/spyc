@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use super::{App, Wake};
 use crate::pane::pty_host::LaunchEnvironment;
 use crate::state::codex_transcript::RolloutMeta;
-use crate::state::sessions::AgentKind;
+use crate::state::sessions::{AgentKind, Manifest};
 
 mod whose;
 
@@ -31,11 +31,6 @@ pub(super) struct UnpinnedTab {
     /// Canonicalized by the caller so this stays a plain string compare.
     pub cwd: String,
     pub spawn: u64,
-    /// `resume` with no uuid on the command line, or a tab spyc started fresh,
-    /// its conversation not known, whose person `/resume` takes back to it.
-    /// Such a tab appends to a rollout that *predates* it, so its last write
-    /// is what tells.
-    pub resuming: bool,
 }
 
 /// The codexes spyc knows of.
@@ -45,6 +40,9 @@ pub(super) struct Codexes {
     pub scanning: bool,
     /// Each one it has had in a tab, those gone among them.
     runs: Vec<CodexRun>,
+    /// The conversations of the sessions this one was copied from, whose own
+    /// codexes may go on in them.
+    originals: HashSet<String>,
 }
 
 /// Worker result scoped to the home and pane ids that requested its scan.
@@ -185,6 +183,15 @@ impl App {
         );
     }
 
+    /// This spyc has a copy of `session`: what its record names as a codex
+    /// tab's conversation is given to no tab here.
+    pub(super) fn leave_an_originals_conversations(&mut self, session: &Manifest) {
+        let tabs = session.projects.iter().flat_map(|project| &project.tabs);
+        let codexes = tabs.filter(|tab| tab.agent_kind == AgentKind::Codex);
+        let ids = codexes.filter_map(|tab| tab.agent_session_id.clone());
+        self.runtime.codexes.originals.extend(ids);
+    }
+
     /// Remember every codex now in a tab, and since when one no longer is.
     /// Takes back from a tab a conversation worked out to be its that another
     /// tab was told is its own.
@@ -256,10 +263,14 @@ impl App {
     /// forces a redraw. Called from the pre-recv scan.
     pub(crate) fn apply_codex_session_pins(&mut self) -> bool {
         self.note_codex_runs();
-        let Some(snapshots) = self.runtime.codex_pin_pending.latest() else {
+        let Some(mut snapshots) = self.runtime.codex_pin_pending.latest() else {
             return false;
         };
         self.runtime.codexes.scanning = false;
+        for snapshot in &mut snapshots {
+            let originals = &self.runtime.codexes.originals;
+            snapshot.rollouts.retain(|r| !originals.contains(&r.uuid));
+        }
         let learned = self.learn_codex_homes(&snapshots);
         self.note_codex_runs();
         let mut runs = std::mem::take(&mut self.runtime.codexes.runs);
@@ -269,20 +280,20 @@ impl App {
             .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
             .collect();
         for snapshot in &snapshots {
-            let there = || runs.iter().filter(|run| run.may_be_in(&snapshot.home));
-            let claimed: HashSet<String> = there().flat_map(|run| run.had.clone()).collect();
-            let seen: Vec<Seen> = there()
+            let there = runs.iter().filter(|run| run.may_be_in(&snapshot.home));
+            let seen: Vec<Seen> = there
                 .map(|run| {
                     let tab = tabs.iter().position(|entry| run.is(&entry.info));
                     run.seen(tab, &snapshot.rollouts)
                 })
                 .collect();
             let unpinned = unpinned_tabs(&tabs, snapshot);
-            for (idx, uuid) in assign_codex_sessions(&unpinned, &seen, &claimed, &snapshot.rollouts)
-            {
+            for (idx, uuid) in assign_codex_sessions(&unpinned, &seen, &snapshot.rollouts) {
                 let info = &mut tabs[idx].info;
-                if let Some(run) = runs.iter_mut().find(|run| run.is(info)) {
-                    run.guess(&uuid);
+                let file = snapshot.rollouts.iter().find(|r| r.uuid == uuid);
+                let run = runs.iter_mut().find(|run| run.is(info));
+                if let (Some(run), Some(file)) = (run, file) {
+                    run.guess(&uuid, file.mtime_secs);
                 }
                 info.codex_session_id = Some(uuid);
             }
@@ -313,8 +324,6 @@ fn unpinned_tabs(tabs: &[&mut crate::pane::TabEntry], snapshot: &HomeSnapshot) -
                 idx,
                 cwd: cwd.to_string_lossy().into_owned(),
                 spawn: info.agent_epoch_secs(),
-                resuming: info.started_fresh
-                    || crate::state::codex_transcript::is_resume_without_id(&info.command),
             }
         })
         .collect()
@@ -324,27 +333,29 @@ fn unpinned_tabs(tabs: &[&mut crate::pane::TabEntry], snapshot: &HomeSnapshot) -
 mod tests {
     use super::*;
 
-    /// [`super::assign_codex_sessions`] where these tabs' codexes are all spyc
-    /// has had.
+    /// [`super::assign_codex_sessions`] where these tabs' codexes, and one in
+    /// each of `claimed`, are all spyc has had.
     fn assign_codex_sessions(
         unpinned: &[UnpinnedTab],
         claimed: &HashSet<String>,
         snapshot: &[RolloutMeta],
     ) -> Vec<(usize, String)> {
-        let seen: Vec<Seen> = unpinned
-            .iter()
-            .map(|tab| Seen {
-                tab: Some(tab.idx),
-                cwd: tab.cwd.clone(),
-                anywhere: false,
-                start: tab.spawn,
-                from: tab.spawn,
-                left: None,
-                gone: None,
-                known: None,
-            })
-            .collect();
-        super::assign_codex_sessions(unpinned, &seen, claimed, snapshot)
+        let seen = |tab: Option<&UnpinnedTab>, had: Vec<String>| Seen {
+            tab: tab.map(|tab| tab.idx),
+            cwd: tab.map_or("/repo", |tab| &tab.cwd).to_string(),
+            anywhere: false,
+            start: tab.map_or(0, |tab| tab.spawn),
+            from: tab.map_or(0, |tab| tab.spawn),
+            left: None,
+            gone: None,
+            known: tab.is_none().then_some(0),
+            had,
+            lets_go: None,
+        };
+        let waiting = unpinned.iter().map(|tab| seen(Some(tab), Vec::new()));
+        let elsewhere = claimed.iter().map(|id| seen(None, vec![id.clone()]));
+        let seen: Vec<Seen> = waiting.chain(elsewhere).collect();
+        super::assign_codex_sessions(unpinned, &seen, snapshot)
     }
 
     /// A landed snapshot ends the scan in flight, so a codex tab still
@@ -380,7 +391,6 @@ mod tests {
             idx: 0,
             cwd: "/repo".to_string(),
             spawn: 1000,
-            resuming: false,
         }];
         let out = assign_codex_sessions(&unpinned, &HashSet::new(), &snap);
         assert_eq!(out, vec![(0, "mine".to_string())]);
@@ -396,13 +406,11 @@ mod tests {
                 idx: 0,
                 cwd: "/repo".to_string(),
                 spawn: 1000,
-                resuming: false,
             }, // A
             UnpinnedTab {
                 idx: 1,
                 cwd: "/repo".to_string(),
                 spawn: 1010,
-                resuming: false,
             }, // B
         ];
         let out = assign_codex_sessions(&unpinned, &HashSet::new(), &snap);
@@ -421,7 +429,6 @@ mod tests {
             idx: 0,
             cwd: "/repo".to_string(),
             spawn: 1000,
-            resuming: false,
         }];
         let out = assign_codex_sessions(&unpinned, &claimed, &snap);
         assert_eq!(out, vec![(0, "free".to_string())]);
@@ -431,7 +438,6 @@ mod tests {
             idx: 0,
             cwd: "/elsewhere".to_string(),
             spawn: 1000,
-            resuming: false,
         }];
         assert_eq!(
             assign_codex_sessions(&other, &HashSet::new(), &snap),
@@ -460,7 +466,6 @@ mod tests {
             idx: 0,
             cwd: "/repo".to_string(),
             spawn: 1_000,
-            resuming: true,
         };
         assert_eq!(
             assign_codex_sessions(&[tab], &HashSet::new(), &snap),
@@ -470,20 +475,22 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_tab_never_adopts_a_live_old_rollout() {
-        // The gate on `resuming`. A fresh `codex` whose own rollout has not
-        // appeared yet must stay unpinned and retry — adopting the old one
-        // (kept live by some other codex) is exactly the wrong-transcript bug.
-        let snap = vec![resumed_meta("someone-elses", "/repo", 1, 2_000)];
-        let tab = UnpinnedTab {
-            idx: 0,
+    fn a_tab_never_adopts_an_old_rollout_beside_another_that_could_write_it() {
+        // Opened as `codex` or `codex resume`, either may have gone back.
+        let snap = vec![resumed_meta("someones", "/repo", 1, 2_000)];
+        let tabs = [(0, 1_000), (1, 1_500)].map(|(idx, spawn)| UnpinnedTab {
+            idx,
             cwd: "/repo".to_string(),
-            spawn: 1_000,
-            resuming: false,
-        };
-        assert!(
-            assign_codex_sessions(&[tab], &HashSet::new(), &snap).is_empty(),
-            "only a resuming tab may fall back to liveness"
+            spawn,
+        });
+        assert_eq!(
+            assign_codex_sessions(&tabs, &HashSet::new(), &snap),
+            [] as [(usize, String); 0]
+        );
+        assert_eq!(
+            assign_codex_sessions(&tabs[..1], &HashSet::new(), &snap),
+            [(0, "someones".to_string())],
+            "alone, however it was opened"
         );
     }
 
@@ -499,13 +506,11 @@ mod tests {
                 idx: 0,
                 cwd: "/repo".to_string(),
                 spawn: 1_000,
-                resuming: true,
             },
             UnpinnedTab {
                 idx: 1,
                 cwd: "/repo".to_string(),
                 spawn: 1_000,
-                resuming: true,
             },
         ];
         let out = assign_codex_sessions(&tabs, &HashSet::new(), &snap);
@@ -524,7 +529,6 @@ mod tests {
             idx: 0,
             cwd: "/repo".to_string(),
             spawn: 1_000,
-            resuming: true,
         };
         assert!(
             assign_codex_sessions(&[tab], &HashSet::new(), &snap).is_empty(),
@@ -539,7 +543,6 @@ mod tests {
             idx: 0,
             cwd: "/repo".to_string(),
             spawn: 1000,
-            resuming: false,
         }];
         assert_eq!(
             assign_codex_sessions(&unpinned, &HashSet::new(), &snap),
@@ -605,13 +608,11 @@ mod tests {
                 idx: 0,
                 cwd: "/repo".into(),
                 spawn: 1000,
-                resuming: false,
             },
             UnpinnedTab {
                 idx: 1,
                 cwd: "/repo".into(),
                 spawn: 1000,
-                resuming: false,
             },
         ];
         assert_eq!(
@@ -630,7 +631,6 @@ mod tests {
             idx: 0,
             cwd: "/repo".into(),
             spawn: 1000,
-            resuming: true,
         };
         assert_eq!(
             assign_codex_sessions(&[tab], &HashSet::new(), &snap),
