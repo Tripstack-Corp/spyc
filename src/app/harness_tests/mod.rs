@@ -537,6 +537,7 @@ mod claims_pressed;
 mod claims_shown;
 mod claude_home;
 mod clicks;
+mod codex_elsewhere;
 mod codex_home;
 mod codex_images;
 mod codex_pins;

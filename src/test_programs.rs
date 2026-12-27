@@ -724,6 +724,31 @@ pub fn jar_stopping_its_spyc_once_saved(
     )
 }
 
+/// A `codex` that notes a conversation's start as it starts and makes its file
+/// under `day` at the first prompt, then adds each line it reads to it. The
+/// first to start in `dir` has the first of `ids`, any other the second; each
+/// adds its pid to `started` there.
+pub fn codex_noting_conversations(dir: &Path, day: &Path, ids: [&str; 2]) -> String {
+    format!(
+        r#"#!/bin/sh
+{CAP_JOB}
+at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+if mkdir '{dir}/one' 2>/dev/null; then id={one}; else id={two}; fi
+file='{day}'/rollout-2026-12-01T00-00-00-$id.jsonl
+echo $$ >> '{dir}/started' || exit 1
+while read -r said; do
+  [ -n "$said" ] || continue
+  [ -f "$file" ] || printf '{{"type":"session_meta","payload":{{"id":"%s","cwd":"%s","timestamp":"%s","source":"cli"}}}}\n' "$id" "$(pwd -P)" "$at" > "$file" || exit 1
+  printf '{{"type":"event_msg","payload":{{"type":"user_message","message":"%s"}}}}\n' "$said" >> "$file" || exit 1
+done
+"#,
+        dir = dir.display(),
+        day = day.display(),
+        one = ids[0],
+        two = ids[1],
+    )
+}
+
 /// The start of a `spyc` stand-in for an upgrade: asked its version, which
 /// `:upgrade` does before it goes to it, it answers with a newer one and
 /// ends, noting nothing: the run it notes is the upgrade's.
@@ -865,12 +890,19 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
     all.extend(letting_go(dir));
     all.extend(leaving_a_job(dir));
     all.extend(jars(dir));
-    all.push(p(
-        "spyc_refusing_all_but_restore",
-        spyc_refusing_all_but_restore(&file),
-        Term,
-    ));
+    all.extend(standing_in(dir));
     all
+}
+
+/// The [`catalog`]'s stand-ins for `spyc` and codex.
+fn standing_in(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsTerminal as Term;
+    let codex = codex_noting_conversations(dir, dir, ["one", "two"]);
+    let spyc = spyc_refusing_all_but_restore(&dir.join("file"));
+    vec![
+        p("codex_noting_conversations", codex, Term),
+        p("spyc_refusing_all_but_restore", spyc, Term),
+    ]
 }
 
 /// The [`catalog`]'s programs that hold off until `go` exists.

@@ -267,6 +267,8 @@ impl App {
             return false;
         };
         self.runtime.codexes.scanning = false;
+        // jar_adopt's codex_moved test counts these.
+        crate::spyc_debug!("codex tabs: a look at their conversations landed");
         for snapshot in &mut snapshots {
             let originals = &self.runtime.codexes.originals;
             snapshot.rollouts.retain(|r| !originals.contains(&r.uuid));
