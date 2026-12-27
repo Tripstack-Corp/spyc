@@ -1,7 +1,8 @@
 //! However spyc ends, its terminal is given back: every mode it set is undone, the
 //! screen left, nothing drawn after, and the line edited again.
 
-use super::read_back::SPYC;
+use super::put_cut_short::{UNDO, end, names, removed, thing};
+use super::read_back::{SPYC, pauses};
 use super::stalled::{Mcp, flooding, listings};
 use super::*;
 use rustix::process::Signal;
@@ -102,9 +103,81 @@ fn a_stopped_spyc_ended_gives_the_terminal_back() {
     is_given_back(&spyc, "stopped");
 }
 
-/// A program has the terminal, which spyc handed it.
+/// The keys that hand spyc's terminal to a program, what shows that it has it, and
+/// what ends it.
+const PROGRAMS: [(&[u8], &str, &[u8]); 2] =
+    [(b"X", "HELD", b"\n"), (b"$", "spyc subshell", b"exit\n")];
+
+/// `X` runs a program that has the terminal until a line comes.
+fn bind_a_program(dirs: &Dirs) {
+    let config = "keymap = [\"map X unix echo HE''LD; read line\"]\n";
+    std::fs::write(dirs.home.join(".spycrc.toml"), config).unwrap();
+}
+
+/// A program has the terminal, which spyc handed it. The program may outlive spyc, so
+/// what spyc wrote is waited for, not the terminal's end.
 #[test]
-fn a_spyc_ended_under_a_foreground_program_gives_the_terminal_back() {
+fn a_spyc_ended_while_a_program_has_the_terminal_gives_it_back() {
+    for signal in [Signal::TERM, Signal::HUP] {
+        for (keys, shown, _) in PROGRAMS {
+            let dirs = Dirs::new();
+            bind_a_program(&dirs);
+            let mut spyc = drawn(&dirs, &[]);
+            spyc.type_keys(keys);
+            spyc.wait_for("the program has it", shown);
+            send_signal(pid(&spyc), signal);
+            let mut ended = None;
+            eventually("spyc ends", || {
+                ended = spyc.child.try_wait().unwrap();
+                ended.is_some()
+            });
+            let status = i32::try_from(ended.unwrap().exit_code()).unwrap();
+            assert_eq!(status, 128 + signal.as_raw());
+            eventually("the terminal is given back", || {
+                let text = spyc.text();
+                text[text.rfind(shown).unwrap()..].contains("\x1b[?1049l")
+            });
+        }
+    }
+}
+
+/// A signal as a program was started, its terminal not yet all handed over, and in the
+/// middle of an undo: the undo is waited for, and leaves nothing.
+#[test]
+fn a_spyc_ended_as_it_starts_a_program_waits_for_its_undo() {
+    const STARTED: &str = "foreground.spawned";
+    for (keys, _, end_it) in PROGRAMS {
+        let dirs = Dirs::new();
+        bind_a_program(&dirs);
+        let thing = thing(&dirs, false);
+        removed(&dirs, &thing);
+        let points = format!("{UNDO},{STARTED}");
+        let pauses = pauses(&dirs, &points);
+        let env = [
+            ("SPYC_PAUSE", Path::new(&points)),
+            ("SPYC_PAUSE_DIR", &*pauses),
+            ("SPYC_END_UNTIMED", Path::new("1")),
+        ];
+        let mut spyc = drawn(&dirs, &env);
+        spyc.type_keys(b":undo\r");
+        let undo = held_at(pauses.join(UNDO));
+        spyc.type_keys(keys);
+        let started = held_at(pauses.join(STARTED));
+        end(&mut spyc, Some(Signal::TERM));
+        drop(started);
+        spyc.type_keys(end_it);
+        // Long enough for a spyc that doesn't wait to have gone.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(spyc.child.try_wait().unwrap().is_none(), "it left its undo");
+        drop(undo);
+        assert_eq!(spyc.exit().exit_code(), 128 + 15);
+        assert_eq!(names(&dirs.project), [] as [&str; 0]);
+    }
+}
+
+/// So does one with a program in an overlay's terminal.
+#[test]
+fn a_spyc_ended_under_an_overlay_gives_the_terminal_back() {
     let dirs = Dirs::new();
     let mut spyc = drawn(&dirs, &[]);
     spyc.type_keys(b";echo HE''LD; read line\r");
