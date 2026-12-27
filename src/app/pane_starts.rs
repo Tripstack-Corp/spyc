@@ -738,7 +738,8 @@ impl App {
 
     /// Put each landed pane in its tab's place. Whether any landed.
     pub(crate) fn apply_pane_starts(&mut self) -> bool {
-        let said = self.say_what_was_left();
+        let left = self.runtime.left_running.drain();
+        let said = self.say_what_was_left(left);
         let landed = self.runtime.pane_starts.drain();
         if landed.is_empty() {
             return said;

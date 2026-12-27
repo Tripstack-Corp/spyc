@@ -823,6 +823,12 @@ pub fn listed_in_a_save(place: Option<&Place>, manifest: &Manifest) {
 /// The mark at `path` says `said`.
 fn mark(path: &Path, said: &[u8]) -> std::io::Result<()> {
     let _changing = changing();
+    mark_held(path, said)
+}
+
+/// [`mark`], [`CHANGING`] held: every mark is written here but a failed
+/// start's last word ([`say_told`]).
+fn mark_held(path: &Path, said: &[u8]) -> std::io::Result<()> {
     crate::state::private::write(path, said).inspect_err(|e| {
         crate::spyc_debug!("jar start: {} unmarked: {e:#}", path.display());
     })

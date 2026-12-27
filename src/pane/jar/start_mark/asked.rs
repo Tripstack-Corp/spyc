@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use super::super::{SocketState, socket_state, tokens};
-use super::{Start, Starter, changing, path_in, remove, starter_in};
+use super::{Start, Starter, changing, mark_held, path_in, remove, starter_in};
 
 /// This spyc's marks made for an asking, by their paths: two askings under way
 /// may be of one jar, whose mark goes with the last of them.
@@ -80,8 +80,7 @@ fn marked(path: &Path) -> bool {
     let Ok(wrote) = serde_json::to_vec(&starter) else {
         return false;
     };
-    if let Err(e) = crate::state::private::write(path, &wrote) {
-        crate::spyc_debug!("jar asked: {} unmarked: {e:#}", path.display());
+    if mark_held(path, &wrote).is_err() {
         return false;
     }
     let mark = Asked {
@@ -135,7 +134,7 @@ impl Drop for AskedMarks {
                 continue;
             }
             match ours.before {
-                Some(before) => _ = crate::state::private::write(&path, &before),
+                Some(before) => _ = mark_held(&path, &before),
                 None => remove(&path),
             }
         }
