@@ -925,22 +925,13 @@ fn letting_go(dir: &Path) -> Vec<Program> {
 /// paths under `dir` as the catalogue's.
 fn leaving_a_job(dir: &Path) -> Vec<Program> {
     use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
+    let on_it = leaves_a_job_on_its_terminal();
+    let in_group = leaves_a_job_in_its_group(dir);
+    let variable = writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &dir.join("file"), dir);
     vec![
-        p(
-            "leaves_a_job_on_its_terminal",
-            leaves_a_job_on_its_terminal(),
-            Term,
-        ),
-        p(
-            "leaves_a_job_in_its_group",
-            leaves_a_job_in_its_group(dir),
-            Dir,
-        ),
-        p(
-            "writes_a_variable_leaving_a_job",
-            writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &dir.join("file"), dir),
-            Dir,
-        ),
+        p("leaves_a_job_on_its_terminal", on_it, Term),
+        p("leaves_a_job_in_its_group", in_group, Dir),
+        p("writes_a_variable_leaving_a_job", variable, Dir),
     ]
 }
 
@@ -950,42 +941,21 @@ fn jars(dir: &Path) -> Vec<Program> {
     use Ends::WithItsDirectory as Dir;
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
     let jar = Path::new("/bin/true");
+    let far = far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1");
+    let outliving = jar_outliving_its_end(&go, jar);
+    let on_go = jar_starting_on_go(&file, &go, dir, jar);
+    let numbering = jar_numbering_its_starts(&file, "true", jar);
+    let stopping = jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar);
+    let holding = ssh_holding_a_start(&dir.join("held"), &go, jar);
+    let answering = ssh_answering_on_go(&file, &go, jar);
     vec![
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
-        p(
-            "far_side_held",
-            far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),
-            Dir,
-        ),
-        p(
-            "jar_outliving_its_end",
-            jar_outliving_its_end(&go, jar),
-            Dir,
-        ),
-        p(
-            "jar_starting_on_go",
-            jar_starting_on_go(&file, &go, dir, jar),
-            Dir,
-        ),
-        p(
-            "jar_numbering_its_starts",
-            jar_numbering_its_starts(&file, "true", jar),
-            Dir,
-        ),
-        p(
-            "jar_stopping_its_spyc_once_saved",
-            jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar),
-            Dir,
-        ),
-        p(
-            "ssh_holding_a_start",
-            ssh_holding_a_start(&dir.join("held"), &go, jar),
-            Dir,
-        ),
-        p(
-            "ssh_answering_on_go",
-            ssh_answering_on_go(&file, &go, jar),
-            Dir,
-        ),
+        p("far_side_held", far, Dir),
+        p("jar_outliving_its_end", outliving, Dir),
+        p("jar_starting_on_go", on_go, Dir),
+        p("jar_numbering_its_starts", numbering, Dir),
+        p("jar_stopping_its_spyc_once_saved", stopping, Dir),
+        p("ssh_holding_a_start", holding, Dir),
+        p("ssh_answering_on_go", answering, Dir),
     ]
 }
