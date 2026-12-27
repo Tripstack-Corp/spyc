@@ -108,7 +108,10 @@ impl App {
                         .flash_error(format!("config: {}", warnings.join("; ")));
                 }
             }
-            Err(e) => self.state.flash_error(format!("config error: {e:#}")),
+            Err(e) => {
+                project.config.pane.agent_hud_home_unread = true;
+                self.state.flash_error(format!("config error: {e:#}"));
+            }
         }
     }
 
@@ -236,8 +239,8 @@ impl App {
 
     /// `~/.spycrc.toml`'s own `agent_hud` was edited, a newer word than what
     /// `:agent hud` said, for the projects opened after and the closed ones
-    /// opened again. One whose own file names a mode keeps what was said, as
-    /// an open one does.
+    /// opened again. One whose own file names a mode, or is broken and can't
+    /// say, keeps what was said, as an open one does.
     fn home_agent_hud_edited(&mut self) {
         self.state.agent_hud_said = None;
         let mut said: Vec<_> = (self.state.closed_projects.iter_mut())
@@ -249,7 +252,8 @@ impl App {
         }
         let files = crate::config::project_file::scan();
         for project in &mut said {
-            if !crate::config::project_file::names_agent_hud(&files, project.anchor()) {
+            let (home, label) = (project.anchor(), &project.label);
+            if !crate::config::project_file::may_name_agent_hud(&files, home, label) {
                 project.agent_hud = None;
             }
         }

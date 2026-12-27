@@ -161,14 +161,17 @@ pub fn broken(entries: &[Entry], path: &Path) -> Option<String> {
     }
 }
 
-/// Whether the one of `entries` that names `home` has an `agent_hud` too.
-/// `home` is taken as given, not looked up: its disk may not answer.
-pub fn names_agent_hud(entries: &[Entry], home: &Path) -> bool {
+/// Whether the one of `entries` that names `home` has an `agent_hud` too, as
+/// far as it can be told: with none naming it, a broken one called `label` is
+/// the project's and may. `home` is taken as given, not looked up: its disk
+/// may not answer.
+pub fn may_name_agent_hud(entries: &[Entry], home: &Path, label: &str) -> bool {
     let own = |e: &&Entry| matches!(&e.named, Named::Home(h) if h == home);
-    entries
-        .iter()
-        .find(own)
-        .is_some_and(|e| matches!(super::agent_hud::named_in(&e.path), Ok(Some(_))))
+    let broken = |e: &&Entry| matches!(e.named, Named::Broken(_)) && e.stem() == label;
+    let entry = entries.iter().find(own);
+    entry
+        .or_else(|| entries.iter().find(broken))
+        .is_some_and(|e| !matches!(super::agent_hud::named_in(&e.path), Ok(None)))
 }
 
 /// The user's file for the project anchored at `anchor`, in `dir`, made if
