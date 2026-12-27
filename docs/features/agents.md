@@ -281,9 +281,10 @@ skill has the full workflows, and an agent loads it when it needs them.
 
 **Staying current.** spyc offers a single `[Y/n]` update on startup when its
 embedded copy differs from what's installed — one prompt covering every host,
-naming the ones that are behind, and refreshing only those (accepting never
-silently adopts a host you never installed to). If hosts disagree about whether
-edits are at stake, the cautious warning wins. It only ever offers for an
+naming those it would write: each that has the skill and isn't up to date, one
+you edited included (accepting never silently adopts a host you never installed
+to). When any of them has your edits, the question says an update would replace
+them, whether or not that copy is behind. It only ever offers for an
 **already-installed** skill — install it explicitly once, and you're never
 nagged about a feature you didn't opt into. A decline is remembered against the
 skill's content, so spyc asks again when the skill itself changes, not on every

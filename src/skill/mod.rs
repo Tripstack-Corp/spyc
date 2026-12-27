@@ -83,47 +83,34 @@ impl Status {
     }
 }
 
-/// Whether one host's skill is worth offering an update for, and whether
-/// accepting would discard local edits.
+/// Whether spyc's own copy has moved on from the one a host has, so that an
+/// update is worth offering.
 ///
-/// Only an **already-installed** skill that has fallen behind qualifies: a user
-/// who never ran `--install-skill` is never nagged about a feature they didn't
-/// ask for.
+/// Only an **already-installed** skill qualifies: a user who never ran
+/// `--install-skill` is never nagged about a feature they didn't ask for. One
+/// edited with nothing newer to move to is no reason to ask either.
 #[must_use]
-const fn host_offer(status: &Status) -> Option<bool> {
-    match status {
-        // Behind, with local edits an update would discard — offer, and say so.
-        Status::Modified { stale: true, .. } => Some(true),
-        // Behind, nothing at risk.
-        Status::Stale { .. } => Some(false),
-        // No offer, for three different reasons: never installed (prompting
-        // would nag about a feature they never opted into), already current, or
-        // edited but with nothing newer to move to (overwriting their work for
-        // no gain).
-        Status::NotInstalled | Status::UpToDate { .. } | Status::Modified { stale: false, .. } => {
-            None
-        }
-    }
+const fn behind(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Stale { .. } | Status::Modified { stale: true, .. }
+    )
 }
 
 /// Whether startup should offer an update across all hosts, and whether
 /// accepting would discard local edits in any of them.
 ///
-/// One prompt covers every host — a single `[Y/n]` that refreshes whichever are
-/// behind, not one popup per agent. A remembered decline suppresses it until the
-/// skill content changes.
+/// One prompt covers every host: a single `[Y/n]` that writes the copy of each
+/// that has the skill, not one popup per agent. So an edited copy is warned of
+/// whether or not it is itself behind. A remembered decline suppresses the
+/// prompt until the skill content changes.
 #[must_use]
 pub fn startup_offer(statuses: &[(Host, Status)], declined: bool) -> Option<bool> {
-    if declined {
+    if declined || !statuses.iter().any(|(_, s)| behind(s)) {
         return None;
     }
-    let at_risk: Vec<bool> = statuses.iter().filter_map(|(_, s)| host_offer(s)).collect();
-    if at_risk.is_empty() {
-        return None;
-    }
-    // If ANY host has edits at stake the prompt must warn: when hosts disagree,
-    // the more cautious framing wins.
-    Some(at_risk.into_iter().any(|risk| risk))
+    let edited = |s: &Status| matches!(s, Status::Modified { .. });
+    Some(statuses.iter().any(|(_, s)| edited(s)))
 }
 
 /// An agent that discovers personal skills from a directory.
