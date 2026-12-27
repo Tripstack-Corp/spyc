@@ -306,6 +306,7 @@ impl Pane {
         self.bracketed_paste_enabled()
             && who.at_its_prompt()
             && !who.was_typed_ahead()
+            && !who.runs_a_line()
             && !who.is_behind_another(at.map(|job| job.group))
     }
 
