@@ -56,6 +56,7 @@ pub mod image;
 mod kitty_owner;
 mod link;
 pub mod listing;
+mod not_started;
 mod offsets;
 pub mod orphans;
 mod owner_word;
@@ -163,6 +164,7 @@ pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
+pub use not_started::{NoUsableJar, StillRuns, no_usable_jar};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
@@ -189,21 +191,6 @@ pub use whose::{Whose, whose};
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
 use ps_name::jar_name;
-
-/// No `spyc-jar` this session can start: none beside spyc, one that can't
-/// run, or another build's. Jars on, a tab fails with it, and spyc offers to
-/// run tabs without jars (`app::jarless`).
-#[derive(Debug)]
-pub struct NoUsableJar(pub String);
-
-impl std::fmt::Display for NoUsableJar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let hint = welcome::CHECK_INSTALL;
-        write!(f, "no usable spyc-jar: {}. {hint}", self.0)
-    }
-}
-
-impl std::error::Error for NoUsableJar {}
 
 /// The jar a start's record names, when it may still hold that program: its
 /// lock is held, or nothing can tell. The one question every start of a tab,
@@ -259,28 +246,6 @@ pub fn process_of(pid: u32) -> Option<JarProcess> {
         }),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
-}
-
-/// A start refused because the jar its record names may still hold its
-/// program.
-#[derive(Debug)]
-pub struct StillRuns(pub PathBuf);
-
-impl std::fmt::Display for StillRuns {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "its program may still run in its jar at {}; it wasn't started twice",
-            self.0.display()
-        )
-    }
-}
-
-impl std::error::Error for StillRuns {}
-
-/// Why a tab's start failed for no usable jar, when it did.
-pub fn no_usable_jar(e: &anyhow::Error) -> Option<&str> {
-    e.downcast_ref::<NoUsableJar>().map(|n| n.0.as_str())
 }
 
 /// The warning for a file of your own that turns jars off: running tabs

@@ -273,16 +273,7 @@ impl App {
                 let info = &tabs.tabs()[idx].info;
                 let owner = info.claim_owner.clone();
                 let owner_label = info.label.as_given(AsGiven::ScopeClaimOwner).to_owned();
-                // Opaque monotonic-ish id (one past the current max). Reuse after a
-                // full release is harmless — waiters key on paths, not id.
-                let claim_id = self
-                    .state
-                    .scope_registry
-                    .iter()
-                    .map(|c| c.id)
-                    .max()
-                    .unwrap_or(0)
-                    + 1;
+                let claim_id = next_claim_id(&self.state.scope_registry);
                 let claim = ScopeClaim {
                     id: claim_id,
                     owner: owner.clone(),
@@ -576,6 +567,12 @@ impl App {
             None => ctx.scheduler.disarm(super::Deadline::ScopeWait),
         }
     }
+}
+
+/// An id for a new scope claim: one past the highest. Reuse after a full
+/// release is harmless, since waiters key on paths and not on the id.
+fn next_claim_id(claims: &[crate::state::scope_registry::ScopeClaim]) -> u64 {
+    claims.iter().map(|c| c.id).max().unwrap_or(0) + 1
 }
 
 /// Resolve a `report_status` target tab index from its optional pane id (uuid)

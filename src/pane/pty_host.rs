@@ -346,21 +346,6 @@ impl PtyHost {
         Ok(host)
     }
 
-    /// A host around a program already running in a jar, or a stand-in's.
-    pub(crate) fn around_jar(j: super::jar::Jarred, size: (u16, u16)) -> anyhow::Result<Self> {
-        let reads = if j.is_final() {
-            None
-        } else {
-            Some(Self::reads()?)
-        };
-        let (jar, spawned) = jar_parts(j)?;
-        let mut host = Self::running(reads, spawned, size, false);
-        if let Some(jar) = jar {
-            host.set_jar(jar);
-        }
-        Ok(host)
-    }
-
     fn set_jar(&mut self, jar: JarFields) {
         self.jar = jar.signals;
         self.snapshots = jar.snapshots;
