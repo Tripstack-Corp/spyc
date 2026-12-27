@@ -244,6 +244,8 @@ pub(super) struct Claims<'a> {
     folders: HashMap<Option<PathBuf>, HashMap<PathBuf, Around<'a>>>,
     /// Made once a row leads elsewhere.
     within: Option<Within<'a>>,
+    /// Whether a glob starts outside any checkout.
+    globs_outside: bool,
 }
 
 impl<'a> Claims<'a> {
@@ -251,11 +253,13 @@ impl<'a> Claims<'a> {
         let named = held
             .iter()
             .flat_map(|&(owner, covers)| covers.named.iter().map(move |cover| (owner, cover)));
+        let mut all = held.iter().flat_map(|(_, covers)| &covers.all);
         Self {
             named: named.collect(),
             starts: Starts::new(held),
             folders: HashMap::new(),
             within: None,
+            globs_outside: all.any(|cover| matches!(cover, Cover::Glob { root: None, .. })),
         }
     }
 
@@ -317,7 +321,30 @@ impl<'a> Claims<'a> {
         let within = self.within.as_ref()?;
         let repo = at.repo.as_ref().filter(|_| !at.is_checkout());
         let repo = repo.and_then(|(shared, path)| within.repo.get(&(shared.as_path(), path)));
-        both(within.real.get(at.real.as_path()).copied(), repo.copied())
+        let who = both(within.real.get(at.real.as_path()).copied(), repo.copied());
+        if repo.is_none() || !self.globs_outside {
+            return who;
+        }
+        self.from_outside(at, who)
+    }
+
+    /// `who` and, for each file under `at` that a claim names in another
+    /// checkout, everyone on it here: a glob from outside any repository is on
+    /// it by its real path.
+    fn from_outside(&mut self, at: &Place, mut who: Option<Who<'a>>) -> Option<Who<'a>> {
+        for &(_, cover) in &*Rc::clone(&self.named) {
+            if who == Some(Who::Several) {
+                break;
+            }
+            if let Cover::Under(place) = cover
+                && let (Some((shared, path)), Some((own, dir))) = (&place.repo, &at.repo)
+                && shared == own
+                && let Ok(inside) = path.strip_prefix(dir)
+            {
+                who = both(who, self.on(&at.join(inside)));
+            }
+        }
+        who
     }
 
     fn read_within(&mut self) -> Within<'a> {
