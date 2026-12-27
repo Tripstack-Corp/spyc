@@ -2,234 +2,215 @@
 
 Part of spyc's [feature reference](../../FEATURES.md). What the mouse does in spyc. Its settings, and what text selection costs in each terminal, are on the [mouse configuration page](../config/mouse.md).
 
-With mouse reporting on, the wheel scrolls whatever is under the pointer,
-left-click focuses that region (and clicks through to a mouse-aware agent),
-middle-click pastes (a clipboard tool that hangs reports itself instead of
-freezing spyc), and right-click opens the menu of what it lands on. **Costs
-native click-drag text selection while on** (hold Shift to select anyway —
-Option/Fn on iTerm2);
-`:mouse off` gives it back immediately, no restart, and survives a config
-reload (`:mouse auto` returns to following the config). Default **on**
-(`[mouse] capture`; `capture = false` turns it off permanently). `^a u`
-quick-select and `y` in the pager are the mouse-free yank paths.
+The mouse works everywhere in spyc, whichever part has the keyboard:
+
+- The **wheel** scrolls what is under the pointer.
+- A **left click** gives that part the keyboard. In the pane, the click also reaches
+  a program that uses the mouse.
+- A **middle click** pastes. If your clipboard tool stops answering, spyc says so
+  and goes on.
+- A **right-click** opens the menu of what it lands on.
+
+While the mouse is on, your terminal can't select text on its own. Hold **Shift**
+to let it (**Option** or **Fn** in iTerm2), or type `:mouse off`. To copy with no
+mouse, use `^a u` in the pane or `y` in the pager.
+
+## Click
+
+- **A pane tab:** goes to that tab.
+- **A project on the status bar:** goes to it, as `Space N` does. If the bar is too
+  short to show them all, it shows a count, such as `2/4`. Click that to list the
+  projects, as `Space j` does.
+- **A folder in the status bar's path:** goes up to it, as `u` does, with the cursor
+  on the folder you came from. `/` is the root and `~` your home directory. The
+  folder you are in does nothing, and nor does a name cut short to fit.
+- **The agent on the status bar:** gives the pane the keyboard.
+- **The session's name on the status bar:** opens the `:` line with `name` and that
+  name on it, to rename the session.
+- **`⚠N` on the status bar:** opens `:stderr`, the log of what spyc's stderr
+  received.
+- **The background tasks' tags:** opens the task viewer on the newest task, as `gB`
+  does. The tags are `[N●]` on the divider, or `bg:` on the status bar when no pane
+  is open.
+- **The `y` or the `n` of a question's `[y/N]`:** answers it, as the key does. In a
+  pop-up, click any key it shows, such as `[y]` or `[Esc]`. A click anywhere else
+  leaves the question open, and the screen's border pulses so that you see it. A
+  question you answer with `Enter`, such as removing a worktree, needs the keyboard.
+- **Beside a pager** that is a box in the middle of the screen: closes it, as `q`
+  does, and nothing else. The box's border and title don't close it.
+- **A file row, twice:** see [Select and copy](#select-and-copy).
+
+To move a project, drag its label along the status bar, as `:order` does. The press
+goes to that project, and the other labels make room as you drag. Let go where you
+want it. Drag it back to undo. You can't drag the count.
+
+## Scroll
+
+Over a file list the wheel moves the cursor, and over a pager it scrolls the text.
+Over the pane it depends on the program:
+
+- **vim, htop and other programs that use the mouse** get the wheel themselves. So
+  does claude in `/tui fullscreen`.
+- **agy scrolls its own output.**
+- **codex** can't scroll its chat, so the wheel uses its transcript, the view `^T`
+  opens. A few ticks up open it. Then the wheel moves by lines, or by pages if you
+  keep going. A scroll down never opens it, and a scroll down at its end
+  closes it again. The wheel can't bring back an old prompt.
+- **claude in its default mode, and a shell:** a few ticks up open spyc's own
+  scrollback, as `^a v` does.
+
+To change what happens for the last two, set
+[`pane_scroll_view`](../config/mouse.md#the-wheel-over-an-agent-pane_scroll_view).
+
+## Select and copy
+
+Drag to select, and let go to copy.
+
+- **In a pane,** the pane holds still while you drag, even if an agent is writing. It
+  catches up when you let go. A click there still reaches the agent. The highlight
+  stays until the pane shows something new or you type.
+- **In a program that uses the mouse,** such as vim or htop, a plain drag goes to the
+  program. **Ctrl+drag** selects through spyc in any pane, also where the program
+  can't select, such as Codex's queued questions. Hold Ctrl when you press. See
+  [Selecting text](../config/mouse.md#selecting-text) for what your terminal must
+  allow.
+- **In the file list,** you copy the names of the rows. Hold **Ctrl** when you press
+  to copy absolute paths. A click on one row copies its name. A drag never changes
+  your picks.
+- **On a line of spyc's own,** you copy the part you drag over, such as a branch
+  name. This works on the status bar, the divider, the prompt row, the activity
+  monitor and the agent strip. On the status bar, start on text that a click does
+  nothing with. A click copies nothing, and a message stays up after you copy part of
+  it.
+- **In a pager,** you copy the text alone, never the line numbers, times, marks or
+  border. If you let go over the line numbers, the selection goes to the start of that
+  row. The title says how many lines you copied. In a Markdown file, `m` chooses
+  whether you copy the page as shown or its source.
+
+A double-click does more:
+
+- **Double-click a file row** to open it, as `Enter` does. A directory opens, a file
+  opens in the pager and an image fills the screen.
+- **Double-click the status bar, the divider or the prompt row** to copy the whole
+  line, such as an error with all its causes. spyc adds ` (copied)` to a message, but
+  never copies that.
+- **Double-click the agent strip** to see where its figures come from, as
+  `:agent hud dump` does.
 
 ## Right-click: the menu of what's under it
 
-- **On a file row**, the cursor moves there and that entry's menu opens: open,
-  edit, pick, copy, move, remove, its git views, send it to the pane, and the
-  rest, as `.` opens it from the keyboard. A Makefile's menu (`GNUmakefile`,
-  `makefile` or `Makefile`) starts with `make target …`, which opens the make
-  menu of its targets; a click on a target runs it ([Make
-  targets](shell.md#make-targets)). A file an agent [has
-  claimed](../AGENT_ORCHESTRATION.md#inspecting-it) starts with a row that
-  goes to that agent's tab. Inside a mounted archive the menu ends
-  with `:archive write` and `:archive discard`, while it has changes, and
-  `:archive unmount` ([Archives](archives.md)).
-- **On the pane**, while its program runs, the pane takes the keyboard and
-  the active tab's menu opens: restart, suspend, fork, rename, close, zoom, scroll back, and the
-  rest, as `^a .` opens it.
-- **On a pane tab's label**, spyc switches to that tab, as a left click does,
-  and opens its menu.
-- **On the pane divider, off the tab labels and the task tags** (past the
-  last tab, or on the cwd), the pane takes the keyboard and the `pane tabs` menu opens: new tab,
-  next and previous tab once there are two, zoom, grow and shrink.
-- **On the background tasks' tags** (`[1●]` on the divider, or the status
-  bar's `bg:1●` with no pane open), the `tasks` menu opens: the task viewer
-  (`gB`), then each task by its command, with the `:fg N` that brings it
-  back. A click on a task's row brings it back as the live capture, as
-  `:fg N` does. While a capture is live only the task viewer is offered,
-  since `:fg` would refuse.
-- **On the split's divider**, the `split` menu opens: flip its height, focus
-  the left or right column, and dim the inactive one, then close the split
-  beside a preview, or close the second commander beside one. The keyboard
-  stays where it was.
-- **On an open pager**, the pager takes the keyboard and its menu opens,
-  titled with the pager's title. A running `!` capture's menu, opened
-  anywhere on screen, offers background (`^Z`), interrupt (`^C`) and kill
-  (`^\`). The task viewer (`gB`) offers what applies to its task: interrupt,
-  bring it to the foreground or move it to a pane tab (`:fg N` and
-  `:task-to-pane N`, typed from the file list once the pager is closed,
-  since in a pager `:` jumps to a line), pause or continue (`S`, `C`), for
-  a detached one take back (`C`) or drop (`:task-drop N`), and
-  step to the next or previous task (`]t`, `[t`). Any other pager, a
-  `^a v` scrollback or a `D` file among them, offers save (`s`) where its
-  text can be saved, and close (`q`). Other full-screen views (the finder,
-  quick select, harpoon, the image views) keep the right-click to
-  themselves.
-- **On the status bar:**
-  - **A project**, between its chevrons, goes to that project, as a left click does, and
-    opens its menu: close it (`Space x`, while another is open), jump to its
-    home (`Space p`, once it has one), make the current directory its home
-    (`Space P`), then the open projects' rows: the list (`Space j`), a new
-    project (`Space n`), the next and previous (`Space ]`, `Space [`, while
-    several are open) and the agent that needs you (`Space !`, while one
-    waits). With one project open, its segment opens the same menu, less
-    close and stepping.
-  - **The collapsed count** (`2/4`, where the bar is too short for every
-    project) opens the open projects' rows alone.
-  - **The git segment** offers the worktree list, a new worktree and, at the
-    root of a clean linked worktree no session has claimed, deleting it
-    (`Space w l`, `n`, `d`), `gd` while the repo has changes, and `gM`,
-    the whole branch's changes since it left its base ([Pager](pager.md)).
-  - **The agent segment** gives the pane the keyboard and opens its active
-    tab's menu, as `^a .` does.
-  - **The session segment** offers the session's info (`Space s`) and
-    renaming it (`:name`): that row opens the `:` line holding `name` and
-    the session's name, the cursor after it, as though you had typed them.
-    From there it is an ordinary `:` line: edit the name and press `Enter`
-    to rename the session, or back out as from any other.
-- **Anywhere else** (blank list space, the rest of the status bar, the prompt
-  row, the agent strip, or the divider while the prompt row has its place),
-  the leader menu opens.
-
-Each row shows the key that does the same, so the menu teaches it: your own
-where you have [bound one](../config/keymap.md), and none where a binding of
-yours took the default's first key, even if a second default still works. A row
-shown with `(list)` works from the file list, since in the pane the key
-would be typed into the agent. `↑` and `↓` highlight a row and `Enter` fires
-it; `Esc` closes the menu. A menu too tall for the screen flows into columns,
-and `←` and `→` move the highlight to the row on the same line of the column
-to the left or right, or to that column's last row where it ends sooner. They
-stop at the outer columns, and in a menu of one column they do nothing. Any
-other key closes the menu and then does what it always does, so typing a row's
-key does what the row says, and from the pane a letter still reaches the agent,
-while `?` opens the list of every key, as the title says. The make menu is the
-exception: a character typed there filters its targets
-([Make targets](shell.md#make-targets)). In a pager's menu every other key is
-the pager's, `?` too: in a running capture it is typed into the command,
-while the arrows stay with the menu for as long as it is open. A row appears
-only where its action applies: no `e` on a directory, no harpoon outside a
-repo or a project home, no suspend on a shell tab, no fork before an agent tab
-has a conversation, no pause on a paused task, and inside an archive no row
-the archive refuses.
-
-iTerm2 keeps a plain right-click for its own menu, so hold **⌃** while you
-right-click there; spyc reads a right-click with any modifier the same.
+iTerm2 keeps a plain right-click for itself, so hold **⌃** while you right-click
+there.
 [Which right-click reaches spyc](../config/mouse.md#which-right-click-reaches-spyc)
-has each terminal measured.
+has other terminals.
 
-## Open menus
+A file row, the pane, its divider and a pager also take the keyboard when you
+right-click them.
 
-While a which-key menu is open (the leader from a right-click, or a chord
-you are part-way through), a click anywhere outside it closes it and does
-nothing else, so the next key you type is an ordinary key again. A click on
-the menu reaches nothing beneath it: not the list, and not the agent in the
-pane.
+- **A file row:** the cursor moves there and the entry's menu opens, as `.` does. You
+  can open, edit, pick, copy, move or remove it, see its git changes, send it to the
+  pane and more. Some files have rows of their own:
+  - A Makefile (`GNUmakefile`, `makefile` or `Makefile`) has `make target …`, which
+    opens the [make menu](shell.md#make-targets). Click a target to run it.
+  - A file [an agent has claimed](../AGENT_ORCHESTRATION.md#inspecting-it) has a row
+    that goes to that agent's tab.
+  - Inside an [archive](archives.md), the menu ends with `:archive unmount`, and
+    with `:archive write` and `:archive discard` while there are changes.
+- **The pane,** while its program runs: the active tab's menu, as `^a .` opens it. You
+  can restart, suspend, fork, rename or close the tab, zoom, scroll back and more.
+- **A pane tab's label:** goes to that tab and opens its menu.
+- **The pane divider,** past the last tab or on the directory: the `pane tabs` menu.
+  You can open a new tab, go to the next or previous one, zoom, grow and shrink.
+- **The background tasks' tags** (`[1●]`, or `bg:1●` with no pane open): the `tasks`
+  menu. It has the task viewer (`gB`) and each task. Click a task to bring it back, as
+  `:fg N` does. You see only the task viewer while a `!` command runs in the pager.
+- **The divider of a split:** the `split` menu. You can change its height, go to the
+  left or right column, dim the one you aren't in and close the preview or column
+  `b`.
+- **An open pager:** a menu with the pager's title. See [below](#in-a-pager).
+- **A part of the status bar:** see [below](#on-the-status-bar).
+- **Anywhere else** opens the leader menu.
 
-The same holds for an entry's or a tab's menu, and the wheel beside one
-closes it too, rather than move the cursor off the entry it names.
+A full-screen view, such as the finder, quick select, harpoon or an image, does
+nothing with a right-click.
 
-Click a row to do what its key does. An action row fires and the menu closes;
-a submenu row, such as the leader's `worktree`, opens that menu; a range row,
-such as `1-9`, stands for several keys, so it names them and stays open for
-you to type one. A count typed first (`3`, then `d`) reaches the row you click,
-as it would the key.
+### On the status bar
 
-Once a row fires by a click or by `Enter`, the prompt row names its key, such
-as `gg  top of column` or `^a n  next pane tab`, so it can be
-typed next time. A row fired by its own key names nothing, and when the action
-says something itself, its key goes in front of the message, which keeps its
-place: `^a z · zoom: pane (^a z to exit)`, or an error as an error.
+- **A project:** goes to it and opens its menu. You can close it (`Space x`), go to its
+  project home (`Space p`) or make the current directory its project home
+  (`Space P`). Then come the rows for all projects: list them (`Space j`), open one
+  (`Space n`), go to the next or previous (`Space ]`, `Space [`) and, while an agent
+  waits, go to the agent that needs you (`Space !`). With one project open, there is
+  no row to close it or to go to another.
+- **The count of projects** (`2/4`): the rows for all projects alone.
+- **The git part:** list the worktrees (`Space w l`) or make one (`Space w n`), see
+  the changes (`gd`, when there are any) and see the whole branch's changes since it
+  left its base (`gM`, see [Pager](pager.md)). At the root of a linked worktree with
+  no changes that no session has claimed, you can also delete it (`Space w d`).
+- **The agent:** gives the pane the keyboard and opens the active tab's menu.
+- **The session:** see its info (`Space s`) or rename it (`:name`). To rename, spyc
+  opens the `:` line with `name` and the session's name on it. The line isn't run
+  until you press `Enter`.
 
-The hint fades as you learn the key: once you have fired an action by its key
-three times, a click on its row no longer names it. Only the key counts, a key
-typed while the menu is open included, and a click never does, so clicking a
-row can't silence what it teaches. A pager's keys count too: after three `q`s,
-a click on a pager menu's "close the pager" no longer names `q`. What you have
-learned is yours, kept across runs and projects: `:hints` lists the actions
-and pager rows whose hint has faded, and `:hints reset` brings every hint
-back. The menus themselves never fade; each row keeps
-its key. The key that opens one is among those the idle prompt row shows; where
-the row is too narrow to show it, or a zoomed pane has the row, the status bar
-ends with `. menu` until you first open an object's menu. `[ui] menu_hints` sets how many presses it
-takes, or keeps the hints for good, or turns them off, and `:hints off` turns
-them off for this run ([configuration](../../CONFIGURATION.md)).
+### In a pager
 
-## Selecting and copying
+- **A running `!` command:** move it to the background (`^Z`), interrupt it (`^C`) or
+  kill it (`^\`). Right-click anywhere on the screen.
+- **The task viewer** (`gB`): what its task allows. You can interrupt it, bring it
+  back (`:fg N`), move it to a pane tab (`:task-to-pane N`), pause or continue it
+  (`S`, `C`) and go to the next or previous task (`]t`, `[t`). If the task is
+  detached, you can take it back (`C`) or drop it (`:task-drop N`). To type one of
+  the `:` commands yourself, close the pager first, since `:` in a pager goes to a
+  line.
+- **Any other pager,** such as `^a v` or a `D` file: save (`s`), where its text can be
+  saved, and close (`q`).
 
-- **Drag in an agent tab, or in a pane whose child ignores the mouse, to
-  select its text**; release copies it. The text stays put while you drag,
-  even with the agent streaming, and a click there still reaches the agent.
-  **Ctrl+drag selects through spyc in any live pane**, including
-  Codex's queued questions and other surfaces whose child cannot select text.
-  Hold Ctrl when pressing; spyc owns the whole gesture even if you release Ctrl
-  first. The pane holds still while you drag, with its program running behind
-  it, and catches up when you release and the text is copied. An ordinary drag
-  in any other mouse-aware child (vim, htop) keeps reaching the child. The highlight stays only
-  while the pane still shows what you copied; new output or input clears it.
-  Ctrl+click behaviour and host-terminal forwarding preferences are documented
-  in [the selection caveats](../config/mouse.md#selecting-text).
-- **Double-click a file row to open it**, as `Enter` does: a directory is
-  gone into, and a file opens in the pager (an image full-screen). This works
-  in either column.
-- **Drag in the file list to select rows; release copies their names** — hold
-  **Ctrl** while pressing to copy absolute paths instead. The highlight stays
-  up after the copy. Distinct from picks: a drag never changes what the next
-  file operation acts on.
-- **Drag across any chrome row to select part of it** — the status line, the
-  divider/tab line, the prompt row (a flash, the `:` command line, an armed
-  chord) and the activity HUD. Release copies exactly those columns, so you can
-  take just a branch name, an agent session id, a custom tab name or an error
-  message without the rest of the line. A click that doesn't move copies
-  nothing, and copying part of a flash leaves the message intact.
-- **Double-click a chrome row to take the whole line** — a flashed error with
-  its whole `source()` chain, the status line, a divider. That's the copy you
-  want when the line is one thing rather than a list of them, and it doesn't
-  ask you to drag a full terminal width accurately. Copying the same row twice
-  gives the same text both times: the ` (copied)` confirmation is spyc's own
-  marker and never reaches the clipboard.
-- **Drag in a pager to select text; release copies it** and the pager title
-  reports the line count. Works the same full-screen or popped-up, and copies
-  the content only — never the line-number or time gutter, the
-  whitespace/line-break markers, or the border. Letting go over a gutter
-  selects to the start of that row, as letting go left of the pager does. In
-  a Markdown view `m` chooses what you get: rendered prose, or the raw source.
-  A click that doesn't move stays a click.
+## Use an open menu
 
-## Clicking and scrolling
+Click a row, or move to it with `↑` and `↓` and press `Enter`. `Esc` closes the menu.
+You see a row only where it applies. For example, there is no `e` on a directory, no
+harpoon outside a repo or a project home, no suspend on a shell tab, no fork before
+an agent has a conversation, no pause on a paused task, and nothing that an archive
+refuses.
 
-- **Click a pane tab to switch to it.**
-- **Click a project on the status bar to go to that project**, as
-  `Space N` does, anywhere between the chevrons either side of its label, or the collapsed count (`2/4`) to list the projects, as
-  `Space j` does; the prompt row names that key, as a menu row's click does,
-  until you have learned it. A click on the agent segment gives the pane the
-  keyboard, and one on the session's name opens the `:` line holding `name`
-  and that name, to rename the session.
-  The rest of the bar is text to select.
-- **Drag a project's label along the status bar to move it**, as `:order`
-  does. The press goes to that project, and the labels make room as you
-  drag, so the bar shows where it will land; let go and it stays there.
-  Drag it back to undo. The collapsed count (`2/4`) can't be dragged.
-- **Click beside the pager to close it**, as `q` does, when it opens as a
-  box in the middle of the screen: a file you opened, `?` help, `:grep`, a
-  git view. The click only closes the pager; it doesn't also act on what's
-  beneath. A click on the box's border or title leaves it open.
-- **Click a folder in the status bar's path to go up to it**, as `u` does
-  that many times, with the cursor on the folder you came from. A leading
-  `/` is the root and `~` your home. The folder you're in, and a name the
-  bar cut short to fit, go nowhere, and a drag that starts off a folder's
-  name still selects the bar's text.
-- **Click the status bar's `⚠N` to open `:stderr`**, the log of what spyc's
-  stderr received.
-- **Click the `y` or the `n` of a prompt's `[y/N]` to answer it**, as
-  typing the letter does: restarting or closing a running tab, closing a
-  project, removing files, mounting a large archive, and the other
-  single-key confirms. A consent's pop-up takes a click on its `[y]` or
-  `[n]`, and a startup-tab list's on `[Esc]`. A click anywhere else leaves
-  the prompt up and pulses the screen's border, so the question is seen. A prompt you finish with `Enter`, such as removing a
-  worktree, still wants the keyboard.
-- **Click the background tasks' tags to open the task viewer**, as `gB`
-  does, on the newest task: the `[N●]` tags on the divider, or the status
-  bar's `bg:` with no pane open. The viewer names `gB` until you have
-  learned it.
-- Over an agent pane the wheel scrolls in whatever way that agent can:
-  **claude** and **agy** scroll their own output; **codex**'s main chat view
-  doesn't scroll, so the wheel drives its `^T` transcript overlay instead —
-  opening it after a few consecutive ticks UP (`[mouse] pane_scroll_view`,
-  configurable to stay closed or to use spyc's own `^a v` history instead),
-  then scrolling by line, escalating to a page jump under a sustained gesture.
-  Scrolling DOWN never opens it — that gesture is trying to reach the live
-  buffer, not leave it. Scrolling down while already at the bottom exits the
-  transcript (`q`). Outside the transcript, the same keys only move the draft
-  cursor (codex keeps history recall on `^R`, so the wheel can't recall a past
-  prompt).
+- **A row that opens another menu,** such as `worktree` in the leader menu, opens it.
+- **A row for several keys,** such as `1-9`, tells you the keys and stays open. Type
+  the one you want.
+- **A count:** you can type a count first, as in `3` and then a click on `d`.
+- **A tall menu** flows into columns. `←` and `→` move to the same line of the
+  next column, or to its last row, and stop at the outer columns.
+
+A click outside the menu closes it and does nothing else. Nothing under the menu gets
+your clicks. The wheel closes the menu of a file, a tab or another thing you
+right-clicked. Beside the leader menu or the menu of a chord, it scrolls and the menu
+stays.
+
+Any other key closes the menu and then does what it always does. So the key on a row
+does what the row says, a letter typed in the pane still reaches the agent, and `?`
+lists every key. There are two exceptions:
+
+- In the make menu, a letter filters the targets.
+- In a pager's menu, keys go to the pager, `?` too. If a `!` command is running, they
+  are typed into the command.
+
+### Learn the keys
+
+Each row shows the key that does the same. If you
+[bound your own key](../config/keymap.md), it shows yours. If you gave the usual key
+another job, the row shows no key, even if a second key still works. A key with `(list)` works from the file list.
+
+After you click a row or press `Enter` on it, the prompt row names its key, such as
+`gg  top of column` or `^a n  next pane tab`. If the action has a message of its own,
+the key comes first: `^a z · zoom: pane (^a z to exit)`. A click on a project or on
+the tasks' tags names its key too.
+
+Once you have used an action's key three times, spyc stops naming it. Clicks don't
+count, and the rows keep their keys. spyc remembers this across runs and projects.
+`:hints` lists the keys you have learned, and `:hints reset` starts again.
+
+Until you open your first menu, spyc shows the key for it: on the prompt row, or as
+`. menu` at the end of the status bar when the prompt row has no room or a zoomed
+pane covers it.
+
+`[ui] menu_hints` keeps the hints for good, turns them off or changes the three
+([configuration](../../CONFIGURATION.md)). `:hints off` turns them off until spyc ends.
