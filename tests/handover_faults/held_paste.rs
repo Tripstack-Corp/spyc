@@ -18,11 +18,13 @@ struct Shell {
 }
 
 impl Shell {
-    fn open(shell: &str, zshrc: &str) -> Self {
+    /// With its tab in a jar or not: without one, spyc itself asks the terminal
+    /// who is in front.
+    fn open(jars: bool, shell: &str, zshrc: &str) -> Self {
         let world = World::new();
         CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
         let home = world.home("ha", 0);
-        let tabs = format!("[pane]\njars = true\ntabs = [{shell:?}]\n");
+        let tabs = format!("[pane]\njars = {jars}\ntabs = [{shell:?}]\n");
         std::fs::write(home.join(".spycrc.toml"), tabs).unwrap();
         std::fs::write(home.join(".zshrc"), zshrc).unwrap();
         for fifo in ["go", "on"] {
@@ -98,8 +100,17 @@ impl Shell {
 /// the lines wait for its next prompt, which they are put on.
 #[test]
 fn lines_pasted_behind_a_command_typed_ahead_dont_run() {
+    pasted_behind_a_command_typed_ahead(true);
+}
+
+#[test]
+fn lines_pasted_behind_a_command_typed_ahead_dont_run_without_a_jar() {
+    pasted_behind_a_command_typed_ahead(false);
+}
+
+fn pasted_behind_a_command_typed_ahead(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open("zsh", "echo x > $BEGAN\n: < $GO\nPROMPT='P1%# '\n");
+    let sh = Shell::open(jars, "zsh", "echo x > $BEGAN\n: < $GO\nPROMPT='P1%# '\n");
     sh.wrote("began", "x\n");
     sh.a.type_keys(b"echo y > $BEGAN; cat $ON\r");
     sh.a.type_keys(LINES);
@@ -121,8 +132,17 @@ fn lines_pasted_behind_a_command_typed_ahead_dont_run() {
 /// a zsh. That bash itself still never did.
 #[test]
 fn what_macoss_bash_runs_lets_no_later_lines_in() {
+    back_in_macoss_bash(true);
+}
+
+#[test]
+fn what_macoss_bash_runs_lets_no_later_lines_in_without_a_jar() {
+    back_in_macoss_bash(false);
+}
+
+fn back_in_macoss_bash(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open("/bin/bash --norc", "PROMPT='P1%# '\n");
+    let sh = Shell::open(jars, "/bin/bash --norc", "PROMPT='P1%# '\n");
     sh.shows("bash-3.2$");
     let commit = "git init -q g; git -C g -c user.name=a -c user.email=a@b commit --allow-empty";
     for (at, (runs, up, leaves)) in [
@@ -151,8 +171,17 @@ fn what_macoss_bash_runs_lets_no_later_lines_in() {
 /// runs, before an editor and after.
 #[test]
 fn a_zsh_that_is_up_never_holds_a_paste() {
+    pasted_in_a_zsh_that_is_up(true);
+}
+
+#[test]
+fn a_zsh_that_is_up_never_holds_a_paste_without_a_jar() {
+    pasted_in_a_zsh_that_is_up(false);
+}
+
+fn pasted_in_a_zsh_that_is_up(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     for (at, name) in ["got", "ran"].into_iter().enumerate() {
         let cat = format!("echo {at} > $BEGAN; cat > ${}\r", name.to_uppercase());
