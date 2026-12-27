@@ -2,87 +2,97 @@
 
 Part of [Configuring spyc](../../CONFIGURATION.md).
 
-spyc's theme is 24-bit truecolor. Terminals that can't parse `\x1b[38;2;r;g;bm`
-drop it wholesale — you get no colour and no highlight. The worst offender is
-macOS's **bundled GNU screen 4.00.03** (frozen at pre-GPLv3, from 2006), which
-also mangles the powerline/emoji glyphs.
+spyc draws in 24-bit colour, also called truecolor. Some terminals can't: they
+drop the colours, so spyc shows no colour and no highlight. spyc works out what
+your terminal can do. If it gets that wrong, or you want no colour, this page
+tells you what to set.
 
-| value | behavior |
+## Choose the depth
+
+Set `color_depth` under `[layout]` in `~/.spycrc.toml`:
+
+| value | what spyc draws |
 |-------|----------|
-| `auto` (default) | 256 inside GNU screen; else truecolor when `$COLORTERM` advertises `truecolor`/`24bit` or, with no claim there, when the terminal says it draws 24-bit colour; else 256 |
-| `truecolor` | always emit 24-bit RGB |
-| `256` | quantize every color to the nearest xterm-256 index |
+| `auto` (default) | 24-bit colour when `$COLORTERM` is `truecolor` or `24bit`, or when that says nothing and the terminal tells spyc it can. Otherwise, and always inside GNU screen, 256 colours |
+| `truecolor` | always 24-bit colour |
+| `256` | each colour as the nearest of the terminal's 256 |
 
-When not truecolor, the finished frame is remapped once before it's written, so
-**all** colours degrade — theme, syntax highlighting, diffs, and ANSI passthrough.
-`--color auto|truecolor|256` overrides the config for a single run.
+To choose for one run, start spyc with `--color auto`, `--color truecolor` or
+`--color 256`.
+
+The depth applies to everything on the screen: spyc's own colours, syntax
+highlighting, diffs and what programs in panes print. Without 24-bit colour, the
+🌶️ in the status bar becomes a red block, since old terminals garble the emoji.
 
 ## No colour: `NO_COLOR`
 
-With [`NO_COLOR`](https://no-color.org) set to anything but nothing, spyc starts
-in mono and draws no colour at all: not in its own frame, in highlighted code or
-in what a program in a pane prints. Bold, dim and reverse video stay, and what a
-background marks is in reverse video. A mark on something already marked, such as
-the edit cursor in the `!?` history or a drag over a search hit, is drawn plain
-and underlined, so it still shows. An agent that finished is marked `◊`, not the
-teal `■`, to tell it from one that needs you.
+With [`NO_COLOR`](https://no-color.org) set to anything but an empty value, spyc
+starts with no colour at all, in its own display, in highlighted code and in
+panes. Press `C` to turn the colours on, and again to turn them off, for the rest
+of the run.
 
-A program that paints its whole screen in a background, as vim does with many
-colour schemes, is drawn plain, and what differs from that background is in
-reverse video: its selected row, its status line. If a quarter of its screen or
-more has no background, every background it paints is in reverse video instead.
-Either way, two backgrounds side by side look the same unless one of them is the
-screen's own. The scrollback (`^a v`) puts every background in reverse video.
+Bold, dim and reverse video stay. What had a background colour is in reverse
+video. Two marks look different:
+
+- A mark on something already marked is plain and underlined, so it still shows.
+  Examples are the edit cursor in the `!?` history and a drag over a search hit.
+- An agent that finished is `◊`, not the teal `■`, so you can tell it from one
+  that needs you.
+
+Some programs paint their whole screen in one background, as vim does with many
+colour schemes. spyc draws that background plain. What differs from it is
+in reverse video, such as vim's status line or a selected row. If
+a quarter or more of its screen has no background, spyc puts every background in
+reverse video instead. Either way, two backgrounds side by side look the same
+unless one of them is the screen's own. The scrollback (`^a v`) puts every
+background in reverse video.
 
 The first of these that applies wins:
 
 1. `--color truecolor` or `--color 256`: colour, at that depth.
 2. `color_depth = "truecolor"` or `"256"`: the same.
 3. `NO_COLOR`: no colour.
-4. `auto`: colour, at the depth the table above gives.
+4. `auto`: colour, at the depth in the table above.
 
-`auto` names no depth, so neither `--color auto` nor `color_depth = "auto"`
-overrides `NO_COLOR`, and nor does a `[colors]` table. `C` turns the colours on,
-and off again, for the rest of the run. A session you attach to follows the
-terminal you attach from.
-
-## GNU screen
-
-`auto` drops to 256 whenever it's running inside screen (`$STY` set), *even if
-`$COLORTERM=truecolor`* — screen inherits that claim from the outer terminal but
-doesn't render 24-bit SGR (macOS's bundled 4.00.03 can't at all; 5.x needs
-`truecolor on`, off by default), so trusting it leaves you colourless. If you've
-turned `truecolor on` in a modern screen, force it back with
-`color_depth = "truecolor"`. tmux is unaffected — it renders RGB and keeps
-truecolor.
+So `auto` doesn't override `NO_COLOR`, and nor does a `[colors]` table.
 
 ## Over SSH
 
-OpenSSH forwards `TERM` but not `COLORTERM`, so a spyc started in an SSH login
-finds no claim. With `auto` it then asks the terminal as it starts, and draws in
-truecolor when the terminal says it can. These answer: spyc's own pane, Ghostty,
-iTerm2, kitty, WezTerm, xterm, foot, GNOME Terminal and other VTE terminals,
-Windows Terminal, mintty and Contour. Alacritty, Konsole and Terminal.app don't,
-and get 256. Inside tmux or GNU screen, here or at the far end of the login,
-spyc doesn't ask.
+`ssh` passes on `TERM` but not `COLORTERM`. So with `auto`, spyc asks the
+terminal as it starts:
 
-To force it either way: `ssh -t host COLORTERM=truecolor spyc`, `--color
-truecolor`, or `color_depth = "truecolor"` in the remote `~/.spycrc.toml`.
-OpenSSH also forwards `COLORTERM` when the client's `SendEnv` and the server's
-`AcceptEnv` both name it.
+- **These answer, and get 24-bit colour:** spyc's own pane, Ghostty, iTerm2,
+  kitty, WezTerm, xterm, foot, GNOME Terminal and other VTE terminals, Windows
+  Terminal, mintty and Contour.
+- **These don't, and get 256 colours:** Alacritty, Konsole and Terminal.app.
 
-## After `^d` and `spyc attach`
+spyc doesn't ask inside tmux or GNU screen, at either end of the login.
 
-A session is drawn at the depth of the terminal attached now: `auto` is worked
-out again for each terminal you attach from, so a session you started in a
-truecolor terminal is drawn in 256 colours on one that can't do better, and in
-truecolor again when you come back. A program that takes over the whole
-terminal, such as the `$` shell, gets that terminal's `$COLORTERM` too, unless
-`:setenv` sets one. A tab or a `;` command runs in a pane of spyc's own, which
-always says `truecolor`.
+To get 24-bit colour anyway, do one of these:
 
-## The header glyph
+- Start spyc with `ssh -t host COLORTERM=truecolor spyc`.
+- Start spyc with `--color truecolor`.
+- Put `color_depth = "truecolor"` in the remote `~/.spycrc.toml`.
+- Have OpenSSH pass `COLORTERM` on: name it in the client's `SendEnv` and the
+  server's `AcceptEnv`.
 
-In any non-truecolor mode spyc also swaps the 🌶️ header glyph for a spice-red
-block — old screen mangles the 2-cell emoji, so the block keeps the header
-looking intentional rather than broken.
+## Inside GNU screen or tmux
+
+Inside GNU screen (`$STY` is set), `auto` gives 256 colours, even when
+`$COLORTERM` is `truecolor`. screen passes that value on from the terminal
+around it, but doesn't draw 24-bit colour itself. The version that comes with macOS,
+4.00.03, can't. Version 5 can, with `truecolor on`, which is off by default. If you
+turned it on, set `color_depth = "truecolor"`.
+
+tmux draws 24-bit colour, so nothing changes there.
+
+## When you attach from another terminal
+
+After `^d` and `spyc attach`, spyc follows the terminal you attach from. `auto`
+is worked out again for each terminal. A session started in 24-bit colour is drawn
+in 256 colours on a terminal that can't do better, and in 24-bit colour again when
+you come back. `NO_COLOR` is followed the same way.
+
+A program that takes over the whole terminal, such as the `$` shell, gets that
+terminal's `$COLORTERM` too, unless `:setenv` sets one. A tab or a `;` command
+runs in a pane of spyc's own, which always says `truecolor`.
