@@ -74,7 +74,8 @@ where
 }
 
 /// What `read` finds at the root `tool`'s `args` name, or why it can't say, in
-/// `limit` at most.
+/// `limit` at most. Finding the root is within it too: that opens repositories,
+/// and one may be on a disk that doesn't answer.
 pub(super) fn read_at_root<T, F>(
     limit: std::time::Duration,
     tool: &str,
@@ -86,13 +87,17 @@ where
     T: Send + 'static,
     F: FnOnce(PathBuf) -> Result<T, String> + Send + 'static,
 {
-    let root = effective_root(args, ctx_path)?;
-    if tool.starts_with("search_")
-        && let Some(why) = mount_refusal(&root, ctx_path, tool)
-    {
-        return Err(why);
-    }
-    call_with_timeout(limit, move || read(root))
+    let (name, args, ctx_path) = (tool.to_string(), args.clone(), ctx_path.to_path_buf());
+    let find_and_read = move || {
+        let root = effective_root(&args, &ctx_path)?;
+        if name.starts_with("search_")
+            && let Some(why) = mount_refusal(&root, &ctx_path, &name)
+        {
+            return Err(why);
+        }
+        read(root)
+    };
+    call_with_timeout(limit, find_and_read)
         .unwrap_or_else(|why| Err(format!("{tool} timed out: {why}")))
 }
 
