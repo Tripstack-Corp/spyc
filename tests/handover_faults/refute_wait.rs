@@ -49,12 +49,19 @@ fn editor_showing(world: &World, a: &Spyc, typed: &str) -> i32 {
     editor_pid(world).unwrap()
 }
 
-/// Every jar and program now, a tab's start held among them.
-fn as_it_stands(world: &World) -> Before {
+/// Every jar and program, a tab's start held among them, once the [`TABS`]
+/// startup tabs' programs have each written their start, and `silent` more,
+/// which write none, run.
+fn as_it_stands(world: &World, silent: usize) -> Before {
     eventually(
-        "every jar runs its program",
-        || (world.jars().iter()).all(|s| pid_of(s, "program_pid").is_some_and(|pid| pid != 0)),
-        || format!("{:?}", world.jars()),
+        "every jar runs its program, and each startup tab's has written its start",
+        || {
+            let jars = world.jars();
+            jars.len() == TABS + silent
+                && world.starts().len() == TABS
+                && (jars.iter()).all(|s| pid_of(s, "program_pid").is_some_and(|pid| pid != 0))
+        },
+        || format!("jars {:?}, starts {:?}", world.jars(), world.starts()),
     );
     let jars = (world.jars().into_iter())
         .map(|s| {
@@ -152,7 +159,7 @@ fn a_detach_after_closing_the_stuck_tab_waits_and_stops() {
     make_fifo(&point);
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(&point, "the new tab's start stands");
-    let stuck: Vec<i32> = (as_it_stands(&world).jars.into_iter())
+    let stuck: Vec<i32> = (as_it_stands(&world, 1).jars.into_iter())
         .filter(|(s, _)| !before.jars.contains_key(s))
         .map(|(_, program)| program)
         .collect();
@@ -600,8 +607,7 @@ fn what_is_typed_as_the_sessions_jar_starts_stops_it_and_reaches_its_program() {
     let (mut a, _jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let got = world.root.join("typed");
     let held = typing_while_it_waits(&world, &a, &tab, &got);
-    let before = as_it_stands(&world);
-    assert_eq!(before.jars.len(), TABS + 2);
+    let before = as_it_stands(&world, 2);
     // Asked again: what was typed before it counts no more.
     a.type_keys(b"\x01k\x04");
     std::thread::sleep(Duration::from_millis(300));
@@ -642,8 +648,7 @@ fn esc_as_the_sessions_jar_starts_stops_it() {
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(&tab, "the new tab's start stands");
     std::fs::remove_file(&tab).unwrap();
-    let before = as_it_stands(&world);
-    assert_eq!(before.jars.len(), TABS + 1);
+    let before = as_it_stands(&world, 1);
     a.type_keys(b"\x01k\x04");
     eventually(
         "the ^d waits",
