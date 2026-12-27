@@ -28,6 +28,21 @@ pub fn while_wanted(wanted: impl Fn() -> bool + 'static) -> Asking {
     Asking(WANTED.replace(Some(Rc::new(wanted))))
 }
 
+/// Whether this thread was given a [`while_wanted`] to ask.
+#[must_use]
+pub fn may_be_unwanted() -> bool {
+    WANTED.with_borrow(Option::is_some)
+}
+
+/// Whether what this thread does is still wanted, as [`while_wanted`]'s
+/// `wanted` says; it is where there is none.
+#[must_use]
+pub fn still_wanted() -> bool {
+    // Asked with nothing borrowed: it may ask a jar of its own.
+    let wanted = WANTED.with_borrow(Clone::clone);
+    wanted.is_none_or(|wanted| wanted())
+}
+
 /// [`while_wanted`]'s hold on this thread's reads.
 pub struct Asking(Option<Wanted>);
 

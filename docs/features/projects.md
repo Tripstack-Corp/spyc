@@ -74,7 +74,9 @@ a project back, and you go to it. A tab that would resume a conversation an
 agent is in, in another spyc or in one of your tabs here, starts fresh
 instead, and the message says how many did. A project you closed while a tab
 of it was still starting can be reopened once that tab has been ended: until
-then spyc says so, and you try again in a moment. Reopening doesn't start the
+then spyc says so, and you try again in a moment. A tab on another host never
+holds that up, however long its host takes to answer: opened again, it asks the
+host what became of its program. Reopening doesn't start the
 project's `[pane] tabs`; `Space n` opens it afresh instead, and it is no
 longer listed as closed. `/` searches, and `q` closes the list. Opened from
 inside an editor, it has the keyboard until it closes, as help does.

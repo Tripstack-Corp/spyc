@@ -106,6 +106,8 @@ pub struct FarJar {
     closed: bool,
     /// What it may run is the next pane's to end.
     passed_on: bool,
+    /// Its closed project is open again: the end of it stops ([`end`]).
+    reopened: bool,
 }
 
 impl FarJar {
@@ -423,6 +425,8 @@ impl FarStart<'_> {
     /// there is none. It waits on the host for as long as the tab is open
     /// once a program of the tab's may run there, or is to be started again.
     pub fn run_far_start(&self) -> anyhow::Result<Jarred> {
+        // A closed tab's start gives up the `ssh` it waits for (#2764).
+        let _asking = self.watch.map(Watch::reads_while_wanted);
         let mut pace = Pace::new();
         let mut said = String::new();
         // Whether the jar asked about is one this start sent for.
@@ -703,10 +707,15 @@ impl Reached<'_> {
                 }
                 now.heard = true;
                 (now.doubt, now.asked_about) = (None, None);
+                if now.reopened {
+                    return Ok(Next::Ask);
+                }
+                let ends = self.start.reason == Why::Again && !own && jar.asked_about.is_none();
+                now.gone |= ends && !jar.asked;
                 drop(now);
                 // One in doubt that runs after all is taken back: the user
                 // was asked about another, not about ending this one.
-                if self.start.reason == Why::Again && !own && jar.asked_about.is_none() {
+                if ends {
                     return if jar.asked {
                         self.end_far_program()
                     } else {
@@ -901,6 +910,13 @@ impl Reached<'_> {
             Next::Done(jarred) if jarred.signals.is_some() => jarred,
             other => return Ok(other),
         };
+        // Open again by now: that tab takes it back.
+        if let Some(signals) = &jarred.signals
+            && self.start.tab.jar().reopened
+        {
+            signals.close_and_wait(Instant::now() + WRITE_STALL);
+            return Ok(Next::Ask);
+        }
         let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
         host.end_unless_restarted(END_GRACE);
         host.close_jar_and_wait(Instant::now() + WRITE_STALL);
