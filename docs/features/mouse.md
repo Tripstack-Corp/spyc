@@ -127,6 +127,9 @@ right-click them.
 - **The divider of a split:** the `split` menu. You can change its height, go to the
   left or right column, dim the one you aren't in and close the preview or column
   `b`.
+- **The agent strip** under an agent's pane: the `agent strip` menu. You can hide the
+  strip (`:agent hud off`), show two rows or four, and see where each figure comes
+  from. The keyboard stays where it was.
 - **An open pager:** a menu with the pager's title. See [below](#in-a-pager).
 - **A part of the status bar:** see [below](#on-the-status-bar).
 - **Anywhere else** opens the leader menu.

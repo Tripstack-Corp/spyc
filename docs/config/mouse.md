@@ -42,7 +42,7 @@ arrow key down, some may be skipped.
 |---|---|
 | **Left** | Gives the keyboard to what you click. The click also reaches a program that uses the mouse, such as vim, htop or an agent. A drag selects text: see [Selecting text](#selecting-text). |
 | **Middle** | Pastes the system clipboard where a paste would go: the pane, the `:` line or a shell prompt. |
-| **Right** | Opens the menu of what it lands on: a file row, the pane, a tab label, a divider, an open pager or a part of the status bar. Anywhere else, it opens the leader menu. |
+| **Right** | Opens the menu of what it lands on: a file row, the pane, a tab label, a divider, the agent strip, an open pager or a part of the status bar. Anywhere else, it opens the leader menu. |
 
 Middle and right clicks never reach the program in the pane. If you need that
 program's own right-click menu, type `:mouse off`. What each menu offers is under
