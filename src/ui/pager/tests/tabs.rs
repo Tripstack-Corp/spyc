@@ -146,7 +146,10 @@ fn an_arrow_marks_a_tab_and_moves_nothing() {
 #[test]
 fn a_tall_lines_tabs_are_drawn_and_passed_as_their_spaces() {
     let words = (0..900).map(|i| format!("w{i}{}", ["\t", " ", "\t\t", ", "][i % 4]));
-    let long = "header\t".to_owned() + &words.collect::<String>() + "end";
+    let mut long = "header\t".to_owned() + &words.collect::<String>() + "end";
+    // It ends where a row does, so those counted back from there part no tab.
+    let columns = tabs_as_spaces(&long, TabStops::Line(8)).len();
+    long += &"x".repeat(24 - columns % 24);
     let spaced = tabs_as_spaces(&long, TabStops::Line(8));
     let mut views = [long, spaced].map(|text| {
         let mut view = PagerView::new_plain("f", vec!["first".into(), text, "last".into()]);
@@ -184,7 +187,7 @@ fn a_tall_lines_tabs_are_drawn_and_passed_as_their_spaces() {
         go(&format!("{i} up from the end"), &|v| v.scroll_by(-1, h));
     }
     for query in ["w8", "w4\tw5", "end"] {
-        go(&format!("/{query}"), &|v| {
+        views.iter_mut().for_each(|v| {
             v.begin_search();
             let query = if v.tab_stops.is_some() {
                 query.to_owned()
@@ -194,8 +197,13 @@ fn a_tall_lines_tabs_are_drawn_and_passed_as_their_spaces() {
             query.chars().for_each(|c| v.search_push_char(c));
             v.commit_search(h);
         });
-        for i in 0..5 {
-            go(&format!("{i}: n for {query}"), &|v| v.search_repeat(h));
+        for i in 0..6 {
+            // The row of a hit in a line with tabs can start at the hit.
+            let (_, columns) = views[0].inside_top();
+            let line = views[0].scroll;
+            views[1].put_on_top((line, columns));
+            same(&views, &format!("{i}: n for {query}"));
+            views.iter_mut().for_each(|v| v.search_repeat(h));
         }
     }
 }
