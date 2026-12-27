@@ -5,10 +5,13 @@
 //! table + name normalization), `scan` (what we may safely do with it),
 //! `budget` (whether to mount at all), `journal` (pending in-mount changes),
 //! `listing` (index + journal → an `fs::Listing`), `given` (whose a staged copy
-//! another program has is), and `read` — the only half
-//! that touches the filesystem.
+//! another program has is), `read` — the half that touches the filesystem —
+//! and `write`, over `zip_parts` and `tar_parts`, which know a member by the
+//! bytes it is stored in.
 
 pub mod budget;
+#[cfg(test)]
+mod carried_tests;
 pub mod given;
 pub mod index;
 pub mod journal;
@@ -16,7 +19,10 @@ pub mod listing;
 pub mod mount;
 pub mod read;
 pub mod scan;
+pub mod taking;
+pub mod tar_parts;
 pub mod write;
+pub mod zip_parts;
 
 pub use index::{ArchiveIndex, IndexEntry, Locator};
 pub use journal::{Change, Journal, MemberChange, RepackStep, StepSource, plan_repack};
@@ -101,6 +107,8 @@ pub fn detect(file_name: &str, head: &[u8]) -> Option<ArchiveFormat> {
         Some("application/gzip") => ends(&[".tar.gz", ".tgz"]).then_some(ArchiveFormat::TarGz),
         Some("application/zstd") => ends(&[".tar.zst", ".tzst"]).then_some(ArchiveFormat::TarZst),
         Some("application/x-tar") => Some(ArchiveFormat::Tar),
+        // A book or a document, which `infer` names by its first members.
+        _ if head.starts_with(b"PK\x03\x04") => Some(ArchiveFormat::Zip),
         _ => ends(&[".tar"]).then_some(ArchiveFormat::Tar),
     }
 }
@@ -150,6 +158,23 @@ mod tests {
     fn zip_is_detected_by_magic_whatever_it_is_called() {
         for name in ["a.zip", "lib.jar", "pkg.whl", "book.epub", "doc.docx", "x"] {
             assert_eq!(detect(name, ZIP), Some(ArchiveFormat::Zip), "{name}");
+        }
+    }
+
+    /// The magic crate names a book or a document by its first members, and those
+    /// are zips too. A write can put another member first.
+    #[test]
+    fn a_zip_the_magic_crate_knows_by_its_members_is_a_zip() {
+        for (name, first, data) in [
+            ("book.epub", "mimetype", "application/epub+zip"),
+            ("doc.docx", "word/document.xml", ""),
+            ("sheet.xlsx", "xl/workbook.xml", ""),
+            ("slides.pptx", "ppt/presentation.xml", ""),
+        ] {
+            let mut head = [ZIP, &[0; 16], &[first.len() as u8, 0, 0, 0]].concat();
+            head.extend([first, data].concat().bytes());
+            assert_ne!(infer::get(&head).unwrap().mime_type(), "application/zip");
+            assert_eq!(detect(name, &head), Some(ArchiveFormat::Zip), "{name}");
         }
     }
 

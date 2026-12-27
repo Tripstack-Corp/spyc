@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::edits::let_changes_go;
 use super::{archive_ancestor_of, display_name};
-use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
-use crate::app::archive_route::PendingChange;
+use crate::app::archive_ops::{ArchiveOp, MaterializeThen, Unread};
+use crate::app::archive_route::{PendingChange, rewrite_paths, told_of_unread};
 use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
@@ -22,20 +22,16 @@ impl App {
     /// can run at all, and does it name something inside one that already is?
     pub(in crate::app) fn screen_archive_effect(&mut self, effect: Effect) -> Option<Effect> {
         self.state.folders.screened = self.take_work_of(&effect);
-        let mut screened = self.mount_and_retry(effect);
+        let screened = self.mount_and_retry(effect);
         let Some(on) = self.state.folders.screened.take() else {
             return screened;
         };
-        match &mut screened {
+        match &screened {
             // Its picks go as it starts (`App::spawn_file_op`).
             Some(Effect::FileOp(op)) => {
                 if let Some(reads) = op.reads() {
                     self.state.folders.work.expect(&reads, on);
                 }
-            }
-            // It has begun, with what it needs out of the archive.
-            Some(Effect::Archive(ArchiveOp::MaterializeMany { picks, .. })) => {
-                *picks = self.state.unpick_worked_on(on).map(Box::new);
             }
             Some(_) => {
                 self.state.unpick_worked_on(on);
@@ -99,7 +95,7 @@ impl App {
         let staged_check = |p: &Path| {
             self.state
                 .mounts
-                .member_of(p)
+                .lister_of(p)
                 .and_then(|(mount, _)| mount.bytes_at(p))
                 .is_some_and(|bytes| bytes.exists())
         };
@@ -122,6 +118,7 @@ impl App {
             &is_dir,
         ) {
             ArchiveSink::PassThrough(effect) => Some(effect),
+            ArchiveSink::TakeOut(effect) => Some(self.copy_out(effect)),
             ArchiveSink::Refuse(why) => {
                 self.state.flash_error(why);
                 None
@@ -186,15 +183,15 @@ impl App {
     /// The extraction op for a batch of members, to run in place of the effect
     /// that wanted them.
     fn extraction_effect(&mut self, members: &[PathBuf], then: MaterializeThen) -> Option<Effect> {
-        let (mount, _) = members.first().and_then(|p| self.state.mounts.resolve(p))?;
+        let (mount, _) = (members.first()).and_then(|p| self.state.mounts.lister_of(p))?;
         let from = Origin::of(&mount.index);
         let staging_root = mount.staging_root.clone();
         let entries: Vec<(PathBuf, crate::archive::IndexEntry)> = members
             .iter()
             .filter_map(|p| mount.entry_at(p).map(|e| (p.clone(), e.clone())))
-            .filter(|(_, e)| e.readable)
             .collect();
-        if entries.is_empty() {
+        let readable = entries.iter().any(|(_, entry)| entry.readable);
+        if entries.is_empty() || !(readable || then.goes_on_without(entries.len())) {
             self.state
                 .flash_error("archive: nothing readable in the selection");
             return None;
@@ -206,32 +203,39 @@ impl App {
             entries,
             staging_root,
             then,
-            picks: None,
             placed: self.runtime.archive_shared.placed.clone(),
         }))
     }
 
-    /// Do `then` with the members that were extracted, `picks` being what a copy
-    /// or move among it was of.
+    /// The work on the user's files that waits for `op`, in words.
+    pub(super) fn named_wait(&self, op: &ArchiveOp) -> Option<String> {
+        let ArchiveOp::MaterializeMany { then, .. } = op else {
+            return None;
+        };
+        match then {
+            MaterializeThen::Retry(effect) => match &**effect {
+                Effect::Inventory(op) => Some(self.named_inventory_op(op)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Do `then` with the members that were extracted.
     pub(super) fn do_after_extraction(
         &mut self,
         staged: Vec<(PathBuf, PathBuf)>,
+        unread: Vec<Unread>,
         then: MaterializeThen,
-        picks: Option<Box<WorkedOn>>,
     ) -> Vec<Effect> {
         for (_, real) in &staged {
             self.record_staged(real);
         }
         match then {
             MaterializeThen::Retry(effect) => {
-                let map = staged.into_iter().collect();
-                let effect = crate::app::archive_route::rewrite_paths(*effect, &map);
-                if let (Effect::FileOp(op), Some(picks)) = (&effect, picks)
-                    && let Some(reads) = op.reads()
-                {
-                    self.state.folders.work.expect(&reads, *picks);
-                }
-                vec![effect]
+                let nowhere = unread.iter().map(|un| (un.member.clone(), un.at.clone()));
+                let at = staged.into_iter().chain(nowhere).collect();
+                vec![told_of_unread(rewrite_paths(*effect, &at), &unread)]
             }
             // Opening and editing act on one member, so a batch acts on the
             // first: the paths that produce these carry exactly one.

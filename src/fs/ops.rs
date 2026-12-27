@@ -14,9 +14,11 @@
 mod apart;
 mod arrive;
 mod kept;
+mod own_source;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 pub use arrive::{new_file, unpack_new};
+pub use own_source::Copies;
 
 use super::atomic;
 use apart::There;
@@ -162,27 +164,32 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// Refuses, like `cp(1)`, when `dst` is the same file as `src` (else
 /// `fs::copy` would open it with `O_TRUNC` and silently zero it) or when
 /// `dst` lies inside the `src` tree (else the recursion re-discovers the
-/// directories it just created and descends until `ENAMETOOLONG`).
+/// directories it just created and descends until `ENAMETOOLONG`), and when a
+/// link in `dst` leads back into `src` ([`own_source`]).
 ///
 /// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
 /// what arrived before a failure stays.
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    copy_tree_by(src, dst, &mut Apart::default())
+    copy_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "copy"))
 }
 
-/// [`copy_tree`], one of an operation's copies, which share `apart`.
-pub fn copy_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+/// [`copy_tree`], one of an operation's `copies`.
+pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     reject_self_or_nested(src, dst, "copy")?;
-    copy_tree_recursive(src, dst, apart)
+    copies.sources.look_through(src, dst)?;
+    copies.one_each(src, dst, |copies| copy_tree_recursive(src, dst, copies))
 }
 
-fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     let md = fs::symlink_metadata(src)?;
+    if !md.is_dir() {
+        copies.sources.copies_next(src, &md);
+    }
     if md.file_type().is_symlink() {
         #[cfg(unix)]
         {
             let target = fs::read_link(src)?;
-            std::os::unix::fs::symlink(target, dst)?;
+            copies.one_each(src, dst, |_| std::os::unix::fs::symlink(target, dst))?;
         }
         #[cfg(not(unix))]
         {
@@ -193,16 +200,18 @@ fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<
         return Ok(());
     }
     if md.is_dir() {
+        copies.sources.not_a_folder(dst)?;
         fs::create_dir_all(dst)?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            copy_tree_recursive(&child_src, &child_dst, apart)?;
+            copy_tree_recursive(&child_src, &child_dst, copies)?;
         }
         return Ok(());
     }
-    copy_file(src, dst, apart)
+    copies.sources.not_at(src, dst)?;
+    copies.one_each(src, dst, |copies| copy_file(src, dst, &mut copies.apart))
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
@@ -342,32 +351,33 @@ thread_local! {
 /// Test-only: with half the bytes of this thread's next file copied, run
 /// `meanwhile`. The copy fails if that does.
 #[cfg(test)]
-fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
+pub fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
     HALFWAY.set(Some(Box::new(meanwhile)));
 }
 
 /// Move `src` to `dst`. Tries a cheap `rename` first and falls back to
 /// `copy_tree` + `remove_tree` only when the rename fails with EXDEV
-/// (cross-filesystem). All other rename errors propagate — we never mask
-/// a permissions or destination-exists error with a sneaky copy.
+/// (cross-filesystem), and then removes `src` only once all of it is at `dst`. All
+/// other rename errors propagate — we never mask a permissions or
+/// destination-exists error with a sneaky copy.
 #[cfg(test)]
 pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    move_tree_by(src, dst, &mut Apart::default())
+    move_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "move"))
 }
 
-fn move_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     // Refuse same-file / dir-into-itself up front, matching `mv(1)`.
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
     reject_self_or_nested(src, dst, "move")?;
-    match fs::rename(src, dst) {
+    copies.one_each(src, dst, |copies| match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            copy_tree_by(src, dst, apart)?;
-            remove_tree(src)
+            copy_tree_by(src, dst, copies)?;
+            copies.sources.remove_moved(src, dst)
         }
         Err(e) => Err(e),
-    }
+    })
 }
 
 /// Refuse a copy/move whose destination is the same file as the source,
@@ -456,37 +466,43 @@ fn canonical_target(path: &Path) -> Option<PathBuf> {
 ///   makes `B` a copy of `A`).
 /// - Otherwise — multi-source into a non-existing or non-directory dest —
 ///   returns `InvalidInput`.
+#[cfg(test)]
 pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    copy_selection_by(sources, dest, &mut Apart::default())
+    let mut copies = Copies::begin(&each_to(sources, dest), &[], "copy")?;
+    copy_selection_by(sources, dest, &mut copies)
 }
 
-/// [`copy_selection_to`], one of an operation's copies, which share `apart`.
-pub fn copy_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
-    dispatch_selection(sources, dest, apart, copy_tree_by, "copy")
+fn each_to<'a>(sources: &[&'a Path], dest: &'a Path) -> Vec<(&'a Path, &'a Path)> {
+    sources.iter().map(|src| (*src, dest)).collect()
+}
+
+/// [`copy_selection_to`], some of an operation's `copies`.
+pub fn copy_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) -> io::Result<()> {
+    dispatch_selection(sources, dest, copies, copy_tree_by, "copy")
 }
 
 /// Move semantics, same dispatch as `copy_selection_to` but using
 /// `move_tree` underneath.
 pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    move_selection_by(sources, dest, &mut Apart::default())
+    let mut copies = Copies::begin(&each_to(sources, dest), &[], "move")?;
+    move_selection_by(sources, dest, &mut copies)
 }
 
-/// [`move_selection_to`], one of an operation's moves, which share `apart`.
-pub fn move_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
-    dispatch_selection(sources, dest, apart, move_tree_by, "move")
+/// [`move_selection_to`], some of an operation's moves.
+pub fn move_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) -> io::Result<()> {
+    dispatch_selection(sources, dest, copies, move_tree_by, "move")
 }
 
 fn dispatch_selection(
     sources: &[&Path],
     dest: &Path,
-    apart: &mut Apart,
-    one: fn(&Path, &Path, &mut Apart) -> io::Result<()>,
+    copies: &mut Copies,
+    one: fn(&Path, &Path, &mut Copies) -> io::Result<()>,
     verb: &str,
 ) -> io::Result<()> {
     if sources.is_empty() {
         return Ok(());
     }
-    apart.spare(sources);
     let dest_exists = dest.exists();
     if dest_exists && dest.is_dir() {
         for src in sources {
@@ -496,12 +512,12 @@ fn dispatch_selection(
                     format!("cannot {verb}: source has no file name"),
                 ));
             };
-            one(src, &dest.join(name), apart)?;
+            one(src, &dest.join(name), copies)?;
         }
         return Ok(());
     }
     if !dest_exists && sources.len() == 1 {
-        return one(sources[0], dest, apart);
+        return one(sources[0], dest, copies);
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -652,12 +668,18 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
     Ok((buf, truncated))
 }
 
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+mod any_tree_tests;
 #[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
 mod ending_tests;
 #[cfg(test)]
 mod given_tests;
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+mod moving_tests;
 
 #[cfg(test)]
 mod tests {
@@ -885,6 +907,69 @@ mod tests {
         File::create(d.join("x")).unwrap();
         remove_tree(&d).unwrap();
         assert!(!d.exists());
+    }
+
+    /// As `a` and `A` are on a disk that ignores case: the second was all that was left.
+    #[test]
+    fn of_two_with_one_name_the_first_stays() {
+        for moves in [true, false] {
+            let tmp = tempdir().unwrap();
+            let [one, two, dest] = ["one", "two", "dest"].map(|at| tmp.path().join(at));
+            for folder in [&one, &two, &dest] {
+                fs::create_dir(folder).unwrap();
+                fs::write(folder.join("a"), folder.to_str().unwrap()).unwrap();
+            }
+            let picked = [one.join("a"), two.join("a")];
+            let picked = [picked[0].as_path(), &picked[1]];
+            let did = if moves {
+                move_selection_to(&picked, &dest)
+            } else {
+                copy_selection_to(&picked, &dest)
+            };
+            let why = did.expect_err("the second has no place").to_string();
+            assert!(why.contains("was just put there"), "{why}");
+            let held = |at: &Path| fs::read_to_string(at.join("a")).unwrap();
+            assert_eq!(held(&dest), one.to_str().unwrap(), "moves {moves}");
+            assert_eq!(held(&two), two.to_str().unwrap(), "moves {moves}");
+        }
+    }
+
+    /// As a folder with `Case` and `case` is on a disk that ignores case.
+    #[test]
+    fn of_two_in_a_folder_that_are_one_there_neither_replaces_the_other() {
+        let tmp = tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|at| tmp.path().join(at));
+        for folder in [&from, &to] {
+            fs::create_dir(folder).unwrap();
+        }
+        fs::write(from.join("a"), "a").unwrap();
+        fs::write(from.join("b"), "b").unwrap();
+        std::os::unix::fs::symlink("a", to.join("b")).unwrap();
+        let why = copy_tree(&from, &to).expect_err("one has no place");
+        assert!(why.to_string().contains("was just put there"), "{why}");
+    }
+
+    #[test]
+    fn a_link_that_was_brought_doesnt_hold_the_place_of_what_it_leads_to() {
+        for (moves, whole) in [(false, false), (true, false), (false, true)] {
+            let tmp = tempdir().unwrap();
+            let [from, to] = ["from", "to"].map(|at| tmp.path().join(at));
+            for folder in [&from, &to] {
+                fs::create_dir(folder).unwrap();
+                fs::write(folder.join("x"), folder.to_str().unwrap()).unwrap();
+            }
+            std::os::unix::fs::symlink("x", from.join("l")).unwrap();
+            let picked = [from.join("l"), from.join("x")];
+            let picked = [picked[0].as_path(), &picked[1]];
+            match (moves, whole) {
+                (_, true) => copy_tree(&from, &to),
+                (true, _) => move_selection_to(&picked, &to),
+                _ => copy_selection_to(&picked, &to),
+            }
+            .unwrap();
+            let held = fs::read_to_string(to.join("l")).unwrap();
+            assert_eq!(held, from.to_str().unwrap());
+        }
     }
 
     #[test]

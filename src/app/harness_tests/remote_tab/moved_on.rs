@@ -424,9 +424,10 @@ fn a_handed_over_tab_that_names_no_program_starts_none() {
         let mut next = scene.app();
         next.restore_session(&manifest);
         land(&mut next);
+        eventually("the tab to say its program ended", || {
+            shown(&mut next).contains("ended before this spyc took")
+        });
         assert_eq!(scene.starts().len(), 1);
-        let said = shown(&mut next);
-        assert!(said.contains("ended before this spyc took"), "{said}");
     });
 }
 

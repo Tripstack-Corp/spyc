@@ -387,6 +387,58 @@ fn a_writable_mount_takes_the_same_edits() {
     });
 }
 
+/// `pkg.zip` holding `README.md` twice. The writer refuses that, so the second is
+/// written under a name as long and given its own after.
+fn build_zip_with_a_duplicate(path: &Path) {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, body) in [
+        ("README.md", "# first\n"),
+        ("README.m2", "# second\n"),
+        ("b.txt", "beta\n"),
+    ] {
+        w.start_file(name, opts).unwrap();
+        w.write_all(body.as_bytes()).unwrap();
+    }
+    let mut bytes = w.finish().unwrap().into_inner();
+    while let Some(at) = bytes.windows(9).position(|w| w == b"README.m2") {
+        bytes[at + 8] = b'd';
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// `R` on `b.txt` and `:archive write` left one of the two `README.md`. Now
+/// the mount says that the name is there twice and takes no change.
+#[test]
+fn a_zip_with_one_name_twice_says_so_and_is_not_written() {
+    mounted("pkg.zip", build_zip_with_a_duplicate, |mut fx| {
+        let before = std::fs::read(&fx.archive).unwrap();
+        let said = told(&fx.app);
+        assert!(
+            said.contains("read-only") && said.contains(REASON),
+            "the mount says it: {said:?}"
+        );
+
+        fx.app.state.focus_on_path(&fx.archive.join("b.txt"));
+        let effects = press(&mut fx.app, "R");
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_refused_and_clean(&fx, "R");
+        let effects = fx.app.cmd_archive("write");
+        settle(&mut fx.app, effects);
+        assert!(
+            std::fs::read(&fx.archive).unwrap() == before,
+            "both are still in it"
+        );
+
+        fx.app.cmd_archive("info");
+        let view = fx.app.view.project().pager.as_ref().expect("the info");
+        let info: Vec<String> = view.lines.iter().map(ToString::to_string).collect();
+        for line in ["write:   no — 1 duplicate", "  1 duplicate member name"] {
+            assert!(info.iter().any(|l| l.starts_with(line)), "{info:#?}");
+        }
+    });
+}
+
 // ── the screen every edit passes through ─────────────────────────────────
 
 /// Each change the journal records, as the effect that would record it: a

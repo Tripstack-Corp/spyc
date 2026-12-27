@@ -35,7 +35,8 @@ pub struct IndexFacts {
     pub unsupported_method: usize,
     /// tar hardlink members.
     pub hardlinks: usize,
-    /// tar members that are neither file, dir, nor symlink (fifo, device).
+    /// tar members that are neither file, dir, nor symlink (fifo, device), and
+    /// sparse ones, whose stored bytes aren't the file's.
     pub specials: usize,
     /// Symlink members whose target escapes the mount: listed, never created on
     /// disk, and rebuilt from this index on write-back — see [`assess`] for why
@@ -48,7 +49,18 @@ pub struct IndexFacts {
     /// counts a link we refused to *create*, this counts an ordinary member we
     /// refused to write *through* one.
     pub link_traversals: usize,
+    /// Members whose own record or bytes can't be read. In a tar nothing after
+    /// one is found.
+    pub damaged: usize,
+    /// The archive holds bytes that belong to no member: a program in front of a
+    /// zip, a second tar after the first one's end.
+    pub unlisted: bool,
+    /// The index stops at the entry cap.
+    pub capped: bool,
 }
+
+/// Of a tar with a header that can't be read, or that ends in a member.
+const CUT: &str = "the archive is damaged, and what is past that isn't listed";
 
 impl IndexFacts {
     pub const fn record_reject(&mut self, reject: Reject) {
@@ -98,21 +110,20 @@ impl Capability {
 /// isn't deliberately changing.** Anything we dropped or merged on the way in
 /// fails that, because rewriting the archive would silently lose it.
 ///
-/// Encrypted and unknown-method zip members do *not* fail it — a zip repack
-/// copies untouched members as compressed bytes (`raw_copy_file`), so they
-/// survive verbatim even though spyc can't read them. tar has no such escape:
-/// its members are rebuilt from captured header fields, so a hardlink or device
-/// node — which those fields can't express — makes the archive read-only.
+/// Encrypted and unknown-method zip members do *not* fail it: a write carries
+/// the bytes a member is stored in ([`super::zip_parts`],
+/// [`super::tar_parts`]), whether or not spyc can read them. A hardlink, a
+/// device node or a sparse file in a tar fails it, as the index doesn't hold
+/// one.
 ///
 /// [`IndexFacts::escaping_links`] does not fail it either, which reads at first
 /// like an inconsistency with `skipped()`: both are members spyc declined to
 /// create on disk. The difference is that the rule is about **reproducing**, not
 /// about extracting. A rejected name never entered the index, so a repack has
-/// nothing to write; an escaping link is a full index entry — kind, mode,
-/// `link_target` — and `write_tar` rebuilds it from exactly that, never from the
-/// staging tree it was kept out of. So it round-trips, and refusing to write the
-/// archive would cost the user their edits to protect a member that was never at
-/// risk. Pinned by `an_escaping_link_survives_a_repack_it_was_never_extracted_for`;
+/// nothing to write; an escaping link is an index entry, and `write_tar` carries
+/// it across from the tar, never from the staging tree it was kept out of. So it
+/// round-trips, and refusing to write the archive would cost the user their edits
+/// to protect a member that was never at risk. Pinned by `an_escaping_link_survives_a_repack_it_was_never_extracted_for`;
 /// the day that stops holding, this exemption has to go with it.
 pub fn assess(facts: &IndexFacts, format: ArchiveFormat) -> Capability {
     if facts.skipped() > 0 {
@@ -138,9 +149,29 @@ pub fn assess(facts: &IndexFacts, format: ArchiveFormat) -> Capability {
             facts.link_traversals
         ));
     }
+    if facts.capped {
+        return Capability::ReadOnly(
+            "spyc lists only part of it ([archive] max_entries) — rewriting would drop the rest"
+                .to_string(),
+        );
+    }
+    if facts.damaged > 0 && format.is_tar() {
+        return Capability::ReadOnly(format!("{CUT} — rewriting would drop it"));
+    }
+    if facts.damaged > 0 {
+        return Capability::ReadOnly(format!(
+            "{} damaged member(s) can't be read — rewriting would drop what they hold",
+            facts.damaged
+        ));
+    }
+    if facts.unlisted {
+        return Capability::ReadOnly(
+            "it holds data that belongs to no member — rewriting would drop it".to_string(),
+        );
+    }
     if format.is_tar() && facts.unrebuildable() > 0 {
         return Capability::ReadOnly(format!(
-            "{} member(s) are hardlinks or device nodes spyc can't rebuild",
+            "{} member(s) are hardlinks, device nodes or other kinds spyc can't rebuild",
             facts.unrebuildable()
         ));
     }
@@ -206,7 +237,7 @@ pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
     }
     if facts.unrebuildable() > 0 {
         out.push(format!(
-            "{} hardlink/device member(s)",
+            "{} hardlink, device or other member(s) spyc doesn't list",
             facts.unrebuildable()
         ));
     }
@@ -221,6 +252,14 @@ pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
             "{} member(s) reachable only through a symlink and not extracted",
             facts.link_traversals
         ));
+    }
+    if facts.damaged > 0 && index.format.is_tar() {
+        out.push(CUT.to_string());
+    } else if facts.damaged > 0 {
+        out.push(format!("{} damaged member(s) left out", facts.damaged));
+    }
+    if facts.unlisted {
+        out.push("data that belongs to no member".to_string());
     }
     if index.truncated {
         out.push(format!(
@@ -347,10 +386,15 @@ mod tests {
             specials: 1,
             escaping_links: 1,
             link_traversals: 1,
+            damaged: 1,
+            unlisted: true,
+            // The index says this one, below.
+            capped: true,
         };
         let notes = warnings(&facts, &index);
         // Empty + NUL names share a line; implied dirs are normal and silent.
-        assert_eq!(notes.len(), 12, "{notes:#?}");
+        assert_eq!(notes.len(), 14, "{notes:#?}");
+        assert!(notes.iter().any(|n| n.contains("damaged")));
         assert!(notes.iter().any(|n| n.contains("traversal")));
         assert!(notes.iter().any(|n| n.contains("unusable name")));
         assert!(notes.iter().any(|n| n.contains("reserved")));
