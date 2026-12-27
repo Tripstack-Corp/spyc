@@ -192,6 +192,10 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         {
             let target = fs::read_link(src).at(src)?;
             copies.one_each(src, dst, |copies| {
+                // An earlier copy brought it.
+                if fs::read_link(dst).is_ok_and(|there| there == target) {
+                    return Ok(());
+                }
                 std::os::unix::fs::symlink(target, dst).at(copies.apart.named(src, dst))
             })?;
         }
@@ -395,7 +399,7 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
 /// and a dir-into-its-own-subtree copy keeps re-discovering the directories
 /// it just created until the path exceeds `PATH_MAX`.
 fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
-    if same_file(src, dst) {
+    if same_file(src, dst) && !two_links_alike(src, dst) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
@@ -419,6 +423,16 @@ fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether `a` and `b` are links of their own with one text, as a link and its copy
+/// are: they lead to one file, and neither is it.
+fn two_links_alike(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |at: &Path| fs::symlink_metadata(at).map(|there| (there.dev(), there.ino()));
+    let text = |at: &Path| fs::read_link(at).ok();
+    text(a).is_some_and(|text_a| Some(text_a) == text(b))
+        && id(a).is_ok_and(|id_a| id(b).is_ok_and(|id_b| id_a != id_b))
 }
 
 /// True when `a` and `b` resolve to the same on-disk file. Uses a `dev`+`ino`

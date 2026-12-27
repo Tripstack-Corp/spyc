@@ -307,7 +307,10 @@ Picks feed into file operations and shell commands, where they become
 - **c** copy selection to a destination. A file already there under the same
   name is replaced only once the new one is whole: a copy that fails, as on a
   full disk, leaves the old file as it was and no part of the new one. A link
-  there stays a link, and the file it leads to is replaced. A read-only file,
+  there stays a link, and the file it leads to is replaced. A link you copy is made
+  again as a link, and replaces nothing: one there that leads to the same place stays,
+  so a `c` that failed part-way can be made again, and anything else there is refused.
+  A read-only file,
   another user's file and a file in a folder you can't write to are not
   replaced, and spyc says why. A `c` or an `M` that fails names the file it failed
   at. The file's other hard links keep the old text.
