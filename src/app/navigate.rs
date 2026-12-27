@@ -118,9 +118,10 @@ impl App {
             || self.state.cur().listing.dir.clone(),
             |t| t.active_info().cwd.clone(),
         );
-        let seek = Seek::Named(raw.into(), self.printed_bases(tab_cwd));
+        let path = crate::paths::expand_tilde(raw);
+        let seek = Seek::Named(path.clone(), self.printed_bases(tab_cwd));
         // The reason names the path.
-        self.open_from_pane(Want::new(raw.into(), seek, ""));
+        self.open_from_pane(Want::new(path, seek, ""));
     }
 
     /// `gf` / `gF`: show in the list the newest path the pane's `lines` name,
@@ -408,6 +409,20 @@ mod tests {
             let root = repo(tmp.path());
             let mut app = app_listing(&root.join("src/app"));
             app.jump_to_pane_path("src/app/x.rs");
+            app.land_open_folders();
+            assert_eq!(cursor_file(&app), root.join("src/app/x.rs"));
+        });
+    }
+
+    #[test]
+    fn a_quick_select_open_resolves_a_path_from_the_home_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let root = repo(tmp.path());
+            let elsewhere = tempfile::tempdir().unwrap();
+            let mut app = app_listing(elsewhere.path());
+            crate::envset::set("HOME", root.to_str().unwrap());
+            app.jump_to_pane_path("~/src/app/x.rs");
             app.land_open_folders();
             assert_eq!(cursor_file(&app), root.join("src/app/x.rs"));
         });

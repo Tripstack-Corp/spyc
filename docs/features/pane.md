@@ -479,7 +479,8 @@ spyc skips the text you are typing to Claude, Codex or Antigravity and the statu
 under it. For Codex and Antigravity it also skips a question about approval that is on
 the screen.
 
-A relative path is looked for in these places, in this order:
+A path that starts with `~/` is looked for in your home folder. A relative path is looked
+for in these places, in this order:
 
 1. the tab's directory
 2. the root of its worktree, since `cargo` run in `src/` prints paths from the root
