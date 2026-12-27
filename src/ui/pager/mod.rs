@@ -14,6 +14,7 @@ pub mod below;
 mod construct;
 mod display_only;
 mod held;
+pub mod held_keys;
 mod layout;
 pub mod outline;
 mod place;
@@ -310,6 +311,8 @@ pub struct PagerView {
     pub loading: Option<below::Loading>,
     /// The copy that waited for the lines of a load, now that they are in.
     pub copy_due: Option<below::Copied>,
+    /// The keys that wait for the line the view goes to.
+    held_keys: Option<held_keys::HeldKeys>,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).
     pub more_above: bool,
     /// Where `g` left the user before the first line had come.

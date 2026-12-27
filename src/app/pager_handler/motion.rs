@@ -61,11 +61,32 @@ impl App {
         vec![Effect::CopyToPagerClipboard { text, ok_msg }]
     }
 
-    /// The copy that waited for the rest of a file, now that all of it is in,
-    /// if the user still has that file before them.
+    /// Press the keys that waited for the line the view was going to, now that
+    /// it is there, as long as they stay in that view.
+    fn press_due_keys(&mut self) -> Vec<Effect> {
+        let Some(view) = active_pager_mut!(self) else {
+            return Vec::new();
+        };
+        let (keys, path) = (view.take_due_keys(), view.source_path.clone());
+        let mut effects = Vec::new();
+        for key in keys {
+            if self
+                .active_pager_ref()
+                .is_none_or(|v| v.source_path != path)
+            {
+                break;
+            }
+            effects.extend(self.handle_pager_key(key));
+        }
+        effects
+    }
+
+    /// What waited for a file to be read: the keys that did, then the copy, if
+    /// the user still has that file before them.
     pub(crate) fn take_due_copy(&mut self) -> Vec<Effect> {
+        let mut effects = self.press_due_keys();
         let due = active_pager_mut!(self).and_then(|view| view.copy_due.take());
-        match due {
+        effects.extend(match due {
             Some(Copied::Whole(key)) => self.yank_the_whole_view(key),
             Some(Copied::Selection) => self.yank_the_selection(),
             Some(Copied::Drag) => {
@@ -73,7 +94,8 @@ impl App {
                 self.copy_dragged(slot)
             }
             None => Vec::new(),
-        }
+        });
+        effects
     }
 
     /// Fall-through: scroll / vi-motion / toggles / close / editor handoff.

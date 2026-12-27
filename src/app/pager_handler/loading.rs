@@ -15,6 +15,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use ratatui::text::Line;
 
+use super::closed::{back_to_a_row, found_again, look_again};
 use super::file_view::{TAB_STOPS, hex_view, json_laid_out, markdown_side, plain_lines};
 use crate::app::App;
 use crate::fs::WakingSender;
@@ -95,6 +96,8 @@ pub(super) struct Request {
 
 /// What a worker sends, in this order, but for what it leaves out.
 pub enum Piece {
+    /// A closed file to be read again is there, as this.
+    Found(Option<Stamp>),
     /// More of the file. `first_again` when the last line sent was only the
     /// start of the first of these. `expected` is a guess at all the lines the
     /// file has.
@@ -428,7 +431,15 @@ fn colour(
 
 /// Take `piece` into its `view`. Whether the screen may show it.
 fn take_in(view: &mut PagerView, piece: Piece) -> bool {
+    if matches!(
+        piece,
+        Piece::Text { .. } | Piece::End { .. } | Piece::Instead(_)
+    ) {
+        view.let_go = None;
+    }
     match piece {
+        Piece::Found(file) => found_again(view, file.as_ref()),
+        Piece::Failed(why) if view.let_go.is_some() => back_to_a_row(view, &why),
         Piece::Text {
             lines,
             first_again,
@@ -492,12 +503,13 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
 
 impl App {
     /// An empty view of the large file at `path`, and a worker that fills it
-    /// wherever it is then shown.
+    /// wherever it is then shown. A closed one read `again` is looked for first.
     pub(super) fn view_loading(
         &mut self,
         path: &Path,
         wrap_width: Option<u16>,
         other_side: bool,
+        again: bool,
     ) -> PagerView {
         let id = self.runtime.next_stream_id;
         self.runtime.next_stream_id = id.wrapping_add(1);
@@ -517,10 +529,17 @@ impl App {
             at_the_end,
             move || {
                 let _cooking = cooking;
-                match load(&request, NEXT, &mut |piece| to_view.send(piece).is_ok()) {
-                    Ok(()) => Piece::Done,
-                    Err(why) => Piece::Failed(why),
-                }
+                let read = || {
+                    if again
+                        && to_view
+                            .send(Piece::Found(look_again(&request.path)?))
+                            .is_err()
+                    {
+                        return Ok(());
+                    }
+                    load(&request, NEXT, &mut |piece| to_view.send(piece).is_ok())
+                };
+                read().map_or_else(Piece::Failed, |()| Piece::Done)
             },
             |message| Piece::Failed(format!("the read stopped: {message}")),
         );
@@ -543,7 +562,7 @@ impl App {
             };
             let over = loop {
                 match load.pieces.try_recv() {
-                    Ok(Piece::Failed(why)) if view.lines.is_empty() => {
+                    Ok(Piece::Failed(why)) if view.lines.is_empty() && view.let_go.is_none() => {
                         self.close_unread_view(load.id, why);
                         changed = true;
                         break true;
@@ -555,6 +574,10 @@ impl App {
                         let left = active != Some(std::ptr::from_ref(view));
                         if left && view.copy_due.take().is_some() {
                             view.flash = Some("nothing was copied: press y again".to_owned());
+                        }
+                        // Nor may keys act that were pressed for it.
+                        if left {
+                            view.take_due_keys();
                         }
                     }
                     Err(TryRecvError::Empty) => break false,

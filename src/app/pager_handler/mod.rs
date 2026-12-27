@@ -16,6 +16,7 @@ use crate::fs::file_parts::Stamp;
 use crate::pane::Pane;
 use crate::shell;
 use crate::ui::pager;
+use crate::ui::pager::held_keys::Held;
 
 use super::file_ops::{FileOp, PagerDest};
 use super::{App, Effect, EntryKind, PagerView, state};
@@ -128,6 +129,10 @@ impl App {
             return r;
         }
 
+        if let Some(r) = self.hold_pager_key(key) {
+            return r;
+        }
+
         let viewport = self.pager_viewport();
 
         if let Some(r) = self.handle_pager_search_typing(key, viewport) {
@@ -167,6 +172,19 @@ impl App {
             return r;
         }
         self.handle_pager_motion(key, viewport)
+    }
+
+    /// A key that has to wait for the line the view goes to is held. `[b` and
+    /// what closes the view don't wait.
+    fn hold_pager_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
+        match active_pager_mut!(self)?.hold_key(key)? {
+            Held::Taken => Some(Vec::new()),
+            Held::Acts => None,
+            Held::Leaves(bracket) => {
+                self.view.pager_pending_bracket = Some(bracket);
+                None
+            }
+        }
     }
 
     /// `v` on a pager showing a member of a read-only mount: refused with the
@@ -569,6 +587,10 @@ impl App {
         // THIS slot rather than the focused pager: the wheel follows the pointer, so
         // the view under it is the one that gets to close.
         let exit_scrollback = self.pager_in_slot_mut(slot).is_some_and(|view| {
+            // It has yet to go to the place to scroll from.
+            if view.holds_keys() {
+                return false;
+            }
             // Prefer the height the renderer recorded for THIS pager; `pager_viewport`
             // reports the focused one, which is a different box when the pointer is
             // over the other column.
@@ -843,7 +865,7 @@ impl App {
             .filter(std::fs::Metadata::is_file);
         let mut view = match file {
             Some(file) if file.len() > loading::READ_BEHIND => {
-                let mut view = self.view_loading(path, wrap_width, other_side);
+                let mut view = self.view_loading(path, wrap_width, other_side, false);
                 view.file = Stamp::of(&file);
                 view
             }

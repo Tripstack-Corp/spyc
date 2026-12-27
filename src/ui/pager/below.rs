@@ -153,7 +153,8 @@ impl PagerView {
     }
 
     /// The rest isn't coming, so what waits for it doesn't happen.
-    pub const fn wait_no_more(&mut self) {
+    pub fn wait_no_more(&mut self) {
+        self.held_keys = None;
         if let Some(loading) = &mut self.loading {
             loading.wanted = None;
             loading.copy = None;
@@ -303,6 +304,11 @@ impl PagerView {
         let wanted = self.loading.as_ref()?.wanted?;
         let selects = self.visual.is_some() || self.placement.is_some();
         (selects || wanted.from == self.top_place()).then_some(wanted.to)
+    }
+
+    /// Whether the view is still to go to a line it was opened on or sent to.
+    pub(super) fn is_on_its_way_to_a_line(&self) -> bool {
+        matches!(self.wanted(), Some(Goal::Line(..)))
     }
 
     /// Until the search has gone to a hit, `n` goes to the one nearest to the

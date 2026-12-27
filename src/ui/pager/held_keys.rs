@@ -1,0 +1,163 @@
+//! Keys pressed before the line they are to act from is there: they are held
+//! and pressed again once it is, so they do what they do in a view at rest.
+//! That is so after `[b` to a file that is read again, and for a selection
+//! begun after `:N` while line N is still to come.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::PagerView;
+
+/// What the view says while it holds keys.
+const HELD: &str = "the keys wait: the file is still being read";
+
+#[derive(Debug, Clone, Default)]
+pub struct HeldKeys {
+    keys: Vec<KeyEvent>,
+    /// `Esc` and `q` close the view, as they do in one at rest. Else `Esc`
+    /// drops the keys and the view stays.
+    closes: bool,
+}
+
+/// What becomes of a key pressed in a view that holds them.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Held {
+    /// It is held, or dropped the others.
+    Taken,
+    /// It acts at once.
+    Acts,
+    /// It is the `b` after this bracket: both act at once.
+    Leaves(char),
+}
+
+impl HeldKeys {
+    /// Whether the next key is typed into a search or a `:N` that the held ones
+    /// began.
+    fn is_typing(&self) -> bool {
+        self.keys.iter().fold(false, |typing, key| match key.code {
+            KeyCode::Char('/' | '?' | ':') => true,
+            KeyCode::Enter => false,
+            _ => typing,
+        })
+    }
+
+    fn press(&mut self, key: KeyEvent) -> Held {
+        let last = self.keys.last().map(|key| key.code);
+        let typing = self.is_typing();
+        match (key.code, last) {
+            (KeyCode::Esc, _) => {
+                self.keys.clear();
+                return if self.closes { Held::Acts } else { Held::Taken };
+            }
+            (KeyCode::Char('q' | 'Q'), _) if self.closes && !typing => {
+                self.keys.clear();
+                return Held::Acts;
+            }
+            (KeyCode::Char('b'), Some(KeyCode::Char(bracket @ ('[' | ']'))))
+                if self.closes && !typing =>
+            {
+                self.keys.clear();
+                return Held::Leaves(bracket);
+            }
+            _ => self.keys.push(key),
+        }
+        Held::Taken
+    }
+}
+
+impl PagerView {
+    /// Hold the keys that come before the line the view opens on is in.
+    pub fn hold_keys(&mut self) {
+        self.held_keys = Some(HeldKeys {
+            closes: true,
+            ..HeldKeys::default()
+        });
+    }
+
+    /// Whether keys are held now.
+    pub fn holds_keys(&self) -> bool {
+        self.held_keys.is_some() && self.is_on_its_way_to_a_line()
+    }
+
+    /// Hold `key` if it has to wait. `None` if it doesn't.
+    pub fn hold_key(&mut self, key: KeyEvent) -> Option<Held> {
+        let begins = key.code == KeyCode::Char('V')
+            || (key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::CONTROL));
+        if begins
+            && self.held_keys.is_none()
+            && !self.is_typing_search()
+            && self.jump_buf.is_none()
+            && !self.is_visual()
+            && !self.is_placement()
+            && self.is_on_its_way_to_a_line()
+        {
+            self.held_keys = Some(HeldKeys::default());
+        }
+        if !self.holds_keys() {
+            return None;
+        }
+        let held = self.held_keys.as_mut()?;
+        let what = held.press(key);
+        if held.keys.is_empty() {
+            if !held.closes {
+                self.held_keys = None;
+            }
+        } else {
+            self.flash = Some(HELD.to_owned());
+        }
+        Some(what)
+    }
+
+    /// The keys that waited, once they need to no longer.
+    pub fn take_due_keys(&mut self) -> Vec<KeyEvent> {
+        if self.is_on_its_way_to_a_line() {
+            return Vec::new();
+        }
+        self.held_keys
+            .take()
+            .map_or_else(Vec::new, |held| held.keys)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(typed: &str, closes: bool) -> (HeldKeys, Held) {
+        let mut held = HeldKeys {
+            closes,
+            ..HeldKeys::default()
+        };
+        let mut last = Held::Taken;
+        for c in typed.chars() {
+            let code = match c {
+                '\n' => KeyCode::Enter,
+                '\u{1b}' => KeyCode::Esc,
+                c => KeyCode::Char(c),
+            };
+            last = held.press(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+        (held, last)
+    }
+
+    /// Only what leaves the view acts at once, and not as part of a search.
+    #[test]
+    fn a_key_waits_unless_it_leaves_the_view() {
+        for (typed, closes, what, left) in [
+            ("jj", true, Held::Taken, 2),
+            ("jq", true, Held::Acts, 0),
+            ("/a\nq", true, Held::Acts, 0),
+            ("/q", true, Held::Taken, 2),
+            ("/a[b", true, Held::Taken, 4),
+            ("/a\u{1b}", true, Held::Acts, 0),
+            ("j[b", true, Held::Leaves('['), 0),
+            ("]b", true, Held::Leaves(']'), 0),
+            ("jb", true, Held::Taken, 2),
+            ("[]", true, Held::Taken, 2),
+            ("Vjq", false, Held::Taken, 3),
+            ("Vj\u{1b}", false, Held::Taken, 0),
+        ] {
+            let (keys, last) = held(typed, closes);
+            assert_eq!((last, keys.keys.len()), (what, left), "{typed:?}");
+        }
+    }
+}

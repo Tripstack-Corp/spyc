@@ -17,7 +17,8 @@ spyc.
   once that is in, a search says `no matches so far` and goes to its first hit
   as it comes, and `y`, `Y` and a drag to the last line say that they wait and
   copy once the rest is in, if you are still in that file. Moving on ends a
-  wait of `G`, `:N` or a search. Colours, rendered Markdown and laid-out
+  wait of `G`, `:N` or a search; a selection begun after `:N` waits with it and
+  starts on that line, and `Esc` drops the selection. Colours, rendered Markdown and laid-out
   JSON follow. A file is shown up to 64 MB or a million lines; past that its
   title says `truncated`, its last line where, and `p` has all of it. One that
   is cut or written over while spyc reads it can show some of its old lines and
@@ -130,8 +131,10 @@ flash instead of silently closing. Scroll positions are preserved.
 The closed views of all projects together take no more than 128 MB of memory.
 Past that the file closed longest ago is let go of, and read again from the
 disk, at the place you left it, when you come back to it: its title says so if
-the file has changed since, or if it can't be read any more. Its folds and its
-search are gone then. Output and other views that have no file go only once no
+the file has changed since, or if it can't be read any more, and then the file
+is tried again the next time you come back. Keys pressed before that place is in
+wait and act from there; `Esc`, `q` and `[b` don't wait, so a disk that doesn't
+answer holds nothing up. Its folds and its search are gone then. Output and other views that have no file go only once no
 file is left to go, and say that their text is gone. A view of less than 1 MB is
 always kept.
 
