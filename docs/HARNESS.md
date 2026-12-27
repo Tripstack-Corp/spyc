@@ -485,7 +485,8 @@ only each rollout's times, and it uses a rollout only where it can be one tab's:
   program's start, and only when no other codex tab there started in the same
   seconds, or started earlier and still waits. A codex that takes longer to start, behind a slow shell rc for one,
   gets none, and neither does one whose file system doesn't say when a file was
-  made.
+  made. On Linux it gives none either while the clock has been set, back or
+  forward, since the first spyc of this boot started.
 - **A codex in another spyc's tab** in the same directory, as after `:detach
   tab` or `:detach project`, counts too, from that session's saved file. Its
   session is given to no tab here. A tab taken back from its jar beside one gets

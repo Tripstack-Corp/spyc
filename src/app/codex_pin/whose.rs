@@ -401,12 +401,13 @@ impl Matching<'_> {
     /// Whether the codex `index`, taken back since, noted the start of `r` as
     /// its program started, and made the file here. One made before may be
     /// anybody's, for which codexes ran then isn't known. No other known now may
-    /// have started in those seconds.
+    /// have started in those seconds, and a clock set since says nothing.
     fn began_as_it_started(&self, index: usize, r: &RolloutMeta) -> bool {
         let as_it_started = |one: &Seen| one.notes_as_it_starts(r.started_secs);
         let mut others = self.seen.iter().enumerate().filter(|(at, _)| *at != index);
         let one = &self.seen[index];
-        as_it_started(one)
+        self.starts_hold
+            && as_it_started(one)
             && r.made_secs.is_some_and(|made| one.start < made)
             && !others.any(|(_, other)| other.works_in(&r.cwd) && as_it_started(other))
     }
