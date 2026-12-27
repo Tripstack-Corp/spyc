@@ -44,7 +44,6 @@ use std::path::{Path, PathBuf};
 
 use crate::state::sessions::{AgentKind, SessionCandidate};
 use crate::state::transcript_parts::{TranscriptLook, TranscriptPart};
-use crate::ui::theme::Theme;
 use detect_rules::DetectionRule;
 
 pub use claude_profile::ClaudeProfile;
@@ -114,21 +113,10 @@ pub struct TranscriptQuery<'a> {
     pub claude_home: Option<&'a Path>,
 }
 
-/// How a transcript file becomes the view's lines, on a worker.
-#[derive(Clone, Copy)]
-pub enum TranscriptRender {
-    /// All of it at once. The arguments are [`TranscriptLook`]'s.
-    Whole(
-        fn(&Path, &Theme, Option<usize>, bool, &jiff::tz::TimeZone) -> crate::state::TranscriptDoc,
-    ),
-    /// In parts, each handed on as it is ready, from the newest messages back.
-    /// It ends early once the first closure says nobody is waiting any more.
-    InParts(RenderParts),
-}
-
-/// [`TranscriptRender::InParts`]: the file, how it is to look, whether the view
-/// is still there, and where each part goes.
-type RenderParts =
+/// How a transcript file becomes the view's lines, on a worker: the file, how it
+/// is to look, whether the view is still there, and where each part goes, from
+/// the newest messages back. It ends early once the view is gone.
+pub type RenderParts =
     fn(&Path, &TranscriptLook<'_>, &dyn Fn() -> bool, &mut dyn FnMut(TranscriptPart));
 
 /// Describes an agent's on-disk transcript view for `^a v`.
@@ -136,7 +124,7 @@ pub struct TranscriptSpec {
     /// Locate the transcript file for the pane (see [`TranscriptQuery`]).
     pub resolve: fn(TranscriptQuery) -> Option<PathBuf>,
     /// Render that file into pager lines, with the diagrams among them.
-    pub render: TranscriptRender,
+    pub render: RenderParts,
     /// Config key gating the view; `None` = always-on (codex).
     pub config_key: Option<&'static str>,
     /// Default when the config key is unset.
@@ -676,7 +664,7 @@ impl AgentProfile for CodexProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::codex_transcript::resolve_active_rollout,
-            render: TranscriptRender::Whole(crate::state::codex_transcript::render_transcript_doc),
+            render: crate::state::codex_transcript::render_parts,
             config_key: None,
             default_enabled: true,
             miss_message: Some(
@@ -809,7 +797,7 @@ impl AgentProfile for AgyProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::agy_transcript::resolve_active_jsonl,
-            render: TranscriptRender::Whole(crate::state::agy_transcript::render_transcript_doc),
+            render: crate::state::agy_transcript::render_parts,
             config_key: Some("agy_transcript_scrollback"),
             default_enabled: true,
             miss_message: None,

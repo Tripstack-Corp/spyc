@@ -9,41 +9,95 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// How many forks back [`read_with_history`] follows. Deeper than this is a
+use crate::state::transcript_parts::{Record, Records, RecordsFromEnd};
+
+/// How many forks back [`HistoryFromEnd`] follows. Deeper than this is a
 /// cycle codex didn't write; the turns found by then still show.
 const MAX_FORK_DEPTH: usize = 32;
 
-/// Read `path`'s rollout text, preceded by each ancestor's up to where its
-/// child forked, oldest first. `budget` caps the whole chain and is spent from
-/// the newest end, so a fork shows the same tail an unforked rollout would.
-pub fn read_with_history(path: &Path, budget: u64) -> std::io::Result<String> {
-    let own = crate::state::read_tail_lossy(path, budget)?;
-    let mut left = budget.saturating_sub(own.len() as u64);
-    let mut chunks = vec![own];
-    let mut seen = HashSet::from([path.to_path_buf()]);
-    let mut child = path.to_path_buf();
-    while left > 0 && seen.len() <= MAX_FORK_DEPTH {
-        let Some((parent, end)) = fork_base(&child) else {
-            break;
-        };
-        if !seen.insert(parent.clone()) {
-            break;
-        }
-        let Ok(text) = crate::state::read_prefix_tail_lossy(&parent, end, left) else {
-            break;
-        };
-        left = left.saturating_sub(text.len() as u64);
-        chunks.push(text);
-        child = parent;
+/// The records of a rollout from its end, then each ancestor's from where its
+/// child forked.
+pub struct HistoryFromEnd {
+    rollout: RecordsFromEnd,
+    path: PathBuf,
+    block_bytes: usize,
+    skip: fn(&[u8]) -> bool,
+    /// The rollouts read so far, which the chain doesn't come back to.
+    seen: HashSet<PathBuf>,
+    /// How much more is to be read before a pause once this rollout has ended.
+    left: u64,
+}
+
+impl HistoryFromEnd {
+    /// `None` when the rollout at `path` can't be opened. `block_bytes` and
+    /// `skip` are [`RecordsFromEnd::open`]'s.
+    pub fn open(path: &Path, block_bytes: usize, skip: fn(&[u8]) -> bool) -> Option<Self> {
+        Some(Self {
+            rollout: open_to(path, u64::MAX, block_bytes, skip)?,
+            path: path.to_path_buf(),
+            block_bytes,
+            skip,
+            seen: HashSet::from([path.to_path_buf()]),
+            left: u64::MAX,
+        })
     }
-    let mut out = String::new();
-    for chunk in chunks.iter().rev() {
-        out.push_str(chunk);
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
+
+    /// Go on to the rollout this one forked from. False when there is none to
+    /// read.
+    fn go_to_parent(&mut self) -> bool {
+        if self.seen.len() > MAX_FORK_DEPTH {
+            return false;
+        }
+        let Some((parent, end)) = fork_base(&self.path) else {
+            return false;
+        };
+        if !self.seen.insert(parent.clone()) {
+            return false;
+        }
+        let Some(rollout) = open_to(&parent, end, self.block_bytes, self.skip) else {
+            return false;
+        };
+        self.rollout = rollout;
+        self.path = parent;
+        self.pause_after(self.left);
+        true
+    }
+}
+
+impl Records for HistoryFromEnd {
+    fn next(&mut self, open: &dyn Fn() -> bool) -> Option<Record> {
+        loop {
+            let record = self.rollout.next(open);
+            if record.is_some() || !self.rollout.ended() || !open() || !self.go_to_parent() {
+                return record;
+            }
         }
     }
-    Ok(out)
+
+    fn pause_after(&mut self, bytes: u64) {
+        self.left = bytes.saturating_sub(self.rollout.position());
+        self.rollout.pause_after(bytes);
+    }
+
+    fn paused(&self) -> bool {
+        self.rollout.paused()
+    }
+
+    fn stopped(&self) -> Option<&'static str> {
+        self.rollout.stopped()
+    }
+}
+
+/// The records in the first `end` bytes of the rollout at `path`.
+fn open_to(
+    path: &Path,
+    end: u64,
+    block_bytes: usize,
+    skip: fn(&[u8]) -> bool,
+) -> Option<RecordsFromEnd> {
+    let file = std::fs::File::open(path).ok()?;
+    let max_record = crate::state::MAX_TRANSCRIPT_RECORD_BYTES;
+    RecordsFromEnd::of(file, end, block_bytes, max_record, skip)
 }
 
 /// The rollout `path` forked from, and the byte offset in it where the fork
@@ -104,6 +158,23 @@ mod tests {
         path
     }
 
+    /// The records of `path` and of what it forked from, the first one first.
+    fn history(path: &Path) -> String {
+        let mut records = HistoryFromEnd::open(path, 50, |_| false).expect("open");
+        let mut lines = read_on(&mut records);
+        lines.reverse();
+        lines.concat()
+    }
+
+    /// The records up to the next pause, the newest first.
+    fn read_on(records: &mut HistoryFromEnd) -> Vec<String> {
+        std::iter::from_fn(|| match records.next(&|| true)? {
+            Record::Text(text) => Some(text + "\n"),
+            Record::TooLong(bytes) => panic!("{bytes} bytes"),
+        })
+        .collect()
+    }
+
     /// The user prompts in `text`, in order.
     fn prompts(text: &str) -> Vec<String> {
         text.lines()
@@ -127,7 +198,7 @@ mod tests {
             FORK,
             &(meta(FORK, Some((PARENT, before.len()))) + &user("the fork's own")),
         );
-        let text = read_with_history(&fork, 1 << 20).expect("read");
+        let text = history(&fork);
         assert_eq!(
             prompts(&text),
             ["inherited one", "inherited two", "the fork's own"]
@@ -146,7 +217,7 @@ mod tests {
             GRANDCHILD,
             &(meta(GRANDCHILD, Some((FORK, mid.len()))) + &user("leaf")),
         );
-        let text = read_with_history(&leaf, 1 << 20).expect("read");
+        let text = history(&leaf);
         assert_eq!(prompts(&text), ["root", "middle", "leaf"]);
     }
 
@@ -180,7 +251,7 @@ mod tests {
     fn an_unforked_rollout_reads_as_itself() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = rollout(tmp.path(), PARENT, &(meta(PARENT, None) + &user("only")));
-        let text = read_with_history(&path, 1 << 20).expect("read");
+        let text = history(&path);
         assert_eq!(prompts(&text), ["only"]);
     }
 
@@ -226,7 +297,7 @@ mod tests {
             FORK,
             &(meta(FORK, Some((PARENT, 500))) + &user("the fork's own")),
         );
-        let text = read_with_history(&fork, 1 << 20).expect("read");
+        let text = history(&fork);
         assert_eq!(prompts(&text), ["the fork's own"]);
     }
 
@@ -235,20 +306,61 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let body = meta(FORK, Some((FORK, 10_000))) + &user("the fork's own");
         let fork = rollout(tmp.path(), FORK, &body);
-        let text = read_with_history(&fork, 1 << 20).expect("read");
+        let text = history(&fork);
         assert_eq!(prompts(&text), ["the fork's own"]);
     }
 
+    /// What is read before a pause is counted across the fork, and reading goes
+    /// on from there.
     #[test]
-    fn the_budget_is_spent_from_the_newest_end() {
+    fn a_pause_falls_in_the_parent_when_the_fork_is_short() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let before = meta(PARENT, None) + &user("oldest") + &user("newest inherited");
         rollout(tmp.path(), PARENT, &before);
         let own = meta(FORK, Some((PARENT, before.len()))) + &user("the fork's own");
         let fork = rollout(tmp.path(), FORK, &own);
-        // Room for the fork's file and the parent's last line, not its first.
-        let budget = (own.len() + user("newest inherited").len()) as u64;
-        let text = read_with_history(&fork, budget).expect("read");
-        assert_eq!(prompts(&text), ["newest inherited", "the fork's own"]);
+        let mut records = HistoryFromEnd::open(&fork, 8, |_| false).expect("open");
+        // The fork's file, the parent's last line and the end of the one above.
+        records.pause_after((own.len() + user("newest inherited").len() + 1) as u64);
+        let mut lines = read_on(&mut records);
+        lines.reverse();
+        assert!(records.paused());
+        assert_eq!(
+            prompts(&lines.concat()),
+            ["newest inherited", "the fork's own"]
+        );
+        records.pause_after(u64::MAX);
+        let mut lines = read_on(&mut records);
+        lines.reverse();
+        assert!(!records.paused());
+        assert_eq!(prompts(&lines.concat()), ["oldest"]);
+    }
+
+    /// A fork's own turns can be many megabytes and still have the parent's
+    /// above them.
+    #[test]
+    fn a_long_fork_still_shows_what_it_inherited() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let noise = |n| {
+            format!(
+                "{{\"type\":\"turn_context\",\"n\":\"{}\"}}\n",
+                "x".repeat(1000)
+            )
+            .repeat(n)
+        };
+        let before = meta(PARENT, None) + &user("inherited") + &noise(10);
+        rollout(tmp.path(), PARENT, &before);
+        let own = meta(FORK, Some((PARENT, before.len()))) + &noise(5000) + &user("the fork's own");
+        let fork = rollout(tmp.path(), FORK, &own);
+        let lines = super::super::codex_transcript::render_transcript_doc(
+            &fork,
+            &crate::ui::theme::Theme::default(),
+            None,
+            true,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines;
+        let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        assert_eq!(text, ["❯ inherited", "", "❯ the fork's own"]);
     }
 }

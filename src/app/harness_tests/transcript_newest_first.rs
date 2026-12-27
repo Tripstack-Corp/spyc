@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 /// How long a hole each endless conversation begins with: far more than any
 /// machine reads while a test waits.
-const HOLE: u64 = 1 << 40;
+pub(super) const HOLE: u64 = 1 << 40;
 
 /// Run `body` with an app in a directory of its own.
-fn with_app(body: impl FnOnce(&mut App, &Path)) {
+pub(super) fn with_app(body: impl FnOnce(&mut App, &Path)) {
     let _lock = crate::mouse_test_lock();
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
@@ -49,7 +49,7 @@ fn endless_conversation(app: &mut App, dir: &Path) {
 }
 
 /// Drain as the loop does until `done`.
-fn drain_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+pub(super) fn drain_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
     let mut patience = crate::patience::Patience::new(what);
     loop {
         app.drain_pager_stream();
@@ -61,13 +61,13 @@ fn drain_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
     }
 }
 
-fn scrollback(app: &App) -> &PagerView {
+pub(super) fn scrollback(app: &App) -> &PagerView {
     let view = app.view.project().scroll_pager.as_ref();
     view.expect("a scrollback is open")
 }
 
 /// `^a v`, drained until its newest messages show.
-fn open(app: &mut App) {
+pub(super) fn open(app: &mut App) {
     app.apply(&Action::PaneScrollEnter).unwrap();
     drain_until(app, "the newest messages to land", |app| {
         !scrollback(app).streaming
@@ -160,11 +160,11 @@ fn the_other_source_ends_the_reading_and_comes_back_to_it() {
 }
 
 /// The scrollback's own word to the user.
-fn said(app: &App) -> &str {
+pub(super) fn said(app: &App) -> &str {
     scrollback(app).flash.as_deref().unwrap_or_default()
 }
 
-fn type_keys(app: &mut App, keys: &str) {
+pub(super) fn type_keys(app: &mut App, keys: &str) {
     for key in keys.chars() {
         let code = if key == '\n' {
             KeyCode::Enter

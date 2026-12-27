@@ -38,6 +38,7 @@
 //! session_meta, …) is skipped.
 
 use std::collections::HashSet;
+use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
 use ratatui::{
@@ -46,6 +47,10 @@ use ratatui::{
 };
 
 use crate::agent::codex_records::{self, RecordKind};
+use crate::state::codex_history::HistoryFromEnd;
+use crate::state::transcript_parts::{
+    self, Above, Record, Rendered, Renderer, Sizes, TranscriptLook, TranscriptPart, say_too_long,
+};
 use crate::ui::theme::Theme;
 
 /// Resolve only this pane's pinned session or explicit resume selector.
@@ -206,10 +211,312 @@ fn read_session_meta(path: &Path) -> Option<(String, u64)> {
     Some((cwd, started_secs))
 }
 
-/// Parse a codex rollout JSONL file into styled pager lines, in
-/// chronological order. Returns an empty transcript on read failure. Agent
-/// prose is rendered through the Markdown viewer (`width` hints
-/// prose/table reflow); user prompts and tool lines stay plain.
+/// A line's `type` and its payload's, told from its opening bytes, which codex
+/// writes in this order. `None` where it isn't written so.
+fn opening_types(line: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
+    let string = |bytes: &[u8]| bytes.iter().position(|&b| b == b'"');
+    let rest = line.trim_ascii_start().strip_prefix(br#"{"timestamp":""#)?;
+    let mut rest = &rest[string(rest)? + 1..];
+    if let Some(numbered) = rest.strip_prefix(br#","ordinal":"#) {
+        rest = &numbered[numbered.iter().position(|b| !b.is_ascii_digit())?..];
+    }
+    let rest = rest.strip_prefix(br#","type":""#)?;
+    let (kind, rest) = rest.split_at(string(rest)?);
+    let payload = rest
+        .strip_prefix(br#"","payload":{"type":""#)
+        .and_then(|payload| Some(&payload[..string(payload)?]));
+    Some((kind, payload))
+}
+
+/// A record the view never renders, told from its opening bytes so it's passed
+/// over unparsed: the wire's own copy of each message, encrypted reasoning,
+/// token counts, a compaction's copy of the history. They can be most of a
+/// session's bytes. One whose types aren't where codex writes them reaches the
+/// parser.
+fn unrendered_record(line: &[u8]) -> bool {
+    match opening_types(line) {
+        None | Some((b"session_meta", _) | (b"event_msg" | b"response_item", None)) => false,
+        Some((b"event_msg", Some(payload))) => !matches!(
+            payload,
+            b"user_message" | b"agent_message" | b"item_completed"
+        ),
+        Some((b"response_item", Some(payload))) => !matches!(
+            payload,
+            b"function_call"
+                | b"function_call_output"
+                | b"custom_tool_call"
+                | b"custom_tool_call_output"
+        ),
+        Some(_) => true,
+    }
+}
+
+/// [`unrendered_record`] while tool calls are hidden (`t`).
+fn unrendered_without_tools(line: &[u8]) -> bool {
+    unrendered_record(line) || matches!(opening_types(line), Some((b"response_item", Some(_))))
+}
+
+/// Render a codex rollout into styled pager lines and hand them to `send` in
+/// parts, as [`send_parts`](crate::state::transcript_parts::send_parts) does,
+/// reading it and what it forked from their ends. Sends nothing when the file
+/// can't be read. Agent prose is rendered through the Markdown viewer; user
+/// prompts and tool lines stay plain.
+///
+/// A record that codex wrote twice shows once, where it was written first. One
+/// written again so long after that the first copy hadn't been read when the
+/// second was sent shows where it was written last.
+pub fn render_parts(
+    path: &Path,
+    look: &TranscriptLook<'_>,
+    open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    send_parts(path, look, Sizes::VIEW, open, send);
+}
+
+/// [`render_parts`], by `sizes`.
+fn send_parts(
+    path: &Path,
+    look: &TranscriptLook<'_>,
+    sizes: Sizes,
+    open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    let skip = if look.show_tool_calls {
+        unrendered_record
+    } else {
+        unrendered_without_tools
+    };
+    let Some(records) = HistoryFromEnd::open(path, sizes.block, skip) else {
+        return;
+    };
+    let pages = Pages {
+        look,
+        session: uuid_from_rollout_path(path).unwrap_or_default(),
+        shown: HashSet::new(),
+    };
+    transcript_parts::send_parts(records, pages, look.theme, sizes, open, send);
+}
+
+/// Codex's records as lines.
+struct Pages<'a> {
+    look: &'a TranscriptLook<'a>,
+    /// The session of the records above those rendered so far, as well as it is
+    /// known: a rollout says whose it is in its first line.
+    session: String,
+    /// The [`identity`] of each record rendered so far.
+    shown: HashSet<u64>,
+}
+
+impl Pages<'_> {
+    /// The session of what is above `records`, the newest first.
+    fn session_above(&self, records: &[Record]) -> String {
+        let first = records.iter().rev().find_map(|record| {
+            let Record::Text(text) = record else {
+                return None;
+            };
+            if !text.contains(r#""session_meta""#) {
+                return None;
+            }
+            let val = serde_json::from_str::<serde_json::Value>(text).ok()?;
+            (val["type"] == "session_meta").then_some(val)
+        });
+        first.map_or_else(
+            || self.session.clone(),
+            |meta| {
+                let base = meta["payload"]["history_base"]["thread_id"].as_str();
+                base.unwrap_or_else(|| session_id(&meta)).to_owned()
+            },
+        )
+    }
+}
+
+impl Renderer for Pages<'_> {
+    /// Only a message does: a call, its result and the other copy of each are
+    /// written with none between them, so a cut there leaves both copies on one
+    /// side of it.
+    fn settles(&mut self, record: &Record) -> bool {
+        let Record::Text(text) = record else {
+            return false;
+        };
+        if opening_types(text.as_bytes()).is_some_and(|(kind, _)| kind != b"event_msg") {
+            return false;
+        }
+        let mut page = Page::new(self.look, self.session.clone(), &self.shown);
+        page.push(record);
+        page.has_message && page.times.any_shown()
+    }
+
+    fn render(&mut self, above: Above<'_>, records: &[Record]) -> Rendered {
+        let session = self.session_above(records);
+        let mut page = Page::new(self.look, session.clone(), &self.shown);
+        match above {
+            Above::Nothing => {}
+            Above::Unread => page.last_was_blank = false,
+            Above::Record(record) => page.push(record),
+        }
+        let before = page.out.lines.len();
+        page.above = std::mem::take(&mut page.seen);
+        for record in records.iter().rev() {
+            page.push(record);
+        }
+        page.out.drop_oldest(before);
+        let rendered = Rendered {
+            doc: page.out,
+            ends_blank: page.last_was_blank,
+            ..Rendered::default()
+        };
+        let seen = page.seen;
+        self.shown.extend(seen);
+        self.session = session;
+        rendered
+    }
+}
+
+/// The id of the session a `session_meta` record begins.
+fn session_id(meta: &serde_json::Value) -> &str {
+    let payload = &meta["payload"];
+    let id = payload["id"].as_str();
+    id.or_else(|| payload["session_id"].as_str())
+        .unwrap_or_default()
+}
+
+/// What tells whether two records of a session are copies of one: their kind
+/// and their id. As a hash, since a long session has hundreds of thousands.
+fn identity(session: &str, kind: &RecordKind, id: &str) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    (session, std::mem::discriminant(kind), id).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The pager lines being built, and the state carried between records.
+struct Page<'a> {
+    theme: &'a Theme,
+    width: Option<usize>,
+    show_tool_calls: bool,
+    user_style: Style,
+    tool_style: Style,
+    dim_style: Style,
+    out: crate::state::TranscriptDoc,
+    last_was_blank: bool,
+    times: crate::state::transcript_times::TranscriptTimes,
+    /// The session the next record is in.
+    session: String,
+    /// A prompt or a reply was among the records.
+    has_message: bool,
+    /// The identities of the records that were pushed, of the one above them
+    /// and of those below, which show already.
+    seen: HashSet<u64>,
+    above: HashSet<u64>,
+    below: &'a HashSet<u64>,
+}
+
+impl<'a> Page<'a> {
+    fn new(look: &TranscriptLook<'a>, session: String, below: &'a HashSet<u64>) -> Self {
+        let theme = look.theme;
+        Self {
+            theme,
+            width: look.width,
+            show_tool_calls: look.show_tool_calls,
+            user_style: Style::default()
+                .fg(theme.prompt_prefix)
+                .add_modifier(Modifier::BOLD),
+            tool_style: Style::default().fg(theme.take),
+            // Muted but NOT Modifier::DIM: status_suffix is already a
+            // comment-grey, and DIM stacked on top of it rendered the result
+            // previews near-invisible on dark backgrounds (dogfood report).
+            dim_style: Style::default().fg(theme.status_suffix),
+            out: crate::state::TranscriptDoc::default(),
+            last_was_blank: true, // suppress leading blank
+            times: crate::state::transcript_times::TranscriptTimes::new(look.tz, theme),
+            session,
+            has_message: false,
+            seen: HashSet::new(),
+            above: HashSet::new(),
+            below,
+        }
+    }
+
+    /// One line of the file. A line that isn't a record adds nothing, nor does
+    /// one cut short as it is written.
+    fn push(&mut self, record: &Record) {
+        let text = match record {
+            Record::Text(text) => text,
+            Record::TooLong(bytes) => {
+                say_too_long(&mut self.out, *bytes, self.dim_style);
+                self.last_was_blank = false;
+                return;
+            }
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(text.trim()) else {
+            return;
+        };
+        if val["type"] == "session_meta" {
+            session_id(&val).clone_into(&mut self.session);
+        }
+        for record in codex_records::decode(&val) {
+            if let Some(id) = &record.id {
+                let id = identity(&self.session, &record.kind, id);
+                if self.above.contains(&id) || self.below.contains(&id) || !self.seen.insert(id) {
+                    continue;
+                }
+            }
+            self.push_kind(record.kind, val["timestamp"].as_str());
+        }
+    }
+
+    /// A prompt, a reply, a tool call or its result, written at `at`. A result
+    /// doesn't show when.
+    fn push_kind(&mut self, kind: RecordKind, at: Option<&str>) {
+        let first = self.out.lines.len();
+        match kind {
+            RecordKind::User(msg) => {
+                self.has_message = true;
+                crate::state::push_transcript_prompt(
+                    &mut self.out.lines,
+                    &mut self.last_was_blank,
+                    &msg,
+                    self.user_style,
+                );
+            }
+            RecordKind::Agent(msg) => {
+                self.has_message = true;
+                crate::state::push_agent_markdown(
+                    &mut self.out,
+                    &mut self.last_was_blank,
+                    &msg,
+                    self.theme,
+                    self.width,
+                );
+            }
+            RecordKind::ToolCall { name, arguments } if self.show_tool_calls => {
+                let args_summary = summarize_args(&arguments);
+                self.out.lines.push(Line::from(Span::styled(
+                    format!("\u{2699} {name}({args_summary})"),
+                    self.tool_style,
+                )));
+                self.last_was_blank = false;
+            }
+            RecordKind::ToolOutput(output) => {
+                if self.show_tool_calls {
+                    let first = output.lines().next().unwrap_or("");
+                    let summary = crate::state::truncate_chars(first, 100);
+                    self.out.lines.push(Line::from(Span::styled(
+                        format!("  \u{2514} {summary}"),
+                        self.dim_style,
+                    )));
+                    self.last_was_blank = false;
+                }
+                return;
+            }
+            RecordKind::ToolCall { .. } => {}
+        }
+        self.times.mark(&mut self.out, first, at);
+    }
+}
+
+/// The whole of the session at `path`, as its parts add up to it.
+#[cfg(test)]
 pub fn render_transcript_doc(
     path: &Path,
     theme: &Theme,
@@ -217,94 +524,13 @@ pub fn render_transcript_doc(
     show_tool_calls: bool,
     tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
-    let Ok(text) =
-        super::codex_history::read_with_history(path, crate::state::MAX_TRANSCRIPT_TAIL_BYTES)
-    else {
-        return crate::state::TranscriptDoc::default();
+    let look = TranscriptLook {
+        theme,
+        width,
+        show_tool_calls,
+        tz,
     };
-    let user_style = Style::default()
-        .fg(theme.prompt_prefix)
-        .add_modifier(Modifier::BOLD);
-    let tool_style = Style::default().fg(theme.take);
-    // Muted but NOT Modifier::DIM: status_suffix is already a
-    // comment-grey, and DIM stacked on top of it rendered the result
-    // previews near-invisible on dark backgrounds (dogfood report).
-    let dim_style = Style::default().fg(theme.status_suffix);
-
-    let mut out = crate::state::TranscriptDoc::default();
-    let mut last_was_blank = true; // suppress leading blank
-    let mut seen = HashSet::new();
-    let mut session = String::new();
-    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
-
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        if val["type"] == "session_meta" {
-            val["payload"]["id"]
-                .as_str()
-                .or_else(|| val["payload"]["session_id"].as_str())
-                .unwrap_or_default()
-                .clone_into(&mut session);
-        }
-        for record in codex_records::decode(&val) {
-            if let Some(id) = record.id
-                && !seen.insert((session.clone(), std::mem::discriminant(&record.kind), id))
-            {
-                continue;
-            }
-            // A prompt, reply or tool call shows when it was written; a tool
-            // result doesn't.
-            let first = out.lines.len();
-            let timed = !matches!(record.kind, RecordKind::ToolOutput(_));
-            match record.kind {
-                RecordKind::User(msg) => {
-                    crate::state::push_transcript_prompt(
-                        &mut out.lines,
-                        &mut last_was_blank,
-                        &msg,
-                        user_style,
-                    );
-                }
-                RecordKind::Agent(msg) => {
-                    crate::state::push_agent_markdown(
-                        &mut out,
-                        &mut last_was_blank,
-                        &msg,
-                        theme,
-                        width,
-                    );
-                }
-                RecordKind::ToolCall { name, arguments } if show_tool_calls => {
-                    let args_summary = summarize_args(&arguments);
-                    out.lines.push(Line::from(Span::styled(
-                        format!("\u{2699} {name}({args_summary})"),
-                        tool_style,
-                    )));
-                    last_was_blank = false;
-                }
-                RecordKind::ToolOutput(output) if show_tool_calls => {
-                    let first = output.lines().next().unwrap_or("");
-                    let summary = crate::state::truncate_chars(first, 100);
-                    out.lines.push(Line::from(Span::styled(
-                        format!("  \u{2514} {summary}"),
-                        dim_style,
-                    )));
-                    last_was_blank = false;
-                }
-                _ => {}
-            }
-            if timed {
-                times.mark(&mut out, first, val["timestamp"].as_str());
-            }
-        }
-    }
-    out
+    transcript_parts::joined(|send| render_parts(path, &look, &|| true, send))
 }
 
 /// Collapse a tool-call argument JSON blob to a short one-liner for
@@ -317,6 +543,10 @@ fn summarize_args(args: &str) -> String {
 #[cfg(test)]
 #[path = "codex_transcript_tests.rs"]
 mod record_tests;
+
+#[cfg(test)]
+#[path = "codex_transcript_parts_tests.rs"]
+mod parts_tests;
 
 #[cfg(test)]
 mod tests {

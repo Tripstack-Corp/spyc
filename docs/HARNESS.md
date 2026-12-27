@@ -208,9 +208,13 @@ own Claude home, the `CLAUDE_CONFIG_DIR` its status hook reports, else the one
 its pane shell exported at launch, else spyc's own (`src/app/claude_home.rs`),
 so two profiles in one folder never show each other's conversation. When an Antigravity step in
 `transcript.jsonl` marks `content` or `tool_calls` in `truncated_fields`, spyc
-hydrates the newest truncated steps from sibling `transcript_full.jsonl` within
-a bounded scan and byte budget; any step left unhydrated renders its compact
-preview followed by a `[truncated]` line. zot has none yet.
+hydrates it from sibling `transcript_full.jsonl`, 4 MiB at most for each stretch
+of the conversation; any step left unhydrated renders its compact preview
+followed by a `[truncated]` line. Both files are read from their ends, the full
+one on from where the messages below left it, which `step_index` going up through
+a conversation allows. Tool results and the other steps the view never shows are
+told from a line's first 100 bytes (`step_index`, `source`, `type`) and passed
+over unparsed. zot has none yet.
 
 Codex scrollback accepts both legacy message/function-call events and current
 `item_completed` user/agent, command and MCP items, plus custom-tool calls.
@@ -224,9 +228,19 @@ to be duplicates.
 **A forked codex thread's rollout holds only its own turns.** Its
 `session_meta.history_base` names the parent thread and the byte offset in the
 parent's rollout where the fork branched, instead of copying what came before.
-So `^a v` on a fork reads the parent's rollout up to that offset first, and
-further back for a fork of a fork (`src/state/codex_history.rs`). Without that
-walk a branch would show none of the history it was forked to keep.
+So `^a v` on a fork reads its own rollout from the end, then the parent's back
+from that offset, and further back for a fork of a fork
+(`src/state/codex_history.rs`). Without that walk a branch would show none of
+the history it was forked to keep.
+
+**A rollout is read from its end.** Each line says what it is in its first 130
+bytes or so (`type`, then `payload.type`), so the records the view never shows
+are passed over unparsed: the wire's copy of each message, encrypted reasoning,
+token counts and the copy of the history that a compaction writes. A record
+written twice shows where it was written first. The exception is a copy that
+comes long after the first, as when a command ends many turns later: it is on
+the screen before the first copy has been read, so it shows where it was written
+last.
 
 ---
 
