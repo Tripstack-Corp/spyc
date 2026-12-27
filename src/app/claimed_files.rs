@@ -114,7 +114,7 @@ impl Cover {
             let repo = file.repo.as_ref().filter(|(own, _)| own == shared);
             repo.map(|(_, at)| at.as_path())
         };
-        let hit = |glob: &glob::Pattern, at: &Path| at.ancestors().any(|at| glob.matches_path(at));
+        let hit = |glob: &glob::Pattern, at: &Path| at.ancestors().any(|at| who::is_on(glob, at));
         // By real path a claim made in a checkout ends where another begins.
         let reaches = |root: Option<&PathBuf>| root.is_none() || root == file.root.as_ref();
         match self {
@@ -777,6 +777,53 @@ mod tests {
                 assert!(!covered(whole, &web, &there), "{whole}");
             }
         });
+    }
+
+    /// The quick look at a glob's ends says no only where the glob does.
+    #[test]
+    fn a_globs_ends_are_on_all_it_matches() {
+        let globs = [
+            "**/a.rs",
+            "**/src/*.rs",
+            "src/**/a.rs",
+            "src/**",
+            "**",
+            "*",
+            "s?c",
+            "src/[ab].rs",
+            "src/[!b]*",
+            "src/[[]id[]]/*",
+            "src/a.rs",
+            "[]]",
+            "é*é",
+        ];
+        let paths = [
+            "",
+            "a.rs",
+            "b.rs",
+            "src",
+            "src/",
+            "src/a.rs",
+            "src/b.rs",
+            "src/in/a.rs",
+            "in/src/a.rs",
+            "src/[id]/a.rs",
+            "]",
+            "é",
+            "éé",
+            "éaé",
+            "/src/a.rs",
+        ];
+        let mut on = 0;
+        for text in globs {
+            let glob = glob::Pattern::new(text).unwrap();
+            for path in paths.map(Path::new) {
+                let is = glob.matches_path(path);
+                assert_eq!(who::is_on(&glob, path), is, "{text} {path:?}");
+                on += usize::from(is);
+            }
+        }
+        assert!(on > 40, "premise: {on}");
     }
 
     /// Each agent is named with its tab, and the short form counts those it

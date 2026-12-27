@@ -44,6 +44,18 @@ type Part<'a> = (&'a str, &'a Cover);
 
 const SPECIAL: [char; 4] = ['*', '?', '[', ']'];
 
+/// Whether `glob` is on `at`. That it starts or ends another way than `glob`
+/// does outside its special characters is seen for far less than a match costs.
+pub(super) fn is_on(glob: &glob::Pattern, at: &Path) -> bool {
+    let text = glob.as_str();
+    let starts = text.split(SPECIAL).next().unwrap_or_default();
+    let ends = text.rsplit(SPECIAL).next().unwrap_or_default();
+    // A `**` that is on no folder takes the `/` after it along.
+    let ends = ends.trim_start_matches('/');
+    at.to_str()
+        .is_some_and(|at| at.starts_with(starts) && at.ends_with(ends) && glob.matches(at))
+}
+
 /// The folder everything `glob` matches is in.
 fn start_of(glob: &glob::Pattern) -> &Path {
     let plain = glob.as_str().split(SPECIAL).next().unwrap_or_default();
