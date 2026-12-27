@@ -359,6 +359,20 @@ mod tests {
         assert_eq!(read(own), Some(other.0.id()), "its own runs");
     }
 
+    /// A spyc that runs has its tabs itself: an old save of one follows no save
+    /// of that spyc's, and follows the same save once that spyc is gone.
+    #[test]
+    fn an_old_save_follows_no_save_of_a_spyc_that_runs() {
+        let (runs, later) = running();
+        for (spyc, program) in [(Some(std::process::id()), 10), (None, runs.0.id())] {
+            let mut sessions = [session(later.clone()), session(ran("a"))];
+            sessions[0].pid = spyc;
+            follow_each_other(&mut sessions);
+            let read = sessions[1].projects[0].tabs[0].jar_program;
+            assert_eq!(read.map(|p| p.pid), Some(program), "saved by {spyc:?}");
+        }
+    }
+
     /// #2563: a start its spyc marked and got no further with, that spyc gone,
     /// shows a tab saved meanwhile to run nothing. While that spyc runs, or
     /// where nothing says which machine's it was, it shows nothing.
