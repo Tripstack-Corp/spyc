@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod helper;
-use helper::{Copied, Copying};
+use helper::{Copied, Copying, Group};
 
 /// Test-only override: when set, `copy` spawns this binary instead of resolving
 /// a platform clipboard helper, so unit tests can inject a stub without mutating
@@ -433,7 +433,8 @@ pub fn resolve_override(config_command: Option<&str>) -> Option<String> {
 /// Run a user-supplied clipboard command verbatim and pipe `text` to its
 /// stdin. Whitespace-split into argv — no shell features, same contract as
 /// `$EDITOR`/`$PAGER` resolution in `src/shell/mod.rs` (wrap it in a script if
-/// you need pipes/redirection/etc).
+/// you need pipes/redirection/etc). It runs in spyc's own process group, so that it
+/// can use the terminal.
 pub fn copy_via_user_command(
     cmd: &str,
     text: &Arc<String>,
@@ -448,7 +449,7 @@ pub fn copy_via_user_command(
         ));
     };
     let args: Vec<&str> = parts.collect();
-    helper::run(prog, &args, text, copying, taken)
+    helper::run(Group::Spycs, prog, &args, text, copying, taken)
 }
 
 /// Write `text` to the system clipboard. It returns once the helper has ended,
@@ -475,7 +476,14 @@ pub fn copy(
             // sh opens the file for reading, so the busy-text race
             // goes away.
             let path = p.to_string_lossy().into_owned();
-            return helper::run("/bin/sh", &[path.as_str()], text, copying, taken);
+            return helper::run(
+                Group::Its,
+                "/bin/sh",
+                &[path.as_str()],
+                text,
+                copying,
+                taken,
+            );
         }
     }
     if let Some(cmd) = resolve_override(None) {
@@ -490,7 +498,7 @@ fn copy_impl(
     copying: &mut Copying,
     taken: &mut dyn FnMut(),
 ) -> io::Result<Copied> {
-    helper::run("pbcopy", &[], text, copying, taken)
+    helper::run(Group::Its, "pbcopy", &[], text, copying, taken)
 }
 
 #[cfg(target_os = "linux")]
@@ -504,7 +512,7 @@ fn copy_impl(
     // returned immediately so the user sees the real problem instead
     // of a generic "no clipboard helper available".
     let mut try_one = |prog: &str, args: &[&str]| {
-        let copied = helper::run(prog, args, text, copying, taken);
+        let copied = helper::run(Group::Its, prog, args, text, copying, taken);
         let is_there = |e: &io::Error| e.kind() != io::ErrorKind::NotFound;
         copied.as_ref().err().is_none_or(is_there).then_some(copied)
     };

@@ -98,6 +98,16 @@ pub fn any_stopped(pgid: u32) -> bool {
     group_pids(pgid).into_iter().any(stopped)
 }
 
+/// Whether each process in group `pgid` is stopped by a signal, or has ended.
+pub fn has_stopped_group(pgid: u32) -> bool {
+    group_pids(pgid).into_iter().all(has_stopped)
+}
+
+/// Whether `pid` is stopped by a signal, or has ended.
+pub fn has_stopped(pid: u32) -> bool {
+    stopped(pid) || !alive(pid)
+}
+
 /// `T` in `/proc/<pid>/stat`: stopped by a signal. A debugger's stop is `t`.
 #[cfg(target_os = "linux")]
 fn stopped(pid: u32) -> bool {
@@ -676,14 +686,46 @@ fn group_pids(pgid: u32) -> Vec<u32> {
 /// state, ppid, then the group.
 #[cfg(target_os = "linux")]
 fn stat_group(pid: u32) -> Option<u32> {
+    stat_field(pid, 2)
+}
+
+/// The number in field `n` after the `comm` in `/proc/<pid>/stat`.
+#[cfg(target_os = "linux")]
+fn stat_field(pid: u32, n: usize) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = &stat[stat.rfind(')')? + 1..];
-    rest.split_whitespace().nth(2)?.parse().ok()
+    rest.split_whitespace().nth(n)?.parse().ok()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn group_pids(_pgid: u32) -> Vec<u32> {
     Vec::new()
+}
+
+/// The processes whose parent is `parent`, and whose group is spyc's.
+pub fn children_in_spycs_group(parent: u32) -> Vec<u32> {
+    let group = rustix::process::getpgrp().as_raw_nonzero().get();
+    let mut children = group_pids(group.unsigned_abs());
+    children.retain(|pid| parent_of(*pid) == Some(parent));
+    children
+}
+
+#[cfg(target_os = "macos")]
+fn parent_of(pid: u32) -> Option<u32> {
+    let pid = i32::try_from(pid).ok()?;
+    let info = libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0);
+    Some(info.ok()?.pbi_ppid)
+}
+
+/// The parent is the field before the group ([`stat_group`]).
+#[cfg(target_os = "linux")]
+fn parent_of(pid: u32) -> Option<u32> {
+    stat_field(pid, 1)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn parent_of(_pid: u32) -> Option<u32> {
+    None
 }
 
 /// Every process in session `sid`, as its leader's pid. A session read as 0
