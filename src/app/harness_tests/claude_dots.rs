@@ -690,24 +690,25 @@ fn a_file_first_read_after_the_question_answers_nothing_old() {
     });
 }
 
-/// More calls between two reads than are kept: the start of the call asked
-/// about still says that it is.
+/// More calls between two reads than are kept: the one asked about is no
+/// longer known.
 #[test]
-fn a_call_is_known_by_its_start_after_many_others() {
+fn a_call_that_is_no_longer_kept_answers_nothing() {
     on("approval", |desk| {
         asked(desk);
+        assert_eq!(desk.file_to(0, "\"tool_use\""), Blocked);
         let started = desk.tapes[0].lines.iter().find(|l| l.contains(STARTED));
+        assert!(started.unwrap().contains("toolu_000017"));
+        let call = std::fs::read_to_string(&desk.tapes[0].path).unwrap();
+        let call = call.lines().find(|l| l.contains("toolu_000017")).unwrap();
         let other = |n: usize| {
-            started
-                .unwrap()
-                .replace("\"name\":\"Bash\"", "\"name\":\"Read\"")
+            call.replace("\"name\":\"Bash\"", "\"name\":\"Read\"")
                 .replace("toolu_000017", &format!("toolu_0001{n:02}"))
         };
-        let (first, many) = (other(0), (1..40).map(other).collect::<Vec<_>>());
-        desk.write(0, &[first]);
-        desk.press(digit('1'));
+        let many: Vec<_> = (1..40).map(other).collect();
         assert_eq!(desk.write(0, &many), Blocked);
-        assert_eq!(desk.file_to(0, STARTED), Working);
+        assert_eq!(desk.file_to(0, STARTED), Blocked);
+        assert_eq!(desk.file_to(0, RESULT), Blocked);
     });
 }
 

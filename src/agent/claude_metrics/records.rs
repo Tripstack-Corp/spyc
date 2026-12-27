@@ -1,13 +1,17 @@
 //! The metrics projection of one Claude Code transcript record. Only labels,
-//! token counts and bounded ids leave it: no prompt, response, reasoning, tool
-//! input or tool result.
+//! token counts, bounded ids and a call's hash leave it: no prompt, response,
+//! reasoning, tool input or tool result.
 //!
 //! The structs below name every field that is read; nothing else of a line is
 //! built.
 
 use jiff::Timestamp;
+use serde::Deserialize;
+use serde::de::{MapAccess, value::MapAccessDeserializer};
+use serde_json::Value;
 
 use super::{Compaction, Plan, Usage};
+use crate::agent::call_hash::CallHash;
 use crate::agent::lenient::{Field, read, records};
 
 /// At most this many tool calls, or results, are taken from one record.
@@ -27,6 +31,8 @@ pub struct ToolCall {
     pub in_script: bool,
     /// `TodoWrite`'s list, when this call is one.
     pub plan: Option<Plan>,
+    /// What it is to do, for the main thread's calls alone.
+    pub hash: Option<CallHash>,
 }
 
 /// `TaskCreate` and `TaskUpdate` share `TodoWrite`'s three-state enum
@@ -63,8 +69,6 @@ pub enum Event {
         task: Option<TaskOutcome>,
         /// The script a `REPL` call started in the background, by its eval id.
         dispatched: Option<u64>,
-        /// The user refused the call.
-        refused: bool,
     },
     /// A `permission-mode` record. It has no timestamp: its place in the file
     /// dates it.
@@ -99,7 +103,6 @@ pub enum Event {
     CallStarted {
         at: Timestamp,
         id: String,
-        name: String,
     },
 }
 
@@ -120,9 +123,7 @@ records! {
         "toolUseResult" => result: ToolUseResult,
         "turnPromptId" => turn_prompt: Option<String>,
         "promptId" => prompt: Option<String>,
-        "toolDenialKind" => denial: Option<String>,
         "toolUseId" => tool_use_id: Option<String>,
-        "name" => name: Option<String>,
     }
 
     struct CompactMetadata {
@@ -198,6 +199,50 @@ records! {
     }
 }
 
+records! {
+    /// What the calls on a line are to do. Apart from [`Record`] for the reason
+    /// [`Texts`] is.
+    struct Inputs {
+        "message" => message: InputMessage,
+    }
+
+    struct InputMessage {
+        "content" => content: Option<Vec<InputBlock>>,
+    }
+
+    struct InputBlock {
+        "id" => id: Option<String>,
+        "name" => name: Option<String>,
+        "input" => input: Option<Value>,
+    }
+}
+
+/// An object whole.
+impl Field for Option<Value> {
+    fn object<'de, A: MapAccess<'de>>(object: A) -> Result<Self, A::Error> {
+        Value::deserialize(MapAccessDeserializer::new(object)).map(Some)
+    }
+}
+
+/// Give each of `calls`, read from `line`, its hash.
+fn hash_calls(calls: &mut [ToolCall], line: &[u8]) {
+    if calls.is_empty() {
+        return;
+    }
+    let blocks = read::<Inputs>(line).and_then(|inputs| inputs.message.content);
+    for block in blocks.into_iter().flatten() {
+        let call = calls
+            .iter_mut()
+            .find(|call| Some(&call.id) == block.id.as_ref());
+        if let Some(call) = call {
+            call.hash = block
+                .name
+                .zip(block.input)
+                .and_then(|(name, input)| CallHash::of(&name, input));
+        }
+    }
+}
+
 /// Whether a text is the one Claude Code puts where the user stopped a turn;
 /// nothing else of it is kept.
 #[derive(Default)]
@@ -263,12 +308,17 @@ pub fn decode(line: &[u8], expected_session: &str) -> Option<Event> {
         "permission-mode" => label(record.permission_mode).map(Event::PermissionMode),
         "repl-mode" => record.repl_mode.map(Event::CodeMode),
         "queue-operation" => script_ended(&record),
-        "assistant" => assistant(record),
+        "assistant" => {
+            let mut event = assistant(record)?;
+            if let Event::Assistant { calls, .. } = &mut event {
+                hash_calls(calls, line);
+            }
+            Some(event)
+        }
         "user" => user(record, line),
         "call-started" => Some(Event::CallStarted {
             at: timestamp(&record)?,
             id: bounded_id(record.tool_use_id)?,
-            name: label(record.name).map(tool_name)?,
         }),
         "system" if record.subtype.as_deref() == Some("turn_duration") => Some(Event::TurnEnded {
             at: timestamp(&record)?,
@@ -346,6 +396,7 @@ fn tool_call(block: Block, in_script: bool) -> Option<ToolCall> {
             None
         },
         name,
+        hash: None,
     })
 }
 
@@ -382,7 +433,6 @@ fn results(record: Record) -> Option<Event> {
     let dispatched = result
         .eval
         .filter(|_| result.async_dispatched == Some(true));
-    let refused = record.denial.as_deref() == Some("user-rejected");
     // An errored call's result isn't trusted for a task transition either.
     let errored = results.iter().any(|(_, failed)| *failed);
     let task = (!errored).then(|| task_outcome(result)).flatten();
@@ -394,7 +444,6 @@ fn results(record: Record) -> Option<Event> {
         results,
         task,
         dispatched,
-        refused,
     })
 }
 

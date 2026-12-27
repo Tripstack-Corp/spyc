@@ -2,7 +2,9 @@
 //! diagnostics: event names, tools and ids, never hook arguments or response
 //! content. A pane keeps its last [`HISTORY_LIMIT`] events. The one piece of
 //! tool input, a [`BlockedDetail`], rides the event to spyc, which takes it off
-//! on arrival and keeps it only under `[notify] blocked_detail`.
+//! on arrival and keeps it only under `[notify] blocked_detail`. A question's
+//! event has the hash of its call too ([`CallHash`]), which spyc keeps while
+//! the question is open.
 
 mod input;
 
@@ -10,6 +12,8 @@ pub use input::read_payload;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use super::call_hash::CallHash;
 
 pub const HISTORY_LIMIT: usize = 8;
 /// Cap on normalized metadata, not on raw hook arguments or responses.
@@ -208,6 +212,9 @@ pub struct StatusHookEvent {
     /// `[notify] blocked_detail` is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<BlockedDetail>,
+    /// The call that a question's event is about. An older reporter sends none.
+    #[serde(rename = "call_hash", skip_serializing_if = "Option::is_none")]
+    pub call: Option<CallHash>,
 }
 
 impl StatusHookEvent {
@@ -239,6 +246,7 @@ impl StatusHookEvent {
             session_crons: count("session_crons"),
             error: StopError::deserialize(&value["error"]).ok(),
             detail: value["detail"].as_str().and_then(BlockedDetail::from_text),
+            call: value["call_hash"].as_str().and_then(CallHash::from_wire),
         })
     }
 
@@ -311,6 +319,12 @@ impl StatusHookEvent {
             None
         }
     }
+}
+
+/// Whether `tool` is itself a question to the user, so that a call of it may
+/// start before it is answered.
+pub fn asks_itself(tool: &str) -> bool {
+    matches!(&*asked_about(tool), "question" | "plan")
 }
 
 /// What a question about `tool` is said to be about. `question` and `plan`

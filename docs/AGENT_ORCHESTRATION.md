@@ -96,44 +96,56 @@ keystroke is the only signal spyc gets.
 Three things run no hook in Claude Code: a question answered, a turn
 interrupted, and a queued prompt's own turn starting. Its session file has a
 line for each. While the [agent strip](config/agent-hud.md) shows for a Claude
-Code tab, spyc follows that file, woken by a watch, and mends the dot by it
-(`src/agent/turn_facts.rs`):
+Code tab, as it does by default, spyc follows that file, woken by a watch, and
+mends the dot by it (`src/agent/turn_facts.rs`):
 
 | The file says | The dot |
 |---|---|
 | a turn began that no hook has named (`turnPromptId`) | `done`, `idle` or `waiting` turns to `working`: a queued prompt's turn. Its `Stop` hook ends it, or the file's `turn_duration` |
 | the turn was interrupted | `working` turns to `idle`, though spyc saw no key |
-| after a number pressed at a question, a call of the tool asked about starts or ends | `blocked` turns to `working` |
-| after a number, that call was refused (`toolDenialKind`) | `blocked` turns to `working`, then to `idle` once the file has the interruption. A refusal that says what to do instead interrupts nothing |
+| the call a question is about started, ended or was refused | that question is off. With the last one `blocked` turns to `working` |
+| the turn was interrupted, by a refusal with nothing to say, for one | the questions of every call this file has are off. With the last one `blocked` turns to `idle` |
 
-**A number alone changes nothing.** It may be typed into a text the question
-takes, and then the agent still waits. It only marks from where in the file one
-answer may come: when two calls ask at once, each question needs its number
-and its line. **Enter**, **Esc** and **`^c`** settle the dot at once, as
-above. A question of the agent's own (`AskUserQuestion`, a plan) needs its result: its
-call may start as it is shown.
+**Each question is tied to its own call.** A question's hook names no call, but
+it has the call's tool and input, and so has the call's line in the file. The
+reporter sends spyc a hash of the two, never the input, and spyc makes the same
+hash of each call it reads (`src/agent/call_hash.rs`). So another call takes no
+question off, nor does a number: **pressing one changes nothing by itself**,
+since it may be typed into a text the question takes. **Enter**, **Esc** and
+**`^c`** settle the dot at once, as above. A question of the agent's own
+(`AskUserQuestion`, a plan) needs its result: its call may start as it is
+shown.
 
-A turn is matched by its prompt's id, which the hooks carry too, and a call by
-its own; no time is compared. What can't be placed leaves the dot as it was.
-It can still be wrong:
+**Calls that do the same can't be told apart**, so while one of them hasn't
+started, one question about them stays open, whichever it is about.
 
-- **Red while the agent works:** until the file's line is read; when the user
-  answers in a way spyc sees no number for (the mouse, another client), that
-  question counting as open until the next hook that isn't one; when more than
-  32 call lines come between the number and a read.
-- **Not red while the agent waits:** a digit typed into the question's text,
-  then a second call of the same tool, one that needs no approval, starting
-  beside it. Enter in such a text, or at the first of two questions, as before.
+**A question that is tied to no call stays red until the next hook that isn't a
+question, or one of those three keys.** That is every question of a subagent,
+whose calls are in a file of its own; one whose hook sent no hash, from an older
+`spyc` or for an input over 1 MB; and one whose call had started before the file
+was first read or when it was replaced, or came before the last 32 calls.
+
+A turn is matched by its prompt's id, which the hooks carry too; no time is
+compared. What can't be placed leaves the dot as it was. It can still be wrong:
+
+- **Red while the agent works:** until the file's line is read; after the answer
+  to a question tied to no call, a subagent's above all.
+- **Not red while the agent waits:** a subagent asks about a call, and the main
+  agent makes one with the same tool and input. The same for a call of the main
+  agent's own that needed no approval, when its lines are read after the question
+  was asked and before those of the call asked about. Enter in
+  a question's text, or at the first of two questions, as before.
 - **Done while a queued turn works:** until the file's line is read.
 - **Working after the end:** a queued turn whose `Stop` hook didn't run, until the
   file's own end of the turn.
 
-**Every other tab keeps to its hooks, its keys and its output:** the strip off,
-which is the default, or without room; a tab out of view, until it is in view
-and its file is read; a new session whose file isn't there yet when a hook
-reports, until the next report; a remote tab; another agent; and a Claude Code whose
-hooks name no `prompt_id`. There a tool allowed or refused by its number stays
-red until the next hook, and a queued prompt's turn reads `done`.
+**Every other tab keeps to its hooks, its keys and its output:** the strip off
+(`:agent hud off`) or without room; an image over the whole window, until it
+closes; a tab out of view, until it is in view and its file is read; a new
+session whose file isn't there yet when a hook reports, until the next report; a
+remote tab; another agent; and, for its turns, a Claude Code whose hooks name no
+`prompt_id`. There a tool allowed or refused by its number stays red until the
+next hook, and a queued prompt's turn reads `done`.
 
 `:why-status` names the source as `session file` and says how long after the
 line's own time it was read.
@@ -258,6 +270,9 @@ in `/hooks`; spyc neither approves them nor edits trust records. See the
 pane, oldest first, after status expiry or dismissal. A restart clears them.
 The reporter forwards only event/tool names, notification subtype and available
 turn/prompt/call ids; it excludes arguments, prompts, response text and tool output.
+A question's report also has the hash of its call, which spyc keeps in memory
+while the question is open: no dump, trace or saved file has it, since a short
+command can be guessed from its hash.
 A `blocked` report's label (`claude needs you: Bash`) is drawn from these names
 alone, never from tool input or the agent's own note.
 Control characters, malformed identifiers and oversized fields are discarded.

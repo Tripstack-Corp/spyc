@@ -591,9 +591,28 @@ fn a_renamed_field_changes_what_is_read() {
     check(
         "the metrics",
         "approval",
-        "is_error promptId toolDenialKind toolUseId text",
+        "is_error promptId text",
         &strip,
     );
+    // Up to where the first call starts: its result says the same later on.
+    let started = |r: &Recorded| {
+        let mut r = r.clone();
+        let file = &mut r.files[0].1;
+        let at = file.find("\"call-started\"").expect("a call that starts");
+        let end = file[at..].find('\n').expect("a whole line");
+        file.truncate(at + end + 1);
+        r.snapshot()
+    };
+    check("a call's start", "approval", "toolUseId", &|a, b| {
+        started(a) == started(b)
+    });
+    let payloads = |r: &Recorded| -> Vec<_> {
+        let lines = r.hooks.lines();
+        lines.map(|line| read_payload(line.as_bytes())).collect()
+    };
+    check("a question's call", "approval", "tool_input", &|a, b| {
+        payloads(a) == payloads(b)
+    });
     check("the metrics", "plain", "turnPromptId", &strip);
     check(
         "the metrics",

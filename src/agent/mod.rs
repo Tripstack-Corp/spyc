@@ -16,6 +16,7 @@ pub mod agy_approval;
 pub mod agy_metrics;
 pub mod agy_orchestrator;
 pub mod agy_statusline;
+pub mod call_hash;
 pub mod chrome;
 pub mod claude_credential;
 pub mod claude_home;

@@ -272,6 +272,7 @@ mod tests {
             session_crons: crons,
             error: None,
             detail: None,
+            call: None,
         }
     }
 

@@ -6,7 +6,7 @@ use jiff::Timestamp;
 
 use super::App;
 use crate::agent::claude_metrics::Availability;
-use crate::agent::turn_facts::{Answered, Said, TurnFacts};
+use crate::agent::turn_facts::{Said, TurnFacts};
 use crate::agent::waiting::Origin;
 use crate::app::state::agent_hud::{AgentHudState, Binding, Update};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
@@ -24,15 +24,11 @@ fn followed(hud: &AgentHudState) -> Option<(&str, &TurnFacts)> {
     read.then_some((bound.pane_id.as_str(), &update.snapshot.turns))
 }
 
-/// The user pressed a number in the tab: an answer, if that was one, is in the
-/// file from here on.
-pub(in crate::app) fn number_pressed(info: &mut TabInfo, hud: &AgentHudState) {
-    let red = info.reported.as_ref().map(|r| r.status) == Some(AgentActivity::Blocked);
-    let facts = followed(hud)
-        .filter(|(pane, _)| *pane == info.id)
-        .map(|(_, facts)| facts);
-    let before = info.answered.take();
-    info.answered = red.then(|| Answered::pressed(before, facts));
+/// What the session file of tab `pane` says, while it is followed.
+pub(in crate::app) fn facts_of<'a>(hud: &'a AgentHudState, pane: &str) -> Option<&'a TurnFacts> {
+    followed(hud)
+        .filter(|(followed, _)| *followed == pane)
+        .map(|(_, facts)| facts)
 }
 
 impl App {
@@ -56,12 +52,13 @@ fn hear(info: &mut TabInfo, facts: &TurnFacts, wall: Timestamp) {
             .iter()
             .any(|(event, ..)| event.prompt_id.as_deref() == Some(prompt))
     };
-    let Some(live) = info.reported.as_mut() else {
-        return;
-    };
-    let answered = info.answered.as_mut();
-    let answer = answered.and_then(|answered| facts.answer(&mut live.asked, answered));
-    if let Some(said) = facts.say(live, info.answered.as_ref(), answer, named) {
+    let live = info.reported.as_ref();
+    let questions = &mut info.questions;
+    if live.is_none_or(|live| live.status != AgentActivity::Blocked) {
+        questions.settle();
+    }
+    let answered = questions.answer(facts).filter(|_| questions.none_open());
+    if let Some(said) = live.and_then(|live| facts.say(live, answered, named)) {
         apply(info, said, wall);
     }
 }
@@ -72,7 +69,7 @@ fn apply(info: &mut TabInfo, said: Said, wall: Timestamp) {
     // now has no end the hooks report, so output decides, as after Enter.
     if said.answered && !info.turn_open {
         info.reported = None;
-        info.answered = None;
+        info.questions.clear();
         return;
     }
     // A wait the agent reported for this turn's end takes over at that end.
@@ -89,5 +86,5 @@ fn apply(info: &mut TabInfo, said: Said, wall: Timestamp) {
     report.file_lag = Some(std::time::Duration::from_millis(
         lag.try_into().unwrap_or(0),
     ));
-    info.land_report(report, None);
+    info.land_report(report, None, None);
 }

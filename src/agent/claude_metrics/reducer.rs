@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use super::records::{Event, TaskOutcome, ToolCall};
 use super::{Compaction, Mode, Plan, Sample, Snapshot, Tool, ToolCount, ToolStatus, Usage};
 use crate::agent::metrics::{MAX_TOOLS, count_tool, replace};
-use crate::agent::turn_facts::{CallLine, CallState};
+use crate::agent::turn_facts::CallState;
 
 /// How many message ids are remembered to deduplicate their records. A
 /// message's records are written together, so a short window is enough.
@@ -101,7 +101,6 @@ impl Reducer {
                 results,
                 task,
                 dispatched,
-                refused,
             } => {
                 self.tick(at);
                 if let Some(eval) = dispatched {
@@ -111,7 +110,8 @@ impl Reducer {
                     }
                 }
                 for (id, failed) in results {
-                    self.fold_call_line(&id, refused, at);
+                    let turns = &mut self.snapshot.turns;
+                    turns.call_went_on(&id, CallState::Ended, at);
                     self.fold_result(&id, failed, at);
                 }
                 if let Some(task) = task {
@@ -139,12 +139,10 @@ impl Reducer {
             Event::TurnBegan { at, prompt } => self.snapshot.turns.began(prompt, at),
             Event::TurnEnded { at } => self.snapshot.turns.ended(at),
             Event::TurnInterrupted { at, prompt } => self.snapshot.turns.interrupted(prompt, at),
-            Event::CallStarted { at, id, name } => self.snapshot.turns.call(CallLine {
-                id,
-                tool: name,
-                state: CallState::Started,
-                at,
-            }),
+            Event::CallStarted { at, id } => {
+                let turns = &mut self.snapshot.turns;
+                turns.call_went_on(&id, CallState::Started, at);
+            }
         }
     }
 
@@ -173,6 +171,10 @@ impl Reducer {
     }
 
     fn fold_call(&mut self, call: ToolCall, at: Timestamp) {
+        if let Some(name) = &call.name {
+            let (id, hash) = (call.id.clone(), call.hash.clone());
+            self.snapshot.turns.call_made(id, name, hash, at);
+        }
         if let Some(plan) = call.plan {
             replace(&mut self.snapshot.plan, at, plan);
         }
@@ -222,24 +224,6 @@ impl Reducer {
                 self.tools.remove(&id);
             }
             self.tools_incomplete = true;
-        }
-    }
-
-    /// A call's result for the dot. One of a call the read never saw has no
-    /// name, so it answers no question.
-    fn fold_call_line(&mut self, id: &str, refused: bool, at: Timestamp) {
-        if let Some(tool) = self.tools.get(id).and_then(|tool| tool.name.clone()) {
-            let state = if refused {
-                CallState::Refused
-            } else {
-                CallState::Finished
-            };
-            self.snapshot.turns.call(CallLine {
-                id: id.to_owned(),
-                tool,
-                state,
-                at,
-            });
         }
     }
 

@@ -143,13 +143,14 @@ fn c5_a_number_pressed_twice_answers_once() {
 fn c6_two_tools_two_answers() {
     on("approval", |desk| {
         asked(desk);
-        let write = asked_for(&like(desk, STARTED, "Write", "toolu_000091"));
+        let [call, started] = ["\"tool_use\"", STARTED]
+            .map(|mark| asked_for(&like(desk, mark, "Write", "toolu_000091")));
         desk.hook_line(0, &ask_line(FIRST, "Write"));
         desk.press(digit('1'));
         assert_eq!(desk.file_to(0, STARTED), Blocked);
         assert_eq!(desk.file_to(0, RESULT), Blocked);
         desk.press(digit('1'));
-        assert_eq!(desk.write(0, &[write]), Working);
+        assert_eq!(desk.write(0, &[call, started]), Working);
     });
 }
 

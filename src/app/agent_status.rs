@@ -66,7 +66,7 @@ const AGENT_ANIM_INTERVAL: Duration = Duration::from_millis(100);
 fn forget_closed_agent(info: &mut crate::pane::tabs::TabInfo) {
     info.reported = None;
     info.held_waiting = None;
-    info.answered = None;
+    info.questions.clear();
     info.turn_open = false;
     info.scrape_status = None;
     info.scrape_dirty = false;

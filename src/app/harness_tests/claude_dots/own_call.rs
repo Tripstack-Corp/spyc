@@ -12,14 +12,15 @@ fn same_as_another(desk: &Desk, mark: &str, id: &str) -> String {
 
 const CALL: &str = "\"tool_use\"";
 
-/// One question and two calls that do the same, one of which needed no
-/// approval: spyc can't tell which was asked about, so both must have started.
+/// Two calls that do the same, side by side, and one question: spyc can't tell
+/// which it is about, so both must have started.
 #[test]
 fn a_call_that_does_the_same_does_not_answer_a_question() {
     on("approval", |desk| {
         let [call, started, result] =
             [CALL, STARTED, RESULT].map(|mark| same_as_another(desk, mark, "toolu_000018"));
         asked(desk);
+        desk.file_to(0, CALL);
         desk.press(digit('1'));
         assert_eq!(desk.write(0, &[call, started]), Blocked);
         assert_eq!(desk.write(0, &[result]), Blocked);
@@ -101,5 +102,66 @@ fn with_no_hash_from_the_hook_only_a_hook_or_a_key_ends_a_question() {
             desk.hook(0, 2)
         });
         assert_eq!(done, Done);
+    });
+}
+
+/// Claude Code runs both hooks for a form: it is one question.
+#[test]
+fn a_form_that_runs_two_hooks_is_one_question() {
+    on("approval", |desk| {
+        for line in &mut desk.tapes[0].lines {
+            *line = line.replace("\"name\":\"Bash\"", "\"name\":\"AskUserQuestion\"");
+        }
+        let ask = desk.tapes[0].hooks[1].replace("\"Bash\"", "\"AskUserQuestion\"");
+        desk.hook(0, 0);
+        desk.hook_line(0, &ask.replace("PermissionRequest", "PreToolUse"));
+        assert_eq!(desk.hook_line(0, &ask), Blocked);
+        assert_eq!(desk.file_to(0, STARTED), Blocked);
+        assert_eq!(desk.file_to(0, RESULT), Working);
+    });
+}
+
+/// A question that Enter settled is no open one, though its call, a subagent's,
+/// is never in the file.
+#[test]
+fn a_question_settled_by_enter_keeps_no_later_one_red() {
+    on("approval", |desk| {
+        desk.hook(0, 0);
+        let ask = desk.tapes[0].hooks[1].replace("touch pear.txt", "make");
+        assert_ne!(ask, desk.tapes[0].hooks[1]);
+        assert_eq!(desk.hook_line(0, &ask), Blocked);
+        assert_ne!(desk.press(KeyCode::Enter), Blocked);
+        assert_eq!(desk.hook(0, 1), Blocked);
+        assert_eq!(desk.file_to(0, STARTED), Working);
+    });
+}
+
+/// The hash is kept while its question is open and nowhere else.
+#[test]
+fn the_hook_history_holds_no_hash() {
+    on("approval", |desk| {
+        desk.hook(0, 0);
+        assert_eq!(desk.hook(0, 1), Blocked);
+        let mut events = desk.info(0).recent_hook_events.iter();
+        assert!(events.all(|(event, ..)| event.call.is_none()));
+    });
+}
+
+/// The file is replaced by one with an older call that did the same.
+#[test]
+fn an_older_call_in_a_replaced_file_does_not_answer_a_question() {
+    on("approval", |desk| {
+        let line = |mark: &str| {
+            let mut lines = desk.tapes[0].lines.iter().filter(|l| l.contains(mark));
+            lines.next_back().unwrap().clone()
+        };
+        let old = [CALL, REFUSED].map(|mark| line(mark).replace("toolu_000033", "toolu_000080"));
+        asked(desk);
+        desk.file_to(0, RESULT);
+        asked_again(desk);
+        std::fs::write(&desk.tapes[0].path, "").unwrap();
+        assert_eq!(desk.write(0, &old), Blocked);
+        assert_eq!(desk.file_to(0, CALL), Blocked);
+        assert_eq!(desk.file_to(0, REFUSED), Working);
     });
 }

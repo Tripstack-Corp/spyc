@@ -695,7 +695,9 @@ impl App {
         entry.info.last_reported = Some(received.clone());
         entry.info.last_report_ignored = decision.err();
         if decision.is_ok() {
-            entry.info.land_report(received, hook_event.as_ref());
+            let hud = &self.state.active_project().pane.agent_hud;
+            let facts = super::agent_status::session_file::facts_of(hud, &entry.info.id);
+            entry.info.land_report(received, hook_event.as_ref(), facts);
         }
         if let Some(event) = hook_event {
             record_hook_event(&mut entry.info, event, activity, now);
@@ -710,14 +712,15 @@ impl App {
             entry.info.activity = live.status;
         }
         let pane_id = entry.info.id.clone();
-        let label = entry
-            .info
-            .label
-            .as_given(AsGiven::ReportStatusAnswer)
-            .to_owned();
+        let label = label_in_answer(&entry.info);
         self.state.agent_hud_status_reported(&pane_id);
         report_answer(&status, idx + 1, &label, decision.err())
     }
+}
+
+fn label_in_answer(info: &crate::pane::tabs::TabInfo) -> String {
+    let label = info.label.as_given(AsGiven::ReportStatusAnswer);
+    label.to_owned()
 }
 
 /// What a status report answers: set, or recorded with why it wasn't applied.
@@ -741,10 +744,11 @@ fn report_answer(
 /// Keep a hook event for the diagnostics, oldest dropped past the limit.
 fn record_hook_event(
     info: &mut crate::pane::tabs::TabInfo,
-    event: crate::agent::status_hook::StatusHookEvent,
+    mut event: crate::agent::status_hook::StatusHookEvent,
     activity: crate::pane::AgentActivity,
     now: std::time::Instant,
 ) {
+    event.call = None;
     let history = &mut info.recent_hook_events;
     if history.len() >= crate::agent::status_hook::HISTORY_LIMIT {
         history.pop_front();

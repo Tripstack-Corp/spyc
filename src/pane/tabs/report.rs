@@ -2,6 +2,7 @@
 //! view ([`Away`]).
 
 use super::AgentActivity;
+use crate::agent::status_hook::asks_itself;
 
 /// Why a previously live [`ReportedStatus`] yielded before its TTL backstop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,9 +65,6 @@ pub struct ReportedStatus {
     /// A `waiting` report has absorbed the hook `done` that ended the turn
     /// which reported it (`agent::waiting::meet`).
     pub turn_end_absorbed: bool,
-    /// What each open question of a `blocked` report is about, oldest first
-    /// (`agent::turn_facts`): one more for each that asks while it is live.
-    pub asked: Vec<String>,
     /// The prompt whose turn it is about, when Claude Code's hook or session
     /// file named one.
     pub prompt: Option<String>,
@@ -93,7 +91,6 @@ impl ReportedStatus {
             blocked_on: None,
             blocked_detail: None,
             turn_end_absorbed: false,
-            asked: Vec::new(),
             prompt: None,
             file_lag: None,
         }
@@ -144,25 +141,29 @@ impl ReportedStatus {
 }
 
 impl super::TabInfo {
-    /// Count the question `report` asks beside those the live one still has
-    /// open, with the numbers pressed at them. A `Notification` is about one
-    /// asked before it. Any other report ends them all.
+    /// Count the question `report` asks beside those still open. A
+    /// `Notification` is about one asked before it. Any other report ends them
+    /// all, and a key that took the live report off settled them.
     pub(super) fn note_question(
         &mut self,
-        report: &mut ReportedStatus,
+        report: &ReportedStatus,
         event: Option<&crate::agent::status_hook::StatusHookEvent>,
+        facts: Option<&crate::agent::turn_facts::TurnFacts>,
     ) {
-        let blocked = |r: &&mut ReportedStatus| r.status == AgentActivity::Blocked;
-        let live = self.reported.as_mut().filter(blocked);
-        let open = live.map(|live| std::mem::take(&mut live.asked));
-        if report.status != AgentActivity::Blocked || open.is_none() {
-            self.answered = None;
+        let blocked = |r: &ReportedStatus| r.status == AgentActivity::Blocked;
+        if !blocked(report) {
+            self.questions.clear();
+            return;
         }
-        if report.status == AgentActivity::Blocked {
-            report.asked = open.unwrap_or_default();
-            if event.is_none_or(|e| e.hook_event_name != "Notification") {
-                let about = report.blocked_on.clone().unwrap_or_default();
-                report.asked.push(about);
+        if !self.reported.as_ref().is_some_and(blocked) {
+            self.questions.settle();
+        }
+        if event.is_none_or(|e| e.hook_event_name != "Notification") {
+            let call = event.and_then(|event| event.call.clone());
+            let tool = event.and_then(|event| event.tool_name.as_deref());
+            // A form or a plan can run two hooks for its one call.
+            if !(tool.is_some_and(asks_itself) && self.questions.has(call.as_ref())) {
+                self.questions.ask(call, facts);
             }
         }
     }
