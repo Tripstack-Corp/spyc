@@ -604,11 +604,9 @@ const fn change_label(c: crate::ui::list_view::GitChange) -> &'static str {
 /// `git_status`: the focused worktree's working-tree status as a JSON array,
 /// one object per changed path — `{path, staged, unstaged, untracked}` (staged
 /// / unstaged are the change kind or null). Socket-thread, pure git on the
-/// search root; `[]` when clean or outside a repo.
-pub fn git_status_json(root: &Path) -> String {
-    let Some(entries) = crate::git::status::repo_status(root) else {
-        return "[]".to_string();
-    };
+/// search root; `[]` when clean, and the reason when it can't be read.
+pub(super) fn git_status_reply(root: &Path) -> Result<String, String> {
+    let entries = crate::git::status::repo_status_result(root).map_err(|e| format!("{e:#}"))?;
     let arr: Vec<Value> = entries
         .iter()
         .map(|e| {
@@ -620,7 +618,12 @@ pub fn git_status_json(root: &Path) -> String {
             })
         })
         .collect();
-    Value::Array(arr).to_string()
+    Ok(Value::Array(arr).to_string())
+}
+
+/// [`git_status_reply`] for a Lua script, `[]` when it can't be read too.
+pub fn git_status_json(root: &Path) -> String {
+    git_status_reply(root).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// `git_log`: the most recent `limit` commits reachable from `root`'s HEAD,

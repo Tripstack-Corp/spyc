@@ -65,6 +65,13 @@ pub fn in_repo(dir: &Path) -> bool {
     gix::discover(dir).is_ok()
 }
 
+/// The top of the worktree `dir` is in, or the git directory of a bare
+/// repository; `None` in no repository.
+pub fn top_of(dir: &Path) -> Option<PathBuf> {
+    let repo = gix::discover(dir).ok()?;
+    Some(repo.workdir().unwrap_or_else(|| repo.git_dir()).into())
+}
+
 /// The main checkout of the repository whose shared git directory is
 /// `common_dir`, and its folder. `None` for a bare repository.
 fn main_of(common_dir: &Path) -> Option<(gix::Repository, PathBuf)> {

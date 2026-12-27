@@ -33,7 +33,8 @@ fn context_at(root: &Path) -> PathBuf {
     ctx_path
 }
 
-/// `tool`'s reply for `root`: its text, and whether it is an error.
+/// `tool`'s reply for `root`: its text, a JSON list's items sorted as a status
+/// comes in no fixed order, and whether it is an error.
 fn asked(ctx_path: &Path, tool: &str, root: &Path) -> (String, bool) {
     let mut output = Vec::new();
     let args: Value = json!({"root": root.display().to_string()});
@@ -49,7 +50,14 @@ fn asked(ctx_path: &Path, tool: &str, root: &Path) -> (String, bool) {
     let resp = parse_response(&output);
     let text = resp["result"]["content"][0]["text"].as_str();
     let text = text.unwrap_or_else(|| panic!("a text reply: {resp}"));
-    (text.to_string(), resp["result"]["isError"] == json!(true))
+    let text = serde_json::from_str::<Vec<Value>>(text).map_or_else(
+        |_| text.to_string(),
+        |mut items| {
+            items.sort_by_key(Value::to_string);
+            Value::Array(items).to_string()
+        },
+    );
+    (text, resp["result"]["isError"] == json!(true))
 }
 
 const TOOLS: [&str; 3] = ["git_status", "git_log", "git_diff"];

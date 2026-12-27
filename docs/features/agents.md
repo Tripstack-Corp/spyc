@@ -237,8 +237,10 @@ above (`get_file_content`, `search_paths`, `search_content`,
 `git_status`, `git_log`, `git_diff`) takes an optional `root` (an
 absolute path) to target a *different* worktree than the user's
 focused column — pass the path returned by `create_worktree` /
-`list_worktrees`. Without it the tools follow the focused column (so
-an agent editing in a sibling worktree should pass `root`).
+`list_worktrees`. The git tools take any directory in a worktree and answer for
+the whole of it; for one in no repository they say so. Without it the tools
+follow the focused column (so an agent editing in a sibling worktree should
+pass `root`).
 
 An argument of the wrong type (`limit: "5"`, `open: "true"`) is refused by
 name, never read as one left out.
