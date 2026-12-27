@@ -276,8 +276,9 @@ fn check_the_next_copy_ends_a_helper_that_is_stopped() {
             copy(app, "older", false);
             let first = pid_in(&dir.join("first"));
             crate::patience::until("it to stop", Duration::from_millis(2), || {
-                crate::proc_group::any_stopped(rustix::process::getpgrp().as_raw_pid().unsigned_abs())
-                    || crate::proc_group::any_stopped(first)
+                crate::proc_group::any_stopped(
+                    rustix::process::getpgrp().as_raw_pid().unsigned_abs(),
+                ) || crate::proc_group::any_stopped(first)
             });
             std::thread::sleep(Duration::from_millis(200));
             copy(app, "newer", false);
