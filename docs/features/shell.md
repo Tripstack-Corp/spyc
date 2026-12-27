@@ -172,8 +172,7 @@ several there, it takes the one make would: `GNUmakefile`, then `makefile`, then
 On a Makefile, a right-click or `.` offers `make target …` first.
 
 The target runs as a `!` command in the Makefile's directory, so `^C`, `^Z` and `:fg` work
-as they do there. The prompt row shows the `:make <target>` that does the same, but for
-[a Makefile that make wouldn't pick](#make).
+as they do there. The prompt row shows the `:make <target>` that does the same.
 
 ### What the menu shows
 
@@ -203,7 +202,7 @@ reference, as elsewhere.
   is, and nothing else runs.
 
 If make wouldn't pick the Makefile by itself, such as a `Makefile` beside a `GNUmakefile`,
-the menu runs it with `-f`. Type that yourself with `:make`: `:make -f Makefile <target>`.
+the menu runs it with `-f`, and its rows show what to type: `:make -f Makefile <target>`.
 
 ### Is it safe to look?
 
@@ -442,7 +441,7 @@ spyc keeps a line without one whole in the history. **`:setenv`** alone asks for
 `NAME=VALUE`, and keeps your answer in no history.
 
 A value you type in front of a command, such as `!FOO=token npm run dev`, is in the history of
-your commands. If you then use `:task-to-pane`, it is in the event log too.
+your commands. The event log leaves it out where it [can](#the-sessions-event-log).
 
 A tab in a jar never gets `COLUMNS`, `LINES`, `NOTIFY_SOCKET`, `LISTEN_FDS`, `LISTEN_PID`,
 `LISTEN_FDNAMES` or `INVOCATION_ID`, even if you set them. They describe another terminal, or
@@ -502,9 +501,10 @@ nothing, the log names it, and spyc asks no other jar to move until it answers. 
 connection is lost instead, the others keep their old version until the next spyc asks them.
 Either way the programs run on.
 
-A command that starts with variables, such as `FOO=token claude`, is kept as
-`FOO=… claude`, and so is a background task's when it ends. `:task-to-pane` is an exception:
-the log then has the whole command, value and all.
+A command that sets variables, such as `FOO=token claude`, is kept as `FOO=… claude`, and so
+is a background task's when it ends. A tab made of a task with `:task-to-pane` goes by the
+name of its program alone. Don't count on this for a password: spyc can miss a value in a
+longer command, such as `FOO=token; claude` or `env 'FOO=two words' claude`.
 
 ### What a line shows
 

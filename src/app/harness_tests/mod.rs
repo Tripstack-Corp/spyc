@@ -586,6 +586,7 @@ mod codex_images;
 mod codex_pins;
 mod codex_questions;
 mod column_state;
+mod command_settings;
 mod config_saves;
 mod copied_tabs;
 mod ctrl_w;

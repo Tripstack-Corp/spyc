@@ -26,7 +26,7 @@ pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 pub use running::RunningAgent;
 use shown::exit_suffix;
 pub(super) use shown::signal_number;
-pub use shown::{shown_label, strip_exit_suffix};
+pub use shown::{CAPTURED, shown_label, strip_exit_suffix, task_name};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).

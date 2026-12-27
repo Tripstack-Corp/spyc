@@ -113,11 +113,34 @@ impl TabInfo {
     }
 }
 
+/// What a `!` capture's title starts with, its command after it.
+pub const CAPTURED: &str = "! ";
+
+/// A `!` capture's or task's `title` as a message names it, and as the label
+/// of a tab made of it: a command by its program alone, as a tab's own label
+/// is, never its settings or arguments. A task made of a tab has that tab's
+/// label.
+pub fn task_name(title: &str) -> String {
+    title.strip_prefix(CAPTURED).map_or_else(
+        || title.to_string(),
+        |command| CAPTURED.to_string() + &crate::shell::assignments::program_name(command),
+    )
+}
+
 /// A tab's label as the tab bar, a question or a flash shows it (#1868):
 /// cleaned and cut there, never where it is set, since the label is data
 /// other code compares. One naming a path is cut at its front, so the
-/// program's name at its end still shows.
+/// program's name at its end still shows. One a `!` command's task gave it
+/// shows no value of the command's settings: a session an earlier spyc saved
+/// has the whole command there.
 pub fn shown_label(label: &str) -> String {
+    let elided;
+    let label = if let Some(command) = label.strip_prefix(CAPTURED) {
+        elided = CAPTURED.to_string() + &crate::shell::assignments::without_values(command);
+        &elided
+    } else {
+        label
+    };
     if label.contains('/') {
         spyc_jar::clean::shown_path(label, spyc_jar::clean::NAME_AT_MOST)
     } else {

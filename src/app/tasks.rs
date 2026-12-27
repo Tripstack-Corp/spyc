@@ -184,7 +184,7 @@ impl App {
         cmd_display: &str,
         dir: &std::path::Path,
     ) {
-        let title = format!("! {title_cmd}");
+        let title = crate::pane::tabs::CAPTURED.to_string() + title_cmd;
         match self.capture_host(
             expanded,
             dir,
@@ -484,7 +484,7 @@ impl App {
         // directory holding it, as a path in there names none. The child
         // already runs in its own cwd regardless.
         let cwd = self.state.cur_real_dir().to_path_buf();
-        let label = task.title.clone();
+        let label = crate::pane::tabs::task_name(&task.title);
         let wake = self.make_pane_wake();
         // Clear the task's reader-thread sink wake BEFORE `adopt_on` installs the
         // parser-worker PaneWake — the reader is shared, so a leftover sink

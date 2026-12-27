@@ -377,6 +377,38 @@ fn mcp_create_worktree_starts_a_new_branch_at_the_repos_default_branch() {
     });
 }
 
+/// A `base` the caller names wrong is refused, naming it. The default branch
+/// spyc finds itself may have no local copy: the worktree then starts at HEAD.
+#[test]
+fn mcp_create_worktree_refuses_a_base_that_doesnt_exist() {
+    let run_git = crate::git::test_support::run_git;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let a = std::fs::canonicalize(tmp.path()).unwrap().join("a");
+        init_repo(&a);
+        let mut app = App::test_app(a.clone());
+        app.state.active_project_mut().home = Some(a.clone());
+        let command = crate::mcp_cmd::McpCommand::CreateWorktree {
+            branch: "wt".into(),
+            base: Some("mian".into()),
+            open: false,
+            pane_id: None,
+            cwd: None,
+        };
+        match app.execute_mcp_command(command) {
+            McpResponse::Error { message } => assert!(message.contains("'mian'"), "{message}"),
+            McpResponse::Ok { message } => panic!("made from no such base: {message}"),
+        }
+        let head = "refs/remotes/origin/HEAD";
+        run_git(&a, &["symbolic-ref", head, "refs/remotes/origin/trunk"]);
+        let path = created_at(create_worktree(&mut app, "from-head", None));
+        assert_eq!(
+            run_git(&path, &["rev-parse", "HEAD"]),
+            run_git(&a, &["rev-parse", "HEAD"])
+        );
+    });
+}
+
 /// Nothing in a repo: the error is git's, naming the project's anchor.
 #[test]
 fn mcp_create_worktree_outside_every_repo_reports_the_projects_dir() {

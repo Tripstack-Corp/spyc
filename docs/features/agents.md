@@ -198,8 +198,8 @@ agent can have one, so they don't get in each other's way.
 
 - **`create_worktree(branch, [base], [open])`** makes one beside the repository, in
   `<repo>.worktrees/<branch>/`, and returns `{branch, path}`. It uses the branch if there is
-  one. If not, it starts one from `base`, or else from the default branch. `open` shows it in
-  column `b`.
+  one. If not, it starts one from `base`, or else from the default branch. A `base` that
+  names no commit is refused. `open` shows it in column `b`.
 - **`list_worktrees`** lists them, each with its branch, how much in it is uncommitted,
   whether it is merged, and the reason given if it is claimed.
 - **`claim_worktree(path, [reason])`** keeps any session from removing a worktree, until
@@ -273,7 +273,12 @@ they look in `PROJECT_HOME`, or else in the column's directory. They leave out w
 
 `get_file_content`, `search_paths`, `search_content`, `git_status`, `git_log` and `git_diff`
 follow the column you are in. An agent that works in another worktree should give that one's
-absolute path as **`root`**, as `create_worktree` and `list_worktrees` return it.
+absolute path as **`root`**, as `create_worktree` and `list_worktrees` return it. The three
+`git_` tools take any directory in a worktree, and answer for the whole worktree. If the
+directory is in no repository, they say so.
+
+A call with a value of the wrong type, such as `limit: "5"` or `open: "true"`, is refused, and
+the refusal names it.
 
 ### Text that spyc didn't write
 
@@ -330,8 +335,8 @@ The question waits for `y` or `n`. Any other key, or a click elsewhere, makes th
 pulse so that you see it.
 
 **If you have edited the skill, keep a copy.** A yes replaces it for every agent that has it,
-and your edits are lost. The question warns you only if the edited one is also out of date. `:skill
-update` replaces edits without asking. `:skill` says which agents' skills you have edited.
+and your edits are lost. The question warns you if any of them has edits. `:skill update`
+replaces edits without asking. `:skill` says which agents' skills you have edited.
 
 | Command | What it does |
 |---|---|

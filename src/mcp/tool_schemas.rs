@@ -187,7 +187,7 @@ pub fn tools() -> Value {
                         },
                         "base": {
                             "type": "string",
-                            "description": "Start point (branch/rev) for a NEW branch. Optional — defaults to the repo's default branch. Ignored when `branch` already exists."
+                            "description": "Start point (branch/rev) for a NEW branch. Optional — defaults to the repo's default branch. One that names no commit is refused. Ignored when `branch` already exists."
                         },
                         "open": {
                             "type": "boolean",
@@ -380,7 +380,7 @@ pub fn tools() -> Value {
                     "properties": {
                         "root": {
                             "type": "string",
-                            "description": "Optional absolute path of the worktree to inspect instead of the user's focused column — e.g. a sibling worktree you're working in (a path from create_worktree/list_worktrees). Defaults to the focused column's worktree root. Must be inside one of this spyc session's roots — anything else is rejected, and the error names the allowed set."
+                            "description": "Optional absolute path of the worktree, or of a directory in it, to inspect instead of the user's focused column — e.g. a sibling worktree you're working in (a path from create_worktree/list_worktrees). Defaults to the focused column's worktree root. Must be inside one of this spyc session's roots — anything else is rejected, and the error names the allowed set."
                         }
                     }
                 }
@@ -394,7 +394,7 @@ pub fn tools() -> Value {
                         "limit": { "type": "integer", "description": "Max commits to return (default 20, capped at 500)." },
                         "root": {
                             "type": "string",
-                            "description": "Optional absolute path of the worktree whose history to read instead of the user's focused column — e.g. a sibling worktree you're working in. Defaults to the focused column's worktree root. Must be inside one of this spyc session's roots — anything else is rejected, and the error names the allowed set."
+                            "description": "Optional absolute path of the worktree, or of a directory in it, whose history to read instead of the user's focused column — e.g. a sibling worktree you're working in. Defaults to the focused column's worktree root. Must be inside one of this spyc session's roots — anything else is rejected, and the error names the allowed set."
                         }
                     }
                 }
@@ -424,7 +424,7 @@ pub fn tools() -> Value {
                         },
                         "root": {
                             "type": "string",
-                            "description": "Optional absolute path of the worktree to diff instead of the user's focused column — e.g. a sibling worktree you're working in. Defaults to the focused column's worktree root. Must be inside one of this spyc session's roots — anything else is rejected, and the error names the allowed set."
+                            "description": "Optional absolute path of the worktree, or of a directory in it, to diff instead of the user's focused column — e.g. a sibling worktree you're working in. Defaults to the focused column's worktree root. Must be inside one of this spyc session's roots — anything else is rejected, and the error names the allowed set."
                         }
                     }
                 }

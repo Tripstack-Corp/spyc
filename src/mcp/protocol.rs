@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 use crate::fs::grep::Lines;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
+mod arguments;
 mod commands;
 mod control;
+mod git_reads;
 mod pane_info;
 use commands::{
     create_worktree_command, register_scope_command, report_status_command,
@@ -27,10 +29,10 @@ use super::framing::{
 use super::let_go::{self, DETACH_METHOD};
 use super::pane_spyc::Unfound;
 use super::readers::{
-    claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
-    grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
-    read_cwd_from_context, read_file_content, read_inventory_from_context, read_member_content,
-    read_picks_from_context, release_worktree_result,
+    claim_worktree_result, effective_root, git_diff_reply, grep_matches_to_json, is_in_mount,
+    list_worktrees_json, read_context_or_empty, read_cwd_from_context, read_file_content,
+    read_inventory_from_context, read_member_content, read_picks_from_context,
+    release_worktree_result,
 };
 use super::{
     CONTEXT_URI, PROTOCOL_VERSION, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION, mcp_log,
@@ -558,6 +560,10 @@ fn handle_tools_call(
         });
     }
 
+    if let Some(why) = arguments::wrong_type(name, args) {
+        return send_tool_error(w, id, &why);
+    }
+
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
         "get_file_content" => {
@@ -704,29 +710,9 @@ fn handle_tools_call(
             }
         }
         "get_pane_info" => pane_info::get_pane_info(w, id, args, cmd_tx, caller),
-        "git_status" => {
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_status_json(&root)) {
-                Ok(text) => send_tool_result(w, id, &text),
-                Err(msg) => send_tool_error(w, id, &format!("git_status timed out: {msg}")),
-            }
-        }
-        "git_log" => {
-            let limit = args["limit"].as_u64().map_or(20, |n| n.min(500) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_log_json(&root, limit)) {
-                Ok(text) => send_tool_result(w, id, &text),
-                Err(msg) => send_tool_error(w, id, &format!("git_log timed out: {msg}")),
-            }
-        }
+        "git_status" | "git_log" => git_reads::answer(w, id, name, args, ctx_path),
         "git_diff" => {
-            let root = match effective_root(args, ctx_path) {
+            let root = match git_reads::worktree_root(name, args, ctx_path) {
                 Ok(r) => r,
                 Err(e) => return send_tool_error(w, id, &e),
             };

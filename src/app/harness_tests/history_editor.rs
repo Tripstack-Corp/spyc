@@ -362,6 +362,9 @@ fn esc_space_in_the_command_prompt_lists_the_commands_run() {
                 "`Esc {key}` lists the `:` history, not the shell's"
             );
             assert_eq!((selected(app), editing(app)), (0, "sort mtime".into()));
+            assert!(title.is_some_and(|t| t.ends_with("Esc close")));
+            press(app, KeyCode::Char('q'));
+            assert!(popup_open(app), "q is the line editor's");
             press(app, KeyCode::Esc);
             assert!(!popup_open(app), "Esc closes it");
         }
