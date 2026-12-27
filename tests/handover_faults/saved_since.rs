@@ -140,6 +140,24 @@ fn saved_a_minute_ago(file: &Path) -> Vec<u8> {
     record
 }
 
+/// Give each codex tab of the session in `file`, its spyc gone, a conversation
+/// of its own, as a spyc saves once it has matched the rollout a real codex
+/// writes: a restore resumes only one it knows (#2680).
+pub fn conversations_known(file: &Path) {
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let projects = record["projects"].as_array_mut().unwrap();
+    let tabs = (projects.iter_mut()).flat_map(|p| p["tabs"].as_array_mut().unwrap());
+    let mut named = 0;
+    for tab in tabs.filter(|t| t["agent_kind"] == "codex") {
+        assert!(tab["agent_session_id"].is_null(), "premise: none is known");
+        tab["agent_session_id"] = format!("019e8b21-9e7c-7553-a118-{named:012}").into();
+        named += 1;
+    }
+    assert!(named > 0, "premise: the session has a codex: {record:#}");
+    std::fs::write(file, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+}
+
 /// Quit spyc `s`, its programs running, and wait for it to go: it saves its
 /// session and tells their jars to end them.
 fn asked_to_quit(s: &mut Spyc) {
@@ -181,10 +199,11 @@ fn a_restore_in_the_moment_of_a_quit_resumes_its_agent() {
     let _turn = Turn::take();
     let world = World::pausing_at("exit-taken");
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut owner, name, _file) = running(&world, true);
+    let (mut owner, name, file) = running(&world, true);
     let jars: Vec<PathBuf> = (world.saved().into_iter()).flat_map(|m| m.jars).collect();
     let _fifo = world.pause_fifo();
     asked_to_quit(&mut owner);
+    conversations_known(&file);
     eventually(
         "premise: each jar is there with its program's exit, and no owner",
         || {
@@ -260,6 +279,7 @@ fn a_pick_after_a_quit_restores_it_whole(jars: bool) {
         std::fs::read(&read.file).unwrap() != read.record,
         "premise: the quit saved the session again"
     );
+    conversations_known(&read.file);
     assert_eq!(world.starts().len(), TABS, "premise: nothing started since");
     read.picker.type_keys(&[read.number]);
     let restored = restore_noted(&world, &read.picker);
@@ -379,6 +399,7 @@ fn of_two_picks_after_its_spyc_quit_one_takes_the_session() {
         || x.tail(),
     );
     quit(&world, &mut read.owner);
+    conversations_known(&read.file);
     x.type_keys(&[number.unwrap()]);
     let gate = hold(&fifo, "X's restore stands with the session read");
     let y = &read.picker;

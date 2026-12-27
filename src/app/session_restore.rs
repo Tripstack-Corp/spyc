@@ -23,6 +23,7 @@ mod plans;
 pub(super) mod shell_tab;
 pub(super) mod start_held;
 mod take;
+pub(super) mod unlearned;
 mod unsent;
 
 use plans::{TabPlans, restore_plans};
@@ -326,7 +327,7 @@ impl App {
             return Vec::new();
         };
         let copy_of = copy_of(manifest, judged.taken);
-        self.leave_an_originals_jars(read, judged.taken);
+        self.leave_what_is_an_originals(read, judged.taken);
         let from = BackFrom::of(manifest, copy_of.as_ref(), self.runtime.handed_save);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
@@ -659,6 +660,9 @@ impl App {
             return;
         }
         let cwd = if tab.cwd.is_dir() { &tab.cwd } else { anchor };
+        let unlearned = matches!(back, ComesBack::ByItsPlan)
+            && tab.copy_of.is_none()
+            && matches!(plan.resume, crate::agent::ResumeAction::Unlearned);
         // Codex restores by spawning `codex resume <UUID>`
         // directly — the CLI flag works, no `/resume` stdin
         // dance needed. Claude has a regression on the CLI
@@ -744,6 +748,10 @@ impl App {
                     tab: tab.clone(),
                     reason,
                 });
+            return;
+        }
+        if unlearned {
+            self.starts_unlearned(tab);
         }
     }
 

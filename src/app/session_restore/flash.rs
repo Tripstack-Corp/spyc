@@ -223,6 +223,7 @@ impl App {
                 others.held.len()
             ));
         }
+        parts.extend(self.fresh_starts());
         let unstarted = self.unstarted_for_their_prompts();
         if unstarted > 0 {
             parts.push(format!(

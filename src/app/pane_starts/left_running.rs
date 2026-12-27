@@ -15,6 +15,26 @@ impl App {
         entry.pane.last_program(&entry.info.id)
     }
 
+    /// Say the `notes` of the tab `tab`, whose program has started, and look
+    /// for what its `last` program left running.
+    pub(super) fn say_started(
+        &mut self,
+        tab: &str,
+        notes: Vec<(String, bool)>,
+        last: Option<&LastProgram>,
+    ) {
+        for (note, flash) in notes {
+            if flash {
+                if let Some(last) = last {
+                    self.look_for_what_it_left(last.clone(), tab, &note);
+                }
+                self.state.flash_info(note);
+            } else {
+                self.state.note_event(&note);
+            }
+        }
+    }
+
     /// The tab `tab` has started again, as `note` says: look for what its
     /// `last` program left running, to say it after that.
     pub(in crate::app) fn look_for_what_it_left(&self, last: LastProgram, tab: &str, note: &str) {

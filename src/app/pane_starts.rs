@@ -780,6 +780,7 @@ impl App {
         }
         self.far_question_outdated(&tabs);
         self.remake_links(&tabs);
+        self.say_landed_fresh();
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }
@@ -859,6 +860,8 @@ impl App {
             && (entry.info.far.is_none() || pane.jarred());
         let notes = std::mem::take(&mut entry.info.when_started);
         let last = entry.info.last_program.take().filter(|_| ran);
+        let counts = ran && std::mem::take(&mut entry.info.counts_if_started);
+        let kind = entry.info.launched_agent().kind();
         let adopted = pane.adopted();
         if adopted {
             self.state.note_event(&taken_back_note(&entry.info));
@@ -879,15 +882,11 @@ impl App {
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.autosave.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
-        for (note, flash) in notes.into_iter().filter(|_| ran) {
-            if flash {
-                if let Some(last) = last.clone() {
-                    self.look_for_what_it_left(last, &tab, &note);
-                }
-                self.state.flash_info(note);
-            } else {
-                self.state.note_event(&note);
-            }
+        if counts {
+            self.landed_fresh(kind);
+        }
+        if ran {
+            self.say_started(&tab, notes, last.as_ref());
         }
         if let Some(why) = unusable
             && !retake
