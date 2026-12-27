@@ -326,7 +326,8 @@ Picks feed into file operations and shell commands, where they become
 - **M** move selection to a destination. One on another disk is a copy, refused
   as above if a link there leads back, then a removal. Each source is removed only
   once every file of it has one of its own there: if not, it all stays, and spyc
-  says which file and why.
+  says which file and why. A file that another program changes or adds while the
+  source is moved isn't removed.
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast

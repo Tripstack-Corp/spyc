@@ -181,6 +181,9 @@ pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<(
 
 fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     let md = fs::symlink_metadata(src)?;
+    if !md.is_dir() {
+        copies.sources.copies_next(src, &md);
+    }
     if md.file_type().is_symlink() {
         #[cfg(unix)]
         {
@@ -350,9 +353,7 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
             copy_tree_by(src, dst, copies)?;
-            own_source::arrived(src, dst)?;
-            apart::reached("move.arrived");
-            remove_tree(src)
+            copies.sources.remove_moved(src, dst)
         }
         Err(e) => Err(e),
     }
@@ -646,12 +647,12 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
     Ok((buf, truncated))
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod any_tree_tests;
 #[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
 mod ending_tests;
-#[cfg(all(test, target_os = "linux"))]
-mod any_tree_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod moving_tests;
 

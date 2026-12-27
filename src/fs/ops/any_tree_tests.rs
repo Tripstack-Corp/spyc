@@ -119,6 +119,9 @@ fn walk(root: &Path, at: &Path, all: &mut BTreeMap<PathBuf, (u64, String)>) {
 /// The copy with nothing known of what it copies.
 fn plainly(sources: &[&Path], dest: &Path) -> std::io::Result<()> {
     let mut copies = Copies::of(&[], Apart::default(), "copy");
+    if sources.len() > 1 && !dest.is_dir() {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
     for src in sources {
         let dst = if dest.is_dir() {
             dest.join(src.file_name().unwrap())
@@ -217,7 +220,8 @@ fn no_tree_is_lost_and_no_good_copy_refused() {
             }
         }
     }
-    eprintln!("ANY TREE: {good} done, {refused} refused");
+    // What is lost or changed before what is refused.
+    wrong.sort();
     assert!(good > 50 && refused > 50, "{good} {refused}");
     assert!(
         wrong.is_empty(),

@@ -5,9 +5,10 @@
 //! what the next one meets.
 //!
 //! A move to another disk removes its source only once every file of it is found in
-//! one of its own at the end ([`arrived`]).
+//! one of its own at the end, and only what is still as it was when it was copied
+//! ([`Sources::remove_moved`]).
 
-use super::apart::Apart;
+use super::apart::{self, Apart};
 use super::{led_to, reject_self_or_nested};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -32,8 +33,12 @@ impl Copies {
     pub fn of(sources: &[&Path], mut apart: Apart, verb: &'static str) -> Self {
         apart.spare(sources);
         let roots = sources.iter().map(|at| at.to_path_buf()).collect();
-        let known = OnceCell::new();
-        let sources = Sources { roots, verb, known };
+        let sources = Sources {
+            roots,
+            verb,
+            known: OnceCell::new(),
+            moved: HashMap::new(),
+        };
         Self { apart, sources }
     }
 
@@ -71,6 +76,15 @@ pub(super) struct Sources {
     /// `copy` or `move`.
     verb: &'static str,
     known: OnceCell<Known>,
+    /// Each file and link that is moved, as it was just before its copy.
+    moved: HashMap<PathBuf, Was>,
+}
+
+/// A file's time and length.
+type Was = ((i64, i64), u64);
+
+fn as_it_is(there: &Metadata) -> Was {
+    ((there.mtime(), there.mtime_nsec()), there.len())
 }
 
 #[derive(Default)]
@@ -91,6 +105,13 @@ impl Sources {
             }
             known
         })
+    }
+
+    /// `src`, which is as `there` says, is copied next.
+    pub(super) fn copies_next(&mut self, src: &Path, there: &Metadata) {
+        if self.verb == "move" {
+            self.moved.insert(src.to_path_buf(), as_it_is(there));
+        }
     }
 
     /// An error when to bring `src` to `dst` would write to one of these.
@@ -188,32 +209,81 @@ impl Known {
     }
 }
 
-/// An error unless all that `src` holds is at `dst`, each file in one of its own.
-pub(super) fn arrived(src: &Path, dst: &Path) -> io::Result<()> {
-    all_there(src, dst, &mut HashSet::new())
+impl Sources {
+    /// Remove `src`, copied to `dst` on another disk. All of it stays unless all it
+    /// holds is there, each file in one of its own. What another program changes or
+    /// puts there from then on stays too, with the folders it is in.
+    pub(super) fn remove_moved(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        self.all_there(src, dst, &mut HashSet::new())?;
+        apart::reached("move.arrived");
+        self.remove(src, dst)
+    }
+
+    fn all_there(&self, src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
+        let from = fs::symlink_metadata(src)?;
+        if !from.is_dir() {
+            self.unchanged(src, dst, &from)?;
+        }
+        let there = if from.is_symlink() {
+            fs::read_link(dst)? == fs::read_link(src)?
+        } else {
+            let to = fs::metadata(dst).map_err(|e| kept(src, dst, &e.to_string()))?;
+            if from.is_dir() {
+                for entry in fs::read_dir(src)? {
+                    let entry = entry?;
+                    self.all_there(&entry.path(), &dst.join(entry.file_name()), files)?;
+                }
+                to.is_dir() && id(&to) != id(&from)
+            } else {
+                // Empty ones lose nothing, and macOS gives all on a FAT disk one number.
+                let its_own = from.len() == 0 || id(&to) != id(&from) && files.insert(id(&to));
+                to.is_file() && to.len() == from.len() && its_own
+            }
+        };
+        if there {
+            return Ok(());
+        }
+        Err(kept(src, dst, "that isn't a whole copy of its own"))
+    }
+
+    /// An error unless `src`, now as `there` says, is as it was copied.
+    fn unchanged(&self, src: &Path, dst: &Path, there: &Metadata) -> io::Result<()> {
+        if self.moved.get(src) == Some(&as_it_is(there)) {
+            return Ok(());
+        }
+        Err(kept(src, dst, "it changed or came since the copy"))
+    }
+
+    /// Remove what of `src` is as it was copied. What has gone already is no error.
+    fn remove(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        let Some(there) = unless_gone(fs::symlink_metadata(src))? else {
+            return Ok(());
+        };
+        if !there.is_dir() {
+            self.unchanged(src, dst, &there)?;
+            return unless_gone(fs::remove_file(src)).map(drop);
+        }
+        if !dst.is_dir() {
+            return Err(kept(src, dst, "it came since the copy"));
+        }
+        let Some(listed) = unless_gone(fs::read_dir(src))? else {
+            return Ok(());
+        };
+        // Listed first: a removal may upset the rest of the listing.
+        for entry in listed.collect::<io::Result<Vec<_>>>()? {
+            self.remove(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        unless_gone(fs::remove_dir(src))
+            .map(drop)
+            .map_err(|e| kept(src, dst, &e.to_string()))
+    }
 }
 
-fn all_there(src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
-    let from = fs::symlink_metadata(src)?;
-    let there = if from.is_symlink() {
-        fs::read_link(dst)? == fs::read_link(src)?
-    } else {
-        let to = fs::metadata(dst).map_err(|e| kept(src, dst, &e.to_string()))?;
-        if from.is_dir() {
-            for entry in fs::read_dir(src)? {
-                let entry = entry?;
-                all_there(&entry.path(), &dst.join(entry.file_name()), files)?;
-            }
-            to.is_dir() && id(&to) != id(&from)
-        } else {
-            let its_own = id(&to) != id(&from) && files.insert(id(&to));
-            to.is_file() && to.len() == from.len() && its_own
-        }
-    };
-    if there {
-        return Ok(());
+fn unless_gone<T>(done: io::Result<T>) -> io::Result<Option<T>> {
+    match done {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        done => done.map(Some),
     }
-    Err(kept(src, dst, "that isn't a whole copy of its own"))
 }
 
 fn kept(src: &Path, dst: &Path, why: &str) -> io::Error {
