@@ -160,6 +160,33 @@ fn members_of_a_tar_of_the_current_folder_are_named_alike() {
     }
 }
 
+/// A name or a link's target fills its field at 100 bytes, and is whole past that.
+#[test]
+fn a_name_and_a_target_are_whole_at_every_length_about_their_fields() {
+    for len in [99, 100, 101, 150] {
+        let (name, to) = ("n".repeat(len), "t".repeat(len));
+        let kept = [
+            entry("././@LongLink", b'K', format!("{to}\0").as_bytes()),
+            entry("old", b'2', b""),
+        ];
+        let whole = tar_of(&[file("a.txt", b"alpha"), kept.concat()]);
+        for format in TARS {
+            let (archive, bytes) = packed(&whole, format);
+            let now = written_with(archive, &bytes, |journal, staging| {
+                journal.rename("a.txt", &*name);
+                journal.rename("old", "renamed");
+                std::os::unix::fs::symlink(&to, staging.join("new")).unwrap();
+                journal.add("new");
+            })
+            .unwrap();
+            let now = members(&unpacked(&now, format));
+            let found: Vec<_> = now.iter().map(|m| (&*m.name, &*m.link)).collect();
+            let expected = [(&*name, ""), ("renamed", &*to), ("new", &*to)];
+            assert_eq!(found, expected, "{archive}, {len} bytes");
+        }
+    }
+}
+
 /// Members beside others without the `./` get none.
 #[test]
 fn a_tar_with_only_some_names_from_the_current_folder_gets_plain_ones() {
