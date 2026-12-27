@@ -6,6 +6,7 @@ use std::sync::mpsc;
 
 use super::*;
 use crate::app::FlashKind;
+use crate::app::clipboard::SaidIn;
 use crate::app::git_view_session::{DiffScope, GitViewKind};
 use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::image_ops::ImageOutcome;
@@ -69,7 +70,7 @@ const CASES: &[Case] = &[
         "a copy to the clipboard",
         |app, _| {
             app.view.is_ssh = false;
-            assert_eq!(app.deliver_clipboard("text"), Ok(()));
+            app.copy_and_say("text".into(), "yanked".into(), SaidIn::Status);
         },
         |app| {
             app.apply_clipboard_writes();

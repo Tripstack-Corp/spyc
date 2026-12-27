@@ -1,6 +1,7 @@
 //! Pane-text effects: clipboard delivery and output navigation.
 use super::{PaneTextKind, PaneTextSink};
 use crate::app::App;
+use crate::app::clipboard::SaidIn;
 
 impl App {
     pub(in crate::app) fn execute_pane_text(&mut self, kind: PaneTextKind, then: PaneTextSink) {
@@ -56,12 +57,8 @@ impl App {
                         PaneTextKind::Scrollback(_) => "pane scrollback is empty",
                     });
                 } else {
-                    match self.deliver_clipboard(&text) {
-                        Ok(()) => self.state.flash_info(ok.success(&text)),
-                        Err(e) => {
-                            self.state.flash_error(format!("yank failed: {e:#}"));
-                        }
-                    }
+                    let ok = ok.success(&text);
+                    self.copy_and_say(text, ok, SaidIn::Status);
                 }
             }
             // C-class: gf/gF. Resolve a path reference from the

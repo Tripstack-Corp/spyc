@@ -124,7 +124,7 @@ impl App {
         // `Message::Wake(Wake::ClipboardPaste)`). Routing runs here, against the
         // focus of *now* — see `apply_clipboard_pastes`.
         // A clipboard write that landed (woke us via
-        // `Message::Wake(Wake::ClipboardCopy)`). Only failures have anything to say.
+        // `Message::Wake(Wake::ClipboardCopy)`). It says how it went.
         if self.apply_clipboard_writes() {
             ctx.draw.mark(3);
         }

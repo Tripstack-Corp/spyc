@@ -117,3 +117,75 @@ fn a_slow_helper_gets_the_text_and_yanked_is_said_once_it_has() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+fn pid_in(path: &Path) -> u32 {
+    let mut pid = None;
+    crate::patience::until("the helper's pid", Duration::from_millis(2), || {
+        let said = std::fs::read_to_string(path).unwrap_or_default();
+        pid = said.trim().parse().ok().filter(|_| said.ends_with('\n'));
+        pid.is_some()
+    });
+    pid.unwrap()
+}
+
+/// A helper that never reads is never said to have the text. The next copy ends
+/// it, and what a script of the user's runs with it, and is the one that comes.
+#[test]
+fn the_next_copy_ends_a_helper_that_never_reads_and_comes_itself() {
+    let stuck = "if [ ! -e first ]; then sleep 60 & echo $! > first; wait; fi\ncat > got";
+    for len in [10, LARGE] {
+        with_helper(stuck, |app, dir| {
+            copy(app, &"x".repeat(len), true);
+            let sleeps = pid_in(&dir.join("first"));
+            std::thread::sleep(Duration::from_millis(200));
+            app.apply_clipboard_writes();
+            assert!(said(app).starts_with("copying"), "{}", said(app));
+            copy(app, "the newest", true);
+            until_said(app, "yanked");
+            assert_eq!(std::fs::read(dir.join("got")).unwrap(), b"the newest");
+            crate::patience::until("its program to end", Duration::from_millis(2), || {
+                !crate::sysinfo::pid_alive(sleeps)
+            });
+        });
+    }
+}
+
+/// A helper that stays, as an X11 one can to serve the text, has it once it has
+/// read it all; one that then ends badly takes that back.
+#[test]
+fn a_helper_that_stays_has_the_text_once_it_has_read_it() {
+    let stays = "cat > got\nwhile [ ! -e go ]; do sleep 0.02; done\nexit 3";
+    for len in [10, LARGE] {
+        with_helper(stays, |app, dir| {
+            copy(app, &"x".repeat(len), false);
+            until_said(app, "yanked");
+            std::fs::write(dir.join("go"), "").unwrap();
+            until_said(app, "clipboard: /bin/sh exited unsuccessfully");
+        });
+    }
+}
+
+/// The end of spyc ends a helper that hasn't read its text, lest it takes the
+/// part it has for the whole, and says that the copy is lost.
+#[test]
+fn the_end_of_spyc_gives_up_a_text_nobody_reads() {
+    let stuck = "echo $$ > up\nwhile [ ! -e go ]; do sleep 0.02; done\ncat > got";
+    with_helper(stuck, |app, dir| {
+        copy(app, &"x".repeat(LARGE), false);
+        let helper = pid_in(&dir.join("up"));
+        assert!(app.runtime.copies.end(), "the text is lost");
+        crate::patience::until("the helper to end", Duration::from_millis(2), || {
+            !crate::sysinfo::pid_alive(helper)
+        });
+    });
+    // One whose text is all in its pipe needs spyc no longer.
+    with_helper(stuck, |app, dir| {
+        copy(app, "short", false);
+        pid_in(&dir.join("up"));
+        assert!(!app.runtime.copies.end(), "nothing is lost");
+        std::fs::write(dir.join("go"), "").unwrap();
+        crate::patience::until("the text", Duration::from_millis(2), || {
+            std::fs::read(dir.join("got")).is_ok_and(|got| got == b"short")
+        });
+    });
+}

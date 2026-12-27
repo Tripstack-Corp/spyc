@@ -409,8 +409,8 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "the clipboard helper's output",
     ),
     (
-        "src/clipboard.rs",
-        "spawn_and_pipe",
+        "src/clipboard/helper.rs",
+        "start",
         false,
         "the clipboard helper's input",
     ),
