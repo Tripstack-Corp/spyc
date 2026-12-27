@@ -705,6 +705,20 @@ pub fn ssh_answering_on_go(began: &Path, go: &Path, ssh: &Path) -> String {
     )
 }
 
+/// An `ssh` that runs `ssh`, but while `silent` exists touches `asked` and says
+/// nothing until `silent` goes, giving up once its directory or the test process
+/// has gone.
+pub fn ssh_silent_while(silent: &Path, asked: &Path, ssh: &Path) -> String {
+    format!(
+        "#!/bin/sh\n[ -e '{silent}' ] || exec '{ssh}' \"$@\"\n{CAP_JOB}\n: > '{asked}'\nwhile [ -e '{silent}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{ssh}' \"$@\"\n",
+        silent = silent.display(),
+        asked = asked.display(),
+        dir = silent.parent().expect("a directory").display(),
+        test = std::process::id(),
+        ssh = ssh.display(),
+    )
+}
+
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
 /// start notes its pid in `waiting`, which appears with the pid in it, and
 /// waits for `go`, giving up once `root` or the test process has gone.
@@ -970,5 +984,9 @@ fn jars(dir: &Path) -> Vec<Program> {
             ssh_holding_a_start(&dir.join("held"), &go, jar),
         ),
         outlasts("ssh_answering_on_go", ssh_answering_on_go(&file, &go, jar)),
+        outlasts(
+            "ssh_silent_while",
+            ssh_silent_while(&file, &dir.join("asked"), jar),
+        ),
     ]
 }

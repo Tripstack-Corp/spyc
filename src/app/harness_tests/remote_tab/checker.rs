@@ -27,25 +27,15 @@ fn a_project_whose_remote_tab_waits_for_its_host_reopens() {
             app.handle_key(key('y')).unwrap();
         }
         let saved = app.state.closed_projects[0].project.clone();
-        let held = std::time::Instant::now();
-        let mut refused = None;
-        // As long as a user would try: the host answers nothing.
-        while held.elapsed() < Duration::from_secs(8) {
-            app.apply_pane_starts();
-            refused = app.as_its_starts_left_it(saved.clone()).err();
-            if refused.is_none() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let took = held.elapsed();
+        // The host answers nothing yet, and won't until `go`.
+        app.apply_pane_starts();
+        let refused = app.as_its_starts_left_it(saved).err();
         crate::fork_lock::write_file(&go, b"").expect("let the start go");
         app.see_closes_out("test");
         eventually("the start to land", || {
             app.apply_pane_starts();
             app.runtime.pane_starts.awaited() == 0
         });
-        println!("refused for {took:?}: {refused:?}");
-        assert_eq!(refused, None, "refused for {took:?}, its host silent");
+        assert_eq!(refused, None, "refused, its host silent");
     });
 }
