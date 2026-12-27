@@ -46,6 +46,9 @@ pub(super) fn lacks_its_codex_home(info: &TabInfo) -> bool {
     info.far.is_none() && info.codex_home.is_none() && crate::agent::detect(cmd).kind() == codex
 }
 
+/// What needs a tab says when the pane has none.
+pub(super) const NO_PANE: &str = "no pane open (^a c opens one)";
+
 impl App {
     /// [`needs_live_child_confirm`] over a snapshot of the active tab. False
     /// when there is no pane at all.

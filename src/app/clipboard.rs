@@ -84,7 +84,7 @@ impl App {
     /// when to submit.
     pub fn send_selection_to_pane(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         if self.refused_while_opening() {
@@ -113,7 +113,7 @@ impl App {
     /// a shell's ^w erases a word).
     pub fn send_prefix_to_pane(&mut self, prefix: PanePrefix) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         vec![Effect::SendToPane {

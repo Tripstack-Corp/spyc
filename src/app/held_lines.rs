@@ -166,7 +166,7 @@ impl App {
     /// ([`Self::send_held_lines`]).
     pub(super) fn send_held_to_pane(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         vec![Effect::SendToPane {

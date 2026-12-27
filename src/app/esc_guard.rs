@@ -109,7 +109,7 @@ impl App {
     /// `^a Esc`: a plain `Esc` to the active pane, past the guard.
     pub(super) fn send_esc_to_pane(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         vec![Effect::SendToPane {
