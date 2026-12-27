@@ -14,7 +14,7 @@ Put `map z lua mymacro` in `~/.spycrc.toml`. The key then runs
 -- ~/.config/spyc/lua/mymacro.lua
 local ctx = spyc.context()          -- { cwd, cursor_file, git_branch, picks, project_home, session_name, version, ... }
 spyc.notify("on " .. ctx.cursor_file .. " @ " .. (ctx.git_branch or "no-branch"))
-spyc.action("git_blame")            -- invoke any built-in action by its snake_case name
+spyc.action("git_blame")
 ```
 
 `spyc.action` takes the names in [Action names](keymap.md#action-names).
@@ -28,22 +28,22 @@ functions to call later:
 ```lua
 -- ~/.config/spyc/init.lua
 
--- bind a key: one key, as the DSL takes it (`z`, `^x`, `<F5>`)
+-- bind a key
 spyc.map("<F5>", function()
   local home = spyc.context().project_home
   if home then spyc.navigate(home) end
 end)
 
--- register a runtime ":" command
+-- add a ":" command
 spyc.command("recent", function()
   for _, p in ipairs(spyc.git_log{ limit = 5 }) do
     spyc.notify(p.subject)
   end
 end)
 
--- event hooks (low-frequency; fire on a transition, not every tick)
+-- answer an event
 spyc.on("dir_changed", function(ev) spyc.warn("now in " .. ev.cwd) end)
-spyc.on("agent_status", function(ev)   -- ev.pane, ev.state ∈ working|blocked|done|error|waiting|idle
+spyc.on("agent_status", function(ev)
   if ev.state == "blocked" then spyc.notify("pane " .. ev.pane .. " needs you") end
 end)
 ```
@@ -51,13 +51,12 @@ end)
 - `spyc.map` takes one key, written as in a `map` line.
 - `spyc.command` adds a `:` command. `Tab` completes the commands you add. A
   built-in command keeps its name: yours can't replace it.
-- `spyc.on` calls your function when an event happens.
+- `spyc.on` calls your function at one of the four events below.
 
-Ask for things only in those functions. spyc drops what `init.lua` asks for
-outside a function. `:lua status` tells you how many maps and commands the file
-added.
+Ask for things only in those functions: spyc drops the rest. `:lua status` tells
+you how many maps and commands the file added.
 
-There are four events:
+The events:
 
 - `startup`: spyc has read `init.lua`.
 - `dir_changed`: the directory is now `ev.cwd`.
@@ -67,7 +66,7 @@ There are four events:
 
 An event happens once for each change. A change your function makes itself
 doesn't call it again, so it can't loop. spyc skips an event that comes while a
-script is running. There is no event for a cursor move or for a pane's output.
+script is running. Cursor moves and a pane's output have no event.
 
 ## The `spyc.*` API
 
@@ -89,9 +88,8 @@ A script can't set a mark or jump to one. Use `spyc.navigate` with the path.
 The script waits for each answer it reads. The git calls and searches cover the
 root of the worktree the focused column is in, and searches leave out what
 `.gitignore` names. `spyc.read` isn't limited to them: it takes any path. A
-relative path starts at the current directory. A call that fails, for a bad path
-or an invalid regex, raises a Lua error. One that finds nothing gives an empty
-table.
+relative path starts at the current directory. A call that fails raises a Lua
+error. One that finds nothing gives an empty table.
 
 ## Which files a script acts on
 
@@ -118,6 +116,7 @@ spyc drops all of what the script asked for if:
 - The column it started in has closed.
 - It moves between columns, and one has opened or closed.
 - You have gone to another project.
+- spyc is detaching the session.
 
 spyc tells you each time it drops something.
 
@@ -125,14 +124,13 @@ spyc tells you each time it drops something.
 
 spyc keeps working while a script runs. After about a second it asks
 `keep waiting? [y/N]`. Press `y` to let the script go on. Any other key stops
-the script, and spyc does nothing it asked for. The question waits while an
-editor or the `D` pager has the keyboard, so what you type there can't answer
-it. spyc stops every script after 30 seconds.
+the script, and spyc does nothing it asked for. The question waits while an editor
+or the `D` pager has the keyboard. spyc stops every script after 30 seconds.
 
 Scripts run only from `~/.config/spyc/`. A project's `.spycrc.toml` can't run
 Lua.
 
 To turn Lua off, type `:lua off`, or start spyc with `--no-lua`. `:lua on` turns
-it on again and runs `init.lua`. While Lua is on, `:lua on` does nothing.
+it on again and runs `init.lua`.
 
 The design is in [LUA_SCRIPTING_PLAN.md](../archive/LUA_SCRIPTING_PLAN.md).
