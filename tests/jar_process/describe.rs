@@ -287,9 +287,14 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         linger == "until an owner returns" || linger.strip_suffix(" ms").is_some_and(is_count),
         "a linger is `until an owner returns` or `N ms`: {linger:?}"
     );
+    // The owner has the program's 5 bytes, so the log has counted them.
+    let printed = pair(&fields, "log")
+        .and_then(|log| log.split(", ").nth(1))
+        .and_then(|n| n.strip_suffix(" printed"))
+        .and_then(|n| n.parse::<u64>().ok());
     assert!(
-        pair(&fields, "log").is_some_and(|log| !log.is_empty()),
-        "what the jar's log holds: {fields:?}"
+        printed.is_some_and(|n| n >= PUSH.len() as u64),
+        "`log` says how much was printed, `N printed`: {fields:?}"
     );
     assert_eq!(
         pair(&fields, "record"),
