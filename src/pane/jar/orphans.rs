@@ -49,6 +49,8 @@ pub struct Orphan {
     pub held_by: Option<u32>,
     /// That spyc answered that it holds the jar; else it said nothing of it.
     pub holder_answered: bool,
+    /// The saved session that lists it, which no spyc runs; empty for none.
+    pub session: String,
 }
 
 /// The jars in `place` (this user's when `None`) that no spyc owns. Waits
@@ -252,6 +254,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
         ended: exited(&fields),
         held_by: None,
         holder_answered: false,
+        session: String::new(),
     })
 }
 

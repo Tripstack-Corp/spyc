@@ -80,7 +80,7 @@ fn another_spyc(world: &World, home: &str, project: &str) -> Spyc {
 }
 
 /// Every look line (`LOOKED`) the spycs here logged.
-fn looks(world: &World) -> Vec<String> {
+pub fn looks(world: &World) -> Vec<String> {
     std::fs::read_dir(world.state().join("spyc"))
         .into_iter()
         .flatten()
@@ -102,7 +102,7 @@ fn looks_landed(world: &World, n: usize, at: &Spyc) -> Vec<String> {
 }
 
 /// [`looks_landed`], `seen` saying what the spyc that looks shows.
-fn looks_landed_while(world: &World, n: usize, seen: impl Fn() -> String) -> Vec<String> {
+pub fn looks_landed_while(world: &World, n: usize, seen: impl Fn() -> String) -> Vec<String> {
     let mut said = Vec::new();
     eventually(
         &format!("{n} look(s) for jars no spyc owns land"),

@@ -21,6 +21,7 @@
 //! open. It starts what it does start as any restore does, in the environment
 //! its project saved here ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
+use crate::pane::earlier::Earlier;
 use crate::state::sessions::{Manifest, SavedTab, Taken};
 
 /// What a restore is a copy of: where the original may still run, as a
@@ -59,6 +60,18 @@ impl CopyOf {
     pub(super) fn holds_an_agent(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
         !self.elsewhere && tab.is_an_agents() && self.holds(tab, shell)
     }
+
+    /// Whether this copy, made without a claim, holds `tab` whoever built its
+    /// command: the original's program, or what that left, may still run
+    /// (#2476).
+    pub(super) fn holds_beside_the_original(&self, tab: &SavedTab) -> bool {
+        self.unclaimed && may_run_on(tab)
+    }
+}
+
+/// Whether what `tab`'s record names, or doesn't, may still run.
+pub(super) fn may_run_on(tab: &SavedTab) -> bool {
+    Earlier::of_saved(tab).shown_ended().is_err()
 }
 
 /// What a restore of `manifest` is a copy of, when it is one: a session
@@ -113,21 +126,32 @@ pub(super) fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
     }
 }
 
-/// What a tab held by a copy [`CopyOf::unclaimed`] says: why it is one, how
-/// the session itself comes back, and what `^a R` does.
-pub(super) fn unstarted_unclaimed(host: &str, agent: bool) -> String {
-    let (what, sends) = if agent {
+/// What `tab`, held by a copy [`CopyOf::unclaimed`], says: why it is one,
+/// how the session itself comes back, and what `^a R` does. It offers no way
+/// to end what the original runs.
+pub(super) fn unstarted_unclaimed(host: &str, tab: &SavedTab) -> String {
+    let (what, sends) = if tab.is_an_agents() {
         ("agent", ",\nand sends any prompt again")
     } else {
         ("program", "")
     };
+    let earlier = Earlier::of_saved(tab);
+    let runs = match earlier {
+        Earlier::Ran { program, .. } if crate::pane::jar::runs(program) => "still runs",
+        _ => "may still run",
+    };
+    let restart = if matches!(earlier, Earlier::Unknown { .. }) {
+        format!("^a R can't start this tab, as nothing shows whether\nthat {what} has ended.")
+    } else {
+        format!("^a R starts this tab once the original's {what} has ended{sends}.")
+    };
     format!(
         "spyc: this is a copy, so this tab's {what} wasn't started.\n\
          spyc couldn't write its claim on the session, whose own\n\
-         {what} may still run on {host}.\n\n\
+         {what} {runs} on {host}.\n\n\
          To take the session back, quit, then run spyc -r once\n\
          spyc's state folder can be written to.\n\
-         ^a R starts this tab once the original's {what} has ended{sends}.\n"
+         {restart}\n"
     )
 }
 

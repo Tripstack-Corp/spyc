@@ -341,11 +341,19 @@ setting alike: nothing decides what a build does by its version
   names only where that jar was the process the save names
   (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. A
   jar at the same socket that is another process may have run a later program,
-  so then nothing starts and the tab can't be restarted. A tab left
+  so then nothing starts and the tab can't be restarted. A restore's
+  start that waits for its jar, its program ended, is never replaced (#2680): a
+  second start would know only that a start was in flight, and refuse. `^a R`
+  leaves it to go on (`leaves_a_restart_to_its_start`) and is made after it only
+  where it began nothing, as one that only takes a tab back
+  (`Forget::owes_a_restart`); a save made meanwhile still names the program that
+  ended. A tab left
   `[detached]` because its save's own jar was ending, or out of reach, keeps
   that program too, and `^a R` starts it once the jar has gone; one whose jar
   another spyc owns keeps none, as that spyc may have started it again. Guarded by
   `a_tab_restored_as_its_jar_ends_starts_once_that_has_gone`,
+  `a_restart_as_a_tab_waits_for_its_jar_starts_it_once_that_has_gone`,
+  `a_save_made_as_a_tab_waits_for_its_jar_starts_it_again`,
   `a_restart_after_a_restore_that_failed_first_looks_for_the_program`,
   `a_restore_whose_jar_went_running_a_newer_program_starts_no_copy` and the
   tests beside them.

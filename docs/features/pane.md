@@ -507,12 +507,14 @@ that no `spyc -r` took back, names them in a pop-up (jars another spyc is
 taking over, as `:detach` or `^d` hands them on, are never among them, nor
 are those of a session `spyc -r` asks whether to take over, nor those of a session
 a spyc took over with `t`, while it checks them, after you drop that take-over
-with `Esc`, or in the spyc that was refused it, nor one `spyc -r`
+with `Esc`, or in the spyc that was refused it, nor those of a session this
+spyc has only a copy of, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
 which stays that restore's once it answers, in this spyc and in any spyc
 started while it runs): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
-`Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
+`Y` (shift-y) does, and `Esc` leaves them running. A jar that a saved session
+lists is named with that session. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the
 program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its
@@ -549,7 +551,8 @@ the same way, still running, and what it prints after shows where it left off. W
 paste while a tab is taken back reaches its program once the tab is back. If spyc was let go just as
 it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
 in the moment after its quit, or a project reopened just after it was closed, its jars still
-ending, starts again each tab whose program the quit's or the close's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
+ending, starts again each tab whose program the quit's or the close's signal ended, once its jar has gone, an agent in its conversation. `^a R` while the tab
+waits changes nothing: the tab starts as soon as that jar has gone, once, even after a crash of spyc meanwhile. spyc also starts again each tab whose
 program was killed or terminated after spyc itself stopped, as in a crash. A program that handles
 that signal and exits by itself comes back as a tab showing its end (`[exited 143]`, say), where
 `^a R` starts it again. When one spyc hands its tabs to another (`^d`, `:upgrade`, `:detach`,
