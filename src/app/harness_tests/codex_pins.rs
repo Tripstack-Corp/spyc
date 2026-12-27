@@ -1,7 +1,8 @@
 //! #2680: a codex tab is never given another tab's conversation. codex here is
 //! a stand-in, and the lines it would write are put in its files by the test.
 
-use super::jar_start::{eventually, script, tabs};
+use super::jar_orphans::crash;
+use super::jar_start::{built_jar, end, eventually, jar_app, land, script, short_dir, tabs};
 use super::restore_prompts::{saved_at, session_of};
 use super::*;
 use crate::app::codex_pin::HomeSnapshot;
@@ -26,18 +27,32 @@ struct Place {
 fn in_a_place(test: impl FnOnce(&Place)) {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
-        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        test(&Place::in_dir(tmp.path()));
+    });
+}
+
+/// Run `test` in a place of its own with a spyc that runs its tabs in jars,
+/// as often as it asks for one.
+fn in_jars(test: impl FnOnce(&Place, &dyn Fn() -> App)) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let spyc = || jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        test(&Place::in_dir(dir.path()), &spyc);
+    });
+}
+
+impl Place {
+    fn in_dir(dir: &Path) -> Self {
+        let dir = std::fs::canonicalize(dir).unwrap();
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let noted = dir.join("starts").display().to_string();
         let body = format!("echo \"codex $*\" >> {noted}\nexec tail -f /dev/null\n");
         let codex = script(&bin, "codex", &body).display().to_string();
         let home = dir.join("codex-home");
-        test(&Place { dir, home, codex });
-    });
-}
+        Self { dir, home, codex }
+    }
 
-impl Place {
     /// A conversation codex keeps, begun at the time given.
     fn conversation(&self, id: &str, started: &str) -> PathBuf {
         let day = self.home.join("sessions/2026/12/01");
@@ -182,6 +197,97 @@ fn a_restarted_tab_is_never_given_the_next_tabs() {
     });
 }
 
+/// The one codex tab there is, opened by hand, back in an older conversation
+/// by `/resume`: a restore and `^a R` go back to it.
+#[test]
+fn a_tab_opened_by_hand_and_gone_back_is_saved_with_its_conversation() {
+    in_a_place(|place| {
+        let mine = place.an_old_conversation();
+        let mut app = App::test_app(place.dir.clone());
+        place.open(&mut app, 1);
+        another_second();
+        goes_on(&mine);
+        scan(&mut app);
+        let saved = saved_at(&mut app, 0);
+        assert_eq!(saved.agent_session_id.as_deref(), Some(MINE));
+        app.restart_tab_now(0);
+        assert!(place.starts(2)[1].contains(MINE), "`^a R`");
+        drop(app);
+        let mut again = App::test_app(place.dir.clone());
+        again.restore_session(&session_of(&[saved]));
+        assert!(place.starts(3)[2].contains(MINE), "a restore");
+    });
+}
+
+/// A codex tab is closed and a new one goes on in its conversation: no other
+/// runs that could have.
+#[test]
+fn a_new_tab_that_goes_on_in_a_closed_tabs_conversation_is_given_it() {
+    in_jars(|place, spyc| {
+        let mut app = spyc();
+        place.open(&mut app, 1);
+        land(&mut app);
+        another_second();
+        let mine = place.conversation(MINE, &jiff::Timestamp::now().to_string());
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE)]), "premise");
+        let program = tabs(&mut app).active().host.jar_facts().program();
+        let program = program.expect("premise: its program is known");
+        app.close_active_tab_now();
+        eventually("codex to end", || !crate::pane::jar::runs(program));
+        app.apply_codex_session_pins();
+        another_second();
+        place.open(&mut app, 2);
+        land(&mut app);
+        another_second();
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[None]), "nothing is typed yet");
+        goes_on(&mine);
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE)]));
+        app.apply_codex_session_pins();
+        assert_eq!(ids(&mut app), known(&[Some(MINE)]), "it keeps it");
+        end(&mut app);
+    });
+}
+
+/// Taken back from its jar after a crash, as after `^d` or `:upgrade`, with
+/// nothing typed in it before: a tab is given the conversation it goes on in
+/// then, an older one or the one codex noted the start of when it started.
+#[test]
+fn a_tab_taken_back_before_its_first_prompt_is_given_what_it_goes_on_in() {
+    for gone_back in [true, false] {
+        in_jars(|place, spyc| {
+            let mine = place.an_old_conversation();
+            let mut app = spyc();
+            place.open(&mut app, 1);
+            land(&mut app);
+            let at_start = jiff::Timestamp::now().to_string();
+            let saved = saved_at(&mut app, 0);
+            assert_eq!(saved.agent_session_id, None, "premise: not known");
+            crash(app);
+            another_second();
+            let mut app = spyc();
+            app.restore_session(&session_of(&[saved]));
+            land(&mut app);
+            assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+            scan(&mut app);
+            assert_eq!(ids(&mut app), known(&[None]), "nothing is typed yet");
+            another_second();
+            let want = if gone_back {
+                goes_on(&mine);
+                MINE
+            } else {
+                place.conversation(BESIDE, &at_start);
+                BESIDE
+            };
+            scan(&mut app);
+            assert_eq!(ids(&mut app), known(&[Some(want)]));
+            end(&mut app);
+        });
+    }
+}
+
 /// A desk of tabs whose times and files the test sets, `0` being a while ago.
 struct Desk<'a> {
     app: App,
@@ -283,6 +389,37 @@ fn two_tabs_gone_back_are_given_nothing() {
             assert_eq!(desk.scanned(), known(&[None; 3]), "a third began one");
         });
     }
+}
+
+/// Either of two tabs opened by hand may have gone back to the conversation.
+/// Once one of them has closed, what is written after is the other's.
+#[test]
+fn a_conversation_two_tabs_may_have_gone_back_to_waits_for_one_to_close() {
+    at_a_desk(0, |desk| {
+        desk.open(0);
+        desk.open(5);
+        desk.goes_on(MINE, 10);
+        assert_eq!(desk.scanned(), known(&[None, None]));
+        desk.app.close_active_tab_now();
+        assert_eq!(desk.scanned(), known(&[None]), "either wrote it last");
+        desk.goes_on(MINE, 1_100);
+        assert_eq!(desk.scanned(), known(&[Some(MINE)]));
+    });
+}
+
+/// The same for one begun while both waited.
+#[test]
+fn a_conversation_two_tabs_may_have_begun_waits_for_one_to_close() {
+    at_a_desk(0, |desk| {
+        desk.open(0);
+        desk.open(5);
+        desk.begins(MINE, 10);
+        assert_eq!(desk.scanned(), known(&[None, None]));
+        desk.app.close_active_tab_now();
+        assert_eq!(desk.scanned(), known(&[None]), "either began it");
+        desk.goes_on(MINE, 1_100);
+        assert_eq!(desk.scanned(), known(&[Some(MINE)]));
+    });
 }
 
 /// One goes back before a new tab opens and the other after it.
