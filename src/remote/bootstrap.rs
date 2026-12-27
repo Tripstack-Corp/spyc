@@ -18,9 +18,9 @@
 //!    unrun. Then `spyc-jar build-info` must say the target's build.
 //! 3. When it doesn't, the directories are made this user's alone to write,
 //!    and each file goes as the local store writes one: a temporary name,
-//!    its size checked, `0555`, `sync`, a rename, which replaces a link
-//!    or another user's file in its place; a trap takes the temporary file
-//!    away on any failure, a cut link's included, unless the far shell is
+//!    its size checked, `0555`, a wait until it is on the disk
+//!    ([`ON_DISK`]), a rename, which replaces a link or another user's file
+//!    in its place; a trap takes the temporary file away on any failure, a cut link's included, unless the far shell is
 //!    killed outright. Then step 2 again must say the build.
 //!
 //! Each script is one line holding no `'`, `\\`, `!` or newline, so the far
@@ -523,6 +523,14 @@ const SWEEP: &str = "{ TZ=AAA0 touch -t \"$(TZ=AAA1 date +%Y%m%d%H%M.%S)\" \"$q\
     test -n \"$(find \"$f\" -type f -user \"$u\")\" && test -n \"$(find \"$q\" -newer \"$f\")\" \
     && rm -f \"$f\"; done; rm -f \"$q\"; } 2>/dev/null";
 
+/// Has `$t`, written, on the disk before the rename that names it: a host that loses its
+/// power just after could else have that name on an empty file, or half of one.
+///
+/// It waits for that file alone where the far `sync` takes one, as GNU's, busybox's and
+/// FreeBSD's do. One that refuses it is run plain, for all the host's disks, and one that
+/// takes no notice of it, as macOS's, does that by itself.
+const ON_DISK: &str = "sync \"$t\" 2>/dev/null || sync";
+
 /// The script placing `name` in the entry spyc wants from its standard
 /// input, `size` bytes. spyc's directories pass [`CHECK_DIR`] before and
 /// after they are made, and are made this user's alone to write. What a
@@ -550,7 +558,7 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
          trap cl EXIT; trap \"exit 1\" HUP INT PIPE TERM; {SWEEP}; \
          true > \"$t\" || exit 4; cat > \"$t\" || exit 5; \
          n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || {{ echo $((n+0)); exit 6; }}; chmod 555 \"$t\" || exit 4; \
-         sync; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
+         {ON_DISK}; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
     )
 }
 
