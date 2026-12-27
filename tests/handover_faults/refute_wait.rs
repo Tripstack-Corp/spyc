@@ -2,8 +2,9 @@
 //! let go when the wait ends: an editor runs on, and what is typed reaches the
 //! program it was typed to, never the shell spyc would leave.
 
+use super::attach_window::yes_take_it;
 use super::detach_window::hold;
-use super::starting_tab::{WAITS, drawn_since, one_tab_starting};
+use super::starting_tab::{WAITS, drawn_since, landed, one_tab_starting};
 use super::*;
 
 /// `$EDITOR`: notes its pid and holds what is typed.
@@ -162,6 +163,7 @@ fn a_detach_after_closing_the_stuck_tab_waits_and_stops() {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (mut a, jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(&world, &[(a.pid(), jars)]);
+    landed(&world, &a, a.pid(), jars);
     make_fifo(&point);
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(&point, "the new tab's start stands");
@@ -285,7 +287,14 @@ fn a_held_release_is_refused_while_a_project_moves_out() {
     );
     terminal.type_keys(format!("\x01c\x15{tab}\r").as_bytes());
     let tab_gate = hold(&tab_point, "the new tab's start stands");
+    // A save that comes between the question and the yes ends that yes.
+    eventually(
+        "the session's save names the new tab",
+        || (world.saved().iter()).any(|m| m.pid == Some(own) && m.held > jars),
+        || format!("{:?}", noted_by(&world, own)),
+    );
     c.type_keys(format!(":attach project {name}\r").as_bytes());
+    yes_take_it(&c);
     eventually(
         "the session's spyc holds the release",
         || (noted_by(&world, own).iter()).any(|l| l.contains("another spyc's :attach: waiting")),
@@ -432,6 +441,7 @@ fn a_window_closed_during_the_wait_leaves_every_program() {
     a.wait_drawn("alpha-files.txt");
     let pid = a.spyc_pid();
     let before = running(&world, &[(pid, TABS)]);
+    landed(&world, &a, pid, TABS);
     make_fifo(&point);
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(&point, "the new tab's start stands");
@@ -500,6 +510,7 @@ fn a_project_moved_out_during_the_wait_ends_in_one_session() {
     a.type_keys(format!("{}\r", world.project("beta").display()).as_bytes());
     a.wait_drawn("beta-files.txt");
     let before = running(&world, &[(a.pid(), jars + TABS)]);
+    landed(&world, &a, a.pid(), jars + TABS);
     make_fifo(&tab_point);
     make_fifo(&move_point);
     a.type_keys(b"\x01c\x15cat\r");
@@ -549,16 +560,17 @@ fn a_project_moved_out_during_the_wait_ends_in_one_session() {
 /// with the `^d` waiting for it, the first in view: the gate that holds it.
 fn typing_while_it_waits(world: &World, a: &Spyc, point: &Path, got: &Path) -> Gate {
     a.type_keys(format!("\x01c\x15sh -c 'exec cat > {}'\r", got.display()).as_bytes());
-    eventually("the reader runs", || got.exists(), || a.tail());
+    landed(world, a, a.pid(), TABS + 1);
     make_fifo(point);
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(point, "the new tab's start stands");
     std::fs::remove_file(point).unwrap();
     a.type_keys(b"\x01k\x04");
+    let waits = "detach: waiting for the tab cat's jar to start";
     eventually(
-        "the ^d waits",
-        || a.text().contains("detach (Esc stops)"),
-        || a.tail(),
+        "the ^d waits for the second tab",
+        || (noted_by(world, a.pid()).iter()).any(|l| l.ends_with(waits)),
+        || format!("{:?}\n{}", noted_by(world, a.pid()), a.tail()),
     );
     a.type_keys(format!("\x01{}\x01j", TABS + 1).as_bytes());
     std::thread::sleep(Duration::from_millis(300));
@@ -649,7 +661,8 @@ fn esc_as_the_sessions_jar_starts_stops_it() {
     let dir = points.parent().unwrap().to_path_buf();
     let (tab, jar) = (dir.join("tab.jar-started"), dir.join("detach.jar-starting"));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let (mut a, _jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let (mut a, jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    landed(&world, &a, a.pid(), jars);
     make_fifo(&tab);
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(&tab, "the new tab's start stands");

@@ -652,6 +652,9 @@ impl App {
                 .forget
                 .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
             launch.forget.goes_by(launch.earlier);
+            if let Some(saved) = taking.restored() {
+                launch.forget.restores(saved.jar_program);
+            }
         }
         if taking.only_takes_back() {
             launch.forget.takes_back_only();
@@ -857,6 +860,7 @@ impl App {
             self.state.flash_error(said);
         }
         super::project_move::land_carried_status(&mut entry.info, adopted);
+        super::project_move::land_carried_session(&mut entry.info, adopted);
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
@@ -866,6 +870,7 @@ impl App {
             self.state.flash_error(said);
         }
         let stand_in = std::mem::replace(&mut entry.pane, pane);
+        let start = stand_in.host.forget.clone();
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.autosave.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
@@ -883,6 +888,8 @@ impl App {
             && !retake
         {
             self.tab_has_no_usable_jar(project, tab, (socket, process), &why);
+        } else if start.owes_a_restart() {
+            self.restart_as_asked(&tab);
         }
     }
 }

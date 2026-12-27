@@ -56,13 +56,15 @@ fn program_ended(spec: &Spec, socket: &Path) -> bool {
 /// lock go: wait for its process to end, as one that ends does a moment later,
 /// for a bounded time and while the tab wants it. Whether the jar is live
 /// there again instead, its files put back. One still running without them is
-/// the caller's to call out of reach.
+/// the caller's to call out of reach. An error once the tab has closed: a
+/// start then would begin its program beside the same tab opened again
+/// (SPYC-TRAP `jar-never-twice`).
 pub(super) fn comes_back(
     socket: &Path,
     jar: Option<JarProcess>,
     watch: Option<&Watch>,
     say: &mut dyn FnMut(String),
-) -> bool {
+) -> anyhow::Result<bool> {
     if unreached(socket, jar).is_some() {
         say("Its last jar has let its files go: waiting for its process to end…".into());
     }
@@ -73,5 +75,45 @@ pub(super) fn comes_back(
     {
         std::thread::sleep(ENDING_POLL);
     }
-    socket_state(socket) == SocketState::Live
+    anyhow::ensure!(
+        watch.is_none_or(Watch::wanted),
+        "the tab closed while its last jar went"
+    );
+    Ok(socket_state(socket) == SocketState::Live)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::CommandExt as _;
+
+    use super::*;
+    use crate::fork_lock::Fork as _;
+
+    /// The tab closes as the take-back waits for the jar's process to end: no
+    /// start may follow, for the same tab may be open again by then.
+    #[test]
+    fn a_tab_closed_as_its_last_jars_process_ends_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone_from = dir.path().join("q.sock");
+        // In a group of its own, as a jar is.
+        let mut jar = std::process::Command::new("cat")
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .fork_spawn()
+            .unwrap();
+        let process = super::super::super::process_of(jar.id());
+        assert!(process.is_some(), "premise: it runs");
+        let (tab, watch) = super::super::super::starting_watched("", Some(&gone_from), (24, 80));
+        let mut tab = Some(tab);
+        let mut waited = false;
+        let back = comes_back(&gone_from, process, Some(&watch), &mut |_| {
+            waited = true;
+            drop(tab.take());
+        });
+        jar.kill().unwrap();
+        jar.wait().unwrap();
+        assert!(waited, "premise: it waited for the jar's process");
+        assert!(back.is_err(), "a start would follow: {back:?}");
+    }
 }

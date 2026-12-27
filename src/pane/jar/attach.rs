@@ -95,6 +95,7 @@ mod restart;
 mod takeover;
 mod way_on;
 mod which;
+pub mod who_has;
 
 pub(super) use restart::between_images;
 #[cfg(test)]

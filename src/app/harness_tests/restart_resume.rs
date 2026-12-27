@@ -459,6 +459,32 @@ fn a_codex_tab_restarts_into_its_rollout() {
     });
 }
 
+/// #2680: a codex tab whose conversation spyc never learned restarts fresh and
+/// says so, whether its program had ended or runs: `codex resume --last` would
+/// open whichever was written last, another tab's here. The question a running
+/// tab's restart asks promises no conversation.
+#[test]
+fn a_codex_tab_whose_conversation_isnt_known_restarts_fresh_and_says_so() {
+    use super::codex_home::{launch, rollout};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let cwd = tmp.path().canonicalize().unwrap();
+        let home = cwd.join("custom");
+        let mut app = App::test_app(cwd.clone());
+        launch(&mut app, &cwd, &home);
+        rollout(&home, "another tab's conversation");
+        let asked = app.restart_question("codex");
+        assert!(!asked.contains("resume"), "{asked}");
+        app.restart_active_tab_now();
+        assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon"]);
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(
+            flash.contains("fresh") && flash.contains("which conversation"),
+            "{flash}"
+        );
+    });
+}
+
 /// A shell running an agent restarts its shell and types nothing: the agent's
 /// conversation isn't the shell's to resume.
 #[test]
