@@ -81,14 +81,26 @@ fn is_a_quits(exit: &str) -> bool {
 
 /// Wait for the jar at `socket`, its program ended and its exit read, to go.
 pub(super) fn gone(socket: &Path, watch: Option<&Watch>) -> anyhow::Result<()> {
-    while socket_state(socket) == SocketState::Live {
+    wait_while(|| socket_state(socket) == SocketState::Live, watch)
+}
+
+/// Wait while the tab's last jar `is_there`.
+///
+/// SPYC-TRAP(jar-never-twice): the tab is asked after each look, the one that
+/// finds the jar gone too. A tab closed, or left by a crash, since the look
+/// before would start the program beside the same tab opened again.
+fn wait_while(is_there: impl Fn() -> bool, watch: Option<&Watch>) -> anyhow::Result<()> {
+    loop {
+        let there = is_there();
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
             "the tab closed while its last jar went"
         );
+        if !there {
+            return Ok(());
+        }
         std::thread::sleep(LET_GO_POLL);
     }
-    Ok(())
 }
 
 /// What taking back the jar at `socket` came to, one that can't be reached and
@@ -136,14 +148,8 @@ fn unreached_gone(spec: &Spec, socket: &Path, earlier: Earlier) -> anyhow::Resul
             "Its program has ended; starting it again once its jar has gone."
         });
     }
-    while super::unreached(socket, spec.adopt_process).is_some() {
-        anyhow::ensure!(
-            watch.is_none_or(Watch::wanted),
-            "the tab closed while its last jar went"
-        );
-        std::thread::sleep(LET_GO_POLL);
-    }
-    Ok(())
+    let is_there = || super::unreached(socket, spec.adopt_process).is_some();
+    wait_while(is_there, watch)
 }
 
 #[cfg(test)]
@@ -293,6 +299,31 @@ mod tests {
                 .is_err_and(|e| e.to_string().contains("the tab closed")),
             "a program would start for a closed tab, its last jar still there: {back:?}"
         );
+    }
+
+    /// The tab closed between the last two looks at its jar, gone at the second:
+    /// a start there would be met by the same tab opened again, as another jar
+    /// that runs its program.
+    #[test]
+    fn a_tab_closed_just_as_its_last_jar_goes_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone_from = dir.path().join("q.sock");
+        let (tab, watch) = crate::pane::jar::starting_watched("", Some(&gone_from), (24, 80));
+        let place = crate::pane::jar::tests::place_in(dir.path(), "/nonexistent".into());
+        let spec = crate::pane::jar::spec_for(Some(place), "jqe", None)
+            .unwrap()
+            .watched(Some(watch));
+        let waits = || {
+            let watch = spec.watch.as_ref();
+            [
+                gone(&gone_from, watch),
+                unreached_gone(&spec, &gone_from, Earlier::Ended),
+            ]
+        };
+        assert!(waits().iter().all(Result::is_ok), "premise: the jar went");
+        drop(tab);
+        let waited = waits();
+        assert!(waited.iter().all(Result::is_err), "{waited:?}");
     }
 
     /// While the jar goes, the tab says a signal ended its program. It never
