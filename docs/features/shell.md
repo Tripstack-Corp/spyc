@@ -407,7 +407,9 @@ each event of the session's life:
   `FOO=… claude`, as is a backgrounded `!` command's when it ends. Where spyc
   can't be sure where a value ends, as in quotes (`sh -c 'FOO=token claude'`),
   the rest of the command is left out too. A tab made
-  of a task (`:task-to-pane`) is named by its program alone;
+  of a task (`:task-to-pane`) is named by its program alone, and one whose
+  command opens with a setting spyc can't tell from its program (`FOO=token; claude`)
+  by the setting's name, `FOO=…`;
 - the startup tabs a launch opens, or, restoring a session, each one it
   doesn't open;
 - an agent connecting to spyc's tools or leaving them;

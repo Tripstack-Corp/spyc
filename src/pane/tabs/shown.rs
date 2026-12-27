@@ -187,6 +187,22 @@ pub fn strip_exit_suffix(label: &str) -> String {
     label.to_string()
 }
 
+/// A saved tab's `label` as the tab restored from it has it, and as a message
+/// names it: with no exit mark ([`strip_exit_suffix`]), and with no value of
+/// its `command`'s settings where the label is that command or its first word,
+/// which an earlier spyc labelled a tab with.
+pub fn restored_label(label: &str, command: &str) -> String {
+    use crate::shell::assignments::{program_name, program_word, without_values};
+    let label = strip_exit_suffix(label);
+    if program_word(command) == Some(label.as_str()) {
+        program_name(command)
+    } else if label == command {
+        without_values(command)
+    } else {
+        label
+    }
+}
+
 /// The number in an exit status's signal text: a jar's `signal N`, or
 /// macOS's `strsignal` text, `Terminated: 15`. Linux's has none.
 pub(in crate::pane) fn signal_number(text: &str) -> Option<i32> {

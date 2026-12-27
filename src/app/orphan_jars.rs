@@ -816,8 +816,9 @@ fn holder(pid: u32, answered: bool) -> String {
 /// (#1868). Never by the program it runs, which for a tab is spyc's launch
 /// wrapper.
 fn named(o: &Orphan) -> String {
+    use crate::pane::tabs::restored_label;
     let told = [
-        crate::pane::tabs::shown_label(&o.label),
+        crate::pane::tabs::shown_label(&restored_label(&o.label, &o.command)),
         super::capture_starts::at_quit::shown(&o.command),
     ]
     .into_iter()
