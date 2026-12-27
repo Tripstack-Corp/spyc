@@ -5,6 +5,8 @@ use super::*;
 use crate::app::state::Side;
 use crate::archive::mount::MAX_MOUNTS;
 
+mod pressed;
+
 /// A directory of archives, `z0.zip` and on.
 struct Many {
     app: App,
