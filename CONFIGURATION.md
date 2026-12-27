@@ -11,8 +11,8 @@ Eight sections have a page under `docs/config/` and a summary here: the keymap
 DSL, Lua, the mouse, notifications, the agent HUD, colour depth, per-project
 files and [remote hosts](docs/config/remote.md).
 
-`spyc --print-config` prints a commented template with every option at its default. With no `~/.spycrc.toml` yet, write it there and
-uncomment what you want:
+`spyc --print-config` prints a commented template with every option at its default. With no
+`~/.spycrc.toml` yet, write it there and uncomment what you want:
 
 ```sh
 spyc --print-config > ~/.spycrc.toml
