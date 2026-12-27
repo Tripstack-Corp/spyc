@@ -151,6 +151,18 @@ pub(super) fn entry_slot(e: &TabEntry) -> Option<usize> {
     slot_of(&e.info.command)
 }
 
+/// The slots of the tasks whose claude still waits for its `/resume`.
+fn waiting_tasks(app: &App) -> Vec<usize> {
+    let runtime = &app.runtime;
+    let tasks = (runtime.background_tasks.tasks.iter()).map(|t| (t.id, &t.cmd_display));
+    let capture =
+        (runtime.pending_capture.iter()).filter_map(|c| Some((c.original_id?, &c.cmd_display)));
+    (tasks.chain(capture))
+        .filter(|(id, _)| (runtime.background_tasks.resumes.get(id)).is_some_and(|k| k.waits()))
+        .filter_map(|(_, command)| slot_of(command))
+        .collect()
+}
+
 /// What the loop does between two keys, for what these orders reach.
 fn pass(app: &mut App, held: bool) {
     app.drain_pending_capture();
@@ -382,7 +394,6 @@ impl World {
     /// is drawn with it.
     pub fn known(&self, mv: Move) -> bool {
         match mv {
-            ToTask => self.front().is_some_and(|f| f.resume_waits),
             Upgrade => self.ended_as_it_is_taken_back(),
             _ => false,
         }
@@ -616,6 +627,13 @@ impl World {
         self.same = Some(same);
         let gone = self.app.take().expect("a spyc runs");
         let id = gone.state.session_id;
+        // It says that a task's claude is given back no conversation.
+        for n in waiting_tasks(&gone) {
+            let typed = format!("type /resume {}", Slot::conversation(n));
+            if gone.state.events.iter().any(|e| e.text.contains(&typed)) {
+                self.slots[n].adrift = Some(self.slots[n].may);
+            }
+        }
         self.leave(gone);
         self.leftovers_go();
         self.app = Some(self.takes_own_session(&name, id));
@@ -650,6 +668,9 @@ impl World {
                     self.slots[n].adrift = Some(self.slots[n].may);
                 }
             }
+        }
+        for n in waiting_tasks(&gone) {
+            self.slots[n].adrift = Some(self.slots[n].may);
         }
         self.leave(gone);
         self.leftovers_go();

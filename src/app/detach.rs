@@ -660,6 +660,7 @@ impl App {
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
         self.wait_for_reads(&mut std::io::stderr());
+        self.say_resumes_left();
         // One jar at a time, its queue sent and its connection ended before
         // the next's, under one deadline: each `released` point has let one
         // more jar go. A capture's jar goes with the others, and the session's

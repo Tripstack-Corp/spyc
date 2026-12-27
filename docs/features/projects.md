@@ -595,7 +595,9 @@ project. A Claude started again in its conversation, as `^a R` and `spyc -r` do,
 then, some 8 s at most, `:upgrade`, the moves below and, outside a session's own jar, `^d` say that
 the tab isn't back in its conversation yet, and work a moment later. In a session's own jar
 `:upgrade` stops waiting for a restored Claude that still hasn't started after 12 s. If it starts
-later, type its `/resume` yourself.
+later, type its `/resume` yourself. A Claude you moved to the background before it had its `/resume`
+holds nothing up either: spyc says, on the terminal and in `:events`, which `/resume` to type once
+you bring it back.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the

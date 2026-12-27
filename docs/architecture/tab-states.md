@@ -70,7 +70,10 @@ press. "Silent" means that no question comes first.
   (`TabEntry::awaits_its_conversation`). The next spyc would find it saved in a
   conversation it was never given. A tab still starting is waited for until
   12 s after its restore, so one whose jar never starts holds nothing up for
-  good.
+  good. A Claude made a task in that time is typed nothing until it is a tab
+  again, which may be never, so it holds up no handover: spyc says on the
+  terminal and in the event log which `/resume` to type
+  (`session_restore/resumes.rs`).
 - **Input a program hasn't read** makes `^d` and `:upgrade` ask first
   (`App::unread_input`), what spyc holds for a tab in 7 included.
 - **`:detach project`, `:detach tab` and `:attach`** let a tab go as `^d`

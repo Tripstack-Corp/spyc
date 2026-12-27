@@ -325,7 +325,10 @@ a capture runs, as it is for a tab.
   carried over. A tab suspended with `^z` stays stopped and becomes a
   paused task (`[N⏸]`), which `C` or `:resume` continues. Bring it
   back via `:fg` or `:task-to-pane`. A tab that has exited is closed
-  instead, an `[exited ?]` one after asking, as `^a x` does.
+  instead, an `[exited ?]` one after asking, as `^a x` does. A claude
+  still to be given its conversation back (`/resume`, see
+  [Projects](projects.md)) is typed nothing as a task, and gets it once
+  it is a tab again.
 - **Right-click** on a running capture opens its menu: background,
   interrupt and kill, each with its key. On the task viewer it offers
   what applies to the task on screen (foreground, pause or continue,

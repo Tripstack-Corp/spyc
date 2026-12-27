@@ -14,6 +14,7 @@ use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
 
+use super::session_restore::resumes;
 use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, state};
 use spyc_jar::proto::JarSignal;
 
@@ -93,6 +94,9 @@ pub const TASK_BUFFER_CAP: usize = 1_048_576;
 pub struct BackgroundTasks {
     pub tasks: Vec<BackgroundTask>,
     next_id: u32,
+    /// By a task's id, the conversation of the agent's tab it was, for the tab
+    /// it is again.
+    pub resumes: std::collections::BTreeMap<u32, resumes::Kept>,
 }
 
 impl BackgroundTasks {
@@ -100,6 +104,7 @@ impl BackgroundTasks {
         Self {
             tasks: Vec::new(),
             next_id: 1,
+            resumes: std::collections::BTreeMap::new(),
         }
     }
 
@@ -474,7 +479,8 @@ impl App {
 
         let cmd = task.cmd_display.clone();
         // A `BackgroundTask` keeps no cwd, so the tab records the focused
-        // column's, a best effort for `^a R` and `-r`; inside an archive, the
+        // column's, a best effort for `^a R` and `-r` (but an agent whose
+        // conversation spyc knew has its own); inside an archive, the
         // directory holding it, as a path in there names none. The child
         // already runs in its own cwd regardless.
         let cwd = self.state.cur_real_dir().to_path_buf();
@@ -488,6 +494,7 @@ impl App {
         let pane = Pane::adopt_on(thread, task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
         info.relabel(&label);
+        let resume = self.give_kept_resume(id, &mut info);
         let entry = TabEntry::new(pane, info);
 
         self.state.active_project_mut().focus = state::Focus::Pane;
@@ -499,7 +506,8 @@ impl App {
         }
         self.view.needs_full_repaint = true;
         let shown = crate::pane::tabs::shown_label(&label);
-        self.state.flash_info(format!("task #{id} → tab '{shown}'"));
+        self.state
+            .flash_info(format!("task #{id} → tab '{shown}'{resume}"));
     }
 
     /// `:pane-to-task` — demote the active pane tab to a background task.
@@ -559,7 +567,7 @@ impl App {
             self.state.flash_error("no pane to demote");
             return;
         };
-        let TabEntry { pane, info, .. } = entry;
+        let TabEntry { pane, mut info, .. } = entry;
         // The demoted tab's `stashed_scrollback_pager` was just dropped (`..`);
         // reclaim its parked stream (if any) so it doesn't leak in the map.
         self.prune_orphaned_pager_streams();
@@ -589,6 +597,7 @@ impl App {
         } else {
             Vec::new()
         };
+        let resume = resumes::kept(&mut info, &pane);
         // Stop the parser worker and reclaim the byte receiver so
         // the background task's drain still sees raw bytes.
         let host = pane.take_host();
@@ -634,8 +643,15 @@ impl App {
         self.runtime.background_tasks.tasks.push(task);
         self.view.needs_full_repaint = true;
         let shown = crate::pane::tabs::shown_label(&label);
+        let waits = if resume.as_ref().is_some_and(resumes::Kept::waits) {
+            "; a tab again, it gets its /resume"
+        } else {
+            ""
+        };
+        let resumes = &mut self.runtime.background_tasks.resumes;
+        resumes.extend(resume.map(|kept| (id, kept)));
         self.state.flash_info(format!(
-            "tab '{shown}' → task #{id} (:fg or :task-to-pane to bring back)"
+            "tab '{shown}' → task #{id} (:fg or :task-to-pane to bring back){waits}"
         ));
     }
 

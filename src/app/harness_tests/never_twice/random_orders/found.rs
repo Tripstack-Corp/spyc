@@ -38,11 +38,67 @@ fn an_upgrade_as_a_tab_whose_program_has_ended_is_taken_back_starts_nothing() {
 }
 
 /// A claude started again and made a task before its `/resume` was typed: brought
-/// back, it is never typed it, and nothing says so.
+/// back, it was never typed it, and nothing said so.
 #[test]
-#[ignore = "red until a task keeps the /resume its claude waits for"]
 fn a_claude_made_a_task_before_its_resume_is_typed_still_gets_it() {
-    holds(&[OpenClaude, Restart, ToTask, ToPane]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        ToTask,
+        ToPane,
+        ResumeTyped,
+        NextProject,
+    ]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        ToTask,
+        Fg,
+        Bg,
+        ToPane,
+        ResumeTyped,
+        NextProject,
+    ]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        Lapse,
+        ToTask,
+        ToPane,
+        ResumeTyped,
+        NextProject,
+    ]);
+}
+
+/// A claude made a task and a tab again is still in the conversation spyc knew: it
+/// was started fresh by the next `^a R`.
+#[test]
+fn a_claude_that_was_a_task_restarts_in_its_conversation() {
+    holds(&[OpenClaude, Restart, ToTask, ToPane, Restart, ResumeTyped]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        ResumeTyped,
+        ToTask,
+        ToPane,
+        Restart,
+        ResumeTyped,
+    ]);
+}
+
+/// A handover types a task nothing, so it says what to type.
+#[test]
+fn a_handover_says_that_a_task_s_claude_is_still_to_be_resumed() {
+    holds(&[OpenClaude, Restart, ToTask, Upgrade, ToPane, NextProject]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        ToTask,
+        Fg,
+        Upgrade,
+        ToPane,
+        NextProject,
+    ]);
 }
 
 /// A claude started again and waiting for its `/resume`, whose jar let spyc go:
