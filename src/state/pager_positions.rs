@@ -47,13 +47,14 @@ impl PagerPositions {
         std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
     }
 
-    /// Look up the saved scroll for `path`. Returns `None` if the
-    /// path was never seen.
+    /// The saved scroll for `path`.
+    #[cfg(test)]
     pub fn get(&self, path: &Path) -> Option<u64> {
         self.get_by(&Self::key(path))
     }
 
-    /// [`Self::get`] by the path's [`Self::key`].
+    /// The saved scroll for the path with this [`Self::key`]. `None` if it was
+    /// never seen.
     pub fn get_by(&self, key: &Path) -> Option<u64> {
         self.entries.get(key).map(|e| e.scroll)
     }

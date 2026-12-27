@@ -219,9 +219,9 @@ fn a_hit_below_wrapped_lines_is_on_the_screen() {
         ),
         (
             "empty",
-            vec![tall.clone(), String::new(), String::new(), needle.clone()],
+            vec![tall, String::new(), String::new(), needle.clone()],
         ),
-        ("its own", vec![long.clone(), long.clone() + &needle]),
+        ("its own", vec![long.clone(), long + &needle]),
         ("its own, wide", vec!["漢字 ".repeat(330) + &needle]),
     ] {
         for before in [0, 40] {
