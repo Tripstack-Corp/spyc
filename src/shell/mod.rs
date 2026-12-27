@@ -9,7 +9,7 @@
 pub mod assignments;
 pub mod expand;
 
-use assignments::program_word;
+pub use assignments::program_word;
 
 pub use expand::{PanePath, expand_percent, pane_path, pane_path_payload, shell_quote};
 

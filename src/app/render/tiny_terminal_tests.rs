@@ -512,6 +512,7 @@ fn a_window_too_small_leaves_the_mouse_nothing_to_hit() {
         draw(&mut app, &mut terminal, (80, 2));
         assert!(app.view.status_row.borrow().is_none(), "a status row");
         assert!(app.view.chrome_rows.borrow().is_empty(), "chrome rows");
+        assert!(app.view.held_chords.borrow().is_empty(), "held chords");
         assert!(
             app.view.tasks_indicator.borrow().is_none(),
             "a tasks indicator"

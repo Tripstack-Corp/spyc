@@ -1,5 +1,6 @@
 //! Pane input execution and tracking of input accepted by the writer queue,
-//! and key releases for a program that asked for them (#1176).
+//! key releases for a program that asked for them (#1176) and lines sent to a
+//! program held as they are (#2635, `held_lines`).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -17,6 +18,9 @@ impl App {
         on_ok: Option<String>,
         err_prefix: Option<&'static str>,
     ) {
+        if matches!(input, PaneInput::Held) {
+            return self.send_held_lines();
+        }
         let result = match target {
             PaneTarget::Active => self.runtime.project_mut().pane_tabs.as_mut().map(|tabs| {
                 if let PaneInput::ConfirmedPipe { tab_id, .. } = &input
@@ -56,7 +60,16 @@ impl App {
                     self.track_accepted_pane_input(&input);
                 }
                 if let Some(message) = on_ok {
-                    self.state.flash_info(message);
+                    // Behind lines that wait, it hasn't gone yet.
+                    let held = self.active_lines_held();
+                    self.state.flash_info(match held {
+                        Some(held) if matches!(target, PaneTarget::Active) => {
+                            format!("held for the tab's program, {held} in all")
+                        }
+                        _ => message,
+                    });
+                } else if matches!(target, PaneTarget::Active) {
+                    self.say_held_without_room();
                 }
             }
             Some(Err(error)) => {

@@ -66,9 +66,10 @@ the agent without spyc's tools for the rest of its session, and nothing said
 so: the agent's own tool calls just failed.
 
 **A pane's proxy starts on the spyc that has the pane, or on none**
-(`src/mcp/pane_spyc.rs`, #2066). A call that changes something never runs in a
-project the agent's pane doesn't belong to, and the agent's directory doesn't
-say which that is: a spyc open in a folder above holds the directory and not
+(`src/mcp/pane_spyc.rs`, #2066). A call that changes something isn't to run in a
+project the agent's pane doesn't belong to, and four programs of a spyc run in
+another's pane, listed below, are all that still do so. The agent's directory
+doesn't say which project that is: a spyc open in a folder above holds the directory and not
 the pane, and `create_worktree` there would branch the wrong repository. So a
 new proxy whose environment names a pane asks the pane's jar for its owner
 first, and takes that spyc when it launched the agent or says it holds the

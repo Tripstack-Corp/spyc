@@ -177,6 +177,8 @@ verbs above (`down`, `pick`,
 | `pane_start_held` | start this project's held tabs (`:start-held`) |
 | `pane_pipe_content` | pipe file contents to pane (your own files only) |
 | `pane_pipe_inventory` | pipe inventory contents to pane (your own files only) |
+| `pane_send_held` | send the lines held for the tab (your own files only) |
+| `pane_drop_held` | drop the lines held for the tab |
 | `vsplit_toggle` | vertical split: open / close |
 | `vsplit_toggle_height` | vertical split: full-height / top-only |
 | `vsplit_focus_left` | focus left pane (a) |

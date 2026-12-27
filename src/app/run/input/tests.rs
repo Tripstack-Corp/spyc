@@ -66,6 +66,21 @@ fn type_key(app: &mut App, code: KeyCode) -> (bool, usize) {
     take_now(app, key(code))
 }
 
+/// A key held behind lines that wait for the shell is counted beside its tab,
+/// and the shell echoes nothing of it: spyc draws it itself.
+#[test]
+fn a_key_held_behind_waiting_lines_is_drawn() {
+    // With no such terminal, no bash asks for pastes to be marked.
+    with_pane("env TERM=dumb sh", |app| {
+        take_now(app, Event::Paste("one\ntwo\n".into()));
+        assert!(app.active_lines_held().is_some(), "premise: held");
+        app.state.flash = None;
+        assert_eq!(type_key(app, KeyCode::Char('x')), (true, 1));
+        let held = app.active_lines_held().unwrap().to_string();
+        assert_eq!(held, "2 lines and 1 key");
+    });
+}
+
 /// A typed key changes nothing spyc draws until the program echoes it.
 #[test]
 fn a_key_sent_to_a_program_draws_no_frame_of_its_own() {

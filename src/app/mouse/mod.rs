@@ -381,6 +381,12 @@ impl super::App {
             .map(|c| c.key)
     }
 
+    /// A click that answered nothing while a confirm waits: pulse the border.
+    fn nudge_prompt(&mut self) -> Vec<Effect> {
+        self.pulse_border();
+        Vec::new()
+    }
+
     /// A click on a confirm prompt's answer: the key it stands for, typed, so
     /// the prompt takes it as it takes the key.
     fn answer_by_click(&mut self, code: crossterm::event::KeyCode) -> Vec<Effect> {
@@ -519,13 +525,11 @@ impl super::App {
             }
             MouseSink::SelectChrome => self.begin_chrome_selection(ev, now),
             MouseSink::StderrLog => self.open_stderr_log(),
+            MouseSink::HeldLines(chord) => self.press_held_chord(chord),
             MouseSink::TaskViewer => self.click_tasks(),
             MouseSink::Answer(code) => self.answer_by_click(code),
             MouseSink::ClimbTo(levels) => self.climb_to(levels),
-            MouseSink::NudgePrompt => {
-                self.pulse_border();
-                Vec::new()
-            }
+            MouseSink::NudgePrompt => self.nudge_prompt(),
             MouseSink::ClosePager => {
                 self.apply_pager_action(crate::app::pager_handler::PagerAction::Close)
             }
@@ -628,6 +632,7 @@ impl super::App {
             prompt_on_divider: matches!(region, Some(route::Region::Divider))
                 && self.prompt_has_the_divider(layout),
             over_stderr_notice: self.stderr_notice_under(ev),
+            held_chord: self.held_chord_at(ev.column, ev.row),
             over_tasks: self.tasks_indicator_under(ev),
             status_segment: self.status_segment_under(ev),
             // The renderer records every selectable chrome row each frame, so

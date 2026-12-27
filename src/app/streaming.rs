@@ -458,6 +458,7 @@ impl App {
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();
                 let drained = entry.pane.drain_output();
+                refused.extend(entry.pane.take_input_notes());
                 // What a tab taken back held for its jar's answer, sent by
                 // the program in front when none came.
                 if let Some(note) = entry.pane.take_kitty_note() {

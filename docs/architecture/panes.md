@@ -313,6 +313,41 @@ replaces knew. A confirmed file-pipe waits in the
 same queue, and a tab taken back again hands what it held, through its
 stand-in, to the next pane.
 
+A shell that has never asked for marks may be about to: one still reading its
+startup file hasn't yet, and the terminal keeps what it is sent, so lines pasted
+then ran one by one (#2635). `pane::held_paste` holds a paste with a line end in
+it from a program that runs what it reads (a shell with no command of its own,
+`ssh`, an agent), and all that is sent after it, until the program asks for
+marks. A program's silence never says that it won't ask, so nothing is concluded
+from a wait: the lines stay until the user sends or drops them. That is no
+question, which would take a key meant for the shell as its answer: the divider
+says what waits, and only spyc's own prefix (`^a >`, `^a Del`) or a click on it
+settles it (`app::held_lines`). Lines that wait go in only while the marks are
+on, and only once the tab's own shell has asked more often than lines were typed
+ahead at it: a shell asks once for each line it reads, and turns the marks off
+again for the command that line runs, which would get the lines.
+
+A shell that has asked before is sent a new paste by its mode of the moment, on
+or off, since it turns marks off for a program it runs. An editor's asking says
+nothing of the shell it was run from, though, and macOS's bash never asks. So
+`pane::who_asked` keeps the process groups seen in front, each above the one
+that ran it, and puts an asking down to the one in front as the output that asks
+was read. The marks are on for that group alone: a lost `ssh` or a killed editor
+leaves them on for a shell that would run marked lines too. A group that runs
+under one that asked is let in with it; once a group is back in front, what was
+above it is forgotten, its asking too, and so is a group that has gone. The
+group is read as output comes, never on a timer. A shell's line typed before it
+ever asked counts against its asking, so that a job behind a bash that never
+asks doesn't answer for it. An asking seen only once it is over lets in what its group runs, not
+the group, until something is sent to that group with the marks on: a wrong hold
+costs a chord, a wrong send runs commands.
+
+What the pane knows of that, and that the user let the pastes in, is handed on
+with the held input when its tab is taken back; another spyc that takes the jar
+knows what the jar's snapshot and replay show and who is in front. Any other
+program (`cat`, or one `pane::runs_input` doesn't know) gets its paste at once.
+A tab made of a task holds nothing either.
+
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry

@@ -708,6 +708,7 @@ mod tests {
             "pane_send_prefix",
             "pane_pipe_content",
             "pane_pipe_inventory",
+            "pane_send_held",
         ] {
             let b = parse(&format!("map x {name}")).unwrap().unwrap();
             assert!(b.action.is_executing(), "{name}");

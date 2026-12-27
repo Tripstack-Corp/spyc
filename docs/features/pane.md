@@ -41,6 +41,8 @@ clipboard writes. How it answers:
   [Claude's vim mode and `Esc`](agents.md#claudes-vim-mode-and-esc))
 - **^a P** pipe file contents of the selection to the pane
 - **^a i** pipe inventory file contents to the pane
+- **^a >** send the lines held for a shell now, and **^a Del** (Delete or
+  Backspace) drop them: see **Pasting lines into a shell** below
 - **^z** suspend/resume the pane's program — an agent (claude/codex/…) or any
   other command (`htop`, `vim`, a long build) — with 💤 on the divider while
   it's stopped. If the program can't be told, the tab stays as it was and spyc
@@ -336,7 +338,45 @@ Multiple tabs, each running an independent pty:
   goes as one paste, and the pane takes no other input until it's written. An
   ordinary paste over 8 MiB is refused. A tab whose program runs in a jar
   takes at most 16 MiB at once, what its jar holds unread: a larger pipe is
-  refused and none of it sent.
+  refused and none of it sent. The contents always go marked as a paste and are
+  never the first thing held, whatever the program asked for: zsh puts them on
+  its prompt, while a shell that knows no paste marks (macOS's own bash) reads
+  the marks as text and runs the lines.
+- **Pasting lines into a shell** at its prompt doesn't run them. zsh, fish and a
+  recent bash ask for pastes to be marked, so they put the lines on the prompt
+  for you to edit. macOS's own bash (3.2), `sh` and `dash` never ask, and any
+  shell hasn't yet while it reads its startup files. From those spyc holds the
+  paste and says so beside the tabs: `2 lines held till bash asks for paste
+  marks · ^a > send · ^a Del drop`. Where the tabs leave no room for that, the
+  status line says it at each paste and key.
+  - They go in by themselves, marked, once the shell asks. Behind a command
+    typed ahead, that is at the prompt after it. If something else read what
+    you typed, such as a question in a startup file, they wait for `^a >`.
+  - What you run from such a shell may ask for marks: vim, the editor of `git
+    commit`, a zsh. That says nothing of the shell, so lines pasted once you are
+    back wait again. So they do when that program left its marks on: a lost
+    `ssh`, an editor that was killed, a job in the background.
+  - Lines pasted into a zsh, fish or recent bash **while a command runs** go to
+    the terminal at once, as in any terminal. A program that reads them, such as
+    `cat`, gets them. If none does, as with `sleep` or a build, the shell runs
+    them at its next prompt.
+  - **^a >** sends them as they are, so the shell runs them, and lets that
+    program's later pastes straight in. **^a Del** (Delete, or a Mac laptop's
+    delete key) drops them. A click on either does the same.
+  - Nothing else answers for you. What you type or paste meanwhile waits behind
+    the lines, in order, and the count grows with it. `^c` waits too: use
+    `^a Del`.
+  - `^a x`, `^a R`, `^d`, `:q` and a change of tab work as always and name what
+    waits. `:pane-to-task` refuses, since a task holds nothing.
+  - One line that ends in a line end is held as well, since the shell would run
+    it at once. A paste with no line end goes at once.
+
+  So it is in an `ssh` tab and an agent's, and behind `sudo`, `env`, `docker
+  exec` and the like. A program that is no shell, such as `cat`, gets its paste
+  at once, and so does one spyc doesn't know for a shell. Lines pasted into a
+  shell that never asks still run in three places: a bash 3.2 or `sh` run from a
+  zsh or an editor, one at the far end of an `ssh` where another program asked,
+  and one whose own command substitution (`$(fzf)`) did.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")
@@ -459,7 +499,9 @@ state folder, as on a full disk: it isn't started until that can be written.
 You can quit while tabs are still coming back or starting: the quit ends
 their programs, and the next `spyc -r` starts each tab again. A tab or a task
 that is still starting can't be moved by `:pane-to-task` or `:task-to-pane`:
-spyc says so, and the move works once its program runs.
+spyc says so, and the move works once its program runs. What you type or paste
+into a tab still starting, as right behind the `y` of `^a R`, reaches no
+program: the status line says so, and again once the tab has started.
 
 A jar that was asked for its program and was then
 killed before it answered leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar

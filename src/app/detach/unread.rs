@@ -39,10 +39,14 @@ fn may_lose(unread: &[String]) -> Option<String> {
     }
 }
 
-/// The first of `tabs` with input still on its way, as [`may_lose`] says it, or
-/// with some that never went, said once: that is lost whether the tab moves or
+/// The first of `tabs` that holds lines for its program, or else with input
+/// still on its way, as [`may_lose`] says it, or with some that never went,
+/// said once: that is lost whether the tab moves or
 /// not, so asking again goes ahead.
 pub(in crate::app) fn unread_tab(tabs: &[TabEntry]) -> Option<String> {
+    if let Some(held) = tabs.iter().find_map(super::super::held_lines::held_by) {
+        return Some(held);
+    }
     let of = |tab: &TabEntry| format!("the tab {}", tab.info.shown_label());
     if let Some(tab) = tabs.iter().find(|e| e.input_waits()) {
         return may_lose(&[of(tab)]);
@@ -65,6 +69,7 @@ impl App {
         let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
         let mut names: Vec<String> = tabs
             .filter(|e| e.undelivered_input() > 0 || e.pane.holds_input())
+            .filter(|e| e.pane.lines_held().is_none())
             .map(|e| e.info.shown_label())
             .collect();
         for name in unread(self.jar_hosts()) {
@@ -72,7 +77,11 @@ impl App {
                 names.push(name);
             }
         }
-        may_lose(&names)
+        let all: Vec<String> = [self.held_everywhere(), may_lose(&names)]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!all.is_empty()).then(|| all.join("; "))
     }
 
     /// [`Self::unread_input`] as a refusal: what never went is said once, or a

@@ -1,0 +1,459 @@
+//! Who asked for paste marks decides whose pastes wait (#2635): the group in
+//! front as they were asked for, told by a jar that says what a real one would.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use spyc_jar::proto::Msg;
+
+use super::engine::Engine as _;
+use super::held_paste::GONE;
+use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at};
+use super::{Pane, PaneEngine};
+
+/// The tab's shell, and two groups it runs.
+const SHELL: u32 = 4001;
+const JOB: u32 = 4002;
+const LATER: u32 = 4003;
+
+const ON: &str = "\x1b[?2004h";
+const OFF: &str = "\x1b[?2004l";
+const LINES: &str = "one\ntwo\n";
+const MARKED: &str = "\x1b[200~one\ntwo\n\x1b[201~";
+
+struct Tab {
+    jar: FakeJar,
+    pane: Pane,
+    offset: u64,
+}
+
+impl Tab {
+    fn new(command: &str) -> Self {
+        Self::taken_back(command, 0)
+    }
+
+    /// One whose jar replays its first `replayed` bytes.
+    fn taken_back(command: &str, replayed: usize) -> Self {
+        let (jar, host) = host_in_fake_jar_at(SHELL, replayed as u64);
+        let mut pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
+        pane.guard_pastes(command);
+        let mut tab = Self {
+            jar,
+            pane,
+            offset: 0,
+        };
+        tab.front(SHELL);
+        tab
+    }
+
+    /// `group` is in front from now on; the loop hasn't looked.
+    fn fronts(&mut self, group: u32) {
+        self.jar.send(&Msg::Foreground { pgid: group });
+        crate::patience::until("the group in front", Duration::from_millis(1), || {
+            self.pane.foreground_pgrp() == Some(group)
+        });
+    }
+
+    /// `group` is in front from now on, and the loop has looked.
+    fn front(&mut self, group: u32) {
+        self.fronts(group);
+        self.pane.drain_output();
+    }
+
+    /// The program prints `text`; the loop hasn't looked.
+    fn printed(&mut self, text: &str) {
+        let seen = self.pane.parser_gen.load(Ordering::Acquire);
+        self.jar.send(&Msg::Output {
+            offset: self.offset,
+            bytes: text.as_bytes().to_vec(),
+        });
+        self.offset += text.len() as u64;
+        crate::patience::until("the output parsed", Duration::from_millis(1), || {
+            self.pane.parser_gen.load(Ordering::Acquire) > seen
+        });
+    }
+
+    /// The program prints `text`, and the loop has looked.
+    fn prints(&mut self, text: &str) {
+        self.printed(text);
+        self.pane.drain_output();
+    }
+
+    /// The shell runs `group`, which prints `text` once it is in front.
+    fn runs(&mut self, group: u32, text: &str) {
+        self.fronts(group);
+        self.prints(text);
+    }
+
+    fn key(&mut self, c: char) {
+        let key = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        self.pane.send_key(key).unwrap();
+    }
+
+    fn enter(&mut self) {
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        self.pane.send_key(key).unwrap();
+    }
+
+    /// What the program was sent, up to a `z` typed here.
+    fn sent(&mut self) -> String {
+        self.key('z');
+        let mut all = Vec::new();
+        while all.last() != Some(&b'z') {
+            match self.jar.heard_for("what the program is sent") {
+                Heard::Frame(Msg::Input { bytes }) => all.extend(bytes),
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed after {all:?}"),
+            }
+        }
+        String::from_utf8(all).unwrap()
+    }
+
+    /// Whether two lines pasted now wait; they are dropped again.
+    fn holds(&mut self) -> bool {
+        self.pane.send_paste(LINES).unwrap();
+        self.pane.drop_held_lines().is_some()
+    }
+}
+
+/// Lines that wait go in only while the marks are on, not because they were on
+/// for a moment.
+#[test]
+fn lines_that_wait_go_in_once_the_marks_are_on_and_marked() {
+    let mut tab = Tab::new("zsh");
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints(&format!("{ON}prompt{OFF}running"));
+    assert!(tab.pane.lines_held().is_some(), "sent as the marks went");
+    tab.prints("still running");
+    assert!(tab.pane.lines_held().is_some(), "sent with the marks off");
+    tab.prints(&format!("{ON}prompt"));
+    assert_eq!(tab.sent(), format!("{MARKED}z"));
+}
+
+/// Nor because what the shell runs by then would get a new paste at once, and
+/// whether they were pasted before the pane had read anything or after.
+#[test]
+fn lines_that_wait_arent_for_the_command_typed_ahead() {
+    for read_first in [true, false] {
+        let mut tab = Tab::new("zsh");
+        if read_first {
+            tab.prints("starting");
+        }
+        tab.pane.send_paste(LINES).unwrap();
+        tab.prints("up soon");
+        tab.runs(JOB, &format!("{ON}zsh% cat{OFF}"));
+        tab.prints("running");
+        let held = tab.pane.lines_held();
+        assert!(held.is_some(), "sent, read first: {read_first}");
+        tab.runs(SHELL, &format!("{ON}zsh% "));
+        assert_eq!(tab.sent(), format!("{MARKED}z"));
+    }
+}
+
+/// The marks are on for a moment before a command typed ahead starts: lines
+/// that wait are for the prompt after it, one for each line typed ahead.
+#[test]
+fn a_prompt_that_reads_a_command_typed_ahead_isnt_for_the_lines() {
+    for typed in 0..3 {
+        let mut tab = Tab::new("zsh");
+        tab.prints("starting");
+        for _ in 0..typed {
+            tab.enter();
+        }
+        tab.pane.send_paste(LINES).unwrap();
+        for _ in 0..typed {
+            tab.prints(&format!("{ON}zsh% "));
+            assert!(tab.pane.lines_held().is_some(), "{typed} typed ahead");
+            tab.prints(OFF);
+            tab.runs(JOB, "running");
+            tab.fronts(SHELL);
+        }
+        tab.prints(&format!("{ON}zsh% "));
+        assert!(tab.pane.lines_held().is_none(), "{typed} typed ahead");
+    }
+}
+
+/// Nor are they for an editor typed ahead, whose marks are its own.
+#[test]
+fn lines_that_wait_arent_for_an_editor_typed_ahead() {
+    let mut tab = Tab::new("zsh");
+    tab.prints("starting");
+    tab.enter();
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints(&format!("{ON}zsh% "));
+    tab.prints(OFF);
+    tab.runs(JOB, &format!("{ON}editor"));
+    assert!(tab.pane.lines_held().is_some(), "sent to the editor");
+    tab.prints(OFF);
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_none(), "at the shell's prompt");
+}
+
+/// Marks that a job behind the shell asks for aren't the shell's, which has
+/// read lines with none on. What it runs next isn't let in either.
+#[test]
+fn marks_a_job_behind_the_shell_asks_for_let_nothing_in() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints(ON);
+    assert!(tab.pane.drop_held_lines().is_some(), "the lines went in");
+    assert!(tab.holds(), "a new paste");
+    tab.key('l');
+    assert!(tab.holds(), "nor does a key typed under them settle it");
+    tab.prints(OFF);
+    tab.enter();
+    tab.runs(JOB, "sh-3.2$ ");
+    assert!(tab.holds(), "what the shell runs");
+}
+
+/// Marks left on by a program that isn't in front are off for the one that is,
+/// until that asks itself. Lines sent by the chord go without marks.
+#[test]
+fn marks_another_program_left_on_count_as_off() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, &format!("{ON}far$ "));
+    assert!(!tab.holds(), "its own");
+    tab.runs(SHELL, "reset by peer\r\nbash-3.2$ ");
+    assert!(tab.holds(), "the shell");
+    tab.key('l');
+    assert!(tab.holds(), "a key typed under them says nothing");
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds(), "what it runs next");
+    tab.runs(SHELL, "bash-3.2$ ");
+    tab.sent();
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.send_held_lines().is_some());
+    assert_eq!(tab.sent(), format!("{LINES}z"));
+}
+
+/// A shell that asks at its prompt has asked, though the marks were on.
+#[test]
+fn a_shell_that_asks_over_marks_left_on_has_its_pastes() {
+    let mut tab = Tab::new("sudo -i");
+    tab.prints("# ");
+    tab.runs(JOB, &format!("{ON}editor"));
+    tab.runs(SHELL, &format!("killed\r\n{ON}# "));
+    assert!(!tab.holds());
+    tab.key('c');
+    tab.prints(OFF);
+    tab.runs(JOB, "cat");
+    assert!(!tab.holds(), "what it runs");
+}
+
+/// `vim x; bash`, the shell never seen between them: with the editor gone, it
+/// ran what follows.
+#[test]
+fn what_follows_a_gone_editor_on_its_line_waits() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, &format!("{ON}editor"));
+    tab.key('q');
+    tab.prints(OFF);
+    GONE.with(|gone| gone.borrow_mut().push(JOB));
+    assert!(tab.holds(), "before the jar has seen who is in front");
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds());
+}
+
+/// The same with a program that was over before spyc looked: the jar said that
+/// it was in front of what it printed.
+#[test]
+fn what_follows_a_program_that_blinked_the_marks_waits() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.fronts(JOB);
+    tab.printed(&format!("{ON}{OFF}"));
+    GONE.with(|gone| gone.borrow_mut().push(JOB));
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds());
+}
+
+/// What a jar replays asks nothing now: a key typed meanwhile doesn't make
+/// marks an editor had on then the shell's.
+#[test]
+fn a_replay_says_nothing_of_who_asked() {
+    let (then, later) = (format!("{ON}editor"), format!("{OFF}bash-3.2$ "));
+    let mut tab = Tab::taken_back("bash", then.len() + later.len());
+    tab.prints(&then);
+    tab.key('l');
+    tab.prints(&later);
+    crate::patience::until("the replay's end", Duration::from_millis(1), || {
+        tab.pane.host.replay_ended()
+    });
+    assert!(tab.holds());
+}
+
+/// Marks a gone program left on stay nobody's in the pane that takes the tab
+/// back, whose jar replays them as on.
+#[test]
+fn marks_left_on_are_nobodys_after_a_take_back() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, &format!("{ON}far$ "));
+    tab.runs(SHELL, "reset by peer\r\nbash-3.2$ ");
+    let knew = tab.pane.take_held_input();
+    let mut next = Tab::taken_back("bash", ON.len());
+    next.pane.carry_held_input(knew);
+    next.prints(ON);
+    crate::patience::until("the replay's end", Duration::from_millis(1), || {
+        next.pane.host.replay_ended()
+    });
+    assert!(next.holds());
+}
+
+/// A password typed at `ssh` isn't a command typed ahead of the far prompt.
+#[test]
+fn a_password_typed_first_costs_no_chord() {
+    let mut tab = Tab::new("ssh far");
+    tab.prints("Password:");
+    tab.enter();
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints(&format!("{ON}far$ "));
+    assert!(tab.pane.lines_held().is_none());
+    assert!(!tab.holds());
+}
+
+/// A shell that never asks isn't let in by what it ran, an editor or another
+/// shell, however often.
+#[test]
+fn what_a_program_in_front_asked_for_says_nothing_of_its_shell() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    for job in [JOB, LATER] {
+        tab.runs(job, &format!("{ON}editor"));
+        assert!(!tab.holds(), "the editor is in front, its marks on");
+        tab.key('q');
+        tab.prints(OFF);
+        tab.runs(SHELL, "bash-3.2$ ");
+        assert!(tab.holds(), "the shell never asked");
+        tab.key('l');
+        assert!(tab.holds(), "nor does a key typed at it say that it did");
+    }
+}
+
+/// Nor is what such a shell runs let in: another that never asks either.
+#[test]
+fn a_shell_run_from_one_that_never_asked_waits_as_well() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, "sh-3.2$ ");
+    assert!(tab.holds());
+}
+
+/// One that was over before spyc looked names no asker, so its shell waits.
+#[test]
+fn a_program_gone_before_a_look_doesnt_let_its_shell_in() {
+    let mut tab = Tab::new("bash");
+    tab.prints(&format!("{ON}editor{OFF}bash-3.2$ "));
+    tab.key('l');
+    assert!(tab.holds());
+}
+
+/// The jar can name the shell ahead of the last output of what it ran: marks
+/// still on there aren't the shell's, though a key is typed at that moment.
+#[test]
+fn marks_an_editor_is_about_to_turn_off_arent_its_shells() {
+    let mut tab = Tab::new("bash");
+    tab.runs(JOB, &format!("{ON}editor"));
+    tab.key('q');
+    tab.front(SHELL);
+    tab.key('l');
+    tab.prints(&format!("{OFF}bash-3.2$ "));
+    assert!(tab.holds());
+}
+
+/// A shell that asked turns the marks off for what it runs: all of that gets
+/// its pastes at once, as does the shell itself.
+#[test]
+fn a_shell_that_asked_never_meets_the_hold() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    assert!(!tab.holds(), "at the prompt");
+    tab.key('c');
+    tab.prints(OFF);
+    assert!(!tab.holds(), "as it reads its own input");
+    tab.runs(JOB, "cat");
+    assert!(!tab.holds(), "a program it runs");
+    tab.runs(LATER, "the next of the same line");
+    assert!(!tab.holds(), "the next");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    tab.runs(JOB, &format!("{ON}editor"));
+    tab.key('q');
+    tab.prints(OFF);
+    tab.front(SHELL);
+    assert!(!tab.holds(), "back from an editor, before the prompt");
+}
+
+/// The same with its command typed ahead, so that the prompt had come and gone
+/// before spyc looked, or before anything was typed at it.
+#[test]
+fn a_shell_with_a_command_typed_ahead_lets_that_have_its_paste() {
+    let first = format!("{ON}zsh% cat{OFF}");
+    let mut one_look = Tab::new("zsh");
+    // The jar says who is in front ahead of the output it had read.
+    one_look.runs(JOB, &first);
+    assert!(!one_look.holds(), "in one look");
+    let mut two = Tab::new("zsh");
+    two.prints(&first);
+    two.front(JOB);
+    assert!(!two.holds(), "in two");
+}
+
+/// A shell that isn't the tab's own program (`su`, `sudo -i`) is known by its
+/// group in the same way.
+#[test]
+fn a_shell_in_a_group_of_its_own_is_known_by_it() {
+    let mut tab = Tab::new("sudo -i");
+    tab.prints("Password:");
+    tab.runs(JOB, &format!("{ON}zsh% "));
+    tab.key('c');
+    tab.prints(OFF);
+    tab.runs(LATER, "cat");
+    assert!(!tab.holds(), "what the inner shell runs");
+    tab.front(JOB);
+    assert!(!tab.holds(), "the inner shell");
+    tab.runs(SHELL, "bash-3.2$ ");
+    assert!(tab.holds(), "the outer one, which never asked");
+}
+
+/// Who asked goes on to the pane that takes the tab back.
+#[test]
+fn who_asked_is_known_to_the_pane_that_takes_the_tab_back() {
+    for (command, shell_asks) in [("bash", false), ("zsh", true)] {
+        let mut tab = Tab::new(command);
+        tab.prints(if shell_asks { ON } else { "$ " });
+        tab.key('v');
+        tab.runs(JOB, &format!("{ON}editor"));
+        tab.key('q');
+        tab.prints(OFF);
+        tab.front(SHELL);
+        let knew = tab.pane.take_held_input();
+        let mut next = Tab::new(command);
+        next.pane.carry_held_input(knew);
+        next.prints("read on");
+        assert_eq!(next.holds(), !shell_asks, "{command}");
+    }
+}
+
+/// Without a jar the worker asks the PTY who is in front as it reads what asks,
+/// not the loop once it looks.
+#[test]
+fn an_asking_on_a_pty_of_spycs_own_is_by_who_was_in_front() {
+    let dir = tempfile::tempdir().unwrap();
+    let asks = "sh -c \"printf '\\033[?2004hready'; exec cat\"";
+    let wake: super::PaneWake = Arc::new(|| {});
+    let context = dir.path().join("context");
+    let pane = Pane::spawn(asks, 24, 80, dir.path(), &context, wake).unwrap();
+    crate::patience::until("the marks asked for", Duration::from_millis(1), || {
+        pane.bracketed_paste_enabled()
+    });
+    let (askings, _) = pane.modes.take_askings();
+    assert!(pane.process_id().is_some());
+    assert_eq!(askings.last().unwrap().group, pane.process_id());
+}
