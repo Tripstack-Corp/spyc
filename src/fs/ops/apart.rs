@@ -30,6 +30,9 @@
 //! room for more, one file is made hidden beside its place ([`Loose`]). It goes with its
 //! copy and with a spyc that ends. One a killed spyc left stays: it has no mark, so
 //! nothing says that it isn't the user's.
+//!
+//! Nor is there one for a file that the system makes whole at its place in one step
+//! ([`super::clone_new`]).
 
 use super::kept;
 use std::collections::HashSet;
@@ -71,6 +74,8 @@ pub struct Apart {
     spared: HashSet<(u64, u64)>,
     /// A copy is left without what [`kept`] takes off: for spyc's own use.
     pub(super) unlocked: bool,
+    /// The disk makes no clones, or not of files on the one they come from.
+    pub(super) no_clones: bool,
 }
 
 impl Apart {
@@ -510,7 +515,7 @@ fn take_if_left(at: &Path, spared: &HashSet<(u64, u64)>) -> io::Result<()> {
 /// Set as spyc ends: no copy makes another folder.
 static ENDING: AtomicBool = AtomicBool::new(false);
 
-fn unless_ending() -> io::Result<()> {
+pub(super) fn unless_ending() -> io::Result<()> {
     if ENDING.load(Ordering::SeqCst) {
         return Err(io::Error::other("spyc is ending"));
     }

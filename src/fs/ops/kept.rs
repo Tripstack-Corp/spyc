@@ -335,9 +335,13 @@ mod macos {
     }
 
     /// Have `to`, where nothing is, share the blocks of the file `from`, as
-    /// `std::fs::copy` tries first. An error on a disk that can't, and between two.
+    /// `std::fs::copy` tries first. An error on a disk that can't, and between two, and of
+    /// a folder, whose clone would be all it holds.
     pub fn clone(from: &Path, to: &Path) -> io::Result<()> {
         let from = File::open(from)?;
+        if !from.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let to = CString::new(to.as_os_str().as_bytes())?;
         // SAFETY: `from` is open and `to` a C string, for the length of the call.
         if unsafe { libc::fclonefileat(from.as_raw_fd(), libc::AT_FDCWD, to.as_ptr(), 0) } != 0 {
@@ -436,7 +440,7 @@ mod elsewhere {
 
     /// `std::fs::copy` does no more than [`copy_into`] here.
     pub fn clone(_: &Path, _: &Path) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
+        Err(rustix::io::Errno::NOTSUP.into())
     }
 
     /// `std::fs::copy` into `to`, a file that is open and stays the same one.

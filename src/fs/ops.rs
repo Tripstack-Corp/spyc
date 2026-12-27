@@ -174,11 +174,11 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// directories it just created and descends until `ENAMETOOLONG`), and when a
 /// link in `dst` leads back into `src` ([`own_source`]).
 ///
-/// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
-/// what arrived before a failure stays. A socket or a device in it is left out, which is
-/// an error once all else has arrived ([`special`]). So is the second of two that have
-/// one name at `dst`, and one that another there has the place of, each skipped with all
-/// it holds ([`one_name`]).
+/// Each file arrives whole or not at all ([`copy_file`], [`clone_new`]). A folder isn't
+/// one step: what arrived before a failure stays. A socket or a device in it is left out,
+/// which is an error once all else has arrived ([`special`]). So is the second of two that
+/// have one name at `dst`, and one that another there has the place of, each skipped with
+/// all it holds ([`one_name`]).
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
     let mut copies = Copies::of(&[src], Apart::default(), "copy");
     copy_tree_by(src, dst, &mut copies)?;
@@ -193,10 +193,18 @@ pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<(
     }
     reject_self_or_nested(src, dst, "copy")?;
     copies.sources.look_through(src, dst)?;
-    copies.brings(src, dst, |copies| copy_tree_recursive(src, dst, copies))
+    copies.brings(src, dst, |copies| {
+        copy_tree_recursive(src, dst, false, copies)
+    })
 }
 
-fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+/// With `in_new`, `dst` is in a folder that this copy has made.
+fn copy_tree_recursive(
+    src: &Path,
+    dst: &Path,
+    in_new: bool,
+    copies: &mut Copies,
+) -> io::Result<()> {
     let md = fs::symlink_metadata(src).at(src)?;
     // Most often nothing is, and then there is nothing more to ask of it.
     let there = fs::symlink_metadata(dst);
@@ -244,6 +252,14 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         return special::bring(src, dst, (what, &md), copies);
     }
     apart::reached("copy.looked");
+    if in_new && free && !moves {
+        match clone_new(src, dst, &mut copies.apart)? {
+            Cloned::Whole => return copies.brings_within((src, &md), dst, |_| Ok(())),
+            // By another program since: it is asked of as one that was there.
+            Cloned::Taken => return copy_tree_recursive(src, dst, false, copies),
+            Cloned::Not => {}
+        }
+    }
     let was = moves.then_some(&md);
     copies.brings_within((src, &md), dst, |copies| {
         copy_file(src, dst, (free, was), &mut copies.apart)
@@ -255,12 +271,16 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
 fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -> io::Result<()> {
     copies.sources.not_a_folder(dst)?;
     let made_as_it_was = copies.sources.moves() && !dst.exists();
-    if made_as_it_was {
+    let new = if made_as_it_was {
         moved::make_folder(md, dst).at(dst)?;
+        true
     } else {
+        fs::create_dir(dst).is_ok()
+    };
+    if !new {
         fs::create_dir_all(dst).at(dst)?;
     }
-    let brought = copy_entries(src, dst, copies);
+    let brought = copy_entries(src, dst, new, copies);
     if made_as_it_was {
         // What spyc made the files in goes first, as that changes the folder's time.
         copies.apart.folder_goes();
@@ -270,13 +290,47 @@ fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -
     brought
 }
 
-/// Copy what the folder `src` holds into the folder `dst`.
-fn copy_entries(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+/// Copy what the folder `src` holds into the folder `dst`, which this copy has made if it
+/// is `new`.
+fn copy_entries(src: &Path, dst: &Path, new: bool, copies: &mut Copies) -> io::Result<()> {
     for entry in fs::read_dir(src).at(src)? {
         let entry = entry.at(src)?;
-        copy_tree_recursive(&entry.path(), &dst.join(entry.file_name()), copies)?;
+        copy_tree_recursive(&entry.path(), &dst.join(entry.file_name()), new, copies)?;
     }
     Ok(())
+}
+
+/// What came of [`clone_new`].
+enum Cloned {
+    Whole,
+    /// Something is at its place.
+    Taken,
+    /// Nothing was made.
+    Not,
+}
+
+/// Make the file `src` at `dst` in one step, a clone, where the disk can. The system makes
+/// it whole or not at all, and only where nothing is, so it needs neither a folder of
+/// spyc's own nor a rename. It has its flags and what its folder's ACL gives at once.
+///
+/// For a folder this copy has made: in another, [`Apart`] is to look for what a killed
+/// spyc left there.
+fn clone_new(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<Cloned> {
+    use rustix::io::Errno;
+    if apart.unlocked || apart.no_clones {
+        return Ok(Cloned::Not);
+    }
+    apart::unless_ending()?;
+    Ok(match kept::clone(src, dst) {
+        Ok(()) => Cloned::Whole,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Cloned::Taken,
+        // Why it can't be is for the copy that is made then to say.
+        Err(e) => {
+            let never = [Errno::NOTSUP, Errno::XDEV];
+            apart.no_clones = Errno::from_io_error(&e).is_some_and(|e| never.contains(&e));
+            Cloned::Not
+        }
+    })
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
