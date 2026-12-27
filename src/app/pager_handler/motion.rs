@@ -66,7 +66,7 @@ impl App {
     }
 
     /// Press the keys that waited for the line the view was going to, now that
-    /// it is there, as long as they stay in that view.
+    /// it is there, as long as they stay in that view or the help over it.
     fn press_due_keys(&mut self) -> Vec<Effect> {
         let Some(view) = active_pager_mut!(self) else {
             return Vec::new();
@@ -74,10 +74,8 @@ impl App {
         let (keys, path) = (view.take_due_keys(), view.source_path.clone());
         let mut effects = Vec::new();
         for key in keys {
-            if self
-                .active_pager_ref()
-                .is_none_or(|v| v.source_path != path)
-            {
+            let is_there = |view: &PagerView| view.source_path == path || view.is_help();
+            if !self.active_pager_ref().is_some_and(is_there) {
                 break;
             }
             effects.extend(self.handle_pager_key(key));
