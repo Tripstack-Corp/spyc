@@ -56,7 +56,7 @@ impl Unsent {
 }
 
 /// End it from `SIGTERM`'s and `SIGHUP`'s handler, which ends spyc straight after.
-/// One being started is waited for, a tenth of a second at most.
+/// One being started is waited for, about 0.13 s at most.
 ///
 /// Async-signal-safe: atomics, `kill` and `poll`, with no lock and no allocation.
 pub fn end_from_a_signal_handler() {
@@ -66,12 +66,11 @@ pub fn end_from_a_signal_handler() {
             STARTING => {}
             whom => {
                 if let Some(pid) = Pid::from_raw(whom.abs()) {
-                    let end = if whom < 0 {
-                        kill_process_group
+                    if whom < 0 {
+                        let _ = kill_process_group(pid, Signal::KILL);
                     } else {
-                        kill_process
-                    };
-                    let _ = end(pid, Signal::KILL);
+                        let _ = kill_process(pid, Signal::KILL);
+                    }
                 }
                 return;
             }

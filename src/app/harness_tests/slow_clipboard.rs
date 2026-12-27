@@ -269,40 +269,41 @@ fn the_users_command_runs_in_the_group_that_has_the_terminal() {
 /// and comes itself.
 #[test]
 fn check_the_next_copy_ends_a_helper_that_is_stopped() {
+    /// Ends the stopped helper if the copy after it never comes: spyc hasn't
+    /// reaped it then, so the pid is still its own.
+    struct Stopped(u32);
+    impl Drop for Stopped {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let pid = i32::try_from(self.0).ok();
+                let pid = pid.and_then(rustix::process::Pid::from_raw).unwrap();
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+        }
+    }
     let stops = "if [ ! -e first ]; then echo $$ > first; kill -STOP $$; fi; cat > got";
-    let mut lost = Vec::new();
     for whose in [Whose::Systems, Whose::Users] {
         with(whose, stops, |app, dir| {
             copy(app, "older", false);
-            let first = pid_in(&dir.join("first"));
+            let first = Stopped(pid_in(&dir.join("first")));
             crate::patience::until("it to stop", Duration::from_millis(2), || {
-                crate::proc_group::any_stopped(
-                    rustix::process::getpgrp().as_raw_pid().unsigned_abs(),
-                ) || crate::proc_group::any_stopped(first)
+                crate::proc_group::has_stopped(first.0)
             });
-            std::thread::sleep(Duration::from_millis(200));
             copy(app, "newer", false);
-            let came = (0..500).any(|_| {
-                std::thread::sleep(Duration::from_millis(10));
+            let came = format!("{whose:?}: the next copy to come");
+            crate::patience::until(&came, Duration::from_millis(2), || {
                 std::fs::read(dir.join("got")).is_ok_and(|got| got == b"newer")
             });
-            if !came {
-                lost.push(whose);
-                // Not reaped while it is stopped, so the pid is still its own.
-                let pid = rustix::process::Pid::from_raw(i32::try_from(first).unwrap()).unwrap();
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-            }
         });
     }
-    assert!(lost.is_empty(), "the next copy never came: {lost:?}");
 }
 
 /// A helper that stays, as `xclip -quiet` does, serves its text on when the
 /// next copy fails, and then goes on by itself: how it ends is said.
 #[test]
 fn a_helper_that_stays_outlives_a_newer_copy_that_fails() {
-    let first_stays = "if [ ! -e first ]; then : > first; cat > got; sleep 1000 & \
-                       echo $! > up; wait; exit 4; else cat > no; exit 3; fi";
+    let first_stays = "if [ ! -e first ]; then : > first; cat > got; \
+                       sleep 1000 & echo $! > up; wait; exit 4; else cat > no; exit 3; fi";
     for whose in [Whose::Systems, Whose::Users] {
         with(whose, first_stays, |app, dir| {
             copy(app, "older", false);

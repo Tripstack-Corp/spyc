@@ -338,7 +338,9 @@ impl Helper {
     fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
         use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
         let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        if waitid(WaitId::Pid(Pid::from_child(&self.child)), look)?.is_none() {
+        let answer = waitid(WaitId::Pid(Pid::from_child(&self.child)), look)?;
+        // macOS answers for a stopped child too, though not asked.
+        if answer.is_none_or(|it| it.stopped()) {
             return Ok(None);
         }
         self.unsent.is_over();

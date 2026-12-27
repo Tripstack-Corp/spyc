@@ -518,11 +518,41 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "let _ = rustix::process::kill_process_group(group, Signal::TERM);",
             "the same groups, as a signal ends spyc: a master whose number is there isn't reaped",
         ),
+        // A clipboard helper is spyc's child, and only the thread of its copy reaps
+        // it. That thread signals nothing after (`clipboard::helper::run`).
         (
-            "src/clipboard/helper.rs",
-            "let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);",
-            "a clipboard helper, spyc's child, and what it started: the group it leads, and it \
-             isn't reaped, as `Helper::end` does nothing once `try_wait` has seen its end",
+            "src/clipboard/helper/programs.rs",
+            "let _ = kill_process_group(self.helper, Signal::STOP);",
+            "the group the system's helper leads: it isn't reaped, so the number is its own",
+        ),
+        (
+            "src/clipboard/helper/programs.rs",
+            "let _ = kill_process(program, Signal::STOP);",
+            "the user's command, not reaped, or a program found just now by its parent, \
+             which was stopped first: it can't reap it, so the pid is still that child's",
+        ),
+        (
+            "src/clipboard/helper/programs.rs",
+            "let _ = kill_process_group(self.helper, signal);",
+            "the group the system's helper leads: it isn't reaped, so the number is its own",
+        ),
+        (
+            "src/clipboard/helper/programs.rs",
+            "let _ = kill_process(*program, signal);",
+            "the same programs, a parent last, so none is reaped before its turn. `end` finds \
+             them again just before. `go_on` doesn't: had something else continued them \
+             meanwhile, a pid could be another's, and SIGCONT ends nothing",
+        ),
+        (
+            "src/clipboard/helper/unsent.rs",
+            "let _ = kill_process_group(pid, Signal::KILL);",
+            "the system's helper as a signal ends spyc: `is_over` takes its number away \
+             before it is reaped",
+        ),
+        (
+            "src/clipboard/helper/unsent.rs",
+            "let _ = kill_process(pid, Signal::KILL);",
+            "the user's command, the same way",
         ),
         (
             "src/handover_fault.rs",
