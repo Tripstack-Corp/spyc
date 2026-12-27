@@ -137,7 +137,7 @@ fn index_tar(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         .with_context(|| format!("reading tar {}", archive.display()))?;
     for entry in entries {
         let Ok(entry) = entry else {
-            builder.damaged = true;
+            builder.facts.damaged = true;
             break;
         };
         let offset = entry.raw_file_position();

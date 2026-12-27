@@ -304,8 +304,6 @@ pub struct IndexBuilder {
     pub facts: IndexFacts,
     cap: usize,
     truncated: bool,
-    /// The archive couldn't be read to its end.
-    pub damaged: bool,
     unlisted: Vec<Unlisted>,
     places: Places,
 }
@@ -319,7 +317,6 @@ impl IndexBuilder {
             facts: IndexFacts::default(),
             cap,
             truncated: false,
-            damaged: false,
             unlisted: Vec::new(),
             places: Places::default(),
         }
@@ -443,7 +440,7 @@ impl IndexBuilder {
                 entries: self.entries,
                 apart,
                 truncated: self.truncated,
-                damaged: self.damaged,
+                damaged: self.facts.damaged,
                 unlisted: self.unlisted,
                 total_uncompressed,
                 compressed_size,
