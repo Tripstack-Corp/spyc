@@ -472,24 +472,37 @@ tab's:
   is taken to stay in it. So codex tabs opened one at a time, each given its
   first prompt before the next opens, each get their own. Two that wait side by
   side get none.
-- **An older rollout written again since a tab started** may be that tab's, by
-  `/resume`. spyc gives it to a tab it started fresh, or one you started with
-  `codex resume --last`, when that was the only codex tab there at that write
-  and the rollout is the only one that fits. Otherwise the tab gets none, and
-  no later rollout either.
+- **A rollout written again since a tab started** is that tab's, however you
+  opened it, when no other codex tab was there at that write, the rollout is the
+  only one that fits and none was begun there meanwhile. That is how spyc
+  follows `/resume` and `codex resume --last`, also into the session of a tab
+  you have closed, and a first prompt in a tab taken back from its jar. While
+  another tab may have written the older rollout, the tab gets none, and no later
+  rollout either.
+- **A sub-agent's rollout**, from `/review` for one, is no tab's. codex says in
+  its first line that another session began it.
 
 **A tab with no session known starts fresh at the next restore and says so.**
 A wrong session would be worse. An idle codex tab therefore keeps spyc from
 knowing the session of one opened beside it, for as long as the idle one stays
 open. Trust the hooks to avoid all of this.
 
-What the times can't show: a codex in a terminal, or in another spyc, in the
-same directory. A session begun there while one of your tabs waits looks like
-the tab's. If that codex goes on in an older session instead, your tabs without
-one get none. A `/new` in a tab without hooks looks the same: spyc keeps the
-tab's first session, and may take the new one for a waiting tab's. If a hook
-later names a session spyc had matched to another tab, the other tab gives it
-up.
+What the times can't show (#2736):
+
+- **A codex in a terminal, or in another spyc, in the same directory.** While
+  just one of your tabs there has no session yet, one that codex begins, or an
+  older one it goes on in, looks like the tab's, and the tab keeps it after its
+  own first prompt. In a copied session, spyc leaves out the sessions the copy's
+  record names as the original's. It can't leave out one the record doesn't
+  name, such as one the original began later.
+- **A `/new`, or a second `/resume`, in a tab without hooks.** spyc keeps the
+  first session it matched to the tab, and may take the new one for a waiting
+  tab's.
+- **A codex started in a shell tab.** spyc doesn't look for its program once it
+  has left, so its session is given to no other tab.
+
+If a hook later names a session spyc had matched to another tab, the other tab
+gives it up.
 
 ### Codex question-tool recovery
 

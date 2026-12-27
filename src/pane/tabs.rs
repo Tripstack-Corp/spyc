@@ -332,9 +332,6 @@ pub struct TabInfo {
     /// A restore counts its agent among those started fresh if this start
     /// starts its program (`app::session_restore::unlearned`). Never saved.
     pub counts_if_started: bool,
-    /// spyc started its agent fresh by a restore or `^a R`, its conversation
-    /// not known: its person may go back to one (`app::codex_pin`). Never saved.
-    pub started_fresh: bool,
 }
 
 impl TabInfo {
@@ -460,7 +457,6 @@ impl TabInfo {
             fg_job: false,
             when_started: Vec::new(),
             counts_if_started: false,
-            started_fresh: false,
         }
     }
 

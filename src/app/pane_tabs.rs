@@ -759,7 +759,9 @@ impl App {
             entry
                 .info
                 .relabel(&crate::pane::tabs::strip_exit_suffix(&label));
-            restart.tell(entry);
+            if let Some(sid) = restart.claude_resume.clone() {
+                super::pane_restart::hand_back(entry, sid);
+            }
             // An agent back in its conversation still holds its scope claims,
             // so it keeps their owner, as a restore does.
             if restart.resumes {

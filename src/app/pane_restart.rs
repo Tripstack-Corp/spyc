@@ -43,15 +43,6 @@ impl Restart {
             (false, ..) => format!("pane: restarted {cmd}"),
         }
     }
-
-    /// Tell the restarted tab `entry` the conversation its agent goes back to,
-    /// or that it started fresh.
-    pub(super) fn tell(&self, entry: &mut TabEntry) {
-        if let Some(sid) = self.claude_resume.clone() {
-            hand_back(entry, sid);
-        }
-        entry.info.started_fresh = self.agent && !self.resumes;
-    }
 }
 
 /// `command`, a codex tab's that spyc can't rebuild whole, without the

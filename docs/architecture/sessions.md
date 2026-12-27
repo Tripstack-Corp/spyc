@@ -756,12 +756,14 @@ A codex's conversation is learned from its command, its hooks or, failing both,
 the times of its file (`app::codex_pin`). Times show that a conversation was
 begun or gone on in, not by whom, so spyc remembers every codex it has had in a
 tab, closed ones too, and gives a conversation to a tab only when no other of
-them could have written it. When it can't tell it gives none, and the tab stays
-one that may have begun the next. The files' times are gone through in order, so
-a scan that comes late, or finds the files in another order, names no other tab.
-What was worked out is taken back when a hook or a command names the
-conversation as another tab's; without either, nothing later shows it wrong and
-it stands. Until 3.1 a fresh tab took the first unclaimed conversation begun
+them could have written it. How the tab was opened makes no difference, since
+`/resume` in any goes back to an older one. A closed tab's conversation is
+another's to go on in once its program was seen to end. When spyc can't tell it
+gives none, and the tab stays one that may have begun the next. The files' times
+are gone through in order, so a scan that comes late, or finds the files in
+another order, names no other tab. What was worked out is taken back when a hook
+or a command names the conversation as another tab's; without either, nothing
+later shows it wrong and it stands. Until 3.1 a fresh tab took the first unclaimed conversation begun
 after it, so one gone back to an old conversation was saved with the next tab's.
 
 A tab whose jar runs isn't started at all, so none of this holds it back

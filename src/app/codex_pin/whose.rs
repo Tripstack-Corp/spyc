@@ -1,14 +1,17 @@
 //! Whose a codex conversation is, from its file's two times. Each codex this
 //! spyc has had in a tab is remembered ([`CodexRun`]), the closed ones too: a
 //! conversation goes to a tab only when no other of them can have begun it, or
-//! gone on in it.
+//! gone on in it. How a tab was opened makes no difference: `/resume` in any
+//! goes back to an older one.
+//!
+//! codex notes a conversation's start when it is started itself, or at
+//! `/new`, and makes the file at the first prompt.
 //!
 //! A codex that is in a conversation is taken to stay there: spyc sees a
-//! `/new` only through codex's hooks. One that no tab of this spyc runs, in a
-//! terminal or another spyc, leaves nothing here to know it by, unless it goes
-//! on in an older conversation, which leaves every tab beside it in doubt.
+//! `/new`, or another `/resume`, only through codex's hooks. One that no tab
+//! of this spyc runs, in a terminal or another spyc, leaves nothing here to
+//! know it by: what it writes looks like the only waiting tab's.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::{UnpinnedTab, cwd_eq};
@@ -35,8 +38,8 @@ pub(super) struct CodexRun {
     /// The conversations it has been known in, the present one last.
     pub(super) had: Vec<String>,
     /// The one of them that was worked out here, not told by its command or a
-    /// hook.
-    guessed: Option<String>,
+    /// hook, and when the file was last written then.
+    guessed: Option<(String, u64)>,
     /// When its tab last had it, once that closed, ended or started another.
     left: Option<u64>,
     /// When its program was seen to have ended.
@@ -117,10 +120,11 @@ impl CodexRun {
         }
     }
 
-    /// The conversation it is in was worked out to be `id`.
-    pub(super) fn guess(&mut self, id: &str) {
+    /// The conversation it is in was worked out to be `id`, from its file as
+    /// last written at `at`.
+    pub(super) fn guess(&mut self, id: &str, at: u64) {
         self.is_in(id);
-        self.guessed = Some(id.to_owned());
+        self.guessed = Some((id.to_owned(), at));
     }
 
     /// Its tab no longer has it, or it has ended there. One a jar still runs
@@ -132,12 +136,24 @@ impl CodexRun {
         }
     }
 
+    /// When what it was in is free for another to go on in: once its program
+    /// was seen to have ended. One spyc can't look for may still write.
+    fn lets_go(&self) -> Option<u64> {
+        self.gone.filter(|_| self.process.is_some())
+    }
+
     /// The conversation this one was worked out to be in, if it is another's
-    /// of `runs`, which was told so.
+    /// of `runs`, which was told so and could have written it then.
     pub(super) fn wrongly_in(&self, runs: &[Self]) -> Option<String> {
-        let id = self.guessed.as_ref()?;
+        let (id, at) = self.guessed.as_ref()?;
         let present = |run: &Self| run.had.last() == Some(id);
-        let told = |run: &Self| present(run) && run.guessed.as_ref() != Some(id);
+        let told = |run: &Self| {
+            let guessed = run
+                .guessed
+                .as_ref()
+                .is_some_and(|(guessed, _)| guessed == id);
+            present(run) && !guessed && run.lets_go().is_none_or(|gone| *at <= gone)
+        };
         let another = |run: &&Self| run.home == self.home && told(run);
         (present(self) && runs.iter().any(|run| another(&run))).then(|| id.clone())
     }
@@ -163,6 +179,8 @@ impl CodexRun {
             left: self.gone.and(self.left),
             gone: self.gone,
             known: self.had.iter().filter_map(begun).min(),
+            had: self.had.clone(),
+            lets_go: self.lets_go(),
         }
     }
 }
@@ -182,6 +200,10 @@ pub(super) struct Seen {
     pub gone: Option<u64>,
     /// When the first conversation it is known in began.
     pub known: Option<u64>,
+    /// Those it is known to have been in, and when they were free for another
+    /// again.
+    pub had: Vec<String>,
+    pub lets_go: Option<u64>,
 }
 
 impl Seen {
@@ -202,13 +224,17 @@ impl Seen {
     fn can_write(&self, at: u64) -> bool {
         self.from <= at && self.gone.is_none_or(|gone| at <= gone)
     }
+
+    /// Whether `r` is one of its own as last written.
+    fn holds(&self, r: &RolloutMeta) -> bool {
+        self.had.contains(&r.uuid) && self.lets_go.is_none_or(|gone| r.mtime_secs <= gone)
+    }
 }
 
 /// The matching of one scan, as far as it has come.
 struct Matching<'a> {
     unpinned: &'a [UnpinnedTab],
     seen: Vec<Seen>,
-    claimed: HashSet<String>,
     /// The files that may be an unpinned tab's.
     files: Vec<&'a RolloutMeta>,
 }
@@ -220,17 +246,17 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
 }
 
 impl Matching<'_> {
-    /// The files in `cwd` that nobody is known in.
-    fn free(&self, cwd: &str) -> impl Iterator<Item = &RolloutMeta> {
-        let free = move |r: &&RolloutMeta| !self.claimed.contains(&r.uuid) && cwd_eq(&r.cwd, cwd);
-        self.files.iter().copied().filter(free)
+    /// Whether somebody is known to have been in `r`.
+    fn known(&self, r: &RolloutMeta) -> bool {
+        self.seen.iter().any(|seen| seen.had.contains(&r.uuid))
     }
 
-    /// Conversations in `cwd` older than a tab of `start` that somebody went
-    /// on in since: it may be in one, by codex's `/resume`.
-    fn gone_on(&self, cwd: &str, start: u64) -> impl Iterator<Item = &RolloutMeta> {
-        let on = move |r: &&RolloutMeta| r.started_secs < start && start < r.mtime_secs;
-        self.free(cwd).filter(on)
+    /// The conversations in `cwd` last written after `start` by nobody known.
+    fn written_since(&self, cwd: &str, start: u64) -> impl Iterator<Item = &RolloutMeta> {
+        let on = move |r: &&RolloutMeta| {
+            cwd_eq(&r.cwd, cwd) && start < r.mtime_secs && !self.seen.iter().any(|s| s.holds(r))
+        };
+        self.files.iter().copied().filter(on)
     }
 
     /// The one codex `can` holds for in `r`'s directory, if that is its own and
@@ -245,18 +271,26 @@ impl Matching<'_> {
     fn began(&self, r: &RolloutMeta) -> Option<usize> {
         let index = self.only_one(r, |seen| seen.can_begin(r.started_secs))?;
         let one = &self.seen[index];
-        let nothing_else = self.gone_on(&one.cwd, one.start).next().is_none();
-        (one.start <= r.started_secs && nothing_else).then_some(index)
+        // It may be in an older one, by codex's `/resume`.
+        let older = |n: &RolloutMeta| n.started_secs < one.start;
+        let nothing_else = !self.written_since(&one.cwd, one.start).any(older);
+        (one.start <= r.started_secs && nothing_else && !self.known(r)).then_some(index)
     }
 
-    /// The codex that went back to `r`, in a tab whose person has reason to.
-    fn went_back(&self, r: &RolloutMeta) -> Option<usize> {
-        let index = self.only_one(r, |seen| seen.can_write(r.mtime_secs))?;
-        let tab = self.tab(index).filter(|tab| tab.resuming)?;
+    /// The codex that last wrote `r`, whoever began it, where that is the only
+    /// one it can have gone on in and none was begun meanwhile.
+    fn went_on(&self, r: &RolloutMeta) -> Option<usize> {
+        let alone = |r: &RolloutMeta| self.only_one(r, |seen| seen.can_write(r.mtime_secs));
+        let index = alone(r)?;
+        let tab = self.tab(index)?;
         let since = tab.spawn..=r.mtime_secs;
-        let nothing_else = !(self.free(&tab.cwd)).any(|n| since.contains(&n.started_secs));
-        let back = only(self.gone_on(&tab.cwd, tab.spawn))?;
-        (nothing_else && back.uuid == r.uuid).then_some(index)
+        let begun = |n: &&RolloutMeta| {
+            n.uuid != r.uuid && cwd_eq(&n.cwd, &tab.cwd) && since.contains(&n.started_secs)
+        };
+        let nothing_else = !self.files.iter().any(|n| begun(n) && !self.known(n));
+        let its = |n: &&RolloutMeta| alone(n) == Some(index);
+        let one = only(self.written_since(&tab.cwd, tab.spawn).filter(its))?;
+        (nothing_else && one.uuid == r.uuid).then_some(index)
     }
 
     /// The unpinned tab the codex `index` is in.
@@ -268,8 +302,7 @@ impl Matching<'_> {
 
 /// The conversation of each tab of `unpinned` that one can be named for, as
 /// `(tab index, uuid)`. `seen` is every codex this spyc has had that may be in
-/// the snapshot's home, and `claimed` every conversation one of them was known
-/// in.
+/// the snapshot's home.
 ///
 /// The files' times are gone through in order, so a late look comes to what one
 /// after each would have. A person can begin several in a tab: the first is
@@ -277,7 +310,6 @@ impl Matching<'_> {
 pub(super) fn assign_codex_sessions(
     unpinned: &[UnpinnedTab],
     seen: &[Seen],
-    claimed: &HashSet<String>,
     snapshot: &[RolloutMeta],
 ) -> Vec<(usize, String)> {
     let since = seen.iter().map(|seen| seen.from).min();
@@ -288,7 +320,6 @@ pub(super) fn assign_codex_sessions(
     let mut matching = Matching {
         unpinned,
         seen: seen.to_vec(),
-        claimed: claimed.clone(),
         files: files.collect(),
     };
     let mut times: Vec<(u64, bool, &RolloutMeta)> = (matching.files.iter())
@@ -297,16 +328,13 @@ pub(super) fn assign_codex_sessions(
     times.sort_by(|a, b| (a.0, a.1, &a.2.uuid).cmp(&(b.0, b.1, &b.2.uuid)));
     let mut out = Vec::new();
     for (_, written, r) in times {
-        if matching.claimed.contains(&r.uuid) {
-            continue;
-        }
         let codex = if written {
-            matching.went_back(r)
+            matching.went_on(r)
         } else {
             matching.began(r)
         };
         let Some(codex) = codex else { continue };
-        matching.claimed.insert(r.uuid.clone());
+        matching.seen[codex].had.push(r.uuid.clone());
         matching.seen[codex].known = Some(r.started_secs);
         if let Some(tab) = matching.tab(codex) {
             out.push((tab.idx, r.uuid.clone()));

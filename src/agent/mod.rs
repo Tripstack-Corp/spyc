@@ -1581,7 +1581,6 @@ mod tests {
             crate::state::codex_transcript::resume_uuid_from_command(&cmd),
             None
         );
-        assert!(!crate::state::codex_transcript::is_resume_without_id(&cmd));
     }
 
     // ── kind → profile dispatch (restore-time) ────────────────────────
