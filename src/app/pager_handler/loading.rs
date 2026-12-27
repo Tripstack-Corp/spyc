@@ -596,7 +596,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests;
+mod feed_tests;
 
 #[cfg(test)]
 mod tests {
