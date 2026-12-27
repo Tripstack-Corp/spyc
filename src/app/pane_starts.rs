@@ -1337,6 +1337,9 @@ mod tests {
             // An `ssh` of spyc's own to a remote host, in a session of its own,
             // and the `pre_exec` that gives it back the signals its start held.
             ("remote/own_session.rs", "CommandExt", 2),
+            // A copy's clipboard helper, in a process group of its own to be
+            // ended by: on no PTY, and never a tab's.
+            ("clipboard/helper.rs", "CommandExt", 1),
         ]
         .into_iter()
         .map(|(f, p, n)| ((f.to_string(), p), n))

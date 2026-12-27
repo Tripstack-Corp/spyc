@@ -519,6 +519,12 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "the same groups, as a signal ends spyc: a master whose number is there isn't reaped",
         ),
         (
+            "src/clipboard/helper.rs",
+            "let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);",
+            "a clipboard helper, spyc's child, and what it started: the group it leads, and it \
+             isn't reaped, as `Helper::end` does nothing once `try_wait` has seen its end",
+        ),
+        (
             "src/handover_fault.rs",
             "let _ = kill_process(getpid(), Signal::KILL);",
             "a debug build's handover fault: spyc ends itself, as a crash would",

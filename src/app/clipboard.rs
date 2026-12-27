@@ -570,9 +570,8 @@ impl super::App {
         write: impl FnOnce(&mut Copying, &mut dyn FnMut()) -> std::io::Result<Copied> + Send + 'static,
     ) {
         let results = || {
-            let wake = self.runtime.pane_wake_tx.clone();
             let landing = &self.runtime.copies.said;
-            landing.sender(wake, Wake::ClipboardCopy)
+            landing.sender(self.runtime.pane_wake_tx.clone(), Wake::ClipboardCopy)
         };
         let early = results();
         let mut copying = self.runtime.copies.turns.begin();
