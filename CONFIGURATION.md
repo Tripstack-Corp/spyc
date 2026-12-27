@@ -19,7 +19,8 @@ The file lists nearly every option with a note, each turned off with a `#`. To c
 the `#` away and edit the value. Two things to watch:
 
 - If the `[section]` line above it has a `#` too, such as `# [prompts]`, take that away as well.
-- Move `keymap` to the top of the file, above the first `[section]`. Anywhere lower, spyc skips it.
+- Move `keymap` to the top of the file, above the first `[section]`. Lower down it does
+  nothing, or is a mistake that costs you the whole file.
 
 A few settings have no line there. This page has those too.
 
@@ -307,9 +308,10 @@ via = "auto"   # auto | system | osc52 | both
 | `both` | both |
 
 A terminal doesn't say whether it took the text, and some have OSC 52 turned off. If you use
-tmux, put `set -g set-clipboard on` and `set -g allow-passthrough on` in its settings. OSC 52 takes
-about 56 KB of text. Over that, spyc doesn't send the text to your terminal, and says so. With
-`both`, it goes only to the clipboard of the machine spyc runs on, and spyc doesn't mention it.
+tmux, put `set -g set-clipboard on` in its settings. If tmux runs on your side of an SSH
+connection, put `set -g allow-passthrough on` there too. OSC 52 takes about 56 KB of text. Over
+that, spyc doesn't send the text to your terminal, and says so. With `both`, it goes only to the
+clipboard of the machine spyc runs on, and spyc doesn't mention it.
 
 A picture you copy always goes to the clipboard of the machine spyc runs on.
 

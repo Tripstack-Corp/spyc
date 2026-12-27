@@ -79,8 +79,8 @@ a file and save it first. Then, with the cursor on it:
 
 If a key you want doesn't exist, write it. In the picture, `T` runs a small script that picks the
 files here that have a TODO in them. It doesn't come with spyc: someone wrote it, as
-`~/.config/spyc/lua/todos.lua`. This in `~/.spycrc.toml` gives it the key, in place of what `T`
-did:
+`~/.config/spyc/lua/todos.lua`. This line gives it the key, in place of what `T` did. It goes
+at the top of `~/.spycrc.toml`, above the first `[section]`:
 
 ```toml
 keymap = ["map T lua todos"]
