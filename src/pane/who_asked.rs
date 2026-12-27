@@ -151,6 +151,16 @@ mod tests {
         assert!(who.lets_in());
     }
 
+    /// Marks left on by a program that is gone are nobody's: a key typed under
+    /// them says nothing of who is in front.
+    #[test]
+    fn what_is_sent_under_marks_nobody_asked_for_settles_nothing() {
+        let mut who = WhoAsked::default();
+        who.look(Some(1), Some(1), false, true);
+        who.sent_with_marks_on(Some(1));
+        assert!(!who.lets_in());
+    }
+
     /// A first look with an editor in front, as on a tab taken over from
     /// another spyc, doesn't take the shell for something the editor ran.
     #[test]

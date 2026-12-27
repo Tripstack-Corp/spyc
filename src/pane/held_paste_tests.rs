@@ -116,6 +116,26 @@ fn lines_that_wait_go_in_once_the_marks_are_on_and_marked() {
     assert_eq!(tab.sent(), format!("{MARKED}z"));
 }
 
+/// Nor because what the shell runs by then would get a new paste at once, and
+/// whether they were pasted before the pane had read anything or after.
+#[test]
+fn lines_that_wait_arent_for_the_command_typed_ahead() {
+    for read_first in [true, false] {
+        let mut tab = Tab::new("zsh");
+        if read_first {
+            tab.prints("starting");
+        }
+        tab.pane.send_paste(LINES).unwrap();
+        tab.prints("up soon");
+        tab.runs(JOB, &format!("{ON}zsh% cat{OFF}"));
+        tab.prints("running");
+        let held = tab.pane.lines_held();
+        assert!(held.is_some(), "sent, read first: {read_first}");
+        tab.runs(SHELL, &format!("{ON}zsh% "));
+        assert_eq!(tab.sent(), format!("{MARKED}z"));
+    }
+}
+
 /// A shell that never asks isn't let in by what it ran, an editor or another
 /// shell, however often.
 #[test]
@@ -132,6 +152,15 @@ fn what_a_program_in_front_asked_for_says_nothing_of_its_shell() {
         tab.key('l');
         assert!(tab.holds(), "nor does a key typed at it say that it did");
     }
+}
+
+/// Nor is what such a shell runs let in: another that never asks either.
+#[test]
+fn a_shell_run_from_one_that_never_asked_waits_as_well() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, "sh-3.2$ ");
+    assert!(tab.holds());
 }
 
 /// One that was over before spyc looked names no asker, so its shell waits.
