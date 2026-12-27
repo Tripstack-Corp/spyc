@@ -240,6 +240,19 @@ To show what a performance change gains, run `cargo run --release --example perf
 
 **A comment is written for a reader who wasn't there**, and a test's doc comment is one. It says what the code does and why, and points to an issue or PR (`#NNNN`), a `SPYC-TRAP` slug or a doc section. It names no private label (a finding's `D2`, a stage's `S4`, "slice X", "wave 2", "Phase 3c") and tells no review history ("the refuter on…", "the owner's ruling", "round 3"): a label that stands for an issue becomes its number, and one that stands for nothing goes, the comment stating the reason itself. The jar's requirements and decisions, which `docs/JAR_PROTOCOL.md` leads to, are the one set of labels a reader can look up, so a comment may cite one with that page: `JAR_PROTOCOL.md` R21, or `JAR_PROTOCOL.md`, decision M. The page has to be named, since a bare `R2` or `R5` has also meant a refuter's finding here. Guard: `comment_label_guard`, over `src/`, `crates/`, `tests/`, `spikes/` and `scripts/`, with no list of exceptions. A real name shaped like a label (`X11`, `F10`) goes in backticks, or in the guard's `REAL_NAMES` with what it is.
 
+**Plain language, for the pages a user reads**: README, INSTALL, FEATURES, CONFIGURATION, `docs/ABOUT.md`, `docs/TOUR.md`, `docs/KEYBINDINGS.md`, `docs/features/` and `docs/config/`. Part of this comes from the advice in CAN-ASC-3.1:2025, Canada's plain language standard (<https://accessible.canada.ca>). We follow some of it and don't claim to conform to it, or to ISO 24495-1.
+
+- Open with what the reader wants to do. What happens seldom goes near the end.
+- Give each idea a sentence of its own, and mostly say who does what: "spyc asks", not "a question is shown".
+- Call a thing by one name all the way through. [`docs/GLOSSARY.md`](docs/GLOSSARY.md) has spyc's names.
+- Explain a special word where the page first uses it.
+- Put a short heading on each task. Go no deeper than `###`.
+- Make a series a list, and keep each item to a sentence or two. A longer item needs a heading.
+- Use few parentheses, dashes and semicolons. Often a second sentence does the job.
+- Copy keys, commands, settings and messages exactly.
+- Before you rewrite a page, list its facts. Afterwards find each one in the new page, and check it against the code.
+- Read the result as someone who has never used the feature. There is no limit on sentence length and no readability score, because a page can meet either and still not help its reader.
+
 ### Guards and tests
 
 **Test the requirement, not the implementation** (charter: `docs/archive/TESTING_STRATEGY.md`): start from an invariant, add negative tests, reach for `proptest` on wide input spaces, and generate edge-case *data* (not assertions) with AI. Decouple assertions from struct layout — assert intent via the test-only matchers in `effect.rs` (`fx.change_dir()`, …), the single place that destructures (with `..`).
