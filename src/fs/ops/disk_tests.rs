@@ -88,6 +88,42 @@ fn on_a_real_disk_a_move_says_which_file_stays_at_the_source() {
     }
 }
 
+/// How many times `to` is listed for the names of 30 files that are there already, a third
+/// of them empty and a third accented, with as many new ones among them.
+fn listings_of(to: &Path, bring: super::one_name_tests::Brings) -> usize {
+    let from = tempdir().unwrap();
+    let mut picked = Vec::new();
+    for i in 0..30 {
+        let (name, held) = [("f", "1"), ("empty", ""), (ACCENTED[0], "1")][i % 3];
+        fs::write(to.join(format!("{name}{i}")), held).unwrap();
+        for name in [format!("{name}{i}"), format!("new{i}")] {
+            picked.push(from.path().join(name));
+            fs::write(picked.last().unwrap(), held).unwrap();
+        }
+    }
+    let before = super::one_name::LISTINGS.get();
+    bring(&refs(&picked), to).unwrap();
+    super::one_name::LISTINGS.get() - before
+}
+
+/// However many files are there.
+#[test]
+fn a_folder_is_listed_once_for_the_names_in_it() {
+    for (how, bring) in ways() {
+        assert_eq!(listings_of(tempdir().unwrap().path(), bring), 1, "{how}");
+    }
+}
+
+/// Once more on a disk that lists an empty file by a number it hasn't.
+#[test]
+#[ignore = "needs a folder on a disk that folds accents, named by SPYC_TEST_FOLDING_DISK"]
+fn on_a_real_disk_a_folder_is_listed_twice_at_most_for_the_names_in_it() {
+    for (how, bring) in ways() {
+        let listings = listings_of(on_the_disk().path(), bring);
+        assert!((1..=2).contains(&listings), "{how}: {listings}");
+    }
+}
+
 /// A spyc killed as it asked the disk of a name, or as it unpacked such a one.
 #[test]
 #[ignore = "needs a folder on a disk that folds accents, named by SPYC_TEST_FOLDING_DISK"]

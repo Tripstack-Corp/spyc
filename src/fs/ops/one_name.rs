@@ -87,7 +87,10 @@ fn folder_of(at: &Path) -> &Path {
     folder.unwrap_or(Path::new("."))
 }
 
-/// The names in a folder, by how a disk may compare them, each with its number there.
+/// The names in a folder, by how a disk may compare them, each with its number there. It is
+/// listed again only for something that has a name or a number not listed then: another
+/// program put it there since. On a disk where a file hasn't the number it is listed with,
+/// as an empty one on FAT, one that took a listed name since is known by its name alone.
 pub(super) struct Listed {
     names: HashMap<String, Vec<(OsString, u64)>>,
     /// Whether a file has the number it is listed with, which not every disk does.
@@ -96,6 +99,8 @@ pub(super) struct Listed {
 
 impl Listed {
     fn of(folder: &Path) -> io::Result<Self> {
+        #[cfg(test)]
+        LISTINGS.set(LISTINGS.get() + 1);
         let mut names: HashMap<String, Vec<(OsString, u64)>> = HashMap::new();
         for entry in fs::read_dir(folder)? {
             let entry = entry?;
@@ -131,6 +136,12 @@ impl Listed {
         let mut all = self.names.values().flatten().map(|(name, _)| name);
         all.find(|name| is_at(&folder.join(name), there))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread listed a folder.
+    pub(super) static LISTINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether what is at `at` is what is `there`.
