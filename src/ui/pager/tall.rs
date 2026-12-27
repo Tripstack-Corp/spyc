@@ -393,7 +393,8 @@ impl PagerView {
 
     /// The top row that puts line `line`, one no taller than the viewport,
     /// `above` rows further down, or fewer if it needs them. `None` if all of
-    /// `line` is on the screen as it is.
+    /// `line` is on the screen as it is. The last row isn't counted on, as a
+    /// search's footer may take it.
     pub(super) fn place_if_below_the_screen(
         &self,
         line: usize,
@@ -406,7 +407,8 @@ impl PagerView {
             let (text, (byte, columns)) = (&self.lines[i], self.starts_at(i));
             rows_from(text, byte, width, self.tabs(text).after(columns), most)
         };
-        let mut left = vh;
+        let free = vh.saturating_sub(1);
+        let mut left = free;
         let shown = (self.scroll..=line).all(|i| {
             let taken = rows(i, left + 1);
             let fits = taken <= left;
@@ -420,7 +422,7 @@ impl PagerView {
             let text = &self.lines[i];
             visual_rows_capped(text, width, self.tabs(text), vh)
         };
-        let mut left = above.min(vh.saturating_sub(whole(line)));
+        let mut left = above.min(free.saturating_sub(whole(line)));
         let mut top = line;
         while left > 0 && top > 0 {
             let text = &self.lines[top - 1];
