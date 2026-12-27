@@ -2,6 +2,11 @@
 
 Part of [Configuring spyc](../../CONFIGURATION.md).
 
+The mouse is on from the start. The wheel scrolls what is under the pointer, and
+clicks and drags work in every part of spyc. This page is about the settings and
+about your terminal. For what you can do with the mouse, see
+[Mouse](../features/mouse.md).
+
 ```toml
 [mouse]
 capture = true       # real mouse reporting (wheel + buttons). Default ON.
@@ -11,83 +16,55 @@ pane_scroll_view = "native" # native | off | spyc_history
 invert_scroll = false # true flips the wheel direction everywhere
 ```
 
-`pane_scroll_view` decides what a wheel gesture does when it hits an agent pane
-whose own scrollback view spyc can drive but that view isn't open yet — today,
-codex's `^T` transcript. `native` (default) opens it and scrolls; `off` leaves it
-closed and only scrolls if it happens to already be open; `spyc_history` opens
-spyc's own `^a v` scrollback pager instead. Doesn't affect an already-open view
-(always scrolled) or an agent with no such view (agy scrolls its live content
-directly via Shift+Arrow, with nothing to open).
+## Turn the mouse on or off
 
-Only a sustained scroll **up** — three consecutive ticks, reset by a pause, a
-reversal or a tab switch — opens a closed view. A downward gesture never does:
-it's aimed at the live buffer, and opening a transcript there lands at its
-bottom, which the next tick reads as "at the bottom" and closes again.
+With `capture` on, your terminal tells spyc what the mouse does. The cost: the
+terminal can't also select text on its own when you drag. To get that back:
 
-A sustained same-direction wheel gesture — past ~1 second — escalates from the
-per-line step to a page-sized one, for an agent with a verified fast key (codex's
-`^T` documents `pgup/pgdn to page` in its own footer). `pane_scroll_lines` is the
-line-scroll floor under that escalation, and the only knob agy uses (it has no
-page-sized equivalent).
+- **For one drag,** hold a key: **Shift** in Ghostty, WezTerm, kitty, Alacritty
+  and most others, **Option** or **Fn** in iTerm2.
+- **For now,** type `:mouse off`. It works at once and lasts until spyc ends, even
+  if spyc reads your config again. `:mouse on` turns the mouse on again, and
+  `:mouse auto` follows the config again.
+- **For good,** set `capture = false`.
 
-`capture` asks the terminal for real mouse reporting so spyc can scroll whatever
-is under the pointer, instead of DEC 1007's trick of translating the wheel into
-arrow keys (which a focused pane receives as history navigation). With capture
-off, spyc can't tell those arrows from typed ones, so it takes at most 25 `Up`s or
-`Down`s a second: a fast key repeat can skip some.
+You can also copy with no mouse: `^a u` picks out URLs, paths and SHAs on the
+screen, and `y` copies in the pager.
 
-`invert_scroll` flips the wheel direction. Left at its default (`false`), a
-downward tick moves the file-list cursor to a later row and the pager further
-into the content — the "scroll down = toward the end" mapping shared by browsers
-and `less`. Set it to `true` if that reads backwards for you.
-
-It's named for the mechanism rather than for a convention on purpose: whether
-"down" *should* move the content or the cursor depends on your OS trackpad
-setting and your terminal, so a `natural_scroll`-style flag would be ambiguous
-in precisely the situation you'd reach for it. The flip is applied once, to the
-event itself, before anything branches on it — so the file list, the pager, an
-agent pane's synthesized scroll keys **and the wheel report forwarded to a
-mouse-aware child** (claude, vim, htop) all move together. Half-inverting spyc
-would be worse than either setting: the pane scrolling one way and the column
-beside it the other.
-
-> [!WARNING]
-> **Capture takes native click-drag text selection away from your terminal.**
-> That is inherent to mouse reporting, not a spyc choice. Three ways to get it
-> back:
->
-> | | |
-> |---|---|
-> | **Bypass modifier** (per-drag) | Hold **Shift** — Ghostty, WezTerm, kitty, Alacritty, most others. **Option** or **Fn** on iTerm2. |
-> | **`:mouse off`** (per-session) | Immediate, no restart, no file edit. `:mouse on` to re-enable, `:mouse auto` to follow the config again. Survives a config reload — it is scoped to the session, not written to a file. |
-> | **`capture = false`** (permanent) | Turn it off entirely — the pre-#226 behavior. |
->
-> spyc's mouse-free yank paths: **`^a u`** quick-select (URLs / paths / SHAs) and
-> **`y`** in the pager.
+With the mouse off, your terminal turns the wheel into arrow keys. A program in the
+pane may take those as steps through its history. spyc can't tell them from arrow
+keys you type, so it takes at most 25 `Up`s or `Down`s a second. If you hold an
+arrow key down, some may be skipped.
 
 ## What the buttons do
 
-| Button | Action |
+| Button | What it does |
 |---|---|
-| **Left** | Focus the region under the pointer. Over a mouse-aware child (claude, vim, htop) the click also reaches it — the pane is live, so swallowing the first click just to focus would read as broken. **Dragging** is forwarded too, so the child's own text selection works. |
-| **Middle** | Paste the system clipboard wherever a paste would land (pane, `:` line, shell prompt). |
-| **Right** | Open the menu of what it lands on (a file row, the pane, a tab label, a divider, an open pager, a status-bar segment), else the leader menu. `.` opens the entry's menu from the keyboard, and `^a .` the active tab's from the pane. On iTerm2, hold ⌃: see [which right-click reaches spyc](#which-right-click-reaches-spyc). |
+| **Left** | Gives the keyboard to what you click. The click also reaches a program that uses the mouse, such as vim, htop or an agent. A drag selects text: see [Selecting text](#selecting-text). |
+| **Middle** | Pastes the system clipboard where a paste would go: the pane, the `:` line or a shell prompt. |
+| **Right** | Opens the menu of what it lands on: a file row, the pane, a tab label, a divider, an open pager or a part of the status bar. Anywhere else, it opens the leader menu. |
 
-Middle and right are **always spyc's** — never forwarded, even over a mouse-aware
-child, since otherwise the gesture would be unavailable in exactly the region where
-the pane holds focus. If you need a child's own right-click menu, `:mouse off`.
-What each menu offers: [Mouse](../features/mouse.md#right-click-the-menu-of-whats-under-it).
+Middle and right clicks never reach the program in the pane. If you need that
+program's own right-click menu, type `:mouse off`. What each menu offers is under
+[Mouse](../features/mouse.md#right-click-the-menu-of-whats-under-it).
+
+In the file list, a left click on a row moves the cursor to that row and copies its
+name. A right-click moves the cursor too, and the menu's title names the entry, so
+you can see which one it is before you choose.
 
 ## Which right-click reaches spyc
 
-spyc reads a right-click the same with any modifier held, but some terminals
-keep a right-click for their own menu, so it never reaches spyc. The rule:
-**⌃-right-click on iTerm2, a plain right-click elsewhere.** ⌃ is the one
-modifier that reached spyc in every terminal measured, so it is the one to try
-in a terminal not listed here.
+Some terminals keep a right-click for their own menu, so spyc never gets it. The
+rule: **⌃-right-click on iTerm2, a plain right-click elsewhere.** spyc reads a
+right-click the same with any modifier key held. ⌃ worked in every terminal we
+measured, so try it first in a terminal that isn't listed here.
 
-Measured on macOS 26.7.1, with the mouse modes spyc turns on, by
-`scripts/rightclick-probe.py` (2026-10-26). ✓ means the click reached spyc:
+If no right-click reaches spyc, press `.` for the menu of the entry under the
+cursor, or `^a .` for the active tab's. Every row in a menu names the key or
+command that does the same.
+
+This was measured on macOS 26.7.1 with `scripts/rightclick-probe.py`, on
+2026-10-26. ✓ means the click reached spyc:
 
 | Terminal | Plain | ⇧ | ⌥ | ⌃ | ⌘ |
 |---|---|---|---|---|---|
@@ -97,55 +74,84 @@ Measured on macOS 26.7.1, with the mouse modes spyc turns on, by
 | kitty, WezTerm | not measured | | | | |
 | Windows Terminal (WSL) | not measured | | | | |
 
-Where no right-click reaches spyc, `.` opens the entry's menu and `^a .` the
-active tab's, and every menu row names the key or command that does the same.
-
 ## Selecting text
 
-Capture takes the terminal's own click-drag selection away. Where that leaves you:
+Drag to select, and let go to copy. In some places you also hold a key:
 
-| | |
+| Where | How to select |
 |---|---|
-| **Inside an agent tab** (claude, Codex, agy) | A drag selects through spyc, holding the pane still while the agent keeps streaming. A click that doesn't move still reaches the agent, when you release it. |
-| **Inside another mouse-aware child** (vim, htop) | An ordinary drag reaches the child. **Ctrl+drag** selects through spyc, including child surfaces that cannot select text. |
-| **spyc surfaces and non-mouse panes** | Drag normally; release copies the selected text or file names. Hold Ctrl in the file list to copy absolute paths. |
-| **Host terminal selection** | Hold **Shift** (Option/Fn on iTerm2), or use `:mouse off`. spyc never sees this drag, so it can't hold the pane still for it: streaming output can move the text under it. |
-| **Copying a diagnostic** | `:activity dump`, `:grep`, `:why-git` etc. open a pager — **`y`** yanks the source to the clipboard, **`Y`** the visible text. No mouse needed. |
+| **An agent tab** (claude, Codex, agy) | Drag. The pane holds still while the agent goes on. A click that doesn't move still reaches the agent, when you let go. |
+| **Another program that uses the mouse** (vim, htop) | **Ctrl+drag.** A plain drag goes to the program. Ctrl+drag also works where the program can't select text. |
+| **Any other pane, and spyc's own text** | Drag. |
+| **The file list** | Drag to copy the names. Hold Ctrl when you press to copy absolute paths. |
+| **Your terminal's own selection** | Hold **Shift** (Option or Fn on iTerm2), or type `:mouse off`. spyc doesn't see this drag, so it can't hold the pane still: new output can move the text under it. |
 
-spyc holds a pane's visible grid during its own drag, while the child keeps running.
-Release copies from that held grid and resumes live output. Hold Ctrl when pressing
-to claim a mouse-aware pane; the drag remains spyc's if Ctrl is released first.
-A Ctrl+click without movement leaves the clipboard alone and is consumed by spyc:
-the child receives neither press nor release. Child Ctrl+click actions, such as
-Vim's tag jump, are unavailable through this gesture while capture is on.
+You don't need the mouse to copy from `:activity dump`, `:grep`, `:why-git` and
+others that open a pager. There, `y` copies the source and `Y` the text as shown.
 
-While the drag lasts, nothing moves the pane: the agent HUD strip, a flash, the
-divider and the pane's size wait for the release, then catch up. A key, paste,
-wheel gesture, tab switch or terminal resize cancels the held pane drag, and so
-do 30 seconds with no mouse event at all, so a release your terminal never
-reported (you switched windows mid-drag) can't leave the pane frozen.
-Turning mouse capture off also cancels it.
+### While you drag in a pane
 
-The terminal must report Ctrl+left mouse events to spyc. In iTerm2, enable
-**Settings → Pointer → “Ctrl-click reported to apps, does not open menu”**;
-[iTerm2's pointer reference](https://iterm2.com/documentation-preferences-pointer.html)
-describes this forwarding preference. Terminal.app uses Control-click for its
-[shortcut menu](https://support.apple.com/guide/terminal/trml135fbc26/mac).
-If your terminal opens a menu instead of starting a selection, spyc never receives
-the gesture. Use `:mouse off` with the terminal's own drag selection, or a terminal
-that forwards Ctrl+left events.
+spyc holds the pane as it was when you pressed. The program keeps running, and the
+pane catches up afterwards. The agent strip, spyc's messages, the divider and the
+pane's size also wait until you let go.
 
-A left click on a *row* in the file list deliberately doesn't move the cursor:
-clicking a region is coarse and hard to get wrong, while aiming at a one-cell-tall
-line invites near-misses that silently move the cursor. `j`/`k`, `F`, and frecency
-jumps are all faster and more precise. A right-click on a row does move the cursor
-there, since the menu it opens is titled with that entry, so a near-miss shows
-before anything acts.
+These cancel the drag, and nothing is copied:
 
-`scroll_lines` defaults to **1** because trackpads and most modern terminals
-already emit one wheel event per notional line — a multiplier there makes the list
-fly. Raise it for a detented wheel that sends one event per physical click.
+- a key, a paste or the wheel;
+- another tab, or a new terminal size;
+- 30 seconds with no mouse event, in case you let go in another window and spyc
+  never heard of it;
+- turning the mouse off.
 
-`scroll_lines` applies to the surfaces spyc scrolls itself. A pane forwarding to a
-mouse-aware child is unaffected — the child receives one event per tick and picks
-its own step. Clamped to at least 1.
+### Ctrl+drag
+
+Hold Ctrl when you press. The drag stays spyc's even if you let go of Ctrl first.
+A Ctrl+click that doesn't move copies nothing, and the program doesn't get it
+either. So a program's own Ctrl+click, such as vim's jump to a tag, doesn't work
+while the mouse is on.
+
+Your terminal must pass Ctrl+click on to spyc. If it opens a menu instead,
+spyc never gets the click:
+
+- **iTerm2:** turn on **Settings → Pointer → “Ctrl-click reported to apps, does not
+  open menu”**, described in
+  [iTerm2's pointer reference](https://iterm2.com/documentation-preferences-pointer.html).
+- **Terminal.app** keeps Control-click for its
+  [shortcut menu](https://support.apple.com/guide/terminal/trml135fbc26/mac).
+- **In any terminal,** you can type `:mouse off` and use the terminal's own
+  selection.
+
+## How fast the wheel scrolls, and which way
+
+- **`scroll_lines`** is how many lines one tick of the wheel moves the file list and
+  the pager. It is 1, since trackpads and most terminals already send one event for
+  each line. Raise it if your mouse sends one event for each click of the wheel. A
+  program that uses the mouse isn't affected: it takes its own step.
+- **`pane_scroll_lines`** is the same for an agent that spyc scrolls by sending it
+  keys, which are codex and agy.
+- **`invert_scroll = true`** flips the wheel. Normally, down moves the cursor to a
+  later row and the pager further into the text. The change applies everywhere at
+  once: the file list, the pager, agents and programs such as vim.
+
+For both numbers, less than 1 counts as 1.
+
+## The wheel over an agent (`pane_scroll_view`)
+
+codex shows its history in a view of its own, which `^T` opens.
+`pane_scroll_view` says what the wheel does when that view is closed:
+
+- **`native`** (default) opens the view and scrolls it.
+- **`off`** leaves it closed. The wheel scrolls only a view you opened yourself.
+- **`spyc_history`** opens spyc's own scrollback, as `^a v` does.
+
+It takes three ticks up in a row to open the view. If you pause, turn back or change
+tabs, the count starts again. A scroll down never opens it. Keep scrolling codex's
+view one way for more than about a second, and each tick then moves
+a page at a time.
+
+agy scrolls its own output and has no view to open. agy always scrolls by
+`pane_scroll_lines`.
+
+Some programs neither use the mouse nor have scroll keys that spyc knows, such as a
+shell, or claude unless it is in `/tui fullscreen`. There, three ticks up open
+spyc's own scrollback. `off` stops that too.
