@@ -584,3 +584,96 @@ fn the_config_says_how_the_outline_starts() {
         }
     });
 }
+
+/// The line `n` last went to, as the text has it.
+fn hit(app: &App) -> String {
+    let view = pager(app);
+    let line = view.current_hit_line().expect("a search is on");
+    view.lines[line].to_string()
+}
+
+/// A page laid out again has the search on the hit it was on.
+#[test]
+fn another_width_keeps_the_search_on_its_hit() {
+    with_page(|app, _| {
+        press(app, "/beta1\nnn");
+        let on = hit(app);
+        assert!(on.starts_with("beta11"), "premise: {on}");
+        for keys in ["O", "O", ">"] {
+            press(app, keys);
+            assert!(hit(app).starts_with("beta11"), "{keys}: {}", hit(app));
+        }
+        press(app, "n");
+        assert!(hit(app).starts_with("beta12"), "{}", hit(app));
+    });
+}
+
+/// The section of the hit a search goes to is the one marked, though the hit is
+/// further down than the top row.
+#[test]
+fn a_search_marks_the_section_of_its_hit() {
+    with_page(|app, _| {
+        press(app, "/beta0\n");
+        assert!(!top(app).contains("Beta"), "premise: {}", top(app));
+        assert_eq!(section(app), "Beta");
+        press(app, "j");
+        assert_eq!(section(app), "Deep", "the top row's, once the text moves");
+    });
+}
+
+/// A heading gone to out of a fold leaves a search on the lines that match.
+#[test]
+fn a_fold_opened_from_the_outline_keeps_the_search() {
+    with_page(|app, _| {
+        press(app, "]]za/beta4\n");
+        let deep = entry(app, "Deep");
+        click(app, deep);
+        settle(app);
+        press(app, "n");
+        assert!(hit(app).starts_with("beta4"), "{}", hit(app));
+    });
+}
+
+/// A page laid out for another width is gone back to where it was left.
+#[test]
+fn a_page_laid_out_again_is_gone_back_to_where_it_was_left() {
+    with_page(|app, path| {
+        press(app, "O]]]]jj");
+        let left = top(app);
+        assert!(left.starts_with("deep0"), "premise: {left}");
+        press(app, "Oq");
+        app.view.outline_by_hand = crate::app::pager_handler::OutlineByHand::default();
+        open(app, path);
+        assert_eq!(section(app), "Deep");
+        assert!(top(app).starts_with("deep0"), "{}", top(app));
+    });
+}
+
+/// `g` goes to the first heading from the text above it too.
+#[test]
+fn g_in_the_outline_goes_to_the_first_heading_from_above_it() {
+    listing(|app, work| {
+        app.view.term_size = (140, 30);
+        let path = work.join("late.md");
+        let lines = "text\n\n".repeat(60);
+        std::fs::write(&path, format!("{lines}# First\n\n{lines}")).unwrap();
+        open(app, &path);
+        assert_eq!(marked(app), None);
+        press(app, "\tg");
+        assert_eq!(marked(app), Some(("First".to_string(), true)));
+    });
+}
+
+/// A click on a heading ends the placing of a selection's start, whose cursor
+/// would take the view back.
+#[test]
+fn a_click_on_a_heading_ends_a_placement() {
+    with_page(|app, _| {
+        press(app, "V");
+        assert!(pager(app).is_placement(), "premise");
+        let beta = entry(app, "Beta");
+        click(app, beta);
+        press(app, "j");
+        assert_eq!(section(app), "Beta");
+    });
+}

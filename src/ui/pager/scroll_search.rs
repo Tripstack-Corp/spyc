@@ -676,6 +676,17 @@ impl PagerView {
         }
     }
 
+    /// The line of the hit `n` was last on.
+    #[cfg(test)]
+    pub fn current_hit_line(&self) -> Option<usize> {
+        match &self.search {
+            Search::Active {
+                matches, cursor, ..
+            } => matches.get(*cursor).map(|hit| hit.line),
+            _ => None,
+        }
+    }
+
     /// For the render layer: is the given line index one of the search
     /// matches? (Returns (is_match, is_current_match).)
     pub(super) fn match_state(&self, line_idx: usize) -> (bool, bool) {

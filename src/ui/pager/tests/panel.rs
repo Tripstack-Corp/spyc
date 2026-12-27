@@ -224,3 +224,70 @@ fn a_page_that_cant_be_laid_out_again_stays_as_it_is() {
     assert!(!view.lay_out_again(Some(side)));
     assert_eq!(view.lines, lines);
 }
+
+/// Laid out again and again with no move between, a page stays at its place: it
+/// doesn't creep to the start of the paragraph.
+#[test]
+fn a_page_laid_out_again_and_again_stays() {
+    use crate::ui::pager::below::OtherSide;
+    let text = format!("# Part\n\n{}\n", "one two three four five ".repeat(80));
+    let theme = Theme::default();
+    let side = |width: u16| {
+        let doc = crate::ui::markdown::render_doc(&text, &theme, Some(width.into()));
+        OtherSide {
+            lines: doc.lines.clone(),
+            mermaid_blocks: Vec::new(),
+            fold: Some(Box::new(outline::MarkdownFold::new(
+                doc.lines,
+                doc.headings,
+                Vec::new(),
+                Style::default(),
+                text.as_str().into(),
+                width,
+            ))),
+        }
+    };
+    let first = side(70);
+    let mut view = PagerView::new_styled("a.md", first.lines);
+    view.markdown_rendered = true;
+    view.alt_lines = Some(Vec::new());
+    view.md_fold = first.fold;
+    view.last_viewport_h.set(5);
+    view.last_body_w.set(70);
+    view.scroll = 15;
+    for width in [45, 58, 49, 63, 44, 70] {
+        view.last_body_w.set(width);
+        assert!(view.ask_for_the_width(1).is_some());
+        assert!(view.lay_out_again(Some(side(width))));
+    }
+    assert_eq!(view.scroll, 15);
+}
+
+/// A file with lines put in above the heading last gone to marks the section
+/// that is on the top row now.
+#[test]
+fn a_changed_file_marks_what_is_on_the_top_row() {
+    let laid_out = |text: &str| {
+        let doc = crate::ui::markdown::render_doc(text, &Theme::default(), Some(100));
+        let mut view = PagerView::new_styled("a.md", doc.lines.clone());
+        view.markdown_rendered = true;
+        view.alt_lines = Some(Vec::new());
+        view.md_fold = Some(Box::new(outline::MarkdownFold::new(
+            doc.lines,
+            doc.headings,
+            Vec::new(),
+            Style::default(),
+            text.into(),
+            100,
+        )));
+        view.last_viewport_h.set(5);
+        view
+    };
+    let body = "text\n\n".repeat(30);
+    let mut old = laid_out(&format!("# One\n\n{body}# Two\n\n{body}"));
+    assert!(old.goto_heading(true, 5));
+    assert_eq!(old.section_read(), Some(1), "premise");
+    let mut new = laid_out(&format!("# One\n\n{body}{body}# Two\n\n{body}"));
+    new.go_on_from(&old);
+    assert_eq!(new.section_read(), Some(0));
+}
