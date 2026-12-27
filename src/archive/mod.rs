@@ -9,6 +9,8 @@
 //! that touches the filesystem.
 
 pub mod budget;
+#[cfg(test)]
+mod carried_tests;
 pub mod given;
 pub mod index;
 pub mod journal;
