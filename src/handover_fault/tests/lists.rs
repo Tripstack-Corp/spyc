@@ -1220,6 +1220,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
     (
+        "src/archive/read/take_out.rs",
+        "make_folders",
+        "the folder a copy out of an archive makes its files in",
+    ),
+    (
         "src/fs/ops.rs",
         "remove_tree",
         "the file commander's copy, move, remove or chmod of the user's files",
@@ -1227,6 +1232,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/fs/ops.rs",
         "copy_tree_recursive",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "copy_folder",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
