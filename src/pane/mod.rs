@@ -23,6 +23,7 @@ mod widget;
 pub use closes::Closes;
 pub use early::Landed;
 pub use launch::Launch;
+pub use send::HeldInput;
 pub use tabs::{
     AgentActivity, PaneTabs, ReportedStatus, RetiredReason, RunningAgent, TabEntry, TabInfo,
 };
@@ -165,7 +166,9 @@ pub struct Pane {
     /// what is sent meanwhile is held for it (`Pane::hold_input`).
     holds_input: bool,
     /// The wait of what was typed as the tab started, once its pane landed.
-    early: Option<early::Early>,
+    early: Option<(std::time::Instant, early::Early)>,
+    /// Since when the program's input queue has taken none of what is held.
+    stuck: Option<std::time::Instant>,
     /// Why held input went by the program in front, for the event log.
     kitty_note: Option<String>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
@@ -274,6 +277,7 @@ impl Pane {
             held_input: send::HeldInput::default(),
             holds_input: false,
             early: None,
+            stuck: None,
             kitty_note: None,
             scroll_offset: 0,
             scrolling: false,

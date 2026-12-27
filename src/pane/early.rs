@@ -14,7 +14,7 @@
 //! slow one, so the wait has an end, after which what is held goes by what the
 //! program has asked for by then, as what is typed at that moment would.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::modes::Modes;
 use super::send::Held;
@@ -25,8 +25,10 @@ const PLAIN: Duration = Duration::from_secs(1);
 /// hasn't asked yet could take for something else ([`Needs`]). A test's is
 /// long: no slow machine ends it before the program asks.
 const SURE: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 10 });
-/// How soon a program's full input queue is tried again.
-pub(super) const TRY_AGAIN: Duration = Duration::from_millis(20);
+/// How soon a program's full input queue is tried again, and how seldom at the
+/// least ([`try_again_in`]).
+const TRY_AGAIN: Duration = Duration::from_millis(20);
+const SELDOM: Duration = Duration::from_secs(5);
 
 /// What the program must have asked for before what is held means the same to
 /// it as it did to the user.
@@ -79,9 +81,8 @@ pub(super) const fn asked(modes: Modes, needs: Needs) -> bool {
 }
 
 /// The wait of what a landed pane holds from before its program ran.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Early {
-    landed: Instant,
     /// The program is an agent, which will ask.
     agent: bool,
     /// It was taken back, running: its modes are known.
@@ -99,34 +100,41 @@ pub struct Landed {
 }
 
 impl Early {
-    pub(super) const fn new(landed: Instant, of: Landed, taken_back: bool) -> Self {
+    pub(super) const fn new(of: Landed, taken_back: bool) -> Self {
         Self {
-            landed,
             agent: of.agent,
             taken_back,
             resuming: of.resuming,
         }
     }
 
-    /// When the wait ends whatever the program has asked for; `None` while a
-    /// `/resume` goes first, which has its own times.
-    pub(super) fn until(&self, needs: Needs) -> Option<Instant> {
+    /// How long after its tab landed what is held waits at most, whatever the
+    /// program has asked for; `None` while a `/resume` goes first, which has
+    /// its own times.
+    pub(super) const fn at_most(self, needs: Needs) -> Option<Duration> {
         if self.resuming {
             return None;
         }
-        let long = self.agent || needs.any();
-        Some(match (self.taken_back, long) {
-            (true, _) => self.landed,
-            (false, true) => self.landed + SURE,
-            (false, false) => self.landed + PLAIN,
+        Some(if self.taken_back {
+            Duration::ZERO
+        } else if self.agent || needs.any() {
+            SURE
+        } else {
+            PLAIN
         })
     }
 
-    /// Whether what is held still waits at `now`.
-    pub(super) fn waits(&self, modes: Modes, needs: Needs, now: Instant) -> bool {
-        self.until(needs)
-            .is_none_or(|until| now < until && !asked(modes, needs))
+    /// Whether what is held still waits, its tab having `landed` that long ago.
+    pub(super) fn waits(self, modes: Modes, needs: Needs, landed: Duration) -> bool {
+        self.at_most(needs)
+            .is_none_or(|most| landed < most && !asked(modes, needs))
     }
+}
+
+/// When to try a program's full input queue again, it having taken nothing for
+/// `stuck`: soon at first, then ever less often, as it may never read again.
+pub(super) fn try_again_in(stuck: Duration) -> Duration {
+    stuck.clamp(TRY_AGAIN, SELDOM)
 }
 
 #[cfg(test)]
@@ -197,19 +205,27 @@ mod tests {
     /// for a paste of lines, and not while a `/resume` goes first.
     #[test]
     fn the_wait_ends_by_itself_unless_a_resume_goes_first() {
-        let at = Instant::now();
-        let early = |agent, resuming, back| Early::new(at, Landed { agent, resuming }, back);
+        let early = |agent, resuming, back| Early::new(Landed { agent, resuming }, back);
         let plain = Needs::default();
         let lines = Needs::of(&[Held::Paste("a\nb".into())]);
-        let waits = |early: &Early, needs, after| early.waits(NONE, needs, at + after);
-        assert!(waits(&early(false, false, false), plain, Duration::ZERO));
-        assert!(!waits(&early(false, false, false), plain, PLAIN));
-        assert!(waits(&early(false, false, false), lines, PLAIN));
-        assert!(!waits(&early(false, false, false), lines, SURE));
-        assert!(waits(&early(true, false, false), plain, PLAIN));
-        assert!(!waits(&early(true, false, false), plain, SURE));
-        assert!(!waits(&early(true, false, true), lines, Duration::ZERO));
-        assert!(waits(&early(true, true, false), plain, SURE));
-        assert!(early(true, true, false).waits(MARKS, plain, at + SURE));
+        let waits = |early: Early, needs, after| early.waits(NONE, needs, after);
+        assert!(waits(early(false, false, false), plain, Duration::ZERO));
+        assert!(!waits(early(false, false, false), plain, PLAIN));
+        assert!(waits(early(false, false, false), lines, PLAIN));
+        assert!(!waits(early(false, false, false), lines, SURE));
+        assert!(waits(early(true, false, false), plain, PLAIN));
+        assert!(!waits(early(true, false, false), plain, SURE));
+        assert!(!waits(early(true, false, true), lines, Duration::ZERO));
+        assert!(waits(early(true, true, false), plain, SURE));
+        assert!(early(true, true, false).waits(MARKS, plain, SURE));
+    }
+
+    /// A queue that stays full is looked at ever less often.
+    #[test]
+    fn a_queue_that_stays_full_is_tried_ever_less_often() {
+        assert_eq!(try_again_in(Duration::ZERO), TRY_AGAIN);
+        let some = Duration::from_millis(300);
+        assert_eq!(try_again_in(some), some);
+        assert_eq!(try_again_in(Duration::from_secs(3600)), SELDOM);
     }
 }

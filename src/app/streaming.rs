@@ -446,7 +446,7 @@ impl App {
         // What a jar refused of what its tab sent: said, never dropped.
         let mut refused = Vec::new();
         // What was typed for a program that ended before it had it.
-        let mut never_read = 0;
+        let mut never_read = Vec::new();
         let (mark, mut shown) = (self.runtime.attach.mark, false);
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let active_idx = tabs.active_index();
@@ -461,7 +461,9 @@ impl App {
                 entry.pane.clear_wake();
                 let held = entry.pane.holds_input();
                 let drained = entry.pane.drain_output();
-                never_read += entry.pane.take_never_read().unwrap_or(0);
+                if let Some(bytes) = entry.pane.take_never_read() {
+                    never_read.push((entry.info.id.clone(), bytes));
+                }
                 if held && !entry.pane.holds_input() && project == in_view {
                     needs_draw = true;
                     draw_reason = 1;
@@ -537,7 +539,10 @@ impl App {
             }
         }
         self.runtime.attach.shown |= shown;
-        self.say_never_sent(never_read);
+        if self.say_never_read(never_read) {
+            needs_draw = true;
+            draw_reason = 1;
+        }
         if let Some(note) = refused.pop() {
             self.state.flash_error(note);
             needs_draw = true;

@@ -321,7 +321,8 @@ keys: a paste of lines waits for the marks, and a key only the kitty flags can
 tell apart (Shift+Enter) for those. Many programs never ask, so the wait ends
 by itself, after 1 s, or 10 s for an agent, such a paste and such a key; what
 is held then goes by the modes in force, as if typed at that moment
-(`pane::early`). Sent sooner, it would meet a terminal the program hasn't set
+(`pane::early`). A full input queue is tried again after 20 ms, then ever less
+often, down to every 5 s. Sent sooner, it would meet a terminal the program hasn't set
 up, which turns an Enter into a newline.
 
 Key repeats and releases (flag 2) take three steps. spyc pushes

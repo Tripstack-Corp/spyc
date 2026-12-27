@@ -18,11 +18,11 @@
 //! program has said how it wants its input ([`super::early`]). There a `^c`
 //! drops what was held before it, as in a terminal's line, and goes on.
 
-use super::early::{Early, Landed, Needs, TRY_AGAIN};
+use super::early::{Early, Landed, Needs, try_again_in};
 use super::{Pane, input, preview_bytes};
 use std::time::Instant;
 
-/// The most a tab holds: far more than anyone types ahead, and well under what
+/// The most a tab that is starting holds: far more than anyone types ahead, and well under what
 /// a program's input queue takes at once.
 const HELD_MOST: usize = 1 << 20;
 
@@ -75,6 +75,11 @@ impl Pane {
             }
             if interrupts(key) {
                 self.held_input = HeldInput::default();
+                // A program that runs is interrupted now, not once it has
+                // asked for something.
+                if !self.starting {
+                    return self.send_key_now(key);
+                }
             }
         }
         if self.holding() {
@@ -121,10 +126,12 @@ impl Pane {
         self.host.write_confirmed_pipe(bytes)
     }
 
-    /// Hold `input` behind what is held, unless that is too much.
+    /// Hold `input` behind what is held, unless that is too much for a program
+    /// that has yet to start.
     fn hold(&mut self, input: Held) -> anyhow::Result<()> {
         let HeldInput(_, refused) = &self.held_input;
-        if *refused || self.held_input.bytes() + input.len() > HELD_MOST {
+        let much = *refused || self.held_input.bytes() + input.len() > HELD_MOST;
+        if much && self.holds_for_its_start() {
             self.held_input.1 = true;
             anyhow::bail!(
                 "this tab holds at most {} MiB until its program takes it: this wasn't kept, nor \
@@ -162,9 +169,13 @@ impl Pane {
 
     /// Whether what this pane holds has nowhere left to go: its jar or program
     /// has ended, and why is known. A tab whose lease lapsed is taken back, and
-    /// what it holds goes on to the pane that takes its place.
+    /// what it holds goes on to the pane that takes its place; not one whose link
+    /// to another host dropped, which sends nothing again.
     pub(crate) fn left_for_good(&self) -> bool {
-        self.is_closed() && !self.starting && self.exit_status().is_some() && !self.lease_lapsed()
+        self.is_closed()
+            && !self.starting
+            && self.exit_status().is_some()
+            && (!self.lease_lapsed() || self.host.link_dropped())
     }
 
     /// How many bytes typed into this pane reached no program: those a link to
@@ -207,32 +218,37 @@ impl Pane {
             return;
         }
         self.carry_held_input(held);
-        self.early = Some(Early::new(Instant::now(), of, self.adopted()));
+        self.early = Some((Instant::now(), Early::new(of, self.adopted())));
     }
 
     /// Whether the tab's `/resume` is still to be typed, ahead of what it holds
     /// from its start.
     pub(crate) const fn set_resuming(&mut self, resuming: bool) {
-        if let Some(early) = &mut self.early {
+        if let Some((_, early)) = &mut self.early {
             early.resuming = resuming;
         }
     }
 
-    /// Take back what was typed as the tab started once its program has ended
-    /// without it: how much.
+    /// How much of what was typed as the tab started its program never had, it
+    /// having ended or gone out of reach: once. What a dropped link left stays
+    /// counted, as the rest of what that lost is ([`Self::undelivered_input`]).
     pub(crate) fn take_never_read(&mut self) -> Option<usize> {
         if self.early.is_none() || !self.left_for_good() {
             return None;
         }
         self.early = None;
-        Some(self.take_held_input().bytes()).filter(|bytes| *bytes > 0)
+        let bytes = self.held_input.bytes();
+        if !self.host.link_dropped() {
+            self.held_input = HeldInput::default();
+        }
+        Some(bytes).filter(|bytes| *bytes > 0)
     }
 
     /// Whether what is typed is held for a program this tab has yet to start,
     /// or that hasn't had any of it: never one that runs and is taken back.
     fn holds_for_its_start(&self) -> bool {
         let early = self.early.as_ref();
-        (self.starting && !self.holds_input) || early.is_some_and(|early| !early.taken_back)
+        (self.starting && !self.holds_input) || early.is_some_and(|(_, early)| !early.taken_back)
     }
 
     /// Whether this stands in for a tab whose program was running here, being
@@ -249,22 +265,22 @@ impl Pane {
     /// When what is held is to be looked at again with no output to wake the
     /// loop: at the end of its wait, or soon once that is over.
     pub(crate) fn held_until(&self) -> Option<Instant> {
-        if self.starting || self.held_input.0.is_empty() || self.left_for_good() {
+        // Nor does a closed pane send any: its exit wakes the loop.
+        if self.starting || self.held_input.0.is_empty() || self.is_closed() {
             return None;
         }
         // The jar's answer and its replay wake the loop as they come.
         if self.kitty_answer_pending() || self.paste_waits() {
             return None;
         }
-        let again = Instant::now() + TRY_AGAIN;
-        let Some(early) = &self.early else {
-            return Some(again);
-        };
-        let needs = Needs::of(&self.held_input.0);
-        if early.waits(self.modes.get(), needs, Instant::now()) {
-            return early.until(needs);
+        if let Some((landed, early)) = self.early {
+            let needs = Needs::of(&self.held_input.0);
+            if early.waits(self.modes.get(), needs, landed.elapsed()) {
+                return early.at_most(needs).map(|most| landed + most);
+            }
         }
-        Some(again)
+        let stuck = self.stuck.map(|since| since.elapsed()).unwrap_or_default();
+        Some(Instant::now() + try_again_in(stuck))
     }
 
     /// [`Self::carry_held_input`] on the stand-in of a tab taken back while it
@@ -319,18 +335,24 @@ impl Pane {
     }
 
     /// Whether input waits: for the jar's answer, taken first if it has come,
-    /// behind what is held, or on a stand-in for the pane that replaces it.
+    /// behind what is held, for the program to say how it wants what follows a
+    /// `^c`, or on a stand-in for the pane that replaces it. Not once it has
+    /// nowhere to go, which sending it says.
     fn holding(&mut self) -> bool {
         self.settle_kitty_answer();
-        self.starting || self.kitty_answer_pending() || !self.held_input.0.is_empty()
+        let waits = self.starting
+            || self.kitty_answer_pending()
+            || !self.held_input.0.is_empty()
+            || self.early_waits();
+        waits && !self.left_for_good()
     }
 
     /// Whether what was typed as the tab started still waits for its program
     /// to say how it wants it, or for the tab to be told that has ended.
     fn early_waits(&self) -> bool {
-        self.early.as_ref().is_some_and(|early| {
+        self.early.is_some_and(|(landed, early)| {
             let needs = Needs::of(&self.held_input.0);
-            self.is_closed() || early.waits(self.modes.get(), needs, Instant::now())
+            self.is_closed() || early.waits(self.modes.get(), needs, landed.elapsed())
         })
     }
 
@@ -347,12 +369,20 @@ impl Pane {
     /// Take the jar's answer if it has come, or drop it once moot, and with
     /// none awaited, nor a paste's replay, send what was held, in the order it
     /// came. A stand-in holds what it was handed for the pane that replaces it,
-    /// and sends nothing. What a full queue refuses stays held, with all that
-    /// came after it.
+    /// and sends nothing, as one with [nowhere to send it](Self::left_for_good).
+    /// What a full queue refuses stays held, with all that came after it.
     pub(super) fn settle_kitty_answer(&mut self) {
         self.take_kitty_answer();
         if self.starting || self.kitty_answer_pending() || self.paste_waits() || self.early_waits()
         {
+            return;
+        }
+        if self.held_input.0.is_empty() {
+            self.held_input = HeldInput::default();
+            self.early = None;
+            return;
+        }
+        if self.left_for_good() {
             return;
         }
         let HeldInput(held, refused) = std::mem::take(&mut self.held_input);
@@ -366,15 +396,16 @@ impl Pane {
             };
             match sent {
                 Err(e) if queue_full(&e) => {
+                    self.stuck.get_or_insert_with(Instant::now);
                     self.held_input = HeldInput(held.collect(), refused);
                     return;
                 }
                 Err(e) => crate::spyc_debug!("held input not sent: {e:#}"),
-                Ok(()) => {}
+                Ok(()) => self.stuck = None,
             }
             held.next();
         }
-        self.early = None;
+        (self.early, self.stuck) = (None, None);
     }
 
     /// Why what was typed while the jar's answer was awaited went by the

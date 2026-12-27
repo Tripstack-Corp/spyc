@@ -77,7 +77,7 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             // A live tab whose jar answers nothing says so.
             let label = if entry.pane.not_answering() {
                 format!("{label} [{NOT_ANSWERING}]")
-            } else if entry.pane.holds_input() {
+            } else if entry.pane.holds_input() && !entry.pane.left_for_good() {
                 format!("{label} [{INPUT_HELD}]")
             } else {
                 label

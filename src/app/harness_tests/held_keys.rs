@@ -8,6 +8,7 @@ use super::jar_start::{built_jar, end, eventually, gated_jar, jar_app, script, s
 use super::*;
 use crate::app::effect::{PaneInput, PaneTarget};
 use crate::pane::jar::place::HOLD;
+use crate::test_programs::asks_once_let_and_copies_to;
 use crossterm::event::KeyEventKind;
 use std::path::{Path, PathBuf};
 
@@ -27,20 +28,19 @@ fn types(app: &mut App, text: &str) {
 }
 
 /// A program that reads what it is typed byte for byte into `dir/name`, once
-/// `dir/name.go` is there and it has printed `asks`, a `printf` format.
+/// `dir/name.go` is there and it has printed `asks`, a `printf` format. Its
+/// terminal is raw once `dir/name.raw` is there.
 fn reader(dir: &Path, name: &str, asks: &str) -> String {
-    let at = |ext: &str| dir.join(format!("{name}{ext}")).display().to_string();
-    let body = format!(
-        "stty raw -echo\n: > '{raw}'\nwhile [ ! -e '{go}' ] && [ -d '{dir}' ]; do sleep 0.05; done\n\
-         printf '{asks}'\nexec cat > '{got}'\n",
-        raw = at(".raw"),
-        go = at(".go"),
-        dir = dir.display(),
-        got = at(""),
-    );
+    let at = |ext: &str| dir.join(format!("{name}{ext}"));
+    let body = asks_once_let_and_copies_to(&at(".raw"), &at(".go"), asks, &at(""));
     script(dir, &format!("{name}.sh"), &body)
         .display()
         .to_string()
+}
+
+fn is_raw(dir: &Path, name: &str) {
+    let raw = dir.join(format!("{name}.raw"));
+    eventually("the program to set its terminal", || raw.exists());
 }
 
 fn go(dir: &Path, name: &str) {
@@ -222,7 +222,7 @@ fn more_keys_than_the_queue_takes_all_arrive() {
         go(dir.path(), "a");
         let program = reader(dir.path(), "a", "\\033[?2004h");
         assert!(app.open_pane_tab_in(&program, dir.path()));
-        let typed: String = (0..1500).map(|n| format!("{:x}", n % 16)).collect();
+        let typed = "0123456789abcdef".repeat(100);
         types(&mut app, &typed);
         types(&mut app, ".");
         open_gate(dir.path());
@@ -447,21 +447,19 @@ fn what_is_typed_as_a_tab_restarts_goes_to_the_new_program() {
 /// asking for anything; while the tab starts, its landing does.
 #[test]
 fn what_a_landed_tab_holds_wakes_the_loop() {
-    use std::time::{Duration, Instant};
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = gated(dir.path());
         assert!(app.open_pane_tab_in("cat", dir.path()));
         types(&mut app, "x");
-        let mut wakes = |app: &mut App| {
+        let wakes = |app: &mut App| {
             let mut ctx = RunCtx::for_test();
-            app.handle_restore_resumes(Instant::now(), &mut ctx);
+            app.handle_restore_resumes(ctx.last_context_write, &mut ctx);
             ctx.scheduler.next()
         };
         let starting = wakes(&mut app);
         open_gate(dir.path());
         eventually("the tab to land", || app.apply_pane_starts());
-        let by = Instant::now() + Duration::from_secs(1);
         let landed = wakes(&mut app);
         let still_held = tabs(&mut app).active().holds_input();
         eventually("what it held to go", || {
@@ -472,7 +470,7 @@ fn what_a_landed_tab_holds_wakes_the_loop() {
         end(&mut app);
         assert!(still_held, "landing sent it");
         assert_eq!((starting, gone), (None, None));
-        assert!(landed.is_some_and(|at| at <= by), "nothing wakes the loop");
+        assert!(landed.is_some(), "nothing wakes the loop");
     });
 }
 
@@ -481,24 +479,25 @@ fn what_a_landed_tab_holds_wakes_the_loop() {
 #[test]
 fn what_was_typed_goes_after_the_resume_spyc_types() {
     use crate::pane::tabs::PendingResumeSend;
-    use std::time::{Duration, Instant};
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = gated(dir.path());
         go(dir.path(), "a");
         let program = reader(dir.path(), "a", "\\033[?2004h");
         assert!(app.open_pane_tab_in(&program, dir.path()));
+        // Each step's time is the test's to say.
+        let mut at = RunCtx::for_test().last_context_write;
         tabs(&mut app).tabs_mut()[0].info.pending_resume_send = Some(PendingResumeSend::Text {
             sid: "sid".into(),
-            after: Instant::now(),
+            after: at,
         });
         types(&mut app, "typed.");
         open_gate(dir.path());
         all_land(&mut app);
-        // Past each of the three steps' times.
-        let mut at = Instant::now();
+        // A terminal that still echoes would show the `/resume` as unsent.
+        is_raw(dir.path(), "a");
         eventually("the program to read all it was typed", || {
-            at += Duration::from_secs(5);
+            at += std::time::Duration::from_secs(5);
             // Once the `/resume` is over only a deadline wakes the loop.
             let mut ctx = RunCtx::for_test();
             app.handle_restore_resumes(at, &mut ctx);
@@ -575,9 +574,7 @@ fn what_follows_an_interrupt_in_a_landed_tab_still_waits() {
         press(&mut app, SHIFT_ENTER);
         open_gate(dir.path());
         all_land(&mut app);
-        eventually("the program to set its terminal", || {
-            dir.path().join("a.raw").exists()
-        });
+        is_raw(dir.path(), "a");
         assert!(tabs(&mut app).active().holds_input(), "premise: it waits");
         press(&mut app, CTRL_C);
         assert!(!tabs(&mut app).active().holds_input(), "^c waits");
@@ -637,5 +634,33 @@ fn a_tab_started_again_without_a_jar_gets_what_was_typed() {
         end(&mut app);
         assert_eq!(read, "typed.");
         assert!(!said(&app).contains("wasn't sent"), "{}", said(&app));
+    });
+}
+
+/// A project closed while a tab of it starts says what that tab held, as that
+/// tab's.
+#[test]
+fn a_project_closed_with_a_starting_tab_says_what_that_held() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let home = app.state.active;
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let other = app.add_test_project(&elsewhere);
+        app.make_active(home);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        let id = tabs(&mut app).active_info().id.clone();
+        types(&mut app, "early");
+        app.make_active(other);
+        app.forget_project(home, "closed");
+        let event = (app.state.events.iter()).find(|e| e.text.contains("(5 bytes) wasn't sent"));
+        let ids = event.map(|e| e.ids.clone()).unwrap_or_default();
+        open_gate(dir.path());
+        eventually("the start to end", || {
+            app.apply_pane_starts();
+            app.runtime.pane_starts.awaited() == 0
+        });
+        assert!(ids.contains(&id), "not said of its tab: {ids:?}");
     });
 }

@@ -597,7 +597,13 @@ impl App {
             "a project is dropped once the user is out of it"
         );
         let mut owners = HashSet::new();
-        let mut held = 0;
+        let mut held = Vec::new();
+        for (_, tabs) in (self.runtime.every_tab_set()).filter(|(project, _)| *project == id) {
+            let tabs = tabs.tabs().iter();
+            held.extend(tabs.map(|t| (t.info.id.clone(), t.pane.held_bytes())));
+        }
+        // Said while the tabs are there to be named.
+        self.say_never_read(held);
         let closes = self.closes().clone();
         if let Some(mut project) = self.runtime.remove_project(id) {
             for answer in std::mem::take(&mut project.folder_answers) {
@@ -605,7 +611,6 @@ impl App {
             }
             if let Some(tabs) = project.pane_tabs.as_mut() {
                 owners.extend(tabs.tabs().iter().map(|t| t.info.claim_owner.clone()));
-                held = tabs.tabs().iter().map(|t| t.pane.held_bytes()).sum();
                 while tabs.remove_at(0, &closes) {}
             }
             for overlay in [project.top_overlay, project.top_overlay_right]
@@ -616,7 +621,6 @@ impl App {
                 overlay.shutdown_detached(Duration::from_millis(250), what, &closes);
             }
         }
-        self.say_never_sent(held);
         self.drop_claims_of(&owners, why);
         if let Some(view) = self.view.remove_project(id) {
             crate::context::remove_context_file(&view.context_path);

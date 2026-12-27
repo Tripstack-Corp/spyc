@@ -5,7 +5,7 @@
 //! is said with how much it was.
 
 use crate::pane::jar::bytes_of;
-use crate::pane::{Landed, Pane, TabEntry};
+use crate::pane::{HeldInput, Landed, Pane, TabEntry};
 use crate::state::sessions::AgentKind;
 
 use super::{App, far};
@@ -50,6 +50,29 @@ impl App {
     pub(in crate::app) fn say_never_sent(&mut self, bytes: usize) {
         if bytes > 0 {
             self.state.flash_error(never_sent(bytes));
+        }
+    }
+
+    /// [`Self::say_never_sent`] of each tab `held` names, as that tab's own
+    /// event, wherever the user is. Whether any was said.
+    pub(in crate::app) fn say_never_read(&mut self, held: Vec<(String, usize)>) -> bool {
+        let mut said = false;
+        for (tab, bytes) in held.into_iter().filter(|(_, bytes)| *bytes > 0) {
+            let origin = Some(self.tab_origin(&tab));
+            self.noting_from(origin, |app| app.say_never_sent(bytes));
+            said = true;
+        }
+        said
+    }
+
+    /// Give `held` to `tab`, started again by spyc itself as its first start
+    /// found no usable jar; said to be lost when it wasn't.
+    pub(super) fn hand_to_the_next_start(&mut self, tab: &str, held: HeldInput) {
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        let entry = tabs.and_then(|tabs| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab));
+        match entry {
+            Some(entry) if entry.pane.starting() => entry.pane.carry_held_input(held),
+            _ => self.say_never_sent(held.bytes()),
         }
     }
 }

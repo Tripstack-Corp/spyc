@@ -167,7 +167,9 @@ refused.
   gone, or the wait ends (`pane::early`). `^c` there drops what was typed
   before it and goes on to the program. A start that starts nothing, `^a x`,
   `^a R` and a program that ends without them drop them, and spyc says how
-  many (`pane_starts::typed`). No save carries them.
+  many (`pane_starts::typed`). A start spyc makes again itself, without a jar,
+  keeps them. When the link to a remote tab drops first, they count as input
+  that didn't get there. No save carries them.
 - **The other states without a program hold nothing.** What is typed at 2 or
   11 to 14 was typed at what spyc says there, not at a program to come.
 - **The save doesn't say that a program is stopped.** The jar is told before
