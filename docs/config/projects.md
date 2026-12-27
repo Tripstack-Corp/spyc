@@ -53,9 +53,10 @@ or start with a `.`. spyc also refuses when:
 - another file already has the name;
 - two files are for this project. Remove one first.
 
-While an editor or the `D` pager is open in the project, spyc refuses
-`:project config`. If the project has a file, it refuses `:project name` too,
-since the editor may hold the file.
+While an editor (`V`) is open in the project, spyc refuses `:project config`. If
+the project has a file, it refuses `:project name` too, since the editor may
+hold the file. A file over 5 MB that you opened with `D` counts as an editor
+here, since `$PAGER` shows it.
 
 ## Which project a file is for
 
@@ -81,6 +82,10 @@ it, one setting at a time:
 
 If spyc can't load the repo's file, it skips all of it and warns you. The other
 two still apply.
+
+If it can't load one of your own two files, because of one bad key binding say,
+it uses none of the three and names the mistake. When it is starting, you get
+spyc's defaults. When it is already running, it keeps the settings it had.
 
 Three settings work differently:
 
