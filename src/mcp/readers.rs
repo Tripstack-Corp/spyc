@@ -1279,6 +1279,41 @@ mod tests {
         assert_eq!(feat(&ctx)["locked"], json!(false));
     }
 
+    /// With no spyc to answer (#2755), a claim or a release changes nothing, as any
+    /// other call that would.
+    #[test]
+    fn with_no_spyc_a_worktree_is_neither_claimed_nor_released() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        run_git(&repo, &["init", "-q", "--initial-branch=main"]);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let wt = crate::git::worktree::add(&repo, "feature", None).unwrap();
+        let ctx = tmp.path().join("ctx.json");
+        std::fs::write(&ctx, json!({ "cwd": repo }).to_string()).unwrap();
+        let call = |tool: &str| {
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": tool, "arguments": {"path": wt}}});
+            let answer = super::super::server::answer_in_place(&msg.to_string(), &ctx);
+            serde_json::from_str::<Value>(&answer.unwrap().unwrap()).unwrap()
+        };
+        let locked = || {
+            let list: Value = serde_json::from_str(&list_worktrees_json(&ctx, None)).unwrap();
+            let found = (list.as_array().unwrap().iter()).find(|e| e["branch"] == "feature");
+            found.expect("the worktree is listed")["locked"] == json!(true)
+        };
+        let claimed = call("claim_worktree");
+        assert!(!locked(), "claimed: {claimed}");
+        claim_worktree_result(&ctx, &wt.display().to_string(), "agent A").unwrap();
+        let released = call("release_worktree");
+        assert!(locked(), "released: {released}");
+        for reply in [claimed, released] {
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(said.starts_with("not run"), "{said}");
+        }
+    }
+
     #[test]
     fn git_status_and_log_reflect_the_worktree() {
         let tmp = tempfile::tempdir().unwrap();
