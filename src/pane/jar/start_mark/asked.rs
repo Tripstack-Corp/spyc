@@ -169,6 +169,7 @@ mod tests {
         let marks = asked();
         let own = starter_in(&said().unwrap()).unwrap();
         assert!(own.is_this(), "{own:?}");
+        assert!(!own.starter_gone(&path), "read as one an upgrade left");
         drop(marks);
         assert_eq!(said(), None, "undone");
 

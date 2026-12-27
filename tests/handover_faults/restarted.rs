@@ -11,10 +11,18 @@ use super::*;
 
 #[path = "began_nothing.rs"]
 mod began_nothing;
+#[path = "chk_not_begun.rs"]
+mod chk_not_begun;
+#[path = "chk_not_begun_2.rs"]
+mod chk_not_begun_2;
 #[path = "handed_states.rs"]
 mod handed_states;
 #[path = "mid_start.rs"]
 mod mid_start;
+#[path = "not_begun.rs"]
+mod not_begun;
+#[path = "waiting_starts.rs"]
+mod waiting_starts;
 #[path = "waits_for_its_jar.rs"]
 mod waits_for_its_jar;
 
