@@ -326,7 +326,8 @@ Picks feed into file operations and shell commands, where they become
   exactly one name out of two folders are no such case: a second `M` of the one skipped
   replaces the first.
   A read-only file, another user's file and a file in a folder you can't write to are not
-  replaced, and spyc says why. A `c` or an `M`
+  replaced, and spyc says why. A read-only file of yours that is already the same is left
+  as it is, so a `c` or an `M` that failed part-way can be made again. A `c` or an `M`
   that fails names the file it failed at. The file's other hard links keep the old text.
   A new file gets the ACL entries its folder gives to files, as any file made there.
   One that replaces a file has what that one would have with the new text written

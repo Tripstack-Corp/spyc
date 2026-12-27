@@ -11,6 +11,7 @@
 //! rather than every BSD flag; `std::fs::copy` carries Unix permissions but not
 //! xattrs / ACLs / reflinks.
 
+mod again;
 mod apart;
 mod arrive;
 mod kept;
@@ -233,9 +234,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         return Ok(());
     }
     if md.is_dir() {
-        return copies.brings_within((src, &md), dst, |copies| {
-            copy_folder(src, dst, &md, copies)
-        });
+        return copies.brings_within((src, &md), dst, |copies| copy_folder(src, dst, &md, copies));
     }
     // A new file is made at `dst` itself, in a folder that was looked at.
     if !free {
@@ -317,6 +316,9 @@ fn copy_file(
             return copied.map_err(|e| named::copying(e, src, &at));
         }
         let opened = fs::OpenOptions::new().write(true).open(&at);
+        if opened.is_err() && again::is_brought(src, was, &at, old) {
+            return Ok(());
+        }
         opened.map_err(|e| {
             let why = format!("'{}' can't be replaced: {e}", brief(&at));
             io::Error::new(e.kind(), why)
