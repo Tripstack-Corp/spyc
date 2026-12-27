@@ -697,6 +697,12 @@ control bytes preserve working reports. An input rejected by the PTY queue
 cannot change report authority. Identified pending Codex questions retain their
 existing correlated completion/new-report recovery rules.
 
+A bare `Esc` to a Claude whose vim prompt is in INSERT mode only leaves that
+mode, so it retires nothing; `Shift-Esc`, `^a Esc` and `^c` do in any mode. When
+the `working` report of a turn that a hook opened runs out, the dot goes by
+output, but the `Esc` guard still takes the turn for running until a newer
+report or an interrupt (`src/pane/tabs/esc.rs`).
+
 A closed pane retires live reports, scrape attention and pending question
 recovery, and stops using output timing to drive activity. Diagnostics show
 `process-exit` as the source and retain the final output timestamp. Its last received report remains in diagnostics as no longer

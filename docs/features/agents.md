@@ -432,10 +432,17 @@ To interrupt on purpose:
 Everywhere else `Esc` goes through: in INSERT mode, with `/vim` off, when Claude isn't
 working, and in other agents' tabs. So `Esc` still answers a permission question.
 
+If you press `Esc` twice in INSERT mode, or hold it down, the first one leaves INSERT mode and
+spyc holds back the rest. A tool that shows nothing for many minutes makes no difference: spyc
+holds `Esc` back until Claude's turn ends. After you answer a question, though, it may go by
+what Claude shows, and `Esc` goes through once that has been quiet for two seconds.
+
 spyc learns the mode from its status line for Claude, so this works only with spyc's hooks
 installed ([Agent orchestration](../AGENT_ORCHESTRATION.md)). Without them, every `Esc` goes
 through. The mode reaches spyc a moment late, so an `Esc` right after `i` can still be held
-back. To turn this off, set `claude_esc_guard = false` under `[pane]`.
+back. Just after `^d` or `:upgrade`, spyc doesn't know the mode until Claude next updates its
+status line, so every `Esc` goes through. To turn this off, set `claude_esc_guard = false`
+under `[pane]`.
 
 ## Agent image gallery — what you actually pasted
 

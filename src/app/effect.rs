@@ -378,6 +378,7 @@ pub(super) fn clear_blocked_for_input(
     input: &PaneInput,
     recovery: Option<&mut crate::agent::codex_recovery::CodexRecovery>,
 ) {
+    let leaves_insert = super::esc_guard::follow_prompt(info, input);
     if !input.settles_prompt() {
         return;
     }
@@ -392,11 +393,11 @@ pub(super) fn clear_blocked_for_input(
             .as_ref()
             .is_some_and(|report| report.status == status)
     };
-    if !question_waiting
-        && input.interrupts_agent()
-        && reported(info, crate::pane::AgentActivity::Working)
-    {
-        info.reported = None;
+    if input.interrupts_agent() && !leaves_insert {
+        info.esc.interrupted();
+        if !question_waiting && reported(info, crate::pane::AgentActivity::Working) {
+            info.reported = None;
+        }
     }
     // A new prompt takes over from the background work the agent is waiting
     // on. An interrupt does not: it stops nothing that is running in the

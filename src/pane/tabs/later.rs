@@ -77,6 +77,7 @@ impl TabInfo {
         }
         self.later.done_early = done && self.turn_open;
         self.note_question(&report, event, facts);
+        self.esc.reported();
         self.reported = Some(report);
     }
 

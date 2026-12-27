@@ -146,7 +146,7 @@ impl App {
                 AgentKind::Claude | AgentKind::Agy
             )
         {
-            entry.info.statusline = Some((statusline, Timestamp::now()));
+            entry.info.land_statusline(statusline, Timestamp::now());
         }
     }
 
