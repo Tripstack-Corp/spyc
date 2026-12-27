@@ -153,7 +153,9 @@ fn a_closed_projects_late_start_isnt_taken_for_the_next_ones() {
             eventually("the tab to land", || {
                 pass(app);
                 most = most.max(running(dir.path()).len());
+                // Landed, its program may have yet to note its start.
                 !tabs(app).active().starting()
+                    && (most > 0 || tabs(app).active_info().shown_label().ends_with(']'))
             });
         }
         let label = opened.then(|| tabs(app).active_info().shown_label());
