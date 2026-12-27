@@ -469,6 +469,26 @@ fn a_gzips_own_name_and_time_are_kept() {
     assert_eq!(now[10..18], *b"pkg.tar\0");
 }
 
+/// `bgzip` gives the length of each part in its header (the field `BC`), and a reader
+/// that goes by it would stop inside the part a write makes, or read past it.
+#[test]
+fn a_written_gzip_says_nothing_of_the_old_ones_length() {
+    use std::io::Write as _;
+    let mut gz = flate2::GzBuilder::new()
+        .filename("pkg.tar")
+        .extra(&b"BC\x02\0\x34\x12"[..])
+        .write(Vec::new(), flate2::Compression::default());
+    gz.write_all(GNU_DOT).unwrap();
+    let was = gz.finish().unwrap();
+    assert_eq!(was[3], 4 | 8, "premise: it has an extra field and a name");
+    let now = written_with("pkg.tar.gz", &was, |journal, staging| {
+        replace(journal, staging, "a.txt");
+    })
+    .unwrap();
+    assert_eq!(now[3], 8, "it has a name and nothing else");
+    assert_eq!(now[10..18], *b"pkg.tar\0");
+}
+
 // --- 8 and 9. what spyc says ---
 
 #[test]
