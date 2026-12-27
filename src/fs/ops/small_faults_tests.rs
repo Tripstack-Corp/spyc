@@ -131,6 +131,25 @@ fn a_copy_made_again_goes_past_the_links_it_brought() {
     assert_eq!(fs::read_to_string(two.to("a")).unwrap(), "newer");
 }
 
+/// Both lead to one file, and neither is the other. A move onto what the link leads to
+/// is still refused, or that file would go.
+#[test]
+fn a_link_picked_itself_is_copied_again() {
+    let two = Two::new();
+    let link = two.at("link");
+    symlink(two.from("a"), &link).unwrap();
+    for _ in 0..2 {
+        copy_selection_to(&[&link], &two.at("to")).unwrap();
+    }
+    assert_eq!(fs::read_link(two.at("to/link")).unwrap(), two.from("a"));
+    let onto_it = two.from("link");
+    fs::rename(two.from("a"), &onto_it).unwrap();
+    fs::remove_file(&link).unwrap();
+    symlink(&onto_it, &link).unwrap();
+    assert!(move_selection_to(&[&link], &two.at("d")).is_err());
+    assert_eq!(fs::read_to_string(&onto_it).unwrap(), "a");
+}
+
 /// Another link or a file there isn't replaced, and which it is is said.
 #[test]
 fn a_link_that_meets_something_else_leaves_it_and_names_it() {

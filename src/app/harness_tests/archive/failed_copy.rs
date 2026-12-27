@@ -87,6 +87,20 @@ fn of_several_files_those_that_arrived_are_pending() {
     });
 }
 
+/// An archive holds no pipe, and a write would wait to read one.
+#[test]
+fn a_pipe_is_refused_by_what_it_is() {
+    each(|app, archive, how| {
+        let pipe = fifo(archive, FIFO);
+        let mut both = std::fs::File::options();
+        let _open = both.read(true).write(true).open(&pipe).unwrap();
+        let (copy, files) = started_of(app, archive, pipe);
+        let why = copy.copy(&files, &mut Vec::new()).unwrap_err();
+        assert!(why.contains("a named pipe"), "{how}: {why}");
+        assert!(!in_staging(app, archive, FIFO), "{how}");
+    });
+}
+
 /// Two files of one name, from two folders, have one place there: the second went over
 /// the first, and both were counted.
 #[test]

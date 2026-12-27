@@ -980,6 +980,46 @@ mod tests {
         assert!(a.exists(), "copy leaves the source in place");
     }
 
+    /// A folder with a socket in it isn't whole there, and stays picked. What is picked
+    /// after it is copied.
+    #[test]
+    fn a_copy_goes_past_what_it_leaves_out_and_says_so() {
+        let work = tempdir().unwrap();
+        let [folder, dest] = ["d", "dest"].map(|name| work.path().join(name));
+        for at in [&folder, &dest] {
+            std::fs::create_dir(at).unwrap();
+        }
+        let _socket = std::os::unix::net::UnixListener::bind(folder.join("s")).unwrap();
+        let after = write_file(work.path(), "z.txt", "zeta");
+        let pairs = [&folder, &after].map(|at| (at.clone(), dest.clone()));
+        let ops = [
+            FileOp::Copy {
+                paths: vec![folder.clone(), after.clone()],
+                dest: dest.clone(),
+            },
+            FileOp::RenameEach {
+                pairs: pairs.to_vec(),
+                is_move: false,
+            },
+        ];
+        for op in ops {
+            let (FileOutcome::Copied {
+                arrived, result, ..
+            }
+            | FileOutcome::RenamedEach {
+                arrived, result, ..
+            }) = run_file_op(op)
+            else {
+                panic!("expected a copy");
+            };
+            let why = result.unwrap_err();
+            assert!(why.contains("d/s") && why.contains("a socket"), "{why}");
+            assert_eq!(arrived, [after.clone()]);
+            assert_eq!(std::fs::read(dest.join("z.txt")).unwrap(), b"zeta");
+            std::fs::remove_file(dest.join("z.txt")).unwrap();
+        }
+    }
+
     #[test]
     fn move_op_relocates_files() {
         let work = tempdir().unwrap();
