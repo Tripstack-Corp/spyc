@@ -90,7 +90,7 @@ impl Pane {
             self.hold(Held::Paste(text.to_owned()));
             return Ok(());
         }
-        self.send_paste_now(text, self.bracketed_paste_enabled())
+        self.send_paste_now(text, self.marks_a_paste())
     }
 
     /// Whether the program wants pastes marked, when this pane knows: not
@@ -171,7 +171,7 @@ impl Pane {
                     preview_bytes(&bytes),
                 ));
             }
-            self.settle_who_asked();
+            self.note_sent(&bytes);
             self.host.write_all(&bytes)?;
         }
         Ok(())
@@ -192,7 +192,7 @@ impl Pane {
                 preview_bytes(bytes),
             ));
         }
-        self.settle_who_asked();
+        self.note_sent(bytes);
         self.host.write_all(bytes)
     }
 
@@ -233,11 +233,11 @@ impl Pane {
             let sent = match held {
                 Held::Key(key) => self.send_key_now(key),
                 Held::Bytes(bytes) => self.send_bytes_now(&bytes),
-                Held::Paste(text) => self.send_paste_now(&text, self.bracketed_paste_enabled()),
+                Held::Paste(text) => self.send_paste_now(&text, self.marks_a_paste()),
                 // The marks were on just now, or the user sends them as the
                 // mode has it: a mode read again could be off by now.
                 Held::Lines(text) => {
-                    let marked = !self.user_lets_in() || self.bracketed_paste_enabled();
+                    let marked = !self.user_lets_in() || self.marks_a_paste();
                     self.send_paste_now(&text, marked)
                 }
                 Held::Pipe(bytes) => self.host.write_confirmed_pipe(bytes),

@@ -207,6 +207,7 @@ impl Pane {
             replies: Some(host.reply_writer()),
             snapshots: host.snapshot_sink().map(jar::Snapshotter::new),
             program: host.process_id().filter(|_| !host.jarred()),
+            front: host.front(),
             #[cfg(test)]
             waits: Waits::default(),
         };
@@ -706,9 +707,24 @@ struct WorkerOpts {
     /// The pid of the program, a child of this process: `None` in a jar,
     /// whose program is the jar's child.
     program: Option<u32>,
+    /// Who is in front on a PTY of spyc's own ([`Self::in_front_of`]).
+    front: Option<pty_host::native::Front>,
     /// How long each of the worker's waits for output may last, in order.
     #[cfg(test)]
     waits: Waits,
+}
+
+/// Parse `bytes`, read with `front` in front: whether they leave a synchronized
+/// update open, and the replies to them.
+fn parse(parser: &Mutex<PaneEngine>, bytes: &[u8], front: Option<u32>) -> (bool, Vec<u8>) {
+    let mut p = parser
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if front.is_some() {
+        p.modes().read_with_in_front(front);
+    }
+    p.process(bytes);
+    (p.synchronized_update(), p.take_replies())
 }
 
 /// `replies`, unless they answer a jarred pane's replayed tail, whose
@@ -785,6 +801,7 @@ fn parser_worker(
             // The bell: the look at `stop` above is what it asks for.
             Ok(PtyEvent::Bytes(bytes)) if bytes.is_empty() => continue,
             Ok(PtyEvent::Bytes(bytes)) => {
+                let front = opts.in_front_of(&bytes);
                 if let Some(s) = &mut opts.snapshots {
                     s.parsed(bytes.len());
                 }
@@ -792,14 +809,7 @@ fn parser_worker(
                     append_pty_debug(&bytes);
                 }
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut p = parser
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    engine::Engine::process(&mut *p, &bytes);
-                    (
-                        engine::Engine::synchronized_update(&*p),
-                        engine::Engine::take_replies(&mut *p),
-                    )
+                    parse(&parser, &bytes, front)
                 }));
                 let (open, replies) = result.unwrap_or_else(|_| {
                     crate::spyc_debug!(

@@ -336,7 +336,7 @@ Multiple tabs, each running an independent pty:
   never the first thing held, whatever the program asked for: zsh puts them on
   its prompt, while a shell that knows no paste marks (macOS's own bash) reads
   the marks as text and runs the lines.
-- **Pasting lines into a shell** never runs them unasked. zsh, fish and a
+- **Pasting lines into a shell** at its prompt doesn't run them. zsh, fish and a
   recent bash ask for pastes to be marked, so they put the lines on the prompt
   for you to edit. macOS's own bash (3.2), `sh` and `dash` never ask, and any
   shell hasn't yet while it reads its startup files. From those spyc holds the
@@ -344,10 +344,16 @@ Multiple tabs, each running an independent pty:
   marks · ^a > send · ^a Del drop`. Where the tabs leave no room for that, the
   status line says it at each paste and key.
   - They go in by themselves, marked, once the shell asks. Behind a command
-    typed ahead, that is at the prompt after it.
+    typed ahead, that is at the prompt after it. If something else read what
+    you typed, such as a question in a startup file, they wait for `^a >`.
   - What you run from such a shell may ask for marks: vim, the editor of `git
     commit`, a zsh. That says nothing of the shell, so lines pasted once you are
-    back wait again.
+    back wait again. So they do when that program left its marks on: a lost
+    `ssh`, an editor that was killed, a job in the background.
+  - Lines pasted into a zsh, fish or recent bash **while a command runs** go to
+    the terminal at once, as in any terminal. A program that reads them, such as
+    `cat`, gets them. If none does, as with `sleep` or a build, the shell runs
+    them at its next prompt.
   - **^a >** sends them as they are, so the shell runs them, and lets that
     program's later pastes straight in. **^a Del** (Delete, or a Mac laptop's
     delete key) drops them. A click on either does the same.
@@ -361,11 +367,10 @@ Multiple tabs, each running an independent pty:
 
   So it is in an `ssh` tab and an agent's, and behind `sudo`, `env`, `docker
   exec` and the like. A program that is no shell, such as `cat`, gets its paste
-  at once, and so does one spyc doesn't know for a shell. spyc can't tell a
-  shell's asking from that of a program inside its own command substitution
-  (`$(fzf)`), nor one shell from another at the far end of `ssh`, nor a bash 3.2
-  run from a zsh or an editor from what else those run: lines pasted there after
-  marks were asked for once do run.
+  at once, and so does one spyc doesn't know for a shell. Lines pasted into a
+  shell that never asks still run in three places: a bash 3.2 or `sh` run from a
+  zsh or an editor, one at the far end of an `ssh` where another program asked,
+  and one whose own command substitution (`$(fzf)`) did.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")

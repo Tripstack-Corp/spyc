@@ -9,7 +9,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use spyc_jar::proto::Msg;
 
 use super::engine::Engine as _;
-use super::jar::fake::{FakeJar, Heard, host_in_fake_jar};
+use super::held_paste::GONE;
+use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at};
 use super::{Pane, PaneEngine};
 
 /// The tab's shell, and two groups it runs.
@@ -30,7 +31,12 @@ struct Tab {
 
 impl Tab {
     fn new(command: &str) -> Self {
-        let (jar, host) = host_in_fake_jar(SHELL);
+        Self::taken_back(command, 0)
+    }
+
+    /// One whose jar replays its first `replayed` bytes.
+    fn taken_back(command: &str, replayed: usize) -> Self {
+        let (jar, host) = host_in_fake_jar_at(SHELL, replayed as u64);
         let mut pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
         pane.guard_pastes(command);
         let mut tab = Self {
@@ -56,8 +62,8 @@ impl Tab {
         self.pane.drain_output();
     }
 
-    /// The program prints `text`, and the loop has looked.
-    fn prints(&mut self, text: &str) {
+    /// The program prints `text`; the loop hasn't looked.
+    fn printed(&mut self, text: &str) {
         let seen = self.pane.parser_gen.load(Ordering::Acquire);
         self.jar.send(&Msg::Output {
             offset: self.offset,
@@ -67,6 +73,11 @@ impl Tab {
         crate::patience::until("the output parsed", Duration::from_millis(1), || {
             self.pane.parser_gen.load(Ordering::Acquire) > seen
         });
+    }
+
+    /// The program prints `text`, and the loop has looked.
+    fn prints(&mut self, text: &str) {
+        self.printed(text);
         self.pane.drain_output();
     }
 
@@ -232,6 +243,68 @@ fn a_shell_that_asks_over_marks_left_on_has_its_pastes() {
     tab.prints(OFF);
     tab.runs(JOB, "cat");
     assert!(!tab.holds(), "what it runs");
+}
+
+/// `vim x; bash`, the shell never seen between them: with the editor gone, it
+/// ran what follows.
+#[test]
+fn what_follows_a_gone_editor_on_its_line_waits() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, &format!("{ON}editor"));
+    tab.key('q');
+    tab.prints(OFF);
+    GONE.with(|gone| gone.borrow_mut().push(JOB));
+    assert!(tab.holds(), "before the jar has seen who is in front");
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds());
+}
+
+/// The same with a program that was over before spyc looked: the jar said that
+/// it was in front of what it printed.
+#[test]
+fn what_follows_a_program_that_blinked_the_marks_waits() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.fronts(JOB);
+    tab.printed(&format!("{ON}{OFF}"));
+    GONE.with(|gone| gone.borrow_mut().push(JOB));
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds());
+}
+
+/// What a jar replays asks nothing now: a key typed meanwhile doesn't make
+/// marks an editor had on then the shell's.
+#[test]
+fn a_replay_says_nothing_of_who_asked() {
+    let (then, later) = (format!("{ON}editor"), format!("{OFF}bash-3.2$ "));
+    let mut tab = Tab::taken_back("bash", then.len() + later.len());
+    tab.prints(&then);
+    tab.key('l');
+    tab.prints(&later);
+    crate::patience::until("the replay's end", Duration::from_millis(1), || {
+        tab.pane.host.replay_ended()
+    });
+    assert!(tab.holds());
+}
+
+/// Marks a gone program left on stay nobody's in the pane that takes the tab
+/// back, whose jar replays them as on.
+#[test]
+fn marks_left_on_are_nobodys_after_a_take_back() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.runs(JOB, &format!("{ON}far$ "));
+    tab.runs(SHELL, "reset by peer\r\nbash-3.2$ ");
+    let knew = tab.pane.take_held_input();
+    let mut next = Tab::taken_back("bash", ON.len());
+    next.pane.carry_held_input(knew);
+    next.prints(ON);
+    crate::patience::until("the replay's end", Duration::from_millis(1), || {
+        next.pane.host.replay_ended()
+    });
+    assert!(next.holds());
 }
 
 /// A password typed at `ssh` isn't a command typed ahead of the far prompt.

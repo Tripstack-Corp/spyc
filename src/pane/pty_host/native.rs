@@ -20,6 +20,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Weak};
 
 use anyhow::Context;
 use portable_pty::{MasterPty, PtySize};
@@ -39,9 +40,30 @@ const DEFAULT_SIGNALS: [i32; 6] = [
 
 /// A PTY's master, as a host holds it.
 pub(super) struct NativeMaster {
-    fd: OwnedFd,
+    fd: Arc<OwnedFd>,
     tty_name: PathBuf,
     took_writer: Cell<bool>,
+}
+
+/// Who is in front on a PTY of spyc's own, for a thread that doesn't hold it:
+/// it keeps the PTY open no longer than its host does.
+pub(in crate::pane) struct Front(Weak<OwnedFd>);
+
+impl Front {
+    /// The process group in front, while the PTY is open.
+    pub(in crate::pane) fn group(&self) -> Option<u32> {
+        let front = rustix::termios::tcgetpgrp(&*self.0.upgrade()?).ok()?;
+        u32::try_from(front.as_raw_nonzero().get()).ok()
+    }
+}
+
+impl super::PtyHost {
+    /// Who is in front on its PTY; `None` for one in a jar.
+    pub(in crate::pane) fn front(&self) -> Option<Front> {
+        let master: &dyn MasterPty = &*self.master;
+        let master = master.downcast_ref::<NativeMaster>()?;
+        Some(Front(Arc::downgrade(&master.fd)))
+    }
 }
 
 /// Open a PTY of `size`: its master, and its slave for [`spawn`].
@@ -63,7 +85,7 @@ pub(super) fn open(size: PtySize) -> anyhow::Result<(NativeMaster, OwnedFd)> {
     let tty_name = PathBuf::from(OsStr::from_bytes(name.as_bytes()));
     Ok((
         NativeMaster {
-            fd: master,
+            fd: Arc::new(master),
             tty_name,
             took_writer: Cell::new(false),
         },
@@ -80,7 +102,8 @@ pub(in crate::pane) fn for_a_test((rows, cols): (u16, u16)) -> anyhow::Result<(O
         pixel_width: 0,
         pixel_height: 0,
     })?;
-    Ok((master.fd, slave))
+    let fd = Arc::into_inner(master.fd).context("the only handle")?;
+    Ok((fd, slave))
 }
 
 const fn winsize(size: PtySize) -> Winsize {
@@ -373,7 +396,7 @@ mod tests {
     #[test]
     fn both_ends_of_a_pty_are_close_on_exec() {
         let (master, slave) = open(PtySize::default()).expect("open a PTY");
-        for (end, fd) in [("master", &master.fd), ("slave", &slave)] {
+        for (end, fd) in [("master", &*master.fd), ("slave", &slave)] {
             let flags = fcntl_getfd(fd).expect("read the descriptor's flags");
             assert!(
                 flags.contains(FdFlags::CLOEXEC),

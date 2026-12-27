@@ -8,8 +8,8 @@
 //! takes the lock, has the modes set before that output, and a key typed at
 //! it is encoded by them.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::engine::{MouseEncoding, MouseMode};
 
@@ -37,9 +37,6 @@ const ALTERNATE_SCREEN: u32 = 1 << 10;
 const PROGRAM_EVENTS: u32 = 1 << 11;
 const MOUSE_MODE: u32 = 12;
 const MOUSE_ENCODING: u32 = 16;
-/// Not a mode of the moment: how often marks were asked for, in the top byte.
-const ASKS: u32 = 24;
-
 const MOUSE_MODES: [MouseMode; 5] = [
     MouseMode::None,
     MouseMode::Press,
@@ -85,88 +82,142 @@ impl Modes {
     }
 }
 
+/// That marks were asked for (DECSET 2004), so many times in a row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Asking {
+    /// The process group in front as the output that asks was read, if known.
+    pub group: Option<u32>,
+    pub times: u32,
+}
+
+/// The most askings kept for a pane that never looks at them.
+const ASKINGS: usize = 16;
+
+/// The marks asked for since the pane last looked.
+#[derive(Debug, Default)]
+struct Asked {
+    /// The group in front of what is parsed now.
+    front: Option<u32>,
+    /// Askings in the output being parsed, for the publish at its end.
+    noted: u32,
+    askings: Vec<Asking>,
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    word: AtomicU32,
+    /// Held as the word is written, so that a look at both sees one moment.
+    asked: Mutex<Asked>,
+}
+
 /// An engine's [`Modes`] as it last published them, shared with the pane that
 /// hosts it.
 #[derive(Clone, Debug, Default)]
-pub struct SharedModes(Arc<AtomicU32>);
+pub struct SharedModes(Arc<Shared>);
 
 impl SharedModes {
     pub fn get(&self) -> Modes {
-        Modes::unpack(self.0.load(Ordering::Acquire))
+        Modes::unpack(self.0.word.load(Ordering::Acquire))
     }
 
-    /// How often a program has asked for pastes to be marked, and whether they
-    /// are to be now, both as of one moment. The count tells two looks apart
-    /// and no more: it starts at 0, never comes back to it, and wraps.
-    pub fn marks_asked(&self) -> (u8, bool) {
-        let word = self.0.load(Ordering::Acquire);
-        ((word >> ASKS) as u8, word & BRACKETED_PASTE != 0)
+    fn asked(&self) -> MutexGuard<'_, Asked> {
+        (self.0.asked.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether any program has ever asked for pastes to be marked.
-    pub fn asked_for_marks(&self) -> bool {
-        self.marks_asked().0 != 0
+    /// Who has asked for pastes to be marked since this was last taken, the
+    /// earliest first, and whether they are to be now, as of one moment.
+    pub fn take_askings(&self) -> (Vec<Asking>, bool) {
+        let mut asked = self.asked();
+        let on = self.get().bracketed_paste;
+        (std::mem::take(&mut asked.askings), on)
     }
 
-    /// A program has asked for pastes to be marked, though the next publish
-    /// may not show it. For the engine alone, with its lock held.
+    /// `group` was in front as the output parsed next was read.
+    pub fn read_with_in_front(&self, group: Option<u32>) {
+        self.asked().front = group;
+    }
+
+    /// The output being parsed asks for pastes to be marked, as the modes at
+    /// its end may not show. For the engine alone, with its lock held.
     pub fn note_asked(&self) {
-        let word = self.0.load(Ordering::Acquire);
-        self.0.store(one_more_ask(word), Ordering::Release);
+        self.asked().noted += 1;
     }
 
     /// For the engine alone, with its lock held.
     pub fn publish(&self, modes: Modes) {
-        let mut word = self.0.load(Ordering::Acquire);
-        if modes.bracketed_paste && word & BRACKETED_PASTE == 0 {
-            word = one_more_ask(word);
+        let mut asked = self.asked();
+        let turned_on = modes.bracketed_paste && !self.get().bracketed_paste;
+        let times = std::mem::take(&mut asked.noted).max(u32::from(turned_on));
+        if times > 0 {
+            let group = asked.front;
+            match asked.askings.last_mut() {
+                Some(last) if last.group == group => last.times += times,
+                _ => {
+                    if asked.askings.len() == ASKINGS {
+                        asked.askings.remove(0);
+                    }
+                    asked.askings.push(Asking { group, times });
+                }
+            }
         }
-        let asks = word >> ASKS << ASKS;
-        self.0.store(modes.pack() | asks, Ordering::Release);
+        self.0.word.store(modes.pack(), Ordering::Release);
+        drop(asked);
     }
-}
-
-fn one_more_ask(word: u32) -> u32 {
-    let asks = ((word >> ASKS) as u8).checked_add(1).unwrap_or(1);
-    word & !(0xff << ASKS) | u32::from(asks) << ASKS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A program that turned the marks off again has still asked for them.
-    #[test]
-    fn marks_once_asked_for_stay_asked_for() {
-        let shared = SharedModes::default();
-        shared.publish(Modes::default());
-        assert!(!shared.asked_for_marks());
-        for bracketed_paste in [true, false] {
-            shared.publish(Modes {
-                bracketed_paste,
-                ..Modes::default()
-            });
-            assert!(shared.asked_for_marks());
-            assert_eq!(shared.get().bracketed_paste, bracketed_paste);
-        }
+    fn publish(shared: &SharedModes, bracketed_paste: bool) {
+        shared.publish(Modes {
+            bracketed_paste,
+            ..Modes::default()
+        });
     }
 
-    /// Each time the marks go on counts, and none leaves the count at 0.
+    /// Each time the marks go on counts once, noted within the output or not,
+    /// and is told once, by the group in front.
     #[test]
-    fn each_asking_for_marks_changes_the_count() {
+    fn each_asking_for_marks_is_told_once_by_who_was_in_front() {
         let shared = SharedModes::default();
-        for _ in 0..300 {
-            let (before, _) = shared.marks_asked();
-            for bracketed_paste in [true, true, false] {
-                shared.publish(Modes {
-                    bracketed_paste,
-                    ..Modes::default()
-                });
-                let (asks, on) = shared.marks_asked();
-                assert_eq!(on, bracketed_paste);
-                assert_eq!(asks, before.checked_add(1).unwrap_or(1));
+        publish(&shared, false);
+        assert_eq!(shared.take_askings(), (vec![], false));
+        for (group, noted, on) in [
+            (Some(1), 0, true),
+            (Some(1), 1, true),
+            (Some(1), 2, false),
+            (Some(2), 1, true),
+            (Some(2), 0, true),
+        ] {
+            shared.read_with_in_front(group);
+            for _ in 0..noted {
+                shared.note_asked();
             }
+            assert!(!shared.asked().askings.iter().any(|a| a.group > group));
+            publish(&shared, on);
         }
+        let asking = |group, times| Asking {
+            group: Some(group),
+            times,
+        };
+        let told = vec![asking(1, 4), asking(2, 1)];
+        assert_eq!(shared.take_askings(), (told, true));
+        assert_eq!(shared.take_askings(), (vec![], true));
+    }
+
+    /// Askings nobody looks at don't pile up; the latest stay.
+    #[test]
+    fn the_askings_of_a_pane_never_looked_at_stay_few() {
+        let shared = SharedModes::default();
+        for group in 1..100 {
+            shared.read_with_in_front(Some(group));
+            publish(&shared, true);
+            publish(&shared, false);
+        }
+        let (askings, _) = shared.take_askings();
+        assert_eq!(askings.len(), ASKINGS);
+        assert_eq!(askings.last().unwrap().group, Some(99));
     }
 
     /// Every mode comes back as it went in, and alone.

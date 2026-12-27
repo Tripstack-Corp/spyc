@@ -175,6 +175,14 @@ impl Snapshotter {
         link.gate.passes(parsed_to)
     }
 
+    /// The process group the jar said was in front of the bytes parsed next.
+    pub fn in_front(&self) -> Option<u32> {
+        let group = (self.sink.0.offsets.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .front_at(self.parsed);
+        (group != 0).then_some(group)
+    }
+
     /// `n` more bytes were parsed.
     pub fn parsed(&mut self, n: usize) {
         self.parsed += n as u64;

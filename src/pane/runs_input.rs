@@ -113,6 +113,21 @@ pub(super) fn runs_its_input(command: &str) -> bool {
     simple_commands(command).is_some_and(|all| all.iter().any(|words| runs(words)))
 }
 
+/// Whether `command` leaves its tab to a shell that runs here, so that a line
+/// typed first is that shell's to read: not at the far end of `ssh`, nor behind
+/// `sudo`, which may ask for a password.
+pub(super) fn runs_a_shell_here(command: &str) -> bool {
+    if command.trim().is_empty() {
+        return true;
+    }
+    let last = simple_commands(command).and_then(|all| all.into_iter().rfind(|w| !w.is_empty()));
+    last.is_some_and(|words| {
+        let own = |w: &&String| is_assignment(w) || w.as_str() == "exec";
+        let words = &words[words.iter().take_while(own).count()..];
+        (words.first()).is_some_and(|first| SHELLS.contains(&program(first))) && runs(words)
+    })
+}
+
 /// The simple commands of `line` that read the terminal, each as its words
 /// with their quotes gone: all but those a pipe feeds. A redirection of a
 /// command's input is its word `<`. `None` for a line spyc can't read.
@@ -357,7 +372,24 @@ fn agent_runs(words: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::runs_its_input;
+    use super::{runs_a_shell_here, runs_its_input};
+
+    #[test]
+    fn a_line_typed_first_is_read_by_a_shell_that_runs_here() {
+        for (command, here) in [
+            ("", true),
+            ("zsh", true),
+            ("FOO=1 exec /bin/bash -l", true),
+            ("cd /tmp && zsh", true),
+            ("ssh far", false),
+            ("sudo -i", false),
+            ("claude", false),
+            ("zsh -c cat", false),
+            ("zsh; ssh far", false),
+        ] {
+            assert_eq!(runs_a_shell_here(command), here, "{command:?}");
+        }
+    }
 
     #[test]
     fn a_shell_runs_what_it_reads_unless_it_is_given_a_command() {

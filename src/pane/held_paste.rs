@@ -24,9 +24,9 @@
 //! ([`super::who_asked`]).
 //!
 //! That is for a paste to come. Lines that wait already go in only while the
-//! marks are on: a shell's first asking can be over as spyc sees it, turned
-//! off for a command typed ahead, and lines sent then would be read at the
-//! next prompt as typed.
+//! marks are on, at a prompt that has read all that was typed ahead of them: a
+//! shell's first asking can be for such a command, over at once, and lines sent
+//! then would go to that command, or be read at the next prompt as typed.
 //!
 //! Who asked, and that the user let the tab's pastes in, goes on to the pane
 //! that takes the tab back ([`Knew`]).
@@ -34,8 +34,9 @@
 use std::fmt;
 
 use super::Pane;
+use super::modes::Asking;
 use super::pty_host::ProgramEnd;
-use super::runs_input::runs_its_input;
+use super::runs_input::{runs_a_shell_here, runs_its_input};
 use super::send::Held;
 use super::who_asked::WhoAsked;
 
@@ -63,8 +64,8 @@ pub(super) struct Pastes {
     /// The program runs what it reads.
     guarded: bool,
     knew: Knew,
-    /// The count of askings at the last look ([`super::modes`]).
-    asks_seen: u8,
+    /// What was parsed before the next look is a jar's replay.
+    replayed: bool,
     /// What the user is to be told ([`Pane::take_input_notes`]).
     notes: Vec<String>,
 }
@@ -123,21 +124,44 @@ fn lines_of(text: &[u8]) -> usize {
     ended + usize::from(!matches!(text.last(), None | Some(b'\n' | b'\r')))
 }
 
+#[cfg(not(test))]
+use super::kitty::group_alive as group_runs;
+
+/// A test's groups are numbers of its own: all run but those it says have gone.
+#[cfg(test)]
+fn group_runs(group: u32) -> bool {
+    !GONE.with(|gone| gone.borrow().contains(&group))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static GONE: std::cell::RefCell<Vec<u32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl Pane {
     /// Note what `command`, just started here or taken back, does with a paste.
     pub(super) fn guard_pastes(&mut self, command: &str) {
         self.pastes.guarded = runs_its_input(command);
+        self.pastes.replayed = self.host.adopted();
+        (self.pastes.knew.who).runs_a_shell(runs_a_shell_here(command));
     }
 
     /// Whether the paste `text` would run by itself, as things are: the marks
-    /// are off, who is in front hasn't asked for them, and the user hasn't
-    /// said to send it.
+    /// are off, or on for another program than the one in front, which isn't let
+    /// in without them either, and the user hasn't said to send it.
     pub(super) fn would_run(&self, text: &str) -> bool {
         self.pastes.guarded
             && !self.user_lets_in()
-            && !self.bracketed_paste_enabled()
-            && !self.pastes.knew.who.lets_in()
+            && !self.takes_a_paste()
             && text.contains(['\n', '\r'])
+    }
+
+    /// Whether who is in front takes a paste as text: at a prompt with its marks
+    /// on, or let in without them.
+    fn takes_a_paste(&self) -> bool {
+        let who = &self.pastes.knew.who;
+        who.lets_in() || (self.bracketed_paste_enabled() && who.at_its_prompt())
     }
 
     /// Whether the user has said to send this program's pastes as they are.
@@ -148,27 +172,47 @@ impl Pane {
     /// Note who is in front and what was asked for since the last look. Not
     /// before the replay is read: it is told of now, not of what is replayed.
     pub(super) fn look_who_asked(&mut self) {
-        if !self.pastes.guarded || self.starting || !self.host.replay_ended() {
+        if !self.pastes.guarded || self.starting {
+            return;
+        }
+        if !self.host.replay_ended() {
+            self.pastes.replayed = true;
             return;
         }
         // The marks first: the jar names who is in front ahead of what that
         // program printed, so what is read next is as new as they are.
-        let (asks, on) = self.modes.marks_asked();
-        let front = self.foreground_pgrp();
-        let program = self.process_id();
+        let (mut askings, on) = self.modes.take_askings();
+        let seen = (self.process_id(), self.foreground_pgrp());
         let pastes = &mut self.pastes;
-        let asked = asks != pastes.asks_seen;
-        if pastes.knew.who.look(program, front, asked, on) {
-            pastes.asks_seen = asks;
+        // What a jar replays says that the marks are on, not who asks now.
+        if std::mem::take(&mut pastes.replayed) {
+            let asked = !askings.is_empty() && !pastes.knew.who.knows_whose_marks();
+            askings = Vec::from_iter(asked.then_some(Asking {
+                group: None,
+                times: 1,
+            }));
         }
+        pastes.knew.who.look(seen, (&askings, on), group_runs);
     }
 
-    /// Something is about to be sent: with the marks on, it says who asked.
-    pub(super) fn settle_who_asked(&mut self) {
-        if self.pastes.knew.who.unsettled() && self.bracketed_paste_enabled() {
-            let front = self.foreground_pgrp();
-            self.pastes.knew.who.sent_with_marks_on(front);
+    /// `bytes` are about to be sent: with the marks on, that says who asked, and
+    /// with them off a line typed ahead of the prompt.
+    pub(super) fn note_sent(&mut self, bytes: &[u8]) {
+        if !self.pastes.guarded || self.pastes.knew.who.lets_in() {
+            return;
         }
+        self.look_who_asked();
+        let ends = bytes.iter().filter(|b| matches!(b, b'\r' | b'\n'));
+        let lines = u32::try_from(ends.count()).unwrap_or(u32::MAX);
+        let (front, on) = (self.foreground_pgrp(), self.bracketed_paste_enabled());
+        self.pastes.knew.who.sent(front, lines, on);
+    }
+
+    /// Whether a paste is marked as it goes: the marks are on, and not left on
+    /// by another program than the one in front.
+    pub(super) fn marks_a_paste(&self) -> bool {
+        let who = &self.pastes.knew.who;
+        self.bracketed_paste_enabled() && (who.marks_are_its_own() || who.lets_in())
     }
 
     /// What this pane knows for the pane that takes its place.
@@ -183,11 +227,18 @@ impl Pane {
         self.pastes.knew.allowed |= earlier.allowed;
     }
 
+    /// Whether lines that waited go in now: the marks are on, for the shell the
+    /// lines were pasted at rather than what was typed ahead of them.
+    fn lines_may_go(&self) -> bool {
+        let who = &self.pastes.knew.who;
+        self.bracketed_paste_enabled() && who.at_its_prompt() && !who.was_typed_ahead()
+    }
+
     /// Whether `held` is a paste that waits for marks.
     pub(super) fn waits_for_marks(&self, held: &Held) -> bool {
         match held {
             Held::Paste(text) => self.would_run(text),
-            Held::Lines(_) => !self.user_lets_in() && !self.bracketed_paste_enabled(),
+            Held::Lines(_) => !self.user_lets_in() && !self.lines_may_go(),
             _ => false,
         }
     }

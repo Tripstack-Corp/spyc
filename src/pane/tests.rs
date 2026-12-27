@@ -108,6 +108,7 @@ fn quiet(sync_timeout: std::time::Duration) -> super::WorkerOpts {
         replies: None,
         snapshots: None,
         program: None,
+        front: None,
         waits: super::Waits::default(),
     }
 }

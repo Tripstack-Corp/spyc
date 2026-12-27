@@ -425,11 +425,11 @@ pub(super) fn read_frames(
         match got {
             Ok(Some(Msg::Output { offset, bytes: b })) => {
                 let end = offset + b.len() as u64;
-                let jumped = link
-                    .offsets
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .hand(offset, b.len() as u64);
+                let jumped = {
+                    let mut offsets = link.offsets.lock().unwrap_or_else(PoisonError::into_inner);
+                    offsets.front_is(link.fg.load(Ordering::Relaxed));
+                    offsets.hand(offset, b.len() as u64)
+                };
                 if jumped && pane_gone(bytes.send(vec![RESYNC])) {
                     break;
                 }
