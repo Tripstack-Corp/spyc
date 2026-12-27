@@ -134,11 +134,15 @@ impl Tabs {
     /// in order and apart; those that part one tab become one.
     ///
     /// [laid out]: Self::laid_out
-    pub fn in_the_tabbed(self, text: &str, places: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    pub fn in_the_tabbed(
+        self,
+        text: &str,
+        places: impl Iterator<Item = (usize, usize)>,
+    ) -> impl Iterator<Item = (usize, usize)> {
         let mut chars = text.chars().peekable();
         let (mut at, mut column, mut drawn) = (0, 0, 0);
         // The start of the character byte `to` is in, or the end of it.
-        let mut upto = |to: usize, its_end: bool| {
+        let mut upto = move |to: usize, its_end: bool| {
             while let Some(&c) = chars.peek() {
                 let cells = self.takes(c, column);
                 let bytes = if c == '\t' { cells } else { c.len_utf8() };
@@ -153,10 +157,8 @@ impl Tabs {
             at
         };
         places
-            .iter()
-            .map(|&(from, to)| (upto(from, false), upto(to, true)))
+            .map(move |(from, to)| (upto(from, false), upto(to, true)))
             .filter(|(from, to)| from < to)
-            .collect()
     }
 
     /// The cells of a tab at column `at`.

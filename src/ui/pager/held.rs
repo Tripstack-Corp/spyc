@@ -3,7 +3,7 @@
 
 use ratatui::text::{Line, Span};
 
-use super::{DisplayOnly, Hit, PagerView, Search};
+use super::{DisplayOnly, PagerView, Search};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a closed view whose text was let go of needs to be shown again.
@@ -17,7 +17,7 @@ pub struct LetGo {
 
 /// The bytes the heap gives for an allocation of `bytes`: macOS and glibc both
 /// deal in sixteens.
-const fn heap(bytes: usize) -> usize {
+pub(super) const fn heap(bytes: usize) -> usize {
     bytes.next_multiple_of(16)
 }
 
@@ -52,7 +52,7 @@ impl PagerView {
             of_lines(fold.lines.capacity(), fold.lines.iter()) + of_blocks(&fold.mermaid_blocks)
         });
         let hits = match &self.search {
-            Search::Active { matches, .. } => heap(matches.capacity() * size_of::<Hit>()),
+            Search::Active { matches, .. } => matches.held(),
             _ => 0,
         };
         let kept = heap(self.md_kept.capacity() * size_of::<usize>());

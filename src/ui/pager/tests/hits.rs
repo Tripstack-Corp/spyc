@@ -24,3 +24,78 @@ fn a_search_with_very_many_hits_holds_little_and_counts_them_all() {
     view.cancel_search();
     assert_eq!(view.held(), before);
 }
+
+/// The list answers as a plain one of the same hits does, however it was put
+/// together: hits of a line and of many, near each other and far, added one at
+/// a time, cut and joined.
+#[test]
+fn a_list_of_hits_is_the_plain_list_of_them() {
+    use super::super::hits::Hits;
+    let mut seed = 7_u64;
+    let mut next = |below: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((seed >> 33) % below) as usize
+    };
+    let mut some = |n: usize| {
+        let (mut line, mut from) = (0, 0);
+        let hit = |_| {
+            if next(3) == 0 {
+                line += next(400);
+                from = 0;
+            }
+            from += [0, 1, 200, 70_000][next(4)];
+            let bytes = (from, from + [0, 1, 5, 300][next(4)]);
+            Hit { line, bytes }
+        };
+        let mut hits: Vec<Hit> = (0..n).map(hit).collect();
+        hits.sort_by_key(|hit| (hit.line, hit.bytes.0));
+        hits
+    };
+    let same = |hits: &Hits, plain: &[Hit]| {
+        assert_eq!(hits.len(), plain.len());
+        assert_eq!(hits.is_empty(), plain.is_empty());
+        assert_eq!(hits.last(), plain.last().copied());
+        assert!(hits.iter().eq(plain.iter().copied()));
+        assert_eq!(hits.get(plain.len()), None);
+        for i in (0..plain.len()).step_by(37).chain([255, 256, 257]) {
+            assert_eq!(hits.get(i), plain.get(i).copied(), "{i}");
+            assert!(hits.from(i).eq(plain.iter().skip(i).copied()), "{i}");
+            let Some((line, byte)) = plain.get(i).map(Hit::place) else {
+                continue;
+            };
+            for place in [(line, byte), (line, byte + 1), (line + 1, 0), (0, 0)] {
+                let at = plain.partition_point(|hit| hit.place() < place);
+                assert_eq!(hits.from_place(place), at, "{place:?}");
+                let ahead = plain.iter().position(|hit| hit.place() >= place);
+                assert_eq!(hits.nearest(place, false), ahead.unwrap_or(0));
+                let behind = plain.iter().rposition(|hit| hit.place() <= place);
+                assert_eq!(hits.nearest(place, true), behind.unwrap_or(plain.len() - 1));
+            }
+        }
+    };
+    for n in [0, 1, 2, 255, 256, 257, 512, 1500] {
+        for cut in [0, 1, 200, 256, 300, 512, 1499, 9999] {
+            let mut plain = some(n);
+            let mut hits: Hits = plain.iter().copied().collect();
+            same(&hits, &plain);
+            plain.truncate(cut);
+            hits.truncate(cut);
+            same(&hits, &plain);
+            let lines = plain.last().map_or(0, |hit| hit.line + 1);
+            let later = some(cut.min(700));
+            hits.append(later.iter().copied().collect(), lines);
+            plain.extend(later.into_iter().map(|hit| Hit {
+                line: hit.line + lines,
+                ..hit
+            }));
+            same(&hits, &plain);
+            let end = Hit {
+                line: plain.last().map_or(3, |hit| hit.line + 200),
+                bytes: (9, 12),
+            };
+            hits.push(end);
+            plain.push(end);
+            same(&hits, &plain);
+        }
+    }
+}

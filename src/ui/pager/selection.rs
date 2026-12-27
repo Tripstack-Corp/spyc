@@ -615,7 +615,10 @@ impl PagerView {
         } = &mut self.search
         {
             let lines = &self.lines;
-            matches.retain(|hit| lines.get(hit.line).is_some_and(|line| hit.is_in(line)));
+            *matches = matches
+                .iter()
+                .filter(|hit| lines.get(hit.line).is_some_and(|line| hit.is_in(line)))
+                .collect();
             if *cursor >= matches.len() {
                 *cursor = matches.len().saturating_sub(1);
             }

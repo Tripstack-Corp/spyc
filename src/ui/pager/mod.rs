@@ -15,6 +15,7 @@ mod construct;
 mod display_only;
 mod held;
 pub mod held_keys;
+mod hits;
 mod layout;
 pub mod outline;
 mod place;
@@ -45,7 +46,7 @@ enum Search {
     /// `N` against it.
     Active {
         query: String,
-        matches: Vec<Hit>,
+        matches: hits::Hits,
         cursor: usize,
         backward: bool,
     },

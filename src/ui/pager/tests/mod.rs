@@ -480,39 +480,47 @@ fn title_header_prepended_when_include_true() {
 
 // ── backward search (`?`) and direction-aware n/N ─────────────
 
+fn hits_at(lines: &[usize]) -> super::hits::Hits {
+    let hit = |line: &usize| Hit {
+        line: *line,
+        bytes: (0, 0),
+    };
+    lines.iter().map(hit).collect()
+}
+
 #[test]
 fn select_match_forward_picks_first_at_or_after_anchor() {
-    let m = [5usize, 15, 25];
+    let m = hits_at(&[5, 15, 25]);
     // Anchor below the first match → the first match.
-    assert_eq!(PagerView::select_match(&m, 0, false), 0);
+    assert_eq!(m.nearest((0, 0), false), 0);
     // Anchor exactly on a match → that match (stays put).
-    assert_eq!(PagerView::select_match(&m, 15, false), 1);
+    assert_eq!(m.nearest((15, 0), false), 1);
     // Anchor between matches → the next one down.
-    assert_eq!(PagerView::select_match(&m, 16, false), 2);
+    assert_eq!(m.nearest((16, 0), false), 2);
     // Anchor past the last match → wraps to the first.
-    assert_eq!(PagerView::select_match(&m, 99, false), 0);
+    assert_eq!(m.nearest((99, 0), false), 0);
 }
 
 #[test]
 fn select_match_backward_picks_last_at_or_before_anchor() {
-    let m = [5usize, 15, 25];
+    let m = hits_at(&[5, 15, 25]);
     // Anchor past the last match → the last match.
-    assert_eq!(PagerView::select_match(&m, 99, true), 2);
+    assert_eq!(m.nearest((99, 0), true), 2);
     // Anchor exactly on a match → that match.
-    assert_eq!(PagerView::select_match(&m, 15, true), 1);
+    assert_eq!(m.nearest((15, 0), true), 1);
     // Anchor between matches → the previous one up.
-    assert_eq!(PagerView::select_match(&m, 14, true), 0);
+    assert_eq!(m.nearest((14, 0), true), 0);
     // Anchor above the first match → wraps to the last.
-    assert_eq!(PagerView::select_match(&m, 0, true), 2);
+    assert_eq!(m.nearest((0, 0), true), 2);
 }
 
 #[test]
 fn select_match_single_match_always_lands_on_it() {
-    let m = [7usize];
-    assert_eq!(PagerView::select_match(&m, 0, false), 0);
-    assert_eq!(PagerView::select_match(&m, 100, false), 0);
-    assert_eq!(PagerView::select_match(&m, 0, true), 0);
-    assert_eq!(PagerView::select_match(&m, 100, true), 0);
+    let m = hits_at(&[7]);
+    assert_eq!(m.nearest((0, 0), false), 0);
+    assert_eq!(m.nearest((100, 0), false), 0);
+    assert_eq!(m.nearest((0, 0), true), 0);
+    assert_eq!(m.nearest((100, 0), true), 0);
 }
 
 /// Matches at lines 5/15/25; a view scrolled into the middle.

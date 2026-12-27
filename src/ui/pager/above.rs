@@ -13,7 +13,7 @@ use ratatui::text::Line;
 use super::layout::partition_lines_static;
 use super::scroll_search::hits_in;
 use super::tall::Inside;
-use super::{DisplayOnly, Hit, PagerView, Search};
+use super::{DisplayOnly, PagerView, Search};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a view has yet to get.
@@ -72,10 +72,7 @@ impl PagerView {
         {
             let mut all = hits_in(&lines, query, tabs);
             *cursor += all.len();
-            all.extend(matches.iter().map(|hit| Hit {
-                line: hit.line + n,
-                ..*hit
-            }));
+            all.append(std::mem::take(matches), n);
             *matches = all;
         }
         self.lines.reserve(n);
@@ -180,15 +177,12 @@ impl PagerView {
         else {
             return;
         };
-        let is_that_way = |hit: &Hit| {
-            let place = hit.place();
-            if *backward {
-                place <= top
-            } else {
-                place >= top
-            }
+        let one_is_that_way = if *backward {
+            matches.get(0).is_some_and(|hit| hit.place() <= top)
+        } else {
+            matches.last().is_some_and(|hit| hit.place() >= top)
         };
-        if matches.is_empty() || (self.more_above && !matches.iter().any(is_that_way)) {
+        if matches.is_empty() || (self.more_above && !one_is_that_way) {
             return;
         }
         self.go_to_the_first_hit(self.height_or_a_guess());

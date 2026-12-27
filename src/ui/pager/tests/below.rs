@@ -172,7 +172,7 @@ fn other_text_under_a_search_and_a_place_in_a_line_is_drawn() {
     let Search::Active { matches, .. } = &view.search else {
         panic!("the search is on in the other side");
     };
-    assert_eq!(matches[0].bytes, (2, 4));
+    assert_eq!(matches.get(0).map(|hit| hit.bytes), Some((2, 4)));
 
     // Now deep in the line, and its text is replaced as a task's output is.
     view.toggle_markdown();

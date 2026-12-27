@@ -7,7 +7,7 @@ use ratatui::text::Line;
 use super::above::LOADING_ABOVE;
 use super::scroll_search::hits_in;
 use super::tall::Inside;
-use super::{DisplayOnly, Hit, PagerView, Search, VisualKind, VisualSelection};
+use super::{DisplayOnly, PagerView, Search, VisualKind, VisualSelection};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a view has yet to get.
@@ -100,11 +100,8 @@ impl PagerView {
             ..
         } = &mut self.search
         {
-            matches.truncate(matches.partition_point(|hit| hit.line < above));
-            matches.extend(hits_in(&lines, query, tabs).into_iter().map(|hit| Hit {
-                line: hit.line + above,
-                ..hit
-            }));
+            matches.truncate(matches.from_place((above, 0)));
+            matches.append(hits_in(&lines, query, tabs), above);
             *cursor = (*cursor).min(matches.len().saturating_sub(1));
         }
         self.lines.extend(lines);
