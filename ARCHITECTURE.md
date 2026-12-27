@@ -9,13 +9,15 @@ For a per-module file index, see `AGENTS.md`. For forward plans, see
 - [Panes](docs/architecture/panes.md): a hosted program's PTY and engine.
 - [The jar](docs/architecture/jar.md): the `spyc-jar` process.
 - [Jarred tabs](docs/architecture/jarred-tabs.md): spyc's side of a jar.
+- [What a jar promises](docs/JAR_PROTOCOL.md), in brief, with its [requirements](docs/architecture/jars/requirements.md), [lifetime](docs/architecture/jars/lifetime.md), [who may connect](docs/architecture/jars/security.md), [version 1's format](docs/architecture/jars/wire-v1.md) and [decisions](docs/architecture/jars/decisions.md).
+- [Tab states](docs/architecture/tab-states.md): a tab's states and what `^a R`, `^a x`, `:q`, `^d` and a crash do in each.
 - [Sessions](docs/architecture/sessions.md): save, restore, prune, process identity, and jars no spyc owns.
 - [Handover](docs/architecture/handover.md): `^d`, `:upgrade`, `:detach`, `:attach`, `spyc attach`, and a crash.
 - [MCP](docs/architecture/mcp.md): spyc's MCP server and its proxy.
 - [Agent integration](docs/architecture/agent-integration.md): the hosted agents: status, homes, telemetry and wiring.
 - [Frame](docs/architecture/frame.md): the file view, the pager and git.
 - [State](docs/architecture/state.md): what spyc keeps on disk.
-- [Remote hosts](docs/architecture/remote.md): spyc's ssh connection to a host, and its store there.
+- [Remote hosts](docs/architecture/remote.md): spyc's ssh connection to a host, its store and its tabs there.
 - [Archives](docs/architecture/archive.md): archive mounts.
 - [Build](docs/architecture/build.md): the build and its vendored archive.
 

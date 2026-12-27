@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 use spyc_jar::client::{Client, Sender};
 use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role};
@@ -34,7 +34,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, copy_program, pty_command, spawn_on, write_program};
+use fork_lock::{Fork, copy_program, openpty_unforked, pty_command, spawn_on, write_program};
 
 #[path = "handover_faults/panics.rs"]
 mod panics;
@@ -91,6 +91,8 @@ mod restart;
 #[path = "handover_faults/foreground.rs"]
 mod foreground;
 
+#[path = "handover_faults/about_to_keep.rs"]
+mod about_to_keep;
 #[path = "handover_faults/kept_for_later.rs"]
 mod kept_for_later;
 
@@ -153,8 +155,14 @@ mod left_for_later;
 #[path = "handover_faults/release.rs"]
 mod release;
 
+#[path = "handover_faults/answered_first.rs"]
+mod answered_first;
+
 #[path = "handover_faults/ended_tab.rs"]
 mod ended_tab;
+
+#[path = "handover_faults/refute_wait.rs"]
+mod refute_wait;
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -803,14 +811,13 @@ impl Spyc {
         vars: &[(&str, &str)],
         closable: bool,
     ) -> Self {
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 120,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap_or_else(|e| panic!("no PTY for spyc: {e:#}"));
+        let pair = openpty_unforked(PtySize {
+            rows: 30,
+            cols: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap_or_else(|e| panic!("no PTY for spyc: {e:#}"));
         let mut cmd = if closable {
             // Not `exec`: the shell stays its session's leader, the one a
             // closed terminal sends `SIGHUP`, and spyc its foreground child.

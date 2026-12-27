@@ -332,13 +332,19 @@ impl App {
         // SideBySide is the product default for diff/show.
         let layout = DiffLayout::SideBySide;
         let (width, ctx) = (git_view_body_width(false), self.render_ctx(false));
-        std::thread::spawn(move || {
+        let thread = crate::threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             let look = |content: &GitViewContent| colouring::look(content, layout, width, &ctx);
             let payload = build_payload(kind, look, &worker_progress);
             drop(cooking);
             let _ = tx.send(payload);
             final_wake();
         });
+        if let Err(e) = started {
+            let why = crate::threads::refused(&e);
+            self.state.flash_error(format!("git: {why}"));
+            return;
+        }
         self.runtime.project_mut().pending_git_view = Some(PendingGitView {
             id,
             rx,
@@ -380,7 +386,7 @@ impl App {
     /// every tick from the run loop alongside `drain_pager_stream`. Returns
     /// true when something changed so the caller can redraw.
     pub(crate) fn drain_pending_git_view(&mut self) -> bool {
-        if self.cancel_closed_git_view_loader() {
+        if self.cancel_closed_git_view_loader() || self.help_covers_git_view_loader() {
             return false;
         }
         // Peek the worker's result without holding the borrow across the mutate.

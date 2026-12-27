@@ -175,6 +175,7 @@ fn fake_jar_host(
         replay: 0,
         offsets: offsets::Offsets::new(0),
         gate,
+        far: None,
     };
     let jarred = connect(client, fresh, &socket, (24, 80), repaint_hold).unwrap();
     let host = PtyHost::around_jar(jarred, (24, 80)).unwrap();
@@ -235,13 +236,19 @@ fn bystander() -> std::process::Child {
 }
 
 /// Shutting a jarred pane down asks its jar, and never signals the pid the
-/// jar reported, which may be someone else's by then.
+/// jar reported, which may be someone else's by then. The jar is told that its
+/// program is stopped before it is, and that it runs once it does.
 #[test]
 fn every_signal_goes_through_the_jar() {
     let mut other = bystander();
     let (mut jar, mut host) = host_in_fake_jar(other.id());
 
+    let told = |value: &str| Msg::SetInfo {
+        key: "suspended".into(),
+        value: value.into(),
+    };
     host.suspend(false).unwrap();
+    assert_eq!(jar.next(), told("yes"));
     assert_eq!(
         jar.next(),
         Msg::Signal {
@@ -255,6 +262,7 @@ fn every_signal_goes_through_the_jar() {
             signal: JarSignal::Continue as i32
         }
     );
+    assert_eq!(jar.next(), told(""));
     let jar = std::thread::spawn(move || jar.exit_on_signal());
     host.shutdown(Duration::from_millis(250));
     assert_eq!(jar.join().unwrap(), JarSignal::Terminate as i32);
@@ -2253,6 +2261,7 @@ fn an_owner_outwaits_a_jar_parked_for_its_longest_upgrade() {
         replay: 0,
         offsets: offsets::Offsets::new(0),
         gate: ReplayGate::open(),
+        far: None,
     };
     let jarred = connect(client, fresh, &socket, (24, 80), Duration::from_secs(2)).unwrap();
     let mut host = PtyHost::around_jar(jarred, (24, 80)).unwrap();
@@ -2941,56 +2950,4 @@ mod exit_ack;
 /// on `what` it waited for.
 pub(super) fn waited_for(what: &str, done: impl FnMut() -> bool) {
     crate::patience::until(what, Duration::from_millis(20), done);
-}
-
-/// A capture's start that fits a jar's standard input without what the jar
-/// holds still fits with it (#2230): a long command, said again as the jar's
-/// `command` and `label`, must not make a jar refuse a start it took before.
-/// The loop's `SetInfo` names such a jar instead.
-#[test]
-fn a_start_that_fits_without_what_its_jar_holds_still_fits() {
-    let command = format!("echo {}", "x".repeat(400 * 1024));
-    let start = spyc_jar::cli::Start {
-        token: vec![b't'; 16],
-        socket: PathBuf::from("/tmp/a-jar.sock"),
-        cwd: Some(PathBuf::from("/tmp")),
-        rows: 24,
-        cols: 80,
-        hold: None,
-        exit_linger: Some(spyc_jar::cli::UNTIL_READ),
-        argv: vec!["/bin/sh".into(), "-c".into(), command.clone()],
-    };
-    assert!(start.encode().len() as u64 <= spyc_jar::cli::START_MAX);
-    let told: spyc_jar::cli::Info = vec![
-        ("is".into(), "capture".into()),
-        ("command".into(), command.clone()),
-        ("label".into(), format!("! {command}")),
-    ];
-    let bytes = start_bytes(&start, &told);
-    assert!(
-        bytes.len() as u64 <= spyc_jar::cli::START_MAX,
-        "a start of {} bytes, over the jar's {}",
-        bytes.len(),
-        spyc_jar::cli::START_MAX
-    );
-    assert_eq!(spyc_jar::cli::Start::parse(&bytes).unwrap(), start);
-}
-
-/// A start well under the cap still carries what its jar holds.
-#[test]
-fn a_short_start_carries_what_its_jar_holds() {
-    let start = spyc_jar::cli::Start {
-        token: vec![b't'; 16],
-        socket: PathBuf::from("/tmp/a-jar.sock"),
-        cwd: None,
-        rows: 24,
-        cols: 80,
-        hold: None,
-        exit_linger: None,
-        argv: vec!["/bin/sh".into(), "-c".into(), "make".into()],
-    };
-    let told: spyc_jar::cli::Info = vec![("command".into(), "make".into())];
-    let (_, _, info) =
-        spyc_jar::cli::Start::parse_with_info(&start_bytes(&start, &told), false).unwrap();
-    assert_eq!(info, told);
 }

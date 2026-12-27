@@ -13,7 +13,7 @@ fn an_upgrade_asked_with_no_newer_install_is_refused_before_it_starts() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
-        let answer = app.execute_mcp_command(McpCommand::Upgrade);
+        let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
         assert!(
             matches!(&answer, McpResponse::Error { message } if message.contains("no newer spyc")),
             "{answer:?}"
@@ -42,7 +42,7 @@ fn refused_in_place(what: &str, open: impl FnOnce(&mut App, &std::path::Path)) {
         app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
         open(&mut app, &dir);
         let why = format!("{what} runs outside a jar and would end");
-        let answer = app.execute_mcp_command(McpCommand::Upgrade);
+        let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
         assert!(
             matches!(&answer, McpResponse::Error { message } if *message == format!("upgrade: {why}")),
             "{answer:?}"
@@ -116,12 +116,18 @@ impl Giver {
         drop(child.stdin.take());
         child.wait().expect("wait for cat");
     }
+
+    /// Its process ends. No other test's giver runs before this drops, so what is
+    /// asked of spyc until then is asked with none running.
+    fn goes(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
 }
 
 impl Drop for Giver {
     fn drop(&mut self) {
-        drop(self.0.stdin.take());
-        let _ = self.0.wait();
+        self.goes();
     }
 }
 
@@ -156,7 +162,7 @@ fn stand_in_tab(app: &mut App, dir: &std::path::Path, jar: crate::pane::jar::Jar
 
 /// The upgrade was refused, its answer naming `what`, and none is pending.
 fn refused_for(app: &mut App, what: &str) {
-    let answer = app.execute_mcp_command(McpCommand::Upgrade);
+    let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
     assert!(
         matches!(&answer, McpResponse::Error { message }
             if message.contains(what) && message.contains("still being taken back")),
@@ -167,7 +173,7 @@ fn refused_for(app: &mut App, what: &str) {
 
 /// The upgrade was taken up.
 fn taken_up(app: &mut App) {
-    let answer = app.execute_mcp_command(McpCommand::Upgrade);
+    let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
     assert!(matches!(answer, McpResponse::Ok { .. }), "{answer:?}");
     assert!(std::mem::take(&mut app.runtime.upgrade_pending));
 }
@@ -183,13 +189,14 @@ fn an_upgrade_waits_for_a_tab_taken_back_while_its_giver_runs() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let mut app = behind_in_its_own_jar(tmp.path());
-        let giver = Giver::new();
+        let mut giver = Giver::new();
         starting_tab(&mut app, tmp.path(), None);
         taken_up(&mut app);
         starting_tab(&mut app, tmp.path(), Some(&tmp.path().join("j.sock")));
         refused_for(&mut app, "the tab sh");
-        drop(giver);
+        giver.goes();
         taken_up(&mut app);
+        drop(giver);
     });
 }
 
@@ -199,15 +206,16 @@ fn an_upgrade_waits_for_a_task_taken_back_while_its_giver_runs() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let mut app = behind_in_its_own_jar(tmp.path());
-        let giver = Giver::new();
+        let mut giver = Giver::new();
         app.restore_tasks(&[crate::state::sessions::SavedTask {
             title: "make".into(),
             cmd_display: "make".into(),
             jar_socket: tmp.path().join("t.sock"),
         }]);
         refused_for(&mut app, "task 1");
-        drop(giver);
+        giver.goes();
         taken_up(&mut app);
+        drop(giver);
     });
 }
 
@@ -264,12 +272,13 @@ fn an_upgrade_waits_while_an_earlier_giver_runs() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let mut app = behind_in_its_own_jar(tmp.path());
-        let giver = Giver::new();
+        let mut giver = Giver::new();
         giver.then_one_that_has_gone();
         starting_tab(&mut app, tmp.path(), Some(&tmp.path().join("j.sock")));
         refused_for(&mut app, "the tab sh");
-        drop(giver);
+        giver.goes();
         taken_up(&mut app);
+        drop(giver);
     });
 }
 

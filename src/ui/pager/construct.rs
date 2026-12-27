@@ -26,6 +26,7 @@ impl PagerView {
             show_times: true,
             show_whitespace: false,
             tab_width: 4,
+            tab_stops: None,
             saveable: false,
             full_width: false,
             fit_to_content: false,

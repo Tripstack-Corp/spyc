@@ -121,7 +121,8 @@ impl Collector {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
         let worker_binding = binding.clone();
-        std::thread::spawn(move || {
+        let thread = crate::threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             let path = match &worker_binding {
                 Binding::Codex(b) => find_pinned(&b.codex_home, &b.thread_id, &worker_cancelled),
                 Binding::Claude(b) => {
@@ -147,6 +148,11 @@ impl Collector {
                 notify(wake.as_ref());
             }
         });
+        // Its end of `ready` went with it, which [`Self::take`] reads as a watch
+        // that failed.
+        if let Err(e) = started {
+            crate::spyc_debug!("agent HUD: {}", crate::threads::refused(&e));
+        }
         Self {
             binding,
             ready,

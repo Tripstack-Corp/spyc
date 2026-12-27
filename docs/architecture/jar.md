@@ -2,6 +2,10 @@
 
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): the `spyc-jar` process.
 
+This page is for changing the jar: why its code is as it is. What a jar is and
+promises is in [the jar's overview](../JAR_PROTOCOL.md) and the pages it links
+to, among them [version 1's format](jars/wire-v1.md).
+
 ## A jar's upgrade keeps its sockets in a holder
 
 <!-- SPYC-TRAP: jar-upgrade-holder -->

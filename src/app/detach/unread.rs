@@ -6,7 +6,9 @@
 //! `:detach project` and `:detach tab` refuse. A program seen to read gets time
 //! to finish before the jars are let go ([`App::wait_for_reads`]); one that
 //! reads slowly may not be seen to, and is left as one that reads nothing is,
-//! and named.
+//! and named. What was typed into a tab on another host whose link failed never
+//! went, and is asked about the same (#2182), and so is what spyc holds for a tab
+//! it is taking back (#2535, #1448), or held as the tab's jar went for good.
 
 use std::time::{Duration, Instant};
 
@@ -38,36 +40,62 @@ fn may_lose(unread: &[String]) -> Option<String> {
 }
 
 /// The first of `tabs` that holds lines for its program, or else with input
-/// still on its way, as [`may_lose`] says it.
+/// still on its way, as [`may_lose`] says it, or with some that never went,
+/// said once: that is lost whether the tab moves or
+/// not, so asking again goes ahead.
 pub(in crate::app) fn unread_tab(tabs: &[TabEntry]) -> Option<String> {
     if let Some(held) = tabs.iter().find_map(super::super::held_lines::held_by) {
         return Some(held);
     }
-    let on_its_way = |e: &&TabEntry| e.pane.host.input_on_its_way() || e.pane.holds_a_paste();
-    let tab = tabs.iter().find(on_its_way)?;
-    may_lose(&[format!("the tab {}", tab.info.shown_label())])
+    let of = |tab: &TabEntry| format!("the tab {}", tab.info.shown_label());
+    if let Some(tab) = tabs.iter().find(|e| e.input_waits()) {
+        return may_lose(&[of(tab)]);
+    }
+    let (tab, bytes) = (tabs.iter()).find_map(|e| Some((e, e.undelivered_unsaid()?)))?;
+    Some(never_went(&of(tab), bytes))
+}
+
+/// That `bytes` typed into `tab` never went for sure, and how to go on.
+pub(in crate::app) fn never_went(tab: &str, bytes: usize) -> String {
+    let bytes = crate::pane::jar::bytes_of(bytes);
+    format!("{bytes} typed into {tab} may not have reached its program; again goes on without")
 }
 
 impl App {
-    /// The lines tabs hold for their programs, then the programs in jars that
-    /// haven't read all their input, and the tabs that hold a paste for theirs
-    /// while they are taken back, in words.
+    /// The programs in jars that haven't read all their input, in words: a tab
+    /// on another host included whose link has kept some from it, and one spyc
+    /// holds some for while it takes the tab back.
     pub(in crate::app) fn unread_input(&self) -> Option<String> {
-        let tabs = self.runtime.every_tab_set();
-        let holding = (tabs.flat_map(|(_, tabs)| tabs.tabs()))
-            .filter(|e| e.pane.holds_a_paste() && e.pane.lines_held().is_none())
-            .map(|e| e.info.shown_label());
-        let mut waiting: Vec<String> = holding.collect();
-        for program in unread(self.jar_hosts()) {
-            if !waiting.contains(&program) {
-                waiting.push(program);
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        let mut names: Vec<String> = tabs
+            .filter(|e| e.undelivered_input() > 0 || e.pane.holds_input())
+            .filter(|e| e.pane.lines_held().is_none())
+            .map(|e| e.info.shown_label())
+            .collect();
+        for name in unread(self.jar_hosts()) {
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
-        let all: Vec<String> = [self.held_everywhere(), may_lose(&waiting)]
+        let all: Vec<String> = [self.held_everywhere(), may_lose(&names)]
             .into_iter()
             .flatten()
             .collect();
         (!all.is_empty()).then(|| all.join("; "))
+    }
+
+    /// [`Self::unread_input`] as a refusal: what never went is said once, or a
+    /// tab whose jar has gone for good would refuse until it is closed.
+    pub(super) fn unread_or_unsaid(&self) -> Option<String> {
+        let mut tabs = self.runtime.every_tab_set();
+        tabs.find_map(|(_, t)| unread_tab(t.tabs()))
+            .or_else(|| self.unread_in_jars())
+    }
+
+    /// [`Self::unread_input`] for a session let go where nobody need be there to
+    /// answer: what never went is `unread_tab`'s to say, once.
+    pub(in crate::app) fn unread_in_jars(&self) -> Option<String> {
+        may_lose(&unread(self.jar_hosts()))
     }
 
     /// Before the jars are let go: wait until every program has read what was

@@ -111,10 +111,13 @@
 # deprecated, and goes in 3.1.
 # jars = true
 # preview_pasted_images = true
-# Native strip for Codex, Claude Code and Antigravity tabs, off by default. Your own config
-# files only, not a repo's; no agent setting is changed. Runtime control: :agent hud off|compact|full;
-# :agent hud info.
-# agent_hud = "off"
+# Strip under Codex, Claude Code and Antigravity tabs: "full" is four rows, "compact" two and
+# "off" none. Read from your own config files only, not a repo's; no agent setting is changed.
+# :agent hud off|compact|full chooses for the session, in every project; :agent hud info says
+# where its facts come from. Unset, it is full where that leaves the agent 14 rows, else compact
+# or none, and none in a pane under 50 columns. "full" set here differs: it leaves the agent only
+# 6 rows, and shows in a narrow pane too.
+# agent_hud = "full"
 # When a Claude Code tab's plan windows (5h, 7d) reset: "clock" is your local
 # time (3:40pm, Thu 9am); "countdown" is the time left (2h05m), and redraws
 # the strip each time it ticks over.

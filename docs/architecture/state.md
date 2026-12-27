@@ -48,6 +48,10 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   an attacker can plant in a cloned repo takes part. Written at socket
   start, rewritten when a root moves, removed on cleanup; a crashed
   spyc's is swept at the next start.
+- `mcp-<pid>.token` — what `spyc attach -d` sends that spyc to have the
+  session handed over (`mcp::let_go`), only while it runs in no session jar.
+  Owner-private, made at socket start, removed on cleanup and swept as the
+  sidecar is; the spyc compares with its copy in memory, never this file.
 - `mcp-<pid>.restarting` — that spyc is between its images: an upgrade in
   place left it as the old image's socket went, and the new image, which
   keeps the pid, removes it once it answers `spyc/behind`. `spyc attach`

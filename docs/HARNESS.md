@@ -322,9 +322,16 @@ conversation started inside a shell isn't the shell's to resume.
 | agent | resume mechanism |
 |---|---|
 | **claude** | spyc spawns fresh, then **types `/resume <id>` into stdin** once the banner settles. The `--resume` CLI flag has a mount-crash regression, so the stdin route is deliberate, not a workaround for convenience. |
-| **codex** | baked into the spawn command — `codex resume <uuid>`, or `resume --last`. The uuid comes from the tab's *pinned* rollout claim, not from codex's exit banner, so a tab that was still running at quit resumes exactly too. |
+| **codex** | baked into the spawn command — `codex resume <uuid>`. The uuid comes from the tab's *pinned* rollout ([how spyc tells](#which-rollout-is-a-codex-tabs)), not from codex's exit banner, so a tab that was still running at quit resumes exactly too. With no uuid it starts fresh and says so: `--last`, the directory's last conversation, may be another tab's. `/resume` in codex, or `codex resume`, picks one. |
 | **agy** | baked into the spawn command — `--conversation <uuid>` for the conversation pinned to the tab: the one its status hook reported, or the one a `--conversation` launch named. With no pin, or a conversation agy never wrote, the tab restores as a fresh `agy`: `--continue` would resume the workspace's newest conversation, which another tab may own. |
-| **zot** | `--continue`. spyc doesn't capture a specific session path yet, so restore always continues the most recent. |
+| **zot** | the session its command names, by `-s NAME` or `--session PATH`. zot tells spyc no session of its own, so any other tab starts fresh and says so: `--continue`, the directory's last session, may be another tab's. `/sessions` in zot, or `zot --resume`, picks one. |
+
+A command you write with `codex resume --last` or `zot --continue` runs as
+written the first time. A later restore or `^a R` leaves that out: codex goes
+back to the conversation spyc has matched to its tab since, if it has, and zot
+starts fresh. When spyc can't rebuild a line with `--last`, one with an option it
+doesn't know say, a restore keeps the tab unopened and `^a R` starts nothing. A
+wrapper's command (`[[pane.tab]] agent`) always runs as you wrote it.
 
 A claude, agy or zot tab whose command gives it a prompt or runs it once, with
 no conversation spyc knows to be its own, isn't started: `^a R` starts it
@@ -446,6 +453,8 @@ Autosave and quit preserve those entries for a later retry, including when all
 live panes have been closed. If every saved tab is refused, the current tabs
 and session identity stay intact.
 
+### Which rollout is a codex tab's
+
 **A resumed codex session appends to its original rollout file and leaves
 `session_meta` frozen at the original creation time.** So a rollout created a
 month ago can be the live one, and its recorded start time tells you nothing
@@ -453,9 +462,47 @@ about which session is current — only the file's mtime does.
 
 That is why identifying "which rollout belongs to this pane" is genuinely hard,
 and why two codex panes in the same directory is the case that breaks it. See
-**#230**; the fix ranks a *fresh* pane by start-time proximity (its rollout
-necessarily starts when the pane does) while keeping mtime primary for a
-resume-without-id, because those are opposite tells.
+**#230**. codex's status hooks, once you trust them in codex, tell spyc a tab's
+session, and so does a `codex resume <uuid>` command. For any other tab spyc has
+only the two times of each rollout, and it uses one only where it can be one
+tab's:
+
+- **A rollout begun while a tab ran** is that tab's when no other codex tab
+  there, open or since closed, could have begun it. A tab already in a session
+  is taken to stay in it. So codex tabs opened one at a time, each given its
+  first prompt before the next opens, each get their own. Two that wait side by
+  side get none.
+- **A rollout written again since a tab started** is that tab's, however you
+  opened it, when no other codex tab was there at that write, the rollout is the
+  only one that fits and none was begun there meanwhile. That is how spyc
+  follows `/resume` and `codex resume --last`, also into the session of a tab
+  you have closed, and a first prompt in a tab taken back from its jar. While
+  another tab may have written the older rollout, the tab gets none, and no later
+  rollout either.
+- **A sub-agent's rollout**, from `/review` for one, is no tab's. codex says in
+  its first line that another session began it.
+
+**A tab with no session known starts fresh at the next restore and says so.**
+A wrong session would be worse. An idle codex tab therefore keeps spyc from
+knowing the session of one opened beside it, for as long as the idle one stays
+open. Trust the hooks to avoid all of this.
+
+What the times can't show (#2736):
+
+- **A codex in a terminal, or in another spyc, in the same directory.** While
+  just one of your tabs there has no session yet, one that codex begins, or an
+  older one it goes on in, looks like the tab's, and the tab keeps it after its
+  own first prompt. In a copied session, spyc leaves out the sessions the copy's
+  record names as the original's. It can't leave out one the record doesn't
+  name, such as one the original began later.
+- **A `/new`, or a second `/resume`, in a tab without hooks.** spyc keeps the
+  first session it matched to the tab, and may take the new one for a waiting
+  tab's.
+- **A codex started in a shell tab.** spyc doesn't look for its program once it
+  has left, so its session is given to no other tab.
+
+If a hook later names a session spyc had matched to another tab, the other tab
+gives it up.
 
 ### Codex question-tool recovery
 
@@ -678,7 +725,7 @@ CLI execution or fresh onboarding acceptance.
 
 ### Native Codex HUD checks
 
-Enable `:agent hud compact`, then `full`; `off` is the default. The strip follows
+`full` is the default; try `:agent hud compact` and `off` too. The strip follows
 the active live Codex tab and leaves its native composer within the resized
 child. [Configuration and source semantics](config/agent-hud.md#agent-hud--pane-agent_hud)
 explain unknown values, freshness and the home-only preference.
@@ -691,14 +738,14 @@ For a local acceptance round:
    home's metrics. Resume/fork should acquire their own pinned identity.
 2. Try compact/full/off, narrow and short frames, pane zoom, both status positions,
    preview/second columns, top pagers and lower scrollback. Full collapses to two
-   rows before hiding; every visible strip leaves six child rows. Check Unicode
+   rows before hiding; a mode named leaves six child rows, the default 14. Check Unicode
    repository/branch labels and monochrome attention.
 3. Type, paste, use the native question/composer and click in the child. HUD rows
    never send mouse input to it. Start a drag and change the strip: the pane keeps
    its rect until the release. Resize the terminal instead: the held grid cancels
    and its drag/release tail stays consumed.
 4. Hide/close the pane, change to a different agent or open a fullscreen image.
-   Collection stops; returning creates a fresh generation. `:agent hud info`
+   Collection stops, and the image tells the agent no new size; returning creates a fresh generation. `:agent hud info`
    reports the pinned home/thread, availability and per-source freshness. A
    missing or ambiguous bounded lookup needs a strip toggle to retry.
 5. Leave a completed tab quiet after finite freshness expiry. Use `:activity` to check
@@ -712,7 +759,8 @@ They do not establish native CLI or fresh hook-trust acceptance.
 ### Claude Code HUD checks
 
 The same strip follows a Claude Code tab once its status hooks report a session;
-until then it reads `awaiting metrics`. For a local round:
+until then its rows say what they will hold, or `awaiting metrics` under a mode you named.
+For a local round:
 
 1. Open two Claude Code tabs at the same working directory. Their session
    suffixes, context and session totals follow the active tab.

@@ -1,6 +1,7 @@
 //! A new image that took over an upgrade and couldn't resume holds what it
-//! was handed, rather than lose the program with itself (`JAR_PROTOCOL.md` →
-//! "Upgrading: where each check runs", the new image's containment).
+//! was handed, rather than lose the program with itself
+//! (`docs/architecture/jars/wire-v1.md` → "Upgrading: where each check runs",
+//! the new image's containment).
 //!
 //! What crossed the `exec` stays open: the PTY master, drained so the
 //! program never blocks on a full terminal; the listener; and every

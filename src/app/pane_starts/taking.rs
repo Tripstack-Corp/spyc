@@ -54,6 +54,27 @@ impl Taking {
         }
     }
 
+    /// Whether this takes a program back, or starts nothing.
+    pub(super) const fn only_takes_back(&self) -> bool {
+        match self {
+            Self::Start { back_only, .. } => *back_only,
+            Self::Native(..) => false,
+            Self::Retake(..) => true,
+        }
+    }
+
+    /// The saved tab this start restores, no restart's.
+    pub(super) fn restored(&self) -> Option<&SavedTab> {
+        match self {
+            Self::Start {
+                restoring,
+                replacing: None,
+                ..
+            } => restoring.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The replaced tab's own connection to the jar this start ends first.
     pub(super) const fn own(&self) -> Option<&jar::OwnLink> {
         match self {

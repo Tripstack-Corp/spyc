@@ -24,7 +24,8 @@
 //! - its link's end, or its keepalive's.
 //!
 //! A spyc ended by `SIGKILL` or a crash that runs no handler leaves its
-//! masters running (#2278).
+//! masters running until the next spyc to make a connection ends them
+//! (`super::control`).
 
 use std::marker::PhantomData;
 use std::process::{Child, Command};
@@ -64,7 +65,7 @@ const LEFT: &[u8] =
 /// How long a master sent `SIGTERM` has before its group is killed.
 const END_WAIT: Duration = Duration::from_secs(2);
 /// How often a master sent `SIGTERM` is looked at.
-const END_POLL: Duration = Duration::from_millis(10);
+pub(super) const END_POLL: Duration = Duration::from_millis(10);
 
 /// Have `command`, an `ssh`, run in a session of its own, and ask nowhere.
 ///

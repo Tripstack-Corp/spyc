@@ -140,7 +140,10 @@ impl App {
                         .tasks
                         .iter_mut()
                         .find(|t| t.id == on_ok.task_id());
-                    match task.map(|t| t.host.signal(sig).map(|()| t)) {
+                    match task.map(|t| {
+                        t.host.suspended_here();
+                        t.host.signal(sig).map(|()| t)
+                    }) {
                         Some(Ok(t)) => {
                             t.paused = on_ok.paused();
                             self.state.flash_info(on_ok.message());
@@ -238,22 +241,33 @@ impl App {
     }
 
     /// Pane `^z` toggle: stop or continue the group of the program in `tab`. The
-    /// `suspended` flip and its flash already ran in the producer; only signal
-    /// here (a failed kill is rare, as the pid was just read, so flash and let
-    /// the loop survive). SIGSTOP (not SIGTSTP): uncatchable, so Claude can't run
+    /// producer flipped `suspended` and said so; a signal that couldn't go puts
+    /// the tab back as it was, and says why. SIGSTOP (not SIGTSTP): uncatchable, so Claude can't run
     /// its self-suspend handler, which on macOS ends in the false exit. The agent
     /// just freezes; the reader keeps blocking.
     #[cfg(unix)]
     fn signal_pane(&mut self, tab: &str, resume: bool) {
-        let sent = self
+        let Some(entry) = self
             .runtime
             .every_tab_set_mut()
             .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
             .find(|t| t.info.id == tab)
-            .map(|t| t.pane.suspend(resume));
-        if let Some(Err(e)) = sent {
+        else {
+            return;
+        };
+        entry.pane.host.suspended_here();
+        if let Err(e) = entry.pane.suspend(resume) {
+            entry.info.suspended = resume;
+            let (label, still) = (
+                entry.info.shown_label(),
+                if resume {
+                    "still stopped"
+                } else {
+                    "still running"
+                },
+            );
             self.state
-                .flash_error(format!("pane: signal failed: {e:#}"));
+                .flash_error(format!("{label} is {still}: signal failed: {e:#}"));
         }
     }
 

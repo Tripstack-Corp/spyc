@@ -11,8 +11,10 @@
 //! maps index path → displayed path, [`Journal::original_of`] maps back.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+use super::index::inner_of_staged;
 
 /// What a staged file looked like when spyc last wrote it.
 ///
@@ -37,8 +39,8 @@ pub type StagedStats = HashMap<String, StagedStat>;
 /// One pending change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// A file the user brought in. Its bytes live in the staging tree under this
-    /// same path, which is why a later rename never has to move them.
+    /// A file the user brought in. Its bytes stay where they were put in the
+    /// staging tree ([`Journal::place_of`]), whatever it is renamed to later.
     Added { inner: String },
     /// Gone at repack time. Covers the whole subtree when `inner` is a
     /// directory.
@@ -92,6 +94,9 @@ impl Counts {
 #[derive(Debug, Clone, Default)]
 pub struct Journal {
     changes: Vec<Change>,
+    /// Where the bytes of an addition are under the staging root, for each that
+    /// isn't at its own path: a disk may take that for another file's.
+    apart: HashMap<String, PathBuf>,
 }
 
 impl Journal {
@@ -105,6 +110,7 @@ impl Journal {
 
     pub fn clear(&mut self) {
         self.changes.clear();
+        self.apart.clear();
     }
 
     /// True when any rename is pending, which is what forces the listing off its
@@ -116,9 +122,37 @@ impl Journal {
     }
 
     pub fn add(&mut self, inner: impl Into<String>) {
-        self.changes.push(Change::Added {
-            inner: inner.into(),
-        });
+        let inner = inner.into();
+        self.apart.remove(&inner);
+        self.changes.push(Change::Added { inner });
+    }
+
+    /// Add `inner`, whose bytes go at `place` under the staging root.
+    pub fn add_at(&mut self, inner: impl Into<String>, place: PathBuf) {
+        let inner = inner.into();
+        self.add(&inner);
+        if place != Path::new(&inner) {
+            self.apart.insert(inner, place);
+        }
+    }
+
+    /// Where the bytes of the addition `inner` are under the staging root.
+    pub fn place_of(&self, inner: &str) -> PathBuf {
+        let apart = self.apart.get(inner);
+        apart.map_or_else(|| PathBuf::from(inner), Clone::clone)
+    }
+
+    /// Each addition whose bytes aren't at its own path, and where they are.
+    pub fn added_apart(&self) -> impl Iterator<Item = (&str, &Path)> {
+        let apart = self.apart.iter();
+        apart.map(|(inner, place)| (inner.as_str(), place.as_path()))
+    }
+
+    /// The addition whose bytes go at `rel` under the staging root.
+    pub fn addition_at(&self, rel: &Path) -> Option<&str> {
+        let inner = inner_of_staged(rel);
+        let mut additions = self.additions();
+        additions.find(|added| Path::new(added) == inner && self.place_of(added) == rel)
     }
 
     pub fn delete(&mut self, inner: impl Into<String>) {
@@ -254,6 +288,7 @@ impl Journal {
     /// is a folder's.
     /// Returns whether anything was pending.
     pub fn forget_addition(&mut self, inner: &str) -> bool {
+        self.apart.remove(inner);
         let before = self.changes.len();
         // The name it has at each change, from its own addition on.
         let mut current: Option<String> = None;
@@ -664,7 +699,7 @@ pub fn plan_repack(
         steps.push(RepackStep {
             out: journal.effective(added),
             source: StepSource::Staging {
-                rel: PathBuf::from(added),
+                rel: journal.place_of(added),
                 mode: None,
             },
         });

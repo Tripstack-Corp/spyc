@@ -389,6 +389,7 @@ fn resolve_doc(from: &str, name: &str, docs: &BTreeMap<String, String>) -> Optio
 /// nobody links to is found only by someone already looking for it.
 const HUBS: &[(&str, &str)] = &[
     ("docs/architecture/", "ARCHITECTURE.md"),
+    ("docs/architecture/jars/", "docs/JAR_PROTOCOL.md"),
     ("docs/competitive/", "docs/COMPETITIVE_REVIEW.md"),
     ("docs/config/", "CONFIGURATION.md"),
     ("docs/features/", "FEATURES.md"),

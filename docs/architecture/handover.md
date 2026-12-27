@@ -25,10 +25,57 @@ nothing running outside a jar, nothing still being taken back from the spyc
 the session came from, no archive with unwritten changes and no work on the
 user's files, which `:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
 attaches at once (H7). Its wait for the new spyc's socket then only bounds the
-wait. What runs outside a jar would end: an upgrade in place `exec`s the new
+wait. The upgrade ends the socket thread that writes that answer, so the loop
+begins it only on the thread's word that the write has ended (#2697,
+`src/app/detach/upgrade_answer.rs`): written, or failed because whoever asked
+has gone. After 15 s with no word it goes ahead, and `:events` says that the
+answer may not have arrived. `spyc/shutdown` reaches the loop only once it was
+answered, for the same reason. `spyc/detach`, below, waits for no write: an
+asker whose connection ends first looks at the session itself. What runs outside a jar would end: an upgrade in place `exec`s the new
 binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
 in spyc's own jar as in a plain spyc, before anything is saved or let go
 (`App::ends_in_place`).
+
+## A session another terminal has stays there, or is asked for
+
+`spyc attach` finds a session whose spyc ran straight in its terminal by its
+save and its tabs' jars. Its terminal has gone when its spyc's process has and
+a jar says its program runs with no owner: the kernel's hangup ended that spyc.
+`spyc attach` then starts the session's jar itself, as `^d` would have
+(`attach/plain.rs`), the name's lock leaving one of two attaches the owner.
+No silence counts as gone: a hung SSH link, a sleeping computer and a user who
+types nothing look the same from here. So with the terminal there only
+`spyc attach -d` takes the session, by a request to its spyc
+(`mcp::let_go`), which hands over as `^d` does and refuses what `^d` would
+ask about or wait for. The request is acted on or withdrawn, never both: an asker told
+that the loop didn't answer has it withdrawn, so no spyc detaches later, once
+its editor is closed. A spyc in no session jar has no jar to check a token, so
+it makes one of its own, compares with its copy in memory and refuses the four
+requests above as before.
+
+A session in a jar of its own follows the same rule (`attach/takeover.rs`), as
+`screen -r` does: a client its jar names keeps it, and `-d` takes it over. The
+jar is asked before anything is waited for, since the wait could end with
+nothing attached, and again after each wait, as a terminal may attach during
+one; the tabs' SSH agent moves only after the last look, so a refused attach
+takes nothing from the terminal it leaves. A client the jar dropped for silence
+(`owner_left` is `silent`) has the session still: one stopped, or asleep,
+attaches again by itself. A client whose process has ended has not, and the
+jar lets it go in a moment. One just detached is named until it has been sent
+the last frame, so a client seen once is looked at once more before the
+refusal. The jar itself refuses a second owner, so of two attaches at once the
+later is told by it. An older spyc in the new terminal still takes a session
+with no flag: only the jar could stop it, and its protocol has no word for that.
+
+What `-d` would end is told to who asks, since they can't see the terminal it
+leaves: an archive's unwritten changes, a copy still running, input a program
+hasn't read (`App::keeps_its_terminal`).
+
+The terminal it leaves may be the one that hangs, so nothing waits for it to
+read (`terminal::taken`): after a second the writer thread's queue is dropped,
+and what the terminal holds is flushed until the write in hand ends. On Linux
+that write holds every other off, and only a change of the terminal's modes
+wakes it.
 
 ## A handover starts nothing for a tab whose program has ended
 
@@ -39,20 +86,28 @@ In a handover it runs a finished `make deploy` a second time, with no word, as
 3.0.0 and 3.0.1 did. The two are told apart by what those already write: a
 handover's save (`App::save_released`, `App::session_of`) names no pid, since
 it is no running spyc's, and a quit's, a crash's or a periodic one names its
-spyc's (`Manifest::handed_over`). So an `:upgrade` from 3.0.0 or 3.0.1 starts
+spyc's (`Manifest::handed_over`). A spyc started to take a save by its id finishes a
+handover too, whosever pid is in it: `spyc attach` starts it for a session
+whose spyc went with its terminal. So an `:upgrade` from 3.0.0 or 3.0.1 starts
 nothing either. The new spyc's first save has its own pid: a crash before it
 leaves the handover for `spyc -r` to finish by this rule, and one after it is a
 crash like any other.
 
 In a handover (`session_restore/unsent.rs`) a tab saved `ended`, or saved
-`running` with its jar and its program gone since, comes back on a stand-in,
+`running` or `told_to_end` with its jar and its program gone since, comes back on a stand-in,
 `[exit unknown]`. One whose jar is there is only ever taken back
 (`Record::TakingBack`), since its program may end before the jar is asked: a
 restore after a quit starts again what a signal ended (`quit_ended.rs`), and no
 quit sent this one. A jar that still holds an ended program tells its exit and
 shows its last screen; the save has neither, so a tab saved ended shows none. A
-tab caught as it started, or told to end for a `^a R`, comes back as after a
-quit: the person asked for that start.
+tab caught as it started, a `^a R` still ending the program before it included,
+comes back as after a quit: the person asked for that start. One only being
+taken back from its jar, its lease lapsed or an earlier handover not yet done
+with it, is no start (`Taking::only_takes_back`): it is saved `running`, or
+`told_to_end`. A restore after a quit or a crash still under way is one, since
+it starts what has ended. One saved
+`told_to_end` has no start under way: its start failed, or its `^a R` was
+refused, and said so.
 
 ## spyc knows its own jar by where it is
 
@@ -116,8 +171,8 @@ hand under a session's spyc inherits that session's `SPYC_JAR_SOCKET` and is
 refused as well; its parent is a shell, and it runs as a plain spyc.
 
 <!-- SPYC-TRAP: takeover-signals-the-client-now -->
-`spyc attach` takes a session over from the terminal attached to it by
-sending that terminal's client SIGTERM (`src/pane/jar/attach.rs`). The pid is
+`spyc attach -d` takes a session over from the terminal attached to it by
+sending that terminal's client SIGTERM (`src/pane/jar/attach/takeover.rs`). The pid is
 the one the session's jar names as its owner, and it is read after any
 question `spyc attach` asks, not when it lists the sessions: a question can
 wait for minutes, the client it listed can leave meanwhile, and its pid can
@@ -156,6 +211,18 @@ if its last byte was, and otherwise the write failed, so a panic after the
 whole answer went never leaves the loop without its word and keeping a session
 the asker took. A release the socket thread has already given up on when the loop takes
 it (it stopped waiting for the loop) is refused before anything is saved.
+
+The session closes in the terminal that has it, so `:attach project` and
+`:attach tab` ask the user before they ask its spyc
+(`src/app/project_move/take_ask.rs`). The worker looks, by `spyc attach`'s rule
+(`src/pane/jar/attach/takeover.rs`): a client that detached, closed its
+connection or whose process has ended frees the session, one the jar dropped
+for silence has it still, and a jar that doesn't say frees nothing. The look is
+the last thing before `spyc/release`, under the session's handover lock, and is
+made again after a `y`: that yes holds for the spyc, the terminal and the
+numbers of projects and tabs the question showed, or for that same spyc once no
+terminal has it and it holds as many projects. A terminal that attaches between the look and the request isn't
+seen, as the request doesn't say what was; it is told where its session went.
 
 <!-- SPYC-TRAP: handover-ready-before-release -->
 `^d` in a plain spyc and `:upgrade` (`src/app/detach.rs`) do the same before
@@ -215,8 +282,9 @@ then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
 runs on, and owns a moved jar again only through an `:attach`, which has the
 moved spyc let its jars go first. An `:upgrade` in the session's own jar drops
 the pid: the binary installed may be an older build, and is run with none of
-these flags. So it is refused while a tab or task is still being taken back
-from its jar and a spyc the session came from runs (`App::upgrade_too_soon`),
+these flags. So it waits (`app/detach/start_wait.rs`), and `spyc/upgrade` is
+refused after a moment, while a tab or task is still being taken back from its
+jar and a spyc the session came from runs (`App::upgrade_too_soon`),
 or the new image would read a jar that spyc still names as another's and leave
 the tab detached (#2153). Once that spyc has gone the new image knows it for
 gone, so a jar that never answers holds no upgrade up.
@@ -234,7 +302,13 @@ another name. A jar that never answers is waited for with no time limit:
 after a few seconds `^d` says so, and `^d` again ends the start's own jar by
 its pid. Read from a clock instead, a slow welcome, or a jar that bound and
 died before its welcome, was called another session's, and `^d` renamed away
-for nothing. Every start in a sessions
+for nothing. For a `^d` that waited for a tab (`app/detach/at_work.rs`), input
+read while that jar starts is kept and ends the start the same way. Its jar
+running, the worker asks the loop before it lets go of it
+(`StartNotes::keeps`), and the loop looks for input and leaves in one step: no
+later look could end a jar whose spyc had begun to take tabs. Ended then, the
+start returns once the spyc in that jar has gone, so the save this one makes
+next is the last. Every start in a sessions
 directory holds `starting.lock`, a `flock`, from its look at the
 name until then. Two `^d` under one name at once each found the name free,
 each saved its token over the other's, and each took the jar that bound first

@@ -99,6 +99,12 @@ impl PtyHost {
         Some(ran && self.may_run_on())
     }
 
+    /// Whether the program's own exit came, or its jar's word that it ended.
+    pub fn saw_program_end(&self) -> bool {
+        (self.exit_status.as_ref())
+            .is_some_and(|status| !matches!(ProgramEnd::of(status), ProgramEnd::Lost(_)))
+    }
+
     /// Whether the program of a host that was ended may run on: no exit came,
     /// or its jar let spyc go or can't be reached.
     pub fn may_run_on(&mut self) -> bool {
@@ -127,13 +133,16 @@ impl PtyHost {
         } else {
             (JarSignal::Terminate, killed_wait)
         };
-        let Some(pid) = self.child.process_id() else {
+        let pid = self.child.process_id();
+        // A program on another host has no pid here: its jar signals it, and
+        // says when it has ended.
+        if pid.is_none() && self.jar.is_none() {
             // No PID. Best-effort: ask portable-pty to kill the
             // immediate child and move on.
             let _ = self.child.kill();
             self.closed = true;
             return;
-        };
+        }
 
         let _reads_on = self.drop_output();
         #[cfg(unix)]

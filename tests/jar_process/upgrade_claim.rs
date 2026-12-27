@@ -38,7 +38,7 @@ use std::path::Path;
 use spyc_jar::proto::reason;
 
 use super::pause_points::Pause;
-use super::timers::{counting, counting_in, on_call};
+use super::timers::{counting, counting_in, counting_with_the_parked_limit, on_call};
 use super::upgrade::{assert_program_survives, count_on, jar_script, upgrade_answer};
 use super::*;
 
@@ -154,7 +154,7 @@ fn s09_a_validator_that_leaves_its_group_cannot_keep_the_upgrade_claimed() {
 /// nothing answered.
 #[test]
 fn s09_a_parked_validator_that_leaves_its_group_cannot_hold_the_jar_parked() {
-    let (mut jar, mut owner, mut seen) = counting();
+    let (mut jar, mut owner, mut seen) = counting_with_the_parked_limit();
     let calls = jar.dir.path().join("validations");
     let pid = jar.dir.path().join("validator.pid");
     let left = jar.dir.path().join("validator.left");

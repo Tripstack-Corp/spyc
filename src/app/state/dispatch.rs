@@ -369,6 +369,8 @@ impl AppState {
             | PromptKind::LuaRunaway
             | PromptKind::JarlessFallback
             | PromptKind::OlderUpgrade
+            | PromptKind::TakeSession
+            | PromptKind::StartHeld { .. }
             | PromptKind::OrphanJars
             | PromptKind::OrphanJarsDiscard { .. }
             | PromptKind::ArchiveMountConfirm { .. }

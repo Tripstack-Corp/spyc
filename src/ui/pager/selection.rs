@@ -3,10 +3,26 @@
 
 use super::{PagerView, PlacementCursor, Search, VisualKind, VisualSelection};
 
-use super::layout::{char_at, next_word_start, prev_word_start, visual_rows_capped};
+use super::layout::{
+    char_at, line_plain_text, next_word_start, prev_word_start, visual_rows_capped,
+};
+use super::tabs::{TabRule, Tabs};
 use crate::ui::hidden;
+use ratatui::text::Line;
 
 impl PagerView {
+    pub(super) const fn tab_rule(&self) -> TabRule {
+        TabRule {
+            width: self.tab_width,
+            stops: self.tab_stops,
+        }
+    }
+
+    /// How `line`, one of the view's, lays out its tabs.
+    pub(super) fn tabs(&self, line: &Line<'_>) -> Tabs {
+        self.tab_rule().of(line)
+    }
+
     /// True while the user is selecting a line range with `V`.
     pub const fn is_visual(&self) -> bool {
         self.visual.is_some()
@@ -105,19 +121,20 @@ impl PagerView {
         });
     }
 
-    /// Number of characters in `lines[row]` for cursor-clamp math.
+    /// Number of columns in `lines[row]` for cursor-clamp math.
     /// Returns 0 if the row is out of range or empty.
     fn placement_row_len(&self, row: usize) -> usize {
         self.lines.get(row).map_or(0, |l| {
-            l.spans.iter().map(|s| s.content.chars().count()).sum()
+            let chars = l.spans.iter().flat_map(|s| s.content.chars());
+            self.tabs(l).end(chars)
         })
     }
 
-    /// Plain-text content of a line, joined across spans. Used for
+    /// Text of a line, joined across spans, its tabs laid out. Used for
     /// vi-style word motions where styling is irrelevant.
     fn placement_row_text(&self, row: usize) -> String {
         self.lines.get(row).map_or_else(String::new, |l| {
-            l.spans.iter().map(|s| s.content.as_ref()).collect()
+            self.tabs(l).laid_out(&line_plain_text(l)).into_owned()
         })
     }
 
@@ -333,8 +350,9 @@ impl PagerView {
         let mut acc = 0usize;
         let mut new_top = line;
         for i in (0..=line).rev() {
+            let line = &self.lines[i];
             // One row over the budget is enough to know that it doesn't fit.
-            acc += visual_rows_capped(&self.lines[i], body_w, self.tab_width, vh + 1 - acc);
+            acc += visual_rows_capped(line, body_w, self.tabs(line), vh + 1 - acc);
             if acc > vh {
                 break;
             }
@@ -369,7 +387,8 @@ impl PagerView {
     /// joins the rectangular slice (rows × columns), where each
     /// row contributes `line[lo_col..=hi_col]` (character indices,
     /// not display columns) — rows shorter than the range
-    /// contribute their available chars and stop. Returns the
+    /// contribute their available chars and stop. A tab is taken
+    /// whole and once, wherever the range touches it. Returns the
     /// number of rows yanked. The header rule is the same as the
     /// full-buffer yank — when partial-range, the source context
     /// is *more* useful, not less.
@@ -392,17 +411,12 @@ impl PagerView {
             crate::ui::pager::VisualKind::Line => self.copy_text(lo..hi + 1).join("\n"),
             crate::ui::pager::VisualKind::Block => {
                 let (lo_col, hi_col) = sel.col_range();
-                self.copy_text(lo..hi + 1)
-                    .into_iter()
-                    .map(|plain| {
-                        plain
-                            .chars()
-                            .skip(lo_col)
-                            .take(hi_col + 1 - lo_col)
-                            .collect::<String>()
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                let row = |i: usize| {
+                    let line = &self.lines[i];
+                    let plain = self.display_only.text(i, line)?;
+                    Some(self.tabs(line).between(&plain, lo_col, hi_col))
+                };
+                (lo..=hi).filter_map(row).collect::<Vec<_>>().join("\n")
             }
             // Charwise: the first line from its start column to the end, whole
             // lines between, the last line up to its end column. A single-line
@@ -410,7 +424,7 @@ impl PagerView {
             //
             // Trailing whitespace is trimmed per line, not globally: `lines`
             // carries render-padded content, and an untrimmed multi-line copy
-            // pastes a ragged block of spaces.
+            // pastes a ragged block of spaces. A tab is never padding.
             crate::ui::pager::VisualKind::Char => {
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
                 let (s_line, e_line) = (s_line.min(max), e_line.min(max));
@@ -419,20 +433,18 @@ impl PagerView {
                     let Some(plain) = self.display_only.text(idx, &self.lines[idx]) else {
                         continue;
                     };
+                    let tabs = self.tabs(&self.lines[idx]);
                     let from = if idx == s_line { s_col } else { 0 };
-                    // `e_col` is inclusive, as is the rest of an emoji it
-                    // starts; `None` means "to end of line".
+                    // The rest of an emoji that `e_col` starts is included.
                     let to = if idx == e_line {
-                        Some(hidden::cell_end(&plain, e_col).saturating_add(1))
+                        hidden::cell_end(&tabs.laid_out(&plain), e_col)
                     } else {
-                        None
+                        usize::MAX
                     };
-                    let mut chars = plain.chars().skip(from);
-                    let piece: String = match to {
-                        Some(end) => chars.by_ref().take(end.saturating_sub(from)).collect(),
-                        None => chars.by_ref().collect(),
-                    };
-                    out.push(piece.trim_end().to_string());
+                    let mut piece = tabs.between(&plain, from, to);
+                    let padding = |c: char| c.is_whitespace() && c != '\t';
+                    piece.truncate(piece.trim_end_matches(padding).len());
+                    out.push(piece);
                 }
                 out.join("\n")
             }
@@ -481,7 +493,7 @@ impl PagerView {
         let mut consumed = 0usize;
         for (offset, line) in self.lines.iter().enumerate().skip(self.scroll) {
             let rows = if self.wrap {
-                visual_rows_capped(line, body_w, self.tab_width, target + 1 - consumed)
+                visual_rows_capped(line, body_w, self.tabs(line), target + 1 - consumed)
             } else {
                 1
             };
@@ -491,7 +503,7 @@ impl PagerView {
                 // selects to the end rather than nothing, as every editor does.
                 let at = (wrapped_row, col_off - gutter_w);
                 let width = self.wrap.then_some(body_w);
-                return Some((offset, char_at(line, width, self.tab_width, at)));
+                return Some((offset, char_at(line, width, self.tabs(line), at)));
             }
             consumed += rows;
         }

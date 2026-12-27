@@ -911,6 +911,7 @@ fn a_reload_says_jars_off_is_deprecated_only_when_it_is_new() {
         app.adopt_config(jarless());
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("deprecated"), "the first says it: {flash}");
+        app.state.note_flash_drawn();
         app.adopt_config(jarless());
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(

@@ -204,8 +204,6 @@ mod back {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use rustix::fs::{Mode, OFlags};
-    use rustix::pty::OpenptFlags;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
@@ -213,17 +211,7 @@ pub(super) mod tests {
     /// A pty: its master, which plays the terminal's window, and its slave,
     /// the terminal spyc reads.
     pub fn pty() -> (OwnedFd, OwnedFd) {
-        let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-        rustix::pty::grantpt(&master).unwrap();
-        rustix::pty::unlockpt(&master).unwrap();
-        let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
-        let slave = rustix::fs::open(
-            name.as_c_str(),
-            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .unwrap();
-        (master, slave)
+        crate::pane::pty_host::pty_for_a_test((0, 0)).unwrap()
     }
 
     /// A terminal under watch: its master, and what the watch tells.

@@ -67,8 +67,8 @@ leave the machine, and only your own `~/.spycrc.toml` can turn it on; a
 project's `.spycrc.toml` can only turn it off. It is one line: the first,
 its control and invisible characters shown escaped (`\u{202e}`), cut short at
 60 columns with a count of what's hidden. spyc holds it in memory
-only while the agent waits, never in `:activity dump`, `:why-status` or a saved
-session.
+only while the agent waits, never in `:activity dump`, `:why-status`, a saved
+session or the event log (`:events`), which has the tool alone.
 
 ```toml
 [notify]

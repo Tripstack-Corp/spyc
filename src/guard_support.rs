@@ -395,11 +395,16 @@ pub fn test_module_files(
                 if !(whole || gated) {
                     continue;
                 }
-                let file =
-                    module_file(path, &name, explicit.as_deref(), &known).unwrap_or_else(|| {
-                        panic!("{path}: `mod {name};` names no file the guard read")
-                    });
-                found.insert(file);
+                match module_file(path, &name, explicit.as_deref(), &known) {
+                    Some(file) => {
+                        found.insert(file);
+                    }
+                    // An integration test's helper, included by a test here:
+                    // every file under `tests/` is a test's, and some guards
+                    // read `src` alone.
+                    None if explicit.as_deref().is_some_and(|p| under_tests(path, p)) => {}
+                    None => panic!("{path}: `mod {name};` names no file the guard read"),
+                }
             }
         }
         if found.len() == before {
@@ -482,19 +487,32 @@ fn module_file(
         |p| vec![parent.join(p)],
     );
     candidates.into_iter().find_map(|c| {
-        let mut parts: Vec<&str> = Vec::new();
-        for part in c.to_str()?.split('/') {
-            match part {
-                ".." => {
-                    parts.pop();
-                }
-                "." | "" => {}
-                p => parts.push(p),
-            }
-        }
-        let joined = parts.join("/");
+        let joined = without_dots(&c)?;
         known.contains(joined.as_str()).then_some(joined)
     })
+}
+
+/// `path` with its `.` and `..` worked out.
+fn without_dots(path: &std::path::Path) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.to_str()?.split('/') {
+        match part {
+            ".." => {
+                parts.pop();
+            }
+            "." | "" => {}
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Whether `#[path = "explicit"]` in the file `declared_in` names one under
+/// `tests/`.
+fn under_tests(declared_in: &str, explicit: &str) -> bool {
+    let from = std::path::Path::new(declared_in).parent();
+    from.and_then(|dir| without_dots(&dir.join(explicit)))
+        .is_some_and(|file| file.starts_with("tests/"))
 }
 
 /// Every markdown file under `root`, as sorted repo-relative paths with `/`

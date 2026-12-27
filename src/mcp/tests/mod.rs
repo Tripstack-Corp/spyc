@@ -1079,11 +1079,13 @@ fn orphan_root_markers_are_swept_and_live_ones_kept() {
         format!("mcp-{dead}.root"),
         format!("mcp-{dead}.sock"),
         format!("mcp-{dead}.restarting"),
+        format!("mcp-{ours}.token"),
+        format!("mcp-{dead}.token"),
         "mcp-owners.json".to_string(),
     ] {
         std::fs::write(state.path().join(name), b"x").unwrap();
     }
-    assert_eq!(sweep_orphan_root_markers(state.path(), ours), 3);
+    assert_eq!(sweep_orphan_root_markers(state.path(), ours), 4);
     let mut left: Vec<String> = std::fs::read_dir(state.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -1094,6 +1096,7 @@ fn orphan_root_markers_are_swept_and_live_ones_kept() {
         "mcp-owners.json".to_string(),
         format!("mcp-{ours}.root"),
         format!("mcp-{ours}.sock"),
+        format!("mcp-{ours}.token"),
     ];
     want.sort();
     assert_eq!(left, want);

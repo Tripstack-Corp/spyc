@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
@@ -32,7 +32,9 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, append_file, copy_program, pty_command, spawn_on, write_program};
+use fork_lock::{
+    Fork, append_file, copy_program, openpty_unforked, pty_command, spawn_on, write_program,
+};
 
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote
@@ -135,14 +137,13 @@ impl Spyc {
         extra: &[(&str, &std::ffi::OsStr)],
     ) -> Self {
         warm(binary);
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 100,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
+        let pair = openpty_unforked(PtySize {
+            rows: 30,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
         let mut cmd = pty_command(binary);
         cmd.args(args);
         cmd.cwd(&dirs.project);

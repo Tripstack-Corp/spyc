@@ -283,6 +283,29 @@ fn home_rollout(home: &Path, uuid: &str) -> PathBuf {
     path
 }
 
+/// A sub-agent's file is no tab's; one whose `source` says nothing spyc knows
+/// is an ordinary conversation's.
+#[test]
+fn a_scan_leaves_out_a_sub_agents_file_only() {
+    use serde_json::{Value, json};
+    let found = |source: Value| {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = home_rollout(tmp.path(), HOME_SESSION);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut meta: Value = serde_json::from_str(&text).unwrap();
+        meta["payload"]["source"] = source;
+        std::fs::write(&path, format!("{meta}\n")).unwrap();
+        scan_rollout_metas(tmp.path()).len()
+    };
+    let spawned = json!({"subagent": {"thread_spawn": {"parent_thread_id": OTHER_SESSION}}});
+    for source in [json!({"subagent": "review"}), spawned] {
+        assert_eq!(found(source.clone()), 0, "{source}");
+    }
+    for source in [Value::Null, json!("cli"), json!({"other": 1}), json!([])] {
+        assert_eq!(found(source.clone()), 1, "{source}");
+    }
+}
+
 fn home_query<'a>(
     home: Option<&'a Path>,
     command: &'a str,

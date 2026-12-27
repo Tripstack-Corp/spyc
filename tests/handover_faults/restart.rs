@@ -281,6 +281,15 @@ impl Unreached {
     /// `spyc attach` of the session, run from `exe`, each with a home of
     /// its own.
     fn attach_from(&self, exe: &Path) -> Spyc {
+        self.attach_with(exe, &[])
+    }
+
+    /// The same with `-d`, which takes the session from another terminal.
+    fn take_from(&self, exe: &Path) -> Spyc {
+        self.attach_with(exe, &["-d"])
+    }
+
+    fn attach_with(&self, exe: &Path, flags: &[&str]) -> Spyc {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static HOMES: AtomicUsize = AtomicUsize::new(0);
         let n = HOMES.fetch_add(1, Ordering::Relaxed);
@@ -289,7 +298,7 @@ impl Unreached {
             &self.world,
             exe,
             (&home, &self.world.root),
-            &["attach", &self.name],
+            &[&["attach", self.name.as_str()][..], flags].concat(),
             None,
         )
     }
@@ -706,7 +715,7 @@ fn an_attach_that_took_a_client_over_as_the_session_went_between_spycs_waits_for
         String::new,
     );
     stop(xp);
-    let mut at = u.attach_from(&other);
+    let mut at = u.take_from(&other);
     let client = at.pid();
     eventually(
         "spyc attach has told the attached terminal to go",
@@ -780,8 +789,13 @@ fn an_attach_whose_wait_runs_out_leaves_the_attached_client_be() {
         String::new,
     );
     std::fs::remove_file(u.mcp()).expect("the live spyc's MCP socket");
+    // With no `-d` it is told who has the session, not that a wait ran out.
+    let mut at = u.attach_from(&other);
+    assert_eq!(watch(&u.socket, &mut at, &[]), Seen::Ended, "{}", said(&at));
+    let left = squeezed("is attached in another terminal");
+    assert!(said(&at).contains(&left), "{}", said(&at));
     for exe in [&other, &u.installed] {
-        let mut at = u.attach_from(exe);
+        let mut at = u.take_from(exe);
         let seen = watch(&u.socket, &mut at, &[ASKED]);
         let seen = if seen == Seen::Said(ASKED) {
             at.type_keys(b"y\r");
@@ -893,16 +907,13 @@ fn an_attach_to_a_session_whose_exec_failed_names_spyc_r() {
 
 /// #1991: `spyc attach`, answered `n` as the session went between its
 /// images, waits for the new spyc just before it attaches; meanwhile
-/// another terminal attaches to the new one. `spyc attach` takes that
-/// terminal over, as it takes over any client, and attaches. Its stop only
-/// pins the order.
-#[test]
-fn a_client_attached_during_the_last_wait_is_taken_over() {
+/// another terminal attaches to the new one, and stays the session's client as
+/// `spyc attach` goes on: with `flags`, what it did, itself and that terminal.
+/// Its stop only pins the order.
+fn attached_during_the_last_wait(u: &mut Unreached, flags: &[&str]) -> (Seen, Spyc, Spyc) {
     use rustix::process::Signal;
-    let _turn = Turn::take();
-    let mut u = Unreached::new(Gap::Offered);
     let other = install(&u.world, "bin2");
-    let mut at = u.attach_from(&u.installed);
+    let mut at = u.attach_with(&u.installed, flags);
     let client = at.pid();
     let offered = watch(&u.socket, &mut at, &[ASKED]);
     assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
@@ -923,12 +934,86 @@ fn a_client_attached_during_the_last_wait_is_taken_over() {
     );
     signal(client, Signal::CONT);
     let seen = watch(&u.socket, &mut at, &[]);
+    (seen, at, x)
+}
+
+/// With `-d` it takes that terminal's session, as it takes any client's, and
+/// attaches.
+#[test]
+fn a_client_attached_during_the_last_wait_is_taken_over_with_the_flag() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let (seen, at, _x) = attached_during_the_last_wait(&mut u, &["-d"]);
     assert_eq!(
         seen,
         Seen::Attached,
         "spyc attach didn't take over the terminal that attached while it waited: {}",
         said(&at)
     );
+}
+
+/// With no flag that terminal keeps the session: it is looked for after the
+/// wait too, not only at the start.
+#[test]
+fn a_client_attached_during_the_last_wait_is_left_be_with_no_flag() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let (seen, at, x) = attached_during_the_last_wait(&mut u, &[]);
+    assert_left_to(&u, seen, &at, &x);
+}
+
+/// `at`, with no flag, left the session to the terminal `x`, and by its own
+/// look.
+fn assert_left_to(u: &Unreached, seen: Seen, at: &Spyc, x: &Spyc) {
+    assert_eq!(seen, Seen::Ended, "{}", said(at));
+    assert_eq!(pid_of(&u.socket, "owner_pid"), Some(x.pid()));
+    // Its own look's words, not those of the jar's refusal of a second owner,
+    // which comes once the tabs' SSH agent has moved.
+    let wanted = format!(
+        "{0} is attached in another terminal, or one whose link hangs: `spyc attach -d {0}`",
+        u.name
+    );
+    assert!(said(at).contains(&squeezed(&wanted)), "{}", said(at));
+}
+
+/// `spyc attach` asks whether to upgrade the session's spyc; meanwhile another
+/// terminal attaches, and stays the session's client as the question is answered
+/// `n`: with `flags`, what it did, itself and that terminal.
+fn attached_during_the_question(u: &Unreached, flags: &[&str]) -> (Seen, Spyc, Spyc) {
+    let other = install(&u.world, "bin2");
+    let mut at = u.attach_with(&u.installed, flags);
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    let x = u.attach_from(&other);
+    x.wait_drawn("alpha-files.txt");
+    let xp = x.pid();
+    eventually(
+        "the other terminal is the client",
+        || pid_of(&u.socket, "owner_pid") == Some(xp),
+        String::new,
+    );
+    at.type_keys(b"n\r");
+    let seen = watch(&u.socket, &mut at, &[]);
+    (seen, at, x)
+}
+
+/// A session is looked at again once the question is answered, though its spyc
+/// never went: with `-d` a terminal that attached meanwhile is taken over.
+#[test]
+fn a_client_attached_during_the_question_is_taken_over_with_the_flag() {
+    let _turn = Turn::take();
+    let u = Unreached::new(Gap::Offered);
+    let (seen, at, _x) = attached_during_the_question(&u, &["-d"]);
+    assert_eq!(seen, Seen::Attached, "{}", said(&at));
+}
+
+/// With no flag that terminal keeps it.
+#[test]
+fn a_client_attached_during_the_question_is_left_be_with_no_flag() {
+    let _turn = Turn::take();
+    let u = Unreached::new(Gap::Offered);
+    let (seen, at, x) = attached_during_the_question(&u, &[]);
+    assert_left_to(&u, seen, &at, &x);
 }
 
 /// #1991: `spyc attach` reached the session's spyc and asks whether to
@@ -1023,7 +1108,7 @@ fn a_takeover_after_the_last_wait_looks_again() {
     let _turn = Turn::take();
     let mut u = Unreached::new(Gap::Offered);
     let other = install(&u.world, "bin2");
-    let mut at = u.attach_from(&u.installed);
+    let mut at = u.take_from(&u.installed);
     let client = at.pid();
     let offered = watch(&u.socket, &mut at, &[ASKED]);
     assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
@@ -1095,7 +1180,7 @@ fn an_attach_to_a_spyc_that_never_answers_leaves_the_attached_client_be() {
          the first terminal its client"
     );
     for exe in [&other, &u.installed] {
-        let mut at = u.attach_from(exe);
+        let mut at = u.take_from(exe);
         let seen = watch_keeping(&u.socket, &mut at, &[ASKED], Some(&mut x));
         let seen = if seen == Seen::Said(ASKED) {
             at.type_keys(b"n\r");

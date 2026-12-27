@@ -171,7 +171,12 @@ fn a_copy_of_a_running_session_claims_nothing() {
         let session = saved_at(crate_root());
         let mut app = App::test_app(tmp.path().to_path_buf());
         let running = crate::state::sessions::Judged::running(&session);
-        let _ = app.restore_session_judged(&session, &running, &std::collections::HashSet::new());
+        let _ = app.restore_session_judged(
+            &session,
+            &running,
+            &std::collections::HashSet::new(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
+        );
         assert!(restored(&app), "premise: the session was restored");
         assert_ne!(app.state.session_id, Some(1), "premise: it is a copy");
         assert_eq!(claims(), Vec::<String>::new(), "a copy claimed the session");
@@ -232,7 +237,12 @@ fn a_jar_another_spyc_held_as_the_picker_asked_is_named_ended_once_gone() {
             ..Default::default()
         };
         let mut app = App::test_app(tmp.path().to_path_buf());
-        let _ = app.restore_session_judged(&session, &held, &std::collections::HashSet::new());
+        let _ = app.restore_session_judged(
+            &session,
+            &held,
+            &std::collections::HashSet::new(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
+        );
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert!(
             said.contains("ended, not by this spyc"),

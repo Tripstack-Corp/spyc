@@ -794,7 +794,7 @@ fn cached_highlight_relayout_reflows_at_new_width() {
 
 /// Separator column of every row that has one, measured as the user finally
 /// sees it — i.e. after the pager has expanded tabs to `tab_width`
-/// (`pager::render::expand_tabs`, which runs on this renderer's output).
+/// (`ui::pager`'s `tabs`, which lays out this renderer's output).
 fn separator_columns(lines: &[Line], tab_width: usize) -> Vec<(usize, usize, String)> {
     lines
         .iter()

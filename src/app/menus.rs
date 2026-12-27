@@ -1,6 +1,6 @@
 //! The menu of an object: `.` opens the entry under the cursor's, `^a .` the
 //! active pane tab's, and a right-click the menu of the row, pane, tab label,
-//! divider, open pager or status-bar segment it lands on (`mouse/`): off the
+//! divider, agent strip, open pager or status-bar segment it lands on (`mouse/`): off the
 //! pane divider's labels, the tabs' menu; on the split's divider, the split's;
 //! on a project's label, that project's; on the collapsed count, the open
 //! projects'; and on the git, agent or session segment, the repo's, the
@@ -97,6 +97,7 @@ impl App {
             can_fork: super::pane_fork::forks(info),
             fork_source: super::pane_fork::fork_source_known(info),
             exited: tabs.active().is_closed(),
+            held: info.copy_of.is_some(),
         };
         let seen = self.in_view_tab().is_some();
         let mut title = info.shown_label();
@@ -384,6 +385,30 @@ impl App {
         self.open_menu(target, "split".to_string())
             .into_iter()
             .collect()
+    }
+
+    /// A right-click on the agent strip: a row for each other mode and one for
+    /// where its figures come from, each run as typing its command runs it.
+    pub(super) fn open_agent_hud_menu(&mut self) -> Vec<Effect> {
+        let shown = self.agent_hud_preference().as_str();
+        let rows = [
+            ("off", "hide the strip"),
+            ("compact", "two rows"),
+            ("full", "four rows"),
+            ("info", "where each figure comes from"),
+        ]
+        .into_iter()
+        .filter(|(word, _)| *word != shown)
+        .map(|(word, label)| {
+            let line = format!("agent hud {word}");
+            let run = HintEntry::Command(Some(CommandRow::Typed(line.clone())));
+            (format!(":{line}"), label.to_string(), run)
+        })
+        .collect();
+        let menu = self.show_menu("agent strip".to_string(), rows);
+        let hint = self.learn_agent_hud();
+        // Each writes the whole file: the later holds both.
+        hint.or(menu).into_iter().collect()
     }
 
     /// The menu of the status bar's `segment`, as the app stands: a project's

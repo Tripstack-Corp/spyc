@@ -3,7 +3,7 @@
 #
 #   scripts/test-shard.sh docs       the library tests that read the repo's documentation,
 #                                    all that a pull request changing only docs runs
-#   scripts/test-shard.sh guards     the library tests that read the source (the slowest)
+#   scripts/test-shard.sh guards     the library tests that read the source
 #   scripts/test-shard.sh lib        every other library test
 #   scripts/test-shard.sh programs   the binaries', the examples' and tests/*.rs
 #   scripts/test-shard.sh --check    fail unless the parts hold each test of `make test` once

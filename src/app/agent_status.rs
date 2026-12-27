@@ -292,17 +292,18 @@ impl ActivityScan<'_> {
                 blocked_on: entry.info.waiting_for(),
             };
             let origin = project.origin_of(index, &entry.info.id);
-            let said = notification_text(
-                &Subject {
+            let said = |blocked_on| {
+                let named = Subject {
                     project: None,
-                    blocked_on: who.blocked_on.clone(),
+                    blocked_on,
                     ..who
-                },
-                new,
-            )
-            .0;
+                };
+                notification_text(&named, new).0
+            };
+            // The log is kept: it has the tool, not what the tool acts on.
             if let Some(kind) = super::events::noted_turn(new) {
-                self.notes.push((kind, said.clone(), origin.clone()));
+                let label = entry.info.blocked_on().map(Into::into);
+                self.notes.push((kind, said(label), origin.clone()));
             }
             let plan = notification_for_transition(
                 entry.info.notified,
@@ -318,7 +319,7 @@ impl ActivityScan<'_> {
                         blocked: new == AgentActivity::Blocked,
                         order: project.order,
                         tab_number: who.tab_number,
-                        text: said,
+                        text: said(who.blocked_on.clone()),
                         origin,
                     });
                 }

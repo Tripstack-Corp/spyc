@@ -18,9 +18,15 @@ spyc.
 - **:N** jump to line N
 - **l** toggle line numbers (on by default)
 - **w** toggle whitespace markers (·, ↲, $) — including a `→` marker
-  on each tab. Tabs always expand to `[pager] tab_width` columns
-  (default 4) so indentation lines up whether or not markers are on;
-  `w` just reveals them.
+  on each tab, which moves nothing.
+- **Tabs** are drawn as spaces and copied as tabs, so a recipe out of a
+  Makefile pastes as one: with `y`, a selection or a drag. A selection that
+  starts or ends inside a tab's columns takes the whole tab. A file's tab goes
+  to the next stop of 8 columns and one in a `:grep` hit to the next of 4;
+  elsewhere, as in a diff, each takes `[pager] tab_width` columns (default 4).
+  Two views have no tabs to copy: a rendered Markdown page (`m` shows the
+  source) and a pane's captured scrollback, where the terminal has already
+  made them spaces.
 - **Hidden characters are marked**, in files, command output and diffs:
   one that turns the text round it about (`<U+202E>`), a zero-width one
   (`<U+200B>`), a stray control character (`^[`) and a carriage return
