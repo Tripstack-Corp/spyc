@@ -552,6 +552,37 @@ mod tests {
         assert_eq!(pr.line, Some(3));
     }
 
+    /// Claude names a file outside its folder from `~`.
+    #[test]
+    fn a_path_from_the_home_folder_resolves() {
+        let home = setup_tree();
+        let elsewhere = tempdir().unwrap();
+        crate::envset::set("HOME", home.path().to_str().unwrap());
+        for line in [
+            "⏺ Write(~/src/main.rs)",
+            "  see `~/src/main.rs:7`, please",
+            "~/src/main.rs",
+        ] {
+            let found = extract_from_line(line, elsewhere.path()).map(|r| r.path);
+            assert_eq!(found, Some(home.path().join("src/main.rs")), "{line}");
+        }
+        let split = rows(&["  written to ~/src/", "  main.rs"]);
+        assert_eq!(
+            extract_path_ref(&split, elsewhere.path()).map(|r| r.path),
+            Some(home.path().join("src/main.rs"))
+        );
+    }
+
+    /// `~` and `~/` in prose name no file, and `~user` is somebody else's.
+    #[test]
+    fn a_bare_tilde_is_not_a_path() {
+        let home = setup_tree();
+        crate::envset::set("HOME", home.path().to_str().unwrap());
+        for line in ["a `~/` path", "about ~ 3 files", "~src/main.rs"] {
+            assert_eq!(extract_from_line(line, home.path()), None, "{line}");
+        }
+    }
+
     // ── wrapped paths ─────────────────────────────────────────────
 
     fn rows(s: &[&str]) -> Vec<String> {

@@ -413,6 +413,20 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_quick_select_open_resolves_a_path_from_the_home_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let root = repo(tmp.path());
+            let elsewhere = tempfile::tempdir().unwrap();
+            let mut app = app_listing(elsewhere.path());
+            crate::envset::set("HOME", root.to_str().unwrap());
+            app.jump_to_pane_path("~/src/app/x.rs");
+            app.land_open_folders();
+            assert_eq!(cursor_file(&app), root.join("src/app/x.rs"));
+        });
+    }
+
     /// gF refuses a non-regular target (here: a path that doesn't resolve to a
     /// regular file) rather than reading it — the guard against a hostile
     /// /dev/zero / FIFO in pane output. Uses a directory reference, which is
