@@ -36,6 +36,7 @@ impl App {
         let mut view = self.view_loading(path, None, let_go.other_side, true);
         view.look_like(&row);
         view.let_go = row.let_go;
+        view.position_key.clone_from(&row.position_key);
         view.file = row.file;
         view.open_at_place(let_go.place);
         view.hold_keys();

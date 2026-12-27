@@ -9,6 +9,7 @@ use ratatui::text::Line;
 
 use super::loading::{Limits, Request, load_whole, opens_on_its_other_side};
 use crate::shell;
+use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::{PagerView, TabStops, tabs_as_spaces};
 use crate::ui::plain_line;
@@ -48,7 +49,7 @@ pub(super) fn build_pager_view_on(
     let read = crate::state::private::member_path(path)
         .map_err(|e| format!("{}: {e:#}", path.display()))?;
     refuse_what_blocks(&read)?;
-    load_whole(&Request {
+    let mut view = load_whole(&Request {
         path: path.to_path_buf(),
         theme: theme.clone(),
         other_side,
@@ -57,7 +58,9 @@ pub(super) fn build_pager_view_on(
             crate::ui::pager::centered_body_width(term_w)
         }),
         limits: Limits::current(),
-    })
+    })?;
+    view.position_key = Some(PagerPositions::key(path));
+    Ok(view)
 }
 
 /// `path` quoted for a `$PAGER` command line: an archive member's staged

@@ -283,6 +283,9 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// What the place in that file is remembered by (`state::pager_positions`),
+    /// worked out as it opened: its disk may not answer when it closes.
+    pub position_key: Option<std::path::PathBuf>,
     /// The size and time of the file at `source_path` when its text was read.
     /// `None` for what can't be read again.
     pub file: Option<crate::fs::file_parts::Stamp>,

@@ -73,6 +73,7 @@ impl PagerView {
         row.look_like(self);
         if self.can_be_read_again() {
             row.source_path.clone_from(&self.source_path);
+            row.position_key.clone_from(&self.position_key);
             row.file = self.file;
             let (line, byte) = self.reading_place();
             row.let_go = Some(LetGo {

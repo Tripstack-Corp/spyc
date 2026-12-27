@@ -43,22 +43,32 @@ impl PagerPositions {
     /// canonicalized on save but not on load, so a path like
     /// `./foo.md` from the listing-dir-relative caller would save
     /// as `/abs/foo.md` and then miss on lookup.
-    fn key(path: &Path) -> PathBuf {
+    pub fn key(path: &Path) -> PathBuf {
         std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
     }
 
     /// Look up the saved scroll for `path`. Returns `None` if the
     /// path was never seen.
     pub fn get(&self, path: &Path) -> Option<u64> {
-        self.entries.get(&Self::key(path)).map(|e| e.scroll)
+        self.get_by(&Self::key(path))
     }
 
-    /// Record (or update) the scroll for `path`. Bumps `last_visit`
-    /// and prunes if we're over the cap.
+    /// [`Self::get`] by the path's [`Self::key`].
+    pub fn get_by(&self, key: &Path) -> Option<u64> {
+        self.entries.get(key).map(|e| e.scroll)
+    }
+
+    /// Record (or update) the scroll for `path`.
     pub fn record(&mut self, path: &Path, scroll: u64) {
+        self.record_by(Self::key(path), scroll);
+    }
+
+    /// [`Self::record`] by the path's [`Self::key`], which reads nothing of the
+    /// file's disk. Bumps `last_visit` and prunes if we're over the cap.
+    pub fn record_by(&mut self, key: PathBuf, scroll: u64) {
         let now = crate::sysinfo::epoch_secs();
         self.entries.insert(
-            Self::key(path),
+            key,
             Entry {
                 scroll,
                 last_visit: now,

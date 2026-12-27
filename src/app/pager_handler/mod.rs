@@ -15,6 +15,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::fs::file_parts::Stamp;
 use crate::pane::Pane;
 use crate::shell;
+use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager;
 use crate::ui::pager::held_keys::Held;
 
@@ -243,12 +244,16 @@ impl App {
         // The active pager (focused column's `D`, the modal, or the preview) —
         // so a right-column `D`'s scroll survives close+reopen too.
         // A row whose file couldn't be read again shows none of its lines.
-        if let Some((path, scroll)) = self
-            .active_pager_ref()
-            .filter(|v| v.let_go.is_none())
-            .and_then(|v| v.source_path.clone().map(|p| (p, v.reading_line())))
-        {
-            self.view.pager_positions.record(&path, scroll as u64);
+        let Some(view) = self.active_pager_ref().filter(|v| v.let_go.is_none()) else {
+            return;
+        };
+        let (key, line) = (view.position_key.clone(), view.reading_line() as u64);
+        let Some(path) = view.source_path.clone() else {
+            return;
+        };
+        match key {
+            Some(key) => self.view.pager_positions.record_by(key, line),
+            None => self.view.pager_positions.record(&path, line),
         }
     }
 
@@ -823,16 +828,19 @@ impl App {
     ) -> Option<PagerView> {
         let open_as_rendered = self.state.active_project().config.markdown.open_as_rendered;
         let other_side = loading::opens_on_its_other_side(path, open_as_rendered);
+        let key = PagerPositions::key(path);
+        let saved = self.view.pager_positions.get_by(&key);
         match self.view_of_file(path, wrap_width, other_side) {
             Ok(mut view) if view.loading.is_some() => {
-                if let Some(saved) = self.view.pager_positions.get(path) {
+                view.position_key = Some(key);
+                if let Some(saved) = saved {
                     view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));
                 }
                 Some(view)
             }
             Ok(mut view) => {
                 // Restore the scroll position from the previous visit (if any).
-                if let Some(saved) = self.view.pager_positions.get(path) {
+                if let Some(saved) = saved {
                     let last = view.lines.len().saturating_sub(1);
                     view.scroll = usize::try_from(saved).unwrap_or(usize::MAX).min(last);
                     // Then clamp to the document END for the viewport, not just
