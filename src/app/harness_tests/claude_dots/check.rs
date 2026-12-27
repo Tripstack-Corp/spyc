@@ -156,7 +156,7 @@ fn c6_two_tools_two_answers() {
 
 /// A subagent's question answered by its number stays red until the next hook:
 /// its call is in a file of its own, which spyc doesn't follow. That is today's
-/// fault, not a rule (issue to come): once mended, it is `Working`.
+/// fault, not a rule (#2747): once mended, it is `Working`.
 #[test]
 fn c7_a_subagents_answer_leaves_the_red_until_the_next_hook() {
     let dots = both("approval", |desk| {
@@ -184,9 +184,10 @@ fn c8_esc_with_a_late_file_stays_idle() {
 }
 
 /// A conversation whose last turn was cut off is resumed, and a short turn
-/// ends before any line of it is read: the cut-off turn is
-/// taken for a queued one that began, and the dot stays at working. That is today's fault, not a rule (issue to come): once mended,
-/// all three are `Done`, as they are with the strip off.
+/// ends before any line of it is read: the cut-off turn is taken for a queued
+/// one that began, and the dot stays at working. That is today's fault, not a
+/// rule (#2748): once mended, all three are `Done`, as they are with the strip
+/// off.
 #[test]
 fn c9_a_short_turn_after_a_cut_off_one_reads_as_working() {
     on("resume", |desk| {

@@ -104,11 +104,11 @@ mends the dot by it (`src/agent/turn_facts.rs`):
 | a turn began that no hook has named (`turnPromptId`) | `done`, `idle` or `waiting` turns to `working`: a queued prompt's turn. Its `Stop` hook ends it, or the file's `turn_duration` |
 | the turn was interrupted | `working` turns to `idle`, though spyc saw no key |
 | the call a question is about started, ended or was refused | that question is off. With the last one `blocked` turns to `working` |
-| the turn was interrupted, by a refusal with nothing to say, for one | the questions of every call this file has are off. With the last one `blocked` turns to `idle` |
+| the turn was interrupted, as when a tool is refused with no reason given | the questions of every call this file has are off. With the last one `blocked` turns to `idle` |
 
 **Each question is tied to its own call.** A question's hook names no call, but
 it has the call's tool and input, and so has the call's line in the file. The
-reporter sends spyc a hash of the two, never the input, and spyc makes the same
+reporter sends spyc a hash of the two, never the command, and spyc makes the same
 hash of each call it reads (`src/agent/call_hash.rs`). So another call takes no
 question off, nor does a number: **pressing one changes nothing by itself**,
 since it may be typed into a text the question takes. **Enter**, **Esc** and
@@ -122,8 +122,9 @@ started, one question about them stays open, whichever it is about.
 **A question that is tied to no call stays red until the next hook that isn't a
 question, or one of those three keys.** That is every question of a subagent,
 whose calls are in a file of its own; one whose hook sent no hash, from an older
-`spyc` or for an input over 1 MB; and one whose call had started before the file
-was first read or when it was replaced, or came before the last 32 calls.
+`spyc`; one whose call is over 256 KB, a longer line than spyc reads; and one
+whose call had started before the file was first read or when it was replaced, or
+came before the last 32 calls.
 
 A turn is matched by its prompt's id, which the hooks carry too; no time is
 compared. What can't be placed leaves the dot as it was. It can still be wrong:
@@ -137,7 +138,8 @@ compared. What can't be placed leaves the dot as it was. It can still be wrong:
   a question's text, or at the first of two questions, as before.
 - **Done while a queued turn works:** until the file's line is read.
 - **Working after the end:** a queued turn whose `Stop` hook didn't run, until the
-  file's own end of the turn.
+  file's own end of the turn; and a resumed conversation whose last turn was cut
+  off, after a turn so short that it ended before its first line was read.
 
 **Every other tab keeps to its hooks, its keys and its output:** the strip off
 (`:agent hud off`) or without room; an image over the whole window, until it
