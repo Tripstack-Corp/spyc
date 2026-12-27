@@ -265,25 +265,41 @@ fn the_users_command_runs_in_the_group_that_has_the_terminal() {
 }
 
 /// A helper that stays, as `xclip -quiet` does, serves its text on when the
-/// next copy fails, and then goes on by itself.
+/// next copy fails, and then goes on by itself: how it ends is said.
 #[test]
 fn a_helper_that_stays_outlives_a_newer_copy_that_fails() {
     let first_stays = "if [ ! -e first ]; then : > first; cat > got; sleep 1000 & \
-                       echo $! > up; wait; echo on > on; else cat > no; exit 3; fi";
+                       echo $! > up; wait; exit 4; else cat > no; exit 3; fi";
     for whose in [Whose::Systems, Whose::Users] {
         with(whose, first_stays, |app, dir| {
             copy(app, "older", false);
             until_said(app, "yanked");
             let sleeps = pid_in(&dir.join("up"));
             copy(app, "newer", false);
-            until_said(app, "clipboard: /bin/sh exited unsuccessfully");
+            until_said(app, "exit status: 3");
             assert!(crate::sysinfo::pid_alive(sleeps), "{whose:?}: it was ended");
             wake(sleeps);
-            crate::patience::until("it to go on", Duration::from_millis(2), || {
-                dir.join("on").exists()
-            });
+            until_said(app, "exit status: 4");
         });
     }
+}
+
+/// With `via = "both"` the terminal has the newer text as soon as it is sent it,
+/// so an older helper ends, whatever becomes of the newer one's.
+#[test]
+fn a_copy_the_terminal_has_ends_an_older_helper() {
+    let first_stays = "if [ ! -e up ]; then cat > got; sleep 1000 & echo $! > up; wait; \
+                       else cat > no; exit 3; fi";
+    with_helper(first_stays, |app, dir| {
+        copy(app, "older", false);
+        until_said(app, "yanked");
+        let sleeps = pid_in(&dir.join("up"));
+        app.state.active_project_mut().config.clipboard.via = crate::config::ClipboardVia::Both;
+        copy(app, "newer", false);
+        crate::patience::until("the older helper to end", Duration::from_millis(2), || {
+            !crate::sysinfo::pid_alive(sleeps)
+        });
+    });
 }
 
 /// While a newer copy is under way, an older helper that has read its text
