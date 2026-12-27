@@ -9,7 +9,7 @@
 //! ([`Sources::remove_moved`]).
 
 use super::apart::{self, Apart};
-use super::{led_to, reject_self_or_nested};
+use super::{in_brief, led_to, reject_self_or_nested};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
@@ -67,9 +67,19 @@ impl Copies {
     ) -> io::Result<()> {
         let first = there(dst).find_map(|at| self.brought.get(&at));
         if let Some(first) = first.filter(|first| *first != src) {
-            let (verb, src) = (self.sources.verb, src.display());
-            let (dst, first) = (dst.display(), first.display());
-            let why = format!("cannot {verb} '{src}' to '{dst}': '{first}' was just put there");
+            // Their names, and where those are the same the folders they are in: the
+            // two are to fit on one line.
+            let short = |at: &Path| {
+                let name = Path::new(at.file_name().unwrap_or_default());
+                let folder = at.parent().and_then(Path::file_name);
+                match folder.filter(|_| src.file_name() == first.file_name()) {
+                    Some(folder) => in_brief(Path::new(folder).join(name)),
+                    None => in_brief(name),
+                }
+            };
+            let (verb, first, src) = (self.sources.verb, short(first), short(src));
+            let why =
+                format!("cannot {verb} '{src}': '{first}' was just put there, in the same place");
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, why));
         }
         let is_link = fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink());
