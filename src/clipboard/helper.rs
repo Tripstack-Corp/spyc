@@ -96,11 +96,9 @@ impl Copies {
             let waited = self.changed.wait_timeout_while(state, AT_THE_END, unsent);
             waited.unwrap_or_else(PoisonError::into_inner).0
         };
-        let mut state = wait(self.lock());
-        let lost = state.unsent > 0;
-        state.ending = true;
-        self.changed.notify_all();
-        drop(wait(state));
+        let lost = wait(self.lock()).unsent > 0;
+        self.note(|state| state.ending = true);
+        drop(wait(self.lock()));
         lost
     }
 }
@@ -123,14 +121,15 @@ impl Copying {
         }
         let copies = Arc::clone(&self.copies);
         let waits = |state: &mut State| state.at_work && !self.is_given_up(state);
-        let state = copies.changed.wait_while(copies.lock(), waits);
-        let mut state = state.unwrap_or_else(PoisonError::into_inner);
-        if self.is_given_up(&state) {
-            return false;
-        }
-        state.at_work = true;
-        self.at_work = true;
-        true
+        let mut state = copies
+            .changed
+            .wait_while(copies.lock(), waits)
+            .unwrap_or_else(PoisonError::into_inner);
+        let is_its_own = !self.is_given_up(&state);
+        state.at_work |= is_its_own;
+        drop(state);
+        self.at_work = is_its_own;
+        is_its_own
     }
 
     /// All of the text is in the helper's pipe.
@@ -150,11 +149,8 @@ impl Copying {
 
     /// Wait for a change, at most `look`, which is longer the next time.
     fn wait(&self, look: &mut Duration) {
-        let state = self.copies.lock();
-        if !self.is_given_up(&state) {
-            let waited = self.copies.changed.wait_timeout(state, *look);
-            drop(waited.unwrap_or_else(PoisonError::into_inner));
-        }
+        let changed = &self.copies.changed;
+        drop(changed.wait_timeout(self.copies.lock(), *look));
         *look = (*look * 2).min(LAST_LOOK);
     }
 }
@@ -183,17 +179,17 @@ impl Helper {
     ) -> io::Result<Self> {
         // Nothing it prints may land on the screen; its exit status says how it
         // went.
-        let (child, pipe, mut to_it) = crate::fork_lock::forking(|| {
-            let (pipe, to_it) = io::pipe()?;
-            let child = Command::new(prog)
-                .args(args)
-                .stdin(pipe.try_clone()?)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .process_group(0)
-                .spawn()?;
-            io::Result::Ok((child, pipe, to_it))
-        })?;
+        let (pipe, mut to_it) = io::pipe()?;
+        let mut command = Command::new(prog);
+        command
+            .args(args)
+            .stdin(pipe.try_clone()?)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let child = crate::fork_lock::forking(|| command.spawn())?;
+        // It holds an end the helper reads from.
+        drop(command);
         let (done, written) = mpsc::channel();
         let mut helper = Self {
             child,

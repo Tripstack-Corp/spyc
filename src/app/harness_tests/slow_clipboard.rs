@@ -1,12 +1,18 @@
 //! "yanked" is said once the clipboard's helper has taken the text, however
 //! long that takes, and a helper that never does holds up nothing.
 //!
-//! Each helper here is a script that does what a file in the test's folder
-//! tells it to, so no test measures a time.
+//! Each helper here is a script that waits for a `sleep` the test ends, so no
+//! test measures a time.
 
 use super::*;
 use std::path::Path;
 use std::time::Duration;
+
+/// Reads once its `sleep`, whose pid is in `up`, has ended.
+const SLOW: &str = "sleep 1000 & echo $! > up; wait; cat > got";
+
+/// Reads all, and fails once its `sleep` has ended.
+const STAYS: &str = "cat > got; sleep 1000 & echo $! > up; wait; exit 3";
 
 /// Larger than any pipe holds, so a helper has all of it only by reading.
 const LARGE: usize = 512 * 1024;
@@ -79,26 +85,37 @@ fn until_said(app: &mut App, what: &str) {
     });
 }
 
-fn until_there(path: &Path) {
-    crate::patience::until("the helper", Duration::from_millis(2), || path.exists());
+fn pid_in(path: &Path) -> u32 {
+    let mut pid = None;
+    crate::patience::until("the helper's pid", Duration::from_millis(2), || {
+        let said = std::fs::read_to_string(path).unwrap_or_default();
+        pid = said.trim().parse().ok().filter(|_| said.ends_with('\n'));
+        pid.is_some()
+    });
+    pid.unwrap()
+}
+
+/// End the `sleep` a helper waits for, so that it goes on.
+fn wake(sleeps: u32) {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(sleeps).unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
 }
 
 /// A helper that is slow to read, as `pbcopy` is on a busy machine, gets all of
 /// the text, and only then is it said to be yanked.
 #[test]
 fn a_slow_helper_gets_the_text_and_yanked_is_said_once_it_has() {
-    let slow = "touch up\nwhile [ ! -e go ]; do sleep 0.02; done\ncat > got";
     let mut wrong = Vec::new();
     for in_a_pager in [true, false] {
         for len in [10, LARGE] {
             let text = "x".repeat(len);
-            with_helper(slow, |app, dir| {
+            with_helper(SLOW, |app, dir| {
                 copy(app, &text, in_a_pager);
                 let case = format!("pager {in_a_pager}, {len} bytes");
                 if said(app).contains("yanked") {
                     wrong.push(format!("{case}: yanked before the helper was up"));
                 }
-                until_there(&dir.join("up"));
+                let sleeps = pid_in(&dir.join("up"));
                 // Longer than a helper was once given.
                 std::thread::sleep(Duration::from_millis(400));
                 app.apply_clipboard_writes();
@@ -106,7 +123,7 @@ fn a_slow_helper_gets_the_text_and_yanked_is_said_once_it_has() {
                 if now.contains("yanked") || now.contains("clipboard:") {
                     wrong.push(format!("{case}: {now:?} before the helper read"));
                 }
-                std::fs::write(dir.join("go"), "").unwrap();
+                wake(sleeps);
                 if wrong.is_empty() {
                     until_said(app, "yanked");
                     let got = std::fs::read_to_string(dir.join("got")).unwrap();
@@ -118,21 +135,11 @@ fn a_slow_helper_gets_the_text_and_yanked_is_said_once_it_has() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-fn pid_in(path: &Path) -> u32 {
-    let mut pid = None;
-    crate::patience::until("the helper's pid", Duration::from_millis(2), || {
-        let said = std::fs::read_to_string(path).unwrap_or_default();
-        pid = said.trim().parse().ok().filter(|_| said.ends_with('\n'));
-        pid.is_some()
-    });
-    pid.unwrap()
-}
-
 /// A helper that never reads is never said to have the text. The next copy ends
 /// it, and what a script of the user's runs with it, and is the one that comes.
 #[test]
 fn the_next_copy_ends_a_helper_that_never_reads_and_comes_itself() {
-    let stuck = "if [ ! -e first ]; then sleep 60 & echo $! > first; wait; fi\ncat > got";
+    let stuck = "if [ ! -e first ]; then sleep 1000 & echo $! > first; wait; fi\ncat > got";
     for len in [10, LARGE] {
         with_helper(stuck, |app, dir| {
             copy(app, &"x".repeat(len), true);
@@ -154,12 +161,11 @@ fn the_next_copy_ends_a_helper_that_never_reads_and_comes_itself() {
 /// read it all; one that then ends badly takes that back.
 #[test]
 fn a_helper_that_stays_has_the_text_once_it_has_read_it() {
-    let stays = "cat > got\nwhile [ ! -e go ]; do sleep 0.02; done\nexit 3";
     for len in [10, LARGE] {
-        with_helper(stays, |app, dir| {
+        with_helper(STAYS, |app, dir| {
             copy(app, &"x".repeat(len), false);
             until_said(app, "yanked");
-            std::fs::write(dir.join("go"), "").unwrap();
+            wake(pid_in(&dir.join("up")));
             until_said(app, "clipboard: /bin/sh exited unsuccessfully");
         });
     }
@@ -169,21 +175,20 @@ fn a_helper_that_stays_has_the_text_once_it_has_read_it() {
 /// part it has for the whole, and says that the copy is lost.
 #[test]
 fn the_end_of_spyc_gives_up_a_text_nobody_reads() {
-    let stuck = "echo $$ > up\nwhile [ ! -e go ]; do sleep 0.02; done\ncat > got";
-    with_helper(stuck, |app, dir| {
+    with_helper(SLOW, |app, dir| {
         copy(app, &"x".repeat(LARGE), false);
         let helper = pid_in(&dir.join("up"));
-        assert!(app.runtime.copies.end(), "the text is lost");
+        assert!(app.runtime.copies.turns.end(), "the text is lost");
         crate::patience::until("the helper to end", Duration::from_millis(2), || {
             !crate::sysinfo::pid_alive(helper)
         });
     });
     // One whose text is all in its pipe needs spyc no longer.
-    with_helper(stuck, |app, dir| {
+    with_helper(SLOW, |app, dir| {
         copy(app, "short", false);
-        pid_in(&dir.join("up"));
-        assert!(!app.runtime.copies.end(), "nothing is lost");
-        std::fs::write(dir.join("go"), "").unwrap();
+        let sleeps = pid_in(&dir.join("up"));
+        assert!(!app.runtime.copies.turns.end(), "nothing is lost");
+        wake(sleeps);
         crate::patience::until("the text", Duration::from_millis(2), || {
             std::fs::read(dir.join("got")).is_ok_and(|got| got == b"short")
         });

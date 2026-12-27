@@ -32,7 +32,7 @@ const FUNCTION: Rule = Rule {
     pins: &[
         ("src/app/actions.rs::App::apply_inner", 260),
         ("src/app/bootstrap.rs::App::new", 135),
-        ("src/app/effect/executor.rs::App::run_effects", 129),
+        ("src/app/effect/executor.rs::App::run_effects", 118),
         ("src/app/file_ops.rs::run_file_op", 130),
         (
             "src/app/key_dispatch/prompts.rs::App::handle_vi_prompt_key",

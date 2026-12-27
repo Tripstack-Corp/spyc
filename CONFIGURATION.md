@@ -307,8 +307,7 @@ command = "wl-copy"
 `command` overrides everything above: when set, spyc runs this exact command
 verbatim — whitespace-split into argv, same "no shell features" contract as
 `$EDITOR`/`$PAGER` resolution, so wrap it in a script if you need pipes or
-redirection — and pipes the yanked text to its stdin. The yank is done once the
-command has read all of it, so one that stays running to serve the text is fine. `via`/OSC-52 are skipped
+redirection — and pipes the yanked text to its stdin. `via`/OSC-52 are skipped
 entirely, not layered underneath. `$SPYC_CLIPBOARD` is the env-var form and wins
 over the config key if both are set, matching how other spyc envs layer over
 static config. Only your own files may set `command`: a repo's is ignored with

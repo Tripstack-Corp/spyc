@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::landing::spawn_worker;
+use super::landing::{Landing, spawn_worker};
 use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Wake};
-use crate::clipboard::helper::{Copied, Copying};
+use crate::clipboard::helper::{Copied, Copies, Copying};
 use crate::keymap::PanePrefix;
 
 /// Where the user hears how a copy went.
@@ -27,6 +27,17 @@ pub(super) enum SaidIn {
 pub(super) struct CopySaid {
     place: SaidIn,
     said: Result<String, String>,
+}
+
+/// The copies helpers make off the loop.
+#[derive(Default)]
+pub(super) struct CopyWork {
+    /// What to say of each, `None` if there is nothing more to. A helper that
+    /// stays to serve the text, as an X11 one can, lands twice: once it has the
+    /// text, and as it ends.
+    pub said: Landing<Option<CopySaid>>,
+    /// They take turns, and the newest wins.
+    pub turns: Arc<Copies>,
 }
 
 /// How far a copy is as its key returns.
@@ -556,11 +567,11 @@ impl super::App {
     ) {
         let results = || {
             let wake = self.runtime.pane_wake_tx.clone();
-            let landing = &self.runtime.clipboard_copy_results;
+            let landing = &self.runtime.copies.said;
             landing.sender(wake, Wake::ClipboardCopy)
         };
         let early = results();
-        let mut copying = self.runtime.copies.begin();
+        let mut copying = self.runtime.copies.turns.begin();
         let place = says.as_ref().map(|(_, place)| *place);
         let failed = move |why: String| {
             place.map(|place| CopySaid {
@@ -592,7 +603,7 @@ impl super::App {
     /// The clipboard is process-wide, so a copy whose pager is gone is told of
     /// where the user is, whichever project copied.
     pub(crate) fn apply_clipboard_writes(&mut self) -> bool {
-        let landed = self.runtime.clipboard_copy_results.drain();
+        let landed = self.runtime.copies.said.drain();
         let mut dirty = false;
         for said in landed.into_iter().flatten() {
             self.say_of_copy(said);
@@ -604,7 +615,7 @@ impl super::App {
     /// spyc leaves the terminal: a copy that its helper is still reading gets a
     /// moment for the rest, and one that isn't read is given up, out loud.
     pub(super) fn end_copies(&self) {
-        if self.runtime.copies.end() {
+        if self.runtime.copies.turns.end() {
             crate::stderr_capture::say(
                 "spyc: the last copy is not on the clipboard: its helper didn't read it",
             );
