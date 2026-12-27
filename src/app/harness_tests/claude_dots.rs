@@ -20,6 +20,8 @@ use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::pane::AgentActivity;
 use AgentActivity::{Blocked, Done, Idle, Waiting, Working};
 
+mod check;
+
 /// What names a line of the file: a turn's prompt, a call's start and result,
 /// a refusal, an interruption and a turn's end.
 const PROMPT: &str = "\"turnPromptId\"";
