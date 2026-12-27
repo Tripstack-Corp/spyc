@@ -3,18 +3,45 @@
 //! U+FFFD goes where `:grep` and the git views put it, and never takes a
 //! newline, so a line has one number in all of them.
 
-use std::fs::File;
-use std::io::{self, Read as _};
+use std::fs::{File, Metadata};
+use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
+use std::time::SystemTime;
 
 /// The first bytes of a file, where a NUL says that it is binary, as `grep`
 /// and git have it.
 const SNIFFED: usize = 8192;
 
+/// The bytes from the start of a file that are read again when it grew
+/// ([`FileParts::changed`]).
+const COMPARED: usize = 64 * 1024;
+
+/// A file's size and the time it was written, by which it is the same file as
+/// before or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    size: u64,
+    written: SystemTime,
+}
+
+impl Stamp {
+    /// `None` for what isn't a regular file.
+    pub fn of(file: &Metadata) -> Option<Self> {
+        let written = file.is_file().then(|| file.modified().ok()).flatten()?;
+        Some(Self {
+            size: file.len(),
+            written,
+        })
+    }
+}
+
 /// A file being read. What it held when each part was read is what is shown:
 /// one that is written to meanwhile is read to the end it then has.
 pub struct FileParts {
     file: File,
+    /// What it was as it was opened, and how it started.
+    pub stamp: Option<Stamp>,
+    start: Vec<u8>,
     /// The start of a character whose other bytes the next part has.
     carry: Vec<u8>,
     /// The bytes read, and the most that are.
@@ -33,8 +60,11 @@ pub struct FileParts {
 impl FileParts {
     /// Read `path`, no more than its first `limit` bytes.
     pub fn open(path: &Path, limit: u64) -> io::Result<Self> {
+        let file = File::open(path)?;
         Ok(Self {
-            file: File::open(path)?,
+            stamp: file.metadata().ok().as_ref().and_then(Stamp::of),
+            start: Vec::new(),
+            file,
             carry: Vec::new(),
             read: 0,
             limit,
@@ -69,6 +99,7 @@ impl FileParts {
         self.read += got as u64;
         self.nul |= bytes[kept..].contains(&0);
         if first {
+            self.start = bytes[..bytes.len().min(COMPARED)].to_vec();
             let utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
             self.binary = utf16 || bytes[..bytes.len().min(SNIFFED)].contains(&0);
         }
@@ -92,6 +123,28 @@ impl FileParts {
             self.not_utf8 = true;
             String::from_utf8_lossy_owned(e.into_bytes())
         }))
+    }
+
+    /// Whether the file was cut or written over since it was opened, so what
+    /// was read may be some of the one and some of the other. A log that only
+    /// grew wasn't: one that is longer now and starts as it did.
+    pub fn changed(&mut self) -> bool {
+        let (Some(was), Ok(now)) = (self.stamp, self.file.metadata()) else {
+            return false;
+        };
+        if Stamp::of(&now) == Some(was) {
+            return false;
+        }
+        now.len() <= was.size || !self.starts_as_it_did()
+    }
+
+    fn starts_as_it_did(&mut self) -> bool {
+        let mut start = Vec::new();
+        let read = self.file.seek(SeekFrom::Start(0)).and_then(|_| {
+            let most = self.start.len() as u64;
+            (&mut self.file).take(most).read_to_end(&mut start)
+        });
+        read.is_ok() && start == self.start
     }
 
     /// Whether what was read so far says the file is binary: by its first
@@ -125,6 +178,58 @@ mod tests {
             text.push_str(&part);
         }
         (text, parts)
+    }
+
+    /// What is done to a file while it is read, and whether it makes what was
+    /// read some of the one and some of the other.
+    #[test]
+    fn a_file_cut_or_written_over_has_changed_and_one_that_grew_has_not() {
+        use std::io::Write as _;
+        type Do = fn(&Path);
+        let acts: [(&str, Do, bool); 6] = [
+            ("nothing", |_| {}, false),
+            (
+                "appended to",
+                |path| {
+                    let file = std::fs::OpenOptions::new().append(true).open(path);
+                    file.unwrap().write_all(b"more\n").unwrap();
+                },
+                false,
+            ),
+            ("cut", |path| std::fs::write(path, "one\n").unwrap(), true),
+            (
+                "written over, as long",
+                |path| std::fs::write(path, "ONE\nTWO\n").unwrap(),
+                true,
+            ),
+            (
+                "written over, longer",
+                |path| std::fs::write(path, "ONE\nTWO\nTHREE\n").unwrap(),
+                true,
+            ),
+            (
+                "replaced",
+                |path| {
+                    std::fs::write(path.with_file_name("new"), "ONE\n").unwrap();
+                    std::fs::rename(path.with_file_name("new"), path).unwrap();
+                },
+                false,
+            ),
+        ];
+        for (what, act, changed) in acts {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("f");
+            std::fs::write(&path, "one\ntwo\n").unwrap();
+            // A disk may keep times no finer than a few milliseconds.
+            let long_ago = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+            let file = std::fs::OpenOptions::new().append(true).open(&path);
+            file.unwrap().set_modified(long_ago).unwrap();
+            let mut parts = FileParts::open(&path, u64::MAX).unwrap();
+            parts.next(4).unwrap();
+            act(&path);
+            while parts.next(4).unwrap().is_some() {}
+            assert_eq!(parts.changed(), changed, "{what}");
+        }
     }
 
     /// Wherever the parts are cut, they add up to the whole file's text.

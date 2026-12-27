@@ -101,10 +101,12 @@ pub enum Piece {
         first_again: bool,
         expected: usize,
     },
-    /// All of the text is sent.
+    /// All of the text is sent. `changed` when the file did as it was read
+    /// ([`FileParts::changed`]).
     End {
         not_utf8: bool,
         cut: Option<Line<'static>>,
+        changed: bool,
     },
     /// The file is binary after all.
     Instead(Box<PagerView>),
@@ -332,6 +334,7 @@ pub(super) fn load(
     let end = Piece::End {
         not_utf8: parts.not_utf8,
         cut: cut.then(|| cut_line(shown, size, &request.theme)),
+        changed: parts.changed(),
     };
     if !send(end) {
         return Ok(());
@@ -439,7 +442,11 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
             view.line_count_hint = Some(expected);
             view.append(lines, first_again);
         }
-        Piece::End { not_utf8, cut } => {
+        Piece::End {
+            not_utf8,
+            cut,
+            changed,
+        } => {
             if let Some(line) = cut {
                 view.title.push_str(" \u{26a0} truncated");
                 view.flash = Some("truncated · press p for the full file in $PAGER".into());
@@ -451,6 +458,11 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
             }
             view.line_count_hint = None;
             view.no_more_below();
+            if changed {
+                view.title.push_str(" \u{26a0} changed as it was read");
+                view.flash =
+                    Some("the file changed as it was read: close and open it again".into());
+            }
         }
         Piece::Instead(other) => {
             view.line_count_hint = None;

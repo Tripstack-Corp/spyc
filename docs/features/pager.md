@@ -19,7 +19,10 @@ spyc.
   copy once the rest is in, if you are still in that file. Moving on ends a
   wait of `G`, `:N` or a search. Colours, rendered Markdown and laid-out
   JSON follow. A file is shown up to 64 MB or a million lines; past that its
-  title says `truncated`, its last line where, and `p` has all of it
+  title says `truncated`, its last line where, and `p` has all of it. One that
+  is cut or written over while spyc reads it can show some of its old lines and
+  some of its new ones: the title then says `changed as it was read`, and
+  opening the file again reads it anew
 - **A line taller than the screen** — a minified file's only one, say — is
   read like any other text: `j`, `k`, the page keys, `G` and the wheel go
   through it, and a search goes to each match in it

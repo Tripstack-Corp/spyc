@@ -182,7 +182,8 @@ fn a_drag_over_the_last_line_in_copies_no_cut_line() {
 }
 
 /// What each kind of change to a file halfway through its read leaves on the
-/// screen: the lines of one version, or a word that they aren't.
+/// screen: the lines of one version, or a word that they aren't. A log that
+/// grew has no such word.
 #[test]
 fn a_file_changed_halfway_through_its_read_is_one_version_or_says_so() {
     let old = numbered(20_000);
@@ -217,20 +218,17 @@ fn a_file_changed_halfway_through_its_read_is_one_version_or_says_so() {
         read.unwrap();
         let text = view.save_content();
         let one = text == old || text == new || text == format!("{old}more\n");
-        eprintln!(
-            "PROBE {what}: {} lines of {}, one version {one}, title {:?}, flash {:?}",
-            view.lines.len(),
-            20_000,
-            view.title,
-            view.flash
-        );
-        if !one && view.title == "a.log" && view.flash.is_none() {
+        let said = view.title.ends_with("changed as it was read")
+            && view
+                .flash
+                .is_some_and(|flash| flash.contains("open it again"));
+        if one == said {
             wrong.push(what);
         }
     }
     assert!(
         wrong.is_empty(),
-        "no version of the file, and no word of it: {wrong:?}"
+        "a mix that isn't said, or a word of none: {wrong:?}"
     );
 }
 
