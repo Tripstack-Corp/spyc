@@ -303,7 +303,8 @@ pub fn ignores_hangup() -> String {
 /// A script that notes, in the directory it was run from, its pid at each start
 /// (`pid`), what it was started with (`args.PID`) and each line it reads
 /// (`heard.PID`), and ends on `exit`. With `stubborn` there it ignores the
-/// hangup and runs on until the directory goes.
+/// hangup and runs on until the directory goes. Run as `claude` it asks for
+/// paste marks, as claude does: a paste waits for that.
 pub fn notes_its_starts_and_lines() -> String {
     // At a hangup the cap goes at once, or a second of it would be left of the
     // program, its group its own for that.
@@ -313,7 +314,10 @@ pub fn notes_its_starts_and_lines() -> String {
 printf '%s\\n' \"$*\" > \"$d/args.$$\" || exit 1
 : > \"$d/heard.$$\"
 echo $$ >> \"$d/pid\" || exit 1
+e=$(printf '\\033') || exit 1
+case $0 in (*/claude) printf '\\033[?2004h' || exit 1;; esac
 while IFS= read -r l; do
+l=${l#\"${e}[201~\"}; l=${l#\"${e}[200~\"}
 printf '%s\\n' \"$l\" >> \"$d/heard.$$\" || exit 1
 [ \"$l\" = exit ] && { kill -KILL -$!; exit 0; }
 done

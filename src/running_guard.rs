@@ -86,6 +86,8 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/mcp/server.rs", Whose::SpycAsAnyProgram),
     // What a tab's program left running.
     ("src/pane/earlier.rs", Whose::Other),
+    // What was in front in a tab as lines were pasted there.
+    ("src/pane/held_paste.rs", Whose::Other),
     // The session's spyc; `identity` names a process by its start.
     ("src/pane/jar/attach.rs", Whose::Spyc),
     // A tab's jar.

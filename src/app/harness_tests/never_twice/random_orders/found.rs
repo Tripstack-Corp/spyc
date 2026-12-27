@@ -3,6 +3,15 @@
 use super::moves::Move::*;
 use super::shrink::holds;
 
+/// A line pasted at a claude waits until it asks for paste marks, and is read
+/// once, also as its tab is taken back or handed over.
+#[test]
+fn a_line_pasted_at_a_claude_is_read_once() {
+    holds(&[OpenClaude, Paste, Type]);
+    holds(&[OpenClaude, Lapse, Paste, Type]);
+    holds(&[OpenClaude, Paste, Upgrade, Paste]);
+}
+
 /// A tab closed after its jar let spyc go and before spyc saw it: its program
 /// runs on with nothing naming it, and the user is told only that the tab closed.
 #[test]
