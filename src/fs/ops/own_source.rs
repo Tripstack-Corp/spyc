@@ -11,7 +11,7 @@
 use super::apart::{self, Apart};
 use super::moved::Closes;
 use super::named::Named as _;
-use super::one_name::{Empty, Skipped};
+use super::one_name::{Empty, Listed, Skipped};
 use super::special::{self, LeftOut};
 use super::{led_to, reject_self_or_nested};
 use std::cell::OnceCell;
@@ -27,11 +27,12 @@ pub(super) fn id(of: &Metadata) -> Id {
     (of.dev(), of.ino())
 }
 
-/// What is at `at`, and what a link there leads to. No empty file: those lose
-/// nothing, and macOS gives all on a FAT disk one number.
-pub(super) fn there(at: &Path) -> impl Iterator<Item = Id> {
-    let both = [fs::symlink_metadata(at), fs::metadata(at)];
-    let both = both.into_iter().flatten();
+/// What is at `at`, which is as `there` says, and, when it is `followed`, what a link
+/// there leads to. No empty file: those lose nothing, and macOS gives all on a FAT disk
+/// one number.
+pub(super) fn there(at: &Path, there: Metadata, followed: bool) -> impl Iterator<Item = Id> {
+    let led_to = (followed && there.is_symlink()).then(|| fs::metadata(at).ok());
+    let both = [Some(there), led_to.flatten()].into_iter().flatten();
     both.filter(|there| !there.is_file() || there.len() > 0)
         .map(|there| id(&there))
 }
@@ -44,6 +45,8 @@ pub struct Copies {
     pub(super) brought: HashMap<Id, PathBuf>,
     /// The empty files among it.
     pub(super) empties: HashMap<Empty, PathBuf>,
+    /// The names in the folders that had something where it was to bring one.
+    pub(super) listed: HashMap<PathBuf, Listed>,
     /// What it didn't, though nothing failed.
     pub(super) left_out: Vec<LeftOut>,
     /// What it skipped, as its place was taken.
@@ -69,6 +72,7 @@ impl Copies {
             sources,
             brought: HashMap::new(),
             empties: HashMap::new(),
+            listed: HashMap::new(),
             left_out: Vec::new(),
             skipped: Vec::new(),
             kept: Vec::new(),

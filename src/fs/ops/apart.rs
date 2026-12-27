@@ -33,7 +33,7 @@
 
 use super::kept;
 use std::collections::HashSet;
-use std::ffi::{CString, OsStr};
+use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
@@ -153,6 +153,18 @@ impl Apart {
         self.now = None;
     }
 
+    /// The name that the disk `folder` is on gives back for a file made as `name`, found
+    /// by making one, empty, where a killed spyc's is found and removed.
+    pub(super) fn given_back(&mut self, folder: &Path, name: &OsStr) -> io::Result<OsString> {
+        // As with a tree, no handler can remove it: it waits for this thread to.
+        let _elsewhere = SignalsElsewhere::now();
+        let tree = self.inside(folder)?.join(TREE);
+        fs::DirBuilder::new().mode(0o700).create(&tree)?;
+        let given = File::create_new(tree.join(name)).and_then(|_| only_name_in(&tree, name));
+        let _ = remove_tree(&tree);
+        given
+    }
+
     /// The folder to make a file in that goes to `folder`.
     fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
         unless_ending()?;
@@ -181,6 +193,18 @@ impl Apart {
         kept::gives_as(folder, &tree);
         Ok(tree)
     }
+}
+
+/// The name of the one file in `folder`, which was made as `name`.
+fn only_name_in(folder: &Path, name: &OsStr) -> io::Result<OsString> {
+    for entry in fs::read_dir(folder)? {
+        let given = entry?.file_name();
+        // The other is where macOS keeps its attributes on a disk with none.
+        if is_beside_a_file(name) || !is_beside_a_file(&given) {
+            return Ok(given);
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
 }
 
 /// What is where a file is to be made.

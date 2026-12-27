@@ -317,11 +317,17 @@ Picks feed into file operations and shell commands, where they become
   second, a folder with all that is in it, and goes on with the rest. So it does with two
   files of one name out of two folders. It says how many it skipped and names the first
   three, `1 not copied: src/case (Case is in its place)`, and keeps what had them
-  picked. With more than three, `:events` lists them all. A second `c` or `M` of those
-  alone to the same place replaces the first, as any does: give them another name there.
+  picked. With more than three, `:events` lists them all.
+  A `c` or an `M` replaces a file, and adds to a folder, only when that has exactly the
+  same name. On such a disk `case` never replaces a `Case` that was there: it is skipped
+  in the same way, also when you make the same `M` again. Give it another name there. A
+  disk that changes the names it is given, as HFS+ does an accent, still knows a file
+  you copy twice, but has both ways to write an accent for the same name. Two files of
+  exactly one name out of two folders are no such case: a second `M` of the one skipped
+  replaces the first.
   A read-only file, another user's file and a file in a folder you can't write to are not
-  replaced, and spyc says why. A `c` or an `M` that fails names the file it failed
-  at. The file's other hard links keep the old text.
+  replaced, and spyc says why. A `c` or an `M`
+  that fails names the file it failed at. The file's other hard links keep the old text.
   A new file gets the ACL entries its folder gives to files, as any file made there.
   One that replaces a file has what that one would have with the new text written
   into it: on macOS the attributes, flags and ACL entries of the file you copied and

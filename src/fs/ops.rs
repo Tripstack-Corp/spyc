@@ -176,7 +176,8 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
 /// what arrived before a failure stays. A socket or a device in it is left out, which is
 /// an error once all else has arrived ([`special`]). So is the second of two that have
-/// one name at `dst`, skipped with all it holds ([`one_name`]).
+/// one name at `dst`, and one that another there has the place of, each skipped with all
+/// it holds ([`one_name`]).
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
     let mut copies = Copies::of(&[src], Apart::default(), "copy");
     copy_tree_by(src, dst, &mut copies)?;
@@ -195,10 +196,12 @@ pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<(
 }
 
 fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
-    if copies.is_taken_within(src, dst)? {
+    let md = fs::symlink_metadata(src).at(src)?;
+    if let Ok(there) = fs::symlink_metadata(dst)
+        && copies.is_taken_within((src, &md), dst, there)?
+    {
         return Ok(());
     }
-    let md = fs::symlink_metadata(src).at(src)?;
     if !md.is_dir() {
         copies.sources.copies_next(src, &md);
     }
@@ -227,14 +230,16 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         return Ok(());
     }
     if md.is_dir() {
-        return copies.brings_within(src, dst, |copies| copy_folder(src, dst, &md, copies));
+        return copies.brings_within((src, &md), dst, |copies| {
+            copy_folder(src, dst, &md, copies)
+        });
     }
     copies.sources.not_at(src, dst)?;
     if let Some(what) = special::what(md.file_type()) {
         return special::bring(src, dst, (what, &md), copies);
     }
     let was = moves.then_some(&md);
-    copies.brings(src, dst, |copies| {
+    copies.brings_within((src, &md), dst, |copies| {
         copy_file(src, dst, was, &mut copies.apart)
     })
 }
