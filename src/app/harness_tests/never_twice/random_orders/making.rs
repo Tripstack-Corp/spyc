@@ -148,6 +148,7 @@ impl World {
                 Owed::Read
             },
             start,
+            on_its_way: !front.starting,
         });
     }
 
@@ -175,12 +176,14 @@ impl World {
             word,
             owed: Owed::Read,
             start: slot.starts().len(),
+            on_its_way: true,
         });
     }
 
     fn exits(&mut self) {
         let slot = self.front().expect("a tab").slot;
         let pid = self.slots[slot].runs().expect("it runs");
+        self.other_input = true;
         if !self.line("exit") {
             wait(
                 "the program to read `exit`, or its terminal to close",
@@ -284,6 +287,7 @@ impl World {
 
     fn resume_typed(&mut self) {
         let n = self.front().expect("a tab").slot;
+        self.other_input = true;
         while let Some(
             PendingResumeSend::Text { after, .. } | PendingResumeSend::Enter { after, .. },
         ) = &jar_start::tabs(self.app())

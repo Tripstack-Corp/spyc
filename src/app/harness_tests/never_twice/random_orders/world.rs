@@ -42,6 +42,9 @@ pub(super) struct Typed {
     pub owed: Owed,
     /// How many starts there had been.
     pub start: usize,
+    /// Sent to its jar, and spyc has yet to know that it got there: what a notice
+    /// of lost input may be about.
+    pub on_its_way: bool,
 }
 
 /// One tab the user opened, wherever it is now.
@@ -132,8 +135,12 @@ pub(super) struct World {
     pub closed: Option<(Option<u64>, Vec<usize>)>,
     /// The tabs there were as a session was handed over or saved.
     pub same: Option<Roll>,
-    /// Whether spyc has said that input may not have reached its program.
-    pub told_of_loss: bool,
+    /// What a move typed that is none of the lines is on its way.
+    pub other_input: bool,
+    /// The notices of lost input spyc has said since the last move began.
+    pub losses: Vec<String>,
+    /// One of them that was about nothing on its way.
+    pub false_loss: Option<String>,
     pub words: usize,
     pub sessions: usize,
     pub said: Vec<String>,
@@ -287,7 +294,9 @@ impl World {
             cut: None,
             closed: None,
             same: None,
-            told_of_loss: false,
+            other_input: false,
+            losses: Vec::new(),
+            false_loss: None,
             words: 0,
             sessions: 0,
             said: Vec::new(),
@@ -407,7 +416,10 @@ impl World {
         ) {
             self.leftovers_go();
         }
-        self.app().state.flash = None;
+        for app in self.app.iter_mut().chain(&mut self.other) {
+            app.state.flash = None;
+        }
+        self.losses.clear();
         self.unseen = false;
         self.make(mv);
         self.lapsed = mv == Lapse;
@@ -416,6 +428,7 @@ impl World {
         } else {
             self.settle();
             promises::once_settled(self)?;
+            self.input_arrives();
             self.may_start_no_more();
         }
         self.save();
@@ -453,14 +466,70 @@ impl World {
 
     /// One pass of each spyc's loop: what is yet to be seen.
     pub fn turn(&mut self) -> Option<String> {
-        let mut waits = None;
+        let (mut waits, mut said) = (None, Vec::new());
         for app in self.app.iter_mut().chain(&mut self.other) {
             pass(app, self.held);
-            self.told_of_loss |= (app.flash_text())
-                .is_some_and(|said| said.contains("may not have reached the program"));
+            said.extend(
+                (app.flash_text())
+                    .filter(|said| said.contains("may not have reached the program"))
+                    .map(str::to_string),
+            );
             waits = waits.or_else(|| unsettled(app, &self.slots, self.held));
         }
+        for said in said {
+            self.loss_said(said);
+        }
         waits
+    }
+
+    /// spyc says that input may be lost: it is only what was on its way, since a
+    /// notice says which spyc and not which tab.
+    fn loss_said(&mut self, said: String) {
+        if self.losses.contains(&said) {
+            return;
+        }
+        let mut any = self.other_input;
+        for t in self.slots.iter_mut().flat_map(|s| &mut s.typed) {
+            if t.on_its_way {
+                t.owed = Owed::AtMostOnce;
+                any = true;
+            }
+        }
+        if !any {
+            self.false_loss.get_or_insert_with(|| said.clone());
+        }
+        self.losses.push(said);
+    }
+
+    /// What was typed at a tab has got to its jar once spyc writes none of it any
+    /// more.
+    fn input_arrives(&mut self) {
+        let mut any = false;
+        let mut named = Vec::new();
+        for app in self.app.iter().chain(&self.other) {
+            let roll = roll(app);
+            named.extend(roll.projects.concat());
+            named.extend(roll.tasks);
+            for e in app.runtime.every_tab_set().flat_map(|(_, t)| t.tabs()) {
+                let Some(n) = entry_slot(e).filter(|_| !e.pane.starting()) else {
+                    continue;
+                };
+                let writing = e.pane.host.input_writing();
+                any |= writing;
+                for t in &mut self.slots[n].typed {
+                    t.on_its_way = writing;
+                }
+            }
+        }
+        self.other_input &= any;
+        // No notice comes of a tab that has gone.
+        for (n, slot) in self.slots.iter_mut().enumerate() {
+            if !named.contains(&n) {
+                for t in &mut slot.typed {
+                    t.on_its_way = false;
+                }
+            }
+        }
     }
 
     /// Until nothing is left of a program that has ended: a start is refused
