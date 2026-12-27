@@ -418,20 +418,21 @@ fn a_far_tab_closed_in_a_stall_ends_though_another_terminal_takes_the_session() 
     assert!(!running::runs(near.pid()), "the quit left the near one");
 }
 
-/// A far tab closed while its start stands in a stalled link: another terminal is
-/// told no, and why, until ssh gives the link up. It then has the session, and the
-/// closed tab's program never started.
+/// A far tab closed while its start stands in a stalled link, over an ssh that never
+/// gives the link up: the start stops waiting once its tab is closed, so another
+/// terminal has the session while the link still stands, and the closed tab's program
+/// never started (#2764).
 #[test]
-fn a_far_tab_closed_as_it_started_keeps_the_session_no_longer_than_ssh_lives() {
+fn a_far_tab_closed_as_it_started_keeps_the_session_from_nobody() {
     let Some(host) = SshHost::start() else { return };
     let kept = host.far_end_pids();
     let (_dir, root) = scratch();
     let _ends = EndsSshs(&root);
     let (near, far) = (Program::new(&root, "near"), Program::new(&root, "far"));
-    // The first value ssh reads holds: it gives up in seconds, not a minute.
-    let soon = "set -- -o ServerAliveInterval=3 -o ServerAliveCountMax=3 \"$@\"";
+    // The first value ssh reads holds: it never looks whether the host is there.
+    let never = "set -- -o ServerAliveInterval=0 \"$@\"";
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let first = Spyc::start_as(&root, &host, "", soon, spyc, &[]);
+    let first = Spyc::start_as(&root, &host, "", never, spyc, &[]);
     near_tab(&first, &near);
     to_the_list(&first);
     first.type_keys(b":remote connect far\r");
@@ -442,23 +443,16 @@ fn a_far_tab_closed_as_it_started_keeps_the_session_no_longer_than_ssh_lives() {
     shows(&first, "Starting this tab on far");
     closes(&first);
     shows(&first, &near.here);
-    let (_, mut no) = takes_over(&root, &host, &name);
-    assert!(no.is_some(), "taken with a closed tab's start going");
-    let mut patience = patience::Patience::new("ssh to give the link up");
+    // The start sees that its tab has closed a moment after the screen does.
+    let mut patience = patience::Patience::new("the closed tab's start to stop waiting");
     let next = loop {
-        if let Some(no) = &no {
-            assert!(no.contains("a closed tab's start hasn't ended"), "{no:?}");
-            patience.tick(|| no.clone());
-            std::thread::sleep(POLL * 10);
-        }
-        let (next, again) = takes_over(&root, &host, &name);
-        if again.is_none() {
-            break next;
-        }
-        no = again;
+        let (next, no) = takes_over(&root, &host, &name);
+        let Some(no) = no else { break next };
+        assert!(no.contains("a closed tab's start hasn't ended"), "{no:?}");
+        patience.tick(|| no.clone());
     };
-    says_taken(&first);
     moves_again(stall, &kept);
+    says_taken(&first);
     takes(&next, 1, &near, "to the near one");
     quits(&next);
     assert_eq!(far.pids(), Vec::<i32>::new(), "it started");
