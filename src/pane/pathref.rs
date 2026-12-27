@@ -238,7 +238,19 @@ fn strip_prefixes(s: &str) -> &str {
 }
 
 /// Strip backticks, quotes, parentheses, trailing punctuation from a token.
+///
+/// One kind can hide the other (`\`src/foo.rs\`,`), so it goes on until
+/// neither is left.
 fn strip_decorations(s: &str) -> &str {
+    let stripped = strip_decorations_once(s);
+    if stripped.len() == s.len() {
+        s
+    } else {
+        strip_decorations(stripped)
+    }
+}
+
+fn strip_decorations_once(s: &str) -> &str {
     let mut s = s;
     // Strip matched wrapping characters.
     for (open, close) in &[('`', '`'), ('"', '"'), ('\'', '\''), ('(', ')'), ('<', '>')] {
@@ -247,9 +259,9 @@ fn strip_decorations(s: &str) -> &str {
         }
     }
     // Strip trailing punctuation that's not part of a path.
-    s = s.trim_end_matches([',', ';', '.', ')', ']', '}', '>', '\'']);
+    s = s.trim_end_matches([',', ';', '.', '?', '!', ')', ']', '}', '>', '\'']);
     // Strip leading punctuation.
-    s = s.trim_start_matches(['(', '[', '{', '<']);
+    s = s.trim_start_matches(['(', '[', '{', '<', '\'']);
     s
 }
 
@@ -482,6 +494,21 @@ mod tests {
         let pr = extract_from_line(&line, tmp.path()).unwrap();
         assert_eq!(pr.path, tmp.path().join("src/main.rs"));
         assert_eq!(pr.line, Some(55));
+    }
+
+    /// A path in backticks or quotes at the end of a clause.
+    #[test]
+    fn extracts_a_quoted_path_before_punctuation() {
+        let tmp = setup_tree();
+        for line in [
+            "see `src/main.rs`, then",
+            "it is in `src/main.rs`.",
+            "(\"src/main.rs\")",
+            "is it 'src/main.rs'?",
+        ] {
+            let found = extract_from_line(line, tmp.path()).map(|r| r.path);
+            assert_eq!(found, Some(tmp.path().join("src/main.rs")), "{line}");
+        }
     }
 
     #[test]
