@@ -19,7 +19,7 @@ fn on_the_disk() -> TempDir {
 }
 
 /// The names in `dir`, but for where macOS keeps a file's attributes on a disk with none.
-fn plain_names(dir: &Path) -> Vec<String> {
+pub(super) fn plain_names(dir: &Path) -> Vec<String> {
     let mut names = names(dir);
     names.retain(|name| !name.starts_with("._"));
     names

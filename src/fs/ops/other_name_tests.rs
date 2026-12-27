@@ -1,6 +1,7 @@
 //! What is there under another name than the one brought, where the disk takes the two for
 //! one: it is another file, and is never replaced, whichever `c` or `M` left it there.
 
+use super::disk_tests::plain_names;
 use super::one_name_tests::{BOTH, Brings, Three, refs};
 use super::tests::names;
 use super::*;
@@ -151,7 +152,7 @@ fn on_a_disk_that_folds_accents_a_file_brought_twice_has_the_same_name() {
             fs::write(from.path().join(given), held).unwrap();
             let done = bring(&[&from.path().join(given)], to.path());
             done.unwrap_or_else(|e| panic!("{how}, {held}: {e}"));
-            assert_eq!(names(to.path()), [back], "{how}");
+            assert_eq!(plain_names(to.path()), [back], "{how}");
             let there = fs::read_to_string(to.path().join(given)).unwrap();
             assert_eq!(there, held, "{how}");
         }
@@ -159,7 +160,7 @@ fn on_a_disk_that_folds_accents_a_file_brought_twice_has_the_same_name() {
             let other = from.path().join(other);
             fs::write(&other, "3").unwrap();
             bring(&[&other], to.path()).expect_err(how);
-            assert_eq!(names(to.path()), [back], "{how}");
+            assert_eq!(plain_names(to.path()), [back], "{how}");
             let there = fs::read_to_string(to.path().join(given)).unwrap();
             assert_eq!(there, "2", "{how}");
             fs::remove_file(&other).unwrap();
