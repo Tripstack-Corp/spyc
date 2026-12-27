@@ -681,7 +681,8 @@ for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see
 ask about a copy, a move or other work on files that is still running too, which would be cut short. While
 something would end, their warning says that `^d` detaches and keeps everything running, when it
 would. `spyc shutdown` does the same
-from outside the session, attached or not: it picks the session as `spyc attach` does, lists
+from outside the session, attached or not. With no name it takes the one session that runs in a jar of its
+own, or asks which when there are several, those open in another terminal among them. It lists
 the tabs and tasks that end with it and the archives whose unwritten changes it would drop, and asks
 first (`-y` doesn't ask, and says afterwards which changes it dropped). An archive changed
 after the question is kept, as [Archives](archives.md) says. Like `spyc attach`, it refuses to run

@@ -288,8 +288,8 @@ but it locks you out: `spyc attach` says `refused: wrong token`, and
 `spyc shutdown` is refused too. A terminal attached already stays attached, and the
 session runs on. To get back in, end the session's spyc as a crash would:
 `ps` shows it as the child of a `spyc-jar NAME` process, NAME being the
-name the session started with: for a session renamed with `:name`, a bare
-`spyc attach` shows that name in parentheses after the new one. Stop it with `kill -9`, then the `spyc-jar NAME` process with
+name the session started with: for a session renamed with `:name`, the list
+`spyc attach -d` asks from, when several run, shows that name in parentheses after the new one. Stop it with `kill -9`, then the `spyc-jar NAME` process with
 `kill`, which otherwise waits for an owner that can't come. The tabs'
 programs keep running in their own jars, and `spyc -r` lists the session:
 choosing it takes each tab's program back, still running, in a new spyc.
