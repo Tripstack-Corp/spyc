@@ -1,0 +1,217 @@
+//! `[b` and `gp` to a closed file whose text was let go of: it is read again,
+//! and the user may press more before it is there.
+
+use super::*;
+use crate::app::pager_history::{Room, with_room};
+use crate::fs::read_watch::ReadWatch;
+
+/// Take in what the workers have, until they are done.
+fn wait_for(app: &mut App) -> Vec<Effect> {
+    let mut patience = crate::patience::Patience::new("the file to be in");
+    let mut effects = Vec::new();
+    while !app.runtime.project().file_loads.is_empty() {
+        patience.tick(|| "the file is never all in".to_owned());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        app.drain_file_loads();
+        effects.extend(app.take_due_copy());
+        app.settle_closed_views();
+    }
+    draw(app);
+    effects
+}
+
+/// An app with one file of 20,000 lines let go of at line 15,000.
+fn with_one_let_go(test: impl FnOnce(&mut App, &Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("a.log");
+    std::fs::write(&path, numbered(20_000)).unwrap();
+    let room = Room {
+        all: 0,
+        small: 1000,
+    };
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        with_room(room, || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.handle_resize(100, 30);
+            let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
+            assert!(app.plan_pager_open(&path, None, dest).is_none());
+            draw(&mut app);
+            wait_for(&mut app);
+            keys(&mut app, ":15000\nq");
+            app.settle_closed_views();
+            test(&mut app, &path);
+        });
+    });
+}
+
+/// A file that may not be read, is gone or became something else keeps its row
+/// and its place, and says why it has no text.
+#[test]
+fn a_file_that_cannot_be_read_again_keeps_its_row() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for what in ["unreadable", "gone", "a folder"] {
+        with_one_let_go(|app, path| {
+            let aside = path.with_extension("aside");
+            let mode = |bits| std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits));
+            match what {
+                "unreadable" => mode(0o0).unwrap(),
+                _ => std::fs::rename(path, &aside).unwrap(),
+            }
+            if what == "a folder" {
+                std::fs::create_dir(path).unwrap();
+            }
+            app.dispatch_command("bprev");
+            draw(app);
+            wait_for(app);
+            let view = app.view.project().pager.as_ref();
+            let view = view.unwrap_or_else(|| panic!("{what}: its row is gone"));
+            let said = view.lines[1].to_string();
+            assert!(said.starts_with("[its text is gone"), "{what}: {said}");
+            assert!(flash(app).contains("can't be read again"), "{what}");
+            match what {
+                "unreadable" => mode(0o600).unwrap(),
+                "a folder" => {
+                    std::fs::remove_dir(path).unwrap();
+                    std::fs::rename(&aside, path).unwrap();
+                }
+                _ => std::fs::rename(&aside, path).unwrap(),
+            }
+            keys(app, "q");
+            app.dispatch_command("bprev");
+            wait_for(app);
+            assert_eq!(place(app), (14_999, 0), "{what}");
+            assert_eq!(pager(app).lines.len(), 20_000, "{what}");
+        });
+    }
+}
+
+/// The loop doesn't look at the disk to go back to a file: one that doesn't
+/// answer leaves every key working, and `Esc` or `q` gives up.
+#[test]
+fn going_back_to_a_file_waits_for_no_disk() {
+    for give_up in ["\u{1b}", "q", "jq", "j[b"] {
+        with_one_let_go(|app, path| {
+            app.set_pager(PagerView::new_plain("now", vec!["y".into()]));
+            draw(app);
+            let disk = ReadWatch::holding(path);
+            keys(app, "[b");
+            assert!(pager(app).loading.is_some(), "it is still being read");
+            disk.until_held();
+            assert_eq!(disk.reads_on_this_thread(), 0);
+            keys(app, "]b");
+            assert_eq!(pager(app).title, "now");
+            keys(app, "[b");
+            assert_eq!(pager(app).title, "a.log");
+            assert_eq!(disk.reads(), 1, "one worker waits for it, not two");
+            keys(app, give_up);
+            if give_up == "j[b" {
+                assert_eq!(flash(app), "no older buffers");
+                return;
+            }
+            assert!(app.view.project().pager.is_none(), "{give_up:?}");
+            disk.let_go();
+            app.dispatch_command("bprev");
+            wait_for(app);
+            assert_eq!(place(app), (14_999, 0), "{give_up:?}");
+        });
+    }
+}
+
+/// Keys pressed before the file is there do what they do once it is.
+#[test]
+fn keys_at_once_after_going_back_act_from_the_old_place() {
+    for typed in [
+        "j",
+        "kk",
+        " ",
+        "G",
+        "Gk",
+        "/00015500\n",
+        "/line\nnn",
+        "?line\nn",
+        "/q\n",
+        "VVjj",
+        ":900\n",
+    ] {
+        with_one_let_go(|app, _| {
+            app.dispatch_command("bprev");
+            draw(app);
+            keys(app, typed);
+            wait_for(app);
+            let state = |app: &App| {
+                let view = pager(app);
+                let ends = view.visual.map(|v| (v.anchor, v.cursor));
+                (place(app), ends, view.current_match_line())
+            };
+            let early = state(app);
+            // What the file at rest gives.
+            keys(app, "\u{1b}");
+            if app.view.project().pager.is_none() {
+                app.dispatch_command("bprev");
+                wait_for(app);
+            }
+            let view = app.view.project_mut().pager.as_mut().unwrap();
+            view.cancel_search();
+            keys(app, ":15000\n");
+            assert_eq!(place(app), (14_999, 0));
+            keys(app, typed);
+            assert_eq!(early, state(app), "{typed:?}");
+        });
+    }
+}
+
+/// So is what they select copied, once.
+#[test]
+fn a_selection_copied_at_once_after_going_back_is_of_the_old_place() {
+    with_one_let_go(|app, _| {
+        app.dispatch_command("bprev");
+        draw(app);
+        keys(app, "VVjy");
+        let effects = wait_for(app);
+        let copy = copied(&effects).expect("a copy");
+        let lines = "line 00015000 of a file\nline 00015001 of a file";
+        assert!(copy.ends_with(lines), "{copy}");
+    });
+}
+
+/// It says that the file isn't what it was as it was closed.
+#[test]
+fn a_file_changed_since_it_was_closed_says_so() {
+    with_one_let_go(|app, path| {
+        std::fs::write(path, numbered(20_001)).unwrap();
+        app.dispatch_command("bprev");
+        draw(app);
+        wait_for(app);
+        let said = flash(app);
+        assert!(said.contains("changed since it was closed"), "{said}");
+        assert_eq!(pager(app).lines.len(), 20_001);
+    });
+}
+
+/// `:2000` and then `VVG` before line 2000 is in selects from there.
+#[test]
+fn a_selection_begun_after_a_line_still_to_come_starts_on_it() {
+    let text = numbered(20_000);
+    with_feed("a.log", text.as_bytes(), 2000, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, ":2000\nVVGy");
+        let mut copies = Vec::new();
+        while feed.next(app) {
+            copies.extend(app.take_due_copy());
+        }
+        let copy = copied(&copies).expect("a copy");
+        let (_, copy) = copy.split_once("\n\n").unwrap();
+        assert!(copy.starts_with("line 00002000 "), "{}", &copy[..40]);
+        assert!(copy.ends_with("line 00020000 of a file"));
+    });
+    // `Esc` gives the selection up, and the view goes to its line.
+    with_feed("a.log", text.as_bytes(), 2000, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, ":2000\nVVj\u{1b}");
+        while feed.next(app) {
+            assert!(app.take_due_copy().is_empty());
+        }
+        assert!(!pager(app).is_visual() && !pager(app).is_placement());
+        assert_eq!(place(app), (1999, 0));
+    });
+}

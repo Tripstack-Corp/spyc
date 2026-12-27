@@ -231,6 +231,111 @@ fn the_first_message_shows_once_it_is_there_after_g() {
     }
 }
 
+/// Lines `from..to`, with `needle` in those of `at`.
+fn part_with(from: usize, to: usize, above: Option<usize>, at: &[usize]) -> TranscriptPart {
+    let mut part = part(from, to, above);
+    for i in at.iter().filter(|i| (from..to).contains(i)) {
+        part.doc.lines[i - from] = format!("{} needle", line(*i)).into();
+    }
+    part
+}
+
+fn search(app: &mut App, keys: &str) {
+    super::transcript_newest_first::type_keys(app, keys);
+}
+
+/// A search that finds nothing in the newest lines goes on in the older ones
+/// as they come, and ends where one begun at the end does: `/` at the first
+/// hit of all, `?` at the nearest one above.
+#[test]
+fn a_search_goes_on_in_the_older_lines_as_they_come() {
+    let at = [100, 700, 1500];
+    for (typed, hit, then) in [("/needle\n", 100, 700), ("?needle\n", 1500, 700)] {
+        loading(|app, parts, _| {
+            search(app, typed);
+            let said = view(app).flash.clone().unwrap_or_default();
+            assert_eq!(said, "no matches so far: older lines are still loading");
+            for (from, to) in [(2000, 2400), (1000, 2000), (500, 1000)] {
+                land(app, parts, part_with(from, to, None, &at));
+            }
+            land(app, parts, part_with(0, 500, Some(0), &at));
+            assert_eq!(view(app).current_match_line(), Some(hit), "{typed}");
+            let on_screen = |app: &mut App, i| screen(app).contains(&format!("{} needle", line(i)));
+            assert!(on_screen(app, hit), "{typed}");
+            assert_eq!(view(app).flash, None, "{typed}");
+            search(app, "n");
+            assert_eq!(view(app).current_match_line(), Some(then), "{typed}");
+            assert!(on_screen(app, then), "{typed}");
+        });
+    }
+}
+
+/// A user who moved meanwhile stays where they are, and `n` goes to the hit
+/// nearest to them that way; before all is there too.
+#[test]
+fn a_search_still_going_on_moves_no_one_who_went_elsewhere() {
+    let at = [100, 1500];
+    for (typed, early, hit) in [
+        ("/needle\n", false, 100),
+        ("/needle\n", true, 1500),
+        ("?needle\n", false, 1500),
+        ("?needle\n", true, 1500),
+    ] {
+        loading(|app, parts, _| {
+            search(app, typed);
+            press(app, KeyCode::PageUp);
+            let before = shown(app);
+            land(app, parts, part_with(1000, 2400, None, &at));
+            assert_eq!(shown(app), before, "{typed}");
+            if early {
+                search(app, "n");
+                assert_eq!(view(app).current_match_line(), Some(500), "{typed}");
+            }
+            land(app, parts, part_with(0, 1000, Some(0), &at));
+            if !early {
+                assert_eq!(shown(app), before, "{typed}");
+                search(app, "n");
+            }
+            assert_eq!(
+                view(app).current_match_line(),
+                Some(hit),
+                "{typed}, early {early}"
+            );
+        });
+    }
+}
+
+/// With no hit in any of it, it says so once all is there.
+#[test]
+fn a_search_with_no_hit_in_any_of_it_says_so_at_the_end() {
+    loading(|app, parts, _| {
+        search(app, "/needle\n");
+        land(app, parts, part(1000, 2400, None));
+        land(app, parts, part(0, 1000, Some(0)));
+        assert_eq!(view(app).flash.as_deref(), Some("no matches"));
+        assert_eq!(view(app).current_match_line(), None);
+        assert_whole(app);
+    });
+}
+
+/// So does one begun before anything has come, whether its hit is in the
+/// newest lines or further up.
+#[test]
+fn a_search_before_anything_has_come_finds_what_does() {
+    for (at, hit) in [([2990], 2990), ([10], 10)] {
+        loading(|app, _, _| {
+            let parts = app.hand_fed_transcript();
+            screen(app);
+            search(app, "/needle\n");
+            land(app, &parts, part_with(2400, 3000, None, &at));
+            screen(app);
+            land(app, &parts, part_with(0, 2400, Some(0), &at));
+            assert_eq!(view(app).current_match_line(), Some(hit));
+            assert!(screen(app).contains(&format!("{} needle", line(hit))));
+        });
+    }
+}
+
 #[path = "check_view_2.rs"]
 mod check_view_2;
 

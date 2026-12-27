@@ -198,3 +198,46 @@ fn anywhere_in_a_megabyte_line_a_frame_and_a_step_read_a_few_screens() {
         }
     }
 }
+
+/// A hit is on the screen whatever is above it: a line taller than the screen,
+/// several that wrap, or the rows of its own long line.
+#[test]
+fn a_hit_below_wrapped_lines_is_on_the_screen() {
+    let tall = words(1_000);
+    let long = "word ".repeat(300);
+    let (needle, after) = ("needle here".to_owned(), "after".to_owned());
+    let filler = || (0..60).map(|i| format!("filler {i}"));
+    for (name, lines) in [
+        ("tall", vec!["top".into(), tall.clone(), needle.clone()]),
+        (
+            "two under",
+            vec![tall.clone(), "more".into(), needle.clone()],
+        ),
+        (
+            "long",
+            vec![long.clone(), long.clone(), long.clone(), needle.clone()],
+        ),
+        (
+            "empty",
+            vec![tall.clone(), String::new(), String::new(), needle.clone()],
+        ),
+        ("its own", vec![long.clone(), long.clone() + &needle]),
+        ("its own, wide", vec!["漢字 ".repeat(330) + &needle]),
+    ] {
+        for before in [0, 40] {
+            let mut lines: Vec<_> = filler().take(before).chain(lines.clone()).collect();
+            lines.push(after.clone());
+            lines.extend(filler());
+            let mut view = PagerView::new_plain("f", lines);
+            view.full_width = true;
+            drawn(&view);
+            assert!(search(&mut view, "needle"));
+            let rows = drawn(&view);
+            assert!(
+                body(&rows).contains("needle") || rows.concat().contains("needle"),
+                "{name}, {before} lines before: {rows:#?}"
+            );
+            assert!(!rows[0].contains("needle"), "{name}: with what is above it");
+        }
+    }
+}
