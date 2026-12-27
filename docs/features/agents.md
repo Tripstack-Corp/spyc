@@ -122,7 +122,7 @@ characters escaped. `get_file_content` gives the bytes.
   `pane`, is refused, as is a scope claim or wait naming one. A report, claim
   or wait for a tab that has closed, or from a connection that names no tab,
   is refused too, and never lands on the tab you have focused. So is one whose
-  `pane` isn't a whole number. A report lapses
+  `pane` isn't a whole number (`2.0` is one). A report lapses
   after a while unless renewed, except
   `blocked`, which stays until the user answers or a newer report replaces it.
   How reports, hooks and interrupts combine:
