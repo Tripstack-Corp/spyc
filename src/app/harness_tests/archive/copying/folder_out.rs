@@ -428,6 +428,20 @@ fn a_tar_cut_short_says_what_did_not_come() {
         let told = fx.told();
         assert!(!told.starts_with("copied"), "{told:?}");
         assert!(told.contains("damaged"), "{told:?}");
+
+        // Written back, it would have only what is before that.
+        let mount = fx.app.state.mounts.get(&fx.archive).expect("mounted");
+        let said = mount.warnings.join("; ");
+        assert!(said.contains("damaged"), "{said:?}");
+        let first = fx.app.state.cur().listing.entries[0].path.clone();
+        fx.app.state.focus_on_path(&first);
+        press(&mut fx.app, "R");
+        let told = fx.told();
+        assert!(
+            told.contains("read-only") && told.contains("damaged"),
+            "{told:?}"
+        );
+        assert!(!fx.app.mount_is_dirty(&fx.archive));
     });
 }
 

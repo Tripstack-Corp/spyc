@@ -379,6 +379,65 @@ mod tests {
         });
     }
 
+    /// What is removed goes to the graveyard first, and would go with a folder that
+    /// has it: by its own path, through a link above it or by the link that leads to it.
+    #[cfg(unix)]
+    #[test]
+    fn what_holds_the_graveyard_is_not_removed() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let tmp = tempdir().unwrap();
+        let (state, elsewhere) = (tmp.path().join("local/state"), tmp.path().join("far"));
+        for dir in [&tmp.path().join("local"), &elsewhere.join("spyc")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let private = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(elsewhere.join("spyc"), private).unwrap();
+        for dir in [tmp.path().join("local"), elsewhere.clone()] {
+            std::fs::write(dir.join("mine"), "mine").unwrap();
+        }
+        symlink(&elsewhere, &state).unwrap();
+        symlink(tmp.path(), tmp.path().join("round")).unwrap();
+        crate::state::with_state_root(&state.join("spyc"), || {
+            // Once with no graveyard yet, once with one.
+            for _ in 0..2 {
+                for holds in ["local", "round/local", "far", "local/state", "far/spyc"] {
+                    let out = run_graveyard_op(GraveyardOp::Archive {
+                        paths: vec![tmp.path().join(holds)],
+                    });
+                    let GraveyardOutcome::Archived { archived, failures } = out else {
+                        panic!("expected Archived");
+                    };
+                    assert_eq!(archived, 0, "{holds}");
+                    assert!(
+                        failures[0].contains("own graveyard"),
+                        "{holds}: {failures:?}"
+                    );
+                    for mine in ["local/mine", "far/mine", "local/state/spyc"] {
+                        assert!(tmp.path().join(mine).exists(), "{holds}: {mine} went");
+                    }
+                }
+                // A link to a folder that has it, and what is beside it, may go.
+                symlink(tmp.path().join("local"), tmp.path().join("link")).unwrap();
+                std::fs::create_dir(tmp.path().join("local/beside")).unwrap();
+                let goes = ["link", "local/beside"].map(|at| tmp.path().join(at));
+                let out = run_graveyard_op(GraveyardOp::Archive { paths: goes.into() });
+                let GraveyardOutcome::Archived { archived, failures } = out else {
+                    panic!("expected Archived");
+                };
+                assert_eq!(archived, 2, "{failures:?}");
+            }
+            assert_eq!(Graveyard::load().entries.len(), 4);
+            // The graveyard itself, which has none of the sockets that fail the others.
+            let out = run_graveyard_op(GraveyardOp::Archive {
+                paths: vec![elsewhere.join("spyc/graveyard")],
+            });
+            let GraveyardOutcome::Archived { archived: 0, .. } = out else {
+                panic!("{out:?}");
+            };
+            assert_eq!(Graveyard::load().entries.len(), 4);
+        });
+    }
+
     #[test]
     fn archive_op_reports_per_path_failure_for_missing_source() {
         let root = tempdir().unwrap();
