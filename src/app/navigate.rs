@@ -118,9 +118,10 @@ impl App {
             || self.state.cur().listing.dir.clone(),
             |t| t.active_info().cwd.clone(),
         );
-        let seek = Seek::Named(raw.into(), self.printed_bases(tab_cwd));
+        let path = crate::paths::expand_tilde(raw);
+        let seek = Seek::Named(path.clone(), self.printed_bases(tab_cwd));
         // The reason names the path.
-        self.open_from_pane(Want::new(raw.into(), seek, ""));
+        self.open_from_pane(Want::new(path, seek, ""));
     }
 
     /// `gf` / `gF`: show in the list the newest path the pane's `lines` name,

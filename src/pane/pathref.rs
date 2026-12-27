@@ -8,7 +8,7 @@
 //!   - `path/to/file.rs`
 //!   - `path/to/file.rs:42`         (path:line)
 //!   - `path/to/file.rs:42:5`       (path:line:col — col ignored)
-//!   - `./relative/path`
+//!   - `./relative/path`, `~/path`
 //!   - Paths inside backticks, quotes, or after common prefixes
 //!     (Reading, Editing, Created, →, etc.)
 //!   - A path wrapped onto the next row(s), by the terminal or by the
@@ -262,9 +262,10 @@ fn looks_like_path(s: &str) -> bool {
     // Must contain a slash or a dot (to have an extension).
     // Single words like "error" or "warning" should not match.
     if s.contains('/') {
-        // Reject bare "/" or strings that are just slashes/dots
+        // Reject bare "/" or strings that are just slashes/dots, and the home
+        // folder itself, which prose names as `~/`.
         let meaningful = s.trim_matches('/');
-        return !meaningful.is_empty();
+        return !meaningful.is_empty() && meaningful != "~";
     }
     // Dotfile or file with extension: ".gitignore", "foo.rs", "Cargo.toml"
     if s.contains('.') && !s.starts_with("..") {
@@ -275,14 +276,10 @@ fn looks_like_path(s: &str) -> bool {
     false
 }
 
-/// Resolve a path string against a base directory.
+/// Resolve a path string against a base directory; one from `~` or `/` needs
+/// none.
 fn resolve_path(raw: &str, base: &Path) -> PathBuf {
-    let p = Path::new(raw);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        base.join(p)
-    }
+    base.join(crate::paths::expand_tilde(raw))
 }
 
 #[cfg(test)]
