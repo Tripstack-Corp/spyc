@@ -219,7 +219,8 @@ impl Run<'_> {
         // A subagent asks only while the turn is open, to leave out what a
         // Stop hook does to a question today.
         if self.open && self.rng.one_in(way.subs) && !self.questions.iter().any(|q| !q.main) {
-            self.asks(false, ["Bash", "Write"][self.rng.next(2) as usize]);
+            let tool = ["Bash", "Write"][self.rng.next(2) as usize];
+            self.asks(false, tool);
         }
     }
     fn user(&mut self, way: Way) {
