@@ -142,3 +142,10 @@ fn a_claude_whose_lease_ends_before_its_resume_is_typed_still_gets_it() {
 fn an_upgrade_in_place_waits_for_the_resume_of_a_claude_that_restarts() {
     holds(&[OpenClaude, Detach, Hold, Restart, Upgrade]);
 }
+
+/// The same for a claude started again as its closed project reopens: its save
+/// names the jar it had, which has gone.
+#[test]
+fn an_upgrade_in_place_waits_for_the_resume_of_a_reopened_claude() {
+    holds(&[OpenClaude, Detach, CloseProject, Hold, Reopen, Upgrade]);
+}

@@ -158,10 +158,10 @@ impl Pane {
     }
 
     /// Whether this is the stand-in of a tab whose program this spyc had, and
-    /// takes back, or is to start: a Claude is still to be typed its
-    /// `/resume` once it lands.
-    pub(crate) const fn stands_in_for_ours(&self) -> bool {
-        self.starting && self.ours
+    /// takes back, or is to start, a restored tab's once its earlier one was
+    /// found ended: a Claude is still to be typed its `/resume` once it lands.
+    pub(crate) fn stands_in_for_ours(&self) -> bool {
+        self.starting && (self.ours || self.start_found_ended())
     }
 
     /// This stand-in is for a program this spyc starts.
