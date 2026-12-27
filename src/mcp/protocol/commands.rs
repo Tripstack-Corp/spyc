@@ -133,14 +133,14 @@ fn call_target(
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<(Option<String>, Option<usize>), String> {
-    let pane = args["pane"].as_u64().and_then(|n| usize::try_from(n).ok());
+    let (pane_id, pane) = named_target(args)?;
     let Some(own) = caller.own_tab() else {
-        return Ok((args["pane_id"].as_str().map(String::from), pane));
+        return Ok((pane_id.map(String::from), pane));
     };
     let refuse = |why: String| {
         format!("{tool} acts only for your own tab: {why}. Omit `pane_id` and `pane`.")
     };
-    if let Some(named) = args["pane_id"].as_str().filter(|p| *p != own) {
+    if let Some(named) = pane_id.filter(|p| *p != own) {
         return Err(refuse(format!("pane_id {named} is another tab")));
     }
     if let Some(n) = pane {
@@ -151,6 +151,30 @@ fn call_target(
         }
     }
     Ok((Some(own.to_string()), None))
+}
+
+/// The `pane_id` and `pane` in `args`, each absent or `null` when not given.
+/// One of another kind is refused: read as none given, it would act for a tab
+/// the caller didn't name.
+fn named_target(args: &Value) -> Result<(Option<&str>, Option<usize>), String> {
+    let pane_id = match &args["pane_id"] {
+        Value::Null => None,
+        given => Some(
+            given
+                .as_str()
+                .ok_or("`pane_id` must be a string, the tab's `SPYC_PANE_ID`, or left out")?,
+        ),
+    };
+    let pane = match &args["pane"] {
+        Value::Null => None,
+        given => Some(
+            given
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("`pane` must be a tab's number, a whole number such as 1, or left out")?,
+        ),
+    };
+    Ok((pane_id, pane))
 }
 
 /// The number (`[N]`) `caller`'s own tab has now, as the loop reads it.
