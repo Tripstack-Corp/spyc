@@ -115,3 +115,16 @@ fn the_held_answer_goes_nowhere() {
         }
     }
 }
+
+/// Nor does a key held at the agent since before the question answer it: its
+/// repeats stay the agent's, and the question stays up.
+#[test]
+fn a_y_held_since_before_the_question_answers_nothing() {
+    asked(|app| {
+        assert!(reaches_the_agent(&held(app, 'y', KeyEventKind::Repeat)));
+        assert!(asks(app, AgentKind::Claude));
+        assert_eq!(wiring_consent::answer(AgentKind::Claude), None);
+        assert!(typed(app, 'y').is_empty());
+        assert_eq!(wiring_consent::answer(AgentKind::Claude), Some(true));
+    });
+}

@@ -319,3 +319,31 @@ fn what_is_said_after_opening_beside_a_broken_home_file_holds() {
         assert_eq!(modes(&t.app), [COMPACT; 3], "edited since");
     });
 }
+
+/// The same of a spyc started on a project's own broken file: what is said
+/// holds over the mode that file turns out to name, and an edit of the home
+/// file after it is newer.
+#[test]
+fn what_was_said_over_a_file_of_its_own_broken_at_launch() {
+    for (edit, own, then) in [
+        (None, hud("full"), OFF),
+        (Some("full"), String::new(), FULL),
+    ] {
+        with_three(|t| {
+            with_config(t, |t, config| {
+                let x = t.x_home.clone();
+                std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
+                project_file(config, "ex", &x, "[pane]\njars = 3\n");
+                t.app.state.projects[0].config = crate::app::bootstrap::launch_config(&x).0;
+                assert_eq!(modes(&t.app)[0], COMPACT, "premise");
+                t.app.dispatch_command("agent hud off");
+                if let Some(mode) = edit {
+                    home_says(t, &hud(mode));
+                }
+                project_file(config, "ex", &x, &own);
+                t.app.reload_config();
+                assert_eq!(modes(&t.app)[0], then, "{edit:?}");
+            });
+        });
+    }
+}
