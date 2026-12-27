@@ -18,8 +18,11 @@ fn the_wheel_over_a_starting_codex_types_nothing() {
         app.view.term_size = (100, 30);
         crate::set_mouse_capture_for_test(true);
         go(dir.path(), "codex");
-        let body =
-            asks_once_let_and_copies_to(&dir.path().join("codex.go"), "\\033[?2004h", &dir.path().join("codex-read"));
+        let body = asks_once_let_and_copies_to(
+            &dir.path().join("codex.go"),
+            "\\033[?2004h",
+            &dir.path().join("codex-read"),
+        );
         let program = script(dir.path(), "codex", &body).display().to_string();
         assert!(app.open_pane_tab_in(&program, dir.path()));
         shows(&mut app, "Starting this tab's jar");

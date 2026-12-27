@@ -44,9 +44,11 @@ impl Typist {
             shell.run,
             d = dir.display()
         );
-        write_program(&dir.join(name), body).unwrap();
+        write_program(dir.join(name), body).unwrap();
         let typist = Self { world, a, dir };
-        typist.a.type_keys(format!("\x01c\x15{}\r", typist.dir.join(name).display()).as_bytes());
+        typist
+            .a
+            .type_keys(format!("\x01c\x15{}\r", typist.dir.join(name).display()).as_bytes());
         typist
     }
 
@@ -114,7 +116,10 @@ fn checker_a_first_command() {
             let t = Typist::new(&Shell { run, rc });
             t.types("touch one\r");
             let took = t.until("one", 12);
-            println!("FIRST {what} #{round}: ran after {took:?}, held said {}", t.held_was_said());
+            println!(
+                "FIRST {what} #{round}: ran after {took:?}, held said {}",
+                t.held_was_said()
+            );
             if round == 0 {
                 t.shows();
             }
@@ -139,7 +144,10 @@ fn checker_a_command_typed_in_steps() {
         t.types("\r");
         let took = t.until("steps", 12);
         std::thread::sleep(sleep(100));
-        println!("STEPS {what}: ran {took:?} after its Enter, wrote {:?}", t.read("steps"));
+        println!(
+            "STEPS {what}: ran {took:?} after its Enter, wrote {:?}",
+            t.read("steps")
+        );
     }
 }
 
@@ -174,7 +182,11 @@ fn checker_a_shifted_backspace() {
     for (what, run) in [("zsh", ZSH), ("bash 3.2", BASH)] {
         let t = Typist::new(&Shell { run, rc: "" });
         t.types("touch oneX\x1b[127;2u\r");
-        println!("SHIFT {what}: ran after {:?}, {:?}", t.until("one", 14), t.made());
+        println!(
+            "SHIFT {what}: ran after {:?}, {:?}",
+            t.until("one", 14),
+            t.made()
+        );
         t.shows();
     }
 }
@@ -189,10 +201,16 @@ fn checker_a_long_line_pasted() {
         ("bash 3.2", BASH, ""),
     ] {
         let t = Typist::new(&Shell { run, rc });
-        t.types(&format!("\x1b[200~echo {} > long\x1b[201~\r", "x".repeat(3000)));
+        t.types(&format!(
+            "\x1b[200~echo {} > long\x1b[201~\r",
+            "x".repeat(3000)
+        ));
         let took = t.until("long", 8);
         std::thread::sleep(sleep(200));
-        println!("LONG {what}: ran after {took:?}, wrote {} bytes", t.read("long").len());
+        println!(
+            "LONG {what}: ran after {took:?}, wrote {} bytes",
+            t.read("long").len()
+        );
         t.shows();
     }
 }
@@ -215,7 +233,11 @@ fn checker_an_early_interrupt() {
     let _turn = Turn::take();
     let t = Typist::new(&Shell { run: ZSH, rc: SLOW });
     t.types("touch wrong\x03touch after\r");
-    println!("INTERRUPT: ran after {:?}, {:?}", t.until("after", 8), t.made());
+    println!(
+        "INTERRUPT: ran after {:?}, {:?}",
+        t.until("after", 8),
+        t.made()
+    );
     t.shows();
 }
 
@@ -268,17 +290,27 @@ fn checker_a_detach_soon_after() {
 #[test]
 fn checker_a_crash_while_input_is_held() {
     let _turn = Turn::take();
-    let mut t = Typist::new(&Shell { run: "echo $$ >> starts; stty raw -echo; : > raw; exec cat > got", rc: "" });
+    let mut t = Typist::new(&Shell {
+        run: "echo $$ >> starts; stty raw -echo; : > raw; exec cat > got",
+        rc: "",
+    });
     t.types("\x1b[200~one\ntwo\x1b[201~");
     println!("CRASH: ran after {:?}", t.until("raw", 14));
     std::thread::sleep(sleep(800));
-    println!("  held said {}, read by then {:?}", t.held_was_said(), t.read("got"));
+    println!(
+        "  held said {}, read by then {:?}",
+        t.held_was_said(),
+        t.read("got")
+    );
     t.a.child.kill().unwrap();
     let _ = t.a.child.wait();
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (home, cwd) = (t.world.root.join("ha"), t.world.root.join("alpha"));
     let b = Spyc::start(&t.world, spyc, (&home, &cwd), &["-r"], None);
+    b.wait_drawn("[n]");
+    b.type_keys(b"1");
     b.wait_drawn("alpha-files.txt");
+    std::thread::sleep(sleep(1500));
     b.type_keys(b"\x01jafter.");
     let from = Instant::now();
     while !t.read("got").ends_with('.') && from.elapsed() < Duration::from_secs(20) {

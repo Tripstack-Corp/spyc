@@ -128,12 +128,7 @@ impl World {
         for event in self.app.state.events.take_pending() {
             self.note(&format!("    said: {} [{}]", event.text, event.ids));
             if let Some((_, rest)) = event.text.split_once("into this tab meanwhile (") {
-                self.said += rest
-                    .split(' ')
-                    .next()
-                    .unwrap()
-                    .parse::<usize>()
-                    .unwrap();
+                self.said += rest.split(' ').next().unwrap().parse::<usize>().unwrap();
             }
         }
     }
@@ -256,10 +251,7 @@ impl World {
             }
         }
         let held = self.view().unwrap().held;
-        self.note(&format!(
-            "type into {id}: up to {}, held {held}",
-            self.next
-        ));
+        self.note(&format!("type into {id}: up to {}, held {held}", self.next));
     }
 
     /// `^c`: what the tab holds is dropped, and it goes on.
