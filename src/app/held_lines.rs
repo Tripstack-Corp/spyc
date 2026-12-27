@@ -180,17 +180,17 @@ impl App {
     /// Send the active tab's program the lines it is held, as they are, and
     /// its later pastes with no wait.
     pub(super) fn send_held_lines(&mut self) {
-        self.settle_held(HeldChord::Send);
+        self.settle_held_lines(HeldChord::Send);
     }
 
     /// `^a Del`: forget the lines the active tab holds, and what was typed
     /// after them.
     pub(super) fn drop_held_lines(&mut self) -> Vec<Effect> {
-        self.settle_held(HeldChord::Drop);
+        self.settle_held_lines(HeldChord::Drop);
         Vec::new()
     }
 
-    fn settle_held(&mut self, chord: HeldChord) {
+    fn settle_held_lines(&mut self, chord: HeldChord) {
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             self.state.flash_error("no pane open");
             return;
