@@ -23,7 +23,9 @@
 //!
 //! A closed project's tab is saved as it started too, and what its start began
 //! is noted for the project to be opened again with (`ClosedStart`): until then
-//! nothing says whether a program ran, so the project waits.
+//! nothing says whether a program ran, so the project waits, unless its save
+//! names the program the tab had, seen to have ended, and the start has begun
+//! nothing in its place: closed, it won't.
 
 use super::{App, Earlier, Pane, PaneStart, ProjectId, Taking, jar};
 use crate::pane::earlier::Forget;
@@ -62,6 +64,14 @@ pub(in crate::app) struct ClosedStart {
     forget: Forget,
     /// What it began, once it has landed.
     began: Option<Began>,
+}
+
+impl ClosedStart {
+    /// Whether nothing says yet what `tab`, saved as it started, runs.
+    fn untold(&self, tab: &SavedTab) -> bool {
+        let begun = !self.forget.follows_an_end() || self.forget.still_goes_by().is_none();
+        self.began.is_none() && (begun || tab.jar_program.is_none())
+    }
 }
 
 impl App {
@@ -162,7 +172,7 @@ impl App {
         mut saved: SavedProject,
     ) -> Result<SavedProject, String> {
         let starts = &self.runtime.closed.starts;
-        let waits = |t: &&SavedTab| starts.get(&t.pane_id).is_some_and(|s| s.began.is_none());
+        let waits = |t: &&SavedTab| starts.get(&t.pane_id).is_some_and(|s| s.untold(t));
         if let Some(tab) = saved.tabs.iter().find(waits) {
             return Err(spyc_jar::clean::shown_name(&tab.label));
         }
