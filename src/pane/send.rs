@@ -221,12 +221,12 @@ impl Pane {
 
     /// Whether something typed waits here for the jar, or for the pane that
     /// takes this one's place, and would go with this spyc.
-    pub(crate) const fn holds_input(&self) -> bool {
+    pub(crate) fn holds_input(&self) -> bool {
         !self.held_input.held.is_empty()
     }
 
     /// Whether a key sent now would wait here.
-    pub(crate) const fn would_hold_a_key(&self) -> bool {
+    pub(crate) fn would_hold_a_key(&self) -> bool {
         self.starting || self.early.is_some() || self.holds_input()
     }
 
