@@ -201,3 +201,46 @@ fn a_file_read_again_is_shown_from_the_same_place_in_a_tall_line() {
     view.last_body_w.set(80);
     assert_eq!(view.top_place(), at);
 }
+
+/// `V` and `^v` place a cursor where the user is, so a `G` before them no
+/// longer takes the view to the end.
+#[test]
+fn a_cursor_placed_after_g_keeps_the_view_where_it_is() {
+    for place in [
+        PagerView::enter_placement_line as fn(&mut PagerView),
+        PagerView::enter_placement,
+    ] {
+        let mut view = loading(false);
+        view.go_bottom(H);
+        place(&mut view);
+        let (at, row) = (view.scroll, view.placement.unwrap().row);
+        view.append(lines(100, 400), false);
+        view.no_more_below();
+        assert_eq!((view.scroll, view.placement.unwrap().row), (at, row));
+    }
+}
+
+/// The place in a tall line counts characters for a selection: those of the
+/// text that is there now.
+#[test]
+fn a_press_in_a_tall_line_finds_its_character_once_the_text_changed() {
+    let mut view = PagerView::new_plain("out", vec!["ab".repeat(3000)]);
+    view.show_line_numbers = false;
+    let draw = |view: &PagerView| {
+        let backend = ratatui::backend::TestBackend::new(40, 10);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| super::super::render(f, f.area(), view, &Theme::default()))
+            .unwrap();
+    };
+    draw(&view);
+    view.scroll_by(5, view.last_viewport_h.get());
+    let (_, byte) = view.top_place();
+    assert!(byte > 0 && byte % 2 == 0, "premise: {byte}");
+    view.lines = vec![Line::from("\u{e9}".repeat(3000))].into();
+    view.clamp_state_to_lines();
+    draw(&view);
+    assert_eq!(view.top_place(), (0, byte), "premise");
+    let area = view.last_content_area.get();
+    assert_eq!(view.hit_test(area.x, area.y), Some((0, byte / 2)));
+}
