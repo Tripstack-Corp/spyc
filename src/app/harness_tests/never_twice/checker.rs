@@ -306,3 +306,59 @@ fn an_upgrade_waits_for_each_claude_started_again() {
         });
     }
 }
+
+/// A stopped tab whose jar is killed: on macOS the terminal's hangup doesn't
+/// wake a stopped program, so it stays. Nothing starts beside it, spyc names
+/// it, and what spyc says ends it does.
+#[test]
+fn a_stopped_tab_whose_jar_is_killed_is_named_and_can_be_ended() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let tool = dir.path().join("tool");
+        let body = crate::test_programs::notes_its_starts_and_lines();
+        crate::fork_lock::write_program(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let (first, socket) = tab_noting_its_pid(&mut app, dir.path(), &tool.display().to_string());
+        let z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        app.set_pane_focus(true);
+        app.snapshot_pane_routing();
+        let fx = app.handle_key(z).unwrap();
+        super::super::jar_signals::run(&mut app, fx);
+        let program = rustix::process::Pid::from_raw(first).unwrap();
+        eventually("it to stop", || stopped(program));
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let jar = rustix::process::Pid::from_raw(jar).unwrap();
+        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+        eventually("the tab to say what became of it", || {
+            pass(&mut app);
+            tabs(&mut app).active_info().shown_label().ends_with(']')
+        });
+        // Long enough for a hangup that comes to end it.
+        std::thread::sleep(Duration::from_secs(3));
+        let outlived = runs(first);
+        println!("outlived its jar: {outlived}; before ^a R: {}", all_shown(&mut app));
+        for _ in 0..2 {
+            app.restart_active_tab();
+            if restart_asked(&app) {
+                app.handle_key(key('y')).unwrap();
+            }
+            land(&mut app);
+        }
+        let said = all_shown(&mut app);
+        let all = starts(dir.path());
+        println!("after ^a R twice: {said}\n{all:?} started");
+        let both = running(dir.path()).len();
+        if outlived {
+            rustix::process::kill_process(program, rustix::process::Signal::TERM).unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+            println!("runs on after a plain kill: {}", runs(first));
+            super::survivors::end_it(first);
+            app.restart_active_tab();
+            land(&mut app);
+            println!("then ^a R: {}", all_shown(&mut app));
+        }
+        end(&mut app);
+        assert!(both <= 1, "two at once: {all:?}");
+        assert!(!outlived || said.contains(&first.to_string()), "unnamed: {said}");
+    });
+}
