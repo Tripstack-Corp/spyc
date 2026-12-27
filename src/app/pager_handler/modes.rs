@@ -73,11 +73,7 @@ impl App {
                         // Flash inside the pager itself, not on the
                         // file-list status bar -- the user is looking
                         // at the pager, the message belongs there.
-                        view.flash = Some(if view.more_above {
-                            "no matches so far: older lines are still loading".into()
-                        } else {
-                            "no matches".into()
-                        });
+                        view.flash = Some(view.nothing_found());
                     } else if view.picker == Some(PickerKind::History)
                         && let Some(ref mut editor) = self.view.pending_history_pick
                     {
@@ -154,12 +150,11 @@ impl App {
                         let clamped = target.min(max);
                         view.picker_cursor = Some(clamped);
                         view.scroll = clamped.saturating_sub(2);
-                    } else if !view.waits_for_the_rest(":N") {
+                    } else if !view.waits_for_the_first_line(":N") {
                         // Regular pager: jump to line N, clamped to the
                         // last line — a jump past EOF would otherwise leave
                         // `scroll` past the end and blank the viewport.
-                        view.scroll = target;
-                        view.clamp_scroll_auto();
+                        view.jump_to_line(target);
                     }
                 }
                 if view.picker == Some(PickerKind::History) {
@@ -189,7 +184,8 @@ impl App {
         // the pager is already in history with `streaming = true` — so navigating
         // back with `]b` shows a pager frozen at "scanning…" with no stream to
         // drain it.
-        if current.streaming {
+        // A file's load goes on wherever its view is.
+        if current.streaming && current.loading.is_none() {
             if let Some(id) = current.stream_id
                 && self
                     .runtime
@@ -211,26 +207,27 @@ impl App {
         } else {
             self.view.project_mut().pager_history.go_back(current)
         };
-        let msg = match step {
-            Ok(next) => {
-                self.view.project_mut().pager = Some(next);
-                self.view.needs_full_repaint = true;
-                let back = self.view.project().pager_history.back_len();
-                let fwd = self.view.project().pager_history.forward_len();
-                format!("buffer ←{back} →{fwd}")
+        self.show_step(step, forward);
+    }
+
+    /// Show the view a step through the buffer history came to, or the one it
+    /// left when there is no other that way, and say so in its pager, not on
+    /// the file-list status bar the pager covers.
+    #[allow(clippy::result_large_err)]
+    pub(in crate::app) fn show_step(
+        &mut self,
+        step: Result<crate::ui::pager::PagerView, crate::ui::pager::PagerView>,
+        forward: bool,
+    ) {
+        let history = &self.view.project().pager_history;
+        let depth = format!("buffer ←{} →{}", history.back_len(), history.forward_len());
+        match step {
+            Ok(view) => self.show_closed(view, depth),
+            Err(mut view) => {
+                let way = if forward { "newer" } else { "older" };
+                view.flash = Some(format!("no {way} buffers"));
+                self.view.project_mut().pager = Some(view);
             }
-            Err(current) => {
-                self.view.project_mut().pager = Some(current);
-                if forward {
-                    "no newer buffers".to_string()
-                } else {
-                    "no older buffers".to_string()
-                }
-            }
-        };
-        // Flash in the pager, not the file-list status bar the pager covers.
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
-            view.flash = Some(msg);
         }
     }
 
@@ -405,8 +402,7 @@ impl App {
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') => {
-                    let last = view.lines.len().saturating_sub(1);
-                    view.placement_jump_to(last, viewport);
+                    view.go_bottom(viewport);
                     return Some(Vec::new());
                 }
                 _ => {
@@ -446,19 +442,7 @@ impl App {
                 return Some(Vec::new());
             }
             match key.code {
-                KeyCode::Char('y' | 'Y') => {
-                    let include_title = self.state.active_project().config.yank.include_pager_title;
-                    if let Some((text, n, _)) = view.visual_yank_text(include_title) {
-                        let unit = if in_block { "row" } else { "line" };
-                        let ok_msg = format!(
-                            "yanked {n} {unit}{} to clipboard",
-                            if n == 1 { "" } else { "s" }
-                        );
-                        let ok_msg = view.copied(&text, &ok_msg);
-                        return Some(vec![Effect::CopyToPagerClipboard { text, ok_msg }]);
-                    }
-                    return Some(Vec::new());
-                }
+                KeyCode::Char('y' | 'Y') => return Some(self.yank_the_selection()),
                 KeyCode::Char('j') | KeyCode::Down => {
                     view.visual_move(1, viewport);
                     return Some(Vec::new());
@@ -504,8 +488,7 @@ impl App {
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') | KeyCode::End => {
-                    let last = view.lines.len().saturating_sub(1);
-                    view.visual_jump_to(last, viewport);
+                    view.go_bottom(viewport);
                     return Some(Vec::new());
                 }
                 _ => {

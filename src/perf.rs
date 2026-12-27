@@ -211,6 +211,7 @@ fn diff_overlay() -> Box<dyn FnMut()> {
     let line = |origin, changed: &str| DiffLine {
         origin,
         text: format!("same {changed} ").repeat(1_000),
+        no_newline: false,
     };
     let model = DiffModel {
         files: vec![FileDiff {

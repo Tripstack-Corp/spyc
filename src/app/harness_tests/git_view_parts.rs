@@ -196,3 +196,75 @@ fn a_new_layout_of_a_coloured_view_has_its_colours_at_once() {
         }
     });
 }
+
+/// The rows a selection marks.
+fn marked(app: &App) -> Vec<String> {
+    let v = pager(app).visual.expect("a selection");
+    let (from, to) = (v.anchor.min(v.cursor), v.anchor.max(v.cursor));
+    text(app).drain(from..=to).collect()
+}
+
+/// `|` and at once `VVj`: the rows on the screen are the old layout's, and the
+/// selection keeps to them until it is done with. Then the new layout shows.
+#[test]
+fn a_selection_begun_before_a_new_layout_keeps_its_lines() {
+    with_repo(|app, root| {
+        open(app, diff(root));
+        finish(app);
+        for c in "GkkkkkkkkkkkkV".chars() {
+            app.handle_key(key(c)).unwrap();
+        }
+        let esc = || KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        app.handle_key(esc()).unwrap();
+        for keys in ["|V", "|VVj"] {
+            let old = text(app);
+            for c in keys.chars() {
+                app.handle_key(key(c)).unwrap();
+            }
+            finish(app);
+            assert_eq!(text(app), old, "{keys}: the rows wait");
+            if keys.ends_with('j') {
+                let before = marked(app);
+                assert_eq!(before.len(), 2);
+                assert!(!before[0].trim().is_empty(), "{before:?}");
+                let effects = app.handle_key(key('y')).unwrap();
+                let copied = effects.iter().find_map(|e| match e {
+                    Effect::CopyToPagerClipboard { text, .. } => Some(text.clone()),
+                    _ => None,
+                });
+                let copied = copied.expect("a copy");
+                assert!(copied.ends_with(&before.join("\n")), "{copied:?}");
+            } else {
+                app.handle_key(esc()).unwrap();
+            }
+            finish(app);
+            assert_ne!(text(app), old, "{keys}: the new layout is in");
+            assert!(pager(app).visual.is_none());
+        }
+    });
+}
+
+/// A drag holds the rows it is on as `V` does. One that is over was copied when
+/// it ended: it is let go for a new layout, and marks nothing else there.
+#[test]
+fn a_drag_keeps_its_lines_and_then_gives_way_to_a_new_layout() {
+    use crate::app::mouse::MouseDragTarget;
+    use crate::app::pager_handler::PagerSlot;
+    with_repo(|app, root| {
+        open(app, diff(root));
+        finish(app);
+        let old = text(app);
+        app.handle_key(key('|')).unwrap();
+        let view = app.view.project_mut().pager.as_mut().unwrap();
+        view.begin_char_selection(4, 0);
+        view.extend_char_selection(6, 9);
+        app.view.mouse_selection = Some(MouseDragTarget::Pager(PagerSlot::Modal));
+        finish(app);
+        assert_eq!(text(app), old, "the button is down");
+        assert!(pager(app).visual.is_some());
+        app.view.mouse_selection = None;
+        finish(app);
+        assert_ne!(text(app), old);
+        assert!(pager(app).visual.is_none(), "it marks no other text");
+    });
+}

@@ -272,11 +272,9 @@ impl App {
 
             Action::ReopenLastBuffer => {
                 if let Some(prev) = self.view.project_mut().pager_history.pop_back() {
-                    self.view.project_mut().pager = Some(prev);
-                    self.view.needs_full_repaint = true;
                     let msg = format!("buffer ←{}", self.view.project().pager_history.back_len());
                     // The reopened pager covers the status bar (#166).
-                    self.set_active_pager_flash(msg);
+                    self.show_closed(prev, msg);
                 } else {
                     // Nothing reopened — the user is still on the list.
                     self.state.flash_info("no buffers in history");

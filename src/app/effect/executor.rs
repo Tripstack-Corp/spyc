@@ -395,7 +395,7 @@ impl App {
                     // cache with the scroll we explicitly stashed before
                     // launching $EDITOR — it's the more recent intent for
                     // this round-trip.
-                    view.scroll = scroll;
+                    view.open_at(scroll);
                     view.mount = mount;
                     view.pane_scroll = pane_scroll;
                     if pane_scroll {

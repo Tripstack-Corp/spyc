@@ -34,6 +34,15 @@ pub mod syntax;
 pub mod theme;
 pub mod wrap;
 
+/// `text` as a line without styles. `Line::from` makes a list with room for
+/// four spans, 192 bytes, which is more than most lines of a log take.
+pub fn plain_line(text: String) -> ratatui::text::Line<'static> {
+    if text.is_empty() || text.contains('\n') {
+        return ratatui::text::Line::from(text);
+    }
+    ratatui::text::Line::from(vec![ratatui::text::Span::raw(text)])
+}
+
 /// Display width of a string in terminal columns. CJK characters and
 /// some emoji count as 2 columns; most Latin/symbol characters as 1.
 pub fn display_width(s: &str) -> usize {

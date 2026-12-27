@@ -304,6 +304,34 @@ impl ProjectView {
             context_dirty,
         }
     }
+
+    /// The view that load `id` fills, wherever it is kept, under a help too.
+    pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
+        let slots = [
+            &mut self.pager,
+            &mut self.pager_right,
+            &mut self.right_pager,
+            &mut self.scroll_pager,
+        ];
+        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
+        slots
+            .into_iter()
+            .flatten()
+            .chain(self.displaced_preview.as_mut().map(|(_, view)| view))
+            .chain(
+                self.before_b
+                    .as_mut()
+                    .and_then(super::navigate::BeforeB::preview_mut),
+            )
+            .chain(self.pager_history.iter_mut())
+            .find_map(|view| {
+                if is_it(view) {
+                    Some(view)
+                } else {
+                    view.covered.as_deref_mut().filter(|view| is_it(view))
+                }
+            })
+    }
 }
 
 /// MVU end-state: the **ViewState** cluster — render ephemerals + derived
@@ -319,6 +347,8 @@ pub struct ViewState {
     /// Which of `projects` the active-project accessors resolve to. Tracks
     /// `AppState::active`.
     pub(super) active: super::state::ProjectId,
+    /// How many views were ever closed, which tells the older of two.
+    pub(super) next_closed: u64,
     /// Whether to fade the inactive split column / list (the focus dim). On by
     /// default; toggled by `^a d` for users who prefer both columns bright.
     pub(super) dim_inactive: bool,
@@ -662,6 +692,7 @@ impl ViewState {
         Self {
             projects,
             active,
+            next_closed: 0,
             dim_inactive: true,
             preview_dirty: false,
             claimed_files: super::claimed_files::ClaimedFiles::default(),
