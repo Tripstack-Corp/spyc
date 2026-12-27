@@ -358,18 +358,13 @@ fn copy_out<'a>(sources: impl IntoIterator<Item = &'a PathBuf>, mounts: &Mounts)
 const MOVE_ACROSS: &str = "archive: move in or out isn't a single step — copy, then delete";
 
 fn move_to(paths: &[PathBuf], dest: &Path, mounts: &Mounts) -> Verdict {
+    let each: Vec<_> = paths.iter().map(|p| (p.as_path(), dest)).collect();
+    if let Some(verdict) = renames_open(&each, mounts) {
+        return verdict;
+    }
     let dest_in = mounts.contains(dest);
-    if !dest_in {
-        // One open in another archive is a member there, not a file of its own.
-        if paths
-            .iter()
-            .any(|p| mounts.get(p).is_some() && mounts.lists(p))
-        {
-            return Verdict::Refuse(MOVE_ACROSS);
-        }
-        if let Some(verdict) = takes_container(paths, mounts) {
-            return verdict;
-        }
+    if !dest_in && let Some(verdict) = takes_container(paths, mounts) {
+        return verdict;
     }
     let sources_in = paths.iter().filter(|p| mounts.holds_member(p)).count();
     if sources_in == 0 && !dest_in {
@@ -381,8 +376,38 @@ fn move_to(paths: &[PathBuf], dest: &Path, mounts: &Mounts) -> Verdict {
     Verdict::Refuse(MOVE_ACROSS)
 }
 
+/// A move, by its `(src, dst)` pairs, of an archive open in another: it is a member
+/// there, not a file of its own, and a rename of it once its mount is dropped, as a
+/// removal is. Moved anywhere but within the outer one it is refused, still open.
+/// `None` when no source is one.
+fn renames_open(pairs: &[(&Path, &Path)], mounts: &Mounts) -> Option<Verdict> {
+    let open: Vec<&Path> = (pairs.iter().map(|(src, _)| *src))
+        .filter(|src| mounts.get(src).is_some() && mounts.lists(src))
+        .collect();
+    let first = open.first()?;
+    let (outer, _) = mounts.lister_of(first)?;
+    let is_outer = |mount: Option<(&ArchiveMount, String)>| {
+        mount.is_some_and(|(mount, _)| mount.archive() == outer.archive())
+    };
+    let mut each = pairs.iter();
+    if !each.all(|(src, dst)| is_outer(mounts.lister_of(src)) && is_outer(mounts.resolve(dst))) {
+        return Some(Verdict::Refuse(MOVE_ACROSS));
+    }
+    let archives = (mounts.iter().map(ArchiveMount::archive))
+        .filter(|at| open.iter().any(|src| at.starts_with(src)))
+        .map(Path::to_path_buf)
+        .collect();
+    Some(Verdict::TakesContainer(archives))
+}
+
 /// A `%` move fan-out: inside one archive, each pair is a rename.
 fn move_each(pairs: &[(PathBuf, PathBuf)], mounts: &Mounts) -> Verdict {
+    let each: Vec<_> = (pairs.iter())
+        .map(|(src, dst)| (src.as_path(), dst.as_path()))
+        .collect();
+    if let Some(verdict) = renames_open(&each, mounts) {
+        return verdict;
+    }
     // Renaming the archive file itself is an ordinary rename, once its
     // mount stops claiming the old name.
     if !pairs.iter().any(|(_, dst)| mounts.contains(dst)) {

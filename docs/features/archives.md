@@ -323,6 +323,8 @@ real file first. So each level needs disk space for a full copy of that archive.
   path you opened it at, also when you renamed or removed its folder since.
 - While spyc reads an inner one, it doesn't write, unmount, move or delete the outer
   one.
+- `R` and `M` work on an inner archive as on any member. If it is mounted, spyc
+  unmounts it first, or refuses while it has pending changes.
 - If the inner archive is a symlink, the one you write takes the link's place in
   the outer archive. The file the link led to isn't changed.
 
