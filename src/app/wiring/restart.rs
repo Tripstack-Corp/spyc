@@ -28,7 +28,7 @@ pub(super) struct ToRestart {
 }
 
 /// Whether `tab`'s program runs, and spyc has it.
-fn runs(tab: &TabEntry) -> bool {
+const fn runs(tab: &TabEntry) -> bool {
     let pane = &tab.pane;
     !(pane.is_closed()
         || pane.exit_status().is_some()

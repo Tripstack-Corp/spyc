@@ -13,7 +13,7 @@ use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::wiring::Part;
 
 /// A tab of `kind`'s own, a `cat` standing in for the agent.
-fn agent_tab(app: &App, dir: &Path, kind: AgentKind) -> TabEntry {
+fn agent_tab(app: &mut App,dir: &Path, kind: AgentKind) -> TabEntry {
     let wake = app.make_pane_wake();
     let context = &app.view.project().context_path;
     let pane = Pane::spawn("cat", 24, 80, dir, context, wake).expect("spawn cat");
