@@ -136,7 +136,10 @@ impl Play<'_> {
                 w.red_with_strip_off = true;
             });
         }
-        if let Some(&n) = world.screen.front() {
+        // A hook takes less time than the user. One that lands after its answer
+        // turns the dot red again, so what it hid until then is short.
+        let reported = |n: &&usize| world.landed.contains(n);
+        if let Some(&n) = world.screen.front().filter(reported) {
             for key in self.keys {
                 with(format!("{key:?} at {n}"), &|w| self.press(w, n, *key));
             }
@@ -259,6 +262,14 @@ fn two_calls_and_a_subagents_in_every_order() {
     let three = [main_agent("a"), main_agent("b"), subagent("a")];
     play("another between, Enter", &three, &[Key::Allow, Key::Enter], 0, true, 0);
     play("another between, away", &three, &[Key::Allow], 2, true, 0);
+}
+
+#[test]
+fn a_call_that_does_another_thing_between_in_every_order() {
+    let two = [main_agent("a"), main_agent("b")];
+    play("two things, looked away from", &two, &ALL, 2, true, 0);
+    let three = [main_agent("a"), subagent("b"), subagent("a")];
+    play("two subagents, refusals", &three, &NUMBERS, 0, true, 0);
 }
 
 #[test]

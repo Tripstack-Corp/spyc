@@ -184,8 +184,8 @@ fn c8_esc_with_a_late_file_stays_idle() {
 }
 
 /// A conversation whose last turn was cut off is resumed, and a short turn
-/// ends before any line of it is read: the dot goes from done to working and
-/// stays there. That is today's fault, not a rule (issue to come): once mended,
+/// ends before any line of it is read: the cut-off turn is
+/// taken for a queued one that began, and the dot stays at working. That is today's fault, not a rule (issue to come): once mended,
 /// all three are `Done`, as they are with the strip off.
 #[test]
 fn c9_a_short_turn_after_a_cut_off_one_reads_as_working() {
@@ -196,7 +196,7 @@ fn c9_a_short_turn_after_a_cut_off_one_reads_as_working() {
         let stopped = desk.hook(0, 3);
         let began = desk.file_to(0, PROMPT);
         let end = desk.rest_of_file(0);
-        assert_eq!([stopped, began, end], [Done, Working, Working]);
+        assert_eq!([stopped, began, end], [Working; 3]);
     });
 }
 

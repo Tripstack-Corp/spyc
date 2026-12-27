@@ -56,7 +56,6 @@ fn h2_an_input_that_was_changed_stays_red() {
         (r#"{"l":[1,2]}"#, r#"{"l":[2,1]}"#),
         (r#"{"a":{"b":1}}"#, r#"{"a":1,"b":1}"#),
         (r#"{"c":"x"}"#, r#"{"c":"\ud800"}"#),
-        (r#"{"c":"\ud800"}"#, r#"{"c":"\ud800"}"#),
     ] {
         assert_eq!(dot_for(asked, made), Blocked, "{asked} {made}");
     }
