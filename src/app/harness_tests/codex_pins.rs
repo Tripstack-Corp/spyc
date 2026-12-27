@@ -2,7 +2,9 @@
 //! a stand-in, and the lines it would write are put in its files by the test.
 
 use super::jar_orphans::crash;
-use super::jar_start::{built_jar, end, eventually, jar_app, land, script, short_dir, tabs};
+use super::jar_start::{
+    built_jar, end, eventually, jar_app, jar_says, land, script, short_dir, tabs,
+};
 use super::restore_prompts::{saved_at, session_of};
 use super::*;
 use crate::app::codex_pin::HomeSnapshot;
@@ -377,6 +379,67 @@ fn a_tab_taken_back_before_its_first_prompt_is_given_what_it_goes_on_in() {
             end(&mut app);
         });
     }
+}
+
+/// Two tabs, one in its conversation and one that waits, as spyc is moved to
+/// another terminal or replaced: the waiting one's first prompt after that
+/// makes the file codex noted the start of as it started. It is that tab's.
+#[test]
+fn a_tab_moved_before_its_first_prompt_is_given_its_own_beside_a_known_one() {
+    in_jars(|place, spyc| {
+        let mut app = spyc();
+        place.open(&mut app, 1);
+        land(&mut app);
+        let first = program_started(&mut app);
+        let mine = place.conversation(MINE, &at(first));
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE)]), "premise");
+        eventually("a later second", || {
+            crate::sysinfo::epoch_secs() > first + 3
+        });
+        place.open(&mut app, 2);
+        land(&mut app);
+        let second = program_started(&mut app);
+        let saved = [saved_at(&mut app, 0), saved_at(&mut app, 1)];
+        let socket = saved[0].jar_socket.clone().unwrap();
+        tabs(&mut app).tabs()[0].pane.host.sever_jar();
+        crash(app);
+        eventually("the first jar hears its owner go", || {
+            jar_says(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+        });
+        another_second();
+
+        let mut app = spyc();
+        app.restore_session(&session_of(&saved));
+        land(&mut app);
+        for tab in 0..2 {
+            tabs(&mut app).switch_to(tab);
+            while !tabs(&mut app).active().adopted() {
+                land(&mut app);
+            }
+        }
+        another_second();
+        goes_on(&mine);
+        place.conversation(BESIDE, &at(second));
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE), Some(BESIDE)]));
+        for tab in 0..2 {
+            tabs(&mut app).switch_to(tab);
+            end(&mut app);
+        }
+    });
+}
+
+/// When the active tab's program started, in whole seconds.
+fn program_started(app: &mut App) -> u64 {
+    let program = tabs(app).active().host.jar_facts().program();
+    program.expect("premise: its program is known").started
+}
+
+/// `secs` as codex notes a start.
+fn at(secs: u64) -> String {
+    let secs = i64::try_from(secs).unwrap();
+    jiff::Timestamp::from_second(secs).unwrap().to_string()
 }
 
 /// A desk of tabs whose times and files the test sets, `0` being a while ago.
