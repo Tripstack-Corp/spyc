@@ -404,7 +404,9 @@ each event of the session's life:
   their old build until the next spyc asks them;
 - a tab started, taken back from its jar after a restart, failing to start,
   or ending. A command that sets variables, `FOO=token claude`, is kept as
-  `FOO=… claude`, as is a backgrounded `!` command's when it ends. A tab made
+  `FOO=… claude`, as is a backgrounded `!` command's when it ends. Where spyc
+  can't be sure where a value ends, as in quotes (`sh -c 'FOO=token claude'`),
+  the rest of the command is left out too. A tab made
   of a task (`:task-to-pane`) is named by its program alone;
 - the startup tabs a launch opens, or, restoring a session, each one it
   doesn't open;
