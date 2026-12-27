@@ -543,6 +543,7 @@ mod column_state;
 mod copied_tabs;
 mod ctrl_w;
 mod cwd_file;
+mod default_strip;
 mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;

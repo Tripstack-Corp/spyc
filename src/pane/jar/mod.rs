@@ -377,6 +377,9 @@ pub struct Adoption {
     /// Wakes the loop once those answers have come: set when the pane is built,
     /// or the task's host lands.
     pub kitty_wake: KittyWake,
+    /// The (rows, cols) the program has: the tab's, or its own
+    /// ([`Watch::may_keep`]).
+    pub size: (u16, u16),
 }
 
 /// `text`'s lines as a terminal shows them.

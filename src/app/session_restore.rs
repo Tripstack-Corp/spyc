@@ -330,6 +330,7 @@ impl App {
         let Some(effects) = self.restore_column_a(project, true) else {
             return Vec::new();
         };
+        self.state.restore_agent_hud_said(&manifest.projects);
         self.restore_project(project, &saved_tabs, plans, from);
         let mut others = self.restore_other_projects(manifest, project, from, &held);
         others.held.extend(held_here);
@@ -746,6 +747,8 @@ impl App {
     /// The restored project's own settings apart from its tabs and split.
     fn restore_project_settings(&mut self, project: &SavedProject, copy_of: Option<&CopyOf>) {
         self.state.keeps_session = true;
+        // What this run has said holds over what the project saved.
+        let hud = self.state.agent_hud_said.or(project.agent_hud);
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
         restored.home = project.home.clone().filter(|p| p.is_dir());
@@ -758,8 +761,8 @@ impl App {
         } else {
             crate::envset::ProjectEnv::restored(&project.env)
         };
-        if let Some(mode) = project.agent_hud {
-            restored.pane.agent_hud.choice = Some(mode);
+        if hud.is_some() {
+            restored.pane.agent_hud.choice = hud;
         }
     }
 

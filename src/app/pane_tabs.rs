@@ -323,7 +323,6 @@ impl App {
         // The tab's agent: the hint's for a wrapper, else the command's. It
         // decides the env and the wiring; the command still runs as written.
         let kind = hint.unwrap_or_else(|| crate::agent::detect(cmd).kind());
-        let (rows, cols) = self.tab_start_size(kind);
         let shell = crate::shell::command_is_shell(cmd);
         // Build the tab metadata up front so its stable id is available to
         // inject as `SPYC_PANE_ID` (below). Option B: a `codex resume <uuid>`
@@ -349,6 +348,9 @@ impl App {
             }
             _ => {}
         }
+        info.conversation_saved =
+            (record.restoring()).is_some_and(|s| s.agent_session_id.is_some());
+        let (rows, cols) = self.tab_start_size(kind, info.feeds_strip());
         // Agent and shell panes get SPYC_MCP_SOCK + SPYC_PANE_ID in their env so
         // the `report_status` hook (a child of the agent, inheriting its env) can
         // reach this spyc instance's socket and target THIS tab by id; a shell's

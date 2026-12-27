@@ -4,8 +4,8 @@
 //! [`App::overlay_start_size`]), all from the layout the frame is drawn by.
 
 use super::{App, state};
-use crate::config::AgentHudMode;
 use crate::state::sessions::AgentKind;
+use crate::ui::agent_hud::Strip;
 use ratatui::layout::Rect;
 
 impl App {
@@ -100,7 +100,8 @@ impl App {
     /// new size can stay wrong after that.
     ///
     /// The tabs keep their size while a drag holds the pane still, and under a
-    /// list or preview zoom, which leaves them no rows.
+    /// list or preview zoom, which leaves them no rows. So does a shell just
+    /// taken back with its agent's (`TabInfo::size_kept`).
     pub(super) fn fit_tabs(&mut self, area: Rect) {
         if self.held_drag_layout(area).is_some() {
             return;
@@ -115,16 +116,18 @@ impl App {
         let sizes: Vec<_> = (tabs.tabs().iter().enumerate())
             .map(|(index, entry)| {
                 let strip = if index == in_view {
-                    self.agent_hud_mode()
+                    self.active_strip()
                 } else {
-                    self.tab_hud_mode(entry.info.agent().kind(), entry.pane.is_closed())
+                    self.tab_strip(entry)
                 };
-                above_strip(pane, strip)
+                (!entry.info.size_kept).then(|| above_strip(pane, strip))
             })
             .collect();
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
-            for (entry, (rows, cols)) in tabs.tabs_mut().iter_mut().zip(sizes) {
-                let _ = entry.pane.resize(rows, cols);
+            for (entry, size) in tabs.tabs_mut().iter_mut().zip(sizes) {
+                if let Some((rows, cols)) = size {
+                    let _ = entry.pane.resize(rows, cols);
+                }
             }
         }
     }
@@ -153,12 +156,21 @@ impl App {
         }
     }
 
+    /// A restored shell may hold an agent its record doesn't name, which has
+    /// the size its strip left it, and keeps that until the shell is looked at.
+    pub(super) fn may_keep_its_agents_size(&self, start: &crate::pane::jar::Watch, command: &str) {
+        if crate::shell::command_is_shell(command) {
+            start.may_keep(self.tab_start_size(AgentKind::Claude, true));
+        }
+    }
+
     /// The (rows, cols) a program of `kind` starts at in a tab of the active
     /// project: those [`Self::fit_tabs`] gives it, so it is told none after.
-    pub(super) fn tab_start_size(&self, kind: AgentKind) -> (u16, u16) {
+    /// `fed` is the tab's [`crate::pane::TabInfo::feeds_strip`].
+    pub(super) fn tab_start_size(&self, kind: AgentKind, fed: bool) -> (u16, u16) {
         let (cols, rows) = self.view.term_size;
         match self.split_layout(self.window(), true, None).pane {
-            Some(pane) => above_strip(pane, self.tab_hud_mode(kind, false)),
+            Some(pane) => above_strip(pane, self.strip_for(kind, fed)),
             None => (rows.saturating_sub(3).max(1), cols.max(1)),
         }
     }
@@ -196,7 +208,7 @@ impl App {
 }
 
 /// The (rows, cols) `strip` leaves a program in `pane`.
-fn above_strip(pane: Rect, strip: AgentHudMode) -> (u16, u16) {
+fn above_strip(pane: Rect, strip: Strip) -> (u16, u16) {
     let child = crate::ui::agent_hud::partition(pane, strip).child;
     (child.height.max(1), child.width.max(1))
 }

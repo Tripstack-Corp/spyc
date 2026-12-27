@@ -436,7 +436,8 @@ impl App {
         // htop, lazygit) won't suddenly start working. Document via
         // the flash hint below.
 
-        let (rows, cols) = self.tab_start_size(crate::agent::detect(&task.cmd_display).kind());
+        let (rows, cols) =
+            self.tab_start_size(crate::agent::detect(&task.cmd_display).kind(), false);
         // Resize before building the parser so the engine's grid sizes
         // match the child's view. ioctl is best-effort — if it
         // fails, the geometry is just slightly off until the next

@@ -138,6 +138,7 @@ impl App {
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
             hints_off: false,
+            agent_hud_said: None,
             pending_delete_preview: None,
             removals_asked: 0,
             graveyard: Vec::new(),
@@ -236,18 +237,7 @@ impl App {
         // worker channel so the first per-file markers land as early as
         // they did when the send was inline.
         app.flush_git_requests();
-        if let Some(msg) = load_note {
-            app.state.flash_info(msg);
-        }
-        // Surface non-fatal config problems (e.g. a bad scan-pattern
-        // regex) so a silently-dropped setting doesn't just look broken.
-        // Takes precedence over the benign "loaded N config file(s)" note.
-        if !app.state.active_project().config.warnings.is_empty() {
-            app.state.flash_error(format!(
-                "config: {}",
-                app.state.active_project().config.warnings.join("; ")
-            ));
-        }
+        app.flash_launch_config(load_note);
         // Surface any health check warnings so the user knows state
         // was repaired. Overrides the config load note if both exist.
         if !health_warnings.is_empty() {
@@ -284,6 +274,20 @@ impl App {
             app.maybe_offer_skill_update();
         }
         app
+    }
+
+    /// Say how the launch's config loaded, or its non-fatal problems (e.g. a
+    /// bad scan-pattern regex), so a silently dropped setting doesn't just look
+    /// broken.
+    fn flash_launch_config(&mut self, load_note: Option<String>) {
+        if let Some(msg) = load_note {
+            self.state.flash_info(msg);
+        }
+        let warnings = &self.state.active_project().config.warnings;
+        if !warnings.is_empty() {
+            let text = format!("config: {}", warnings.join("; "));
+            self.state.flash_error(text);
+        }
     }
 
     /// Flash a warning if this spyc was itself launched from inside another
@@ -357,7 +361,7 @@ fn first_column(
 
 /// The launch project's config, read at `cwd` as for any project, with the
 /// user's own file for it, and the note a launch flashes about it.
-fn launch_config(cwd: &std::path::Path) -> (Config, Option<String>) {
+pub(super) fn launch_config(cwd: &std::path::Path) -> (Config, Option<String>) {
     let files = crate::config::project_file::scan();
     match Config::load_for_project(cwd, cwd, &files) {
         Ok(c) => {
@@ -365,7 +369,10 @@ fn launch_config(cwd: &std::path::Path) -> (Config, Option<String>) {
                 .then(|| format!("loaded {} config file(s)", c.sources.len()));
             (c, note)
         }
-        Err(e) => (Config::default(), Some(format!("config error: {e}"))),
+        Err(e) => (
+            Config::stand_in(cwd, &files),
+            Some(format!("config error: {e}")),
+        ),
     }
 }
 

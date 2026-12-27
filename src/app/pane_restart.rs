@@ -360,7 +360,10 @@ impl App {
             info.claude_home.clone_from(&entry.info.claude_home);
             info.start_env.clone_from(&entry.info.start_env);
         }
-        let (rows, cols) = self.tab_start_size(info.agent().kind());
+        let kind = info.agent().kind();
+        info.status_hooks_at_spawn = super::wiring::hooks_present(kind);
+        info.conversation_saved = resume_sid.is_some();
+        let (rows, cols) = self.tab_start_size(kind, info.feeds_strip());
         if let Some(sid) = resume_sid {
             info.pending_resume_send = Some(crate::pane::tabs::PendingResumeSend::Text {
                 sid,

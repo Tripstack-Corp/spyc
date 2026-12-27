@@ -563,6 +563,10 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
             Err(e) => return silent_or_met(&e),
         }
     }
+    let size = match (&welcome, &spec.watch) {
+        (Msg::Welcome { rows, cols, .. }, Some(watch)) => watch.taken_back_at((*rows, *cols), size),
+        _ => size,
+    };
     match take(client, welcome, place, socket, size, spec.replay_from, None) {
         Ok(jarred) => {
             marked.runs(jarred.program);
@@ -850,6 +854,7 @@ pub(super) fn take(
             kitty_owner,
             suspended: Some(suspended),
             kitty_wake,
+            size: (rows, cols),
         }),
         ..jarred
     })

@@ -317,7 +317,8 @@ impl PtyHost {
             }
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
-        let size = (spec.rows, spec.cols);
+        let adopted = jar.as_ref().and_then(|j| j.adoption.as_ref());
+        let size = adopted.map_or((spec.rows, spec.cols), |a| a.size);
         let mut host = Self::running(reads, spawned, size, spec.debug_dump);
         host.launch_env = launch_env;
         host.forget = spec.forget.clone();
@@ -332,8 +333,8 @@ impl PtyHost {
             // Send SIGWINCH so rc-file shells re-query the pty size
             // and render their first prompt at the right geometry.
             let _ = host.master.resize(PtySize {
-                rows: spec.rows,
-                cols: spec.cols,
+                rows: size.0,
+                cols: size.1,
                 pixel_width: 0,
                 pixel_height: 0,
             });

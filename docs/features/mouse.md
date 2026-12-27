@@ -43,6 +43,9 @@ quick-select and `y` in the pager are the mouse-free yank paths.
   the left or right column, and dim the inactive one, then close the split
   beside a preview, or close the second commander beside one. The keyboard
   stays where it was.
+- **On the agent strip** under an agent's pane, the `agent strip` menu opens:
+  hide it (`:agent hud off`), show two rows or four, and where each figure
+  comes from. The keyboard stays where it was.
 - **On an open pager**, the pager takes the keyboard and its menu opens,
   titled with the pager's title. A running `!` capture's menu, opened
   anywhere on screen, offers background (`^Z`), interrupt (`^C`) and kill
@@ -79,7 +82,7 @@ quick-select and `y` in the pager are the mouse-free yank paths.
     From there it is an ordinary `:` line: edit the name and press `Enter`
     to rename the session, or back out as from any other.
 - **Anywhere else** (blank list space, the rest of the status bar, the prompt
-  row, the agent strip, or the divider while the prompt row has its place),
+  row, or the divider while the prompt row has its place),
   the leader menu opens.
 
 Each row shows the key that does the same, so the menu teaches it: your own

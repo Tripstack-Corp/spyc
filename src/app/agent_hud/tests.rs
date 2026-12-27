@@ -161,7 +161,7 @@ fn agent_hud_real_loop_rebinds_same_cwd_homes_and_stops_without_a_consumer() {
         tick(&mut app, &mut ctx);
         assert!(
             app.runtime.agent_hud.is_none(),
-            "default off must not create a collector"
+            "a pane too short for the default strip must not create a collector"
         );
         app.cmd_agent_hud("compact");
         tick(&mut app, &mut ctx);
@@ -381,7 +381,7 @@ fn a_rule_separates_the_agent_from_the_strip() {
     crate::state::with_state_root(tmp.path(), || {
         let mut app = fixture(tmp.path(), tmp.path());
         for (mode, rows_below) in [(AgentHudMode::Compact, 2), (AgentHudMode::Full, 4)] {
-            app.state.active_project_mut().config.pane.agent_hud = mode;
+            app.state.active_project_mut().config.pane.agent_hud = Some(mode);
             let (layout, rows) = paint(&mut app, 100, 32);
             let strip = layout.agent_hud.unwrap();
             assert_eq!(rows.len(), rows_below + 1, "{mode:?}: {rows:?}");
@@ -396,9 +396,9 @@ fn agent_hud_real_frame_resizes_child_and_preserves_chrome_across_modes() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = fixture(tmp.path(), tmp.path());
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
         assert_eq!(paint(&mut app, 100, 32).1.len(), 3);
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Full;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Full);
         assert_eq!(paint(&mut app, 100, 32).1.len(), 5);
         for status in [
             crate::config::StatusPosition::Top,
@@ -426,10 +426,11 @@ fn agent_hud_real_frame_resizes_child_and_preserves_chrome_across_modes() {
                 ] {
                     app.state.active_project_mut().vsplit = split;
                     for (width, height) in [(100, 32), (40, 24), (20, 16), (100, 12)] {
-                        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Off;
+                        app.state.active_project_mut().config.pane.agent_hud =
+                            Some(AgentHudMode::Off);
                         let (off, _) = paint(&mut app, width, height);
                         for mode in [AgentHudMode::Compact, AgentHudMode::Full] {
-                            app.state.active_project_mut().config.pane.agent_hud = mode;
+                            app.state.active_project_mut().config.pane.agent_hud = Some(mode);
                             let (on, rows) = paint(&mut app, width, height);
                             assert_eq!(
                                 (
@@ -480,7 +481,7 @@ fn agent_hud_real_frame_resizes_child_and_preserves_chrome_across_modes() {
         app.state.active_project_mut().pane.zoom = state::ZoomTarget::BottomPane;
         app.state.active_project_mut().vsplit = None;
         app.view.theme.mono = true;
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Full;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Full);
         let mut pager =
             crate::ui::pager::PagerView::new_plain("scroll", vec!["native history".to_owned()]);
         pager.mount = crate::ui::pager::Mount::LowerPane;
@@ -512,7 +513,7 @@ fn agent_hud_only_changed_visible_fields_request_a_repaint() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = fixture(tmp.path(), tmp.path());
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
         let mut ctx = RunCtx::for_test();
         app.settle_agent_hud(Instant::now(), &mut ctx);
         let Some(Binding::Codex(binding)) =
@@ -559,7 +560,7 @@ fn agent_hud_only_changed_visible_fields_request_a_repaint() {
             app.land_agent_hud_update(Update::Codex(Box::new(update.clone())), (5, 5), at),
             "reported zero differs from unknown"
         );
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Full;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Full);
         update.snapshot.mode.as_mut().unwrap().value.approval = Some("on-request".into());
         assert!(
             app.land_agent_hud_update(Update::Codex(Box::new(update)), (6, 6), at),
@@ -658,7 +659,7 @@ fn agent_hud_typing_and_paste_reach_the_child_unchanged() {
                 tmp.path(),
                 &command,
             )));
-            app.state.active_project_mut().config.pane.agent_hud = mode;
+            app.state.active_project_mut().config.pane.agent_hud = Some(mode);
             app.state.active_project_mut().focus = state::Focus::Pane;
             app.snapshot_pane_routing();
             paint(&mut app, 100, 32);
@@ -727,7 +728,7 @@ fn agent_hud_mouse_rows_never_reach_child_and_geometry_changes_wait_for_owned_dr
         assert!(app.view.pane_selection_snapshot.is_some());
         // Config reload and command changes share the same geometry, which
         // waits for the drag's release (#1098).
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
         let held = paint(&mut app, 100, 32).0;
         assert_eq!(held.pane, Some(pane), "the strip waits for the release");
         assert!(held.agent_hud.is_none());
@@ -794,7 +795,7 @@ fn agent_hud_cached_branch_must_belong_to_the_panes_repository() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = fixture(tmp.path(), tmp.path());
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
         let column = app.state.cur_mut();
         column.listing.dir = tmp.path().to_owned();
         column.git_cache.current_repo_root = Some(tmp.path().to_owned());
@@ -830,7 +831,7 @@ fn agent_hud_waiting_attention_preserves_the_semantic_state_without_requesting_h
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = fixture(tmp.path(), tmp.path());
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
         app.runtime
             .project_mut()
             .pane_tabs
@@ -1186,7 +1187,7 @@ fn a_config_reload_keeps_the_hud_choice_unless_it_changes_agent_hud() {
         app.adopt_config(unrelated);
         assert_eq!(app.agent_hud_preference(), AgentHudMode::Full);
         let mut edited = app.state.active_project().config.clone();
-        edited.pane.agent_hud = AgentHudMode::Compact;
+        edited.pane.agent_hud = Some(AgentHudMode::Compact);
         app.adopt_config(edited);
         assert_eq!(app.agent_hud_preference(), AgentHudMode::Compact);
         assert!(app.state.active_project().pane.agent_hud.choice.is_none());
@@ -1661,7 +1662,7 @@ fn a_sample_gone_stale_repaints_the_strip_once() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = fixture(tmp.path(), tmp.path());
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
         follow_the_tab(&mut app);
         let Some(Binding::Codex(binding)) =
             app.state.active_project().pane.agent_hud.binding.clone()

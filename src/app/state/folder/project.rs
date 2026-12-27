@@ -87,7 +87,10 @@ impl NewProject {
                     .then(|| format!("config: {}", config.warnings.join("; ")));
                 (config, warned)
             }
-            Err(e) => (Config::default(), Some(format!("config error: {e:#}"))),
+            Err(e) => (
+                places.stand_in(anchor),
+                Some(format!("config error: {e:#}")),
+            ),
         };
         let unknown = KnownRepo {
             root: None,
