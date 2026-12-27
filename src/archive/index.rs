@@ -420,6 +420,7 @@ impl IndexBuilder {
         compressed_size: u64,
     ) -> (ArchiveIndex, IndexFacts) {
         self.synthesize_implied_dirs();
+        self.facts.capped = self.truncated;
         self.entries.sort_unstable_by(|a, b| a.inner.cmp(&b.inner));
         let apart = (self.entries.iter())
             .filter(|e| e.case_rank > 0 && e.kind != ArchiveEntryKind::Dir)
@@ -440,7 +441,8 @@ impl IndexBuilder {
                 entries: self.entries,
                 apart,
                 truncated: self.truncated,
-                damaged: self.facts.damaged,
+                // Of a zip, whose directory is whole, the members left out are named.
+                damaged: self.facts.damaged > 0 && format.is_tar(),
                 unlisted: self.unlisted,
                 total_uncompressed,
                 compressed_size,

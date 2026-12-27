@@ -308,8 +308,8 @@ fn read_streamed(
         file.seek(SeekFrom::Start(0))?;
         let mut tar = tar::Archive::new(decompressed(BufReader::new(file), format)?);
         for member in tar.entries()? {
-            let member = member?;
-            let (name, draft) = tar_draft(&member, Locator::Staged, &mut IndexFacts::default());
+            let mut member = member?;
+            let (name, draft) = tar_draft(&mut member, Locator::Staged, &mut IndexFacts::default());
             let is_file = draft.is_some_and(|draft| draft.kind == ArchiveEntryKind::File);
             let Some((name, read)) = normalize(&name)
                 .ok()

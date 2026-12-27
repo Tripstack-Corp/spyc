@@ -21,6 +21,8 @@ use super::index::{
 };
 use super::journal::StagedStat;
 use super::scan::IndexFacts;
+use super::tar_parts::only_zeros_follow;
+use super::zip_parts::ZipParts;
 use crate::state::private;
 use print::Origin;
 
@@ -60,14 +62,21 @@ pub fn index_with(archive: &Path, format: ArchiveFormat, builder: IndexBuilder) 
 fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
-    let mut zip = zip::ZipArchive::new(BufReader::new(file))
+    let mut zip = zip::ZipArchive::new(BufReader::new(&file))
         .with_context(|| format!("reading zip {}", archive.display()))?;
+    // The crate has one member for each name, so what it left out is told by
+    // the directory itself.
+    let parts =
+        ZipParts::of(&file, &zip).with_context(|| format!("reading zip {}", archive.display()))?;
+    builder.facts.duplicates += parts.duplicates;
+    builder.facts.unlisted = parts.unlisted;
+    let mut unread = 0;
     let mut print = print::ZipPrint::default();
     for i in 0..zip.len() {
         // `by_index_raw` reads the member's central-directory record and does
         // not decompress — the reason indexing a multi-gigabyte zip is instant.
         let Ok(member) = zip.by_index_raw(i) else {
-            builder.facts.unsupported_method += 1;
+            unread += 1;
             if let Some(Ok(name)) = zip.name_for_index(i) {
                 builder.leave_out(&name, "its record can't be read");
             }
@@ -120,6 +129,7 @@ fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
             break;
         }
     }
+    builder.facts.damaged = parts.damaged.max(unread);
     let (mut index, facts) =
         builder.finish(archive.to_path_buf(), ArchiveFormat::Zip, compressed_size);
     index.print = print.print_with(zip.comment());
@@ -135,22 +145,29 @@ fn index_tar(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let entries = tar
         .entries()
         .with_context(|| format!("reading tar {}", archive.display()))?;
+    let mut to_the_end = true;
     for entry in entries {
-        let Ok(entry) = entry else {
-            builder.facts.damaged = true;
+        let Ok(mut entry) = entry else {
+            builder.facts.damaged += 1;
+            to_the_end = false;
             break;
         };
         let offset = entry.raw_file_position();
-        let (name, draft) = tar_draft(&entry, Locator::TarData { offset }, &mut builder.facts);
+        let locator = Locator::TarData { offset };
+        let (name, draft) = tar_draft(&mut entry, locator, &mut builder.facts);
         let Some(draft) = draft else {
             builder.leave_out(&name, unmodelled(&entry));
             continue;
         };
         if builder.push(&name, draft) == Pushed::Full {
+            to_the_end = false;
             break;
         }
     }
-    drop(tar);
+    let rest = tar.into_inner();
+    if to_the_end {
+        builder.facts.unlisted = !only_zeros_follow(rest, &AtomicBool::new(false));
+    }
     let (mut index, facts) =
         builder.finish(archive.to_path_buf(), ArchiveFormat::Tar, compressed_size);
     index.print = print_of(&index, printing)?;
@@ -203,12 +220,13 @@ pub fn stream_mount_telling(
     let entries = tar
         .entries()
         .with_context(|| format!("reading {}", archive.display()))?;
+    let mut to_the_end = true;
     for entry in entries {
         if cancel.load(Ordering::Relaxed) {
             bail!("cancelled");
         }
         let mut entry = entry.with_context(|| format!("reading {}", archive.display()))?;
-        let (name, draft) = tar_draft(&entry, Locator::Staged, &mut builder.facts);
+        let (name, draft) = tar_draft(&mut entry, Locator::Staged, &mut builder.facts);
         let Some(draft) = draft else {
             builder.leave_out(&name, unmodelled(&entry));
             continue;
@@ -222,7 +240,10 @@ pub fn stream_mount_telling(
             // A refused name has no entry, so nothing would ever read what we
             // wrote for it.
             Pushed::Skipped => continue,
-            Pushed::Full => break,
+            Pushed::Full => {
+                to_the_end = false;
+                break;
+            }
         };
         // Budgeted on bytes that actually arrive, not on what the header
         // claims. A tar header's size field is attacker input: declaring 0
@@ -248,7 +269,15 @@ pub fn stream_mount_telling(
             );
         }
     }
-    drop(tar);
+    let rest = tar.into_inner();
+    if to_the_end {
+        builder.facts.unlisted = !only_zeros_follow(rest, cancel);
+    } else {
+        drop(rest);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        bail!("cancelled");
+    }
     let (mut index, facts) = builder.finish(archive.to_path_buf(), format, compressed_size);
     index.print = print_of(&index, printing)?;
     index.seen = Some(seen);
@@ -266,13 +295,13 @@ fn print_of(index: &ArchiveIndex, printing: print::Printing) -> Result<Vec<u8>> 
         .with_context(|| format!("reading {}", index.archive.display()))
 }
 
-/// The tar in the compressed stream `from`.
-fn decompressed<'a>(
+/// The tar in the compressed stream `from`, every part of one in several.
+pub(super) fn decompressed<'a>(
     from: impl std::io::BufRead + 'a,
     format: ArchiveFormat,
 ) -> Result<Box<dyn Read + 'a>> {
     Ok(match format {
-        ArchiveFormat::TarGz => Box::new(flate2::read::GzDecoder::new(from)),
+        ArchiveFormat::TarGz => Box::new(flate2::bufread::MultiGzDecoder::new(from)),
         ArchiveFormat::TarZst => Box::new(zstd::stream::read::Decoder::with_buffer(from)?),
         _ => bail!("{} is not a streamed format", format.label()),
     })
@@ -315,7 +344,7 @@ pub fn restage_missing(
         if seen > cap {
             break;
         }
-        let (name, draft) = tar_draft(&entry, Locator::Staged, &mut facts);
+        let (name, draft) = tar_draft(&mut entry, Locator::Staged, &mut facts);
         let Some(draft) = draft else { continue };
         let Ok(clean) = normalize(&name) else {
             continue;
@@ -588,8 +617,8 @@ fn read_streamed_member(from: &mut Origin, entry: &IndexEntry, limit: u64) -> Re
         let mut tar = tar::Archive::new(decompressed(BufReader::new(file), format)?);
         let mut found = None;
         for member in tar.entries()? {
-            let member = member?;
-            let (name, draft) = tar_draft(&member, Locator::Staged, &mut IndexFacts::default());
+            let mut member = member?;
+            let (name, draft) = tar_draft(&mut member, Locator::Staged, &mut IndexFacts::default());
             if draft.is_none() || normalize(&name).map_or(true, |name| name.inner != entry.inner) {
                 continue;
             }
@@ -603,20 +632,29 @@ fn read_streamed_member(from: &mut Origin, entry: &IndexEntry, limit: u64) -> Re
 }
 
 /// Read one tar header into a [`Draft`]. `None` for members whose shape spyc
-/// doesn't model (hardlinks, devices, fifos) — they're counted and skipped.
-fn tar_draft<R: Read>(
-    entry: &tar::Entry<'_, R>,
+/// doesn't model (hardlinks, devices, fifos, sparse files) — they're counted
+/// and skipped.
+pub(super) fn tar_draft<R: Read>(
+    entry: &mut tar::Entry<'_, R>,
     locator: Locator,
     facts: &mut IndexFacts,
 ) -> (String, Option<Draft>) {
-    let header = entry.header();
     let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+    // Its data is a map of the file and the parts that aren't zeros.
+    let is_sparse = entry
+        .pax_extensions()
+        .ok()
+        .flatten()
+        .is_some_and(|records| {
+            (records.flatten()).any(|record| record.key_bytes().starts_with(b"GNU.sparse."))
+        });
+    let header = entry.header();
     let entry_type = header.entry_type();
     let kind = if entry_type.is_dir() {
         ArchiveEntryKind::Dir
     } else if entry_type.is_symlink() {
         ArchiveEntryKind::Symlink
-    } else if entry_type.is_file() {
+    } else if entry_type.is_file() && !is_sparse {
         ArchiveEntryKind::File
     } else {
         if entry_type.is_hard_link() {
@@ -628,7 +666,8 @@ fn tar_draft<R: Read>(
     };
     let draft = Draft {
         kind,
-        size: header.size().unwrap_or(0),
+        // Not the header's: a pax header has it for a file too large for one.
+        size: entry.size(),
         mtime: header
             .mtime()
             .ok()
@@ -647,8 +686,11 @@ fn tar_draft<R: Read>(
 
 /// What a member [`tar_draft`] has no draft of is.
 fn unmodelled<R: Read>(entry: &tar::Entry<'_, R>) -> &'static str {
-    if entry.header().entry_type().is_hard_link() {
+    let entry_type = entry.header().entry_type();
+    if entry_type.is_hard_link() {
         "a hard link"
+    } else if entry_type.is_file() || entry_type.is_gnu_sparse() {
+        "a sparse file"
     } else {
         "neither a file nor a folder"
     }
