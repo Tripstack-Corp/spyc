@@ -80,7 +80,8 @@ impl Programs {
         if self.group == Group::Its {
             let _ = kill_process_group(self.helper, signal);
         }
-        for program in &self.found {
+        // A parent last: until then it can't reap a child, whose pid would be free.
+        for program in self.found.iter().rev() {
             let _ = kill_process(*program, signal);
         }
     }

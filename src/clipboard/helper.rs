@@ -159,11 +159,6 @@ impl Copying {
         state.newest != self.number || state.ending
     }
 
-    /// Whether another copy took its place.
-    pub fn is_given_up_now(&self) -> bool {
-        self.is_given_up(&self.copies.lock())
-    }
-
     /// How it stands, its helper having `read` the text or not.
     fn standing(&self, read: bool) -> Standing {
         let state = self.copies.lock();
@@ -411,7 +406,7 @@ pub fn run(
             if !status.success() {
                 // Another copy ends an X11 helper: its text is no longer the
                 // clipboard's.
-                if read && copying.is_given_up_now() {
+                if read && !matches!(copying.standing(read), Standing::Goes) {
                     return Ok(Copied::GivenUp);
                 }
                 // This says more than the write that broke off.
