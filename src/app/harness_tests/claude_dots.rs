@@ -22,6 +22,7 @@ use AgentActivity::{Blocked, Done, Idle, Waiting, Working};
 
 mod check;
 mod own_call;
+mod refute;
 
 /// What names a line of the file: a turn's prompt, a call's start and result,
 /// a refusal, an interruption and a turn's end.
