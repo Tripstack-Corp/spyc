@@ -24,7 +24,7 @@ Other words are in the [glossary](../GLOSSARY.md). Every key is in the
 
 | Key | What it does |
 |---|---|
-| `^\` or `F10` | Hides the pane or shows it again. Its programs run on meanwhile |
+| `^\` or `F10` | Hides the pane or shows it again. Its programs run on meanwhile. After `spyc attach` in a terminal such as Terminal.app, use `F10`: [`^\` detaches there](#attach-to-a-session-in-a-jar-of-its-own) |
 | `^a c` | Opens a tab, and the pane if there is none yet |
 | `F9` | Opens a tab with `claude --resume` |
 | `^a j` | Moves the keyboard to the pane |
@@ -32,8 +32,8 @@ Other words are in the [glossary](../GLOSSARY.md). Every key is in the
 | `^a +` and `^a -` | Make the pane taller or shorter |
 | `^a z` | Zooms the part that has the keyboard, or ends the zoom |
 
-`^a` is the prefix for the pane's keys: press it, let go, then press the next key. `^w`
-works in its place.
+`^a` means `Ctrl+A`, and so on. It is the prefix for the pane's keys: press it, let go,
+then press the next key. `^w` works in its place.
 
 ### Zoom
 
@@ -52,7 +52,7 @@ The keyboard stays where it was, and `^a j` and `^a k` do nothing while you are 
 ### Send a key that spyc uses
 
 spyc keeps `^a` and `^w` for itself, so a program in the pane doesn't get them as you
-type them. These send them on:
+type them. These send them on, and `Esc` when spyc blocks it:
 
 - **`^a ↓`** sends a plain `^a`. Claude uses that key itself, for example to expand
   notes.
@@ -60,12 +60,13 @@ type them. These send them on:
   agent's prompt.
 - **`^a Esc`** sends a plain `Esc`, on any terminal. Use it to interrupt a working
   Claude when spyc has blocked your `Esc`
-  ([Claude's vim mode and `Esc`](agents.md#claudes-vim-mode-and-esc)).
-- **`Ctrl+J`** starts a new line in the message you are typing to Claude.
+  ([Claude's vim mode and `Esc`](agents.md#claudes-vim-mode-and-esc)). `Ctrl+J` isn't
+  one of spyc's keys, so it goes straight to the program. In Claude it starts a new line
+  in the message you are typing.
 
-To type `^w` straight to the program, set `ctrl_w_prefix = false` under `[pane]`. Then
-`^a` is the only prefix while the pane has the keyboard. In the file list `^w` stays a
-prefix, since no program there could take it.
+To type `^w` straight to the program, set `ctrl_w_prefix = false` under `[pane]` in
+`~/.spycrc.toml`. Then `^a` is the only prefix while the pane has the keyboard. In the
+file list `^w` stays a prefix, since no program there could take it.
 
 Some programs ask for more exact keys, through the kitty keyboard protocol. spyc gives
 them those keys: `Shift+Enter`, `Ctrl+I` apart from `Tab`, `Esc` apart from `Alt`,
@@ -149,8 +150,8 @@ How long a mark stays:
   spyc read off the screen also goes when the question leaves the screen.
 - **Failed** stays until you press one of those keys in the tab, or the program reports
   something else or ends.
-- **Done** stays teal until you look at the tab, if it finished while you were
-  elsewhere.
+- **Done** fades to idle after a while. If the agent finished while you were elsewhere,
+  it stays teal at least until you look at the tab.
 - **Waiting** sends you no notification. `:why-status` shows what the agent said it
   waits for.
 
@@ -236,7 +237,8 @@ When a mark looks wrong:
 ## Notifications
 
 spyc tells you when an agent needs you, as soon as its state changes. The settings are
-under `[notify]`, and [notifications](../config/notifications.md) has them all.
+under `[notify]` in `~/.spycrc.toml`, and [notifications](../config/notifications.md)
+has them all.
 
 | Channel | Blocked or failed | Done |
 |---|---|---|
@@ -244,7 +246,7 @@ under `[notify]`, and [notifications](../config/notifications.md) has them all.
 | A pulse around the screen's border | On (`visual`) | Off (`visual_done`) |
 | Terminal bell | Off (`bell`) | Off (`bell_done`) |
 
-An agent is done once each turn, so by default only the quiet channel says so.
+An agent is done once each turn, so by default only the desktop notification says so.
 
 - **The desktop notification** names the tab, such as "codex needs you — tab 2 is
   blocked". With several projects open it names the project too: "codex in web needs you
@@ -430,7 +432,7 @@ A relative path is looked for in these places, in this order:
 | `^a p` or `^a [` | Goes to the previous tab |
 | `^a ^a` | Goes back to the tab you were in last |
 | `^a r` | Renames the tab |
-| `^a R` | Restarts the tab |
+| `^a R` | Restarts the tab, for example after you update its agent |
 | `^a F` | Forks the tab |
 | `^a K` or `^a x` | Closes the tab |
 | `^a .` | Opens the tab's menu |
@@ -454,9 +456,9 @@ there is room.
 
 In the command:
 
-- `%` stands for the files you have picked, as it does after `!`. Each path is written
-  from the tab's directory, so `tail -f %` follows the file under the cursor. For a
-  plain `%`, type `%%`.
+- `%` stands for the files you have picked, or the one under the cursor when you have
+  none, as it does after `!`. Each path is written from the tab's directory, so
+  `tail -f %` follows the file under the cursor. For a plain `%`, type `%%`.
 - You can set variables first, as in a shell.
   `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude` is still a Claude tab.
 
@@ -472,9 +474,10 @@ Inside an archive no program can start, so the last two use the directory that h
 archive. `^a C` asks for the directory each time, and offers the worktree root.
 
 **A tab's command line isn't private.** spyc saves the command with its arguments, so it
-can start the tab again after a crash, a `^d` or `spyc -r`. While the program runs,
-other users of the machine can see its arguments too, in `ps` and tools like it. Put a
-token or a password in the environment, or in a file the program reads.
+can start the tab again later, as when you restore a session whose program has ended.
+While the program runs, other users of the machine can see its arguments too, in `ps`
+and tools like it. Put a token or a password in the environment, or in a file the
+program reads.
 
 ### Open tabs when spyc starts
 
@@ -521,11 +524,11 @@ spyc knows shows at once, and the rest follows. If a jar doesn't answer, the res
 ### Restart a tab
 
 **`^a R`** starts the tab's command again in the same directory. The tab keeps its
-number and the name you gave it. Its history starts afresh. While the program still
-runs, spyc asks first.
+number and the name you gave it. While the program still runs, spyc asks first.
 
-An agent comes back in its conversation, the one that `spyc -r` would resume. So this is
-also how a running agent picks up an update. A few cases differ:
+What the terminal showed before is gone, but an agent goes back to its conversation, the
+one that `spyc -r` would resume. **So after you update Claude or another agent, press
+`^a R` in its tab.** A few cases differ:
 
 - A tab with no conversation yet starts afresh and says so.
 - So does a Codex or zot tab whose conversation spyc never learned, because the last one
@@ -601,15 +604,24 @@ that spyc takes back never stopped, and nothing is started a second time beside 
 
 ### After a crash or a closed window
 
-If spyc crashes, or you close its window or lose the SSH connection, run **`spyc -r`**,
-or [`spyc attach`](projects.md#attach) to give the session a jar of its own too. It
-takes each tab's program back, still running, with what it printed meanwhile. A closed
+If spyc crashes, or you close its window or lose the SSH connection, your programs run
+on. Which command brings them back depends on whether you had detached spyc with `^d`
+before:
+
+- **You had.** A closed window doesn't end spyc itself. Run
+  [`spyc attach`](projects.md#attach). If it says that no session is running, run
+  `spyc -r`.
+- **You hadn't.** Run **`spyc -r`** to have spyc back in this terminal. `spyc attach`
+  works too, and also moves spyc into a
+  [jar of its own](#attach-to-a-session-in-a-jar-of-its-own).
+
+Each tab gets its program back, still running, with what it printed meanwhile. A closed
 window or a dropped connection ends spyc quietly, with no crash report. A `!` command
 that was running comes back as a background task. If no saved session has it, spyc
 offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
 
-- If a tab's program was killed or terminated after spyc stopped, spyc starts the tab
-  again.
+- If a tab's program was killed or terminated after spyc stopped, `spyc -r` starts the
+  tab again. After `spyc attach`, only `^a R` does.
 - If the program ended by itself, the tab shows its end, such as `[exited 143]`, and
   `^a R` starts it again.
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
@@ -648,9 +660,31 @@ only `^a R` starts a tab whose program has ended.
 | `[exited ?]` | The program closed its terminal and may still run | See [Close a tab](#close-a-tab) |
 | `[not started]` | The tab couldn't start. It says why | See [When a tab can't start](#when-a-tab-cant-start) |
 | `[not answering]` | The jar has said nothing for a few seconds, because it is stopped or the machine is very busy | Wait. Nothing is ended, and the tab goes on by itself |
-| `[detached]` | The program may run on, but this spyc doesn't have it. The tab says why | See [When spyc doesn't have the program](#when-spyc-doesnt-have-the-program) |
+| `[detached]` | The program may run on, but this spyc doesn't have it. The tab says why. This isn't the detaching that `^d` does | See [When spyc doesn't have the program](#when-spyc-doesnt-have-the-program) |
 | `[jar unreachable]` | spyc can't find the jar, and can't tell whether the program ended | See [When spyc doesn't have the program](#when-spyc-doesnt-have-the-program) |
 | `[jar lost]` | The jar has gone, and its program may have outlived it | See [When a jar is lost](#when-a-jar-is-lost) |
+
+### List your jars
+
+**`spyc --jars`** lists every jar: its tab's label, whether it is a pane, a task or a
+`!` command, its agent and project, the pids of its program and of the jar, the build
+the jar runs and the spyc that owns it, if any. A jar without a label goes by its
+command, or else by the directory its program started in.
+
+A jar keeps a record beside its socket, `<socket>.log`, when it fails or its program
+ends before spyc has collected the exit. It has the reason or the exit code or signal.
+
+- `spyc --jars` names the record, and so does a tab whose jar failed. A tab whose jar
+  went after its program ended says how the program ended. `:stderr` has the jar's exit.
+- The record of a jar that has gone stays until a tab or `spyc --jars` has shown you all
+  of it. A line in `:stderr` doesn't count, nor does what you saw before the record
+  grew.
+- When a tab starts a new jar, the old record becomes `<socket>.<n>.log`. The tab says
+  where it is, and whether the last jar failed or how its program ended.
+- A record can also hold notes, such as an upgrade that the jar refused. A tab may show
+  one, but never as the reason that its jar failed or ended.
+
+The rest of this section is for when something goes wrong.
 
 ### Restart a tab whose program runs
 
@@ -696,16 +730,17 @@ program the tab had before:
   that it can't be restarted. Press `^a x` to close it, then `^a c` and give the same
   command.
 
-That last case is rare:
+That last case is rare. It happens when:
 
-- The session was saved while the tab was starting, so it names no program. If spyc had
-  noted that nothing had begun yet, as with a slow `spyc-jar`, the tab does start: by
-  `spyc -r`, or by `^a R` after an `:upgrade`.
+- The session was saved while the tab was starting, so it names no program.
 - The tab was in another jar than the session says. That jar still ran as `spyc -r`
   began, and had gone before spyc could take it back.
 - The jar was asked for the program and was killed before it answered.
 - spyc ended, or lost the tab as `[detached]`, before the jar first answered. `^a R` and
   `:hooks on!` then name the jar that the tab asked for.
+
+There is one exception. If spyc noted that nothing had begun yet, as with a slow
+`spyc-jar`, the tab can start: `spyc -r` starts it, or `^a R` after an `:upgrade`.
 
 Some tabs can start as soon as the cause is gone, with `^a R`:
 
@@ -727,20 +762,19 @@ or, if the jar has gone, starts nothing and gives the `kill`.
 
 ### When spyc doesn't have the program
 
-A `[detached]` tab says why on its screen:
+The program of a `[detached]` tab may still run. The tab's screen says why spyc doesn't
+have it, so read that before you press `^a R`. `^a x` closes the tab and leaves the
+program running.
 
-- **Another spyc has its jar.** The tab names its pid.
-- **This spyc has no token for the jar.**
-- **Nothing can tell whether the jar still runs.**
-- **The jar runs but can't be reached.** Its socket went with the runtime directory, as
-  when you log out and in again within a minute. The jar puts the socket back within a
-  minute, and `^a R` then takes the tab back with its program untouched. If the jar ends
-  first, the tab becomes `[jar lost]`.
-- **This spyc runs tabs without jars,** with `[pane] jars = false`. It doesn't start the
-  program a second time.
-- **The jar sent a message that this spyc doesn't know,** as the jar of a newer spyc
-  can. See below.
-- **The program outlived its jar.** See [When a jar is lost](#when-a-jar-is-lost).
+| Why | What you can do |
+|---|---|
+| Another spyc has the jar. The tab names its pid | Use the tab in that spyc. `^a R` starts nothing here while that spyc has it |
+| This spyc has no token for the jar. The token is a small file that lets spyc talk to it | `spyc --jars` lists the jar and its pid. `^a R` starts nothing |
+| Nothing can tell whether the jar still runs | `^a R` starts nothing while that is so |
+| The jar runs but can't be reached. Its socket went with the runtime directory, as when you log out and in again within a minute | Wait up to a minute for the jar to put the socket back. Then `^a R` takes the tab back with its program untouched. If the jar ends first, the tab becomes `[jar lost]` |
+| This spyc runs tabs without jars, and doesn't start the program a second time | To take the program back, set `[pane] jars = true` and run `spyc -r` again. `^a R` ends the program and starts it here |
+| The jar sent a message that this spyc doesn't know, as the jar of a newer spyc can | See [below](#a-jar-from-a-newer-spyc) |
+| The program outlived its jar | See [When a jar is lost](#when-a-jar-is-lost) |
 
 **The jar can't be found at all.** Sometimes nothing shows whether a tab's jar ended:
 the session didn't record which process it was, and a logout removed its socket and lock
@@ -756,7 +790,9 @@ An open tab that finds no such jar as it takes its program back is `[jar unreach
 too. `^a R` on an unreachable tab starts nothing while the jar can't be found, and says
 so. `^a R` on the detached one starts the tab once its program has ended.
 
-**A jar from a newer spyc.** The tab shows this:
+### A jar from a newer spyc
+
+The tab shows this:
 
 ```text
 [spyc: this tab's jar sent a message this spyc doesn't know (kind N), so the tab let go of it. Its program runs on in the jar. A newer spyc can take it back: :upgrade. ^a R ends the program and starts it again; ^a x closes the tab and leaves the program running.]
@@ -778,17 +814,18 @@ left, with every pid, then the commands of up to three of them and "and N more".
 end them or keep them. Closing the tab keeps them. Once they have ended, `^a R` starts
 the tab, in a later session too.
 
-- spyc names them only while the program itself still runs. After that, what runs under
-  its process group may belong to a later program with the same pid. So `^a R` refuses
-  beside it and names no pid. The note that `spyc -r` writes names none either, for the
-  same reason. If only such a process still runs, the note says that spyc can't tell
-  whether it belongs to the program.
+- Once the program itself has ended, spyc can't be sure that what still runs in its
+  process group belongs to it, since a later program may have the same pid. So `^a R`
+  starts nothing beside that, and names no pid. The note that `spyc -r` writes names
+  none either, for the same reason. If only such a process still runs, the note says
+  that spyc can't tell whether it belongs to the program.
 - If the jar was lost during a restart, or before you answered its question, `^a R` does
   the same. No message says that the program of such a tab still runs, since spyc didn't
   see its end.
-- A tab whose jar ended its lease and had gone when spyc came to take it back reads
-  `[jar lost]`, and nothing names its program any more. `^a x` closes it, and `^a c`
-  opens a new one. The same goes for a tab from a save that names no program.
+- If the jar had already let spyc go, and has gone when spyc comes to take the tab back,
+  the tab reads `[jar lost]` too, and nothing names its program any more. `^a x` closes
+  it, and `^a c` opens a new one. The same goes for a tab from a save that names no
+  program.
 
 ### Jars that no spyc owns
 
@@ -817,13 +854,16 @@ it says that each program ended, not by this spyc, and starts its tab again. A t
 is restored just as another spyc ends its jar says that its program has ended, waits for
 the jar to go and starts again.
 
-**Some jars aren't offered,** because they belong to someone:
+**Some jars aren't offered,** because another spyc or a restore is using them.
+`spyc --jars` lists every jar. These are left out:
 
 - jars that another spyc is taking over, after `^d` or `:detach`
 - jars of a session that `spyc -r` is restoring, asks whether to take over or has only a
   copy of
-- jars of a session that a spyc took over with `t`, while it checks them, after you drop
-  that with `Esc`, or in the spyc that was refused the session
+- jars of a session
+  [saved on another machine](projects.md#a-session-saved-on-another-machine) that you
+  took over with `t`: while spyc checks them, after you drop that with `Esc`, and in a
+  spyc that was refused the session
 - a jar that a `spyc -r` kept for a later restore because it didn't answer. It stays
   that restore's, also for a spyc started meanwhile. The tab stays in the session
   unopened, and `Space s` names it and says why. `^d` and `:upgrade` hand it on, and the
@@ -833,26 +873,6 @@ the jar to go and starts again.
   it doesn't hold the jar, the jar is offered. If it does, or doesn't answer because it
   is suspended or in a debugger, spyc names it by its pid, adds "not answering" if so,
   and leaves the jar to it.
-
-### List your jars
-
-**`spyc --jars`** lists every jar: its tab's label, whether it is a pane, a task or a
-`!` command, its agent and project, the pids of its program and of the jar, the build
-the jar runs and the spyc that owns it, if any. A jar without a label goes by its
-command, or else by the directory its program started in.
-
-A jar keeps a record beside its socket, `<socket>.log`, when it fails or its program
-ends before spyc has collected the exit. It has the reason or the exit code or signal.
-
-- `spyc --jars` names the record, and so does a tab whose jar failed. A tab whose jar
-  went after its program ended says how the program ended. `:stderr` has the jar's exit.
-- The record of a jar that has gone stays until a tab or `spyc --jars` has shown you all
-  of it. A line in `:stderr` doesn't count, nor does what you saw before the record
-  grew.
-- When a tab starts a new jar, the old record becomes `<socket>.<n>.log`. The tab says
-  where it is, and whether the last jar failed or how its program ended.
-- A record can also hold notes, such as an upgrade that the jar refused. A tab may show
-  one, but never as the reason that its jar failed or ended.
 
 ### How spyc shows names it didn't choose
 
@@ -876,9 +896,10 @@ A path is cut at its front, so you see its end.
 `[pane] jars = false` runs every tab without a jar. This is deprecated in 3.0 and goes
 in 3.1. spyc says so when your config turns jars off and when it offers to.
 
-A jar whose spyc has gone for longer than its `--linger-ownerless-ms` ends its program,
-first with a hangup and two seconds later with a kill of the program's process group.
-spyc itself never sets this.
+A jar has no time limit of its own: the program runs until it ends or you end it. Only
+if you start a jar yourself with `--linger-ownerless-ms` does it end its program once it
+has had no spyc for that long. It sends a hangup, and two seconds later it kills the
+program's process group.
 
 ### After you install a new spyc
 
@@ -897,9 +918,10 @@ the tab as that spyc did.
 
 ### Attach to a session in a jar of its own
 
-spyc can run in a jar too, so it outlives the terminal it was started in. `^d` moves it
-there, and `spyc attach` connects your terminal to it.
-[Detaching and attaching](projects.md#detaching-and-attaching) has the commands.
+spyc can run in a jar too, so it outlives the terminal it was started in. `^d` in the
+file list, or `^a Space d` in the pane, moves it there, and `spyc attach` connects your
+terminal to it. [Detaching and attaching](projects.md#detaching-and-attaching) has the
+commands.
 
 **While your computer sleeps** the terminal stays attached. If the session drops it
 because `spyc attach` couldn't run for a while, it attaches again by itself once it
@@ -908,11 +930,11 @@ runs. If the session doesn't answer then, `spyc attach` waits for it and says so
 hasn't dropped your terminal, the screen stands still, with no message, until it goes
 on. `^\` ends either wait.
 
-**`^d` leaves the attach,** and so does `^\` on a terminal without the kitty keyboard
-protocol, such as Terminal.app. Use `F10` there to open and close the pane. With the
-protocol, as in Ghostty and kitty, `^\` opens and closes the pane as usual. `^\` counts
-only as a key press of its own, or as the last thing you typed while it connected. A
-paste that holds the character reaches the program whole.
+**`^d` detaches,** and so does `^\` on a terminal without the kitty keyboard protocol,
+such as Terminal.app. Use `F10` there to open and close the pane. With the protocol, as
+in Ghostty and kitty, `^\` opens and closes the pane as usual. `^\` counts only as a key
+press of its own, or as the last thing you typed while it connected. A paste that holds
+the character reaches the program whole.
 
 If you leave while a very large paste (tens of MB) still waits, because the program
 isn't reading, the last line says how much was left. It doesn't say how much was sent
@@ -1048,8 +1070,8 @@ so.
 **It drops.** The tab says so as soon as `ssh` sees it, and a message says how many
 bytes you typed may not have arrived. spyc sends none of them again. It doesn't send
 what you type after that either, and says so. The program runs on there unless it has
-ended. `^d`, then `spyc attach`, brings it back. `^a R` starts it afresh once the host
-answers.
+ended. To get that program back, press `^d` and run `spyc attach`: spyc then connects to
+the host again. `^a R` instead starts it afresh once the host answers.
 
 **The host can't be reached** when spyc restores or restarts a tab. The tab says so and
 keeps trying for as long as it is open. Nothing starts in its place. A new tab says why
@@ -1082,11 +1104,11 @@ machine ([details](projects.md#tabs-that-were-given-a-prompt)). When its program
 gone, the tab comes back unstarted. `^a R` starts it, and sends any prompt again. For a
 remote tab this holds for Codex too.
 
-### If you open the session with spyc 3.0
+### If you go back to spyc 3.0
 
-A 3.0 spyc leaves the tab unstarted and says where its program may run. If it then saves
-the session, the tab's host is lost. After that `^a R`, there or in a later spyc, starts
-the command on this machine.
+A 3.0 spyc that opens the session leaves the tab unstarted and says where its program
+may run. If it then saves the session, the tab's host is lost. After that `^a R`, there
+or in a later spyc, starts the command on this machine.
 
 ## Quick Select — labelled overlay picker
 

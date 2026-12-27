@@ -241,6 +241,7 @@ In mono it reads `spyc ■ | web ● | api`. In colour, a thin powerline chevron
 stands between the dim labels, and a solid one (`U+E0B0`) on either side of the project
 you are in.
 
+- A failed agent counts as blocked here, though its own tab shows `✕`.
 - An agent you suspended with `^z` counts for nothing here. Its tab shows 💤.
 - `Space j` shows the same marks, as they were when it drew the list.
 - The terminal's title counts the tabs in your other projects that are blocked or
@@ -286,8 +287,10 @@ agents start and finish.
 ## Project home & session name
 
 A project's home, also written `PROJECT_HOME`, is the directory the project belongs to.
-Its start directory is the one it was opened in, unless you move it. The status bar
-shows the session name and then the project, and `spyc -r` brings both back.
+Its start directory is the one it was opened in, unless you move it. They are the same
+at first. New tabs open in the home. The start directory is mainly a place to go back
+to, with `` ` ``. The status bar shows the session name and then the project, and
+`spyc -r` brings both back.
 
 ### Set the project home
 
@@ -354,18 +357,6 @@ obstacle.
 - it can't start a jar under eight names in turn
 - its jar exits before it answers. spyc says how the jar exited.
 - it can't tell whose jar has the name. spyc says so and names the socket it found.
-
-When the new jar hasn't answered after 10 seconds, a message says so and spyc keeps
-waiting. This is also so for `:detach project` and `:detach tab`.
-
-- Press `^d` to stop waiting. spyc ends that jar, and stays, with the project or tab
-  that was moving out.
-- Until that message shows, spyc drops every key, `^d` too. It is different when `^d`
-  first had to [wait for a tab](#when-d-waits-for-a-tab): then a key you type stops the
-  move and is kept, and `Esc` or `^c` stops it too.
-- A `^d` that comes just after the wait has ended, before any other key, click or paste,
-  was likely meant for the wait. So spyc detaches nothing and says so. Press `^d` again
-  to detach.
 
 ## Session management
 
@@ -515,10 +506,10 @@ stays as it was.
 ### A session that is still running
 
 A row says `running` while another spyc has the session, or while `^d`, `:upgrade`,
-`:detach project` or `:detach tab` is handing it over. When you restore it, you get a
-copy with a file and a name of its own, and the original isn't touched. spyc checks
-again when you choose the row. If the spyc that had the session has ended since, the
-whole session comes back with its jars.
+`:detach project` or `:detach tab` is handing it over. To reach that session itself, use
+`spyc attach NAME`. When you restore it, you get a copy with a file and a name of its
+own, and the original isn't touched. spyc checks again when you choose the row. If the
+spyc that had the session has ended since, the whole session comes back with its jars.
 
 In a copy:
 
@@ -690,16 +681,21 @@ press `^a Space d` there. Most terminals send `^D` as `^d`, so that detaches too
 |---|---|
 | Free your terminal and leave spyc running | `^d` |
 | Come back to it | `spyc attach` |
+| Come back from another computer | [`ssh -t host spyc attach`](#attaching-over-ssh) |
 | Take it from another terminal | `spyc attach -d` |
 | Move one project or tab to a session of its own | `:detach project`, `:detach tab` |
 | Bring another session's projects or tabs here | `:attach project NAME`, `:attach tab NAME` |
 | Go on with a newer spyc | `:upgrade` |
 | End the session from outside | `spyc shutdown` |
 
+On some Linux systems and on WSL, logging out can end the session
+([After you log out](#after-you-log-out)).
+
 ## Detach
 
-The first `^d` moves spyc into a jar of its own and prints the name that `spyc attach`
-takes. After that, detaching and attaching change nothing in spyc.
+Until your first `^d`, spyc runs in your terminal. That `^d` moves it into a jar of its
+own and prints the name that `spyc attach` takes. From then on spyc is in its own jar,
+and detaching and attaching change nothing in it.
 
 What comes along on the first `^d`:
 
@@ -773,6 +769,20 @@ one that you closed while it was starting.
 restarts spyc, but it has no jar to start there. In its own jar it gives up after 12
 seconds on a restored Claude that still hasn't started. If that Claude starts later,
 type its `/resume` yourself.
+
+### Stop a detach that takes too long
+
+When the new jar hasn't answered after 10 seconds, a message says so and spyc keeps
+waiting. This is also so for `:detach project` and `:detach tab`.
+
+- Press `^d` to stop waiting. spyc ends that jar, and stays, with the project or tab
+  that was moving out.
+- Until that message shows, spyc drops every key, `^d` too. It is different when `^d`
+  first had to [wait for a tab](#when-d-waits-for-a-tab): then a key you type stops the
+  move and is kept, and `Esc` or `^c` stops it too.
+- A `^d` that comes just after the wait has ended, before any other key, click or paste,
+  was likely meant for the wait. So spyc detaches nothing and says so. Press `^d` again
+  to detach.
 
 ### If the new jar is slow to answer
 
