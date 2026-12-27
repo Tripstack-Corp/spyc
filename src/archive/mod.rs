@@ -5,8 +5,9 @@
 //! table + name normalization), `scan` (what we may safely do with it),
 //! `budget` (whether to mount at all), `journal` (pending in-mount changes),
 //! `listing` (index + journal → an `fs::Listing`), `given` (whose a staged copy
-//! another program has is), and `read` — the only half
-//! that touches the filesystem.
+//! another program has is), `read` — the half that touches the filesystem —
+//! and `write`, over `zip_parts` and `tar_parts`, which know a member by the
+//! bytes it is stored in.
 
 pub mod budget;
 #[cfg(test)]
@@ -18,7 +19,9 @@ pub mod listing;
 pub mod mount;
 pub mod read;
 pub mod scan;
+pub mod tar_parts;
 pub mod write;
+pub mod zip_parts;
 
 pub use index::{ArchiveIndex, IndexEntry, Locator};
 pub use journal::{Change, Journal, MemberChange, RepackStep, StepSource, plan_repack};

@@ -385,6 +385,7 @@ impl IndexBuilder {
         compressed_size: u64,
     ) -> (ArchiveIndex, IndexFacts) {
         self.synthesize_implied_dirs();
+        self.facts.capped = self.truncated;
         self.entries.sort_unstable_by(|a, b| a.inner.cmp(&b.inner));
         let apart = (self.entries.iter())
             .filter(|e| e.case_rank > 0 && e.kind != ArchiveEntryKind::Dir)

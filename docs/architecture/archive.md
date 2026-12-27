@@ -48,7 +48,7 @@ per-name check can see that composition. So:
 
 **Staging carries spyc's permissions, the index carries the archive's.** A
 staged copy is owner-rw so spyc can read and rewrite its own cache; the mode a
-repack writes back comes from the index, never off disk.
+repack writes back comes from the archive, never off disk.
 
 **A staged copy is reached through the held state root, never by its path**
 (`state::private`). The staging tree is under the state directory, and a link
@@ -190,9 +190,19 @@ the sweep moves a dead spyc's copy that holds anything else to a kept folder
 too. Every start says what is there.
 
 **The write-back** (`write`) plans repack steps, writes a temp file beside the
-original, carries untouched members across without recompressing, **verifies by
+original, carries untouched members across, **verifies by
 reading the result back**, then renames atomically — so a failed write leaves
-the original byte-identical. An index names each member by its place in the
+the original byte-identical. **A member the user didn't touch is carried across
+as it is stored**, its headers and its data (`archive/zip_parts.rs`,
+`archive/tar_parts.rs`), not made again from the index: the index has what a
+listing needs, and a header made from it lost the rest without a word (a zip's
+local extra fields, a tar's owner names and extended attributes). A member the
+index doesn't hold can't be carried, so an archive with one is read-only
+(`scan::assess`), and so is one with bytes that belong to no member. The `zip`
+crate can't tell: it keeps one member for each name. So the directory is read
+again for its own records, as the archive is indexed and as it is written, and a
+write refuses an archive that holds more than its index whatever it was told. An
+index names each member by its place in the
 file, and another program may have put another file there, so a write first
 checks that the archive is the one the index was read from
 (`archive/read/print.rs`). A size and a time don't say so, as a rebuilt archive

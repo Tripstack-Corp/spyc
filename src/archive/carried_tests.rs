@@ -438,20 +438,20 @@ fn refused_zips() -> Vec<(&'static str, Zip, &'static str)> {
         ("a NUL in a name", with(b"a\0b"), "unsafe"),
         ("spyc's own directory", with(b".spyc/a.txt"), "unsafe"),
         (
-            "a program in front",
+            "a zip in front",
             {
                 Zip {
-                    before: b"#!/bin/sh\nexec unzip $0\n".to_vec(),
+                    before: Zip::of([member("old.txt", b"old")]).bytes(),
                     ..ab()
                 }
             },
             "no member",
         ),
         (
-            "a program in front, counted in the places",
+            "a zip in front, counted in the places",
             {
                 Zip {
-                    before: b"#!/bin/sh\nexec unzip $0\n".to_vec(),
+                    before: Zip::of([member("old.txt", b"old")]).bytes(),
                     adjusted: true,
                     ..ab()
                 }
@@ -675,6 +675,8 @@ fn unpacked(bytes: &[u8], format: ArchiveFormat) -> Vec<u8> {
     out
 }
 
+const WHOLE: [u8; 1024] = [7; 1024];
+
 const TARS: [ArchiveFormat; 3] = [
     ArchiveFormat::Tar,
     ArchiveFormat::TarGz,
@@ -744,7 +746,7 @@ fn carried_tars() -> Vec<(&'static str, Vec<Vec<u8>>)> {
             vec![file("README", b"1"), file("readme", b"2")]
         }),
         ("an empty file, and one of whole blocks", {
-            vec![file("empty", b""), file("full", &[7; 1024])]
+            vec![file("empty", b""), file("full", &WHOLE)]
         }),
     ]
 }
@@ -946,5 +948,10 @@ fn a_renamed_member_of_a_tar_keeps_its_owner_and_attributes() {
         let mut data = String::new();
         std::io::Read::read_to_string(&mut a, &mut data).unwrap();
         assert_eq!(data, "alpha", "{name}");
+        // A header without a name is the end of the tar to some readers.
+        let mut raw = tar::Archive::new(&*now);
+        for header in raw.entries().unwrap().raw(true).map(Result::unwrap) {
+            assert!(!header.path_bytes().is_empty(), "{name}");
+        }
     }
 }
