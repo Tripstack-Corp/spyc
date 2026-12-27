@@ -12,6 +12,8 @@
 pub mod budget;
 #[cfg(test)]
 mod carried_tests;
+#[cfg(test)]
+mod everyday_tests;
 pub mod given;
 pub mod index;
 pub mod journal;

@@ -14,7 +14,7 @@ use super::{ArchiveFormat, Journal, detect_at, plan_repack, scan};
 
 const CAP: usize = 40;
 
-fn listed(archive: &Path, staging: &Path) -> anyhow::Result<Indexed> {
+pub(super) fn listed(archive: &Path, staging: &Path) -> anyhow::Result<Indexed> {
     let format = detect_at(archive).expect("an archive");
     if format.is_seekable() {
         index_seekable(archive, format, CAP)
@@ -33,7 +33,7 @@ fn listed(archive: &Path, staging: &Path) -> anyhow::Result<Indexed> {
 /// Open the archive `bytes`, make the changes of `change` and write it: what is
 /// then in the file, or why it is refused. One that may not be written isn't
 /// written by a caller that doesn't ask, either.
-fn written_with(
+pub(super) fn written_with(
     name: &str,
     bytes: &[u8],
     change: impl Fn(&mut Journal, &Path),
@@ -66,12 +66,12 @@ fn written_with(
     Ok(now)
 }
 
-fn add_a_file(journal: &mut Journal, staging: &Path) {
+pub(super) fn add_a_file(journal: &mut Journal, staging: &Path) {
     std::fs::write(staging.join("added.txt"), b"added").unwrap();
     journal.add("added.txt");
 }
 
-fn find(all: &[u8], part: &[u8], from: usize) -> Option<usize> {
+pub(super) fn find(all: &[u8], part: &[u8], from: usize) -> Option<usize> {
     (from..=all.len().checked_sub(part.len())?).find(|&i| all[i..].starts_with(part))
 }
 
@@ -587,7 +587,7 @@ fn a_renamed_member_of_a_zip_keeps_all_but_its_name() {
 
 // --- tars ---
 
-fn header(name: &[u8], kind: u8, size: usize) -> tar::Header {
+pub(super) fn header(name: &[u8], kind: u8, size: usize) -> tar::Header {
     let mut h = tar::Header::new_ustar();
     h.as_old_mut().name[..name.len()].copy_from_slice(name);
     h.set_size(size as u64);
@@ -603,22 +603,22 @@ fn header(name: &[u8], kind: u8, size: usize) -> tar::Header {
 }
 
 /// The header `h` and `data`, filled up to whole blocks.
-fn stored(h: &tar::Header, data: &[u8]) -> Vec<u8> {
+pub(super) fn stored(h: &tar::Header, data: &[u8]) -> Vec<u8> {
     let mut out = h.as_bytes().to_vec();
     out.extend(data);
     out.resize(out.len().next_multiple_of(512), 0);
     out
 }
 
-fn entry(name: &str, kind: u8, data: &[u8]) -> Vec<u8> {
+pub(super) fn entry(name: &str, kind: u8, data: &[u8]) -> Vec<u8> {
     stored(&header(name.as_bytes(), kind, data.len()), data)
 }
 
-fn file(name: &str, data: &[u8]) -> Vec<u8> {
+pub(super) fn file(name: &str, data: &[u8]) -> Vec<u8> {
     entry(name, b'0', data)
 }
 
-fn pax(records: &[(&str, &str)]) -> Vec<u8> {
+pub(super) fn pax(records: &[(&str, &str)]) -> Vec<u8> {
     let mut data = String::new();
     for (key, value) in records {
         let rest = format!(" {key}={value}\n");
@@ -640,20 +640,20 @@ fn link(name: &str, kind: u8, to: &str) -> Vec<u8> {
 }
 
 /// Each member as its blocks, its extension headers before its own.
-fn tar_of(members: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn tar_of(members: &[Vec<u8>]) -> Vec<u8> {
     let mut out = members.concat();
     out.resize(out.len() + 1024, 0);
     out
 }
 
-fn gzip(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn gzip(bytes: &[u8]) -> Vec<u8> {
     use std::io::Write as _;
     let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     enc.write_all(bytes).unwrap();
     enc.finish().unwrap()
 }
 
-fn packed(tar: &[u8], format: ArchiveFormat) -> (&'static str, Vec<u8>) {
+pub(super) fn packed(tar: &[u8], format: ArchiveFormat) -> (&'static str, Vec<u8>) {
     match format {
         ArchiveFormat::TarGz => ("pkg.tar.gz", gzip(tar)),
         ArchiveFormat::TarZst => ("pkg.tar.zst", zstd::encode_all(tar, 0).unwrap()),
@@ -661,7 +661,7 @@ fn packed(tar: &[u8], format: ArchiveFormat) -> (&'static str, Vec<u8>) {
     }
 }
 
-fn unpacked(bytes: &[u8], format: ArchiveFormat) -> Vec<u8> {
+pub(super) fn unpacked(bytes: &[u8], format: ArchiveFormat) -> Vec<u8> {
     use std::io::Read as _;
     let mut out = Vec::new();
     match format {
@@ -678,7 +678,7 @@ fn unpacked(bytes: &[u8], format: ArchiveFormat) -> Vec<u8> {
 
 const WHOLE: [u8; 1024] = [7; 1024];
 
-const TARS: [ArchiveFormat; 3] = [
+pub(super) const TARS: [ArchiveFormat; 3] = [
     ArchiveFormat::Tar,
     ArchiveFormat::TarGz,
     ArchiveFormat::TarZst,

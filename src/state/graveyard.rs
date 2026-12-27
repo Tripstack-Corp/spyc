@@ -645,6 +645,25 @@ mod tests {
         });
     }
 
+    /// A date before 1970, or a far one, is one like any other.
+    #[test]
+    fn a_restored_file_has_its_date_however_far_it_is() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let (epoch, second) = (std::time::UNIX_EPOCH, std::time::Duration::from_secs(1));
+            for then in [epoch - second * 152_391_233, epoch + second * 4_000_000_000] {
+                let (entry, dest) = removed_folder(|proj| {
+                    let a = std::fs::File::options()
+                        .write(true)
+                        .open(proj.join("a.txt"));
+                    a.unwrap().set_modified(then).unwrap();
+                });
+                Graveyard::restore(&entry, dest.path()).unwrap();
+                let a = std::fs::metadata(dest.path().join("proj/a.txt")).unwrap();
+                assert_eq!(a.modified().unwrap(), then);
+            }
+        });
+    }
+
     /// A folder of that name there again takes what it hasn't got.
     #[test]
     fn a_folder_restored_over_one_of_its_name_joins_it() {

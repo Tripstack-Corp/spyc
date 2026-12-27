@@ -829,6 +829,19 @@ fn a_session_saved_elsewhere_outlives_any_number_of_newer_saves() {
     });
 }
 
+/// A time no clock has is one nothing was written since.
+#[test]
+fn a_conversation_since_an_absurd_time_is_none() {
+    let home = tempdir().unwrap();
+    let cwd = std::path::Path::new("/w");
+    let project = home.path().join("projects").join(project_slug(cwd));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("one.jsonl"), "{}").unwrap();
+    let since = |secs| most_recent_jsonl_for_cwd_since(home.path(), cwd, secs);
+    assert_eq!(since(0).as_deref(), Some("one"));
+    assert_eq!(since(u64::MAX), None);
+}
+
 /// The file a save just wrote survives even when its timestamp is the oldest,
 /// as after the clock steps back.
 #[test]
