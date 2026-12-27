@@ -122,6 +122,9 @@ fn a_project_whose_tab_waits_stays_and_its_tab_starts_once() {
     // Drawn, it reads its keys: a terminal not yet raw takes the ^U itself.
     a.wait_drawn("alpha-files.txt");
     a.type_keys(b"\x01k n\x15");
+    // spyc drops a `k` typed within 60 ms of `^a k`, and beta's path may hold one.
+    a.wait_drawn("open project");
+    std::thread::sleep(Duration::from_millis(100));
     a.type_keys(format!("{}\r", beta.display()).as_bytes());
     a.wait_drawn("beta-files.txt");
     // Opened, it may have the keys.
