@@ -55,6 +55,13 @@ fn asks(app: &App) -> bool {
     matches!(app.state.mode, Mode::Prompting(_))
 }
 
+/// `code`, typed once a frame showed the question.
+fn answers(app: &mut App, code: KeyCode) {
+    app.note_frame_drawn(app.runtime.inputs_handled);
+    app.runtime.inputs_handled += 1;
+    press(app, code);
+}
+
 /// What the screen shows, row by row.
 fn drawn(app: &mut App) -> String {
     let backend = ratatui::backend::TestBackend::new(110, 30);
@@ -88,10 +95,26 @@ fn start_held_asks_naming_each_command_and_only_y_starts_them() {
             assert_eq!(shown.matches("TOKEN=").count(), 2, "{shown}");
             assert!(!shown.contains("hunter2"), "a token is shown: {shown}");
             assert!(!shown.contains('\u{202e}'), "a command isn't cleaned");
-            press(app, answer);
+            answers(app, answer);
             assert!(!asks(app), "{answer:?} left it open");
             assert_eq!(held(app), [false, true, true], "{answer:?} started one");
         }
+        assert!(!dir.join("one").exists() && !dir.join("two").exists());
+    });
+}
+
+/// A `y` typed before a frame showed the question starts none, and the
+/// question stays.
+#[test]
+fn a_y_typed_before_the_question_is_drawn_starts_none() {
+    with_a_copy(|app, dir| {
+        let _ = app.dispatch_command("start-held");
+        app.runtime.inputs_handled += 1;
+        press(app, KeyCode::Char('y'));
+        assert!(asks(app), "a key typed ahead answered it");
+        assert_eq!(held(app), [false, true, true], "it started one");
+        answers(app, KeyCode::Char('n'));
+        assert!(!asks(app));
         assert!(!dir.join("one").exists() && !dir.join("two").exists());
     });
 }
@@ -103,7 +126,7 @@ fn start_held_starts_every_held_tab_once() {
     with_a_copy(|app, dir| {
         app.state.active_project_mut().focus = state::Focus::FileList;
         let _ = app.dispatch_command("start-held");
-        press(app, KeyCode::Char('y'));
+        answers(app, KeyCode::Char('y'));
         assert_eq!(tabs(app).active_index(), 0, "it changed the tab in view");
         assert_eq!(app.state.active_project().focus, state::Focus::FileList);
         assert!(
@@ -138,7 +161,7 @@ fn a_tab_gone_since_the_question_is_not_started_again() {
         let _ = app.dispatch_command("start-held");
         app.restart_tab_now(1);
         let started = tabs(app).tabs()[1].info.id.clone();
-        press(app, KeyCode::Char('y'));
+        answers(app, KeyCode::Char('y'));
         eventually("the other held program to start", || {
             app.apply_pane_starts();
             std::fs::read_to_string(dir.join("two")).is_ok_and(|s| s.ends_with('\n'))
@@ -167,7 +190,7 @@ fn another_projects_held_tabs_stay_held() {
         let _ = app.dispatch_command("start-held");
         assert!(asks(app), "{:?}", app.flash_text());
         assert!(drawn(app).contains("Start 1 held tab?"), "{}", drawn(app));
-        press(app, KeyCode::Char('y'));
+        answers(app, KeyCode::Char('y'));
         eventually("its own held tab to start", || {
             app.apply_pane_starts();
             std::fs::read_to_string(dir.join("q-ran")).is_ok_and(|s| s.ends_with('\n'))

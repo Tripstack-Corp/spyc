@@ -55,10 +55,9 @@ impl App {
             counted(tabs.len(), "held tab")
         );
         let project = self.state.active;
-        self.state.mode = Mode::Prompting(Prompt::simple(
-            PromptKind::StartHeld { project, tabs },
-            question,
-        ));
+        let question = Prompt::simple(PromptKind::StartHeld { project, tabs }, question);
+        // A key typed ahead of it was meant for something else.
+        self.state.mode = Mode::Prompting(question.answered_once_drawn());
         self.view.needs_full_repaint = true;
         Vec::new()
     }
