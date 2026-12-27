@@ -355,6 +355,35 @@ fn a_program_a_shell_runs_gets_its_paste_at_once_after_a_take_back() {
     });
 }
 
+/// The same once the program has printed more than its jar keeps, so that no
+/// replay shows the shell's asking: the pane the tab had knew.
+#[test]
+fn a_shells_asking_is_known_after_a_take_back_past_what_the_jar_kept() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let dir = slow.dir.path().to_path_buf();
+        let body = "stty raw -echo\nprintf '\\033[?2004hprompt\\033[?2004l'\n\
+                    head -c 5000000 /dev/zero | tr '\\000' y\n\
+                    printf '\\r\\nrunning'\nexec cat > /dev/null\n";
+        let program = script(&dir, "zsh", body).display().to_string();
+        let mut app = jar_app(&dir, built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&program, &dir));
+        land(&mut app);
+        shows(&mut app, "running");
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        land(&mut app);
+        eventually("the replay read", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().host.replay_ended()
+        });
+        paste(&mut app, "three\nfour\n");
+        let holds = tabs(&mut app).active().holds_a_paste();
+        end(&mut app);
+        assert!(!holds, "held from a program the shell runs");
+    });
+}
+
 /// Marks turned on and off again in one write were asked for.
 #[test]
 fn marks_on_and_off_in_one_write_were_asked_for() {
