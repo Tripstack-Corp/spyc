@@ -27,6 +27,12 @@ fn like(desk: &Desk, mark: &str, tool: &str, id: &str) -> String {
         .replace("toolu_000017", id)
 }
 
+/// `line` with the input of [`SUB_ASKS`], so that it is the call asked about.
+fn asked_for(line: &str) -> String {
+    let input = r#"{"command":"touch pear.txt","description":"Make the pear file"}"#;
+    line.replace(input, r#"{"command":"make"}"#)
+}
+
 /// What a play gives with the strip on, and with it off, today's rules.
 fn both(situation: &str, play: impl Fn(&mut Desk) -> AgentActivity) -> [AgentActivity; 2] {
     let mut dots = Vec::new();
@@ -62,7 +68,12 @@ fn c1_a_refusal_leaves_a_subagents_question_red() {
 fn c2_a_form_of_three_answers_no_other_question() {
     let dots = both("approval", |desk| {
         desk.hook(0, 0);
-        let call = like(desk, "\"tool_use\"", "AskUserQuestion", "toolu_000090");
+        let call = asked_for(&like(
+            desk,
+            "\"tool_use\"",
+            "AskUserQuestion",
+            "toolu_000090",
+        ));
         let result = like(desk, RESULT, "AskUserQuestion", "toolu_000090");
         let bash = like(desk, STARTED, "Bash", "toolu_000091");
         desk.hook_line(0, &ask_line(FIRST, "AskUserQuestion"));
@@ -132,7 +143,7 @@ fn c5_a_number_pressed_twice_answers_once() {
 fn c6_two_tools_two_answers() {
     on("approval", |desk| {
         asked(desk);
-        let write = like(desk, STARTED, "Write", "toolu_000091");
+        let write = asked_for(&like(desk, STARTED, "Write", "toolu_000091"));
         desk.hook_line(0, &ask_line(FIRST, "Write"));
         desk.press(digit('1'));
         assert_eq!(desk.file_to(0, STARTED), Blocked);
@@ -272,7 +283,7 @@ fn c14_a_plan_waits_for_its_own_result() {
         desk.hook(0, 0);
         let bash = like(desk, STARTED, "Bash", "toolu_000091");
         let [call, started, result] = ["\"tool_use\"", STARTED, RESULT]
-            .map(|mark| like(desk, mark, "ExitPlanMode", "toolu_000090"));
+            .map(|mark| asked_for(&like(desk, mark, "ExitPlanMode", "toolu_000090")));
         let ask = ask_line(FIRST, "ExitPlanMode").replace("PermissionRequest", "PreToolUse");
         assert_eq!(desk.hook_line(0, &ask), Blocked);
         desk.press(digit('4'));

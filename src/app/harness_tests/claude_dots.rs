@@ -21,6 +21,7 @@ use crate::pane::AgentActivity;
 use AgentActivity::{Blocked, Done, Idle, Waiting, Working};
 
 mod check;
+mod own_call;
 
 /// What names a line of the file: a turn's prompt, a call's start and result,
 /// a refusal, an interruption and a turn's end.
@@ -306,19 +307,14 @@ fn enter_and_esc_settle_an_approval_at_once() {
     });
 }
 
-/// What starts without the user having pressed a number since the question was
-/// asked is another call.
+/// The mouse or another client answers: spyc sees no key, but the call asked
+/// about starts.
 #[test]
-fn a_call_that_starts_beside_a_question_does_not_answer_it() {
+fn a_call_allowed_with_no_key_seen_works_once_it_started() {
     on("approval", |desk| {
         asked(desk);
-        assert_eq!(desk.file_to(0, STARTED), Blocked, "no key yet");
-        assert_eq!(desk.press(digit('1')), Blocked);
-        assert_eq!(
-            desk.file_to(0, RESULT),
-            Blocked,
-            "the end of a call that had started before the key"
-        );
+        assert_eq!(desk.file_to(0, STARTED), Working);
+        assert_eq!(desk.file_to(0, RESULT), Working);
     });
 }
 
@@ -348,34 +344,41 @@ fn a_number_answers_only_the_question_it_was_pressed_for() {
 }
 
 /// Two calls ask at once, one question on the screen after the other: the
-/// first's answer isn't the second's.
+/// first's answer isn't the second's, though both do the same.
 #[test]
 fn two_questions_need_two_answers() {
     on("approval", |desk| {
-        // The second call's line, under an id of its own.
-        let started = desk.tapes[0].lines.iter().find(|l| l.contains(STARTED));
-        let second = started.unwrap().replace("toolu_000017", "toolu_000018");
+        let line = |mark: &str| {
+            let line = desk.tapes[0].lines.iter().find(|l| l.contains(mark));
+            line.unwrap().replace("toolu_000017", "toolu_000018")
+        };
+        let (call, started) = (line("\"tool_use\""), line(STARTED));
         asked(desk);
+        desk.write(0, &[call]);
         assert_eq!(desk.hook(0, 1), Blocked);
         desk.press(digit('1'));
         assert_eq!(desk.file_to(0, STARTED), Blocked);
         assert_eq!(desk.file_to(0, RESULT), Blocked, "the first call again");
-        let unanswered = second.replace("toolu_000018", "toolu_000019");
-        assert_eq!(desk.write(0, &[unanswered]), Blocked, "no second number");
         desk.press(digit('1'));
-        assert_eq!(desk.write(0, &[second]), Working);
+        assert_eq!(desk.write(0, &[started]), Working);
     });
 }
 
-/// A refusal that interrupts takes the other question with it, though the
-/// interruption is read after it.
+/// A refusal that interrupts takes the question of the turn's other call with
+/// it, though the interruption is read after it.
 #[test]
 fn an_interruption_takes_every_question() {
     on("approval", |desk| {
         asked(desk);
         desk.press(digit('1'));
         desk.file_to(0, RESULT);
+        let call = desk.tapes[0]
+            .lines
+            .iter()
+            .find(|l| l.contains("\"tool_use\""));
+        let other = call.unwrap().replace("toolu_000033", "toolu_000034");
         asked_again(desk);
+        desk.write(0, &[other]);
         assert_eq!(desk.hook(0, 4), Blocked);
         desk.press(digit('3'));
         assert_eq!(desk.file_to(0, REFUSED), Blocked);
@@ -383,17 +386,18 @@ fn an_interruption_takes_every_question() {
     });
 }
 
-/// The turn is stopped and no number was pressed: the question may be a
-/// subagent's, which goes on.
+/// The turn is stopped with no key seen: the question of a call in this file
+/// has gone with it.
 #[test]
-fn an_interruption_alone_leaves_a_question_red() {
+fn an_interruption_alone_takes_the_turns_own_question() {
     on("approval", |desk| {
         asked(desk);
         desk.press(digit('1'));
         desk.file_to(0, RESULT);
         asked_again(desk);
-        assert_eq!(desk.file_to(0, INTERRUPTED), Blocked);
-        assert_eq!(desk.rest_of_file(0), Blocked);
+        desk.tapes[0].lines.retain(|line| !line.contains(REFUSED));
+        assert_eq!(desk.file_to(0, INTERRUPTED), Idle);
+        assert_eq!(desk.rest_of_file(0), Idle);
     });
 }
 
@@ -670,10 +674,10 @@ fn with_no_file_followed_the_hooks_and_the_keys_decide() {
     });
 }
 
-/// A number pressed before the file was first read: what that read finds may
-/// be older than the key.
+/// A file first read after the question was asked: a call that had started by
+/// then may be an older one that did the same.
 #[test]
-fn a_file_first_read_after_the_number_answers_nothing_old() {
+fn a_file_first_read_after_the_question_answers_nothing_old() {
     on("approval", |desk| {
         desk.app.cmd_agent_hud("off");
         asked(desk);
@@ -686,9 +690,10 @@ fn a_file_first_read_after_the_number_answers_nothing_old() {
     });
 }
 
-/// More call lines between two reads than are kept: where the key was is gone.
+/// More calls between two reads than are kept: the start of the call asked
+/// about still says that it is.
 #[test]
-fn a_number_whose_place_in_the_file_is_gone_answers_nothing() {
+fn a_call_is_known_by_its_start_after_many_others() {
     on("approval", |desk| {
         asked(desk);
         let started = desk.tapes[0].lines.iter().find(|l| l.contains(STARTED));
@@ -701,8 +706,8 @@ fn a_number_whose_place_in_the_file_is_gone_answers_nothing() {
         let (first, many) = (other(0), (1..40).map(other).collect::<Vec<_>>());
         desk.write(0, &[first]);
         desk.press(digit('1'));
-        desk.write(0, &many);
-        assert_eq!(desk.file_to(0, STARTED), Blocked);
+        assert_eq!(desk.write(0, &many), Blocked);
+        assert_eq!(desk.file_to(0, STARTED), Working);
     });
 }
 
