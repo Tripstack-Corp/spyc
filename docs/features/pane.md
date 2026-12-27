@@ -734,7 +734,8 @@ What you type or paste into a tab that is still starting, such as right after th
 `^a R`, is held and goes to its program once that is ready. The tab reads `[input held]`
 meanwhile.
 
-- `^c` drops what you had typed there and goes on to the program.
+- `^c` drops what you had typed there and goes on to the program. A shell still in its
+  startup files stops them there, so what comes after in them isn't set.
 - Lines that you paste follow [the rule for a shell](#paste-lines-into-a-shell): one that
   never asks for paste marks gets them only by `^a >`.
 - If the program doesn't start, or you close or restart the tab first, none of it is sent

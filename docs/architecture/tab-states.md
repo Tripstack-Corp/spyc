@@ -169,7 +169,9 @@ refused.
   once it is there, in order and once (`pane::send`). In 7 they were typed for
   a program that runs. In 3 and 8 they wait on after the tab lands, until the
   program says how it wants its input, a `/resume` spyc still has to type has
-  gone, or the wait ends (`pane::early`). `^c` there drops what was typed
+  gone, or the wait ends (`pane::early`). Lines pasted at a shell or an agent
+  never go by that end, only marked or by `^a >` (`pane::held_paste`), and a due
+  `/resume` goes before all of it. `^c` there drops what was typed
   before it and goes on to the program. A start that starts nothing, `^a x`,
   `^a R` and a program that ends without them drop them, and spyc says how
   many (`pane_starts::typed`). A start spyc makes again itself, without a jar,
