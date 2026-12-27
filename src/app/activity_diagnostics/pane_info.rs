@@ -142,7 +142,10 @@ pub fn lines(facts: &Facts, answer: &Answer) -> Vec<String> {
         format!("project:    {}", spyc_jar::clean::seen(&facts.project)),
         format!("agent:      {}", facts.agent.unwrap_or("none")),
         String::new(),
-        format!("started:    {}", spyc_jar::clean::seen(&facts.command)),
+        format!(
+            "started:    {}",
+            spyc_jar::clean::seen(&crate::shell::assignments::without_values(&facts.command))
+        ),
     ];
     // A jar knows its program's pid and its own start; a taken-back tab's
     // spawn is only when this spyc took it.

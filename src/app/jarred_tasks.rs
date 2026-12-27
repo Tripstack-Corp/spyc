@@ -85,7 +85,7 @@ impl App {
                 Err(e) => {
                     self.state.flash_error(format!(
                         "restore: task {}: {e:#}",
-                        spyc_jar::clean::shown_name(&saved.title)
+                        crate::pane::tabs::shown_label(&crate::pane::tabs::task_name(&saved.title))
                     ));
                     continue;
                 }

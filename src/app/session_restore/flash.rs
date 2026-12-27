@@ -66,12 +66,12 @@ pub(super) fn ended_since_asked(
         if !ended(&task.jar_socket) {
             continue;
         }
-        let title = if task.title.is_empty() {
-            &task.cmd_display
+        let name = if task.title.is_empty() {
+            crate::shell::assignments::without_values(&task.cmd_display)
         } else {
-            &task.title
+            crate::pane::tabs::task_name(&task.title)
         };
-        names.push(format!("{} (task)", spyc_jar::clean::shown_name(title)));
+        names.push(format!("{} (task)", crate::pane::tabs::shown_label(&name)));
     }
     (now, names)
 }
@@ -86,9 +86,9 @@ fn saved_tab_named(tab: &SavedTab, project: &SavedProject) -> String {
         project.label.clone()
     };
     let label = if tab.label.is_empty() {
-        &tab.command
+        crate::shell::assignments::without_values(&tab.command)
     } else {
-        &tab.label
+        tab.label.clone()
     };
     if label.is_empty() {
         return format!(
@@ -99,7 +99,7 @@ fn saved_tab_named(tab: &SavedTab, project: &SavedProject) -> String {
     }
     format!(
         "{} (in {})",
-        spyc_jar::clean::shown_name(label),
+        crate::pane::tabs::shown_label(&label),
         spyc_jar::clean::shown_name(&project_label)
     )
 }

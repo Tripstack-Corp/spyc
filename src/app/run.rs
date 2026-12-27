@@ -609,7 +609,10 @@ impl App {
         });
         let tasks = (self.runtime.background_tasks.tasks.iter()).map(|t| {
             (
-                format!("task {}", spyc_jar::clean::shown_name(&t.title)),
+                format!(
+                    "task {}",
+                    crate::pane::tabs::shown_label(&crate::pane::tabs::task_name(&t.title))
+                ),
                 &t.host,
             )
         });

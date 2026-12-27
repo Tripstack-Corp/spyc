@@ -817,8 +817,8 @@ fn holder(pid: u32, answered: bool) -> String {
 /// wrapper.
 fn named(o: &Orphan) -> String {
     let told = [
-        spyc_jar::clean::shown_name(&o.label),
-        spyc_jar::clean::shown_name(&o.command),
+        crate::pane::tabs::shown_label(&o.label),
+        super::capture_starts::at_quit::shown(&o.command),
     ]
     .into_iter()
     .find(|text| !text.is_empty());

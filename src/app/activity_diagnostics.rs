@@ -230,7 +230,10 @@ fn tab_report(i: usize, e: &TabEntry, is_active: bool, now: Instant) -> Vec<Stri
                 |at| format!("{}s ago, its dot stays teal", at.elapsed().as_secs())
             ),
         ),
-        format!("    command: {}", info.command),
+        format!(
+            "    command: {}",
+            crate::shell::assignments::without_values(&info.command)
+        ),
         format!("    cwd: {}", info.cwd.display()),
     ];
     if let Some(running) = info.running {

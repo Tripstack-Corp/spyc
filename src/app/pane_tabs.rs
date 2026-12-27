@@ -426,7 +426,7 @@ impl App {
                 self.state.active_project_mut().focus = state::Focus::Pane;
                 self.state.flash_hint(format!(
                     "pane: {} (^W k for list)",
-                    spyc_jar::clean::shown_name(cmd)
+                    super::capture_starts::at_quit::shown(cmd)
                 ));
                 self.put_in_slot(TabEntry::new(p, info), slot);
                 self.note_tab_start(&pane_id, cmd, restoring);

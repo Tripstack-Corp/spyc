@@ -402,8 +402,9 @@ each event of the session's life:
   until it answers. If its connection is lost instead, the others stay on
   their old build until the next spyc asks them;
 - a tab started, taken back from its jar after a restart, failing to start,
-  or ending. A command that opens with variables, `FOO=token claude`, is
-  kept as `FOO=… claude`, as is a backgrounded `!` command's when it ends;
+  or ending. A command that sets variables, `FOO=token claude`, is kept as
+  `FOO=… claude`, as is a backgrounded `!` command's when it ends. A tab made
+  of a task (`:task-to-pane`) is named by its program alone;
 - the startup tabs a launch opens, or, restoring a session, each one it
   doesn't open;
 - an agent connecting to spyc's tools or leaving them;
