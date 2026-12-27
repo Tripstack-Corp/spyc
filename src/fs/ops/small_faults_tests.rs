@@ -257,21 +257,98 @@ fn a_move_to_another_disk_keeps_what_a_rename_would() {
     }
 }
 
-/// Its files are brought before it is closed. Its first place can't be emptied, so what
-/// it holds stays there too, and is named.
+/// Its first place can't be emptied, so what it holds stays there too, and is named.
+/// With that one opened the move can be made again: the new one takes files until then.
 #[test]
-fn a_folder_closed_to_writing_arrives_whole_and_closed() {
+fn a_folder_closed_to_writing_can_be_moved_again_once_it_is_opened() {
     let two = Two::new();
     set_mode(&two.from("sub"), 0o555);
     let moved = two.move_far();
-    let now = mode(&two.to("sub"));
-    set_mode(&two.to("sub"), 0o755);
     set_mode(&two.from("sub"), 0o755);
-    assert_eq!(now, 0o555);
     two.assert_files_there();
     let why = moved.unwrap_err().to_string();
     assert!(why.contains("d/sub/c"), "{why}");
     assert_eq!(fs::read_to_string(two.from("sub/c")).unwrap(), "sub/c");
+    let again = two.move_far();
+    set_mode(&two.to("sub"), 0o755);
+    again.unwrap();
+    two.assert_files_there();
+    assert!(!two.from("").exists());
+}
+
+#[test]
+fn an_empty_folder_closed_to_writing_arrives_closed() {
+    let two = Two::new();
+    fs::create_dir(two.from("shut")).unwrap();
+    set_mode(&two.from("shut"), 0o555);
+    two.move_far().unwrap();
+    assert_eq!(mode(&two.to("shut")), 0o555);
+    assert!(!two.from("").exists());
+}
+
+/// The second move finds the folders there, and those keep the mode they have.
+#[test]
+fn a_move_that_fails_leaves_its_folders_as_they_were() {
+    let two = Two::new();
+    for name in ["a", "b"] {
+        fs::remove_file(two.from(name)).unwrap();
+    }
+    // The usual umask takes the group's write from a new one.
+    let all = ["sub", ""];
+    for name in all {
+        set_mode(&two.from(name), 0o770);
+    }
+    halfway(|| Err(rustix::io::Errno::NOSPC.into()));
+    two.move_far().unwrap_err();
+    assert_eq!(all.map(|name| mode(&two.to(name))), [0o770; 2]);
+    two.move_far().unwrap();
+    assert_eq!(all.map(|name| mode(&two.to(name))), [0o770; 2]);
+    assert_eq!(fs::read_to_string(two.to("sub/c")).unwrap(), "sub/c");
+}
+
+/// Its mode says what its group may do, so it is of the same one.
+#[test]
+fn a_file_moved_to_another_disk_keeps_its_group() {
+    let two = Two::new();
+    let there = fs::metadata(two.at("to")).unwrap().gid();
+    let own = rustix::process::getegid().as_raw();
+    let groups = rustix::process::getgroups().unwrap();
+    let mut groups = groups.into_iter().map(rustix::process::Gid::as_raw);
+    // A user in one group alone has none to tell it by.
+    let Some(other) = groups.find(|group| ![there, own].contains(group)) else {
+        return;
+    };
+    for name in ["a", "sub"] {
+        std::os::unix::fs::chown(two.from(name), None, Some(other)).unwrap();
+    }
+    set_mode(&two.from("a"), 0o640);
+    two.move_far().unwrap();
+    for name in ["a", "sub"] {
+        assert_eq!(fs::metadata(two.to(name)).unwrap().gid(), other, "{name}");
+    }
+    assert_eq!(mode(&two.to("a")), 0o640);
+}
+
+/// Finder's Locked, on the one that is there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_move_onto_a_locked_file_names_that_one() {
+    let two = Two::new();
+    let there = two.at("to/a");
+    fs::write(&there, "its own").unwrap();
+    let chflags = |flag: &str| {
+        let done = std::process::Command::new(crate::fork_lock::tool("chflags"))
+            .arg(flag)
+            .arg(&there)
+            .fork_status();
+        assert!(done.unwrap().success(), "chflags {flag}");
+    };
+    chflags("uchg");
+    let moved = move_selection_to(&[&two.from("a")], &two.at("to"));
+    chflags("nouchg");
+    let why = moved.unwrap_err().to_string();
+    assert!(why.contains("to/a"), "{why}");
+    assert_eq!(fs::read_to_string(&there).unwrap(), "its own");
 }
 
 #[test]
