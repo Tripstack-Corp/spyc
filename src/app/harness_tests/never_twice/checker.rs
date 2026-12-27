@@ -161,7 +161,10 @@ fn a_closed_projects_late_start_isnt_taken_for_the_next_ones() {
         if opened {
             end(app);
         }
-        assert!(before, "it says what the second start began, not yet landed");
+        assert!(
+            before,
+            "it says what the second start began, not yet landed"
+        );
         assert!(opened, "{said}");
         assert!(most <= 1, "two at once: {all:?}");
         let label = label.unwrap_or_default();
@@ -336,7 +339,10 @@ fn a_stopped_tab_whose_jar_is_killed_is_named_and_can_be_ended() {
         // Long enough for a hangup that comes to end it.
         std::thread::sleep(Duration::from_secs(3));
         let outlived = runs(first);
-        println!("outlived its jar: {outlived}; before ^a R: {}", all_shown(&mut app));
+        println!(
+            "outlived its jar: {outlived}; before ^a R: {}",
+            all_shown(&mut app)
+        );
         for _ in 0..2 {
             app.restart_active_tab();
             if restart_asked(&app) {
@@ -359,6 +365,9 @@ fn a_stopped_tab_whose_jar_is_killed_is_named_and_can_be_ended() {
         }
         end(&mut app);
         assert!(both <= 1, "two at once: {all:?}");
-        assert!(!outlived || said.contains(&first.to_string()), "unnamed: {said}");
+        assert!(
+            !outlived || said.contains(&first.to_string()),
+            "unnamed: {said}"
+        );
     });
 }

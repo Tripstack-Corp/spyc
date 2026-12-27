@@ -62,7 +62,9 @@ impl Model<'_> {
     }
 
     fn running(&self) -> Vec<i32> {
-        (starts(&self.dir).into_iter()).filter(|p| runs(*p)).collect()
+        (starts(&self.dir).into_iter())
+            .filter(|p| runs(*p))
+            .collect()
     }
 
     fn pass(&mut self) {
@@ -140,7 +142,10 @@ impl Model<'_> {
             }
             Lapse if live && self.thief.is_none() => {
                 let host = &tabs(self.app).active().host;
-                if host.closed_atomic.load(std::sync::atomic::Ordering::Acquire) {
+                if host
+                    .closed_atomic
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
                     return false;
                 }
                 host.lapse_jar();
@@ -172,7 +177,10 @@ impl Model<'_> {
             }
             Steal if live && self.thief.is_none() => {
                 let host = &tabs(self.app).active().host;
-                if host.closed_atomic.load(std::sync::atomic::Ordering::Acquire) {
+                if host
+                    .closed_atomic
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
                     return false;
                 }
                 let socket = tabs(self.app).active().jar_socket().unwrap().to_path_buf();
@@ -206,7 +214,11 @@ impl Model<'_> {
             Some("the tab starts")
         } else if entry.pane.lease_lapsed() {
             Some("its lease lapsed")
-        } else if entry.pane.host.closed_atomic.load(std::sync::atomic::Ordering::Acquire)
+        } else if entry
+            .pane
+            .host
+            .closed_atomic
+            .load(std::sync::atomic::Ordering::Acquire)
             && !closed
         {
             Some("its end is to be read")
@@ -228,7 +240,7 @@ impl Model<'_> {
             self.pass();
             assert!(self.running().len() <= 1, "two at once");
             let Some(waits) = self.unsettled() else { break };
-            patience.tick(|| waits);
+            patience.tick(|| waits.to_string());
             std::thread::sleep(Duration::from_millis(3));
         }
     }
@@ -351,7 +363,10 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
             super::survivors::end_it(pid);
         }
         result = said.map(|()| made.len()).map_err(|why| {
-            format!("seed {seed}: {why}\n  {made:?}\n  said {:?}", model.app.flash_text())
+            format!(
+                "seed {seed}: {why}\n  {made:?}\n  said {:?}",
+                model.app.flash_text()
+            )
         });
     });
     result
@@ -363,7 +378,10 @@ fn a_checkers_random_orders_hold() {
     let asked = |name: &str, or: u64| {
         std::env::var(name).map_or(or, |said| said.parse().expect("a number"))
     };
-    let (from, n) = (asked("SPYC_CHECKER_FROM", 1), asked("SPYC_CHECKER_ORDERS", 40));
+    let (from, n) = (
+        asked("SPYC_CHECKER_FROM", 1),
+        asked("SPYC_CHECKER_ORDERS", 40),
+    );
     let (mut broke, mut steps) = (Vec::new(), 0);
     for seed in from..from + n {
         match play(seed, 14) {
