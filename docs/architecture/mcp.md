@@ -130,8 +130,8 @@ jar can't say that it isn't that pane's:
   spyc's, passed its proxy the outer pane's id and spyc and not the jar (#2611);
 - a script's tab or a capture whose own jar is gone while its agent runs on, as
   one started with `nohup agent &` does: a proxy it starts then takes the outer
-  spyc named beside it (#2755). While the jar runs and gives no answer, each
-  time within 5 s, the call is refused.
+  spyc named beside it (#2755). While the jar runs and doesn't answer, it
+  is given 5 s each time it is asked, and the call is refused.
 
 ## MCP server
 
