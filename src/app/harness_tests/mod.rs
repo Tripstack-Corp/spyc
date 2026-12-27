@@ -538,6 +538,7 @@ mod claude_home;
 mod clicks;
 mod codex_home;
 mod codex_images;
+mod codex_pins;
 mod codex_questions;
 mod column_state;
 mod ctrl_w;

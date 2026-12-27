@@ -1,0 +1,418 @@
+//! #2680: a codex tab is never given another tab's conversation. codex here is
+//! a stand-in, and the lines it would write are put in its files by the test.
+
+use super::jar_start::{eventually, script, tabs};
+use super::restore_prompts::{saved_at, session_of};
+use super::*;
+use crate::app::codex_pin::HomeSnapshot;
+use crate::state::codex_transcript::RolloutMeta;
+use crate::state::sessions::SavedTab;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const MINE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
+const BESIDE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fe";
+const THIRD: &str = "019e8b21-9e7c-7553-a118-d1cdada725ff";
+
+/// A directory with a fake codex in it, and the home its files go to.
+struct Place {
+    dir: PathBuf,
+    home: PathBuf,
+    codex: String,
+}
+
+/// Run `test` in a place of its own.
+fn in_a_place(test: impl FnOnce(&Place)) {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let noted = dir.join("starts").display().to_string();
+        let body = format!("echo \"codex $*\" >> {noted}\nexec tail -f /dev/null\n");
+        let codex = script(&bin, "codex", &body).display().to_string();
+        let home = dir.join("codex-home");
+        test(&Place { dir, home, codex });
+    });
+}
+
+impl Place {
+    /// A conversation codex keeps, begun at the time given.
+    fn conversation(&self, id: &str, started: &str) -> PathBuf {
+        let day = self.home.join("sessions/2026/12/01");
+        std::fs::create_dir_all(&day).unwrap();
+        let path = day.join(format!("rollout-2026-12-01T00-00-00-{id}.jsonl"));
+        let meta = serde_json::json!({
+            "type": "session_meta", "payload": {"id": id, "cwd": self.dir, "timestamp": started}
+        });
+        std::fs::write(&path, format!("{meta}\n")).unwrap();
+        path
+    }
+
+    /// [`MINE`], last written long ago.
+    fn an_old_conversation(&self) -> PathBuf {
+        let mine = self.conversation(MINE, "2026-12-01T00:00:00Z");
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(90_000);
+        let file = std::fs::File::options().append(true).open(&mine).unwrap();
+        file.set_modified(long_ago).unwrap();
+        mine
+    }
+
+    /// The starts of the fake codex so far, once there are `count`.
+    fn starts(&self, count: usize) -> Vec<String> {
+        let read = || std::fs::read_to_string(self.dir.join("starts")).unwrap_or_default();
+        eventually("codex to start", || read().lines().count() >= count);
+        read().lines().map(str::to_owned).collect()
+    }
+
+    /// Open a codex tab, the `count`th start, its home known.
+    fn open(&self, app: &mut App, count: usize) {
+        assert!(app.open_pane_tab_in(&self.codex, &self.dir));
+        self.starts(count);
+        tabs(app).active_info_mut().codex_home = Some(self.home.clone());
+    }
+
+    /// The tab as a save has it, its conversation not known.
+    fn unknown(&self) -> SavedTab {
+        serde_json::from_value(serde_json::json!({
+            "command": self.codex, "label": "mine", "cwd": self.dir, "agent_kind": "codex",
+            "codex_home": self.home
+        }))
+        .unwrap()
+    }
+}
+
+/// Read codex's conversations as the loop does, a few times over.
+fn scan(app: &mut App) {
+    for _ in 0..3 {
+        app.kick_codex_session_scan();
+        app.runtime.codex_pin_pending.wait(Duration::from_secs(5));
+        app.apply_codex_session_pins();
+    }
+}
+
+/// A person going on in a conversation: codex appends to its file.
+fn goes_on(file: &Path) {
+    let mut file = std::fs::File::options().append(true).open(file).unwrap();
+    let line = serde_json::json!({
+        "type": "event_msg", "payload": {"type": "user_message", "message": "on"}
+    });
+    writeln!(file, "{line}").unwrap();
+}
+
+/// codex notes whole seconds: let the next thing happen in another.
+fn another_second() {
+    std::thread::sleep(Duration::from_millis(1_200));
+}
+
+fn ids(app: &mut App) -> Vec<Option<String>> {
+    let tabs = tabs(app).tabs().iter();
+    tabs.map(|tab| tab.info.codex_session_id.clone()).collect()
+}
+
+/// What each of two tabs is saved with, and what a second restore runs: the
+/// first restored with its conversation not known, the second opened after.
+fn after_a_restore_and_a_tab_beside_it(resumes: bool) -> ([Option<String>; 2], Vec<String>) {
+    let mut out = None;
+    in_a_place(|place| {
+        let mine = place.an_old_conversation();
+        let mut app = App::test_app(place.dir.clone());
+        app.restore_session(&session_of(&[place.unknown()]));
+        place.starts(1);
+        another_second();
+        if resumes {
+            goes_on(&mine);
+        }
+        scan(&mut app);
+        another_second();
+        place.open(&mut app, 2);
+        place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+        scan(&mut app);
+        let saved = [saved_at(&mut app, 0), saved_at(&mut app, 1)];
+        drop(app);
+        std::fs::remove_file(place.dir.join("starts")).unwrap();
+        let mut again = App::test_app(place.dir.clone());
+        again.restore_session(&session_of(&saved));
+        let ran = place.starts(2);
+        out = Some((saved.map(|tab| tab.agent_session_id), ran));
+    });
+    out.unwrap()
+}
+
+/// Back in its conversation by codex's `/resume`, the tab is saved with it,
+/// and the tab opened after with its own.
+#[test]
+fn a_tab_back_in_its_conversation_is_never_given_the_next_tabs() {
+    let ([mine, beside], ran) = after_a_restore_and_a_tab_beside_it(true);
+    assert_eq!(mine.as_deref(), Some(MINE), "{ran:?}");
+    assert_eq!(beside.as_deref(), Some(BESIDE), "{ran:?}");
+}
+
+/// With nothing typed in it, either tab may have begun the new conversation:
+/// it is nobody's, and both start fresh at the next restore.
+#[test]
+fn a_tab_left_alone_is_never_given_the_next_tabs() {
+    let (saved, ran) = after_a_restore_and_a_tab_beside_it(false);
+    assert_eq!(saved, [None, None], "{ran:?}");
+    assert!(ran.iter().all(|run| !run.contains("resume")), "{ran:?}");
+}
+
+/// The same after `^a R` of a tab whose conversation isn't known.
+#[test]
+fn a_restarted_tab_is_never_given_the_next_tabs() {
+    in_a_place(|place| {
+        let mine = place.an_old_conversation();
+        let mut app = App::test_app(place.dir.clone());
+        place.open(&mut app, 1);
+        // The loop's next pass.
+        app.apply_codex_session_pins();
+        app.restart_tab_now(0);
+        app.apply_codex_session_pins();
+        place.starts(2);
+        another_second();
+        goes_on(&mine);
+        scan(&mut app);
+        another_second();
+        place.open(&mut app, 3);
+        place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+        scan(&mut app);
+        let want = [MINE, BESIDE].map(|id| Some(id.to_owned()));
+        assert_eq!(ids(&mut app), want);
+    });
+}
+
+/// A desk of tabs whose times and files the test sets, `0` being a while ago.
+struct Desk<'a> {
+    app: App,
+    place: &'a Place,
+    zero: u64,
+    files: Vec<RolloutMeta>,
+}
+
+/// Run `test` at a desk whose first tabs were restored fresh at `0`.
+fn at_a_desk(restored: usize, test: impl FnOnce(&mut Desk)) {
+    in_a_place(|place| {
+        let mut app = App::test_app(place.dir.clone());
+        if restored > 0 {
+            app.restore_session(&session_of(&vec![place.unknown(); restored]));
+            place.starts(restored);
+        }
+        let zero = crate::sysinfo::epoch_secs() - 1_000;
+        for tab in 0..restored {
+            tabs(&mut app).tabs_mut()[tab].info.spawn_epoch_secs = zero;
+        }
+        test(&mut Desk {
+            app,
+            place,
+            zero,
+            files: Vec::new(),
+        });
+    });
+}
+
+impl Desk<'_> {
+    /// Open a tab as if at `at`.
+    fn open(&mut self, at: u64) {
+        let count = self.place.starts(0).len() + 1;
+        self.place.open(&mut self.app, count);
+        tabs(&mut self.app).active_info_mut().spawn_epoch_secs = self.zero + at;
+    }
+
+    /// The conversation `id`, last written at `at`: begun long before spyc
+    /// started if this is the first the test says of it.
+    fn goes_on(&mut self, id: &str, at: u64) {
+        let at = self.zero + at;
+        if let Some(file) = self.files.iter_mut().find(|file| file.uuid == id) {
+            file.mtime_secs = at;
+        } else {
+            self.files.push(self.file(id, 1, at));
+        }
+    }
+
+    fn begins(&mut self, id: &str, at: u64) {
+        let at = self.zero + at;
+        self.files.push(self.file(id, at, at));
+    }
+
+    fn file(&self, id: &str, started_secs: u64, mtime_secs: u64) -> RolloutMeta {
+        RolloutMeta {
+            uuid: id.into(),
+            cwd: self.place.dir.to_string_lossy().into_owned(),
+            started_secs,
+            mtime_secs,
+        }
+    }
+
+    /// The conversation each tab is known in once a scan of the files lands.
+    fn scanned(&mut self) -> Vec<Option<String>> {
+        let panes = tabs(&mut self.app).tabs().iter();
+        let snapshot = HomeSnapshot {
+            home: self.place.home.clone(),
+            pane_ids: panes.map(|tab| tab.info.id.clone()).collect(),
+            rollouts: self.files.clone(),
+        };
+        self.app.runtime.codex_pin_pending.land(vec![snapshot]);
+        self.app.apply_codex_session_pins();
+        ids(&mut self.app)
+    }
+
+    /// The status hook of the tab's codex names its conversation.
+    fn hook_says(&mut self, tab: usize, id: &str) {
+        tabs(&mut self.app).tabs_mut()[tab].info.codex_session_id = Some(id.into());
+        self.app.apply_codex_session_pins();
+    }
+}
+
+fn known(ids: &[Option<&str>]) -> Vec<Option<String>> {
+    ids.iter().map(|id| id.map(str::to_owned)).collect()
+}
+
+/// Two tabs restored fresh, both gone back, in either order: nothing says
+/// which is in which, nor who began a later one, however often spyc looks.
+#[test]
+fn two_tabs_gone_back_are_given_nothing() {
+    for order in [[MINE, BESIDE], [BESIDE, MINE]] {
+        at_a_desk(2, |desk| {
+            desk.goes_on(order[0], 10);
+            assert_eq!(desk.scanned(), known(&[None, None]), "one is back");
+            desk.goes_on(order[1], 20);
+            assert_eq!(desk.scanned(), known(&[None, None]), "both are back");
+            desk.open(30);
+            desk.begins(THIRD, 40);
+            assert_eq!(desk.scanned(), known(&[None; 3]), "a third began one");
+        });
+    }
+}
+
+/// One goes back before a new tab opens and the other after it.
+#[test]
+fn tabs_gone_back_before_and_after_a_new_one_are_given_nothing_of_its() {
+    at_a_desk(2, |desk| {
+        desk.goes_on(MINE, 10);
+        desk.scanned();
+        desk.open(20);
+        desk.begins(THIRD, 25);
+        desk.goes_on(BESIDE, 30);
+        assert_eq!(desk.scanned(), known(&[None; 3]));
+    });
+}
+
+/// A tab opened while an idle one waits begins a conversation. It may be
+/// either's, and stays nobody's when the idle one has gone.
+#[test]
+fn a_tab_that_closed_still_counts_as_one_that_may_have_begun_it() {
+    at_a_desk(0, |desk| {
+        desk.open(0);
+        desk.open(10);
+        desk.begins(MINE, 20);
+        assert_eq!(desk.scanned(), known(&[None, None]));
+        tabs(&mut desk.app).switch_to(1);
+        desk.app.close_active_tab_now();
+        assert_eq!(desk.scanned(), known(&[None]));
+    });
+}
+
+/// A conversation a closed tab was known in is not one a tab restored fresh
+/// went back to.
+#[test]
+fn a_closed_tabs_conversation_is_not_the_one_a_tab_went_back_to() {
+    at_a_desk(1, |desk| {
+        desk.open(10);
+        desk.hook_says(1, MINE);
+        desk.goes_on(MINE, 20);
+        tabs(&mut desk.app).switch_to(1);
+        desk.app.close_active_tab_now();
+        assert_eq!(desk.scanned(), known(&[None]));
+    });
+}
+
+/// Three tabs, each its own conversation begun before the next tab opens: a
+/// late scan and one after each give the same.
+#[test]
+fn tabs_that_begin_theirs_in_turn_each_get_their_own() {
+    let all = [MINE, BESIDE, THIRD];
+    for scans in [true, false] {
+        at_a_desk(0, |desk| {
+            for (at, id) in (0..).step_by(10).zip(all) {
+                desk.open(at);
+                desk.begins(id, at + 5);
+                if scans {
+                    desk.scanned();
+                }
+            }
+            assert_eq!(desk.scanned(), known(&all.map(Some)), "scans: {scans}");
+        });
+    }
+}
+
+/// Beside a tab whose hooks name its conversation, a tab gone back is given
+/// nothing: spyc doesn't know which tabs have hooks, so either may be in it.
+/// Neither is it given one that begins later.
+#[test]
+fn a_tab_gone_back_beside_a_known_one_is_given_nothing() {
+    at_a_desk(1, |desk| {
+        desk.open(5);
+        desk.begins(BESIDE, 6);
+        desk.hook_says(1, BESIDE);
+        desk.goes_on(MINE, 10);
+        assert_eq!(desk.scanned(), known(&[None, Some(BESIDE)]));
+        desk.begins(THIRD, 20);
+        assert_eq!(desk.scanned(), known(&[None, Some(BESIDE)]));
+        desk.hook_says(1, THIRD);
+        assert_eq!(desk.scanned(), known(&[None, Some(THIRD)]));
+    });
+}
+
+/// Every conversation a tab's hooks have named is its own, the last one and
+/// those before it.
+#[test]
+fn a_conversation_a_known_tab_left_is_not_given_to_another() {
+    at_a_desk(0, |desk| {
+        desk.open(0);
+        desk.begins(MINE, 5);
+        desk.hook_says(0, MINE);
+        desk.open(10);
+        desk.begins(BESIDE, 20);
+        desk.hook_says(0, BESIDE);
+        desk.goes_on(MINE, 25);
+        desk.hook_says(0, MINE);
+        assert_eq!(desk.scanned(), known(&[Some(MINE), None]));
+    });
+}
+
+/// A hook that names a conversation spyc had worked out to be another tab's
+/// takes it back from that tab.
+#[test]
+fn a_hook_takes_back_what_spyc_gave_another_tab() {
+    at_a_desk(0, |desk| {
+        desk.open(0);
+        desk.begins(MINE, 5);
+        desk.scanned();
+        desk.open(10);
+        desk.begins(BESIDE, 20);
+        assert_eq!(desk.scanned(), known(&[Some(MINE), Some(BESIDE)]));
+        desk.hook_says(0, BESIDE);
+        assert_eq!(ids(&mut desk.app), known(&[Some(BESIDE), None]));
+        assert_eq!(desk.scanned(), known(&[Some(BESIDE), None]));
+    });
+}
+
+/// A codex told to work in another directory may have begun a conversation in
+/// this one.
+#[test]
+fn a_codex_that_works_elsewhere_may_have_begun_it() {
+    at_a_desk(0, |desk| {
+        let elsewhere = desk.place.dir.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let command = format!("{} -C {}", desk.place.codex, desk.place.dir.display());
+        assert!(desk.app.open_pane_tab_in(&command, &elsewhere));
+        desk.place.starts(1);
+        let info = tabs(&mut desk.app).active_info_mut();
+        info.spawn_epoch_secs = desk.zero;
+        info.codex_home = Some(desk.place.home.clone());
+        desk.open(10);
+        desk.begins(MINE, 20);
+        assert_eq!(desk.scanned(), known(&[None, None]));
+    });
+}

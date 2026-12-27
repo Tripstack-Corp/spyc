@@ -283,6 +283,23 @@ fn a_zot_tab_that_names_its_session_goes_back_to_it() {
     }
 }
 
+/// A prompt that reads `--last` is no last conversation: `^a R` starts the
+/// command again, as it does any with a prompt.
+#[test]
+fn a_prompt_that_reads_last_is_restarted() {
+    in_a_directory(|dir| {
+        let mut app = App::test_app(dir.to_path_buf());
+        let program = fake_agent(dir, "codex").display().to_string();
+        assert!(app.open_pane_tab_in(&format!("{program} -- --last"), dir));
+        let typed = started_with(dir, "codex");
+        its_home_is_known(&mut app, dir);
+        app.restart_active_tab_now();
+        let said = flash(&app);
+        assert!(!said.contains("last conversation"), "{said}");
+        assert_eq!(started_with(dir, "codex"), typed, "{said}");
+    });
+}
+
 /// `^a R` starts nothing for a codex command that goes on in the last
 /// conversation and that spyc can't write without it: its program is left be.
 #[test]
