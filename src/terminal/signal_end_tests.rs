@@ -6,7 +6,6 @@
 use std::fs::File;
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -156,17 +155,8 @@ struct OnATerminal {
 impl OnATerminal {
     /// It runs `case`, and is at it.
     fn at(case: &str, untimed: bool) -> Self {
-        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-        grantpt(&master).unwrap();
-        unlockpt(&master).unwrap();
-        let name = ptsname(&master, Vec::new()).unwrap();
-        let slave = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NOCTTY)
-            .open(name.to_str().unwrap())
-            .unwrap();
+        let (master, slave) = crate::pane::pty_host::pty_for_a_test((0, 0)).unwrap();
+        let slave = File::from(slave);
         rustix::io::ioctl_fionbio(&master, true).unwrap();
         let at = tempfile::tempdir().unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
