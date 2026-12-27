@@ -128,9 +128,10 @@ jar can't say that it isn't that pane's:
   it doesn't run in the jar it passed on;
 - codex in a script's tab or a capture, started while its entry, a 3.0.0
   spyc's, passed its proxy the outer pane's id and spyc and not the jar (#2611);
-- a script's tab or a capture whose own jar doesn't answer, a stopped one say:
-  after 5 s its proxy takes the outer spyc named beside it. Once the jar
-  answers again, a new proxy is in the right project.
+- a script's tab or a capture whose own jar is gone while its agent runs on, as
+  one started with `nohup agent &` does: a proxy it starts then takes the outer
+  spyc named beside it. While the jar runs and doesn't answer, the call is
+  refused.
 
 ## MCP server
 
