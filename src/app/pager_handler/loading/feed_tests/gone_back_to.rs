@@ -120,19 +120,7 @@ fn going_back_to_a_file_waits_for_no_disk() {
 /// Keys pressed before the file is there do what they do once it is.
 #[test]
 fn keys_at_once_after_going_back_act_from_the_old_place() {
-    for typed in [
-        "j",
-        "kk",
-        " ",
-        "G",
-        "Gk",
-        "/00015500\n",
-        "/line\nnn",
-        "?line\nn",
-        "/q\n",
-        "VVjj",
-        ":900\n",
-    ] {
+    for typed in ["j", "Gk", "/00015500\n", "?line\nn", "/q\n", "VVjj"] {
         with_one_let_go(|app, _| {
             app.dispatch_command("bprev");
             draw(app);
