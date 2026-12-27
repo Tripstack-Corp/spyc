@@ -501,10 +501,14 @@ impl super::App {
             .sender(self.runtime.pane_wake_tx.clone(), super::Wake::Image);
         let picker = self.runtime.picker.clone();
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
-            let _cooking = cooking;
-            let _ = results.send((origin, work(picker)));
-        });
+        super::landing::spawn_worker(
+            results,
+            move || {
+                let _cooking = cooking;
+                (origin, work(picker))
+            },
+            move |why| (origin, ImageOutcome::Failed(format!("image: {why}"))),
+        );
     }
 
     /// Pre-recv drain: install finished image renders and flash failures.

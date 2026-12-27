@@ -111,8 +111,8 @@ fn land_job(on: &mut Loop) {
     land_all(on);
 }
 
-/// `y` to `W d` leaves the loop free, and the column goes to the folder that
-/// held the tree once the tree has gone.
+/// `y` to `W d` leaves the loop free, and the column goes to the main
+/// checkout once the tree has gone.
 #[test]
 fn a_worktree_removed_on_a_dead_disk_leaves_the_loop_free() {
     with_a_tree(|on, repo, wa| {
@@ -121,7 +121,7 @@ fn a_worktree_removed_on_a_dead_disk_leaves_the_loop_free() {
         dead.answer();
         land_job(on);
         assert!(!wa.exists(), "{}", on.said());
-        assert_eq!(on.dir(), wa.parent().unwrap());
+        assert_eq!(on.dir(), repo);
     });
 }
 

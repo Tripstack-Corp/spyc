@@ -93,6 +93,7 @@ fn reported(dir: &Path, name: &str, ended: bool) -> crate::pane::jar::orphans::O
         ended,
         held_by: None,
         holder_answered: false,
+        session: String::new(),
     }
 }
 
@@ -939,6 +940,7 @@ fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
             ended: false,
             held_by,
             holder_answered: false,
+            session: String::new(),
         };
         let asked = |app: &App| {
             if let Mode::Prompting(p) = &app.state.mode {

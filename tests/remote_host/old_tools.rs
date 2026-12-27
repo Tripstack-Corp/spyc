@@ -43,19 +43,26 @@ fn system_find() -> PathBuf {
         .expect("premise: find in /usr/bin or /bin")
 }
 
+/// Put a `find` with POSIX's primaries alone on the far side's `PATH`, which
+/// first runs the shell line `first`.
+pub fn put_find(far: &Far, first: &str) {
+    fork_lock::write_program(
+        far.host.far_bin().join("find"),
+        format!(
+            "#!/bin/sh\n{first}\ncase \" $* \" in *\" -mmin \"*|*\" -amin \"*|*\" -cmin \"*|*\" -newermt \"*|\
+             *\" -delete \"*|*\" -maxdepth \"*|*\" -mindepth \"*) \
+             echo \"find: bad option in $*\" >&2; exit 1;; esac\nexec '{}' \"$@\"\n",
+            system_find().display()
+        ),
+    )
+    .expect("a find with POSIX's primaries alone");
+}
+
 /// A far side whose `find` has no `-mmin`, which isn't POSIX's: the next push
 /// sweeps a cut-off push's temporary file there too (#2285).
 #[test]
 fn a_cut_off_pushs_file_is_swept_where_find_is_posixs_alone() {
     let Some(far) = Far::start() else { return };
-    fork_lock::write_program(
-        far.host.far_bin().join("find"),
-        format!(
-            "#!/bin/sh\ncase \" $* \" in *\" -mmin \"*|*\" -amin \"*|*\" -cmin \"*|*\" -newermt \"*|\
-             *\" -delete \"*|*\" -maxdepth \"*) echo \"find: bad option in $*\" >&2; exit 1;; esac\nexec '{}' \"$@\"\n",
-            system_find().display()
-        ),
-    )
-    .expect("a find with POSIX's primaries alone");
+    put_find(&far, "");
     swept_by_the_next_push(&far);
 }

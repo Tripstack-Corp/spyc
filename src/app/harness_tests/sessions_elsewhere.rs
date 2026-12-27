@@ -197,7 +197,7 @@ fn a_restore_of_a_session_saved_elsewhere_leaves_its_tabs_jar_token() {
 /// Whether the active project's tab at `idx` has no program: a stand-in,
 /// ended as never started. Read off its exit at once, which a tab whose
 /// program runs has none of.
-fn unstarted(app: &mut App, idx: usize) -> bool {
+pub(super) fn unstarted(app: &mut App, idx: usize) -> bool {
     let pane = &mut super::jar_start::tabs(app).tabs_mut()[idx].pane;
     pane.try_harvest_exit_status();
     let status = pane.exit_status();
@@ -1210,6 +1210,7 @@ mod held;
 mod left_for_later;
 mod prompts;
 mod saved_since;
+mod start_held;
 
 /// The ids of the tabs of `app`'s project in view.
 fn tab_ids(app: &mut App) -> Vec<String> {

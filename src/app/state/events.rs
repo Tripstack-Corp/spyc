@@ -144,10 +144,13 @@ pub struct EventLog {
 
 impl EventLog {
     /// A log whose first event is `text`: a spyc's start, noted before
-    /// anything it does.
-    pub fn starting(text: &str) -> Self {
+    /// anything it does, and the `error` it met by then.
+    pub fn starting(text: &str, error: Option<&str>) -> Self {
         let mut log = Self::default();
         log.note(EventKind::Info, text, &Origin::default());
+        if let Some(error) = error {
+            log.note(EventKind::Error, error, &Origin::default());
+        }
         log
     }
 

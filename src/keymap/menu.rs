@@ -61,6 +61,9 @@ pub struct TabFacts {
     pub fork_source: bool,
     /// The child has exited: nothing to suspend or move to the tasks.
     pub exited: bool,
+    /// A copy of a session held it unstarted: `:start-held` starts it with the
+    /// project's others.
+    pub held: bool,
 }
 
 /// What the pane divider's menu depends on.
@@ -192,6 +195,7 @@ fn tab_rows(t: TabFacts) -> Vec<ChordEntry> {
     use Action as A;
     shown([
         (true, "^a R", A::PaneRestartTab),
+        (t.held, ":start-held", A::PaneStartHeld),
         (!t.is_shell && !t.exited, "^z", A::PaneToggleSuspend),
         (t.can_fork && t.fork_source, "^a F", A::PaneForkTab),
         (true, "^a r", A::PaneRenameTab),
@@ -300,13 +304,14 @@ pub fn every_target() -> Vec<Target> {
             }));
         }
     }
-    for bits in 0..16u8 {
+    for bits in 0..32u8 {
         let bit = |n: u8| bits & (1 << n) != 0;
         out.push(Target::PaneTab(TabFacts {
             is_shell: bit(0),
             can_fork: bit(1),
             fork_source: bit(3),
             exited: bit(2),
+            held: bit(4),
         }));
     }
     for tabs in 0..3 {

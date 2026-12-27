@@ -352,10 +352,10 @@ pub(super) fn refused_beside(
 }
 
 /// What still runs of a program whose jar is gone (#1582).
-struct Survivors {
+pub(super) struct Survivors {
     /// Each pid with what it runs, so the user can tell their own work from
     /// an unrelated process.
-    named: String,
+    pub(super) named: String,
     /// The pids alone, for a `kill` to copy.
     pids: String,
 }
@@ -394,7 +394,7 @@ fn survivors(program: jar::JarProcess) -> Option<Outlived> {
 /// since its look), which the process supplied, so cleaned and cut to
 /// [`COMMAND_SAID`] (#1868), the first [`NAMED_AT_MOST`] named and the rest
 /// counted; every pid goes in the `kill`.
-fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
+pub(super) fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     let pids = left
         .iter()
         .map(|(pid, _)| pid.to_string())

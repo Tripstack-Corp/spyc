@@ -4,10 +4,13 @@
 //! a jar no session describes, after a crash, says what it is from these;
 //! `spyc --jars` lists jars by them. Each tab's jar is told only what changed,
 //! on the loop's pass before it waits, so a rename reaches it however made.
+//! That its program is stopped (`suspended`) is told as it is
+//! (`jar::Signals::send`), and read back here once a jar is taken back.
 
 use std::collections::HashMap;
 
 use super::App;
+use super::tasks::TaskStatus;
 use crate::pane::tabs::AsGiven;
 use crate::state::sessions::AgentKind;
 
@@ -51,6 +54,29 @@ impl App {
                 .host
                 .tell_jar(&capture_info(&capture.cmd_display, &capture.title));
         }
+    }
+}
+
+impl App {
+    /// Mark each tab and task taken back whose jar says that its program was
+    /// stopped (`^z`, `:pause`) as stopped. Whether any was.
+    pub(crate) fn settle_stopped_programs(&mut self) -> bool {
+        let mut any = false;
+        for (_, tabs) in self.runtime.every_tab_set_mut() {
+            for entry in tabs.tabs_mut() {
+                if entry.pane.host.found_suspended() && !entry.pane.is_closed() {
+                    entry.info.suspended = true;
+                    any = true;
+                }
+            }
+        }
+        for task in &mut self.runtime.background_tasks.tasks {
+            if task.host.found_suspended() && matches!(task.status, TaskStatus::Running) {
+                task.paused = true;
+                any = true;
+            }
+        }
+        any
     }
 }
 

@@ -66,7 +66,7 @@ impl App {
             if !self.flash_names_its_tab() {
                 flash.text = format!("{label}: {}", flash.text);
             }
-            self.state.flash = Some(flash);
+            self.state.raise(flash);
         }
         Some(out)
     }
@@ -84,18 +84,16 @@ impl App {
         self.state.in_background = true;
         let out = f(self);
         self.state.in_background = false;
-        self.state.flash = match self.state.flash.take() {
-            Some(mut flash) => {
-                if let Some(label) = self.state.label_of(origin)
-                    && !self.flash_names_its_tab()
-                {
-                    let label = spyc_jar::clean::shown_name_joined(&label);
-                    flash.text = format!("{label}: {}", flash.text);
-                }
-                Some(flash)
+        let raised = std::mem::replace(&mut self.state.flash, users);
+        if let Some(mut flash) = raised {
+            if let Some(label) = self.state.label_of(origin)
+                && !self.flash_names_its_tab()
+            {
+                let label = spyc_jar::clean::shown_name_joined(&label);
+                flash.text = format!("{label}: {}", flash.text);
             }
-            None => users,
-        };
+            self.state.raise(flash);
+        }
         out
     }
 
@@ -228,6 +226,8 @@ impl App {
     /// (create/remove/clean) run off the loop: validate synchronously (cheap,
     /// reads App state incl. the occupied guard), then hand the gix/copy IO to
     /// a worker that replies once the main loop has re-applied refresh+context.
+    /// Another spyc's request that this one let its session go or upgrade
+    /// waits for a tab that is starting (`detach::start_wait`).
     /// Everything else is served synchronously, replying inline.
     pub(super) fn serve_mcp(&mut self, command: McpCommand, reply: Sender<McpResponse>) {
         if let Some(refused) = self.mcp_refused_mid_handover(&command) {
@@ -258,7 +258,7 @@ impl App {
                     let _ = reply.send(resp);
                 }
             }
-        } else {
+        } else if let Some((command, reply)) = self.hold_for_starts(command, reply) {
             let resp = self.execute_mcp_command(command);
             let _ = reply.send(resp);
         }

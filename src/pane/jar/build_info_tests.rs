@@ -103,10 +103,8 @@ mod checks {
     /// One start of `true` on a PTY of its own, reaped, as other tests start
     /// their programs.
     fn start_on_a_pty() {
-        use portable_pty::{PtySize, native_pty_system};
-        let pair = native_pty_system()
-            .openpty(PtySize::default())
-            .expect("open a PTY");
+        use portable_pty::PtySize;
+        let pair = crate::fork_lock::openpty_unforked(PtySize::default()).expect("open a PTY");
         let mut child =
             crate::fork_lock::spawn_on(&*pair.slave, crate::fork_lock::pty_command("true"))
                 .expect("start true");

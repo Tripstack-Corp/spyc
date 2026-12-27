@@ -174,6 +174,7 @@ verbs above (`down`, `pick`,
 | `pane_toggle_suspend` | suspend / resume pane tab |
 | `pane_to_task` | move pane tab to a background task |
 | `pane_info` | what the active tab runs (`:pane-info`) |
+| `pane_start_held` | start this project's held tabs (`:start-held`) |
 | `pane_pipe_content` | pipe file contents to pane (your own files only) |
 | `pane_pipe_inventory` | pipe inventory contents to pane (your own files only) |
 | `vsplit_toggle` | vertical split: open / close |

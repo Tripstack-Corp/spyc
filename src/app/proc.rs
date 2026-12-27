@@ -794,9 +794,9 @@ impl super::App {
         self.runtime.attach.seen = attaches;
         self.follow_attached_agent();
         self.hold_question_for_new_terminal();
-        if let Some(jar) = &self.runtime.own_jar {
-            jar.follow_terminal();
-        }
+        let own_jar = self.runtime.own_jar.as_ref();
+        let left = own_jar.and_then(crate::pane::jar::session::OwnJar::follow_terminal);
+        let line = self.runtime.attach.line(left);
         let cli = self.view.cli_color;
         let set_up = foreground_exec.with_reader_parked(|| {
             let (picker, colour, typed) = crate::terminal::reattach(terminal, cli)?;
@@ -812,6 +812,12 @@ impl super::App {
             Err(e) => self
                 .state
                 .flash_error(format!("the terminal that attached: {e:#}")),
+        }
+        // An error is newer than the line, or came while no one was here to see it.
+        match line {
+            Some(line) if self.state.error_shows() => self.state.note_event(&line),
+            Some(line) => self.state.flash_info(line),
+            None => {}
         }
         self.mark_own_screen(terminal);
         self.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
@@ -1572,14 +1578,13 @@ mod foreground_exec_tests {
         /// `helper`, a test of this module, run there with [`FG_HELPER`] set.
         fn running(helper: &str) -> Self {
             use std::io::Read;
-            let pair = portable_pty::native_pty_system()
-                .openpty(portable_pty::PtySize {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })
-                .unwrap();
+            let pair = crate::fork_lock::openpty_unforked(portable_pty::PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
             let mut cmd = crate::fork_lock::pty_command(std::env::current_exe().unwrap());
             let helper = format!("app::proc::foreground_exec_tests::{helper}");
             cmd.args([

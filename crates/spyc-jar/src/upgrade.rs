@@ -481,7 +481,13 @@ fn try_run(
     let states = conn_states(&conns, &ids);
     fits(states.len())?;
     let blob = handover::encode_parts(&shared.cfg, shared.child_pid(), &st, &states);
-    crate::validation::validate(binary, &blob, shared.cfg.instance, PARKED_VALIDATION, None)?;
+    crate::validation::validate(
+        binary,
+        &blob,
+        shared.cfg.instance,
+        crate::limits::stretched(crate::limits::Stretch::Parked, PARKED_VALIDATION),
+        None,
+    )?;
 
     // No descriptor for these is the machine's shortage, so busy.
     let (blob_read, blob_write) = pipe().map_err(busy)?;

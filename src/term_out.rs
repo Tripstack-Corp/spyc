@@ -15,7 +15,9 @@
 //!
 //! [`drain`] waits for the writer, where spyc writes to or reads from its
 //! terminal some other way: a probe, a foreground program, the way out. A panic
-//! that ends spyc puts the terminal back through the writer too ([`last`]).
+//! that ends spyc puts the terminal back through the writer too ([`last`]). A signal's
+//! handler can't wait for it as they do: it has the last word (`spyc_jar::last_word`),
+//! after which the writer writes nothing.
 
 use std::io::{self, Write};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -155,6 +157,7 @@ fn writer() -> &'static Writer {
 /// The writer thread: each batch handed over, written whole to standard
 /// output, for as long as spyc runs.
 fn write_on(w: &Writer) {
+    spyc_jar::last_word::keep_the_signals_off();
     loop {
         let batch = {
             let mut queue = w.lock();
@@ -165,7 +168,7 @@ fn write_on(w: &Writer) {
             std::mem::take(&mut queue.bytes)
         };
         crate::pause::at_once_made("terminal.writes");
-        let wrote = write_all(&batch);
+        let wrote = spyc_jar::last_word::write(io::stdout(), &batch);
         let then = {
             let mut queue = w.lock();
             queue.writing = false;
@@ -182,29 +185,6 @@ fn write_on(w: &Writer) {
             then();
         }
     }
-}
-
-/// Write `bytes` whole to standard output, from the descriptor itself: std's
-/// buffer and its lock stay out of it, so a write that waits holds nothing
-/// another thread takes.
-fn write_all(mut bytes: &[u8]) -> io::Result<()> {
-    use rustix::event::{PollFd, PollFlags, poll};
-    let out = io::stdout();
-    while !bytes.is_empty() {
-        match rustix::io::write(&out, bytes) {
-            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-            Ok(n) => bytes = &bytes[n..],
-            Err(rustix::io::Errno::INTR) => {}
-            // A descriptor someone else made non-blocking: wait until it
-            // takes more.
-            Err(rustix::io::Errno::AGAIN) => {
-                let mut fds = [PollFd::new(&out, PollFlags::OUT)];
-                let _ = poll(&mut fds, None);
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
 }
 
 /// Whether the next frame waits for the terminal: true when the writer still
@@ -269,6 +249,25 @@ pub fn drain() {
             .wait_while(w.lock(), |queue| !queue.idle())
             .unwrap_or_else(PoisonError::into_inner),
     );
+}
+
+/// Wait up to `most` for the writer to have written everything handed to it;
+/// whether it has.
+pub fn drained_within(most: std::time::Duration) -> bool {
+    let w = writer();
+    let (queue, _) = w
+        .drained
+        .wait_timeout_while(w.lock(), most, |queue| !queue.idle())
+        .unwrap_or_else(PoisonError::into_inner);
+    queue.idle()
+}
+
+/// Drop what the writer hasn't begun to write, and all that is handed over
+/// after: the terminal is let go without waiting for it (`terminal::taken`).
+pub fn abandon() {
+    let mut queue = writer().lock();
+    queue.bytes.clear();
+    queue.over = true;
 }
 
 /// spyc's last write, for a panic that ends it (#2209): `bytes` behind all the

@@ -395,7 +395,7 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
   `--resume` CLI flag has a mount-crash regression) with
   verify-and-retry on the Enter; codex restores via
   `codex resume <UUID>` directly; agy uses `--conversation <UUID>`;
-  zot uses `--continue`.
+  zot the session its command names, else it starts fresh.
 - **OSC 72 DnD deferred** until a second terminal (beyond kitty)
   implements it.
 - **Renovate auto-merges patch bumps** once public (May 2026); minors

@@ -119,8 +119,8 @@ fn selectors_never_introduce_shell_syntax_or_switches() {
         assert!(fork("codex", invalid).is_err());
     }
     assert_eq!(
-        restore("codex --model test", None).unwrap(),
-        "codex --model test resume --last"
+        restore("codex --model test resume --last", None).unwrap(),
+        "codex --model test"
     );
 }
 
@@ -135,9 +135,6 @@ fn resume_identity_ignores_option_values_and_fork_parents() {
             crate::state::codex_transcript::resume_uuid_from_command(&command).as_deref(),
             Some(SESSION)
         );
-        assert!(!crate::state::codex_transcript::is_resume_without_id(
-            &command
-        ));
     }
     for command in [
         "codex --model resume",

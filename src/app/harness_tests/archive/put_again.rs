@@ -152,7 +152,7 @@ fn a_file_put_in_from_the_inventory_under_a_members_old_name_is_only_itself() {
         let dest_dir = archive.to_path_buf();
         settle(
             app,
-            vec![Effect::Inventory(InventoryOp::Put { dest_dir, ids })],
+            vec![Effect::Inventory(InventoryOp::put(dest_dir, ids))],
         );
     };
     let then = [
@@ -344,10 +344,15 @@ fn a_member_whose_name_changed_only_in_case_is_changed_by_a_save_at_the_old_one(
 #[test]
 fn a_file_copied_in_under_an_old_name_in_another_case_is_only_itself() {
     after_a_write(b_to_old, |app, archive, how| {
+        // A path no program was given may hold `B.TXT`: a disk that ignores case
+        // has it at both spellings then, and no one saves at the old one.
+        let mount = app.state.mounts.get(archive).expect("mounted");
+        let given = mount.given.contains_key(Path::new("b.txt"));
+        assert!(given || !how.ends_with("read before true"), "{how}: given");
         copy_in(app, outside(archive, "B.TXT"), archive.to_path_buf());
         let mount = app.state.mounts.get(archive).expect("mounted");
-        let copy = mount.staging_root.join("B.TXT");
-        found_at_both(&copy, &copy.with_file_name("b.txt"));
+        let found = mount.staging_root.join("b.txt").exists();
+        assert!(!(given && found), "{how}");
         no_save_of_b(app, archive, "+1", how);
     });
 }

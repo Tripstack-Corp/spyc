@@ -944,6 +944,7 @@ mod tests {
                     "{said}"
                 );
                 assert!(!app.runtime.jar_upgrades.may_look(), "{runs:?}: held");
+                app.state.note_flash_drawn();
                 let said = landed(&mut app, "a", answer);
                 assert!(said.contains("tab-a") && said.contains(then), "{said}");
                 assert!(app.runtime.jar_upgrades.may_look(), "{runs:?}: let go");

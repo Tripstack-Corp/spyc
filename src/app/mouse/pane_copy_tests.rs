@@ -327,7 +327,7 @@ fn a_held_drag_keeps_its_program_from_hearing_a_new_size() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = agent_fixture(&dir);
         let project = app.state.active_project_mut();
-        project.config.pane.agent_hud = AgentHudMode::Off;
+        project.config.pane.agent_hud = Some(AgentHudMode::Off);
         // Tall enough for a strip.
         project.pane.pane_height_pct = 70;
         let (pane, _) = render(&mut app);
@@ -342,7 +342,7 @@ fn a_held_drag_keeps_its_program_from_hearing_a_new_size() {
         ] {
             app.handle_mouse(event(pane, kind, col, KeyModifiers::NONE));
         }
-        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
         let (held, row) = render(&mut app);
         assert_eq!(told(&mut app), [], "told a size under the drag");
         assert_eq!(held, pane);

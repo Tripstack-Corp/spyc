@@ -68,7 +68,7 @@ fn an_upgrade_with_a_refused_token_never_reaches_the_loop() {
     let msg = json!({"jsonrpc":"2.0", "method":"spyc/upgrade", "params":{"token":"nope"}});
     let got = heard_for(&msg);
     assert!(
-        !got.iter().any(|c| c == "Upgrade"),
+        !got.iter().any(|c| c.starts_with("Upgrade")),
         "told to upgrade: {got:?}"
     );
 }
@@ -148,7 +148,7 @@ fn an_upgrade_request_the_loop_refuses_is_answered_with_its_reason() {
             McpResponse::Ok {
                 message: named.clone(),
             }
-        } else if said == "Upgrade" {
+        } else if said.starts_with("Upgrade ") {
             McpResponse::Error {
                 message: "no newer spyc is installed".into(),
             }
@@ -171,7 +171,7 @@ fn an_upgrade_request_the_loop_accepts_is_answered_upgrading() {
     let reply = answer_to(&msg, move |said| McpResponse::Ok {
         message: if said.starts_with("Authorize") {
             named.clone()
-        } else if said == "Upgrade" {
+        } else if said.starts_with("Upgrade ") {
             r#"{"upgrading": true}"#.into()
         } else {
             "{}".into()
@@ -271,7 +271,7 @@ fn an_upgrade_the_loop_takes_up_late_is_answered_as_no_answer_not_a_refusal() {
             McpResponse::Ok {
                 message: named.clone(),
             }
-        } else if said == "Upgrade" {
+        } else if said.starts_with("Upgrade ") {
             std::thread::sleep(Duration::from_secs(6));
             McpResponse::Ok {
                 message: r#"{"upgrading": true}"#.into(),

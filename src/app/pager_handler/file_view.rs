@@ -6,7 +6,10 @@
 use std::path::Path;
 
 use crate::shell;
-use crate::ui::pager::PagerView;
+use crate::ui::pager::{PagerView, TabStops, tabs_as_spaces};
+
+/// A file's tabs reach to the next stop of this many columns.
+const TAB_STOPS: TabStops = TabStops::Line(8);
 
 /// Pure load+render half of [`App::build_pager_view_for_file`]: read `path`
 /// off disk and build a `PagerView` (markdown render / syntax highlight /
@@ -89,14 +92,13 @@ fn build_view_of(
         // plain text and tell the user how to hand off to $PAGER
         // for the full thing.
         let Some(crate::fs::ops::FileText {
-            text,
+            text: content,
             truncated,
             not_utf8,
         }) = crate::fs::ops::read_text(path, file_size).map_err(|e| format!("read: {e}"))?
         else {
             return hex_view(path, &name, theme);
         };
-        let content = expand_tabs(&text);
         let is_md = crate::ui::markdown::is_markdown_path(path);
         // JSON pretty-print: try parse + canonical re-emit. On a
         // successful parse with output differing from the raw
@@ -181,7 +183,10 @@ fn build_view_of(
             let source_line_count = content.lines().count().max(1);
             let gutter_w = (source_line_count.saturating_mul(4)).max(1).ilog10() as usize + 2;
             let pager_w = body_w.saturating_sub(2 + gutter_w);
-            let doc = crate::ui::markdown::render_doc(&content, theme, Some(pager_w));
+            // The renderer wraps and pads what it lays out, so its copy of the
+            // text has spaces for tabs; the source beside it keeps them.
+            let spaced = tabs_as_spaces(&content, TAB_STOPS);
+            let doc = crate::ui::markdown::render_doc(&spaced, theme, Some(pager_w));
             let crate::ui::markdown::MarkdownDoc {
                 lines: rendered,
                 mermaid_blocks,
@@ -256,6 +261,7 @@ fn build_view_of(
             }
             v
         };
+        view.tab_stops = Some(TAB_STOPS);
         view.source_path = Some(path.to_path_buf());
         if not_utf8 {
             view.title.push_str(crate::ui::pager::NOT_UTF8);
@@ -272,29 +278,6 @@ fn build_view_of(
 fn hex_view(path: &Path, name: &str, theme: &crate::ui::theme::Theme) -> Result<PagerView, String> {
     let lines = crate::ui::hex::hex_dump_lines(path, theme).map_err(|e| format!("hex: {e}"))?;
     Ok(PagerView::new_styled(format!("{name} [hex]"), lines))
-}
-
-/// Expand tab characters to spaces at 8-column tab stops (the pager renders
-/// with a fixed tab width). Sole caller is `build_pager_view`.
-fn expand_tabs(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut col = 0usize;
-    for ch in s.chars() {
-        if ch == '\t' {
-            let spaces = 8 - (col % 8);
-            for _ in 0..spaces {
-                out.push(' ');
-            }
-            col += spaces;
-        } else if ch == '\n' {
-            out.push(ch);
-            col = 0;
-        } else {
-            out.push(ch);
-            col += 1;
-        }
-    }
-    out
 }
 
 #[cfg(test)]

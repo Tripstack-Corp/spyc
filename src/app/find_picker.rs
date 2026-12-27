@@ -170,11 +170,17 @@ impl App {
         let final_wake = std::sync::Arc::clone(&wake);
         let tx = crate::fs::WakingSender::new(tx, wake);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let thread = crate::threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             crate::fs::finder::walk_streaming(&walk_root, tx);
             drop(cooking);
             final_wake();
         });
+        if let Err(e) = started {
+            let why = crate::threads::refused(&e);
+            self.state.flash_error(format!("find: {why}"));
+            return;
+        }
         let mut picker = FindPicker {
             candidates: Vec::new(),
             root,

@@ -108,6 +108,8 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/pane/launch_env.rs", Whose::Other),
     // The maker of an SSH-agent link's temporary name, left for a later sweep.
     ("src/pane/ssh_agent.rs", Whose::SpycAsAnyProgram),
+    // The spyc whose ssh connections are left.
+    ("src/remote/control.rs", Whose::Spyc),
     // The spyc that saved a session.
     ("src/state/sessions/manifest.rs", Whose::Spyc),
     // A run's log, left for a later sweep.
@@ -122,7 +124,7 @@ const OF_A_SPYC: [&str; 3] = [
     "proc_group::start_of_spyc",
     "running::spyc_has_ended",
 ];
-const OF_ANY: [&str; 12] = [
+const OF_ANY: [&str; 13] = [
     "proc_group::saved",
     "proc_group::saved_exactly",
     "proc_group::saved_without_start",
@@ -131,6 +133,7 @@ const OF_ANY: [&str; 12] = [
     "proc_group::read_of",
     "proc_group::left_of",
     "proc_group::left_of_exactly",
+    "proc_group::left_running",
     "proc_group::alive",
     "running::runs",
     "running::signalable",

@@ -155,6 +155,7 @@ const FILES: &[&str] = &[
     "src/state/sessions/manifest.rs",
     "src/state/sessions/mod.rs",
     "src/state/sessions/program_state.rs",
+    "src/state/sessions/remote.rs",
     "src/state/scope_registry.rs",
     "src/config/agent_hud.rs",
     "src/project_id.rs",
@@ -458,6 +459,11 @@ const NOT_SOCKETS: &[(&str, &str)] = &[
         "SavedProject.start_dir",
         "the directory the project opened in",
     ),
+    (
+        "SavedRemote.host",
+        "the host's name, as `[remote.hosts]` names it",
+    ),
+    ("SavedRemote.instance", "the far jar's instance id"),
     ("SavedTab.agent_session_id", "the agent's resume token"),
     ("SavedTab.agent_session_name", "the agent's session name"),
     (
@@ -491,6 +497,15 @@ const NOT_SOCKETS: &[(&str, &str)] = &[
     ("Table.place", "the machine's id"),
 ];
 
+/// The fields that hold a jar's socket on another host, each with why no
+/// sweep here reads it: the jars there are that host's, and this machine's
+/// sweep reads its own directories alone. A field named here that the walk
+/// doesn't find fails [`jar_socket_places`].
+const FAR_SOCKETS: &[(&str, &str)] = &[(
+    "SavedRemote.socket",
+    "a remote tab's jar's socket on its host (#2182), reached through a forward",
+)];
+
 /// A walked field as `Type.field`, or `Enum::Variant.field` for a field of
 /// an enum's variant, so one name names one field.
 fn place_of(walked: &Walked) -> String {
@@ -513,14 +528,17 @@ fn names_a_socket(walked: &Walked) -> bool {
     walked.name.to_lowercase().contains("socket") || walked.serde.to_lowercase().contains("socket")
 }
 
-/// Whether a walked field holds a jar's socket itself: its name or serde
-/// attribute names a socket, or it may hold a path and [`NOT_SOCKETS`]
-/// doesn't name it.
+/// Whether a walked field holds a jar's socket on this machine: its name or
+/// serde attribute names a socket, or it may hold a path and [`NOT_SOCKETS`]
+/// doesn't name it; never one [`FAR_SOCKETS`] names.
 fn is_a_socket(walked: &Walked) -> bool {
     let listed = NOT_SOCKETS
         .iter()
         .any(|(field, _)| *field == place_of(walked));
-    names_a_socket(walked) || (holds_a_path(walked) && !listed)
+    let far = FAR_SOCKETS
+        .iter()
+        .any(|(field, _)| *field == place_of(walked));
+    !far && (names_a_socket(walked) || (holds_a_path(walked) && !listed))
 }
 
 /// Where a saved session of any version this build reads may hold a jar's
@@ -573,6 +591,14 @@ pub fn jar_socket_places() -> BTreeSet<String> {
     assert!(
         gone.is_empty(),
         "NOT_SOCKETS names fields that hold nothing that may hold a path: {gone:?}"
+    );
+    let far_gone: Vec<&str> = (FAR_SOCKETS.iter())
+        .map(|(field, _)| *field)
+        .filter(|field| !paths.contains(*field))
+        .collect();
+    assert!(
+        far_gone.is_empty(),
+        "FAR_SOCKETS names fields that hold nothing that may hold a path: {far_gone:?}"
     );
     let sockets: Vec<&Walked> = (walk.fields.iter())
         .filter(|walked| is_a_socket(walked))
@@ -919,7 +945,15 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
 /// came with. One whose loss [`Runs`] other programs came with a version past
 /// 3, so an older reader skips the file, as #1349 did for `jar_socket` and
 /// `tasks`.
-const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[];
+const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[
+    // A tab on another host (#2182). A reader without it reads `copy_of`, set
+    // to the host in the same save, and leaves the tab unstarted
+    // (`app::remote_tabs::saved_copy_of`).
+    ("SavedTab.remote", Same, 3),
+    ("SavedRemote.host", Same, 3),
+    ("SavedRemote.instance", Same, 3),
+    ("SavedRemote.socket", Same, 3),
+];
 
 /// An unknown field is dropped (#1438, #1449), so each field of each struct a
 /// manifest holds, found by the walk from `Manifest`, is listed with whether

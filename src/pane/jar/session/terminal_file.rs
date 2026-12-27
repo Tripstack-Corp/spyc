@@ -6,13 +6,20 @@
 //! earlier terminal's client left, or one still taking the session over, is
 //! never taken for the one attached. Under spyc's state, as the session's
 //! name is, since the runtime directory's cleanup would reach it (#1572) and
-//! a spyc that upgrades in place reads it again.
+//! a spyc that upgrades in place reads it again. With it goes the line `spyc
+//! attach` has for its person, if any, which that spyc shows once as the
+//! terminal attaches: what `spyc attach` prints itself is hidden by then. An
+//! older spyc passes it over.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
 use crate::terminal::Named;
+
+/// What the line for the person at the terminal starts with. No variable that
+/// names a terminal is called so.
+const SAYS: &str = "SAYS=";
 
 fn dir() -> Option<PathBuf> {
     Some(crate::state::state_root()?.join("session-terminals"))
@@ -23,20 +30,26 @@ fn path(socket: &Path) -> Option<PathBuf> {
 }
 
 /// `spyc attach`, about to attach to the session at `socket`: say what
-/// terminal this process is in.
-pub fn name_terminal(socket: &Path, named: &Named) -> anyhow::Result<()> {
+/// terminal this process is in, and the `line` to show on it.
+pub fn name_terminal(socket: &Path, named: &Named, line: Option<&str>) -> anyhow::Result<()> {
     let file = path(socket).context("no state directory for it")?;
-    let text = format!("{}\n{}", std::process::id(), named.to_text());
+    let mut text = format!("{}\n{}", std::process::id(), named.to_text());
+    if let Some(line) = line {
+        text.extend([SAYS, line, "\n"]);
+    }
     crate::state::private::write(&file, text.as_bytes())
         .with_context(|| format!("write {}", file.display()))
 }
 
 /// The terminal `client`, the pid attached to the session at `socket`, said
-/// it is in. `None` when it said nothing, as an older `spyc attach`.
-pub(super) fn terminal_named(socket: &Path, client: i32) -> Option<Named> {
+/// it is in, and the line it left to show there. `None` when it said nothing, as
+/// an older `spyc attach`.
+pub(super) fn terminal_named(socket: &Path, client: i32) -> Option<(Named, Option<String>)> {
     let text = crate::state::private::read_to_string(&path(socket)?).ok()?;
     let (pid, vars) = text.split_once('\n')?;
-    (pid.parse::<i32>() == Ok(client)).then(|| Named::from_text(vars))
+    let line = vars.lines().find_map(|line| line.strip_prefix(SAYS));
+    let line = line.map(|line| spyc_jar::clean::shown(line, usize::MAX));
+    (pid.parse::<i32>() == Ok(client)).then(|| (Named::from_text(vars), line))
 }
 
 /// Forget what terminal was attached to the session at `socket`, which has
@@ -77,9 +90,12 @@ mod tests {
             let me = i32::try_from(std::process::id()).unwrap();
             assert_eq!(terminal_named(socket, me), None);
             let named = Named::from_text("TERM_PROGRAM=ghostty\n");
-            name_terminal(socket, &named).unwrap();
-            assert_eq!(terminal_named(socket, me), Some(named));
-            assert_eq!(terminal_named(socket, me + 1), None);
+            for line in [Some("SAGE is open"), None] {
+                name_terminal(socket, &named, line).unwrap();
+                let left = (named.clone(), line.map(String::from));
+                assert_eq!(terminal_named(socket, me), Some(left));
+                assert_eq!(terminal_named(socket, me + 1), None);
+            }
             forget_terminal(socket);
             assert_eq!(terminal_named(socket, me), None);
         });
@@ -91,7 +107,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         crate::state::with_state_root(state.path(), || {
             let socket = Path::new("/nowhere/SAGE_TERMINAL.sock");
-            name_terminal(socket, &Named::default()).unwrap();
+            name_terminal(socket, &Named::default(), None).unwrap();
             assert!(path(socket).unwrap().exists(), "premise");
             super::super::forget_token(socket);
             assert!(!path(socket).unwrap().exists());

@@ -119,6 +119,16 @@ impl App {
         if changed && crate::state::sessions::save_session(&manifest).is_ok() {
             self.listed_in_a_save(&manifest);
         }
+        self.runtime.autosave.at_quit = Some(manifest);
+    }
+
+    /// Whether a start is under way whose tab has closed, or was restarted.
+    pub(in crate::app) fn a_closed_tab_starts(&self) -> bool {
+        let starting = (self.runtime.every_tab_set())
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .filter(|e| e.pane.starting())
+            .count();
+        self.runtime.pane_starts.awaited() > starting
     }
 
     /// End, off the loop, what every tab closed while it started has started:

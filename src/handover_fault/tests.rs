@@ -4,6 +4,8 @@
 
 use super::*;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 
 mod lists;
 use lists::*;
@@ -57,28 +59,48 @@ struct Func {
     /// Its lines: number, as written, with each string emptied, and the
     /// names on it, each with the path's name before it.
     lines: Vec<Line>,
+    /// What [`Func::read`] reads in it once, for every case that looks.
+    receiver: bool,
+    point: bool,
+    writes: Vec<bool>,
 }
 
 impl Func {
+    /// The function whole, what every case asks of it answered once.
+    fn read(mut self) -> Arc<Self> {
+        static RECEIVER: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r"\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\s*[,):]").unwrap()
+        });
+        self.receiver = RECEIVER.is_match(&self.signature);
+        self.point = self
+            .lines
+            .iter()
+            .any(|(_, _, bare, _)| bare.contains("handover_fault::reached("));
+        // After `point`, which [`writes_here`] asks.
+        self.writes = self
+            .lines
+            .iter()
+            .map(|(_, _, bare, _)| writes_here(&self, bare))
+            .collect();
+        Arc::new(self)
+    }
+
     /// Whether it takes a receiver, so a method call can be it: one
     /// without (`tokens::save`) is never `x.save()`.
-    fn takes_self(&self) -> bool {
-        regex::Regex::new(r"\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\s*[,):]")
-            .unwrap()
-            .is_match(&self.signature)
+    const fn takes_self(&self) -> bool {
+        self.receiver
     }
 
     /// Whether it is a step of a handover: it names a point.
-    fn has_point(&self) -> bool {
-        self.lines
-            .iter()
-            .any(|(_, _, bare, _)| bare.contains("handover_fault::reached("))
+    const fn has_point(&self) -> bool {
+        self.point
     }
 }
 
-/// Whether `file` is test code, which no handover runs.
-fn is_test_file(file: &str) -> bool {
-    declared_for_tests(file)
+/// Whether `file` is test code, which no handover runs; `declared` is
+/// [`declared_for_tests`]'s.
+fn is_test_file(file: &str, declared: &mut HashMap<PathBuf, HashSet<String>>) -> bool {
+    declared_for_tests(file, declared)
         || [
             "/tests/",
             "harness_tests",
@@ -92,37 +114,51 @@ fn is_test_file(file: &str) -> bool {
 }
 
 /// Whether `file`'s module is declared `#[cfg(test)] mod NAME;` in the
-/// file that holds it: code compiled only for tests.
-fn declared_for_tests(file: &str) -> bool {
+/// file that holds it: code compiled only for tests. `declared` keeps each
+/// such name a file declares, so a file that holds many modules is read once.
+fn declared_for_tests(file: &str, declared: &mut HashMap<PathBuf, HashSet<String>>) -> bool {
+    static DECLARED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;",
+        )
+        .unwrap()
+    });
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let path = std::path::Path::new(file);
     let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
         return false;
     };
     let dir = path.parent().unwrap_or(std::path::Path::new(""));
-    let declared = regex::Regex::new(&format!(
-        r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+{name}\s*;"
-    ))
-    .unwrap();
     [
         dir.with_extension("rs"),
         dir.join("mod.rs"),
         dir.join("lib.rs"),
         dir.join("main.rs"),
     ]
-    .iter()
-    .filter_map(|p| std::fs::read_to_string(root.join(p)).ok())
-    .any(|text| declared.is_match(&text))
+    .into_iter()
+    .any(|holder| {
+        declared
+            .entry(holder)
+            .or_insert_with_key(|p| {
+                let text = std::fs::read_to_string(root.join(p)).unwrap_or_default();
+                DECLARED
+                    .captures_iter(&text)
+                    .map(|c| c[1].to_string())
+                    .collect()
+            })
+            .contains(name)
+    })
 }
 
 /// `text` with each string and character literal emptied and each
 /// `//` comment dropped, its lines where they were: a string that spans
 /// lines keeps its line breaks.
 fn emptied(text: &str) -> String {
-    let literal =
+    static LITERAL: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r##"(?s)r#".*?"#|r"[^"]*"|"(?:[^"\\]|\\.)*"|'(?:\\.|[^'\\])'|//[^\n]*"##)
-            .unwrap();
-    literal
+            .unwrap()
+    });
+    LITERAL
         .replace_all(text, |c: &regex::Captures| {
             let lines = c[0].matches('\n').count();
             let kept = if c[0].starts_with("//") { "" } else { "\"\"" };
@@ -131,85 +167,133 @@ fn emptied(text: &str) -> String {
         .into_owned()
 }
 
-/// Every function of `src/`'s production code, `replaced` naming files
-/// and the production code to read in place of the tree's.
-fn functions(replaced: &[(&str, &str)]) -> Vec<Func> {
+/// A file of `src/` as the guard reads it.
+struct TreeFile {
+    file: String,
+    /// The types, traits and aliases it defines.
+    types: Vec<String>,
+    /// Its production code; none for a test file.
+    code: Option<ProductionCode>,
+}
+
+/// A file's production code, read.
+struct ProductionCode {
+    funcs: Vec<Arc<Func>>,
+    /// Its type aliases, each with the type it stands for.
+    aliases: Vec<(String, String)>,
+}
+
+/// Every file of `src/`, read once for the process: the tree doesn't
+/// change while the tests run, and reading it whole for each case took most
+/// of the guards' time.
+static TREE: LazyLock<Vec<TreeFile>> = LazyLock::new(|| {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fn_line = regex::Regex::new(
-        r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:unsafe\s+)?(?:extern\s+\S+\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)",
-    )
-    .unwrap();
-    let path =
-        regex::Regex::new(r"((?:[A-Za-z_][A-Za-z0-9_]*::)*)([A-Za-z_][A-Za-z0-9_]*)").unwrap();
-    let mut out = Vec::new();
-    for file in crate::guard_support::repo_files(root, &["rs"]) {
-        if !file.starts_with("src/") || is_test_file(&file) {
-            continue;
-        }
-        let text = match replaced.iter().find(|(f, _)| *f == file) {
-            Some((_, src)) => (*src).to_string(),
+    let def =
+        regex::Regex::new(r"\b(?:struct|enum|trait|union|type)\s+([A-Z][A-Za-z0-9_]*)").unwrap();
+    let mut declared = HashMap::new();
+    crate::guard_support::repo_files(root, &["rs"])
+        .into_iter()
+        .filter(|file| file.starts_with("src/"))
+        .map(|file| {
             // Read whole: `production_half` counts the braces in strings
             // too, and ended a test module early (`src/app/tasks.rs`);
             // `test_modules` drops them from the text with its strings
             // emptied.
-            None => std::fs::read_to_string(root.join(&file)).unwrap(),
-        };
-        let bare_text = emptied(&text);
-        let (aliases, globs) = imports(&bare_text, false);
-        let reexported: Vec<(String, (Option<String>, String))> =
-            imports(&bare_text, true).0.into_iter().collect();
-        let stem = std::path::Path::new(&file)
-            .with_extension("")
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .rfind(|p| p != "mod")
-            .unwrap_or_default();
-        let bare_lines: Vec<&str> = bare_text.lines().collect();
-        let tests = test_modules(&bare_lines);
-        let bare_first = |i: usize| {
-            let line = bare_lines.get(i).map_or("", |l| l.trim());
-            line.split("//").next().unwrap_or_default().to_string()
-        };
-        let mut current: Option<(Func, String)> = None;
-        for (i, line) in text.lines().enumerate() {
-            if tests.contains(&i) {
-                out.extend(current.take().map(|(f, _)| f));
-                continue;
+            let text = std::fs::read_to_string(root.join(&file)).unwrap();
+            let bare = emptied(&text);
+            TreeFile {
+                types: def.captures_iter(&bare).map(|c| c[1].to_string()).collect(),
+                code: (!is_test_file(&file, &mut declared)).then(|| ProductionCode {
+                    funcs: functions_in(&file, &text, &bare),
+                    aliases: aliases_in(&bare),
+                }),
+                file,
             }
-            let trimmed = line.trim();
-            if !trimmed.starts_with("//")
-                && let Some(c) = fn_line.captures(line)
-            {
-                out.extend(current.take().map(|(f, _)| f));
-                let func = Func {
-                    file: file.clone(),
-                    name: c[2].to_string(),
-                    stem: stem.clone(),
-                    globs: globs.clone(),
-                    reexported: reexported.clone(),
-                    signature: bare_first(i),
-                    lines: Vec::new(),
-                };
-                current = Some((func, c[1].to_string()));
-                continue;
-            }
-            let Some((func, indent)) = current.as_mut() else {
-                continue;
-            };
-            let bare = bare_lines.get(i).map_or("", |l| l.trim()).to_string();
-            let bare = bare.split("//").next().unwrap_or_default().to_string();
-            if !func.signature.contains(['{', ';']) {
-                func.signature.push(' ');
-                func.signature.push_str(&bare);
-            }
-            let calls = names_on(&bare, &path, &aliases);
-            func.lines.push((i + 1, trimmed.to_string(), bare, calls));
-            if trimmed == "}" && line.len() == indent.len() + 1 {
-                out.extend(current.take().map(|(f, _)| f));
-            }
+        })
+        .collect()
+});
+
+/// Every function of `src/`'s production code, `replaced` naming files
+/// and the production code to read in place of the tree's.
+fn functions(replaced: &[(&str, &str)]) -> Vec<Arc<Func>> {
+    TREE.iter()
+        .filter_map(|s| s.code.as_ref().map(|code| (&s.file, code)))
+        .flat_map(
+            |(file, code)| match replaced.iter().find(|(f, _)| f == file) {
+                Some((_, src)) => functions_in(file, src, &emptied(src)),
+                None => code.funcs.clone(),
+            },
+        )
+        .collect()
+}
+
+/// Every function of the production code of `file`, whose text is `text`,
+/// and `bare_text` with its strings and comments [`emptied`].
+fn functions_in(file: &str, text: &str, bare_text: &str) -> Vec<Arc<Func>> {
+    static FN_LINE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:unsafe\s+)?(?:extern\s+\S+\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)",
+        )
+        .unwrap()
+    });
+    let mut out = Vec::new();
+    let (aliases, globs) = imports(bare_text, false);
+    let reexported: Vec<(String, (Option<String>, String))> =
+        imports(bare_text, true).0.into_iter().collect();
+    let stem = std::path::Path::new(file)
+        .with_extension("")
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .rfind(|p| p != "mod")
+        .unwrap_or_default();
+    let bare_lines: Vec<&str> = bare_text.lines().collect();
+    let tests = test_modules(&bare_lines);
+    let bare_first = |i: usize| {
+        let line = bare_lines.get(i).map_or("", |l| l.trim());
+        line.split("//").next().unwrap_or_default().to_string()
+    };
+    let mut current: Option<(Func, String)> = None;
+    for (i, line) in text.lines().enumerate() {
+        if tests.contains(&i) {
+            out.extend(current.take().map(|(f, _)| f.read()));
+            continue;
         }
-        out.extend(current.take().map(|(f, _)| f));
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//")
+            && let Some(c) = FN_LINE.captures(line)
+        {
+            out.extend(current.take().map(|(f, _)| f.read()));
+            let func = Func {
+                file: file.to_string(),
+                name: c[2].to_string(),
+                stem: stem.clone(),
+                globs: globs.clone(),
+                reexported: reexported.clone(),
+                signature: bare_first(i),
+                lines: Vec::new(),
+                receiver: false,
+                point: false,
+                writes: Vec::new(),
+            };
+            current = Some((func, c[1].to_string()));
+            continue;
+        }
+        let Some((func, indent)) = current.as_mut() else {
+            continue;
+        };
+        let bare = bare_lines.get(i).map_or("", |l| l.trim()).to_string();
+        let bare = bare.split("//").next().unwrap_or_default().to_string();
+        if !func.signature.contains(['{', ';']) {
+            func.signature.push(' ');
+            func.signature.push_str(&bare);
+        }
+        let calls = names_on(&bare, &aliases);
+        func.lines.push((i + 1, trimmed.to_string(), bare, calls));
+        if trimmed == "}" && line.len() == indent.len() + 1 {
+            out.extend(current.take().map(|(f, _)| f.read()));
+        }
     }
+    out.extend(current.take().map(|(f, _)| f.read()));
     out
 }
 
@@ -217,8 +301,10 @@ fn functions(replaced: &[(&str, &str)]) -> Vec<Func> {
 /// visibility (`production_half` drops only `mod` and `pub mod`), read
 /// from `bare`, a file's lines with its strings and comments emptied.
 fn test_modules(bare: &[&str]) -> HashSet<usize> {
+    static MODULE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{").unwrap()
+    });
     let mut out = HashSet::new();
-    let module = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{").unwrap();
     let mut i = 0;
     while i < bare.len() {
         if bare[i].trim_start().starts_with("#[cfg(test)]") {
@@ -228,7 +314,7 @@ fn test_modules(bare: &[&str]) -> HashSet<usize> {
             {
                 j += 1;
             }
-            if j < bare.len() && module.is_match(bare[j]) {
+            if j < bare.len() && MODULE.is_match(bare[j]) {
                 let mut depth = 0i64;
                 let mut k = j;
                 loop {
@@ -303,10 +389,11 @@ fn use_tree(prefix: &[String], tree: &str, out: &mut Vec<(Vec<String>, String)>)
 /// name it brings in stands for ([`Aliases`]), and the modules it imports
 /// whole (`use …::NAME::*`).
 fn imports(text: &str, public: bool) -> (Aliases, Vec<String>) {
-    let item = regex::Regex::new(r"(\bpub(?:\([^)]*\))?\s+)?\buse\s+([^;]*);").unwrap();
+    static ITEM: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(\bpub(?:\([^)]*\))?\s+)?\buse\s+([^;]*);").unwrap());
     let mut out = HashMap::new();
     let mut globs = Vec::new();
-    for used in item.captures_iter(text) {
+    for used in ITEM.captures_iter(text) {
         if public && used.get(1).is_none() {
             continue;
         }
@@ -326,16 +413,19 @@ fn imports(text: &str, public: bool) -> (Aliases, Vec<String>) {
     (out, globs)
 }
 
+/// What [`reexports`] finds.
+type Reexports<'a> = HashMap<(&'a str, &'a str), &'a (Option<String>, String)>;
+
 /// Each `pub use` in `src/`'s production code, by the module that
 /// re-exports and the name it goes by there: the name it stands for and
 /// the path's name before that.
-fn reexports(funcs: &[Func]) -> HashMap<(String, String), (Option<String>, String)> {
+fn reexports(funcs: &[Arc<Func>]) -> Reexports<'_> {
     let mut out = HashMap::new();
     let mut seen = HashSet::new();
     for func in funcs {
-        if seen.insert(func.file.clone()) {
+        if seen.insert(func.file.as_str()) {
             for (name, real) in &func.reexported {
-                out.insert((func.stem.clone(), name.clone()), real.clone());
+                out.insert((func.stem.as_str(), name.as_str()), real);
             }
         }
     }
@@ -346,9 +436,12 @@ fn reexports(funcs: &[Func]) -> HashMap<(String, String), (Option<String>, Strin
 /// method passed as a value names one too), with the path's name before
 /// it, an imported alias read as what it stands for. A field (`.name`
 /// not called), a macro and a value bound or used under the name aren't.
-fn names_on(bare: &str, path: &regex::Regex, aliases: &Aliases) -> Vec<(Option<String>, String)> {
+fn names_on(bare: &str, aliases: &Aliases) -> Vec<(Option<String>, String)> {
+    static PATH: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"((?:[A-Za-z_][A-Za-z0-9_]*::)*)([A-Za-z_][A-Za-z0-9_]*)").unwrap()
+    });
     let mut out = Vec::new();
-    for c in path.captures_iter(bare) {
+    for c in PATH.captures_iter(bare) {
         let whole = c.get(0).map_or(0..0, |m| m.range());
         let rest = bare[whole.end..].trim_start();
         let before = &bare[..whole.start];
@@ -426,31 +519,98 @@ fn writes_here(func: &Func, line: &str) -> bool {
 /// What the guard looks names up in: every function, by name, and every
 /// re-export.
 struct Index<'a> {
-    funcs: &'a [Func],
-    by_name: HashMap<&'a str, Vec<usize>>,
-    /// Whether each function takes a receiver ([`Func::takes_self`]).
-    receivers: Vec<bool>,
+    funcs: &'a [Arc<Func>],
+    /// Each name's place in `defs`.
+    by_name: HashMap<&'a str, usize>,
+    defs: Vec<NameDefs>,
+    /// For each function, its lines that may tell the guard something.
+    read: Vec<Vec<SeenLine>>,
     /// For each [`Purpose`], the functions found by calls the guard
     /// resolves, a method call's one hop to a function by its name.
     hops: [HashSet<usize>; 3],
-    reexports: HashMap<(String, String), (Option<String>, String)>,
+    reexports: Reexports<'a>,
+}
+
+/// The functions by one name: every one, and those that take a receiver
+/// ([`Func::takes_self`]).
+#[derive(Default)]
+struct NameDefs {
+    every: Vec<usize>,
+    receivers: Vec<usize>,
+}
+
+/// A line of a function with a point, a write or a name the guard looks up:
+/// the rest tell it nothing, and it goes over the lines many times.
+struct SeenLine {
+    /// Its place in [`Func::lines`].
+    at: usize,
+    point: bool,
+    /// What [`writes_here`] says of it.
+    writes: bool,
+    /// Whether it is one of [`PROBES`].
+    probe: bool,
+    named: Vec<NamedCall>,
+}
+
+/// What a name on a line is ([`named`]), as far as the functions alone tell.
+/// Where that depends on which of them write or start a thread, [`callees`]
+/// says the rest.
+enum NamedCall {
+    /// This function.
+    One(usize),
+    /// A method call by a name (its place in [`Index::defs`]) no function with
+    /// a receiver has.
+    NoReceiver(usize),
+    /// A method call by a name several functions with a receiver have.
+    Method(usize),
+    /// Another name several functions have, and whether its path is into a
+    /// module that keeps what a handover writes; with how a finding spells it.
+    Several(usize, bool, String),
+    /// A path into such a module that names nothing there, as spelled.
+    Nothing(String),
 }
 
 impl<'a> Index<'a> {
-    fn new(funcs: &'a [Func]) -> Self {
-        let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+    fn new(funcs: &'a [Arc<Func>]) -> Self {
+        let mut by_name: HashMap<&str, usize> = HashMap::new();
+        let mut defs: Vec<NameDefs> = Vec::new();
         for (i, f) in funcs.iter().enumerate() {
-            by_name.entry(f.name.as_str()).or_default().push(i);
+            let at = *by_name.entry(f.name.as_str()).or_insert_with(|| {
+                defs.push(NameDefs::default());
+                defs.len() - 1
+            });
+            defs[at].every.push(i);
+            if f.takes_self() {
+                defs[at].receivers.push(i);
+            }
         }
         let mut idx = Self {
             funcs,
             by_name,
-            receivers: funcs.iter().map(Func::takes_self).collect(),
+            defs,
+            read: Vec::new(),
             hops: Default::default(),
             reexports: reexports(funcs),
         };
+        idx.read = funcs.iter().map(|f| idx.lines_of(f)).collect();
         idx.hops = [reaching(&idx), writing(&idx), starting(&idx)];
         idx
+    }
+
+    /// The lines of `func` that may tell the guard something.
+    fn lines_of(&self, func: &Func) -> Vec<SeenLine> {
+        func.lines
+            .iter()
+            .enumerate()
+            .map(|(at, (_, line, _, calls))| SeenLine {
+                at,
+                point: line.contains("handover_fault::reached("),
+                writes: func.writes[at],
+                probe: PROBES.iter().any(|(f, l)| *f == func.file && l == line),
+                named: named(func, calls, self),
+            })
+            .filter(|r| r.point || r.writes || !r.named.is_empty())
+            .collect()
     }
 }
 
@@ -464,30 +624,24 @@ enum Purpose {
     Start = 2,
 }
 
-/// The functions the names on a line of `func` are: one by that name in
+/// What the names on a line of `func` are: a function by that name in
 /// the module the path before it names (read through a re-export), else
 /// in `func`'s own file or a module it imports whole, else the only one
-/// by that name; a method call is only ever one that takes a receiver,
-/// and one the guard can't place counts as a write when any by its name
-/// does. Beside them, each other name
-/// the guard can't place: a path into a module that keeps what a
-/// handover writes naming nothing there, or a name some function that
-/// reaches a write has, with several definitions and none chosen.
-fn callees(
-    func: &Func,
-    calls: &[(Option<String>, String)],
-    idx: &Index,
-    reaching: &HashSet<usize>,
-    purpose: Purpose,
-) -> (Vec<usize>, Vec<String>) {
+/// by that name; a method call is only ever one that takes a receiver.
+/// A name no function has is left out, but for a path into a module that
+/// keeps what a handover writes, naming nothing there.
+fn named(func: &Func, calls: &[(Option<String>, String)], idx: &Index) -> Vec<NamedCall> {
     let mut out = Vec::new();
-    let mut unplaced = Vec::new();
     for (path, name) in calls {
         let (path, name) = path
             .as_ref()
-            .and_then(|p| idx.reexports.get(&(p.clone(), name.clone())))
-            .cloned()
-            .unwrap_or_else(|| (path.clone(), name.clone()));
+            .and_then(|p| idx.reexports.get(&(p.as_str(), name.as_str())))
+            .map_or((path, name), |(path, name)| (path, name));
+        let defs = idx.by_name.get(name.as_str());
+        // Most names are no function's: a value, a type, a keyword.
+        if defs.is_none() && path.is_none() {
+            continue;
+        }
         // A path through a type spyc doesn't define (`Vec::new`) is one
         // of its functions only as a method it implements for that type.
         let foreign = path.as_deref().is_some_and(|q| {
@@ -500,61 +654,91 @@ fn callees(
         {
             continue;
         }
-        let named = path
+        let module = path
             .as_deref()
             .filter(|m| !foreign && !["Self", "self", "super", "crate", "."].contains(m));
-        let a_function = name.starts_with(|c: char| c.is_ascii_lowercase());
-        let Some(defs) = idx.by_name.get(name.as_str()) else {
-            if a_function && named.is_some_and(|m| WATCHED.contains(&m)) {
-                unplaced.push(format!("{}::{name}", named.unwrap_or_default()));
+        let watched = module.is_some_and(|m| WATCHED.contains(&m));
+        let Some(&at) = defs else {
+            if name.starts_with(|c: char| c.is_ascii_lowercase()) && watched {
+                out.push(NamedCall::Nothing(format!(
+                    "{}::{name}",
+                    module.unwrap_or_default()
+                )));
             }
             continue;
         };
-        let every = defs.iter().all(|d| reaching.contains(d));
-        let receivers: Vec<usize>;
         let defs = if method {
-            receivers = defs.iter().copied().filter(|&d| idx.receivers[d]).collect();
-            if receivers.is_empty() {
-                if every {
-                    out.push(defs[0]);
-                }
+            if idx.defs[at].receivers.is_empty() {
+                out.push(NamedCall::NoReceiver(at));
                 continue;
             }
-            &receivers
+            &idx.defs[at].receivers
         } else {
-            defs
+            &idx.defs[at].every
         };
         let only = |pick: &dyn Fn(&Func) -> bool| {
-            let hits: Vec<usize> = defs
-                .iter()
-                .copied()
-                .filter(|&d| pick(&idx.funcs[d]))
-                .collect();
-            (hits.len() == 1).then(|| hits[0])
+            let mut hits = defs.iter().copied().filter(|&d| pick(&idx.funcs[d]));
+            hits.next().filter(|_| hits.next().is_none())
         };
-        let found = match named {
+        let found = match module {
             Some(stem) => only(&|f| f.stem == stem),
             None => {
                 only(&|f| f.file == func.file).or_else(|| only(&|f| func.globs.contains(&f.stem)))
             }
         }
         .or_else(|| (defs.len() == 1).then(|| defs[0]));
-        match found {
-            Some(found) => out.push(found),
+        out.push(match found {
+            Some(found) => NamedCall::One(found),
+            None if method => NamedCall::Method(at),
+            None => NamedCall::Several(
+                at,
+                watched,
+                module.map_or_else(|| name.clone(), |m| format!("{m}::{name}")),
+            ),
+        });
+    }
+    out
+}
+
+/// The functions the names on a line are, by what [`named`] made of them;
+/// a method call the guard can't place counts as a write when any by its
+/// name does. Beside them, each other name the guard can't place: a path into
+/// a module that keeps what a handover writes naming nothing there, or a name
+/// some function that reaches a write has, with several definitions and none
+/// chosen.
+fn callees(
+    named: &[NamedCall],
+    idx: &Index,
+    reaching: &HashSet<usize>,
+    purpose: Purpose,
+) -> (Vec<usize>, Vec<String>) {
+    let mut out = Vec::new();
+    let mut unplaced = Vec::new();
+    let every = |defs: &NameDefs| defs.every.iter().all(|d| reaching.contains(d));
+    for name in named {
+        match name {
+            NamedCall::One(found) => out.push(*found),
+            NamedCall::NoReceiver(at) => {
+                if every(&idx.defs[*at]) {
+                    out.push(idx.defs[*at].every[0]);
+                }
+            }
             // A method on a value the guard can't type: a possible write
             // when every function by its name reaches one, or any with a
             // receiver does by calls the guard resolves (#1423), unless
             // NAMES_NOT_WRITES names this call with why.
-            None if method => {
+            NamedCall::Method(at) => {
+                let defs = &idx.defs[*at];
                 let hop = &idx.hops[purpose as usize];
-                out.extend(defs.iter().find(|d| every || hop.contains(d)));
+                let every = every(defs);
+                out.extend(defs.receivers.iter().find(|d| every || hop.contains(d)));
             }
-            None if named.is_some_and(|m| WATCHED.contains(&m))
-                || defs.iter().any(|d| reaching.contains(d)) =>
-            {
-                unplaced.push(named.map_or_else(|| name.clone(), |m| format!("{m}::{name}")));
+            NamedCall::Several(at, watched, spelled) => {
+                if *watched || idx.defs[*at].every.iter().any(|d| reaching.contains(d)) {
+                    unplaced.push(spelled.clone());
+                }
             }
-            None => {}
+            NamedCall::Nothing(spelled) => unplaced.push(spelled.clone()),
         }
     }
     (out, unplaced)
@@ -579,18 +763,19 @@ fn scan(func: &Func, reaching: &HashSet<usize>, idx: &Index, me: usize) -> Scann
         writes: 0,
         unplaced: Vec::new(),
     };
-    for (n, line, bare, calls) in &func.lines {
-        if line.starts_with("//") || PROBES.iter().any(|(f, l)| *f == func.file && l == line) {
+    for read in &idx.read[me] {
+        let (n, line, _, _) = &func.lines[read.at];
+        if line.starts_with("//") || read.probe {
             continue;
         }
-        if line.contains("handover_fault::reached(") {
+        if read.point {
             out.left = None;
             continue;
         }
-        let (calls, unplaced) = callees(func, calls, idx, reaching, Purpose::Reach);
+        let (calls, unplaced) = callees(&read.named, idx, reaching, Purpose::Reach);
         out.unplaced
             .extend(unplaced.into_iter().map(|name| (*n, line.clone(), name)));
-        if writes_here(func, bare) || calls.iter().any(|c| *c != me && reaching.contains(c)) {
+        if read.writes || calls.iter().any(|c| *c != me && reaching.contains(c)) {
             out.writes += 1;
             out.superseded.extend(out.left.replace((*n, line.clone())));
         }
@@ -624,7 +809,7 @@ fn reaching(idx: &Index) -> HashSet<usize> {
 fn offenders(
     file: Option<&str>,
     replaced: &[(&str, &str)],
-) -> (Vec<String>, usize, Vec<Func>, HashSet<usize>) {
+) -> (Vec<String>, usize, Vec<Arc<Func>>, HashSet<usize>) {
     let funcs = functions(replaced);
     let (found, writes, reach) = {
         let idx = Index::new(&funcs);
@@ -774,8 +959,9 @@ fn code_trait(b: &str) -> bool {
 /// `dyn` of a trait that runs code, a generic whose `bounds` name one, or
 /// an alias in `callable`.
 fn runs_code(ty: &str, bounds: &HashMap<String, String>, callable: &HashSet<String>) -> bool {
-    let word = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").unwrap();
-    for w in word.find_iter(ty) {
+    static WORD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").unwrap());
+    for w in WORD.find_iter(ty) {
         let name = w.as_str();
         if name == "fn" && ty[w.end()..].trim_start().starts_with('(') {
             return true;
@@ -855,47 +1041,37 @@ fn handed(sig: &str, callable: &HashSet<String>) -> Vec<String> {
 
 /// The names of the types, traits and aliases `src/` defines.
 fn src_types() -> &'static HashSet<String> {
-    static TYPES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
-    TYPES.get_or_init(|| {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let def = regex::Regex::new(r"\b(?:struct|enum|trait|union|type)\s+([A-Z][A-Za-z0-9_]*)")
-            .unwrap();
-        crate::guard_support::repo_files(root, &["rs"])
-            .into_iter()
-            .filter(|f| f.starts_with("src/"))
-            .flat_map(|f| {
-                let text = emptied(&std::fs::read_to_string(root.join(&f)).unwrap());
-                def.captures_iter(&text)
-                    .map(|c| c[1].to_string())
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    })
+    static TYPES: LazyLock<HashSet<String>> =
+        LazyLock::new(|| TREE.iter().flat_map(|s| s.types.clone()).collect());
+    &TYPES
+}
+
+/// The type aliases in `bare`, a file's text [`emptied`], each with the type
+/// it stands for.
+fn aliases_in(bare: &str) -> Vec<(String, String)> {
+    static ALIAS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\btype\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^=;]*>)?\s*=\s*([^;]+);")
+            .unwrap()
+    });
+    ALIAS
+        .captures_iter(bare)
+        .map(|c| (c[1].to_string(), c[2].to_string()))
+        .collect()
 }
 
 /// The type aliases in `src/` for a type that hands code to run, each
 /// file's production code read from `replaced` when it is there.
 fn callable_aliases(replaced: &[(&str, &str)]) -> HashSet<String> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let alias =
-        regex::Regex::new(r"\btype\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^=;]*>)?\s*=\s*([^;]+);")
-            .unwrap();
-    let mut found: Vec<(String, String)> = Vec::new();
-    for file in crate::guard_support::repo_files(root, &["rs"]) {
-        if !file.starts_with("src/") || is_test_file(&file) {
-            continue;
-        }
-        let text = match replaced.iter().find(|(f, _)| *f == file) {
-            Some((_, src)) => (*src).to_string(),
-            None => std::fs::read_to_string(root.join(&file)).unwrap(),
-        };
-        let bare = emptied(&text);
-        found.extend(
-            alias
-                .captures_iter(&bare)
-                .map(|c| (c[1].to_string(), c[2].to_string())),
-        );
-    }
+    let found: Vec<(String, String)> = TREE
+        .iter()
+        .filter_map(|s| s.code.as_ref().map(|code| (&s.file, code)))
+        .flat_map(
+            |(file, code)| match replaced.iter().find(|(f, _)| f == file) {
+                Some((_, src)) => aliases_in(&emptied(src)),
+                None => code.aliases.clone(),
+            },
+        )
+        .collect();
     let mut callable = HashSet::new();
     loop {
         let before = callable.len();
@@ -914,7 +1090,7 @@ fn callable_aliases(replaced: &[(&str, &str)]) -> HashSet<String> {
 /// that hands its thread code to run is in `work` with a claim of what
 /// that code does, and each entry of `work` still names one.
 fn unnamed_handed_work(
-    funcs: &[Func],
+    funcs: &[Arc<Func>],
     threads: &[(&str, &str, bool, &str)],
     work: &[(&str, &str, &str, &str)],
     callable: &HashSet<String>,
@@ -976,9 +1152,9 @@ fn writing(idx: &Index) -> HashSet<usize> {
             if set.contains(&i) {
                 continue;
             }
-            let calls = idx.funcs[i].lines.iter().flat_map(|(_, _, _, calls)| {
-                callees(&idx.funcs[i], calls, idx, &set, Purpose::Write).0
-            });
+            let calls = idx.read[i]
+                .iter()
+                .flat_map(|r| callees(&r.named, idx, &set, Purpose::Write).0);
             if calls.into_iter().any(|c| c != i && set.contains(&c)) {
                 set.insert(i);
             }
@@ -1211,9 +1387,9 @@ fn starting(idx: &Index) -> HashSet<usize> {
             {
                 continue;
             }
-            let calls = idx.funcs[i].lines.iter().flat_map(|(_, _, _, calls)| {
-                callees(&idx.funcs[i], calls, idx, &set, Purpose::Start).0
-            });
+            let calls = idx.read[i]
+                .iter()
+                .flat_map(|r| callees(&r.named, idx, &set, Purpose::Start).0);
             if calls.into_iter().any(|c| c != i && set.contains(&c)) {
                 set.insert(i);
             }
@@ -1229,11 +1405,12 @@ fn starting(idx: &Index) -> HashSet<usize> {
 /// function has.
 fn starter_calls(func: &Func, me: usize, idx: &Index, starters: &HashSet<usize>) -> Vec<String> {
     let mut found = Vec::new();
-    for (n, line, _, calls) in &func.lines {
-        if PROBES.iter().any(|(f, l)| *f == func.file && l == line) {
+    for read in &idx.read[me] {
+        if read.probe {
             continue;
         }
-        let (resolved, unplaced) = callees(func, calls, idx, starters, Purpose::Start);
+        let (n, line, _, _) = &func.lines[read.at];
+        let (resolved, unplaced) = callees(&read.named, idx, starters, Purpose::Start);
         let starts = resolved.iter().any(|c| *c != me && starters.contains(c));
         if starts || !unplaced.is_empty() {
             found.push(format!(
@@ -1263,10 +1440,11 @@ fn starter_calls(func: &Func, me: usize, idx: &Index, starters: &HashSet<usize>)
 const SESSION_JAR_START: &str = "let mut jar = crate::fork_lock::forking(|| command.spawn())";
 
 fn thread_starts(func: &Func) -> Vec<String> {
-    let start = regex::Regex::new(THREAD_STARTS).unwrap();
+    static START: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(THREAD_STARTS).unwrap());
     let mut found = Vec::new();
     for (i, (n, line, bare, _)) in func.lines.iter().enumerate() {
-        if !start.is_match(bare) {
+        if !START.is_match(bare) {
             continue;
         }
         let command = func.file == "src/pane/jar/session.rs"
@@ -1360,8 +1538,8 @@ fn sources() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files: Vec<String> = functions(&[])
         .into_iter()
-        .filter(Func::has_point)
-        .map(|f| f.file)
+        .filter(|f| f.has_point())
+        .map(|f| f.file.clone())
         .collect();
     files.dedup();
     files
@@ -1803,7 +1981,10 @@ fn changes_a_file(func: &Func, i: usize) -> bool {
 /// file, each with the first line that does; and those that neither tell
 /// the run-time check (`handover_fault::wrote`) nor are in
 /// [`NOT_HANDOVER`].
-fn unmarked_writes(funcs: &[Func], file: Option<&str>) -> (Vec<(String, String)>, Vec<String>) {
+fn unmarked_writes(
+    funcs: &[Arc<Func>],
+    file: Option<&str>,
+) -> (Vec<(String, String)>, Vec<String>) {
     let mut changing = Vec::new();
     let mut unmarked = Vec::new();
     for func in funcs {
@@ -1865,7 +2046,10 @@ fn every_file_write_is_marked_or_named_as_no_handovers() {
 /// whose caller's step covers it (its jar's point is the caller's).
 #[test]
 fn every_handover_step_is_checked_at_run_time() {
-    let steps: Vec<Func> = functions(&[]).into_iter().filter(Func::has_point).collect();
+    let steps: Vec<Arc<Func>> = functions(&[])
+        .into_iter()
+        .filter(|f| f.has_point())
+        .collect();
     assert!(steps.len() >= 10, "only {} steps read", steps.len());
     let unchecked: Vec<String> = steps
         .iter()

@@ -28,6 +28,12 @@ impl WorkedOn {
         self
     }
 
+    /// Leave out `arrived`: a copy that failed had done with them.
+    pub fn without(mut self, arrived: &[PathBuf]) -> Self {
+        self.paths.retain(|path| !arrived.contains(path));
+        self
+    }
+
     pub const fn side(&self) -> Side {
         self.side
     }
