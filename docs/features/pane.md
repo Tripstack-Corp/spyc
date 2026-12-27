@@ -341,7 +341,8 @@ Multiple tabs, each running an independent pty:
   for you to edit. macOS's own bash (3.2), `sh` and `dash` never ask, and any
   shell hasn't yet while it reads its startup files. From those spyc holds the
   paste and says so beside the tabs: `2 lines held till bash asks for paste
-  marks · ^a > send · ^a Del drop`.
+  marks · ^a > send · ^a Del drop`. Where the tabs leave no room for that, the
+  status line says it at each paste and key.
   - They go in by themselves, marked, once the shell asks. Behind a command
     typed ahead, that is at the prompt after it.
   - What you run from such a shell may ask for marks: vim, the editor of `git

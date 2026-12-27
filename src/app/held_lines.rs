@@ -45,6 +45,9 @@ pub struct HeldChordSpan {
 /// A piece of the line: a chord to press, or the words between.
 pub(super) type Piece = (String, Option<HeldChord>);
 
+/// What the pane's divider ends in while the pane is zoomed.
+pub(super) const ZOOM_TAG: &str = " [ZOOM]";
+
 /// The widest a program's name is said in the line.
 const NAME_AT_MOST: usize = 24;
 
@@ -122,6 +125,37 @@ pub(super) fn left_by_the_tabs(tabs: &PaneTabs, bar_width: u16) -> u16 {
 }
 
 impl App {
+    /// Say in the status line what the active tab holds, when its tabs leave
+    /// their own line no room for it: input that goes nowhere in sight would
+    /// look like a dead shell.
+    pub(super) fn say_held_without_room(&mut self) {
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let Some(held) = tabs.active().lines_held() else {
+            return;
+        };
+        let width = self.view.term_size.0;
+        let cells = super::mouse::tab_hit::tab_layout(tabs, false, width);
+        let zoomed = self.state.active_project().pane.zoom == super::state::ZoomTarget::BottomPane;
+        let tag = if zoomed { ZOOM_TAG.len() as u16 } else { 0 };
+        let mut room = width.saturating_sub(tag);
+        for cell in cells {
+            let Some(left) = room.checked_sub(cell.width) else {
+                break;
+            };
+            room = left;
+        }
+        if line_for(tabs, usize::from(room)).is_empty() {
+            let label = tabs.active_info().shown_label();
+            self.state.flash_info(format!(
+                "{held} held for {label}: {} sends, {} drops",
+                HeldChord::Send.keys(),
+                HeldChord::Drop.keys()
+            ));
+        }
+    }
+
     /// The lines the active tab holds.
     pub(super) fn active_lines_held(&self) -> Option<LinesHeld> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;

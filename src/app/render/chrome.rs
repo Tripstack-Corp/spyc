@@ -166,7 +166,11 @@ impl App {
         // zoom has no divider — its cue rides the status-bar suffix instead
         // (see `header_parts`).
         let zoomed = self.state.active_project().pane.zoom == state::ZoomTarget::BottomPane;
-        let zoom_tag = if zoomed { " [ZOOM]" } else { "" };
+        let zoom_tag = if zoomed {
+            super::super::held_lines::ZOOM_TAG
+        } else {
+            ""
+        };
         let scroll_tag = if is_scrolling { " [SCROLL]" } else { "" };
         let tag_len = crate::ui::display_width(zoom_tag) + crate::ui::display_width(scroll_tag);
         let mut spans: Vec<Span> = Vec::new();

@@ -68,6 +68,8 @@ impl App {
                         }
                         _ => message,
                     });
+                } else if matches!(target, PaneTarget::Active) {
+                    self.say_held_without_room();
                 }
             }
             Some(Err(error)) => {
