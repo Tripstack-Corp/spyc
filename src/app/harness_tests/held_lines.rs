@@ -440,7 +440,7 @@ fn lines_that_wait_arent_sent_unmarked_as_a_shell_first_asks() {
     let slow = Slow::new();
     crate::state::with_state_root(slow.dir.path(), || {
         let mut app = slow.open("zsh", "\\033[?2004hprompt\\033[?2004lrunning");
-        type_keys(&mut app, "sleep 2\r");
+        type_keys(&mut app, "make\r");
         paste(&mut app, "one\ntwo\n");
         slow.goes_on();
         shows(&mut app, "running");
