@@ -202,7 +202,7 @@ impl App {
         let walked = Arc::clone(&tree);
         let title =
             crate::ui::disk_tree::title(&label, Usage::default(), 0, Some(FIRST_DEPTH), false);
-        self.spawn_pager_stream(
+        let started = self.spawn_pager_stream(
             PagerStreamMount::Overlay {
                 title,
                 line_count_hint: None,
@@ -226,7 +226,7 @@ impl App {
                 })
             },
         );
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
+        if started && let Some(view) = self.view.project_mut().pager.as_mut() {
             view.show_line_numbers = false;
         }
     }

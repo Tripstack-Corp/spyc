@@ -408,6 +408,14 @@ impl App {
             ));
             return;
         }
+        // Had before the task is taken: with none it stays a task.
+        let thread = match crate::pane::in_hand::ParserThread::start() {
+            Ok(thread) => thread,
+            Err(e) => {
+                self.state.flash_error(format!("task #{id}: {e:#}"));
+                return;
+            }
+        };
         let Some(mut task) = self.runtime.background_tasks.take(id) else {
             self.state.flash_error(format!("no task #{id}"));
             return;
@@ -471,12 +479,12 @@ impl App {
         let cwd = self.state.cur_real_dir().to_path_buf();
         let label = task.title.clone();
         let wake = self.make_pane_wake();
-        // Clear the task's reader-thread sink wake BEFORE adopt installs the
+        // Clear the task's reader-thread sink wake BEFORE `adopt_on` installs the
         // parser-worker PaneWake — the reader is shared, so a leftover sink
         // wake would fire a spurious `Wake::Sink` for what is now a pane
         // (double-wake alongside `Wake::Pane`).
         task.host.clear_wake_slot();
-        let pane = Pane::adopt(task.host, parser, wake);
+        let pane = Pane::adopt_on(thread, task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
         info.relabel(&label);
         let entry = TabEntry::new(pane, info);

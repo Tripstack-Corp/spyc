@@ -93,6 +93,8 @@ pub enum GraveyardOutcome {
         trashed: usize,
         errors: usize,
     },
+    /// The worker stopped, or none could be started: why.
+    Failed(String),
 }
 
 /// Run a graveyard op to completion (BLOCKING tar / trash IO). Called only on
@@ -193,17 +195,22 @@ impl App {
             GraveyardOp::Count { .. } | GraveyardOp::CascadeToCap { .. } => None,
         };
         let cooking = what.map_or_else(|| self.start_cooking(), |what| self.start_file_work(what));
+        let asked = match &op {
+            GraveyardOp::Archive { .. } => "R",
+            GraveyardOp::Restore { .. } => "undo",
+            _ => "graveyard",
+        };
         let work = move || {
             let _cooking = cooking;
             (origin, run_graveyard_op(op))
         };
         if let Some(ask) = counts {
-            // One that panics lands too, or it would keep its place.
+            // One that panics, or gets no thread, lands too, or it would keep its place.
             let stopped = GraveyardOutcome::Counted { ask, removal: None };
             spawn_worker(results, work, move |_| (origin, stopped));
         } else {
-            std::thread::spawn(move || {
-                let _ = results.send(work());
+            spawn_worker(results, work, move |why| {
+                (origin, GraveyardOutcome::Failed(format!("{asked}: {why}")))
             });
         }
     }
@@ -305,6 +312,12 @@ impl App {
                     ));
                 }
                 self.reload_graveyard_rows();
+            }
+            GraveyardOutcome::Failed(why) => {
+                self.state.flash_error(why);
+                // A worker that panicked may have done some of it.
+                self.reload_graveyard_rows();
+                self.state.refresh_listing();
             }
         }
     }

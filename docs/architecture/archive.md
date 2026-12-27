@@ -106,9 +106,11 @@ each member has then: a mount that isn't watched stats those too, and a save at
 a path whose member the write renamed or removed is copied to the member's own
 place. A discard's go there as well. A path given out stays its member's, never
 the name's (`archive/given.rs`): a member that gets the old name is extracted
-elsewhere, under `.spyc/case-N` (`Places`), a removed member is told by an id of
-its own from any other that had its name (`Owner`), and a save of it is a file to
-add under a name nothing else has (`ArchiveMount::bring_back`).
+elsewhere, under `.spyc/case-N` (`Places`), as is any file, member or brought in,
+whose name some disk takes for one already held (`fold`: case, and how an accent
+is composed); the journal says where a file brought in is. A removed member is
+told by an id of its own from any other that had its name (`Owner`), and a save of
+it is a file to add under a name nothing else has (`ArchiveMount::bring_back`).
 
 **One read of an archive at a time** (`app/archive/reads.rs`). Every read of an
 archive stages into the same tree, so a second read of a compressed tar would

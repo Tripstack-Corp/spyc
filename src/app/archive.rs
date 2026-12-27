@@ -14,7 +14,7 @@ use crate::archive::mount::ArchiveMount;
 use crate::archive::read::print::Origin;
 use crate::archive::{Journal, journal::StagedStats};
 
-use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes};
+use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes, undone};
 use super::state::ProjectId;
 use super::state::folder::{Seek, Want};
 use super::{App, Effect, Mode, Prompt, PromptKind};
@@ -410,10 +410,15 @@ impl App {
             .archive_results
             .sender(self.runtime.pane_wake_tx.clone(), super::Wake::Archive);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
-            let _cooking = cooking;
-            let _ = results.send((origin, super::archive_ops::run_archive_op(op)));
-        });
+        let undone = undone(&op);
+        super::landing::spawn_worker(
+            results,
+            move || {
+                let _cooking = cooking;
+                (origin, super::archive_ops::run_archive_op(op))
+            },
+            move |why| (origin, undone(why)),
+        );
     }
 
     fn apply_one_archive_outcome(&mut self, outcome: ArchiveOutcome) -> Vec<Effect> {

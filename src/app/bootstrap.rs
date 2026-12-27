@@ -161,9 +161,12 @@ impl App {
             jump_history: History::load_file("jump_history"),
             project_history: History::load_file("project_history"),
             command_history: History::load_file("command_history"),
-            flash: start_error.map(FlashMessage::error),
             stderr: state::StderrLog::default(),
-            events: state::EventLog::starting(&super::events::started_note()),
+            events: state::EventLog::starting(
+                &super::events::started_note(),
+                start_error.as_deref(),
+            ),
+            flash: start_error.map(FlashMessage::error),
             user_host: user_host_string(),
             should_quit: false,
         };

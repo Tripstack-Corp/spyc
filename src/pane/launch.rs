@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::in_hand::ParserThread;
 use super::pty_host::{PtyHost, PtySpec};
 
 use super::{Pane, PaneEngine, PaneWake, engine, jar};
@@ -140,6 +141,8 @@ impl Pane {
             env.push(("SSH_AUTH_SOCK", agent.as_str()));
         }
 
+        // Had before the program starts or is taken back, as is its reader's.
+        let thread = ParserThread::start()?;
         let watch = jar.as_ref().and_then(|j| j.watch.as_ref());
         let marked = watch.and_then(jar::Watch::pastes_marked);
         let mut host = PtyHost::spawn(PtySpec {
@@ -182,7 +185,7 @@ impl Pane {
             (a.snapshot, Some(a.kitty_owner))
         });
         let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
-        let mut pane = Self::adopt(host, parser, wake);
+        let mut pane = Self::adopt_on(thread, host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         pane.host.finish_start(unfinished);
         Ok(pane)
@@ -247,9 +250,10 @@ impl Pane {
         (rows, cols): (u16, u16),
         wake: PaneWake,
     ) -> anyhow::Result<Self> {
+        let thread = ParserThread::start()?;
         let host = PtyHost::around_jar(jar, (rows, cols))?;
         let parser = <PaneEngine as engine::Engine>::new(rows, cols, 10_000);
-        let mut pane = Self::adopt(host, parser, wake);
+        let mut pane = Self::adopt_on(thread, host, parser, wake);
         pane.starting = starting;
         Ok(pane)
     }

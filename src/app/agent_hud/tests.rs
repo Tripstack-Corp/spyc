@@ -623,6 +623,25 @@ fn agent_hud_collector_has_no_idle_reads_and_cancels_pending_startup() {
     ));
 }
 
+/// With no thread to be had for the lookup, the strip says the file can't be
+/// watched, as for a watch that fails (#2688).
+#[test]
+fn agent_hud_collector_with_no_thread_to_be_had_is_unavailable() {
+    let binding = Binding::Codex(codex_metrics::Binding {
+        pane_id: "a".into(),
+        thread_id: THREAD.into(),
+        codex_home: "/nowhere".into(),
+        generation: 1,
+    });
+    crate::threads::with_no_threads(|| {
+        let mut collector = collector::Collector::start(binding, None);
+        let Some(Update::Codex(update)) = collector.take() else {
+            panic!("nothing is said of it");
+        };
+        assert_eq!(update.availability, Availability::WatchFailed);
+    });
+}
+
 #[test]
 fn agent_hud_typing_and_paste_reach_the_child_unchanged() {
     let tmp = tempfile::tempdir().unwrap();

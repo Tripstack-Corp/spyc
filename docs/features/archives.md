@@ -40,7 +40,8 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   itself, is read as before.
 - **It says what's odd** — unsafe member paths (`../…`, or one claiming spyc's
   own `.spyc` staging directory), symlinks pointing out
-  of the archive, duplicate or case-colliding names, encrypted members and a
+  of the archive, duplicate names, names that differ only by case or by how an
+  accent is composed (each is still its own file), encrypted members and a
   capped index are all reported when the mount opens, in full under
   `:archive info`.
 - **Taking things out** — `y` yanks a member into the inventory (contents and

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use crate::git::worktree::Worktree;
 use crate::ui::pager;
 
-use super::landing::Landing;
+use super::landing::{Landing, spawn_worker};
 use super::state::ProjectId;
 use super::{App, Wake};
 
@@ -26,9 +26,9 @@ pub(super) struct WorktreeRows {
     /// The project and directory it was asked in.
     project: ProjectId,
     dir: PathBuf,
-    /// Each worktree's path and row, in [`main_then_newest`]'s order; `None`
-    /// outside a repo.
-    rows: Option<Vec<(PathBuf, String)>>,
+    /// Each worktree's path and row, in [`main_then_newest`]'s order, or why
+    /// there are none.
+    rows: Result<Vec<(PathBuf, String)>, String>,
 }
 
 /// The reads `W l` has started.
@@ -215,16 +215,24 @@ impl App {
             .results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::WorktreeRows);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let asked = dir.clone();
+        let work = move || {
             let _cooking = cooking;
             let tz = jiff::tz::TimeZone::system();
-            let rows = read_rows(&dir, SystemTime::now(), &tz);
-            let _ = results.send(WorktreeRows {
+            let rows = read_rows(&dir, SystemTime::now(), &tz)
+                .ok_or_else(|| "not in a git repository (or no worktrees)".to_string());
+            WorktreeRows {
                 seq,
                 project,
                 dir,
                 rows,
-            });
+            }
+        };
+        spawn_worker(results, work, move |why| WorktreeRows {
+            seq,
+            project,
+            dir: asked,
+            rows: Err(format!("W l: {why}")),
         });
     }
 
@@ -246,10 +254,12 @@ impl App {
                 .flash_info("W l: the column moved while its worktrees were read; press W l again");
             return true;
         }
-        let Some(rows) = found.rows else {
-            self.state
-                .flash_error("not in a git repository (or no worktrees)");
-            return true;
+        let rows = match found.rows {
+            Ok(rows) => rows,
+            Err(why) => {
+                self.state.flash_error(why);
+                return true;
+            }
         };
         // The cursor starts on the worktree the focused column is in, so the
         // highlight reflects "where I am", else on the first row.
@@ -294,7 +304,7 @@ mod tests {
                 seq: app.runtime.worktree_rows.seq,
                 project: app.state.active,
                 dir: dir.clone(),
-                rows: Some(vec![(dir.clone(), "  [1]  main".into())]),
+                rows: Ok(vec![(dir.clone(), "  [1]  main".into())]),
             };
             app.state
                 .chdir_side(super::super::state::Side::Left, &dir.join("elsewhere"))
@@ -503,7 +513,7 @@ mod tests {
                 seq: app.runtime.worktree_rows.seq,
                 project: app.state.active,
                 dir,
-                rows: Some(rows),
+                rows: Ok(rows),
             });
             assert!(app.apply_worktree_rows(), "the list opens");
             test(&mut app, &paths);

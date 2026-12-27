@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::Pane;
 use super::jar::LeftJar;
 use super::pty_host::PtyHost;
+use crate::threads;
 
 /// How long a closed tab's program has to end once asked.
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
@@ -83,6 +84,13 @@ impl From<PtyHost> for Closed {
 }
 
 impl Closed {
+    fn process_id(&self) -> Option<u32> {
+        match self {
+            Self::Host(host) => host.process_id(),
+            Self::Pane(pane) => pane.host.process_id(),
+        }
+    }
+
     fn into_host(self) -> PtyHost {
         match self {
             Self::Host(host) => *host,
@@ -106,10 +114,13 @@ impl Closes {
     }
 
     /// End the program of `closed`, which `what` names, on a thread of its
-    /// own, given `grace` to end once asked.
+    /// own, given `grace` to end once asked. With no thread to be had it is
+    /// killed at once, as its host drops, and is one whose end wasn't seen.
     pub fn end_off_loop(&self, grace: Duration, what: String, closed: Closed) {
         let going = self.begin(what.clone());
-        std::thread::spawn(move || {
+        let unseen = with_pid(&what, closed.process_id());
+        let thread = threads::refusable(std::thread::Builder::new());
+        let ending = thread.spawn(move || {
             let mut host = closed.into_host();
             if let Some(unseen) = end_program(what, &mut host, grace) {
                 going.closes.0.lock().unseen.push(unseen);
@@ -117,6 +128,16 @@ impl Closes {
             // Its drop signals what still runs, so before the count goes.
             drop(host);
             drop(going);
+        });
+        if ending.is_err() {
+            self.never_saw_end(unseen);
+        }
+    }
+
+    fn never_saw_end(&self, what: String) {
+        self.0.lock().unseen.push(Unseen {
+            what,
+            unsent: String::new(),
         });
     }
 
@@ -127,7 +148,9 @@ impl Closes {
     pub fn end_in_its_jar(&self, what: String, left: LeftJar) -> mpsc::Receiver<()> {
         let going = self.begin(what.clone());
         let (ended, seen) = mpsc::channel();
-        std::thread::spawn(move || {
+        let (asked, jar) = (what.clone(), left.socket.clone());
+        let thread = threads::refusable(std::thread::Builder::new());
+        let ending = thread.spawn(move || {
             match left.end_its_program(CLOSE_GRACE, || going.closes.0.lock().leaving) {
                 // Nobody may wait to hear it.
                 Ok(true) => {
@@ -136,14 +159,16 @@ impl Closes {
                 Ok(false) => {}
                 Err(e) => {
                     let jar = left.socket.display();
-                    going.closes.0.lock().unseen.push(Unseen {
-                        what: format!("{what} (in its jar at {jar}: {e:#})"),
-                        unsent: String::new(),
-                    });
+                    let unseen = format!("{what} (in its jar at {jar}: {e:#})");
+                    going.closes.never_saw_end(unseen);
                 }
             }
             drop(going);
         });
+        if let Err(e) = ending {
+            let (jar, why) = (jar.display(), threads::refused(&e));
+            self.never_saw_end(format!("{asked} (in its jar at {jar}: {why})"));
+        }
         seen
     }
 
@@ -188,11 +213,15 @@ fn end_program(what: String, host: &mut PtyHost, grace: Duration) -> Option<Unse
     let unseen = host.end_unless_restarted(grace)?;
     let unsent = host.close_jar_and_wait(Instant::now() + super::jar::WRITE_STALL);
     unseen.then(|| Unseen {
-        what: pid.map_or_else(|| what.clone(), |pid| format!("{what} (pid {pid})")),
+        what: with_pid(&what, pid),
         unsent: unsent
             .filter(|unsent| !unsent.is_empty())
             .map_or_else(String::new, |unsent| unsent.to_string()),
     })
+}
+
+fn with_pid(what: &str, pid: Option<u32>) -> String {
+    pid.map_or_else(|| what.to_string(), |pid| format!("{what} (pid {pid})"))
 }
 
 #[cfg(test)]

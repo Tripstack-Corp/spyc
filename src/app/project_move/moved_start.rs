@@ -434,6 +434,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
             let mut app = landed_after(true);
+            app.state.note_flash_drawn();
             assert!(
                 app.input_held_for_handover(Some(&ctrl_d())),
                 "a ^d pressed for the slow :detach detaches the whole spyc"

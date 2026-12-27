@@ -414,10 +414,10 @@ fn journaled_edits(
         ),
         (
             "put",
-            Effect::Inventory(crate::app::inventory_ops::InventoryOp::Put {
-                dest_dir: archive.to_path_buf(),
-                ids: inventory,
-            }),
+            Effect::Inventory(crate::app::inventory_ops::InventoryOp::put(
+                archive.to_path_buf(),
+                inventory,
+            )),
         ),
         (
             "copy in",
