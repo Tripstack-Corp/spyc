@@ -51,8 +51,8 @@ alone: `map f unix file %` doesn't change `gf`.
 
 Some features have a `:` command and no key: the graveyard (`:graveyard`), the
 activity monitor (`:activity`), `:filetype` and `:chmod`. Bind the ones you use
-with `map <KEY> command`. `spyc --print-config` prints a config file that has
-examples for the first two.
+with a `command` line, as `A` and `^Y` in the example do. `spyc --print-config`
+prints a config file that has examples for the first two.
 
 ## What only your own files can bind
 
