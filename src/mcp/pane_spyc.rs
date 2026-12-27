@@ -28,53 +28,68 @@ use crate::pane::jar::{Whose, place};
 /// the 5 s its loop has to give one.
 const HOLDS_WAIT: Duration = Duration::from_secs(6);
 
-/// The spyc that has the pane `env` describes, whose agent runs in `cwd`;
-/// `None` while none does, or none can be told to.
-pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
+/// Why no spyc was taken for a pane.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Unfound {
+    /// None that answers has it.
+    #[default]
+    NoSpyc,
+    /// The jar runs and didn't answer in time, so which one has it isn't known.
+    SilentJar,
+}
+
+/// The spyc that has the pane `env` describes, whose agent runs in `cwd`; an
+/// error while none does, or none can be told to. The jar is asked once: each
+/// asking may take its whole wait, and an agent waits 10 s or so for a server
+/// to start.
+pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Result<UnixStream, Unfound> {
     let pane = env.pane_id.as_deref();
     let holds = |sock: &Path| pane.is_some_and(|pane| holds_pane(sock, pane));
     let jar = env.jar.as_deref();
-    let whose = jar.map(crate::pane::jar::whose);
-    let silent = matches!(&whose, Some(Err(_))) && jar.is_some_and(|jar| !place::gone(jar));
-    if let (Some(Err(e)), Some(jar)) = (&whose, jar) {
+    let asked = jar.map(crate::pane::jar::whose);
+    let silent = matches!(&asked, Some(Err(_))) && jar.is_some_and(|jar| !place::gone(jar));
+    if let (Some(Err(e)), Some(jar)) = (&asked, jar) {
         let jar = jar.display();
         mcp_log(&format!("stdio: no answer from the jar {jar}: {e:#}"));
     }
+    let whose = asked.and_then(Result::ok);
+    let program = whose.as_ref().and_then(|whose| whose.runs);
     // A jar that isn't the pane's is another pane's, passed on, where the spyc
     // that has the pane named runs in it; or it is the program's own, and the
     // pane the one its spyc runs in, whose spyc would act in its own project.
-    let another = jar.zip(pane).is_some_and(|(jar, pane)| {
-        let said = whose.as_ref().and_then(|whose| whose.as_ref().ok());
-        isnt_the_panes(said, jar, pane)
-    });
-    let takes = |sock: &Path| holds(sock) && (!another || runs_in(sock, jar));
+    let another =
+        (jar.zip(pane)).is_some_and(|(jar, pane)| isnt_the_panes(whose.as_ref(), jar, pane));
+    let takes = |sock: &Path| (!another || runs_in(sock, program)) && holds(sock);
+    let answered = whose.is_some();
+    if let Some(owner) = whose.and_then(|whose| whose.owner)
+        && has_pane(&owner, env, program, &holds)
+    {
+        mcp_log(&format!("stdio: the pane's jar names {}", owner.display()));
+        return reach(&owner).map_err(|e| {
+            mcp_log(&format!("stdio: {} is not reached: {e}", owner.display()));
+            Unfound::NoSpyc
+        });
+    }
     // A jar that answers and names no owner may have left the launching spyc,
     // and that spyc's pid may be another's now: it is asked. So it is when the
     // owner named hasn't the pane, or the jar doesn't answer, but for the pane's
     // own jar once that has gone.
-    let unowned = match whose.map(|whose| whose.map(|whose| whose.owner)) {
-        Some(Ok(Some(owner))) if has_pane(&owner, env, &holds) => {
-            mcp_log(&format!("stdio: the pane's jar names {}", owner.display()));
-            return reach(&owner)
-                .inspect_err(|e| {
-                    mcp_log(&format!("stdio: {} is not reached: {e}", owner.display()));
-                })
-                .ok();
-        }
-        Some(Ok(_)) => true,
-        Some(Err(_)) => silent || another,
-        None => false,
-    };
+    let unowned = answered || silent || another;
     if let Some(sock) = &env.sock {
         mcp_log(&format!("stdio: trying env socket {}", sock.display()));
         if (!unowned || takes(sock))
             && let Ok(stream) = reach(sock)
         {
             mcp_log("stdio: connected via env socket, proxying");
-            return Some(stream);
+            return Ok(stream);
         }
     }
-    pane.and_then(|_| discover_spyc(cwd, &takes))
+    let unfound = if silent {
+        Unfound::SilentJar
+    } else {
+        Unfound::NoSpyc
+    };
+    pane.and_then(|_| discover_spyc(cwd, &takes)).ok_or(unfound)
 }
 
 /// Whether the jar at `jar` isn't `pane`'s: `whose`, its answer, says so, or its
@@ -91,20 +106,25 @@ fn named_for(jar: &Path, pane: &str) -> bool {
     jar.file_stem().and_then(|name| name.to_str()) == Some(&*place::short_name(pane))
 }
 
-/// Whether `owner`, the spyc that owns the jar `env` names, has the pane
-/// `env` describes. The spyc that [`launched`] the agent does, or answers that
+/// Whether `owner`, the spyc that owns the jar `env` names, which runs
+/// `program`, has the pane `env` describes. The spyc that [`launched`] the agent does, or answers that
 /// the pane has moved; another is asked. One that says no may be a spyc whose
 /// pane the launching spyc runs in, its jar passed on to a tab with none of its
 /// own by an earlier spyc. Or the jar is the tab's own and the pane isn't: a
 /// tab spyc gives no id, in a spyc run in another's pane, names that pane. The
 /// launching spyc holds the pane named in both, and runs in the jar in the
 /// first alone.
-fn has_pane(owner: &Path, env: &PaneEnv, holds: &dyn Fn(&Path) -> bool) -> bool {
+fn has_pane(
+    owner: &Path,
+    env: &PaneEnv,
+    program: Option<u32>,
+    holds: &dyn Fn(&Path) -> bool,
+) -> bool {
     let launcher = env.sock.as_deref();
     env.pane_id.is_none()
         || launched(owner, env)
         || holds(owner)
-        || launcher.is_some_and(|sock| holds(sock) && !runs_in(sock, env.jar.as_deref()))
+        || launcher.is_some_and(|sock| holds(sock) && !runs_in(sock, program))
 }
 
 /// Whether the spyc whose socket is `owner` launched the agent: its socket is
@@ -123,11 +143,9 @@ fn pid_of(sock: &Path) -> Option<u32> {
     name.strip_prefix("mcp-")?.parse().ok()
 }
 
-/// Whether the spyc whose socket is `sock` runs in `jar`, by its pid.
-fn runs_in(sock: &Path, jar: Option<&Path>) -> bool {
-    let program = jar
-        .and_then(crate::pane::jar::shutdown::program_pid)
-        .and_then(|pid| u32::try_from(pid).ok());
+/// Whether the spyc whose socket is `sock` runs in the jar whose program is
+/// `program`, by its pid.
+fn runs_in(sock: &Path, program: Option<u32>) -> bool {
     pid_of(sock).zip(program).is_some_and(|(pid, program)| {
         crate::proc_group::has_ancestor(pid, |above, _| above == program)
     })
@@ -270,7 +288,7 @@ mod tests {
                 context: None,
                 jar: Some(jar.socket.clone()),
             };
-            assert!(spyc_of(&env, project.path()).is_none(), "a spyc was taken");
+            assert!(spyc_of(&env, project.path()).is_err(), "a spyc was taken");
             assert_eq!(jar.met(), 1, "askings of the jar");
         });
     }

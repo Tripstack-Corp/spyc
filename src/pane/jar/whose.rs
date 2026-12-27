@@ -14,6 +14,8 @@ pub struct Whose {
     pane: Option<String>,
     /// What it holds: a pane, a task or a capture.
     is: Option<String>,
+    /// The pid of the program it runs.
+    pub runs: Option<u32>,
 }
 
 impl Whose {
@@ -22,12 +24,14 @@ impl Whose {
             owner: None,
             pane: None,
             is: None,
+            runs: None,
         };
         for (key, value) in fields.into_iter().filter(|(_, v)| !v.is_empty()) {
             match key.as_str() {
                 OWNER_MCP => whose.owner = Some(value.into()),
                 "pane_id" => whose.pane = Some(value),
                 "is" => whose.is = Some(value),
+                "program_pid" => whose.runs = value.parse().ok(),
                 _ => {}
             }
         }

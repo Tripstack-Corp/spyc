@@ -883,16 +883,17 @@ pub fn run(project_root: PathBuf) -> anyhow::Result<()> {
         .unwrap_or_else(|| context::context_path(&project_root));
     if pane.is_some() || jar.is_some() {
         let look = || pane_spyc::spyc_of(&env, &project_root);
-        let start = look().map_or_else(
-            || {
+        let start = match look() {
+            Ok(spyc) => Start::Spyc(spyc),
+            Err(why) => {
                 mcp_log("stdio: no spyc has this pane; reading in place until one does");
                 Start::Alone(Alone {
                     look: &look,
+                    last: Some(why),
                     context: &context,
                 })
-            },
-            Start::Spyc,
-        );
+            }
+        };
         return run_proxy(start, pane, cwd, jar);
     }
     if let Some(sock) = &env.sock {
