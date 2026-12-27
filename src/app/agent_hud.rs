@@ -139,7 +139,7 @@ impl App {
         self.land_agent_hud_update(update, work, Timestamp::now())
     }
 
-    fn land_agent_hud_update(&mut self, update: Update, work: (u64, u64), now: Timestamp) -> bool {
+    pub(super) fn land_agent_hud_update(&mut self, update: Update, work: (u64, u64), now: Timestamp) -> bool {
         let (cols, rows) = self.view.term_size;
         let Some(rect) = self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud else {
             return false;

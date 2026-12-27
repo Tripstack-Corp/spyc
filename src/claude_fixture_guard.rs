@@ -163,6 +163,34 @@ fn the_guard_sees_what_must_not_be_there() {
             "{text}: {seen:?}, not {what}"
         );
     }
+    // Written with an escape, inside JSON in a string, as a key, or over two
+    // fields one after the other.
+    for (what, line) in [
+        ("a token", r#"{"key":"a\nsk-ant-oat01-x"}"#),
+        ("a token", r#"{"key":"a\tghp_abc"}"#),
+        ("a token", r#"{"key":["a\u0020",{"b":"\u0073k-ant-x"}]}"#),
+        ("a token", r#"{"a\nsk-ant-x":1}"#),
+        ("a token", r#"{"key":"{\"in\":\"a\\nsk-ant-x\"}"}"#),
+        ("a token", r#"{"first":"sk","second":"-ant-oat01-x"}"#),
+        ("an address", r#"{"key":"someone\u0040example.com"}"#),
+        ("an address", r#"{"user":"someone@","host":"example.com"}"#),
+        ("a path of a real machine", r#"{"key":"\/Users\/someone"}"#),
+        ("a path of a real machine", r#"{"key":"C:\\src"}"#),
+        (
+            "a path of a real machine",
+            r#"{"key":"{\"in\":\"\\/Users\\/someone\"}"}"#,
+        ),
+        (
+            "long base64",
+            r#"["QmFzZSA2NCBvZiBzb21ldGhpbmcg","dGhhdCBpcyBsb25nIGVub3VnaA=="]"#,
+        ),
+    ] {
+        let seen = found(line);
+        assert!(
+            seen.as_ref().is_some_and(|seen| seen.starts_with(what)),
+            "{line}: {seen:?}, not {what}"
+        );
+    }
     let made_up = r#"{"uuid":"00000000-0000-4000-8000-000000000012","id":"toolu_000017",
         "message":"msg_000003","agentId":"a0000000000000021","task":"id-000020",
         "at":"2026-01-01T12:01:39.000Z","version":"2.1.352","cwd":"/home/user/demo",

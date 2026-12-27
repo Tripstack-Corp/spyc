@@ -40,10 +40,10 @@ const NO_AGENTS: &str = "0 background 0 hooks ✓ mcp --";
 
 /// One situation as recorded, its files' text in memory.
 #[derive(Clone)]
-struct Recorded {
-    hooks: String,
+pub(super) struct Recorded {
+    pub(super) hooks: String,
     /// Each file under the Claude home, by its path from there.
-    files: Vec<(PathBuf, String)>,
+    pub(super) files: Vec<(PathBuf, String)>,
 }
 
 /// The recorded versions, oldest first by name.
@@ -63,7 +63,7 @@ fn versions() -> Vec<PathBuf> {
 }
 
 /// `check` on `situation` of every recorded version.
-fn each(situation: &str, mut check: impl FnMut(&Recorded)) {
+pub(super) fn each(situation: &str, mut check: impl FnMut(&Recorded)) {
     for version in versions() {
         println!("{} {situation}", version.display());
         check(&Recorded::load(&version.join(situation)));
@@ -75,7 +75,7 @@ fn text(path: &Path) -> String {
 }
 
 /// The session id of a session file, from its first record.
-fn session_of(jsonl: &str) -> String {
+pub(super) fn session_of(jsonl: &str) -> String {
     let first: serde_json::Value = serde_json::from_str(jsonl.lines().next().unwrap()).unwrap();
     first["sessionId"].as_str().expect("a sessionId").to_owned()
 }
@@ -105,7 +105,7 @@ impl Recorded {
     }
 
     /// The same with the key `from` called `to`, in every file.
-    fn renamed(&self, from: &str, to: &str) -> Self {
+    pub(super) fn renamed(&self, from: &str, to: &str) -> Self {
         let rename = |text: &str| text.replace(&format!("\"{from}\":"), &format!("\"{to}\":"));
         let renamed = Self {
             hooks: rename(&self.hooks),
@@ -296,7 +296,7 @@ impl Recorded {
 }
 
 /// The state the hook spyc installs for `line`'s event reports.
-fn configured_state(settings: &serde_json::Value, line: &str) -> String {
+pub(super) fn configured_state(settings: &serde_json::Value, line: &str) -> String {
     let payload: serde_json::Value = serde_json::from_str(line).unwrap();
     let event = payload["hook_event_name"].as_str().unwrap_or_default();
     let tool = payload["tool_name"].as_str().unwrap_or_default();
@@ -408,8 +408,8 @@ fn a_forked_session() {
     });
 }
 
-/// Claude Code runs no hook when a turn is interrupted, so the dot stays as
-/// the prompt left it.
+/// Claude Code runs no hook when a turn is interrupted, so by the hooks alone
+/// the dot stays as the prompt left it.
 #[test]
 fn an_interrupted_turn() {
     each("interrupt", |r| {
@@ -420,7 +420,7 @@ fn an_interrupted_turn() {
 }
 
 /// A call allowed, then one refused. Claude Code runs no hook after a refusal,
-/// so the dot stays as the request left it.
+/// so by the hooks alone the dot stays as the request left it.
 #[test]
 fn a_tool_approval_given_and_refused() {
     each("approval", |r| {
@@ -521,8 +521,9 @@ fn a_subagent() {
 }
 
 /// The queued prompt's hook runs as it is queued, before the first turn's
-/// `Stop`, and no other runs as its turn starts: the dot reads done while
-/// that turn works.
+/// `Stop`, and no other runs as its turn starts: by the hooks alone the dot
+/// reads done while that turn works. The session file mends it
+/// (`claude_dots`).
 #[test]
 fn a_queued_prompt() {
     each("queued", |r| {
