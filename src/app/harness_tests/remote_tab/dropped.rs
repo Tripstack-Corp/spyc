@@ -54,6 +54,11 @@ fn pass_on(near: UnixStream, there: &std::path::Path, hello: &Msg) {
         return;
     };
     let _ = proto::write_msg(&mut &far, hello);
+    carry_both(near, far);
+}
+
+/// Carry what `near` and `far` say to each other.
+pub(super) fn carry_both(near: UnixStream, far: UnixStream) {
     let ends = (near.try_clone(), far.try_clone());
     let (Ok(near_too), Ok(far_too)) = ends else {
         return;
