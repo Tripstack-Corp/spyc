@@ -17,7 +17,6 @@ fn a_tab_closed_as_its_lease_ends_ends_its_program() {
 /// with the connection, and the tab taken back is shown stopped as its program
 /// runs.
 #[test]
-#[ignore = "red until a stop lost with a lease leaves the tab as it was"]
 fn a_tab_stopped_as_its_lease_ends_is_shown_as_its_program_is() {
     holds(&[Open, Lapse, CtrlZ]);
 }

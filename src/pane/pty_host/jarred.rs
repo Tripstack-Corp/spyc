@@ -217,10 +217,10 @@ impl PtyHost {
         }
     }
 
-    /// Whether its jar has just said that its program was stopped by the spyc
-    /// that had it before. Its word is taken once, and a signal sent since is
-    /// later than that.
-    pub fn found_suspended(&mut self) -> bool {
+    /// Whether its program is stopped, once its take-back has found that
+    /// (`jar::kitty_owner`): said once, and never after a signal sent since,
+    /// which is later than that.
+    pub fn found_suspended(&mut self) -> Option<bool> {
         use std::sync::mpsc::TryRecvError;
         let said = self
             .suspended
@@ -229,7 +229,7 @@ impl PtyHost {
         if !matches!(said, Some(Err(TryRecvError::Empty))) {
             self.suspended = None;
         }
-        said == Some(Ok(true))
+        said.and_then(Result::ok)
     }
 
     /// Whether [`Self::found_suspended`] still waits for its jar's word.

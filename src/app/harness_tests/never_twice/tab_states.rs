@@ -132,6 +132,51 @@ fn a_tab_whose_stop_never_went_says_it_runs() {
     });
 }
 
+/// A tab shown stopped, its jar letting spyc go: taken back it is shown as its
+/// program is, whether the stop went through, was lost with the connection, or
+/// was lost once its jar had been told of it.
+#[test]
+fn a_tab_shown_stopped_as_its_lease_ends_is_shown_as_its_program_is() {
+    for (stops, told) in [(true, true), (false, false), (false, true)] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let program_run = marks(dir.path());
+            let (first, _) = tab_noting_its_pid(&mut app, dir.path(), &program_run);
+            let _ends = Ends(vec![first]);
+            if stops {
+                ctrl_z(&mut app);
+                eventually("the program to stop", || stopped(program(first)));
+            } else {
+                tabs(&mut app).active_info_mut().suspended = true;
+            }
+            if told {
+                tabs(&mut app)
+                    .active()
+                    .host
+                    .tell_jar(&[("suspended", "yes")]);
+                says_suspended(&mut app, "yes");
+            }
+            super::super::jar_start::lapse(&mut app);
+            assert!(app.retake_lapsed_tabs());
+            land(&mut app);
+            app.state.flash = None;
+            eventually("a look at the program", || {
+                app.settle_stopped_programs();
+                !tabs(&mut app).active().host.awaits_its_jars_word()
+            });
+            let said = app.flash_text().unwrap_or_default().to_owned();
+            assert_eq!(
+                tabs(&mut app).active_info().suspended,
+                stops,
+                "told: {told}"
+            );
+            assert_eq!(stopped(program(first)), stops, "premise: the program");
+            assert_eq!(said.contains("still runs"), !stops, "it says {said:?}");
+        });
+    }
+}
+
 /// `^z` in a tab whose jar is still starting: there is no program to stop yet,
 /// and once one runs the tab says so.
 #[test]

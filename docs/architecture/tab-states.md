@@ -140,7 +140,7 @@ refused.
 | the restart's kill | 8 to told | `end_held` |
 | the program ends | 4, 5 or 6 to 9 or 10 | `try_harvest_exit_status`; its label, `mark_exited`. A task's end is seen the same, where the tab it was had read it (`PtyHost::drain`) |
 | the jar goes, no exit seen | 4, 5 or 6 to 14 | `src/pane/jar/link.rs` |
-| `^z` | 4 to 6 and back | `toggle_pane_suspend`, then `Effect::SignalPane`, which puts the mark back when the signal fails |
+| `^z` | 4 to 6 and back | `toggle_pane_suspend`, then `Effect::SignalPane`, which puts the mark back when the signal fails. One that went with its lease is mended as the tab lands, and spyc says so: the mark is then as the program is (`App::settle_stopped_programs`) |
 | the jar ends the lease | 4, 5 or 6 to 7 | `retake_lapsed_tabs` |
 | a message of a kind spyc doesn't know | 4 to 13 | SPYC-TRAP `jar-client-rule` |
 | `^a x` | 2 to 14, to 15 | `drop_active_tab`; a start no tab waits for, `end_unwanted_start`. With the lease over and not yet seen, the program is ended in its jar all the same, or named with it (`PtyHost::let_go_by`) |
@@ -162,8 +162,8 @@ refused.
   they would reach a program that has since drawn a prompt they weren't typed
   for.
 - **The save doesn't say that a program is stopped.** The jar is told before
-  the signal goes, and a spyc that takes the tab back asks the jar
-  (`App::settle_stopped_programs`).
+  the signal goes, and a spyc that takes the tab back asks the jar, then the
+  program itself (`App::settle_stopped_programs`).
 
 ## What can't be
 

@@ -848,7 +848,10 @@ pub(super) fn take(
     }
     // Asked once this spyc owns the jar: who turned the kitty flags on, and
     // whether its program was stopped.
-    let (kitty_owner, suspended, kitty_wake) = ask_jar(socket);
+    let (kitty_owner, suspended, kitty_wake) = ask_jar(
+        socket,
+        (child_pid != 0 && far.is_none()).then_some(child_pid),
+    );
     Ok(Jarred {
         adoption: Some(Adoption {
             snapshot,
@@ -862,13 +865,15 @@ pub(super) fn take(
 }
 
 /// Ask the jar at `socket` which process group turned the kitty keyboard
-/// flags on, and whether its program was stopped, on a thread of its own: a jar busy for seconds (parked in an
-/// upgrade) holds nothing up, and its answer lands in the pane when it comes,
+/// flags on, and whether its program, `program` when it runs here, is stopped,
+/// on a thread of its own: a jar busy for seconds (parked in an upgrade) holds
+/// nothing up, and its answer lands in the pane when it comes,
 /// the pane woken for it once it has one (the [`super::KittyWake`]). A jar
 /// that doesn't describe itself within its own bound, or a thread that can't
 /// start, leaves the answer closed with nothing sent: no answer.
 fn ask_jar(
     socket: &Path,
+    program: Option<u32>,
 ) -> (
     super::KittyOwnerAnswer,
     super::SuspendedAnswer,
@@ -882,8 +887,8 @@ fn ask_jar(
         .name("jar-kitty-owner".into())
         .spawn(move || {
             if let Ok(fields) = super::place::describe(&socket) {
-                let _ = stopped_tx.send(super::kitty_owner::suspended_in(&fields));
                 let _ = tx.send(super::kitty_owner::kitty_owner_of(&fields));
+                let _ = stopped_tx.send(super::kitty_owner::stopped(&fields, program));
             }
             drop((tx, stopped_tx));
             if let Some(wake) = woken.get() {

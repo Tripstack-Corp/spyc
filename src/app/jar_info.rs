@@ -58,23 +58,38 @@ impl App {
 }
 
 impl App {
-    /// Mark each tab and task taken back whose jar says that its program was
-    /// stopped (`^z`, `:pause`) as stopped. Whether any was.
+    /// Show each tab and task taken back as its program was found: stopped
+    /// (`^z`, `:pause`) or not. A stop sent as the old connection ended may
+    /// have gone nowhere, and is then said to have. Whether any changed.
     pub(crate) fn settle_stopped_programs(&mut self) -> bool {
         let mut any = false;
+        let mut run = Vec::new();
         for (_, tabs) in self.runtime.every_tab_set_mut() {
             for entry in tabs.tabs_mut() {
-                if entry.pane.host.found_suspended() && !entry.pane.is_closed() {
-                    entry.info.suspended = true;
+                if let Some(stopped) = entry.pane.host.found_suspended()
+                    && !entry.pane.is_closed()
+                    && entry.info.suspended != stopped
+                {
+                    entry.info.suspended = stopped;
                     any = true;
+                    run.extend((!stopped).then(|| entry.info.shown_label()));
                 }
             }
         }
         for task in &mut self.runtime.background_tasks.tasks {
-            if task.host.found_suspended() && matches!(task.status, TaskStatus::Running) {
-                task.paused = true;
+            if let Some(stopped) = task.host.found_suspended()
+                && matches!(task.status, TaskStatus::Running)
+                && task.paused != stopped
+            {
+                task.paused = stopped;
                 any = true;
+                run.extend((!stopped).then(|| format!("task #{}", task.id)));
             }
+        }
+        if !run.is_empty() {
+            let run = run.join(", ");
+            self.state
+                .flash_error(format!("{run} not stopped: the program still runs"));
         }
         any
     }

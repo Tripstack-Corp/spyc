@@ -154,10 +154,12 @@ setting alike: nothing decides what a build does by its version
   nothing after the `CONT`, whoever sends them (`^z`, `:pause`, `:fg`). A take-back
   asks for the word on the thread that asks who turned the kitty flags on, so
   a busy jar holds up no tab, and `App::settle_stopped_programs` marks the
-  tab or task. A spyc killed between the word and the signal, somebody else's
-  `CONT` or an older spyc's, which clears no word, leaves a program that runs shown
-  as stopped: one `^z` mends it. The other order would show a stopped one
-  as running, which takes two, and would let typed keys go to it.
+  tab or task. A jar's `yes` is checked against the program's process group,
+  given 500 ms to stop: a spyc killed between the word and the signal, a
+  connection that ended there, somebody else's `CONT` or an older spyc's, which
+  clears no word, leaves a program that runs. With nothing to check by the word
+  stands. The other order would show a stopped one as running, which takes two
+  `^z`, and would let typed keys go to it.
 - **A `!` capture runs in a jar too** (S2c, `src/app/capture_starts.rs`),
   started off the loop as a tab's is: the capture opens on a stand-in host
   that prints nothing, and the jar's host takes its place when it lands, in

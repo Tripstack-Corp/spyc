@@ -118,3 +118,35 @@ fn a_task_whose_jar_ended_its_lease_is_taken_back() {
             .shutdown(std::time::Duration::from_millis(500));
     });
 }
+
+/// A task shown paused whose pause was lost with its jar's connection reads as
+/// running once it is taken back.
+#[test]
+fn a_task_whose_pause_was_lost_with_its_lease_reads_as_running() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.start_capture(PROGRAM, "x", "x");
+        land(&mut app);
+        app.background_capture();
+        eventually("its first line", || {
+            task_printed(&mut app).contains("before")
+        });
+        let task = &mut app.runtime.background_tasks.tasks[0];
+        task.paused = true;
+        task.host.lapse_jar();
+        eventually("the task is taken back", || {
+            app.drain_background_tasks();
+            app.runtime.background_tasks.tasks[0].jar_start.is_some()
+        });
+        land(&mut app);
+        eventually("a look at the program", || {
+            app.settle_stopped_programs();
+            let host = &app.runtime.background_tasks.tasks[0].host;
+            !host.awaits_its_jars_word()
+        });
+        let task = &mut app.runtime.background_tasks.tasks[0];
+        assert!(!task.paused, "shown paused as its program runs");
+        task.host.shutdown(std::time::Duration::from_millis(500));
+    });
+}

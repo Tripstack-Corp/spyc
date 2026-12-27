@@ -14,13 +14,32 @@ pub type KittyOwnerAnswer = std::sync::mpsc::Receiver<Option<u32>>;
 /// The key an owner sets, to `yes`, while it has the jar's program stopped.
 pub(super) const SUSPENDED: &str = "suspended";
 
-/// Where the jar's word lands on whether its program was stopped. Closed with
+/// How long a stop its jar has sent may take to show in the program.
+const STOP_SHOWS: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Where the answer lands on whether the program is stopped. Closed with
 /// nothing sent: no answer.
 pub type SuspendedAnswer = std::sync::mpsc::Receiver<bool>;
 
-/// Whether `fields`, a jar's description, say that its program was stopped.
-pub(super) fn suspended_in(fields: &[(String, String)]) -> bool {
-    fields.iter().any(|(k, v)| k == SUSPENDED && v == "yes")
+/// Whether the program of the jar `fields` describes is stopped. The jar has
+/// that from the spyc that sent the stop, told first, and the stop may have
+/// been lost with that spyc's connection: where the program runs here, its
+/// group led by `program`, a `yes` is what a look at it finds.
+pub(super) fn stopped(fields: &[(String, String)], program: Option<u32>) -> bool {
+    if !fields.iter().any(|(k, v)| k == SUSPENDED && v == "yes") {
+        return false;
+    }
+    let Some(group) = program else { return true };
+    let until = std::time::Instant::now() + STOP_SHOWS;
+    loop {
+        if crate::proc_group::any_stopped(group) {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 /// The wake of the pane or task, for the thread that asks its jar.

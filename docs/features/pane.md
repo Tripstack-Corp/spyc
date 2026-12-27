@@ -43,8 +43,8 @@ clipboard writes. How it answers:
 - **^a i** pipe inventory file contents to the pane
 - **^z** suspend/resume the pane's program — an agent (claude/codex/…) or any
   other command (`htop`, `vim`, a long build) — with 💤 on the divider while
-  it's stopped. If the program can't be told, the tab stays as it was and spyc
-  says why. Detaching, `:upgrade` and `spyc -r` leave it stopped and the tab
+  it's stopped. If the program can't be told, the tab stays as it was, or goes
+  back to it a moment later, and spyc says so. Detaching, `:upgrade` and `spyc -r` leave it stopped and the tab
   says so when it comes back, so `^z` wakes it. spyc stops it itself rather than passing the key on, because a
   full-screen program ignores a forwarded `^z`. The one exception is a
   **shell** tab (`zsh`, `bash`, `sh`): its `^z` goes to the shell, so job
