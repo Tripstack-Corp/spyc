@@ -50,9 +50,9 @@ Each project has its own columns, tabs, settings and project home.
 ### Open a project
 
 **`Space n`** asks for a directory and opens it as a project. It offers the root of the
-worktree you are in, or else the project home. Inside an archive in a project with no
-home, it offers the directory that holds the archive. `Tab` completes, `~` and `$VAR`
-work, and a relative path starts from the column's directory.
+worktree you are in, or else the project home, or else the column's directory. Inside an
+archive, that last one is the directory that holds the archive. `Tab` completes, `~` and
+`$VAR` work, and a relative path starts from the column's directory.
 
 spyc reads the project's `.spycrc.toml` as if you had started spyc there, and opens its
 `[pane] tabs`. If that list is in the project's own file, spyc asks first.
@@ -164,11 +164,12 @@ in four groups:
 | `/` | Searches |
 | `q` | Closes the board |
 
-Each row has the agent's mark (none under **Nothing new**), its tab's name and where it
-is. `web:2` is tab 2 of the project `web`, and with one project open you see `tab 2`.
-Then come how long it has been so, why, and the git branch it works on. An agent in a
-worktree other than the project's has that too: `feat/login in web-login`. In a narrow
-window the names are cut, then the worktree goes, then the branch.
+Each row has the agent's mark, its tab's name and where it is. Rows under **Nothing
+new**, and rows that say `tab closed` or `ended`, have no mark. `web:2` is tab 2 of the
+project `web`, and with one project open you see `tab 2`. Then come how long it has been
+so, why, and the git branch it works on. An agent in a worktree other than the project's
+has that too: `feat/login in web-login`. In a narrow window the names are cut, then the
+worktree goes, then the branch.
 
 An agent that finishes again before you have looked shows the age of its last finish,
 and keeps the place that its first one gave it.
@@ -395,6 +396,7 @@ For each project:
   and for an agent the one it started in.
 - the active tab, the pane's height and whether the pane had the keyboard
 - the project home and the start directory
+- the directory of column `a`
 - the split, with the directory of column `b` or the file in the preview
 - for each column, the file under the cursor, the picks and the `=` filter. They come
   back when the column opens in the same directory. A pick whose file has gone is
@@ -619,8 +621,9 @@ once this spyc has quit.
 - If a spyc on another machine claimed the session, spyc can't tell whether that one
   still runs. The question names the machine and when it claimed, and `t` takes the
   session anyway. For a claim made after you were asked, `t` asks again.
-- A container that has process ids of its own or no machine id takes its earlier run for
-  another machine's after a restart. `t` is how it gets its session back.
+- A container that has process ids of its own takes its earlier run for another
+  machine's after a restart. One without a machine id does so once the machine has
+  rebooted. `t` is how it gets its session back.
 
 **When you restore a copy,** spyc starts only two kinds of tab by itself:
 
@@ -736,8 +739,8 @@ says which tab, and spyc goes on by itself once the tab has started.
 - `Esc` or `^c`, in the file list or the pane, stops the wait. Nothing has changed then.
 - You can work on meanwhile, but after a key, a paste or a click spyc no longer goes by
   itself. It says which tab has started, and `^d` detaches. What you typed reaches the
-  program you typed it to. `^d` in the file list during the wait makes spyc go by itself
-  again.
+  program you typed it to, even if you typed it just as spyc went. `^d` in the file list
+  during the wait makes spyc go by itself again.
 - spyc also waits for a tab you open or restart meanwhile. One that fails to start comes
   along ended. One that you close is waited for until its start has given up, which is
   mostly at once.
@@ -758,17 +761,18 @@ one that you closed while it was starting.
   and doesn't refuse.
 - **A tab runs outside a jar.** spyc names it, with its project if that is another one.
   This includes an `[exited ?]` tab outside a jar while its program may still run. Close
-  the tab first. A tab whose program has ended doesn't count.
+  the tab first. A tab whose program has ended doesn't count. From its own jar `^d`
+  doesn't refuse for this.
 - **A Claude isn't back in its conversation yet.** After `^a R` or `spyc -r`, spyc types
   `/resume` about two seconds after Claude starts, and presses `Enter` again while
   Claude hasn't taken it. That takes 8 seconds or so at most. Try again a moment later.
   From its own jar `^d` doesn't refuse for this.
 - **spyc can't save the session or start its jar.**
 
-`:upgrade` refuses for the same reasons, and for the first three in a session's own jar
-too, since it restarts spyc. In its own jar it gives up after 12 seconds on a restored
-Claude that still hasn't started. If that Claude starts later, type its `/resume`
-yourself.
+`:upgrade` refuses for the same reasons. In a session's own jar it does so too, since it
+restarts spyc, but it has no jar to start there. In its own jar it gives up after 12
+seconds on a restored Claude that still hasn't started. If that Claude starts later,
+type its `/resume` yourself.
 
 ### If the new jar is slow to answer
 
@@ -779,9 +783,9 @@ pid, and says that `^C` stops waiting.
 - `^C`, or a signal to end, stops the wait. spyc says that the jar still runs, or that
   it can't tell, and that `spyc attach NAME` reaches it. Then it exits, having started
   nothing.
-- If other users can write in the folder that the jar's socket is in, spyc won't connect
-  through it. The message says that instead, and spyc goes on once you close the folder
-  to them.
+- If other users have access to the folder that the jar's socket is in, spyc won't
+  connect through it. The message says that instead, and spyc goes on once only you have
+  access (`chmod 700`).
 - If the jar doesn't take the new spyc, or another session has the name by then, spyc
   says so and exits, having started nothing. Your tabs run on, and `spyc -r` brings the
   session back.
@@ -798,13 +802,14 @@ You needn't have detached first. If you closed the window that spyc ran in, or i
 connection dropped, `spyc attach` takes the session over with its programs untouched. A
 program that ended meanwhile isn't started again.
 
-What you type while `spyc attach` looks for the session or asks you something is
-dropped. From then on it reaches spyc once that is ready.
+Wait for spyc to show before you type. A line you type while `spyc attach` still looks
+for the session can answer its next question, and anything left over is dropped as it
+connects. What you type after that reaches spyc once it is ready.
 
 If no session is running, `spyc attach` says so and what to do:
 
-- `spyc -r`, when a saved session's programs still run in their jars or can be started
-  again, as after a reboot
+- `spyc -r`, when a saved session's programs can be started again, as after a reboot, or
+  when they still run but the session has no name
 - `spyc`, when nothing is saved.
 
 If you gave a name and that session isn't running, it says that `spyc -r` restores it,
@@ -967,10 +972,10 @@ there.
 
 ### If the session doesn't answer during an upgrade
 
-- **The spyc is restarting for an upgrade.** `spyc attach` waits for as long as that
-  takes. It says so after 20 seconds, and `^C` stops the wait. It looks again just
-  before it attaches, so this also holds for a restart that begins while you answer its
-  question or while `-d` takes the session.
+- **The spyc is restarting for an upgrade.** `spyc attach` says so and waits for as long
+  as that takes. After 20 seconds it says that the spyc is still restarting. `^C` stops
+  the wait. It looks again just before it attaches, so this also holds for a restart
+  that begins while you answer its question or while `-d` takes the session.
 - **It can't tell why there is no answer.** It says so and waits a while. Then it leaves
   without attaching and asks nothing. Run `spyc attach NAME` again a moment later. The
   same goes when you said yes and the new spyc hasn't come up.
@@ -1003,6 +1008,7 @@ spyc refuses when:
 
 - it is the only project open. `^d` detaches all of spyc.
 - a tab is outside a jar or still starting
+- a Claude isn't back in its conversation yet. Try again a moment later.
 - an editor is open. spyc names its file.
 - a program hasn't read all its input
 
@@ -1029,6 +1035,7 @@ spyc refuses when one of those projects is open here too. It also refuses when t
 session has:
 
 - a tab outside a jar
+- a Claude that isn't back in its conversation yet
 - an editor open
 - a program that hasn't read all its input
 - a copy or other work on files still running
@@ -1053,8 +1060,9 @@ claims and whether it was waiting for you, and the new session answers its next 
 with no error. The project stays here. The new session has a copy of the project with
 only that tab, so `spyc attach NAME` shows the tab where it was.
 
-spyc doesn't move a tab that is outside a jar, that is still starting or has ended, or
-whose program hasn't read all its input.
+spyc doesn't move a tab that is outside a jar, that is still starting or has ended,
+whose Claude isn't back in its conversation yet, or whose program hasn't read all its
+input.
 
 **`:attach tab NAME`** brings that session's tabs into the project you are in, after
 your own, and the session ends. It asks first as `:attach project` does. It only takes a
@@ -1068,7 +1076,8 @@ background tasks and a running `!` command. While something would end, they warn
 and say that `^d` detaches and keeps everything running when it would. They also ask
 while a copy, a move or other work on files is running, since it would be cut short. An
 open editor is named too, and `:q` then asks even if nothing else is running. If an
-archive has pending changes, the warning names only those.
+archive has pending changes, the warning names those instead of the open editor and the
+running programs.
 
 spyc asks each program to end, and kills it if it hasn't after a moment. It does the
 same for a program that is still starting or being taken back, and says so on the

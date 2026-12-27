@@ -54,9 +54,10 @@ The keyboard stays where it was, and `^a j` and `^a k` do nothing while you are 
 spyc keeps `^a` and `^w` for itself, so a program in the pane doesn't get them as you
 type them. These send them on:
 
-- **`^a ↓`** sends a plain `^a`. Claude has keys that start with it.
-- **`^w ^w`** or **`^w ↓`** sends a plain `^w`, which deletes a word in a shell and in
-  most agents.
+- **`^a ↓`** sends a plain `^a`. Claude uses that key itself, for example to expand
+  notes.
+- **`^w ^w`** or **`^w ↓`** sends a plain `^w`, which deletes a word in a shell or in an
+  agent's prompt.
 - **`^a Esc`** sends a plain `Esc`, on any terminal. Use it to interrupt a working
   Claude when spyc has blocked your `Esc`
   ([Claude's vim mode and `Esc`](agents.md#claudes-vim-mode-and-esc)).
@@ -84,11 +85,12 @@ and a program in it can't write to your clipboard with OSC 52. How the pane answ
 
 ## Send files to the pane
 
-These keys act on your picks, or on the file under the cursor when you have none.
+- **`^a s`** types the paths of your picks into the pane.
+- **`^a P`** sends what is in your picks.
+- **`^a i`** sends what is in the files of your inventory: those you picked there, or
+  all of them.
 
-- **`^a s`** types their paths into the pane.
-- **`^a P`** sends what is in them.
-- **`^a i`** sends what is in the files of your inventory.
+Without picks, `^a s` and `^a P` use the file under the cursor.
 
 ### How paths are written
 
@@ -169,8 +171,8 @@ what a tool acted on.
 
 ### Report a state from a script
 
-A shell tab has no mark until a program in it reports a state. Any program can, with the
-escape sequence `OSC 7501`. This one turns its tab red:
+A shell tab has no mark until you start an agent in it or a program in it reports a
+state. Any program can, with the escape sequence `OSC 7501`. This one turns its tab red:
 
 ```sh
 printf '\e]7501;state=blocked:kind=permission\e\\'
@@ -211,8 +213,8 @@ copies into your projects, which you can delete by hand
 spyc uses the best source it has:
 
 1. The agent's own reports, through spyc's hooks and its `report_status` tool. Claude
-   and Codex report everything. Antigravity reports part of it, and reports done only
-   from `agy` 1.1.10 on.
+   and Codex report nearly everything. Antigravity reports part of it, and reports done
+   only from `agy` 1.1.10 on.
 2. The agent's screen, for a question it can't report, such as Antigravity's permission
    prompt or Codex's approval form.
 3. When the tab last printed something.
@@ -305,9 +307,12 @@ history. `^a v` can't show it, so spyc says to use the program's own view.
 
 ### Read an agent's transcript
 
-Claude Code, Codex and Antigravity save each conversation in a file. From it `^a v` can
-show the conversation itself: what you asked, what the agent answered and the tools it
-called. The title then says `(transcript)` and not `(history)`.
+Claude Code, Codex and Antigravity save each conversation in a file. Codex's are the
+`rollout-*.jsonl` files under `sessions/` in its own directory, `~/.codex` unless
+`CODEX_HOME` says otherwise. Antigravity's are under `~/.gemini/antigravity-cli/`. From
+such a file `^a v` can show the conversation itself: what you asked, what the agent
+answered and the tools it called. The title then says `(transcript)` and not
+`(history)`.
 
 - **Replies** show as Markdown. On a mermaid diagram, `i` shows it in the terminal and
   `o` opens it in your image viewer.
@@ -372,11 +377,14 @@ While older lines are still loading:
 - `g` goes to the oldest line there is, then on to the first message once that has
   loaded, unless you move meanwhile.
 
-Some things are left out, and the view says so:
+In a Claude transcript some things are left out, and the view says so:
 
 - the oldest lines past 100,000
 - a message of more than 16 MiB, with a line in its place that gives its size
 - the rest of a file that is cut short or written over while it loads
+
+For Codex and Antigravity, spyc reads only the last 4 MiB of the file. Older messages
+are left out, and the view doesn't say so.
 
 ### Read Antigravity's reasoning
 
@@ -559,7 +567,8 @@ tab stays as it was.
 ### Close a tab
 
 **`^a x`** closes the tab and ends its program. If the program still runs, spyc asks
-first, and only `y` closes it. A tab whose program has ended closes at once.
+first. `y` closes it, and any other key keeps it. A tab whose program has ended closes
+at once.
 
 A tab marked `[exited ?]` needs more care. Its program closed its terminal but may still
 run:
@@ -612,8 +621,9 @@ offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
 - An agent keeps spyc's tools. A call it makes while no spyc has its tab waits for one.
   If none comes, the call fails and the agent's connection stays.
 - spyc waits for a jar that is busy or stopped for as long as it runs, and the tab says
-  so. A `!` command or a background task whose jar let spyc go is taken back in the same
-  way, and its output goes on from where it stopped.
+  so. A jar lets spyc go when it hasn't heard from it for 10 seconds, as when spyc is
+  suspended. A `!` command or a background task is then taken back in the same way, and
+  its output goes on from where it stopped.
 
 You can quit while tabs are still coming back or starting. The quit ends their programs,
 and the next `spyc -r` starts each tab again. If you restore a session just after you
@@ -633,7 +643,7 @@ only `^a R` starts a tab whose program has ended.
 
 | Label | What it means | What you can do |
 |---|---|---|
-| `[exited N]` | The program ended with that exit code | `^a R` starts it again, without a question |
+| `[exited N]` | The program ended with that exit code | `^a R` starts it again, without a question. So does `:hooks on!` for a Claude tab |
 | `[exit unknown]` | The program ended and spyc couldn't learn how. The tab shows what the jar's record says. A tab that had ended before `^d` or `:upgrade` has this label too | `^a R` starts it again |
 | `[exited ?]` | The program closed its terminal and may still run | See [Close a tab](#close-a-tab) |
 | `[not started]` | The tab couldn't start. It says why | See [When a tab can't start](#when-a-tab-cant-start) |
@@ -654,8 +664,8 @@ long as that takes. No message says that a tab has started before its program ha
   `^a R` or `spyc -r` starts it, and an agent goes back to its conversation.
 - If the jar's socket is missing, as when something cleans `$TMPDIR`, spyc waits for the
   jar to put it back, which takes up to a minute, and says so. After a little over a
-  minute it gives up and starts nothing. It does the same for a jar whose socket and
-  lock file have both gone, since such a jar may be ending. The tab, and a second `^a R`
+  minute it gives up and starts nothing. When the jar's lock file has gone too, the jar
+  may be ending, and spyc gives up after 20 seconds. The tab, and a second `^a R`
   meanwhile, say that `^a R` starts it again once its jar can be reached. While the tab
   still has its own connection to the jar, spyc ends the program over that.
 
@@ -668,7 +678,7 @@ long as that takes. No message says that a tab has started before its program ha
 
 If the jar's connection closes before spyc sees the program end, nothing starts, and the
 tab says so. Another spyc may have started the program again by then, so the tab can't
-be restarted. Once the jar has gone the tab reads `[jar lost]`, and `^a R` and
+be restarted. Once the jar has gone the tab reads `[jar lost]`. The tab, `^a R` and
 `:hooks on!` give the `kill` that ends what still runs. `^a x` closes the tab. The same
 goes for a restart that was refused because the jar didn't answer, when that jar then
 dies.
@@ -679,9 +689,9 @@ The tab says why, and its label is `[not started]`. What `^a R` does then depend
 program the tab had before:
 
 - **It had none, or spyc saw it end.** `^a R` starts the tab.
-- **It may still run,** as when the tab was restored from a time without jars. `^a R`
-  looks for it first. While it runs, spyc starts nothing and gives the `kill` that ends
-  it. Once it has ended, `^a R` starts the tab. That also holds in a later session.
+- **It may still run,** as when the restored tab ran without a jar. `^a R` looks for it
+  first. While it runs, spyc starts nothing and gives the `kill` that ends it. Once it
+  has ended, `^a R` starts the tab. That also holds in a later session.
 - **Nothing says which program it was.** `^a R` never starts the tab, and the tab says
   that it can't be restarted. Press `^a x` to close it, then `^a c` and give the same
   command.
@@ -771,7 +781,8 @@ the tab, in a later session too.
 - spyc names them only while the program itself still runs. After that, what runs under
   its process group may belong to a later program with the same pid. So `^a R` refuses
   beside it and names no pid. The note that `spyc -r` writes names none either, for the
-  same reason.
+  same reason. If only such a process still runs, the note says that spyc can't tell
+  whether it belongs to the program.
 - If the jar was lost during a restart, or before you answered its question, `^a R` does
   the same. No message says that the program of such a tab still runs, since spyc didn't
   see its end.
@@ -802,8 +813,8 @@ whether to discard their jars.
 leaves out a jar that another spyc has taken or saved since, or whose session a
 `spyc -r` is restoring now, and names the spyc that has it. If you end the jars of a
 session while the list of another `spyc -r` is open and then choose that session there,
-it names each program as ended by another spyc, and starts its tab again. A tab that is
-restored just as another spyc ends its jar says that its program has ended, waits for
+it says that each program ended, not by this spyc, and starts its tab again. A tab that
+is restored just as another spyc ends its jar says that its program has ended, waits for
 the jar to go and starts again.
 
 **Some jars aren't offered,** because they belong to someone:
@@ -984,7 +995,8 @@ it has to. A startup tab does the same with `host` ([details](../config/remote.m
 The divider shows `buildbox:~`: the host, then the directory the program started in.
 
 The program runs in a jar on the host, so it runs on when the connection or spyc ends.
-Its environment is the host's. From this machine it gets only the type of your terminal.
+Its environment is the host's. spyc adds only a terminal type, `xterm-256color` with
+true colour.
 
 Some things don't work for a remote tab:
 
@@ -1010,8 +1022,9 @@ Nothing of a remote tab ever runs on this machine, whatever state it is in.
 If a key you typed is still on its way to the host, or a dropped connection kept it
 back, `^d` and the others ask first or are refused. For a key that is already lost,
 `:detach` says so once, and goes ahead when you type it again. But `:detach tab` always
-refuses while the tab has no connection to its host. spyc can't see whether the program
-has read what reached its jar on the host, so it says nothing about that.
+refuses a tab whose connection has dropped. Use `^d`, then `spyc attach`. spyc can't see
+whether the program has read what reached its jar on the host, so it says nothing about
+that.
 
 ### Quit when a host can't be reached
 
@@ -1081,7 +1094,7 @@ the command on this machine.
 IPv4 address that the pane shows. Type a label to use what it is on. The idea comes from
 [WezTerm's Quick Select](https://wezterm.org/quickselect.html).
 
-- **A lowercase label** copies the text to the clipboard.
+- **A lowercase label** copies the text to the clipboard and closes Quick Select.
 - **An uppercase label** opens it:
   - a **URL** in your system's handler (`open` on macOS, `xdg-open` on Linux)
   - a **path** in the file list: spyc opens a directory, and for a file goes to its
@@ -1099,6 +1112,8 @@ At the bottom of a Codex or Antigravity tab, what you are typing, the line under
 a question about approval get no labels.
 
 ### Add patterns of your own
+
+Add them to `.spycrc.toml`:
 
 ```toml
 [[scan.patterns]]
