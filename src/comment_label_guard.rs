@@ -122,7 +122,7 @@ fn syntax(path: &str) -> Option<Syntax> {
         | "LIBC_SYMBOLS"
         | "binary-size-budgets"
         | "pre-commit" => Some(Syntax::Hash),
-        "py" => Some(Syntax::Python),
+        "py" | "record-claude-fixtures" => Some(Syntax::Python),
         "html" | "in" => Some(Syntax::Markup),
         "a" | "bin" | "gz" | "json" | "jsonl" | "lock" | "md" | "snap" | "tar" | "tsv" | "txt"
         | "zip" | "CHECKSUMS" | "LICENSE-ghostty" | "REQUIRED_ZIG" => None,
