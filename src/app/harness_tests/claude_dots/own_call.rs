@@ -165,3 +165,21 @@ fn an_older_call_in_a_replaced_file_does_not_answer_a_question() {
         assert_eq!(desk.file_to(0, REFUSED), Working);
     });
 }
+
+/// An interruption of another turn, whose line comes after this one's: the call
+/// asked about goes on waiting.
+#[test]
+fn another_turns_interruption_takes_no_question() {
+    on("approval", |desk| {
+        let line = desk.tapes[0].lines.iter().find(|l| l.contains(INTERRUPTED));
+        let [this, other] = ["29", "77"].map(|n| format!("-0000000000{n}\""));
+        let other = line.unwrap().replace(&this, &other);
+        assert_ne!(Some(&other), line);
+        asked(desk);
+        desk.file_to(0, RESULT);
+        asked_again(desk);
+        assert_eq!(desk.file_to(0, CALL), Blocked);
+        assert_eq!(desk.write(0, &[other]), Blocked);
+        assert_eq!(desk.file_to(0, INTERRUPTED), Idle);
+    });
+}
