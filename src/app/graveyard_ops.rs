@@ -261,8 +261,9 @@ impl App {
             GraveyardOutcome::Counted { .. } => {}
             GraveyardOutcome::Archived { archived, failures } => {
                 if failures.is_empty() {
-                    self.state
-                        .flash_info(format!("removed {archived} item(s) (recoverable: gy)"));
+                    self.state.flash_info(format!(
+                        "removed {archived} item(s) (:undo or :graveyard brings them back)"
+                    ));
                 } else {
                     // First failure in the flash; the rest in the debug log.
                     self.state.flash_error(failures[0].clone());

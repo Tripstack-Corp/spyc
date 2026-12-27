@@ -123,8 +123,8 @@ Click a row, or pick it with the arrows and `Enter`, and the target runs as a
 background, `:fg` and the task viewer all work as they do for `!`, and the
 prompt row names the `:make <target>` that does the same. A Makefile that
 make wouldn't pick on its own (a `Makefile` beside a `GNUmakefile`) runs with
-`-f`. A target name is the Makefile's text, so it is quoted for the shell as
-one word.
+`-f`, and its rows say so: `:make -f Makefile <target>`. A target name is the
+Makefile's text, so it is quoted for the shell as one word.
 
 Type to filter the menu: every character but `?` goes to a filter the title
 shows (`make · Makefile · che`), and the menu keeps only the targets whose

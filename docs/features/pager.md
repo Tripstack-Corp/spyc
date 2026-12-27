@@ -38,7 +38,7 @@ spyc.
   repeat in / against the search direction (vim/less semantics)
 - **:N** jump to line N
 - **l** toggle line numbers (on by default)
-- **w** toggle whitespace markers (·, ↲, $) — including a `→` marker
+- **w** toggle whitespace markers (·, ^M, $) — including a `→` marker
   on each tab, which moves nothing.
 - **Tabs** are drawn as spaces and copied as tabs, so a recipe out of a
   Makefile pastes as one: with `y`, a selection or a drag. A selection that

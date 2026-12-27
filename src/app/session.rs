@@ -58,8 +58,8 @@ impl EditedHistory {
 
     const fn title(self) -> &'static str {
         match self {
-            Self::Shell => "history — j/k move, i edit, Enter run, ^D delete, q close",
-            Self::Command => ": history — j/k move, i edit, Enter run, ^D delete, q close",
+            Self::Shell => "history — j/k move, i edit, Enter run, ^D delete, Esc close",
+            Self::Command => ": history — j/k move, i edit, Enter run, ^D delete, Esc close",
         }
     }
 

@@ -223,7 +223,7 @@ pub enum ImageOutcome {
 pub fn open_image_file(op: ImageOpenOp, picker: Option<Picker>) -> ImageOutcome {
     let ImageOpenOp { path, cols, rows } = op;
     let Some(picker) = picker else {
-        return ImageOutcome::Failed(no_protocol_reason());
+        return ImageOutcome::Failed(no_protocol_reason(Some(FILE_ELSEWHERE)));
     };
     match std::fs::metadata(&path) {
         Ok(md) if md.len() > MAX_IMAGE_BYTES => {
@@ -264,7 +264,7 @@ pub fn show_image_bytes(op: ImageBytesOp, picker: Option<Picker>) -> ImageOutcom
         rows,
     } = op;
     let Some(picker) = picker else {
-        return ImageOutcome::Failed(no_protocol_reason());
+        return ImageOutcome::Failed(no_protocol_reason(None));
     };
     match build_view(&bytes, &picker, cols, rows) {
         Ok((protocol, ext, dims)) => ImageOutcome::Viewed {
@@ -333,7 +333,7 @@ pub fn open_transcript_image(op: TranscriptImageOpenOp, picker: Option<Picker>) 
         rows,
     } = op;
     let Some(picker) = picker else {
-        return ImageOutcome::Failed(no_protocol_reason());
+        return ImageOutcome::Failed(no_protocol_reason(None));
     };
     let bytes = match crate::state::transcript_images::load(&path, &entry) {
         Ok(b) => b,
@@ -467,11 +467,20 @@ pub fn write_viewer_file(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Why nothing can be shown inline, with the way out. Shared so the mermaid and
-/// file paths give the same answer to the same terminal limitation.
-pub fn no_protocol_reason() -> String {
-    "terminal has no image protocol (use `o` to open externally)".to_string()
+/// Why nothing can be shown inline, with the way out where there is one.
+/// Shared so every path gives the same answer to the same terminal limitation.
+pub fn no_protocol_reason(way_out: Option<&str>) -> String {
+    let reason = "terminal has no image protocol";
+    way_out.map_or_else(|| reason.to_string(), |way| format!("{reason} ({way})"))
 }
+
+/// The way out for a file: `o` in the list is a mask's key, and no other opens
+/// a picture elsewhere.
+const FILE_ELSEWHERE: &str = if cfg!(target_os = "macos") {
+    "`;open %` opens it elsewhere"
+} else {
+    "`;xdg-open %` opens it elsewhere"
+};
 
 /// Extension for the `s` (save) verb, from the *decoded* format.
 const fn ext_for(format: image::ImageFormat) -> &'static str {
