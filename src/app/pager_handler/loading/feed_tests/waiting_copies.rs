@@ -94,7 +94,8 @@ fn a_file_that_fails_with_a_copy_that_waits_says_nothing_was_copied() {
 #[test]
 fn a_copy_whose_view_is_gone_for_good_is_said_to_be_lost() {
     let text = numbered(4_000);
-    let ways: [(&str, fn(&mut App)); 3] = [
+    type Way = (&'static str, fn(&mut App));
+    let ways: [Way; 3] = [
         ("q in a view that isn't kept", |app| {
             app.view.project_mut().pager.as_mut().unwrap().no_history = true;
             keys(app, "q");

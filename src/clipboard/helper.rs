@@ -2,9 +2,9 @@
 //! helper has ended well, or, for one that stays to serve the text as an X11
 //! helper can, once it has read the last byte. No clock decides either.
 //!
-//! So a helper that never reads never has it. It runs on until the next copy or
-//! the end of spyc, which end it: copies take their turn ([`Copies`]), and the
-//! clipboard keeps the newest. A helper runs in a process group of its own, so
+//! So a helper that never reads never has it. It runs on until the next copy,
+//! which ends it, or the end of spyc: copies take their turn ([`Copies`]), and
+//! the clipboard keeps the newest. A helper runs in a process group of its own, so
 //! a script ends with the programs it runs, and none of them is left to take
 //! the start of a text for all of it.
 
@@ -18,9 +18,11 @@ use std::time::Duration;
 /// Between two looks at a helper: soon after it starts, later less often.
 const FIRST_LOOK: Duration = Duration::from_millis(2);
 const LAST_LOOK: Duration = Duration::from_millis(50);
+/// At one that has read all and stays, perhaps for hours.
+const LAST_LOOK_ONCE_READ: Duration = Duration::from_secs(60);
 
-/// How long the end of spyc waits for a helper to read what it is still being
-/// sent, then for one that didn't to be ended.
+/// How long the end of spyc waits for a helper to read its text, then for one
+/// that didn't to be ended.
 const AT_THE_END: Duration = Duration::from_millis(300);
 
 /// The copies under way.
@@ -34,10 +36,10 @@ pub struct Copies {
 struct State {
     /// The number of the newest copy. An older one gives up.
     newest: u64,
-    /// A helper runs that hasn't got its text yet.
+    /// A helper runs.
     at_work: bool,
-    /// The copies whose text isn't all in a helper's pipe yet.
-    unsent: usize,
+    /// The copies whose helper hasn't read all of its text.
+    unread: usize,
     /// spyc ends.
     ending: bool,
 }
@@ -46,7 +48,7 @@ struct State {
 pub struct Copying {
     copies: Arc<Copies>,
     number: u64,
-    unsent: bool,
+    unread: bool,
     at_work: bool,
 }
 
@@ -76,30 +78,32 @@ impl Copies {
         let mut number = 0;
         self.note(|state| {
             state.newest += 1;
-            state.unsent += 1;
+            state.unread += 1;
             number = state.newest;
         });
         Copying {
             copies: Arc::clone(self),
             number,
-            unsent: true,
+            unread: true,
             at_work: false,
         }
     }
 
     /// A copy is made without a helper: it takes the place of any other.
-    pub fn overtake(&self) {}
+    pub fn overtake(&self) {
+        self.note(|state| state.newest += 1);
+    }
 
     /// spyc ends: give a helper that reads the time to get all of its text, and
-    /// end one that doesn't, lest it takes the part it was sent for the whole.
-    /// Whether a text was lost.
+    /// end one that hasn't been sent it all, lest it takes the part it has for
+    /// the whole. Whether a helper hasn't read its text.
     pub fn end(&self) -> bool {
-        let unsent = |state: &mut State| state.unsent > 0;
+        let unread = |state: &mut State| state.unread > 0;
         let wait = |state| {
-            let waited = self.changed.wait_timeout_while(state, AT_THE_END, unsent);
+            let waited = self.changed.wait_timeout_while(state, AT_THE_END, unread);
             waited.unwrap_or_else(PoisonError::into_inner).0
         };
-        let lost = wait(self.lock()).unsent > 0;
+        let lost = wait(self.lock()).unread > 0;
         self.note(|state| state.ending = true);
         drop(wait(self.lock()));
         lost
@@ -116,7 +120,7 @@ impl Copying {
         self.is_given_up(&self.copies.lock())
     }
 
-    /// Wait until no other helper is being sent a text. `false` if this copy is
+    /// Wait until no other helper runs. `false` if this copy is
     /// given up first.
     fn take_a_turn(&mut self) -> bool {
         if self.at_work {
@@ -135,26 +139,27 @@ impl Copying {
         is_its_own
     }
 
-    /// All of the text is in the helper's pipe.
-    fn is_sent(&mut self) {
-        if std::mem::take(&mut self.unsent) {
-            self.copies.note(|state| state.unsent -= 1);
+    /// The helper has read all of the text.
+    fn is_read(&mut self) {
+        if std::mem::take(&mut self.unread) {
+            self.copies.note(|state| state.unread -= 1);
         }
     }
 
-    /// The helper has the text, or has ended.
+    /// The helper has ended.
     fn is_done(&mut self) {
-        self.is_sent();
+        self.is_read();
         if std::mem::take(&mut self.at_work) {
             self.copies.note(|state| state.at_work = false);
         }
     }
 
-    /// Wait for a change, at most `look`, which is longer the next time.
-    fn wait(&self, look: &mut Duration) {
+    /// Wait for a change, at most `look`, which is longer the next time, up to
+    /// `longest`.
+    fn wait(&self, look: &mut Duration, longest: Duration) {
         let changed = &self.copies.changed;
         drop(changed.wait_timeout(self.copies.lock(), *look));
-        *look = (*look * 2).min(LAST_LOOK);
+        *look = (*look * 2).min(longest);
     }
 }
 
@@ -262,17 +267,15 @@ pub fn run(
             "{prog} exited unsuccessfully: {status}"
         )))
     };
-    let (mut wrote, mut ended, mut look) = (None, false, FIRST_LOOK);
+    let (mut wrote, mut read, mut ended, mut look) = (None, false, false, FIRST_LOOK);
     loop {
         if wrote.is_none() {
             wrote = helper.write_ended();
-            if matches!(wrote, Some(Ok(()))) {
-                copying.is_sent();
-            }
         }
         if !ended && let Some(status) = helper.child.try_wait()? {
-            // Why it failed says more than the write that broke off.
-            if !status.success() {
+            // Why it failed says more than the write that broke off. Another
+            // copy ends an X11 helper: its text is no longer the clipboard's.
+            if !(status.success() || (read && copying.is_given_up_now())) {
                 return failed(status);
             }
             ended = true;
@@ -284,16 +287,11 @@ pub fn run(
                 return Err(e);
             }
             Some(Ok(())) if ended => return Ok(Copied::Taken),
-            Some(Ok(())) if helper.has_read_all() => {
-                copying.is_done();
+            Some(Ok(())) if !read && helper.has_read_all() => {
+                read = true;
+                copying.is_read();
                 taken();
-                let status = helper.child.wait()?;
-                // Another copy ends an X11 helper: that one's text is no longer
-                // the clipboard's.
-                if status.success() || copying.is_given_up_now() {
-                    return Ok(Copied::Taken);
-                }
-                return failed(status);
+                wrote = Some(Ok(()));
             }
             as_it_was => wrote = as_it_was,
         }
@@ -302,12 +300,17 @@ pub fn run(
             (copying.is_given_up(&state), state.ending)
         };
         if given_up {
+            // One that has read its text may not have stored it yet: ended, it
+            // can't do so over a newer one.
             // It has all it needs in its pipe, whether spyc is there or not.
             if !(ending && wrote.is_some()) {
                 helper.end();
             }
             return Ok(Copied::GivenUp);
         }
-        copying.wait(&mut look);
+        copying.wait(
+            &mut look,
+            if read { LAST_LOOK_ONCE_READ } else { LAST_LOOK },
+        );
     }
 }

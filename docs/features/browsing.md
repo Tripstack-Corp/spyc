@@ -279,8 +279,9 @@ Two levels of selection for flexible file management.
 
   spyc says `copying to the clipboard…` and then `yanked`, or `copied` for a
   drag, once the helper has all of the text, or why it doesn't. A helper that
-  never reads it is ended by your next yank, whose text is the one that comes,
-  and as spyc ends, which then says that the last copy is lost.
+  never reads it is ended by your next yank, whose text is the one that comes.
+  If it hasn't read the last yank as spyc ends, spyc says that the copy may not
+  be on the clipboard.
 
 - **Y** remove cursor file from inventory
 - **p** put all inventory files to the current directory

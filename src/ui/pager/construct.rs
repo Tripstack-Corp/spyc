@@ -50,6 +50,7 @@ impl PagerView {
             streaming: false,
             loading: None,
             copy_due: None,
+            copy_asked: None,
             held_keys: None,
             more_above: false,
             top_wanted: None,

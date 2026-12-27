@@ -403,6 +403,8 @@ pub struct ViewState {
     pub(super) theme: Theme,
     /// One-shot full buffer clear/redraw request.
     pub(super) needs_full_repaint: bool,
+    /// The copy last asked for that waits for its file: gone once its view is.
+    pub(super) asked_copy: Option<std::sync::Weak<()>>,
     /// A frame held while the terminal took the last one (#2188), drawn once
     /// it has (`App::settle_terminal`).
     pub(super) frame_owed: bool,
@@ -729,6 +731,7 @@ impl ViewState {
             pager_positions: crate::state::pager_positions::PagerPositions::load(),
             theme,
             needs_full_repaint: false,
+            asked_copy: None,
             frame_owed: false,
             clear_owed: false,
             last_term_title: None,

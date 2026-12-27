@@ -2,6 +2,8 @@
 //! view says what it can't know while they do, as one whose older lines are
 //! still to come does ([`super::above`]).
 
+use std::sync::{Arc, Weak};
+
 use ratatui::text::Line;
 
 use super::above::LOADING_ABOVE;
@@ -467,12 +469,13 @@ impl PagerView {
         }
     }
 
-    /// Whether a copy has to wait for lines still to come, which it then says.
+    /// Whether a copy has to wait for lines still to come, which it then says:
+    /// what lasts as long as the view does.
     /// Once they are in, [`Self::copy_due`] is `what`. A selection waits if it
     /// is to go on to the end, or has the last line in, which may be only the
     /// start of one. One that a key copies ends now, as it does in a view at
     /// rest, so the next key acts on the view.
-    pub fn copy_waits(&mut self, what: Copied) -> bool {
+    pub fn copy_waits(&mut self, what: Copied) -> Option<Weak<()>> {
         let to_the_end = matches!(
             self.loading.as_ref().and_then(|loading| loading.wanted),
             Some(Wanted { to: Goal::End, .. })
@@ -503,7 +506,15 @@ impl PagerView {
         if waits && what == Copied::Selection {
             self.visual = None;
         }
-        waits
+        waits.then(|| {
+            let asked = self.copy_asked.insert(Arc::default());
+            Arc::downgrade(asked)
+        })
+    }
+
+    /// Whether a copy waits, or is due.
+    pub fn awaits_a_copy(&self) -> bool {
+        self.copy_due.is_some() || self.loading.as_ref().is_some_and(|l| l.copy.is_some())
     }
 
     /// Select what `copy` is of, now that it is all in. What was selected till

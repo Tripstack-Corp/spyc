@@ -509,6 +509,9 @@ impl super::App {
                 crate::clipboard::copy(&Arc::new(text), copying, taken)
             });
         }
+        if sent && !local {
+            self.runtime.copies.turns.overtake();
+        }
         match refused {
             _ if sent => Ok(Delivery::Sent),
             _ if local => Ok(Delivery::UnderWay),
@@ -520,6 +523,7 @@ impl super::App {
     /// Copy `text` and say `ok` in `place` once the clipboard has it, or why it
     /// doesn't.
     pub(super) fn copy_and_say(&mut self, text: String, ok: String, place: SaidIn) {
+        self.give_up_waiting_copies();
         let said = match self.deliver_clipboard(text, &ok, place) {
             Ok(Delivery::Sent) => Ok(ok),
             Ok(Delivery::UnderWay) => return self.say_it_copies(place),
@@ -617,7 +621,7 @@ impl super::App {
     pub(super) fn end_copies(&self) {
         if self.runtime.copies.turns.end() {
             crate::stderr_capture::say(
-                "spyc: the last copy is not on the clipboard: its helper didn't read it",
+                "spyc: the last copy may not be on the clipboard: its helper hasn't read it",
             );
         }
     }

@@ -33,7 +33,8 @@ impl App {
         let Some(view) = active_pager_mut!(self) else {
             return Vec::new();
         };
-        if view.copy_waits(Copied::Whole(key)) {
+        if let Some(asked) = view.copy_waits(Copied::Whole(key)) {
+            self.view.asked_copy = Some(asked);
             return Vec::new();
         }
         let (text, what) = if key == 'y' {
@@ -53,7 +54,8 @@ impl App {
         let Some(view) = active_pager_mut!(self) else {
             return Vec::new();
         };
-        if view.copy_waits(Copied::Selection) {
+        if let Some(asked) = view.copy_waits(Copied::Selection) {
+            self.view.asked_copy = Some(asked);
             return Vec::new();
         }
         let Some((text, n, in_block)) = view.visual_yank_text(include_title) else {
@@ -87,7 +89,11 @@ impl App {
     /// it, if the user still has that file before them. Whether the screen
     /// changed.
     pub(crate) fn land_due_copies(&mut self) -> (bool, Vec<Effect>) {
-        let left = self.drop_copies_left_behind();
+        let lost = self.lost_a_copy();
+        let left = self.drop_copies_left_behind() || lost;
+        if left {
+            self.say_left_too_early();
+        }
         let due = active_pager_mut!(self).and_then(|view| view.copy_due.take());
         let mut effects = due.map_or_else(Vec::new, |copy| self.make_due_copy(&copy));
         effects.extend(self.press_due_keys());
@@ -120,7 +126,7 @@ impl App {
     }
 
     /// Give up each copy that waits in a view the user has left, and say so
-    /// there and where they are: made later, it would take the place of what
+    /// there: made later, it would take the place of what
     /// they have copied since. Whether there was one.
     fn drop_copies_left_behind(&mut self) -> bool {
         let active = self.active_pager_ref().map(std::ptr::from_ref);
@@ -131,13 +137,38 @@ impl App {
                 dropped = true;
             }
         });
-        if dropped {
-            match active_pager_mut!(self) {
-                Some(view) => view.say_too(LEFT_TOO_EARLY),
-                None => self.state.flash_error(LEFT_TOO_EARLY),
-            }
-        }
         dropped
+    }
+
+    /// Whether the view is gone whose copy was last asked for and still waited.
+    fn lost_a_copy(&mut self) -> bool {
+        let Some(asked) = self.view.asked_copy.take() else {
+            return false;
+        };
+        if asked.strong_count() == 0 {
+            return true;
+        }
+        let mut waits = false;
+        self.view.each_pager(|view| waits |= view.awaits_a_copy());
+        self.view.asked_copy = waits.then_some(asked);
+        false
+    }
+
+    pub(super) fn say_left_too_early(&mut self) {
+        match active_pager_mut!(self) {
+            Some(view) => view.say_too(LEFT_TOO_EARLY),
+            None => self.state.flash_error(LEFT_TOO_EARLY),
+        }
+    }
+
+    /// The user copies something else, which is newer than any copy that waits.
+    pub(in crate::app) fn give_up_waiting_copies(&mut self) {
+        self.view.asked_copy = None;
+        self.view.each_pager(|view| {
+            if view.drop_copy() {
+                view.flash = Some("nothing was copied: press y again".to_owned());
+            }
+        });
     }
 
     /// Fall-through: scroll / vi-motion / toggles / close / editor handoff.

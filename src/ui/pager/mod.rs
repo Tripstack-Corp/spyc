@@ -315,6 +315,8 @@ pub struct PagerView {
     pub loading: Option<below::Loading>,
     /// The copy that waited for the lines of a load, now that they are in.
     pub copy_due: Option<below::WaitingCopy>,
+    /// Gone with the view, so that who asked for its copy can tell.
+    pub copy_asked: Option<std::sync::Arc<()>>,
     /// The keys that wait for the line the view goes to.
     held_keys: Option<held_keys::HeldKeys>,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).

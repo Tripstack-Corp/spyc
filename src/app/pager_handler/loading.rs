@@ -557,7 +557,7 @@ impl App {
     /// view is gone is dropped, which ends its worker. Whether the screen
     /// changed.
     pub(crate) fn drain_file_loads(&mut self) -> bool {
-        let mut changed = false;
+        let (mut changed, mut left_a_copy) = (false, false);
         let active = self.active_pager_ref().map(std::ptr::from_ref);
         for load in std::mem::take(&mut self.runtime.project_mut().file_loads) {
             let Some(view) = self.view.project_mut().view_of_load(load.id) else {
@@ -575,7 +575,8 @@ impl App {
                         // Keys may not act that were pressed for a view the
                         // user has left.
                         if active != Some(std::ptr::from_ref(view)) {
-                            view.take_due_keys();
+                            let copies = view.holds_a_copy();
+                            left_a_copy |= !view.take_due_keys().is_empty() && copies;
                         }
                     }
                     Err(TryRecvError::Empty) => break false,
@@ -586,12 +587,17 @@ impl App {
                 self.runtime.project_mut().file_loads.push(load);
             }
         }
+        if left_a_copy {
+            self.say_left_too_early();
+        }
         changed
     }
 
     /// Close the view of load `id`, none of whose file could be read, and say
     /// `why`.
     fn close_unread_view(&mut self, id: u32, mut why: String) {
+        // `why` says it, if a copy waited there.
+        self.view.asked_copy = None;
         let is_it = |view: &Option<PagerView>| {
             let loading = view.as_ref().and_then(|view| view.loading.as_ref());
             loading.is_some_and(|loading| loading.id == id)

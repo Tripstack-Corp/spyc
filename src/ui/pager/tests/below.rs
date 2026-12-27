@@ -118,9 +118,9 @@ fn a_selection_with_the_last_line_in_waits() {
         let mut view = loading(false);
         view.enter_visual();
         view.visual_jump_to(last, H);
-        assert_eq!(view.copy_waits(Copied::Selection), waits);
+        assert_eq!(view.copy_waits(Copied::Selection).is_some(), waits);
         view.no_more_below();
-        assert!(!view.copy_waits(Copied::Selection));
+        assert!(view.copy_waits(Copied::Selection).is_none());
         let due = waits.then_some(Copied::Selection);
         assert_eq!(view.copy_due.map(|copy| copy.what), due);
     }
