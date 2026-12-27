@@ -365,7 +365,12 @@ impl World {
             Bg => false,
             NextProject => two,
             CloseProject => two && self.closed.is_none(),
-            Reopen => (self.closed.as_ref()).is_some_and(|(id, _)| *id == app.state.session_id),
+            // Another spyc here is of this process, so its session, open, would
+            // be listed as one that has gone.
+            Reopen => {
+                (self.closed.as_ref()).is_some_and(|(id, _)| *id == app.state.session_id)
+                    && self.other.is_none()
+            }
             Detach | Upgrade | SpycKilled => !self.slots.is_empty(),
             Attach | SwitchSpyc => self.other.is_some(),
             Hold => !self.held,
@@ -614,6 +619,7 @@ impl World {
         let gone = self.app.take().expect("a spyc runs");
         let id = gone.state.session_id;
         self.leave(gone);
+        self.leftovers_go();
         self.app = Some(self.takes_own_session(&name, id));
     }
 
@@ -648,6 +654,7 @@ impl World {
             }
         }
         self.leave(gone);
+        self.leftovers_go();
         let mut next = self.fresh();
         let saved = crate::state::sessions::load_manifests();
         if let Some(mut saved) = saved.into_iter().find(|m| Some(m.id) == id) {

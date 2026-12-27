@@ -200,6 +200,8 @@ impl World {
         if !matches!(app.state.mode, Mode::Prompting(_)) {
             return false;
         }
+        // The pager a finished task is read in keeps its keys.
+        app.clear_pager();
         // Read once a frame has shown the question.
         let read = app.runtime.inputs_read.load(Ordering::SeqCst);
         app.note_frame_drawn(read);
@@ -395,7 +397,8 @@ impl World {
     /// The question whether to leave with input unread, answered `y`: what it
     /// says may be lost the user was told of.
     fn leaves_input_unread(&mut self) -> bool {
-        let Some(question) = self.app().question_up() else {
+        let Some(crate::app::unseen_ends::QuestionUp::Says(question)) = self.app().question_up()
+        else {
             return false;
         };
         for slot in &mut self.slots {
@@ -465,7 +468,9 @@ impl World {
         };
         self.sessions += 1;
         let name = format!("MOVED{}", self.sessions);
-        let info = &jar_start::tabs(app).tabs()[index].info;
+        let entry = &jar_start::tabs(app).tabs()[index];
+        let slot = entry_slot(entry).expect("a tab of the order's");
+        let info = &entry.info;
         let (id, owner) = (info.id.clone(), info.claim_owner.clone());
         let moved = {
             let _step = crate::handover_fault::step();
@@ -475,6 +480,7 @@ impl World {
             app.let_tab_go(&id, owner, &name);
             moved.id
         };
+        self.slots[slot].landed = false;
         self.other = Some(self.takes_own_session(&name, Some(moved)));
     }
 
@@ -538,14 +544,14 @@ impl World {
     fn jar_killed(&mut self) {
         let n = self.front().expect("a tab").slot;
         let socket = self.active_socket();
-        let jar = jar_says(&socket, "pid")
-            .expect("the jar runs")
-            .parse()
-            .unwrap();
+        self.unseen = true;
+        // It ends by itself as its program does.
+        let Some(jar) = jar_says(&socket, "pid") else {
+            return;
+        };
         let ends = Arc::clone(&jar_start::tabs(self.app()).active().host.closed_atomic);
         self.cut = Some(ends);
-        kill(jar);
+        kill(jar.parse().unwrap());
         self.outlives_its_jar(n);
-        self.unseen = true;
     }
 }

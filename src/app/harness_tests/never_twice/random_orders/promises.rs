@@ -141,7 +141,9 @@ fn words_agree(world: &World) -> Result<(), Broken> {
                 );
                 return broken("a task's words", why);
             }
-            if !running && !t.status.let_go() && pid.is_some() {
+            // One that outlived its jar is said to have lost it.
+            let outlived = pid.is_some() && pid == world.slots[n].outlived;
+            if !running && !t.status.let_go() && pid.is_some() && !outlived {
                 return broken("a task's words", format!("slot {n}: ended, and it runs"));
             }
         }
