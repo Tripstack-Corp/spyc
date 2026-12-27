@@ -127,6 +127,14 @@ fn start_each(root: &Path, env: &[(&str, &Path)]) -> Vec<Started> {
     started
 }
 
+/// `dir` gone for the programs that look for it by name, then removed. Removed
+/// where it is, a program could still write a note into it: "not empty".
+fn take_away(dir: &Path) {
+    let aside = dir.with_extension("gone");
+    std::fs::rename(dir, &aside).expect("the program's directory goes");
+    std::fs::remove_dir_all(&aside).expect("clear what went");
+}
+
 /// Wait, through [`Patience`], until nothing the programs started is left.
 fn until_none_left(started: &[Started], what: &str) {
     let mut patience = Patience::new(what);
@@ -148,7 +156,7 @@ fn every_test_program_ends_once_its_terminal_has() {
         s.jar.process.kill().expect("kill the jar");
         s.jar.process.wait().expect("reap the jar");
         if s.program.ends == Ends::WithItsDirectory {
-            std::fs::remove_dir_all(&s.dir).expect("remove the program's directory");
+            take_away(&s.dir);
         }
     }
     let _leftovers = Leftovers(&started);
@@ -198,7 +206,7 @@ fn a_family_ends_with_its_directory_before_it_has_noted_itself() {
         patience.tick(String::new);
         std::thread::sleep(LOOK_EVERY);
     }
-    std::fs::remove_dir_all(&unnoted).expect("remove the family's directory");
+    take_away(&unnoted);
     until_none_left(&started, "the family's end, its directory gone");
 }
 
