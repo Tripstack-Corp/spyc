@@ -440,3 +440,20 @@ fn who_asked_is_known_to_the_pane_that_takes_the_tab_back() {
         assert_eq!(next.holds(), !shell_asks, "{command}");
     }
 }
+
+/// Without a jar the worker asks the PTY who is in front as it reads what asks,
+/// not the loop once it looks.
+#[test]
+fn an_asking_on_a_pty_of_spycs_own_is_by_who_was_in_front() {
+    let dir = tempfile::tempdir().unwrap();
+    let asks = "sh -c \"printf '\\033[?2004hready'; exec cat\"";
+    let wake: super::PaneWake = Arc::new(|| {});
+    let context = dir.path().join("context");
+    let pane = Pane::spawn(asks, 24, 80, dir.path(), &context, wake).unwrap();
+    crate::patience::until("the marks asked for", Duration::from_millis(1), || {
+        pane.bracketed_paste_enabled()
+    });
+    let (askings, _) = pane.modes.take_askings();
+    assert!(pane.process_id().is_some());
+    assert_eq!(askings.last().unwrap().group, pane.process_id());
+}

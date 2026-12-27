@@ -249,6 +249,34 @@ mod tests {
         assert!(!who.lets_in());
     }
 
+    /// The groups nearest the front are the ones kept: one that is back is still
+    /// known, and isn't taken for what the program after it ran.
+    #[test]
+    fn a_long_line_of_jobs_keeps_the_latest() {
+        let mut who = WhoAsked::default();
+        for job in 2..30 {
+            look(&mut who, Some(job), false, false);
+        }
+        look(&mut who, Some(30), true, true);
+        who.sent(Some(30), 0, true);
+        look(&mut who, Some(31), false, false);
+        assert!(who.lets_in(), "what the one that asked ran");
+        look(&mut who, Some(29), false, false);
+        assert!(!who.lets_in(), "the one before it, back");
+    }
+
+    /// With nobody said to be in front, the one that was still is.
+    #[test]
+    fn an_asking_with_nobody_known_in_front_is_the_last_ones() {
+        let mut who = WhoAsked::default();
+        look(&mut who, Some(2), false, false);
+        look(&mut who, None, true, true);
+        who.sent(Some(2), 0, true);
+        assert!(who.lets_in());
+        look(&mut who, Some(1), false, false);
+        assert!(!who.lets_in());
+    }
+
     /// What is sent to another group than the one that asked settles nothing.
     #[test]
     fn only_what_is_sent_to_the_group_that_asked_settles_it() {
