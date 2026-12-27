@@ -42,6 +42,9 @@ pub(super) struct ProjectRuntime {
     /// ever holds an auto-dismiss editor/pager (never a `;cmd`), so it has no
     /// await-dismiss state. `None` outside a split or when `b` has no overlay.
     pub(super) top_overlay_right: Option<Pane>,
+    /// What `top_overlay` and `top_overlay_right` show, for a refusal to name:
+    /// a file's name, or a `;cmd`'s command.
+    pub(super) overlay_shows: (String, String),
     /// A git view whose model is being built off-thread, before any pager is
     /// mounted. `drain_pending_git_view` mounts the overlay only when a
     /// non-empty model arrives (an empty result just flashes "no changes"), so
@@ -144,6 +147,11 @@ pub(super) struct HandoverState {
     /// What was typed at this terminal for that session wasn't kept: a prompt
     /// left open, or input dropped as its jar started.
     pub(super) typed: bool,
+    /// The `^d`, `:upgrade` or other spyc's request that waits for a start
+    /// under way.
+    pub(super) start_wait: super::detach::StartWait,
+    /// What the user did since, and the `^d` or `:upgrade` its end began.
+    pub(super) at_work: super::detach::AtWork,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The `spyc/upgrade`s accepted, their answers still to be written.
@@ -732,6 +740,17 @@ impl Runtime {
     pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
         pane.host.forget.replacing(ids);
         self.autosave.start_landed = true;
+    }
+
+    /// What project `id`'s editor shows, or any program open in its top pane
+    /// or column `b`, not yet ended: a name, empty where none was given.
+    pub(super) fn shown_in_front(&self, id: super::state::ProjectId) -> Option<&str> {
+        let project = self.projects.get(&id)?;
+        let runs = |pane: &Option<Pane>| pane.as_ref().is_some_and(|p| !p.is_closed());
+        if runs(&project.top_overlay) {
+            return Some(&project.overlay_shows.0);
+        }
+        runs(&project.top_overlay_right).then_some(&project.overlay_shows.1)
     }
 
     /// Every open project's tab set, by project. What spyc does for its tabs

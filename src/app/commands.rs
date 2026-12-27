@@ -50,6 +50,7 @@ impl App {
                 // Initial focus on the new overlay so the user drives the
                 // subprocess directly; `^a j` hands focus to the bottom pane.
                 self.runtime.project_mut().top_overlay = Some(p);
+                self.runtime.project_mut().overlay_shows.0 = expanded;
                 self.state.active_project_mut().focus = Focus::Overlay;
             }
             Err(e) => self.state.flash_error(format!("spawn: {e:#}")),

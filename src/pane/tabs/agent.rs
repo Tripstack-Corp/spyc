@@ -4,7 +4,8 @@
 use super::TabInfo;
 
 impl TabInfo {
-    /// Whether a restore left this tab unstarted, for `^a R` alone to start.
+    /// Whether a restore left this tab unstarted, for the user alone to start: `^a R`,
+    /// and `:start-held` for one a copy held.
     pub const fn held(&self) -> bool {
         self.copy_of.is_some() || self.held_for_its_prompt
     }

@@ -13,7 +13,9 @@ use std::sync::atomic::AtomicBool;
 
 use crate::archive::budget::{BudgetLimits, MountDecision, MountFacts, decide_mount};
 use crate::archive::given::GivenOut;
-use crate::archive::index::{ArchiveEntryKind, ArchiveIndex, IndexBuilder, IndexEntry};
+use crate::archive::index::{
+    ArchiveEntryKind, ArchiveIndex, IndexBuilder, IndexEntry, STAGING_RESERVED,
+};
 use crate::archive::journal::{RepackStep, StagedStat, StagedStats};
 use crate::archive::read::print::{Changed, Origin};
 use crate::archive::scan::{Capability, assess, warnings};
@@ -22,7 +24,6 @@ use crate::archive::{detect_at, read};
 
 use super::archive::{Extracted, Placed};
 use super::file_ops::PagerDest;
-use super::state::worked_on::WorkedOn;
 
 /// What to do with a member once its bytes are on disk.
 #[derive(Debug)]
@@ -45,6 +46,26 @@ pub enum MaterializeThen {
         at: PathBuf,
         then: Option<Box<super::Effect>>,
     },
+}
+
+impl MaterializeThen {
+    /// Whether there is something to do when none of the `missing` members it waits
+    /// for can be extracted: a yank names them, and the others may have more to read.
+    pub fn goes_on_without(&self, missing: usize) -> bool {
+        use super::{Effect, file_ops::FileOp, inventory_ops::InventoryOp};
+        let Self::Retry(effect) = self else {
+            return false;
+        };
+        match &**effect {
+            Effect::Inventory(InventoryOp::Yank { .. }) => true,
+            Effect::FileOp(
+                FileOp::PipeContent { paths, .. }
+                | FileOp::LongList { paths, .. }
+                | FileOp::FileType { paths },
+            ) => paths.len() > missing,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -112,8 +133,6 @@ pub enum ArchiveOp {
         entries: Vec<(PathBuf, IndexEntry)>,
         staging_root: PathBuf,
         then: MaterializeThen,
-        /// What a copy or move waiting for them was of.
-        picks: Option<Box<WorkedOn>>,
         /// Told of each file before it is there.
         placed: Placed,
     },
@@ -132,6 +151,35 @@ pub enum ArchiveOp {
     },
     /// Delete staging trees — an unmount, an eviction, or the quit sweep.
     Clean { staging_roots: Vec<PathBuf> },
+}
+
+/// A member that couldn't be extracted.
+#[derive(Debug)]
+pub struct Unread {
+    pub member: PathBuf,
+    /// Where no file is. What waits for the members is given this in its place: by
+    /// its path in the archive it would be extracted again.
+    pub at: PathBuf,
+    pub why: String,
+}
+
+impl Unread {
+    fn new(member: &Path, entry: &IndexEntry, staging_root: &Path, e: &anyhow::Error) -> Self {
+        let name = member.file_name().unwrap_or_default();
+        let why = format!("{e:#}");
+        // Some name the member themselves.
+        let why = why
+            .strip_prefix(&format!("{}: ", entry.inner))
+            .unwrap_or(&why);
+        Self {
+            member: member.to_path_buf(),
+            at: staging_root
+                .join(STAGING_RESERVED)
+                .join("unread")
+                .join(name),
+            why: why.to_string(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -187,15 +235,16 @@ pub enum ArchiveOutcome {
     /// copy standing in for it.
     MaterializedMany {
         staged: Vec<(PathBuf, PathBuf)>,
+        unread: Vec<Unread>,
         then: MaterializeThen,
-        picks: Option<Box<WorkedOn>>,
+        /// Counts as work on the user's files until `then` is done with them.
+        work: Option<super::cooking::CookingGuard>,
     },
     /// `staged` is what of the selection was extracted before the failure:
     /// spyc's own, though nothing is done with it.
     MaterializeFailed {
         error: String,
         staged: Vec<PathBuf>,
-        picks: Option<Box<WorkedOn>>,
     },
     /// The archive was replaced. `archive` identifies the mount whose journal
     /// should now be considered clean.
@@ -284,7 +333,6 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             Err(e) => ArchiveOutcome::MaterializeFailed {
                 error: format!("{}: {e:#}", entry.inner),
                 staged: Vec::new(),
-                picks: None,
             },
         },
         ArchiveOp::MaterializeMany {
@@ -292,9 +340,8 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             entries,
             staging_root,
             then,
-            picks,
             placed,
-        } => materialize_many(from, &entries, &staging_root, (then, picks), &placed),
+        } => materialize_many(from, &entries, &staging_root, then, &placed),
         ArchiveOp::Write {
             index,
             steps,
@@ -340,10 +387,8 @@ pub fn undone(op: &ArchiveOp) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send
                 }
             })
         }
-        ArchiveOp::Materialize { entry, .. } => none_extracted(entry.inner.clone(), None),
-        ArchiveOp::MaterializeMany { picks, .. } => {
-            none_extracted("archive".to_string(), picks.clone())
-        }
+        ArchiveOp::Materialize { entry, .. } => none_extracted(entry.inner.clone()),
+        ArchiveOp::MaterializeMany { .. } => none_extracted("archive".to_string()),
         ArchiveOp::Write { index, .. } => {
             let archive = index.archive.clone();
             Box::new(move |error| ArchiveOutcome::WriteFailed { archive, error })
@@ -353,14 +398,10 @@ pub fn undone(op: &ArchiveOp) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send
     }
 }
 
-fn none_extracted(
-    what: String,
-    picks: Option<Box<WorkedOn>>,
-) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
+fn none_extracted(what: String) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
     Box::new(move |why| ArchiveOutcome::MaterializeFailed {
         error: format!("{what}: {why}"),
         staged: Vec::new(),
-        picks,
     })
 }
 
@@ -443,10 +484,11 @@ fn materialize_many(
     mut from: Origin,
     entries: &[(PathBuf, IndexEntry)],
     staging_root: &Path,
-    (then, picks): (MaterializeThen, Option<Box<WorkedOn>>),
+    then: MaterializeThen,
     placed: &Placed,
 ) -> ArchiveOutcome {
     let mut staged = Vec::with_capacity(entries.len());
+    let mut unread = Vec::new();
     for (mount_path, entry) in entries {
         match extract(&mut from, entry, staging_root, placed) {
             Ok(real) => staged.push((mount_path.clone(), real)),
@@ -456,28 +498,30 @@ fn materialize_many(
                 return ArchiveOutcome::MaterializeFailed {
                     error: format!("{e:#}"),
                     staged: staged.into_iter().map(|(_, real)| real).collect(),
-                    picks,
                 };
             }
-            // One unreadable member must not sink the whole selection —
-            // the retry runs with what came out, and the op reports on
-            // what it was actually given.
+            // One unreadable member must not sink the whole selection:
+            // the retry runs with what came out.
             Err(e) => {
                 crate::spyc_debug!("archive: materialize {}: {e:#}", entry.inner);
+                unread.push(Unread::new(mount_path, entry, staging_root, &e));
             }
         }
     }
-    if staged.is_empty() {
+    if staged.is_empty() && !then.goes_on_without(entries.len()) {
         ArchiveOutcome::MaterializeFailed {
-            error: "archive: nothing could be extracted".to_string(),
+            error: unread.first().map_or_else(
+                || "archive: nothing could be extracted".to_string(),
+                |first| format!("{}: {}", first.member.display(), first.why),
+            ),
             staged: Vec::new(),
-            picks,
         }
     } else {
         ArchiveOutcome::MaterializedMany {
             staged,
+            unread,
             then,
-            picks,
+            work: None,
         }
     }
 }
