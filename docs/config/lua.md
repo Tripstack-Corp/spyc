@@ -124,8 +124,9 @@ spyc tells you each time it drops something.
 
 spyc keeps working while a script runs. After about a second it asks
 `keep waiting? [y/N]`. Press `y` to let the script go on. Any other key stops
-the script, and spyc does nothing it asked for. The question waits while an editor
-or the `D` pager has the keyboard. spyc stops every script after 30 seconds.
+the script, and spyc does nothing it asked for. The question waits while an
+editor or the `D` pager has the keyboard. spyc stops every script after 30
+seconds.
 
 Scripts run only from `~/.config/spyc/`. A project's `.spycrc.toml` can't run
 Lua.
