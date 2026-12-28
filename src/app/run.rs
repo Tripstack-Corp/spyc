@@ -188,11 +188,11 @@ impl App {
         // onto its own channel; this forwarder bridges them onto the unified
         // channel as `Message::Mcp`, so `recv` wakes on an MCP request instead
         // of waiting out the poll. `.take()` here is the sole consumer of
-        // `mcp_cmd_rx`. Same shape as the git forwarder; the socket server
+        // `mcp.arriving`. Same shape as the git forwarder; the socket server
         // (`start_socket_server`) never names `Message`. The request carries
         // its one-shot reply Sender, executed + replied on the main loop
         // (read-after-write preserved).
-        if let Some(mcp_rx) = self.runtime.mcp_cmd_rx.take() {
+        if let Some(mcp_rx) = self.runtime.mcp.arriving.take() {
             let mtx = msg_tx.clone();
             std::thread::spawn(move || {
                 while let Ok(req) = mcp_rx.recv() {

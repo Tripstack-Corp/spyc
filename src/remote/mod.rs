@@ -5,7 +5,8 @@
 //! target and directories, the store entry this build needs there, and the
 //! push of this build's `spyc-jar` and `spyc` when it isn't there. A tab's jar
 //! there is started, and asked after, by [`far_jar`]. A host that is away is
-//! tried again for all its tabs at once ([`away`]). Where
+//! tried again for all its tabs at once ([`away`]). The directory there for the
+//! sockets its agents reach spyc by is kept by [`tools_dir`]. Where
 //! this build keeps the binaries of the other targets is [`binaries`]'s.
 //!
 //! spyc never reads ssh's configuration or keys: a host is an alias handed
@@ -25,6 +26,7 @@ pub mod given_up;
 pub mod own_session;
 pub mod ssh;
 pub mod target;
+mod tools_dir;
 
 use std::fmt;
 use std::path::PathBuf;

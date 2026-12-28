@@ -23,6 +23,7 @@ use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 
 mod notify;
 pub(super) mod session_file;
+#[cfg(test)]
 use notify::{Subject, notification_for_transition, notification_text};
 
 /// How long after a tab's last pane output it still counts as `Working`. Long
@@ -218,6 +219,11 @@ impl ActivityScan<'_> {
         }
     }
 
+    /// Have the loop settle again at `at`, or sooner.
+    fn wake_at(&mut self, at: Instant) {
+        self.earliest_flip = Some(self.earliest_flip.map_or(at, |first| first.min(at)));
+    }
+
     /// Keep the most urgent bell rung from a project out of view.
     fn note_bell(&mut self, note: BellNote) {
         if self
@@ -250,7 +256,7 @@ impl ActivityScan<'_> {
         } else {
             App::effective_activity(
                 entry.info.reported.as_ref(),
-                entry.info.program.activity(),
+                entry.info.said_activity(),
                 entry.info.scrape_status.map(|(s, _)| s),
                 kind,
                 entry.info.last_output_at,
@@ -268,76 +274,19 @@ impl ActivityScan<'_> {
                     .then(|| r.working_quiet_expiry(entry.info.last_output_at, kind))
                     .flatten()
                     .map_or(r.expiry, |q| r.expiry.min(q));
-                self.earliest_flip =
-                    Some(self.earliest_flip.map_or(flip, |m: Instant| m.min(flip)));
+                self.wake_at(flip);
             }
         } else if new == AgentActivity::Working
             && let Some(at) = entry.info.last_output_at
         {
             let flip = at + AGENT_ACTIVE_WINDOW;
-            self.earliest_flip = Some(self.earliest_flip.map_or(flip, |m: Instant| m.min(flip)));
+            self.wake_at(flip);
         }
         if new == AgentActivity::Working {
             self.any_working = true;
         }
         self.settle_attention(&mut entry.info, new, project.tab_in_view == Some(index));
-        // Notification edge: compare `new` against `notified` (this settle owns
-        // it), NOT `activity` — the MCP `report_status` handler pre-sets
-        // `activity` for an instant dot, which would otherwise erase the
-        // Idle→Blocked edge before we see it (→ no ping). Decide against the
-        // old `notified`, then advance it.
-        if new != entry.info.notified {
-            let label = entry.info.shown_label();
-            let who = Subject {
-                label: &label,
-                tab_number: index + 1,
-                project: project.named.as_deref(),
-                blocked_on: entry.info.waiting_for(),
-            };
-            let origin = project.origin_of(index, &entry.info.id);
-            let said = |blocked_on| {
-                let named = Subject {
-                    project: None,
-                    blocked_on,
-                    ..who
-                };
-                notification_text(&named, new).0
-            };
-            // The log is kept: it has the tool, not what the tool acts on.
-            if let Some(kind) = super::events::noted_turn(new) {
-                let label = entry.info.blocked_on().map(Into::into);
-                self.notes.push((kind, said(label), origin.clone()));
-            }
-            let plan = notification_for_transition(
-                entry.info.notified,
-                new,
-                &project.cfg,
-                focused,
-                self.is_ssh,
-                &who,
-            );
-            if !plan.is_silent() {
-                if plan.visual && !project.in_view && who.project.is_some() {
-                    self.note_bell(BellNote {
-                        blocked: new == AgentActivity::Blocked,
-                        order: project.order,
-                        tab_number: who.tab_number,
-                        text: said(who.blocked_on.clone()),
-                        origin,
-                    });
-                }
-                if plan.system.is_some() || plan.osc9.is_some() || plan.bell {
-                    self.effects.push(Effect::Notify {
-                        system: plan.system,
-                        osc9: plan.osc9,
-                        bell: plan.bell,
-                    });
-                }
-                self.start_visual |= plan.visual;
-            }
-            self.stopped |= project.in_view && entry.info.notified == AgentActivity::Working;
-            entry.info.notified = new;
-        }
+        self.settle_notice(&mut entry.info, new, index, focused, project);
         // Render field (the dot): the MCP handler may have already advanced it
         // for an instant update; keep it in sync here either way.
         if entry.info.activity != new {

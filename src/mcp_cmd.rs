@@ -486,6 +486,34 @@ pub enum McpCommand {
     /// unnoticed for days exactly because the drop was silent). `detail` is the
     /// parse error. The reply is ignored.
     MalformedSocketMessage { detail: String },
+    /// What an agent in a tab on another host asks (`mcp::far`, #2182). Its
+    /// tab and that tab's host are this spyc's own word for the connection,
+    /// never the agent's, and the loop looks for that very tab each time.
+    Far {
+        pane_id: String,
+        host: String,
+        ask: FarAsk,
+    },
+}
+
+/// What the loop answers for an agent on another host. A claim's paths are
+/// this machine's where the host's path map gives them.
+#[derive(Debug)]
+pub enum FarAsk {
+    /// Its tab and its host's path map: `{"pane": {"id", "tab", "label"},
+    /// "map": [[there, here], …]}`.
+    About,
+    /// `register_scope` for its own tab.
+    Claim {
+        paths: Vec<String>,
+        intent: String,
+        pr: Option<String>,
+        note: Option<String>,
+    },
+    /// Its own tab's claims.
+    Claims,
+    /// `release_scope`, for a claim of its own tab's alone.
+    Release { id: u64 },
 }
 
 impl McpCommand {
@@ -506,6 +534,10 @@ impl McpCommand {
                 | Self::OpenWorktree { .. }
                 | Self::RegisterScope { .. }
                 | Self::ReleaseScope { .. }
+                | Self::Far {
+                    ask: FarAsk::Claim { .. } | FarAsk::Release { .. },
+                    ..
+                }
                 | Self::Release { .. }
                 | Self::Shutdown { .. }
         )
@@ -521,6 +553,10 @@ impl McpCommand {
                 | Self::CallerContext { .. }
                 | Self::ListScopes
                 | Self::HoldsJars { .. }
+                | Self::Far {
+                    ask: FarAsk::About | FarAsk::Claims,
+                    ..
+                }
         )
     }
 

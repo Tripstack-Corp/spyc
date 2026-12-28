@@ -607,7 +607,17 @@ const fn change_label(c: crate::ui::list_view::GitChange) -> &'static str {
 /// search root; `[]` when clean, and the reason when it can't be read.
 pub(super) fn git_status_reply(root: &Path) -> Result<String, String> {
     let entries = crate::git::status::repo_status_result(root).map_err(|e| format!("{e:#}"))?;
-    let arr: Vec<Value> = entries
+    Ok(Value::Array(status_rows(&entries)).to_string())
+}
+
+/// [`git_status_reply`] for a Lua script, `[]` when it can't be read too.
+pub fn git_status_json(root: &Path) -> String {
+    git_status_reply(root).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// The rows of [`git_status_reply`].
+pub(super) fn status_rows(entries: &[crate::git::status::StatusEntry]) -> Vec<Value> {
+    entries
         .iter()
         .map(|e| {
             json!({
@@ -617,13 +627,7 @@ pub(super) fn git_status_reply(root: &Path) -> Result<String, String> {
                 "untracked": e.untracked,
             })
         })
-        .collect();
-    Ok(Value::Array(arr).to_string())
-}
-
-/// [`git_status_reply`] for a Lua script, `[]` when it can't be read too.
-pub fn git_status_json(root: &Path) -> String {
-    git_status_reply(root).unwrap_or_else(|_| "[]".to_string())
+        .collect()
 }
 
 /// `git_log`: the most recent `limit` commits reachable from `root`'s HEAD,
@@ -631,7 +635,12 @@ pub fn git_status_json(root: &Path) -> String {
 /// pure git; `[]` outside a repo / unborn HEAD. `root` is the effective root
 /// (focused column, or the agent's explicit `root` override).
 pub fn git_log_json(root: &Path, limit: usize) -> String {
-    let arr: Vec<Value> = crate::git::log::recent(root, limit)
+    commits_json(&crate::git::log::recent(root, limit))
+}
+
+/// [`git_log_json`]'s answer of `commits`.
+pub(super) fn commits_json(commits: &[crate::git::model::CommitMeta]) -> String {
+    let arr: Vec<Value> = commits
         .iter()
         .map(|c| {
             json!({
@@ -672,12 +681,17 @@ pub(super) fn git_diff_text(root: &Path, mode: DiffMode, paths: &[String]) -> St
     model.as_ref().map_or_default(diff_model_to_unified)
 }
 
-/// `git_diff`'s reply to `args`: the unified diff at the scope they name, or
-/// why there is none. `base` diffs the branch since it left that base (the
-/// repo's default base when empty) through
-/// [`crate::git::diff_model::diff_since_base`], `gm`'s builder. It picks the
-/// old side as `cached` and `unstaged` do, so it takes neither.
-pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String> {
+/// What `git_diff` is asked to compare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DiffScope {
+    Between(DiffMode),
+    /// The branch since it left this base, the repo's default one for `None`.
+    SinceBase(Option<String>),
+}
+
+/// The scope `git_diff`'s `args` name and the paths they keep to. `base` picks
+/// the old side as `cached` and `unstaged` do, so it takes neither.
+pub(super) fn scope_of(args: &Value) -> Result<(DiffScope, Vec<String>), String> {
     let flag = |name: &str| args[name].as_bool().unwrap_or(false);
     let paths: Vec<String> = args["paths"].as_array().map_or_default(|a| {
         a.iter()
@@ -694,7 +708,7 @@ pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String
         } else {
             DiffMode::HeadToWorktree
         };
-        return Ok(git_diff_text(root, mode, &paths));
+        return Ok((DiffScope::Between(mode), paths));
     };
     if let Some(scope) = ["cached", "unstaged"].into_iter().find(|s| flag(s)) {
         return Err(format!(
@@ -702,9 +716,21 @@ pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String
         ));
     }
     let base = Some(base.trim()).filter(|b| !b.is_empty());
-    crate::git::diff_model::diff_since_base(root, base, &paths)
-        .map(|diff| diff_model_to_unified(&diff.model))
-        .map_err(|e| format!("git_diff: {e:#}"))
+    Ok((DiffScope::SinceBase(base.map(str::to_string)), paths))
+}
+
+/// `git_diff`'s reply to `args`: the unified diff at the scope they name, or
+/// why there is none. `base` diffs the branch since it left that base through
+/// [`crate::git::diff_model::diff_since_base`], `gm`'s builder.
+pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String> {
+    match scope_of(args)? {
+        (DiffScope::Between(mode), paths) => Ok(git_diff_text(root, mode, &paths)),
+        (DiffScope::SinceBase(base), paths) => {
+            crate::git::diff_model::diff_since_base(root, base.as_deref(), &paths)
+                .map(|diff| diff_model_to_unified(&diff.model))
+                .map_err(|e| format!("git_diff: {e:#}"))
+        }
+    }
 }
 
 /// Serialize a [`DiffModel`] to `git diff`-style unified text: a `diff --git`
@@ -718,7 +744,7 @@ pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String
 /// binary and submodule lines and an error's, is cleaned
 /// ([`super::answer::cleaned_text`]), so a file name can't move the
 /// agent's terminal or hide in its view of the patch.
-fn diff_model_to_unified(model: &DiffModel) -> String {
+pub(super) fn diff_model_to_unified(model: &DiffModel) -> String {
     let mut out = String::new();
     for f in &model.files {
         let old_name = f.old_path.as_deref().map(super::answer::cleaned_text);

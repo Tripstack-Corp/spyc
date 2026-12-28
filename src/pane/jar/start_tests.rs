@@ -529,7 +529,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 13] = [
+        const EXCEPTIONS: [(&str, usize, &str); 15] = [
             (
                 "crates/spyc-jar/src/cli.rs",
                 3,
@@ -565,6 +565,20 @@ mod checks {
                 1,
                 "a jar's exit watch's stop line (#1800): it ends by `shutdown`, which \
                  reaches the reader whoever else holds a copy",
+            ),
+            (
+                "src/mcp/far.rs",
+                1,
+                "a far agent's door's stop line (#2182): it ends by `shutdown`, which \
+                 reaches the accepting thread whoever else holds a copy",
+            ),
+            (
+                "src/remote/tools_dir.rs",
+                1,
+                "the script that keeps a host's tools directory (#2182): its answer is \
+                 waited for by a clock and by its `ssh` ending, never by the pair's end, \
+                 which `shutdown` makes whoever else holds a copy. A file in its place \
+                 would be the host's to fill, or its standard input would end at once",
             ),
             (
                 "src/mcp/statusline.rs",

@@ -12,6 +12,15 @@ pub enum RetiredReason {
     PaneQuiet(std::time::Duration),
 }
 
+/// How a tab on another host is kept from flooding the user with notices.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FarNotices {
+    /// No other goes out before this.
+    pub quiet_until: Option<std::time::Instant>,
+    /// One is held until then.
+    pub held: bool,
+}
+
 /// A tab's time out of view: when it left, and the turns its agent finished
 /// since, the last when.
 #[derive(Clone, Copy, Debug)]

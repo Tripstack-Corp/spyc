@@ -61,7 +61,7 @@ fn mount_refusal(root: &Path, ctx_path: &Path, tool: &str) -> Option<String> {
 /// runs to completion in the background — acceptable because the work is pure
 /// reads and the alternative (blocking until the proxy's socket timeout) kills
 /// the whole MCP connection.
-fn call_with_timeout<T, F>(timeout: std::time::Duration, f: F) -> Result<T, String>
+pub(super) fn call_with_timeout<T, F>(timeout: std::time::Duration, f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,

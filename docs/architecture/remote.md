@@ -3,6 +3,79 @@
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's ssh connection to a
 remote host, its store there, and the tabs that run there.
 
+## An agent on a host reaches one tab's door
+
+<!-- SPYC-TRAP: far-agent-bound-by-door -->
+**The connection says who asks.** An agent in a remote tab reaches spyc through
+a socket on its host, which ssh brings (`-R`) to a socket here that is that tab's
+alone: its door (`src/mcp/far.rs`). The door holds the tab's id and host from its
+making, and puts them on all it sends the loop. Nothing a message says is asked
+about them: a pane id, a tab number or a directory from the far side can only be
+refused. The loop looks for that very tab on that host each time (`App::answer_far`)
+and never falls back to another tab or project. A door shares no code path with the
+local server, which trusts what its clients say of themselves: they are this
+user's own programs, and a host's aren't.
+
+<!-- SPYC-TRAP: far-tools-listed -->
+**What isn't listed is refused.** `mcp::far::calls::LISTED` names each tool a
+far agent may call, and the methods it may use are the arms of one `match`. A
+tool added to spyc is refused there until somebody lists it and serves it, and a
+test holds the list a second time. The listed ones report for the tab, claim for
+the tab and read. A read goes through the host's path map: the path is followed
+to where it really is and must be inside the mapped directory, no git folder is read,
+whatever its name, and git is asked only of a repository that is whole inside the map.
+An answer names a path as the host's or not at all, and a reader's own words for a
+failure aren't passed on, as they may hold a path of this machine's. Nor may a pattern feel paths out:
+a claim's relative path holds no wildcard, since one such as `*/a*` would meet other
+tabs' claims here and tell of them letter by letter, and it spells no host (`gpu:/x`),
+which is how spyc keeps a claim on another one. A hook's word on its
+conversation or Claude's home is dropped: it names files there, which spyc would
+look for here.
+
+<!-- SPYC-TRAP: far-read-runs-nothing -->
+**A repository's own files are only words.** Its configuration may put its working folder,
+its index or its objects anywhere here, and name programs for git to run. So a far read opens
+it by itself (`src/git/reach.rs`), and refuses it unless its working folder is in the mapped
+directory, and its git folder, the one its worktrees share, its index, each object store it
+borrows from, the files its own settings name and what the links among them lead to are each in
+one the map gives. No included configuration is read. Every filter is taken out of the
+configuration before a status or a diff, as gix starts a filter's `clean` or `process` for
+either, and the answer names each file one was left out of. gix would open a submodule as that
+one's own configuration says, filters and all, so it isn't let look into any: spyc opens each
+the same bounded way and compares its commit alone. The user's own reads (`gd`, the local tools)
+go as git's do. What is left is a link swapped in between the look and the read, by somebody who
+can write in the mapped directory here.
+
+**A host can spend only its own tab's share.** Each door bounds its connections, a
+message's size, its requests over time, the reads under way and the waits. A read
+keeps its place until its answer has gone out, so a reader that stalls holds no
+more than that in memory, and a tab's new wait ends its last one in the loop. A
+request past the pace waits on its own connection's thread. The loop gets one
+request at a time from each connection, and says nothing on the screen of a
+malformed one. A tab's reports can notify the user once in five seconds; what is held
+back is said once, as the tab stands when those seconds end, or not at all if its agent works
+again (`src/app/agent_status/notify.rs`).
+
+**A host's tabs aren't kept from each other.** They run as one user there, who can
+open any of that user's sockets, read its programs' environments and type into its
+terminals. So a program on a host can speak through another tab's socket on that
+same host; what it says is then that tab's, and no other host's or this machine's.
+
+**The socket there goes with what it was for.** sshd leaves a forwarded socket's
+file behind, so the sockets are in a directory that a script on the host makes
+`0700` and removes once its input ends (`src/remote/tools_dir.rs`), which the
+link's end, spyc's and a crash of spyc's each bring about. The door here closes
+first, when the tab closes, is passed on or its jar has gone, and nothing that still
+reaches the far socket is answered from then on. After a link that dropped, the
+take-back opens a new door for the same tab and tells the jar its path by the key it
+keeps for its owner's socket (`owner_mcp`), where the far proxy and hooks look. No
+saved field and no new jar byte was needed. A host that allows a
+connection one session only (`MaxSessions 1`) has its tabs start with no tools. One that
+forwards no socket has no tabs at all, as a tab's jar is reached by one too. The tools are tried
+once in a start, before its jar is sent for: that jar waits only so long for its tab, so what
+failed slowly isn't tried again in the same start. The wait for the directory ends in its time
+however the host sends its bytes.
+
 ## One ssh connection, owned off the loop
 
 A remote host (#2182) is reached through one `ssh` `ControlMaster` per host and
@@ -255,8 +328,10 @@ machine's, so a remote tab saves none and none is read for it.
 
 <!-- SPYC-TRAP: remote-env-is-the-hosts -->
 **The program gets the host's environment.** A local path, an agent socket or
-spyc's MCP socket names nothing there, or something else. So the start carries
-`TERM` and `COLORTERM` only, beside what the host's own login gives.
+spyc's own MCP socket names nothing there, or something else. So the start carries
+`TERM` and `COLORTERM`, beside what the host's own login gives, and, when the
+tab's agent has a socket on the host, that path and the tab's id
+(`SPYC_MCP_SOCK`, `SPYC_PANE_ID`).
 
 A tab that leaves for another spyc (`^d`, `:upgrade`, `spyc/release`, `:detach`) has
 its half marked passed on before it is dropped (`TabEntry::lets_far_go`): severing

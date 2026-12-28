@@ -22,7 +22,7 @@ impl App {
         crate::test_jars::take_slot();
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
-        // receivers, so both `mcp_cmd_rx` and `git_worker.results` are `None`
+        // receivers, so both `mcp.arriving` and `git_worker.results` are `None`
         // (`run()` is the only `.take()` site).
         let context_path = crate::context::context_path(&cwd);
         let state = state::AppState::test_default(cwd);

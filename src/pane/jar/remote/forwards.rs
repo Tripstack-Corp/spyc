@@ -67,11 +67,22 @@ pub(super) fn fits_there(host: &str, at: &Ready, socket: &str) -> anyhow::Result
     Ok(())
 }
 
+/// What the master is asked to bring back: `socket` there to `local` here.
+pub(super) fn spec_back(socket: &str, local: &Path) -> Result<String, String> {
+    let here = spec_side(local, socket)?;
+    Ok(format!("{socket}:{here}"))
+}
+
 /// What the master is asked to forward: `local` here to `socket` there.
 pub(super) fn spec(local: &Path, socket: &str) -> Result<String, String> {
+    let here = spec_side(local, socket)?;
+    Ok(format!("{here}:{socket}"))
+}
+
+/// `local` as a forward names it, neither side holding the `:` that parts them.
+fn spec_side<'a>(local: &'a Path, socket: &str) -> Result<&'a str, String> {
     local
         .to_str()
         .filter(|l| !l.contains(':') && !socket.contains(':'))
-        .map(|l| format!("{l}:{socket}"))
         .ok_or_else(|| format!("ssh can't forward {} to {socket}", local.display()))
 }

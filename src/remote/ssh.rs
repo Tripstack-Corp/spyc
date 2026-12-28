@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 
 use super::Failure;
 use super::own_session::{self, Leader, NoPlace, Place};
+use super::tools_dir::ToolsDir;
 use super::{control, given_up};
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
@@ -372,6 +373,8 @@ pub struct Master {
     /// of the host meanwhile.
     answered: Mutex<Option<Result<(), Failure>>>,
     answered_cv: Condvar,
+    /// The directory there for spyc's tools (`super::tools_dir`).
+    pub(super) tools: Mutex<Option<ToolsDir>>,
 }
 
 impl Master {
@@ -423,6 +426,7 @@ impl Master {
             looks: Mutex::new(()),
             answered: Mutex::new(None),
             answered_cv: Condvar::new(),
+            tools: Mutex::new(None),
         })
     }
 
@@ -568,6 +572,7 @@ impl Master {
     /// End the master and what it started, by its own pid ([`Leader::end`]),
     /// whether or not it still runs.
     pub fn end_by_pid(&self) {
+        self.end_tools();
         let mut process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
         // Ended once: the socket's path is the next master's from then on.
         if let Some(leader) = process.take() {
@@ -642,15 +647,24 @@ impl Link {
         })
     }
 
+    /// The `ssh` that runs `script` there in `/bin/sh`, its answer after the
+    /// line [`ANSWER`]; why not, for one that holds a single quote.
+    pub(super) fn script_command(&self, script: &str) -> Result<Command, String> {
+        if script.contains('\'') {
+            return Err(format!("a script with a quote: {script}"));
+        }
+        let mut command = self.far_command();
+        command.arg(format!("exec /bin/sh -c 'echo; echo {ANSWER}; {script}'"));
+        Ok(command)
+    }
+
     fn script_with(
         &self,
         script: &str,
         input: Option<File>,
         step: &'static str,
     ) -> Result<Ran, Unrun> {
-        if script.contains('\'') {
-            return Err(Unrun::NotSent(format!("a script with a quote: {script}")));
-        }
+        let mut command = self.script_command(script).map_err(Unrun::NotSent)?;
         let io = || -> std::io::Result<_> {
             let (out, out_theirs) = crate::child_io::output()?;
             let (err, err_theirs) = crate::child_io::output()?;
@@ -658,11 +672,7 @@ impl Link {
         };
         let (mut out, out_theirs, mut err, err_theirs) =
             io().map_err(|e| Unrun::NotSent(format!("files for ssh: {e}")))?;
-        let mut command = self.far_command();
-        command
-            .arg(format!("exec /bin/sh -c 'echo; echo {ANSWER}; {script}'"))
-            .stdout(out_theirs)
-            .stderr(err_theirs);
+        command.stdout(out_theirs).stderr(err_theirs);
         if let Some(input) = input {
             command.stdin(input);
         }

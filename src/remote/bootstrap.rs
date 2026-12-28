@@ -408,7 +408,7 @@ enum Found {
 /// status 7, its last line saying why, and one others can write sets `x`.
 /// The rules of the local store (`pane::jar::store`), read from `ls -ldn`. A
 /// second argument is the name it says, for a directory given as `.`.
-const CHECK_DIR: &str = "ck() { ck_n=\"${2:-$1}\"; test -L \"$1\" && { echo \"$ck_n is a link\"; exit 7; }; \
+pub(super) const CHECK_DIR: &str = "ck() { ck_n=\"${2:-$1}\"; test -L \"$1\" && { echo \"$ck_n is a link\"; exit 7; }; \
     test -e \"$1\" || return 0; set -- \"$1\" $(ls -ldn \"$1\"); \
     test \"$4\" = \"$u\" || { echo \"$ck_n is not yours\"; exit 7; }; \
     case \"$2\" in ?????w*|????????w*) x=lax;; esac; }";

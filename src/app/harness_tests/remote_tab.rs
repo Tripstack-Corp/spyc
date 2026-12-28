@@ -35,6 +35,7 @@ mod prompts;
 mod refused;
 mod reopened;
 mod stall;
+mod tools;
 mod typing;
 mod unread;
 

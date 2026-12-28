@@ -172,7 +172,7 @@ impl App {
         let cooking = self.start_cooking();
         let thread = crate::threads::refusable(std::thread::Builder::new());
         let started = thread.spawn(move || {
-            crate::fs::finder::walk_streaming(&walk_root, tx);
+            crate::fs::finder::walk_streaming(&walk_root, tx, crate::fs::GitFolders::Searched);
             drop(cooking);
             final_wake();
         });

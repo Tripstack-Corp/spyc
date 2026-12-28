@@ -1124,7 +1124,7 @@ true colour.
 Some things don't work for a remote tab:
 
 - Its paths are the host's, so `gf`, `gF` and `J` don't read them here.
-- An agent there doesn't have spyc's tools.
+- An agent there has only [a part of spyc's tools](#spycs-tools-for-an-agent-on-a-host).
 - It can't become a background task.
 
 Nothing of a remote tab ever runs on this machine, whatever state it is in.
@@ -1220,6 +1220,37 @@ again. For a remote tab this holds for Codex too.
 A 3.0 spyc that opens the session leaves the tab unstarted and says where its program
 may run. If it then saves the session, the tab's host is lost. After that `^a R`, there
 or in a later spyc, starts the command on this machine.
+
+### spyc's tools for an agent on a host
+
+An agent in a remote tab can use a part of spyc's tools. It needs spyc's entry in its own
+settings on the host, as an agent here does: spyc doesn't put it there yet, so run
+`spyc --install-agents` there once, with a spyc installed on that host. Then:
+
+- **It reports its turn**, and its tab's dot follows, as a local agent's does. Its
+  notifications come one every five seconds at most for each tab: those in between are joined
+  into one, which says how the tab stands by then.
+- **It claims files** for its own tab, lists and releases its own claims and waits for others'.
+  Of another tab's claim it learns only the paths your `map` gives. A claim with a wildcard
+  needs the whole path on the host (`/srv/app/src/*`), and one that spells a host
+  (`gpu:/srv/app`) is refused.
+- **It reads and searches files here**, and asks git, only in the directories the host's
+  [`map`](../config/remote.md#files-an-agent-there-may-read-map) names. With no `map` it is
+  refused.
+
+Every other tool is refused: it can't change or delete your files here, start a program, steer
+spyc, type into a tab, or name another tab. git's answers leave your filters out, as git-lfs's
+is a program: a file that has one shows as it is on disk, and the answer says so.
+
+What runs as your user on a host can use the socket of any of your tabs there, so all the
+agents on one host are trusted alike: one that means harm could report or claim for another of
+that host's tabs, though never for a tab on another host or here.
+
+It reaches spyc through the ssh connection, by a socket on the host that only your user there
+can open. The socket goes when the tab closes or spyc ends. When the link drops, the tab that
+comes back has a new one, and the agent finds it by itself. A tab starts without the tools
+where the host allows a connection one session only (`MaxSessions 1`), and `mcp.log` in spyc's
+state directory says why. They are tried once in a start; `^a R` tries again.
 
 ## Quick Select — labelled overlay picker
 

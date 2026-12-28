@@ -21,6 +21,7 @@ pub mod excludes;
 pub mod last_updated;
 pub mod log;
 pub mod model;
+pub mod reach;
 pub mod restore;
 pub mod status;
 pub mod worktree;

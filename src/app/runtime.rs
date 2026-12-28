@@ -244,14 +244,34 @@ impl GitWorker {
     }
 }
 
+/// The channel agents' MCP requests reach the loop by.
+pub(super) struct McpRequests {
+    /// `run()` `.take()`s it into the forwarder thread, which re-sends each as
+    /// `Message::Mcp`.
+    pub(super) arriving: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
+    /// Where a remote tab's agent sends what it asks (`mcp::far`); `None` when
+    /// this spyc serves no agent.
+    pub(super) far_tools: Option<std::sync::mpsc::Sender<crate::mcp_cmd::McpRequest>>,
+}
+
+impl McpRequests {
+    /// What arrives by `arriving`, no remote tab's agent served.
+    const fn arriving_by(
+        arriving: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
+    ) -> Self {
+        Self {
+            arriving,
+            far_tools: None,
+        }
+    }
+}
+
 /// The **Runtime** cluster — IO handles (channels, worker endpoints, pty hosts,
 /// threads) held disjointly from the domain Model (`App.state`) and the
 /// render/derived `ViewState`.
 pub(super) struct Runtime {
     pub(super) git_worker: GitWorker,
-    /// Commands from the MCP server; `run()` `.take()`s it into the forwarder
-    /// thread which re-sends each as `Message::Mcp`.
-    pub(super) mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
+    pub(super) mcp: McpRequests,
     /// Clone of the unified-channel sender; pane wake closures clone it to push
     /// `Wake::Pane`. `None` before `run()` / in the test harness.
     pub(super) pane_wake_tx: Option<std::sync::mpsc::Sender<Message>>,
@@ -610,7 +630,7 @@ impl Runtime {
     ) -> Self {
         Self {
             git_worker,
-            mcp_cmd_rx,
+            mcp: McpRequests::arriving_by(mcp_cmd_rx),
             pane_wake_tx: None,
             own_jar: None,
             sessions_dir: None,

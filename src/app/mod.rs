@@ -131,6 +131,7 @@ mod disk_tree;
 mod effect;
 mod esc_guard;
 mod events;
+mod far_agent;
 mod file_ops;
 mod find_picker;
 mod focus;

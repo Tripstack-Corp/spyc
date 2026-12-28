@@ -15,6 +15,7 @@ mod load;
 pub use load::ConfigPlaces;
 pub mod project_file;
 pub mod remote;
+pub mod remote_map;
 
 /// Embedded default config template — emitted by `spyc --print-config`.
 /// Every option commented out at its default value, with a one-liner
