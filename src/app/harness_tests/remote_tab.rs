@@ -31,6 +31,7 @@ mod leaving;
 mod lost_start;
 mod moved_on;
 mod no_record;
+mod pastes;
 mod pressed;
 mod prompts;
 mod refused;
