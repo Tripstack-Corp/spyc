@@ -29,6 +29,10 @@ use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 /// The calls one connection may have waiting: each has a thread.
 const MOST: usize = 8;
 
+/// The threads one connection's calls may have, a cancelled call's included,
+/// which stays until the loop hears.
+const THREADS_MOST: usize = 2 * MOST;
+
 /// Numbers each waiting call, for the loop to know it by.
 static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
 
@@ -36,7 +40,11 @@ static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
 /// alone keeps it: a waiting call's thread holds it only as it writes, so the
 /// connection closes as its own thread leaves it.
 #[derive(Debug)]
-pub(super) struct Line(Mutex<Inner>);
+pub(super) struct Line {
+    inner: Mutex<Inner>,
+    /// Each waiting call's thread holds one too, to be counted by.
+    threads: Arc<()>,
+}
 
 #[derive(Debug)]
 struct Inner {
@@ -64,14 +72,17 @@ impl Inner {
 
 impl Line {
     pub(super) fn new(stream: UnixStream) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Inner {
-            stream,
-            parked: Vec::new(),
-        })))
+        Arc::new(Self {
+            inner: Mutex::new(Inner {
+                stream,
+                parked: Vec::new(),
+            }),
+            threads: Arc::new(()),
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where the connection's own thread writes its messages.
@@ -99,6 +110,13 @@ impl Line {
                      Cancel one, or try again once one is answered"
                 ));
             }
+            if Arc::strong_count(&self.threads) > THREADS_MOST {
+                return Err(
+                    "not run: spyc hasn't yet let go of the calls cancelled on this \
+                     connection. Try again in a moment"
+                        .into(),
+                );
+            }
             let id = id.clone();
             line.parked.push(Parked { id, call });
         }
@@ -109,6 +127,7 @@ impl Line {
             call,
             answer,
             budget,
+            _counted: Arc::clone(&self.threads),
         };
         match waiting.start_waiting() {
             Ok(()) => Ok((call, reply)),
@@ -185,6 +204,8 @@ struct Waiting {
     call: u64,
     answer: Receiver<McpResponse>,
     budget: Duration,
+    /// Its place among [`Line`]'s threads.
+    _counted: Arc<()>,
 }
 
 impl Waiting {

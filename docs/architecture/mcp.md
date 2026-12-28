@@ -190,7 +190,9 @@ waits for its answer (`src/mcp/parked.rs`) while the connection's thread reads
 on. Every other call is still answered in turn on the connection's thread, so
 an answer may come before that of a wait sent earlier, and a client matches
 answers by id. At most 8 calls wait on one connection, as each has a thread. The
-ninth is refused, with why. A cancel (`notifications/cancelled`) ends the wait
+ninth is refused, with why. A cancelled call gives its place back at once, but
+its thread stays until the loop hears, so a wait is refused too while 16 such
+threads are left on the connection. A cancel (`notifications/cancelled`) ends the wait
 it names and no answer is written, as MCP asks, and the connection's end ends
 all of its waits. The loop is told of each (`McpCommand::WaitEnded`) and drops
 it from its list. Each message is written whole under the connection's one
