@@ -12,7 +12,8 @@
 //! that a repo's own file must not win over ([`Found`]). It is this project's when the
 //! `home` in it can still be read and is this one, or can't and the file has the name of
 //! the project's folder. One that names another home is that project's. Any other may be
-//! this project's.
+//! this project's. So may one whose link leads nowhere, any in a directory that can't be
+//! listed, and one that is TOML with the name of the project's folder and no usable `home`.
 
 use std::path::{Path, PathBuf};
 
@@ -70,21 +71,29 @@ pub fn dir() -> Option<PathBuf> {
 }
 
 /// Every `*.toml` directly in [`dir`], sorted by name, with what each names.
-/// Empty when the directory doesn't exist.
+/// Empty when the directory doesn't exist, and one broken `*.toml` for them all
+/// when it can't be listed.
 pub fn scan() -> Vec<Entry> {
     dir().map_or_default(|d| scan_dir(&d))
 }
 
 /// [`scan`] of `dir`.
 pub fn scan_dir(dir: &Path) -> Vec<Entry> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
+    let mut paths = match paths_in(dir) {
+        Ok(paths) => paths,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !leads_nowhere(dir) => {
+            return Vec::new();
+        }
+        // One of this project's may be in it.
+        Err(e) => {
+            let why = format!("listing them: {e}");
+            return vec![Entry {
+                path: dir.join("*.toml"),
+                named: Named::Broken { why, home: None },
+            }];
+        }
     };
-    let mut paths: Vec<PathBuf> = read
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "toml") && p.is_file())
-        .collect();
+    paths.retain(|p| p.extension().is_some_and(|x| x == "toml") && is_file_or_was(p));
     paths.sort();
     paths
         .into_iter()
@@ -93,6 +102,23 @@ pub fn scan_dir(dir: &Path) -> Vec<Entry> {
             Entry { path, named }
         })
         .collect()
+}
+
+fn paths_in(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::read_dir(dir)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect()
+}
+
+/// Whether `path`, or a folder it is in, is a link that leads nowhere now, as one to dotfiles
+/// on a disk that isn't mounted does.
+fn leads_nowhere(path: &Path) -> bool {
+    path.ancestors().any(|at| at.is_symlink() && !at.exists())
+}
+
+/// Whether `path` is a file, or a link that may have led to one.
+fn is_file_or_was(path: &Path) -> bool {
+    path.is_file() || path.is_symlink() && !path.exists()
 }
 
 /// Just the `home` key: the rest of the file is read by the load proper.
@@ -146,10 +172,29 @@ fn expanded(home: &str) -> Result<PathBuf, String> {
 }
 
 /// The `home` of a text that isn't TOML. None below the first line that may start a
-/// section, as it may be the section's, and none that is itself what is wrong.
+/// section, as it may be the section's, and none that is itself what is wrong, or where
+/// anything is wrong on a line that starts as a `home` does: a second one, say.
 fn home_in_broken(text: &str) -> Option<String> {
-    let doc = toml::de::DeTable::parse_recoverable(text).0;
+    let (doc, wrong) = toml::de::DeTable::parse_recoverable(text);
+    let of_a_home = |e: &toml::de::Error| {
+        let before = e.span().and_then(|span| text.get(..span.start));
+        // One with no place may be anywhere.
+        before.is_none_or(|before| {
+            let start = before.rfind('\n').map_or(0, |at| at + 1);
+            let line = text[start..].trim_start_matches(['\u{feff}', ' ', '\t', '"', '\'']);
+            line.starts_with("home")
+        })
+    };
+    if wrong.iter().any(of_a_home) {
+        return None;
+    }
     let (key, value) = doc.get_ref().get_key_value("home")?;
+    // What the parser made of a line that goes on after the value may be a part of it.
+    let after = text.get(value.span().end..)?.lines().next();
+    let after = after.unwrap_or_default().trim();
+    if !after.is_empty() && !after.starts_with('#') {
+        return None;
+    }
     let before = text.get(..key.span().start)?;
     if before
         .lines()
@@ -168,8 +213,8 @@ pub struct Found {
     /// The project's own, broken, while no whole one names it: where it is, and what is
     /// wrong. None of the project's config is to be loaded then.
     pub broken: Option<(PathBuf, String)>,
-    /// A broken file is this project's or may be, so its repo's must not turn off what
-    /// protects the user.
+    /// A broken file is this project's or may be, or one with its folder's name names no
+    /// usable home, so its repo's must not turn off what protects the user.
     pub in_doubt: bool,
     /// What its load should warn about.
     pub warnings: Vec<String>,
@@ -229,7 +274,9 @@ pub fn look(entries: &[Entry], anchor: &Path) -> Found {
     for entry in entries {
         let name = entry.name();
         match &entry.named {
+            // Its `home` may be mistyped, and what else it says is lost.
             Named::Bad(why) if own_name.as_deref() == Some(entry.stem().as_str()) => {
+                in_doubt = true;
                 warnings.push(format!("{name}: {why}; skipped"));
             }
             Named::Broken { why, home } => {

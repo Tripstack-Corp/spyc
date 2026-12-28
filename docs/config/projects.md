@@ -68,8 +68,9 @@ it has none. It must be an absolute path or start with `~`, your home directory.
   and names them.
 - **A `home` that no longer exists,** such as a worktree you removed: spyc skips
   the file without a word.
-- **A file with no usable `home`:** spyc warns you in the project whose folder has
-  the file's name.
+- **A file with no usable `home`,** such as one where you typed `hmoe`: spyc skips
+  it and warns you in the project whose folder has the file's name. The repo's file
+  can't turn off the question before a delete there until you mend yours.
 - **A file that isn't TOML, or that spyc can't read:** see
   [If your own file is broken](#if-your-own-file-is-broken).
 
@@ -109,12 +110,14 @@ which project the file is for:
 
 - **This project:** spyc uses none of the three files, as above. The file is for
   this project if its `home` says so. spyc can still read `home` if that line is
-  right and comes before the first `[section]`. If it can't, the file is for the
-  project whose folder has the file's name.
+  right, is the only one and comes before the first `[section]`. If it can't, the
+  file is for the project whose folder has the file's name. So is a link of that
+  name that leads nowhere, such as one to dotfiles on a disk that isn't there.
 - **Another project,** by its `home`: nothing changes here.
 - **spyc can't tell:** your `~/.spycrc.toml` and the repo's file apply, but the
   repo can't turn off the question before a delete (`[delete] confirm = false`).
-  A `config:` message names the broken file.
+  A `config:` message names the broken file. If spyc can't list the `projects`
+  folder at all, it says the same of `projects/*.toml`.
 
 If a second file is for this project and has no such mistake, spyc uses that one.
 The repo still can't turn off the question until you mend the broken file.
