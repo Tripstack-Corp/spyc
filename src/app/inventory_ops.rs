@@ -70,9 +70,12 @@ impl InventoryOp {
     }
 }
 
-/// The most columns of a name that a message has the key for too, for a line of 80 to
-/// have both.
-const NAME_BESIDE_A_KEY: usize = 24;
+/// The most columns of a name that a message says is hidden.
+const HIDDEN_NAME: usize = 24;
+
+/// The most columns that such a name and how to see it have together, on a line of 80
+/// that may count the items too.
+const NAME_AND_KEY: usize = 47;
 
 /// The folder an item named `name` is put in.
 fn folder_of<'a>(dest_dir: &'a Path, apart: &'a [(String, PathBuf)], name: &str) -> &'a Path {
@@ -364,8 +367,9 @@ impl App {
             } => {
                 let hidden = in_the_way.and_then(|at| {
                     let name = at.file_name()?.to_string_lossy();
-                    let how = self.how_hidden_here(&name)?;
-                    let name = crate::ui::status::truncate_middle(&name, NAME_BESIDE_A_KEY);
+                    let how = self.how_a_put_is_hidden(&at)?;
+                    let room = NAME_AND_KEY.saturating_sub(crate::ui::display_width(&how));
+                    let name = crate::ui::status::truncate_middle(&name, room.min(HIDDEN_NAME));
                     Some(format!("{name} already exists, {how}"))
                 });
                 let err = hidden.or(err);

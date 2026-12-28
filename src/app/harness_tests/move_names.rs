@@ -270,8 +270,9 @@ fn what_the_other_column_hides_is_said_to_be_hidden_there() {
 
                 // The key does there what is said of it.
                 let nth = usize::from(to == state::Side::Right);
-                assert!(!listed(app)[nth].iter().any(|row| row.starts_with("x.o")));
                 focus(app, to);
+                app.state.refresh_listing();
+                assert!(!listed(app)[nth].iter().any(|row| row.starts_with("x.o")));
                 app.handle_key(key('o')).unwrap();
                 let rows = listed(app);
                 assert!(

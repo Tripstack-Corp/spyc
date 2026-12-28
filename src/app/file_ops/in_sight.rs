@@ -1,19 +1,20 @@
 //! What is in the way of a copy, a move or a put, as the user can find it: by its path
 //! from the folder they are in and, when the list leaves it out, the key that shows it.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use super::super::App;
-use super::Skips;
+use super::{Side, Skips};
 use crate::keymap::Action;
 use crate::keymap::live_key::Place;
 use crate::ui::{display_truncate_tail, display_width};
 
-/// The most columns of a path that a line of 80 has room for beside the key.
-const BESIDE_A_KEY: usize = 27;
+/// The columns of the line a message is made for.
+const LINE: usize = 80;
 
-/// The same with no key to name.
-const ALONE: usize = 43;
+/// The most columns that how to see something has: the line needs the others for its name.
+const MOST_OF_HOW: usize = 38;
 
 /// `path` with each `..` taken with the name before it, as the user reads it.
 fn plain(path: &Path) -> PathBuf {
@@ -35,17 +36,19 @@ impl App {
         let e = match &skips.in_the_way {
             Some(it) => {
                 let hidden = self.how_hidden(&it.at);
-                let room = if hidden.is_some() {
-                    BESIDE_A_KEY
-                } else {
-                    ALONE
-                };
-                let mut at = self.below_here(&it.at);
+                let said = |at: &str| it.shown_as(at, hidden.as_deref());
+                let with = |at: &str| e.replacen(&it.to_string(), &said(at), 1);
+                // What kind of thing it is comes last, and is what a narrow line cuts.
+                let beside = display_width("error: ") + display_width(&said(""));
+                let room = (LINE + display_width(it.kind)).saturating_sub(beside);
+                let at = self.below_here(&it.at);
                 if display_width(&at) > room {
-                    at = format!("…{}", display_truncate_tail(&at, room - 1));
-                    self.state.note_event(e);
+                    self.state.note_event(&with(&at));
+                    let end = display_truncate_tail(&at, room.saturating_sub(1));
+                    with(&format!("…{end}"))
+                } else {
+                    with(&at)
                 }
-                e.replacen(&it.to_string(), &it.shown_as(&at, hidden.as_deref()), 1)
             }
             None => e.to_owned(),
         };
@@ -64,47 +67,65 @@ impl App {
     }
 
     /// How to see what is at `at`, when a mask hides it or a folder on the way there from
-    /// a column that is open. `None` when none does.
+    /// a column that is open. `None` when none does. A mask's key acts on the column with
+    /// the keyboard, so another one that hides it is named.
     fn how_hidden(&self, at: &Path) -> Option<String> {
+        self.how_hidden_past(at, false)
+    }
+
+    /// The same of what a put found in the folder it was asked in. The way there hides
+    /// nothing from the user, who was in it, unless a column is on that way now.
+    pub(in crate::app) fn how_a_put_is_hidden(&self, at: &Path) -> Option<String> {
+        self.how_hidden_past(at, true)
+    }
+
+    fn how_hidden_past(&self, at: &Path, was_in_its_folder: bool) -> Option<String> {
         let at = plain(&self.shown_dest(at));
+        let own = self.state.focused_side();
         // The column that shows the most of the way, the user's own of two alike.
-        let others = self.state.active_sides().map(|side| self.state.col(side));
-        let above = others
-            .chain([self.state.cur()])
-            .filter(|col| at.starts_with(&col.listing.dir))
-            .max_by_key(|col| col.listing.dir.components().count());
-        let col = above.unwrap_or_else(|| self.state.cur());
+        let above = (self.state.active_sides().chain([own]))
+            .map(|side| (side, &self.state.col(side).listing.dir))
+            .filter(|(_, dir)| at.starts_with(dir))
+            .max_by_key(|(_, dir)| dir.components().count());
+        let side = above.map_or(own, |(side, _)| side);
+        let col = self.state.col(side);
+        let seen: &Path = match at.parent() {
+            Some(folder) if above.is_none() && was_in_its_folder => folder,
+            _ => &col.listing.dir,
+        };
         let shared = (at.components())
-            .zip(col.listing.dir.components())
+            .zip(seen.components())
             .take_while(|(a, b)| a == b)
             .count();
-        let hiding = at.components().skip(shared).find_map(|part| {
-            let name = part.as_os_str().to_string_lossy();
-            let hiding: Vec<u8> = col.masks.hiding(&name).collect();
-            (!hiding.is_empty()).then_some(hiding)
-        })?;
-        self.how_to_show(&hiding)
-    }
-
-    /// The same of `name`, in the folder the user is in.
-    pub(in crate::app) fn how_hidden_here(&self, name: &str) -> Option<String> {
-        let hiding: Vec<u8> = self.state.cur().masks.hiding(name).collect();
-        self.how_to_show(&hiding)
-    }
-
-    /// The keys that turn the masks `hiding` off, in words. `None` for no mask.
-    fn how_to_show(&self, hiding: &[u8]) -> Option<String> {
+        // Each folder on the way has to show too.
+        let hiding: BTreeSet<u8> = (at.components().skip(shared))
+            .flat_map(|part| {
+                let name = part.as_os_str().to_string_lossy();
+                col.masks.hiding(&name).collect::<Vec<_>>()
+            })
+            .collect();
         if hiding.is_empty() {
             return None;
         }
+        let elsewhere = (side != own).then_some(match side {
+            Side::Left => "hidden in column a",
+            Side::Right => "hidden in column b",
+        });
         let keys = hiding.iter().map(|&n| {
             let default = if n == 1 { "a" } else { "o" };
             self.key_now(default, &Action::ToggleMask(n), Place::List)
         });
-        Some(match keys.collect::<Option<Vec<_>>>().as_deref() {
-            Some([key]) => format!("hidden (`{key}` shows it)"),
-            Some([one, other]) => format!("hidden (`{one}` and `{other}` show it)"),
-            _ => "hidden by a mask".to_owned(),
-        })
+        let keys = keys.collect::<Option<Vec<_>>>();
+        let how = match (elsewhere, keys.as_deref()) {
+            (None, Some([key])) => format!("hidden (`{key}` shows it)"),
+            (None, Some([one, other])) => format!("hidden (`{one}` and `{other}` show it)"),
+            (Some(there), Some([key])) => format!("{there} (`{key}` there)"),
+            (Some(there), Some([one, other])) => format!("{there} (`{one}` and `{other}` there)"),
+            _ => String::new(),
+        };
+        if how.is_empty() || display_width(&how) > MOST_OF_HOW {
+            return Some(elsewhere.unwrap_or("hidden by a mask").to_owned());
+        }
+        Some(how)
     }
 }

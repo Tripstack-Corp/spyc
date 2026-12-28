@@ -345,7 +345,9 @@ Picks feed into file operations and shell commands, where they become
   folder where one of its name has something in it: `not moved: 'old/notes' is there
   already, not empty`. A folder's name goes into that folder, also one the list leaves
   out. If a mask hides what is in the way, spyc says so and names your key for it:
-  `not moved: 'notes.o/notes' is there, hidden (o shows it), not empty`. `p` does the
+  `not moved: 'notes.o/notes' is there, hidden (o shows it), not empty`. With two
+  columns that key acts on the one you are in, so for what the other one hides spyc says
+  `hidden in column b (o there)`: go to that column and press it. `p` does the
   same. Where the message has no room for the whole path, `:events` has it.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
