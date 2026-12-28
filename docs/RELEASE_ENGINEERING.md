@@ -581,7 +581,8 @@ are the source of truth — Actions *call them* so local and CI never drift.
   release's Linux tarballs, build
   `.deb`s (`make deb`, which fails on a tarball of a release from 3.0.0 on
   that has no `spyc-jar`, so the publish fails rather than ship a spyc that
-  starts no tab), regenerate the apt index (`apt-ftparchive`), sign the
+  starts no tab; `make deb-targets`, which fails on one from 3.1.0 on that
+  carries no other target), regenerate the apt index (`apt-ftparchive`), sign the
   `Release` file with the signing key, and deploy the archive to GitHub Pages as
   a **workflow artifact** — served at `https://tripstack-corp.github.io/spyc`,
   so users `apt install spyc` / `apt upgrade`. The job fails when the signing
@@ -600,6 +601,13 @@ are the source of truth — Actions *call them* so local and CI never drift.
   at creation. A rebuilt deb may not be byte-identical to the one it replaces
   (`dpkg-deb` embeds mtimes); harmless, since the index is re-signed over
   exactly what is deployed, in the same deployment.
+- **`spyc-targets`** holds what the release archive carries for the other
+  targets, so a server's `spyc` doesn't grow by it. It depends on the one
+  `spyc` it was released with (`Depends: spyc (= N.M.P)`): apt moves the two
+  together, and a spyc never finds an older release's programs beside it.
+- **Its size:** GitHub Pages publishes no site over 1 GB, stable releases are never
+  pruned, and each release from 3.1.0 on adds two of these packages. The job
+  prints the archive's size and warns over 800 MB.
 - **Signing key** — a dedicated RSA-4096 key signs `Release`; its public half is
   published as `KEY.gpg` (what users pin via `signed-by`). The private key +
   passphrase live in the **`apt-publish` protected Environment** (secrets

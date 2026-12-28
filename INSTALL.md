@@ -54,6 +54,14 @@ sudo apt install spyc
 From then on, `sudo apt upgrade` brings new releases. There are packages for
 `amd64` and `arm64`.
 
+To open tabs on a [remote host](docs/features/pane.md#remote-hosts) whose system or
+processor is another than this machine's, install one more package. It holds the
+programs spyc puts there, and a server that is only such a host doesn't need it:
+
+```sh
+sudo apt install spyc-targets
+```
+
 ## Pre-built binary (any platform)
 
 1. From the [Releases page](https://github.com/Tripstack-Corp/spyc/releases),
@@ -353,7 +361,8 @@ If neither list rules spyc out, it is allowed. To allow it by name:
    configuration and puts your own status line back. Otherwise the agents report an
    MCP server that fails to start.
 3. **Remove spyc** the way you installed it, such as with `brew uninstall spyc` or
-   `sudo apt remove spyc`.
+   `sudo apt remove spyc spyc-targets`. If you unpacked a tarball, delete
+   `~/.local/bin/spyc`, `~/.local/bin/spyc-jar` and `~/.local/lib/spyc`.
 4. **Delete the copies of `spyc-jar`** in `jar-bin/`, in spyc's state directory.
    That directory is `$XDG_STATE_HOME/spyc`, or `~/.local/state/spyc` if the
    variable isn't set. It also holds your saved sessions and the graveyard.

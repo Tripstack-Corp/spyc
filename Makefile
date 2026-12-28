@@ -581,6 +581,46 @@ deb-arm: ## Package the built Linux aarch64 spyc and spyc-jar → dist/spyc_<ver
 .PHONY: deb
 deb: deb-x86 deb-arm ## Package both Linux .debs (binaries must already be built)
 
+# The other targets' programs, for a remote host of theirs, are a package of
+# their own: `spyc-targets` puts what a release archive carries in its
+# lib/spyc/targets where /usr/bin/spyc looks, and most installs do without its
+# size. It depends on the very spyc it was released with, so apt upgrades the
+# two together. TARGETS_* name each archive's unpacked lib/spyc/targets.
+TARGETS_AMD64 ?= targets-x86_64
+TARGETS_ARM64 ?= targets-aarch64
+
+.PHONY: deb-targets
+deb-targets: ## Package the other targets' programs from unpacked release archives → dist/spyc-targets_<version>_<arch>.deb
+	@$(MAKE) --no-print-directory _deb-targets ARCH=amd64 TARGETS=$(TARGETS_AMD64)
+	@$(MAKE) --no-print-directory _deb-targets ARCH=arm64 TARGETS=$(TARGETS_ARM64)
+
+# A release from before 3.1.0 carries none, and gets no such package. xz, not
+# the runner's own choice: it is smaller here, and every dpkg reads it.
+.PHONY: _deb-targets
+_deb-targets:
+	@if [ ! -d "$(TARGETS)" ]; then \
+		case "$(VERSION)" in \
+			0.*|1.*|2.*|3.0.*) echo "spyc $(VERSION) carries no other target: no spyc-targets package"; exit 0 ;; \
+			*) echo "missing $(TARGETS): spyc $(VERSION) carries the other targets' programs"; exit 1 ;; \
+		esac; \
+	fi; \
+	set -e; tree="$(DIST_DIR)/deb-targets-$(ARCH)"; \
+	command -v dpkg-deb >/dev/null 2>&1 || { echo "dpkg-deb not found (Linux, or 'brew install dpkg')"; exit 1; }; \
+	rm -rf "$$tree"; mkdir -p "$$tree/DEBIAN"; found=0; \
+	for from in "$(TARGETS)"/*/; do \
+		triple=$$(basename "$$from"); to="$$tree/usr/lib/spyc/targets/$$triple"; mkdir -p "$$to"; \
+		for f in spyc spyc-jar build-info; do \
+			test -f "$$from$$f" || { echo "missing $$from$$f"; exit 1; }; \
+		done; \
+		install -m 0755 "$$from/spyc" "$$from/spyc-jar" "$$to/"; \
+		install -m 0644 "$$from/build-info" "$$to/"; found=$$((found + 1)); \
+	done; \
+	test "$$found" -eq 2 || { echo "$(TARGETS) holds $$found targets, not the other two"; exit 1; }; \
+	printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nDepends: spyc (= %s)\nSection: utils\nPriority: optional\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: spyc for remote hosts of another system\n The spyc and spyc-jar that spyc puts on a remote host whose system or\n processor is not this machine'"'"'s.\n' \
+		"$(BINARY)-targets" "$(DEB_VERSION)" "$(ARCH)" "$(DEB_MAINTAINER)" "$(DEB_VERSION)" > "$$tree/DEBIAN/control"; \
+	dpkg-deb -Zxz --build --root-owner-group "$$tree" "$(DIST_DIR)/$(BINARY)-targets_$(DEB_VERSION)_$(ARCH).deb"; \
+	rm -rf "$$tree"; ls -lh "$(DIST_DIR)/$(BINARY)-targets_$(DEB_VERSION)_$(ARCH).deb"
+
 # apt.yml runs this against the gh-pages checkout on every publish, so the repo
 # self-maintains. Exposed here to inspect the policy against a local checkout of
 # gh-pages without publishing: `make apt-prune-check APT_REPO=../spyc-gh-pages`.
@@ -608,7 +648,7 @@ _deb:
 	@if [ -f "$(dir $(SRC))$(JAR)" ]; then \
 		install -m 0755 "$(dir $(SRC))$(JAR)" "$(DIST_DIR)/deb-$(ARCH)/usr/bin/$(JAR)"; \
 	fi
-	@printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nSection: utils\nPriority: optional\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: Terminal workspace for coding agents, built around a shared file commander\n' \
+	@printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nSection: utils\nPriority: optional\nSuggests: spyc-targets\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: Terminal workspace for coding agents, built around a shared file commander\n' \
 		"$(BINARY)" "$(DEB_VERSION)" "$(ARCH)" "$(DEB_MAINTAINER)" \
 		> "$(DIST_DIR)/deb-$(ARCH)/DEBIAN/control"
 	dpkg-deb --build --root-owner-group "$(DIST_DIR)/deb-$(ARCH)" \
