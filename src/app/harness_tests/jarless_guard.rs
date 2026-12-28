@@ -132,14 +132,6 @@ app::harness_tests::manifest_v2::restoring_a_version_1_session_says_2_x_can_no_l
 app::harness_tests::manifest_v2::restoring_every_project_adopts_the_file
 app::harness_tests::manifest_v2::unopened_tabs_stay_with_their_project
 app::harness_tests::manifest_v2::with_the_active_project_gone_the_rest_restore_as_a_copy
-app::harness_tests::pane_fork::a_codex_tab_forks_its_conversation_into_a_new_tab
-app::harness_tests::pane_fork::a_codex_tab_with_no_conversation_yet_is_not_forked
-app::harness_tests::pane_fork::a_conversation_two_tabs_share_still_forks
-app::harness_tests::pane_fork::a_shell_tab_forks_into_a_copy_at_its_live_cwd
-app::harness_tests::pane_fork::an_agent_that_cannot_branch_opens_nothing
-app::harness_tests::pane_fork::codex_fork_preserves_the_requested_settings_in_the_child_argv
-app::harness_tests::pane_fork::codex_refuses_ambiguous_fork_and_restore_without_replacing_live_tabs
-app::harness_tests::pane_fork::codex_restore_preserves_the_requested_settings_in_the_child_argv
 app::harness_tests::projects_reopen::a_closed_project_is_listed_and_its_number_reopens_it
 app::harness_tests::projects_reopen::a_closed_project_is_saved_with_the_session
 app::harness_tests::projects_reopen::a_project_an_earlier_spyc_had_open_is_listed_and_reopens
@@ -288,7 +280,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 267;
+const STILL_OUTSIDE: usize = 259;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
