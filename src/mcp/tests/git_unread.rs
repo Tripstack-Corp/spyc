@@ -6,7 +6,8 @@ use serde_json::json;
 use super::git_below_top::call;
 use super::git_diff_base::context_beside;
 use crate::git::test_support::{
-    COMMIT_GONE, FILE_CLOSED, Harm, INDEX_DAMAGED, TREE_CUT, TREE_GONE, harmed_repo, opens_anything,
+    COMMIT_GONE, FILE_CLOSED, Harm, INDEX_DAMAGED, TREE_CUT, TREE_GONE, harmed_repo,
+    opens_anything, run_git,
 };
 
 /// Each call but `reads` says what it couldn't read of a repository with `harm`.
@@ -67,6 +68,24 @@ fn a_reply_names_the_commit_that_is_gone() {
 #[test]
 fn a_reply_says_the_index_is_damaged() {
     says_why(INDEX_DAMAGED, &["log"]);
+}
+
+/// The history doesn't end where a commit is gone.
+#[test]
+fn a_log_names_the_commit_that_is_gone_from_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let top = std::fs::canonicalize(tmp.path()).unwrap();
+        let (repo, _) = harmed_repo(&top, |_| String::new());
+        run_git(&repo, &["commit", "-q", "-m", "two"]);
+        let first = run_git(&repo, &["rev-parse", "HEAD~1"]);
+        let (dir, file) = first.trim().split_at(2);
+        std::fs::remove_file(repo.join(".git/objects").join(dir).join(file)).unwrap();
+        let args = json!({"root": repo.display().to_string()});
+        let why = call(&context_beside(&top), "git_log", &args).expect_err("a commit is gone");
+        println!("{why}");
+        assert!(why.contains(first.trim()), "{why}");
+    });
 }
 
 /// What is staged is read from git's own store.

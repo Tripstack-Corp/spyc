@@ -216,3 +216,24 @@ fn a_commit_whose_parent_is_gone_isnt_all_new() {
         assert!(text.contains("two"), "{text}");
     });
 }
+
+/// A commit whose file is gone from git's store shows the file with the reason
+/// in its place, and doesn't leave it out.
+#[test]
+fn a_commit_shows_a_file_that_cant_be_read() {
+    with_harm(("nothing", |_| String::new()), |repo, _| {
+        std::fs::write(repo.join("other.txt"), "beside it\n").unwrap();
+        run_git(repo, &["add", "other.txt"]);
+        run_git(repo, &["commit", "-q", "-m", "two"]);
+        let blob = run_git(repo, &["rev-parse", "HEAD:f.txt"]);
+        let (dir, file) = blob.trim().split_at(2);
+        std::fs::remove_file(repo.join(".git/objects").join(dir).join(file)).unwrap();
+        let text = shown(repo, "show").unwrap();
+        println!("{text}");
+        assert!(text.contains("beside it"), "{text}");
+        assert!(
+            text.contains("f.txt") && text.contains(blob.trim()),
+            "{text}"
+        );
+    });
+}

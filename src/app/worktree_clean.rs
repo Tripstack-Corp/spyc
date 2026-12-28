@@ -372,6 +372,30 @@ mod tests {
         });
     }
 
+    /// A worktree git can't look all through may hold changes nobody would hear
+    /// of, so it stays, and the file at fault is named.
+    #[test]
+    fn a_worktree_that_cant_be_read_whole_isnt_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+            make_repo(&repo);
+            let wt = worktree::add(&repo, "wt-closed", None).unwrap();
+            // As long as it was, so that git has to read it to tell.
+            std::fs::write(wt.join("f.txt"), "v2\n").unwrap();
+            let closed = std::fs::Permissions::from_mode(0o000);
+            std::fs::set_permissions(wt.join("f.txt"), closed).unwrap();
+            if crate::git::test_support::opens_anything(&wt) {
+                return;
+            }
+
+            let why = safe_remove_worktree(&wt, None).expect_err("it can't be read");
+            assert!(wt.join("f.txt").exists(), "the worktree is gone: {why}");
+            assert!(why.to_string().contains("f.txt"), "{why}");
+        });
+    }
+
     /// Git lists the old name as deleted and the new one as added, and a disk that ignores
     /// case finds the file by both.
     #[cfg(target_os = "macos")]
