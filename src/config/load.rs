@@ -8,6 +8,10 @@
 //! one, or one in the startup tabs more than the tabs (`lenient`). A file fails
 //! when it can't be read or isn't TOML, and the user's own when `pane.agent_hud`
 //! is wrong: the strip would show for someone who mistyped `off`.
+//!
+//! A setting that the user's own file for a project has a mistake in was to win over the
+//! repo's, so the repo's doesn't count either: what is in force is what the user's
+//! `~/.spycrc.toml` says, or the default.
 
 use std::path::{Path, PathBuf};
 
@@ -125,10 +129,16 @@ impl Config {
     ) -> anyhow::Result<Self> {
         let (file, warnings) = super::project_file::find(files, anchor);
         let user = home.map(|h| h.join(".spycrc.toml"));
-        let mut cfg = Self::load_layered(user.as_deref(), &start_dir.join(".spycrc.toml"))?;
+        // One that can't be read is said as it is loaded.
+        let own = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(&f.path).ok());
+        let mistyped = own.map_or_default(|text| lenient::left_out_of(&text));
+        let repo = start_dir.join(".spycrc.toml");
+        let mut cfg = Self::load_layered_but(user.as_deref(), &repo, &mistyped)?;
         cfg.warnings.extend(warnings);
         if let Some(file) = file {
-            cfg.load_file(&file.path, Trust::Trusted, true)?;
+            cfg.load_file(&file.path, Trust::Trusted, true, &[])?;
             cfg.project = Some(file);
         }
         Ok(cfg)
@@ -182,6 +192,15 @@ impl Config {
     /// `load_default`'s trust assignment, over explicit paths, so tests
     /// exercise the production layering without reading the real `$HOME`.
     pub(super) fn load_layered(user: Option<&Path>, project: &Path) -> anyhow::Result<Self> {
+        Self::load_layered_but(user, project, &[])
+    }
+
+    /// [`Self::load_layered`], without the settings of the repo's file at the paths `but`.
+    fn load_layered_but(
+        user: Option<&Path>,
+        project: &Path,
+        but: &[Vec<String>],
+    ) -> anyhow::Result<Self> {
         let mut cfg = Self::default();
         if let Some(u) = user {
             cfg.load_one(u, Trust::Trusted)?;
@@ -189,7 +208,7 @@ impl Config {
         }
         if !user.is_some_and(|u| same_file(u, project)) {
             // One that fails has set nothing: it is merged once all of it is read.
-            if let Err(e) = cfg.load_one(project, Trust::Project) {
+            if let Err(e) = cfg.load_file(project, Trust::Project, false, but) {
                 cfg.warnings.push(format!("skipped: {e:#}"));
             }
         }
@@ -230,12 +249,19 @@ impl Config {
     /// Read + parse + merge one config file at the given trust level.
     /// Missing files are a no-op.
     pub(super) fn load_one(&mut self, path: &Path, trust: Trust) -> anyhow::Result<()> {
-        self.load_file(path, trust, false)
+        self.load_file(path, trust, false, &[])
     }
 
     /// [`Self::load_one`], for a file that may name the project it configures
-    /// (`home`) when `names_home`: only one under `projects/` does.
-    fn load_file(&mut self, path: &Path, trust: Trust, names_home: bool) -> anyhow::Result<()> {
+    /// (`home`) when `names_home`: only one under `projects/` does. Its settings
+    /// at the paths `but` are left out.
+    fn load_file(
+        &mut self,
+        path: &Path,
+        trust: Trust,
+        names_home: bool,
+        but: &[Vec<String>],
+    ) -> anyhow::Result<()> {
         if !path.is_file() {
             return Ok(());
         }
@@ -246,7 +272,7 @@ impl Config {
             bindings,
             unknown,
             mistakes,
-        } = lenient::parse(&text)
+        } = lenient::parse(&text, but)
             .map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
         if trust == Trust::Trusted
             && let Some(wrong) = mistakes.iter().find(|m| m.at == "pane.agent_hud")
