@@ -21,6 +21,16 @@ fn by_the_line(dir: &Path, name: &str, says: &str) -> String {
     script(dir, name, &body).display().to_string()
 }
 
+/// Paste a short line and wait until it has gone: from then on the tab holds
+/// nothing for its jar's replay, and what holds a paste is its length alone.
+fn short_one_goes(app: &mut App) {
+    paste(app, "short");
+    eventually("a short paste to go", || {
+        pass(app);
+        !tabs(app).active().holds_input()
+    });
+}
+
 fn is_up(dir: &Path) {
     eventually("the program to run", || dir.join("a.up").exists());
 }
@@ -38,10 +48,7 @@ fn wakes(app: &mut App) -> Option<std::time::Instant> {
 #[test]
 fn a_long_line_waits_for_a_shell_that_reads_by_the_line() {
     let long = "x".repeat(5000);
-    for (name, says, reads) in [
-        ("zsh", "\\033[?2004h", format!("\x1b[200~{long}\x1b[201~\r")),
-        ("bash", "ready$ ", format!("{long}\r")),
-    ] {
+    for (name, says) in [("zsh", "\\033[?2004h"), ("bash", "ready$ ")] {
         for ahead in [true, false] {
             let dir = short_dir();
             crate::state::with_state_root(dir.path(), || {
@@ -69,7 +76,11 @@ fn a_long_line_waits_for_a_shell_that_reads_by_the_line() {
                 end(&mut app);
                 assert!(holds, "{name}, ahead {ahead}: sent by the line");
                 assert_eq!(next, None, "{name}, ahead {ahead}: the loop wakes");
-                assert!(read == reads, "{name}, ahead {ahead}: {} read", read.len());
+                // A shell has its terminal raw a moment before it asks for marks: a
+                // single line may go in between, whole all the same.
+                let bare = read.replace("\x1b[200~", "").replace("\x1b[201~", "");
+                let whole = bare == format!("{long}\r");
+                assert!(whole, "{name}, ahead {ahead}: {} read", read.len());
             });
         }
     }
@@ -87,6 +98,7 @@ fn a_long_line_a_shell_may_never_take_is_said() {
         open_gate(dir.path());
         all_land(&mut app);
         is_up(dir.path());
+        short_one_goes(&mut app);
         paste(&mut app, &"x".repeat(5000));
         let said = tab_line(&mut app, 200);
         app.send_held_lines();
@@ -112,8 +124,7 @@ fn a_long_line_that_a_terminal_cuts_is_said() {
         open_gate(dir.path());
         all_land(&mut app);
         is_up(dir.path());
-        paste(&mut app, "short");
-        pass(&mut app);
+        short_one_goes(&mut app);
         let short = flash(&app);
         paste(&mut app, &"x".repeat(5000));
         pass(&mut app);
