@@ -7,8 +7,16 @@
 //! against the list ([`find`]). The first file by name that names a home
 //! wins it. A load warns only about what concerns the project it is for: two
 //! files naming its home, or a file named for it that names no usable home.
+//!
+//! One that can't be read, or isn't TOML, is broken, and may be the word of the user's
+//! that a repo's own file must not win over ([`Found`]). It is this project's when the
+//! `home` in it can still be read and is this one, or can't and the file has the name of
+//! the project's folder. One that names another home is that project's. Any other may be
+//! this project's.
 
 use std::path::{Path, PathBuf};
+
+use super::load::WHY_AT_MOST;
 
 /// The file that configures a project.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,8 +35,9 @@ pub enum Named {
     Gone,
     /// No usable home, and why.
     Bad(String),
-    /// It can't be read or parsed, so whose it is can't be told, and why.
-    Broken(String),
+    /// It can't be read or parsed, and why. `home` is the one it names all the same, if
+    /// that can be told: canonical, or as it is written when it has gone.
+    Broken { why: String, home: Option<PathBuf> },
 }
 
 /// One file in the directory.
@@ -95,31 +104,109 @@ struct HomeOnly {
 fn named_in(path: &Path) -> Named {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) => return Named::Broken(format!("reading it: {e}")),
+        Err(e) => {
+            let why = format!("reading it: {e}");
+            return Named::Broken { why, home: None };
+        }
     };
     let home = match toml::from_str::<HomeOnly>(&text) {
         Ok(HomeOnly { home: Some(home) }) => home,
         Ok(HomeOnly { home: None }) => return Named::Bad("it names no `home`".into()),
-        Err(e) => return Named::Broken(format!("parsing it: {e}")),
-    };
-    let expanded = match home.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let Some(user) = super::home_dir() else {
-                return Named::Bad(format!("its home {home} needs $HOME"));
+        Err(e) => {
+            let start = e.span().map_or(0, |span| span.start);
+            let before = text.bytes().take(start);
+            let line = before.filter(|byte| *byte == b'\n').count() + 1;
+            let message = spyc_jar::clean::shown(e.message(), WHY_AT_MOST);
+            let home = home_in_broken(&text).and_then(|home| expanded(&home).ok());
+            return Named::Broken {
+                why: format!("parsing it: line {line}: {message}"),
+                home: home.map(|at| std::fs::canonicalize(&at).unwrap_or(at)),
             };
-            user.join(rest.trim_start_matches('/'))
         }
-        _ => PathBuf::from(&home),
     };
-    if !expanded.is_absolute() {
-        return Named::Bad(format!("its home {home} is not an absolute path"));
+    match expanded(&home) {
+        Ok(at) => std::fs::canonicalize(at).map_or(Named::Gone, Named::Home),
+        Err(why) => Named::Bad(why),
     }
-    std::fs::canonicalize(&expanded).map_or(Named::Gone, Named::Home)
+}
+
+/// The absolute path that `home` is, `~` being the user's, or why it is none.
+fn expanded(home: &str) -> Result<PathBuf, String> {
+    let at = match home.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => super::home_dir()
+            .ok_or_else(|| format!("its home {home} needs $HOME"))?
+            .join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(home),
+    };
+    if at.is_absolute() {
+        Ok(at)
+    } else {
+        Err(format!("its home {home} is not an absolute path"))
+    }
+}
+
+/// The `home` of a text that isn't TOML. None below the first line that may start a
+/// section, as it may be the section's, and none that is itself what is wrong.
+fn home_in_broken(text: &str) -> Option<String> {
+    let doc = toml::de::DeTable::parse_recoverable(text).0;
+    let (key, value) = doc.get_ref().get_key_value("home")?;
+    let before = text.get(..key.span().start)?;
+    if before
+        .lines()
+        .any(|line| line.trim_start().starts_with('['))
+    {
+        return None;
+    }
+    let alone = text.get(key.span().start..value.span().end)?;
+    toml::from_str::<HomeOnly>(alone).ok()?.home
+}
+
+/// What the files say about one project.
+pub struct Found {
+    /// The whole one that names it. Of several, the first by name.
+    pub file: Option<ProjectFile>,
+    /// The project's own, broken, while no whole one names it: where it is, and what is
+    /// wrong. None of the project's config is to be loaded then.
+    pub broken: Option<(PathBuf, String)>,
+    /// A broken file is this project's or may be, so its repo's must not turn off what
+    /// protects the user.
+    pub in_doubt: bool,
+    /// What its load should warn about.
+    pub warnings: Vec<String>,
+}
+
+/// Whose a broken file is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    This,
+    /// It can't be told.
+    Unknown,
+    Another,
+}
+
+/// Whose the broken `entry` is, which names `home`, for the project at the canonical
+/// `anchor`, whose folder is called `own_name`.
+fn whose(entry: &Entry, home: Option<&Path>, anchor: &Path, own_name: Option<&str>) -> Whose {
+    let has_its_name = own_name == Some(entry.stem().as_str());
+    match home {
+        Some(home) if home == anchor => Whose::This,
+        // The project may have been moved.
+        Some(home) if has_its_name && !home.exists() => Whose::Unknown,
+        Some(_) => Whose::Another,
+        None if has_its_name => Whose::This,
+        None => Whose::Unknown,
+    }
 }
 
 /// The file in `entries` that names `anchor`, and what this project's load
 /// should warn about. Of several naming it, the first by name applies.
 pub fn find(entries: &[Entry], anchor: &Path) -> (Option<ProjectFile>, Vec<String>) {
+    let found = look(entries, anchor);
+    (found.file, found.warnings)
+}
+
+/// What `entries` say about the project at `anchor`.
+pub fn look(entries: &[Entry], anchor: &Path) -> Found {
     // The name the project goes by without a file: its anchor's own, not a
     // symlink target's.
     let own_name = anchor.file_name().map(|s| s.to_string_lossy().into_owned());
@@ -138,36 +225,63 @@ pub fn find(entries: &[Entry], anchor: &Path) -> (Option<ProjectFile>, Vec<Strin
             first.name(),
         ));
     }
+    let (mut broken, mut in_doubt) = (None, false);
     for entry in entries {
-        if let Named::Bad(why) | Named::Broken(why) = &entry.named
-            && own_name.as_deref() == Some(entry.stem().as_str())
-        {
-            warnings.push(format!("{}: {why}; skipped", entry.name()));
+        let name = entry.name();
+        match &entry.named {
+            Named::Bad(why) if own_name.as_deref() == Some(entry.stem().as_str()) => {
+                warnings.push(format!("{name}: {why}; skipped"));
+            }
+            Named::Broken { why, home } => {
+                let whose = whose(entry, home.as_deref(), &anchor, own_name.as_deref());
+                in_doubt |= whose != Whose::Another;
+                match whose {
+                    Whose::This => {
+                        broken
+                            .get_or_insert_with(|| (entry.path.clone(), format!("{name}: {why}")));
+                        warnings.push(format!("{name}: {why}; skipped"));
+                    }
+                    Whose::Unknown => warnings.push(format!(
+                        "{name}: {why}; it may be this project's, so a repo's file can't turn \
+                         off `[delete] confirm`"
+                    )),
+                    Whose::Another => {}
+                }
+            }
+            _ => {}
         }
     }
     let file = naming.first().map(|e| ProjectFile {
         path: e.path.clone(),
         label: e.stem(),
     });
-    (file, warnings)
+    Found {
+        broken: broken.filter(|_| file.is_none()),
+        file,
+        in_doubt,
+        warnings,
+    }
 }
 
 /// What is wrong with the file at `path`, one of `entries`, when it is broken.
 pub fn broken(entries: &[Entry], path: &Path) -> Option<String> {
     let entry = entries.iter().find(|e| e.path == path)?;
     match &entry.named {
-        Named::Broken(why) => Some(format!("{}: {why}", entry.name())),
+        Named::Broken { why, .. } => Some(format!("{}: {why}", entry.name())),
         _ => None,
     }
 }
 
 /// Whether the one of `entries` that names `home` has an `agent_hud` too, as
-/// far as it can be told: with none naming it, a broken one called `label` is
-/// the project's and may. `home` is taken as given, not looked up: its disk
+/// far as it can be told: with none naming it, a broken one that names it or is called
+/// `label` is the project's and may. `home` is taken as given, not looked up: its disk
 /// may not answer.
 pub fn may_name_agent_hud(entries: &[Entry], home: &Path, label: &str) -> bool {
     let own = |e: &&Entry| matches!(&e.named, Named::Home(h) if h == home);
-    let broken = |e: &&Entry| matches!(e.named, Named::Broken(_)) && e.stem() == label;
+    let broken = |e: &&Entry| match &e.named {
+        Named::Broken { home: named, .. } => named.as_deref() == Some(home) || e.stem() == label,
+        _ => false,
+    };
     let entry = entries.iter().find(own);
     entry
         .or_else(|| entries.iter().find(broken))
@@ -206,8 +320,11 @@ pub fn create(dir: &Path, anchor: &Path, label: &str) -> anyhow::Result<PathBuf>
             }
             match named_in(&path) {
                 Named::Home(home) if home != canonical => continue,
+                Named::Broken {
+                    home: Some(home), ..
+                } if home != canonical => continue,
                 Named::Gone => continue,
-                Named::Home(_) | Named::Bad(_) | Named::Broken(_) => return Ok(path),
+                Named::Home(_) | Named::Bad(_) | Named::Broken { .. } => return Ok(path),
             }
         }
         let home = toml::Value::String(tilde(&canonical));
@@ -246,7 +363,8 @@ pub fn is_plain_name(name: &str) -> bool {
 /// in `dir` renamed `<name>.toml`, or with none, one made under that name
 /// holding its `home`. Refused when a file of that name is already there,
 /// and when several files name the project, as then which of them applies
-/// would turn on the new name's place among theirs.
+/// would turn on the new name's place among theirs. So it is when the project's own is
+/// broken: the new one would be read in its place.
 pub fn rename(dir: &Path, anchor: &Path, name: &str) -> anyhow::Result<PathBuf> {
     use anyhow::Context as _;
     anyhow::ensure!(
@@ -266,7 +384,7 @@ pub fn rename(dir: &Path, anchor: &Path, name: &str) -> anyhow::Result<PathBuf> 
             "projects/{name}.toml already names {}",
             crate::paths::display_tilde(&home)
         ),
-        Named::Gone | Named::Bad(_) | Named::Broken(_) => {
+        Named::Gone | Named::Bad(_) | Named::Broken { .. } => {
             anyhow::anyhow!("projects/{name}.toml is already there")
         }
     };
@@ -274,6 +392,9 @@ pub fn rename(dir: &Path, anchor: &Path, name: &str) -> anyhow::Result<PathBuf> 
         [] => {
             if target.symlink_metadata().is_ok() {
                 return Err(taken());
+            }
+            if let Some((_, why)) = look(&entries, anchor).broken {
+                anyhow::bail!("{why}: mend it first");
             }
             create(dir, anchor, name)
         }

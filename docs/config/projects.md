@@ -68,8 +68,10 @@ it has none. It must be an absolute path or start with `~`, your home directory.
   and names them.
 - **A `home` that no longer exists,** such as a worktree you removed: spyc skips
   the file without a word.
-- **A file spyc can't read as TOML, or with no usable `home`:** spyc warns you
-  in the project that has the file's name.
+- **A file with no usable `home`:** spyc warns you in the project whose folder has
+  the file's name.
+- **A file that isn't TOML, or that spyc can't read:** see
+  [If your own file is broken](#if-your-own-file-is-broken).
 
 ## Which setting wins
 
@@ -97,6 +99,26 @@ Three settings work differently:
   project's file, they open without asking you to approve them.
 - **`[[ignore_masks]]`** add up, so a project's file can't turn off a group that
   your `~/.spycrc.toml` turned on.
+
+### If your own file is broken
+
+One wrong word, such as `confirm = True`, and a file isn't TOML any more. The
+repo's settings never win over such a file of yours. What spyc does depends on
+which project the file is for:
+
+- **This project:** spyc uses none of the three files, as above. The file is for
+  this project if its `home` says so. spyc can still read `home` if that line is
+  right and comes before the first `[section]`. If it can't, the file is for the
+  project whose folder has the file's name.
+- **Another project,** by its `home`: nothing changes here.
+- **spyc can't tell:** your `~/.spycrc.toml` and the repo's file apply, but the
+  repo can't turn off the question before a delete (`[delete] confirm = false`).
+  A `config:` message names the broken file.
+
+If a second file is for this project and has no such mistake, spyc uses that one.
+The repo still can't turn off the question until you mend the broken file.
+
+`:project config` opens the broken file. `:project name` refuses until you mend it.
 
 ## What the file may set
 

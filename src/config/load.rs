@@ -11,7 +11,9 @@
 //!
 //! A setting that the user's own file for a project has a mistake in was to win over the
 //! repo's, so the repo's doesn't count either: what is in force is what the user's
-//! `~/.spycrc.toml` says, or the default.
+//! `~/.spycrc.toml` says, or the default. One of the user's own that isn't TOML has every
+//! setting in doubt. So nothing is loaded where it is this project's, and where that can't
+//! be told the repo's may not turn the question before a delete off (`project_file::Found`).
 
 use std::path::{Path, PathBuf};
 
@@ -26,7 +28,7 @@ use spyc_jar::clean::{shown, shown_name};
 mod lenient;
 
 /// The most columns of why something in a file is wrong, which quotes the file.
-const WHY_AT_MOST: usize = 160;
+pub(super) const WHY_AT_MOST: usize = 160;
 
 /// Trust level of a config file. A `Project` (`<cwd>/.spycrc.toml`) file is
 /// attacker-controllable, so its executing keymap bindings, `[prompts]` and
@@ -127,7 +129,11 @@ impl Config {
         anchor: &Path,
         files: &[super::project_file::Entry],
     ) -> anyhow::Result<Self> {
-        let (file, warnings) = super::project_file::find(files, anchor);
+        let found = super::project_file::look(files, anchor);
+        if let Some((_, why)) = found.broken {
+            anyhow::bail!("{why}");
+        }
+        let file = found.file;
         let user = home.map(|h| h.join(".spycrc.toml"));
         // One that can't be read is said as it is loaded.
         let own = file
@@ -135,8 +141,8 @@ impl Config {
             .and_then(|f| std::fs::read_to_string(&f.path).ok());
         let mistyped = own.map_or_default(|text| lenient::left_out_of(&text));
         let repo = start_dir.join(".spycrc.toml");
-        let mut cfg = Self::load_layered_but(user.as_deref(), &repo, &mistyped)?;
-        cfg.warnings.extend(warnings);
+        let mut cfg = Self::load_layered_but(user.as_deref(), &repo, &mistyped, found.in_doubt)?;
+        cfg.warnings.extend(found.warnings);
         if let Some(file) = file {
             cfg.load_file(&file.path, Trust::Trusted, true, &[])?;
             cfg.project = Some(file);
@@ -192,26 +198,30 @@ impl Config {
     /// `load_default`'s trust assignment, over explicit paths, so tests
     /// exercise the production layering without reading the real `$HOME`.
     pub(super) fn load_layered(user: Option<&Path>, project: &Path) -> anyhow::Result<Self> {
-        Self::load_layered_but(user, project, &[])
+        Self::load_layered_but(user, project, &[], false)
     }
 
     /// [`Self::load_layered`], without the settings of the repo's file at the paths `but`.
+    /// `in_doubt`, that file can't turn the question before a delete off either.
     fn load_layered_but(
         user: Option<&Path>,
         project: &Path,
         but: &[Vec<String>],
+        in_doubt: bool,
     ) -> anyhow::Result<Self> {
         let mut cfg = Self::default();
         if let Some(u) = user {
             cfg.load_one(u, Trust::Trusted)?;
             cfg.pane.agent_hud_home = cfg.pane.agent_hud;
         }
+        let asks = cfg.delete.confirm;
         if !user.is_some_and(|u| same_file(u, project)) {
             // One that fails has set nothing: it is merged once all of it is read.
             if let Err(e) = cfg.load_file(project, Trust::Project, false, but) {
                 cfg.warnings.push(format!("skipped: {e:#}"));
             }
         }
+        cfg.delete.confirm |= in_doubt && asks;
         Ok(cfg)
     }
 

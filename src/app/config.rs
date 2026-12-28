@@ -147,12 +147,15 @@ impl App {
                 continue;
             };
             let ((start_dir, anchor), key) = (project.config_inputs(), project.config_key.clone());
-            // The same files would be read: only the key moves.
-            let file = crate::config::project_file::find(&files, &anchor).0;
+            // The same files would be read: only the key moves. A broken one that is or
+            // may be the new home's counts, though it gives no config.
+            let found = crate::config::project_file::look(&files, &anchor);
             if key
                 .as_ref()
                 .is_some_and(|(read_at, _)| *read_at == start_dir)
-                && file.map(|f| f.path) == project.config.project.as_ref().map(|f| f.path.clone())
+                && !found.in_doubt
+                && found.file.map(|f| f.path)
+                    == project.config.project.as_ref().map(|f| f.path.clone())
             {
                 if let Some(project) = self.state.open_projects_mut().find(|p| p.id == id) {
                     project.config_key = Some((start_dir, anchor));
@@ -514,12 +517,14 @@ impl App {
                 .flash_error("project config: neither $XDG_CONFIG_HOME nor $HOME is set");
             return None;
         };
-        // One made since the project's config was read is the project's.
-        let found =
-            crate::config::project_file::find(&crate::config::project_file::scan_dir(&dir), anchor);
-        let made = found.0.map_or_else(
+        // One made since the project's config was read is the project's, and so is a broken
+        // one, which is there to be mended.
+        let files = crate::config::project_file::scan_dir(&dir);
+        let found = crate::config::project_file::look(&files, anchor);
+        let whole = found.file.map(|file| file.path);
+        let made = whole.or(found.broken.map(|(path, _)| path)).map_or_else(
             || crate::config::project_file::create(&dir, anchor, label),
-            |file| Ok(file.path),
+            Ok,
         );
         match made {
             Ok(path) => {

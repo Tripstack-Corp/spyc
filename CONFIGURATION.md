@@ -99,7 +99,8 @@ only once you approve that list. The rest of a repo's file counts, such as its c
   setting is there twice.
   - In a repo's file, you get a `config:` warning, and your own settings apply without it.
   - In your own file, spyc starts with its defaults and says `config error`. If it was already
-    running, it keeps the settings it had.
+    running, it keeps the settings it had. When it can't tell which project a file is for, see
+    [If your own file is broken](docs/config/projects.md#if-your-own-file-is-broken).
 - **An `agent_hud` that is no mode**, in a file of your own, counts as such a file. The strip would
   otherwise show if you mistyped `off`.
 
