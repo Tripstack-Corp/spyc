@@ -15,6 +15,23 @@ use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect};
 use crate::app::App;
 use crate::ui::list_view::ListView;
 
+impl App {
+    /// At every frame of every test: what the drawn rows are built from
+    /// changes in many places, and each must have them built anew.
+    pub(super) fn assert_rows_are_fresh(&self) {
+        let (project, view) = (self.state.active_project(), self.view.project());
+        let left = Some((&project.left, &view.cached_rows));
+        let right = project.right.as_ref().map(|b| (b, &view.right_cached_rows));
+        for (column, drawn) in [left, right].into_iter().flatten() {
+            let fresh = self.build_rows_for(column);
+            assert_eq!(drawn.len(), fresh.len(), "rows drawn from an old list");
+            for (drawn, fresh) in drawn.iter().zip(&fresh) {
+                assert_eq!(drawn, fresh, "a row drawn as it was, not as it is");
+            }
+        }
+    }
+}
+
 /// The owner's terminal with no pane: a 58-row list.
 const BARE: (u16, u16) = (238, 60);
 /// The 16-row list the owner had beside their pane.
@@ -46,13 +63,6 @@ fn listing() -> (App, Vec<String>) {
     let mut app = App::test_app(std::env::temp_dir());
     app.state.active_project_mut().left.listing.dir = PathBuf::from("/projects/demo");
     app.seed_rows(&refs);
-    // `seed_rows` doesn't bump `list_generation`, which the row cache is keyed on.
-    app.view.project_mut().cached_rows_gen = app
-        .state
-        .active_project()
-        .left
-        .list_generation
-        .wrapping_sub(1);
     (app, names)
 }
 

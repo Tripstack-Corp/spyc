@@ -24,6 +24,7 @@ use crate::remote::{Ready, Ssh, Target};
 
 /// One round of the loop.
 fn round(t: &mut Many) {
+    super::process_cwd::stay_in_the_crate(&mut t.app);
     tick(&mut t.app, &mut RunCtx::for_test());
 }
 

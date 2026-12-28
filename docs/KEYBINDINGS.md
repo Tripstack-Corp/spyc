@@ -196,7 +196,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a ^a` | Go to the tab you were in last |
 | `^a r` | Rename the tab |
 | `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (`[exited ?]`). If the tab has gone by the time you answer, no other one closes |
-| `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it. One that a script starts begins afresh, except Claude. Asks first while the program runs |
+| `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it. One that a script starts begins afresh, except Claude. Asks first while the program runs, or if starting the tab may send a prompt again |
 | `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same directory. agy and zot can't, nor an agent that a script starts |
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |

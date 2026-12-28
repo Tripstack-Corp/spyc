@@ -16,6 +16,7 @@ fn with_ssh(files: &[(&str, &str)], test: impl FnOnce(&mut Many, &Path)) {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
+        super::process_cwd::stay_in_the_crate(&mut t.app);
         test(t, &ssh);
     });
 }
