@@ -76,6 +76,10 @@ def read_build(jar, commit):
     Only a guess: the far side runs the program and compares."""
     data = jar.read_bytes()
     times = set(re.findall(rb"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", data))
+    # The time may follow the commit with nothing between: its digits are no
+    # part of the commit.
+    for built in times:
+        data = data.replace(built, b"\0")
     commits = {commit[:n] for n in range(7, 41) if commit[:n].encode() in data}
     if len(times) != 1 or not commits:
         fail(f"{jar}: no one build-info can be read from it for {commit}")
