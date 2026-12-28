@@ -351,7 +351,7 @@ fn unless_gone<T>(done: io::Result<T>) -> io::Result<Option<T>> {
 fn removed(done: io::Result<()>, src: &Path, skipped: &mut Vec<Skipped>) -> io::Result<()> {
     if unless_gone(done)?.is_none() && fs::symlink_metadata(src).is_ok() {
         let (at, why) = (src.to_path_buf(), Why::NotRemoved);
-        skipped.push(Skipped { at, why });
+        skipped.push(Skipped { at, cause: why });
     }
     Ok(())
 }
