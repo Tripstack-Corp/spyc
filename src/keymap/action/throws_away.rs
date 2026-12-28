@@ -4,8 +4,9 @@
 use super::{Action, ProjectAction};
 
 impl Action {
-    /// Whether it removes, purges, empties or moves files, items or pins, or ends what runs
-    /// in a tab or a project. One that asks first counts too: a `y` typed on may answer it.
+    /// Whether it removes, purges, empties or moves files, items, pins or a mark, or ends what
+    /// runs in a tab, a column or a project. One that asks first counts too: a `y` typed on
+    /// may answer it.
     ///
     /// Every action is named, so that a new one has to answer. The arms are lines of a list,
     /// each short enough for the function to stay under its length guard.
@@ -16,6 +17,8 @@ impl Action {
             Self::Untake | Self::Drop | Self::EmptyInventory => true,
             Self::MovePrompt | Self::RemovePrompt(_) | Self::WorktreeDelete => true,
             Self::HarpoonRemove | Self::PaneCloseTab | Self::PaneRestartTab => true,
+            // The mark that was there, and an editor or a pager open in the column.
+            Self::SetMark(_) | Self::CloseSecondCommander => true,
             Self::Project(project) => project.throws_away(),
 
             Self::Up(_) | Self::Down(_) | Self::Left(_) | Self::Right(_) => false,
@@ -32,7 +35,7 @@ impl Action {
             Self::ChmodAdd(_) | Self::CopyPrompt | Self::MakeDirPrompt => false,
             Self::NewFilePrompt | Self::LongList | Self::FileType | Self::SortCycle => false,
             Self::SearchPrompt | Self::SearchNext | Self::SearchPrev => false,
-            Self::SetMark(_) | Self::JumpMark(_) | Self::JumpPrevDir => false,
+            Self::JumpMark(_) | Self::JumpPrevDir => false,
             Self::JumpStartDir | Self::JumpWorktreeRoot | Self::SetStartDirHere => false,
             Self::EditInPane | Self::DisplayInPane | Self::SetEnvPrompt => false,
             Self::Date | Self::Version | Self::ShowMemory | Self::ColorToggle => false,
@@ -48,8 +51,8 @@ impl Action {
             Self::PanePipeContent | Self::PanePipeInventory => false,
             Self::VsplitToggle | Self::VsplitToggleHeight | Self::VsplitFocusLeft => false,
             Self::VsplitFocusRight | Self::ToggleDim => false,
-            Self::OpenSecondCommander | Self::CloseSecondCommander => false,
-            Self::QuickSelectOpen | Self::OpenImageGallery | Self::OpenThinkingHistory => false,
+            Self::OpenSecondCommander | Self::QuickSelectOpen => false,
+            Self::OpenImageGallery | Self::OpenThinkingHistory => false,
             Self::HarpoonJump(_) | Self::HarpoonAppend | Self::HarpoonOpenMenu => false,
             Self::WorktreeList | Self::WorktreeNew | Self::MakeMenu => false,
             Self::GitDiff | Self::GitDiffCached | Self::GitDiffUnstaged => false,

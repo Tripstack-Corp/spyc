@@ -320,13 +320,13 @@ Picks feed into file operations and shell commands, where they become
   After a `y` the pause is a little longer, as a `y` may be held down. A paste is no answer
   either. Any other key is a no at once. After the pause a no does nothing more, whatever
   the key does in the list, the inventory or the graveyard. Only a key that begins something
-  longer goes on with it: `:`, `/` and `=` open their prompts, `^a`, `^w` and `Space` begin
-  their chords and `^d` detaches. Before the pause is over you may still be typing for the
-  list, so a no then does its own work there too, and the second key of a chord, as the `j`
-  of `^a j`, does what the two do together. But a key that would remove, purge, empty or move
-  something, close a tab or run a command of your own is only a no: spyc says `nothing
-  copied`, and you type it again if you meant it. `n` and `Esc` alone and `^c` are never more
-  than a no. spyc
+  longer goes on with it: `:`, `/`, `=`, `!`, `;`, `c`, `M`, `J`, `F`, `T`, `+` and `O` open
+  their prompts, `^a`, `^w` and `Space` begin their chords and `^d` detaches. Before the
+  pause is over you may still be typing for the list, so a no then does its own work there
+  too, and the second key of a chord, as the `j` of `^a j`, does what the two do together.
+  But a key that would remove, purge, empty or move something, set a mark, close a tab or a
+  column or run a command of your own is only a no: spyc says `nothing copied`, and you type
+  it again if you meant it. `n` and `Esc` alone and `^c` are never more than a no. spyc
   counts the half second from when it sends the question to your terminal, so where the
   terminal is slow to show it, as over a slow link, a `y` you typed before you saw the
   question can be a yes. Your `y` is for the
