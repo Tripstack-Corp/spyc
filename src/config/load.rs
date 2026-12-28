@@ -615,11 +615,7 @@ impl Config {
             self.diff.intraline = g;
         }
 
-        // Delete: per-field merge.
-        if let Some(b) = file.delete.confirm {
-            self.delete.off_by_repo = !b && trust == Trust::Project;
-            self.delete.confirm = b;
-        }
+        self.delete.merge(&file.delete, trust == Trust::Project);
 
         // Archive: per-field merge.
         if let Some(b) = file.archive.enable {

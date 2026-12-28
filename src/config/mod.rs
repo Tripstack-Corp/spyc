@@ -24,6 +24,8 @@ pub const DEFAULT_TEMPLATE: &str = include_str!("default.spycrc.toml");
 
 mod agent_hud;
 pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+mod delete;
+pub use delete::DeleteConfig;
 mod ui;
 pub use ui::{MenuHints, UiConfig};
 
@@ -588,37 +590,6 @@ impl Default for MarkdownConfig {
     }
 }
 
-/// `[delete]` — confirmation behaviour for `R` / `dd` removal.
-#[derive(Debug, Clone)]
-pub struct DeleteConfig {
-    /// When true (default), `R` and `dd` show a `y/N` confirmation
-    /// prompt before moving anything to the graveyard. Setting to
-    /// false enables "yolo mode" — deletions fire immediately on
-    /// `dd` / `R`, no prompt, no warning highlight. The graveyard
-    /// is still the destination either way, so `:graveyard` can recover.
-    pub confirm: bool,
-    /// `confirm` is false by the repo's file, whatever `~/.spycrc.toml` says, and not by the
-    /// user's own for the project.
-    pub off_by_repo: bool,
-}
-
-impl Default for DeleteConfig {
-    fn default() -> Self {
-        Self {
-            confirm: true,
-            off_by_repo: false,
-        }
-    }
-}
-
-/// On-disk shape of `[delete]`. `Option` for "didn't set" disambig
-/// — letting the user write `[delete]` with no body still keeps
-/// defaults.
-#[derive(Debug, Default, Deserialize)]
-struct FileDelete {
-    confirm: Option<bool>,
-}
-
 /// `[archive]` — entering a zip/tarball as if it were a directory.
 ///
 /// The size knobs are megabytes on disk, since that's the unit the user is
@@ -947,7 +918,7 @@ struct FileConfig {
     ui: ui::FileUi,
     markdown: FileMarkdown,
     diff: FileDiff,
-    delete: FileDelete,
+    delete: delete::FileDelete,
     archive: FileArchive,
     notify: FileNotify,
     clipboard: FileClipboard,
