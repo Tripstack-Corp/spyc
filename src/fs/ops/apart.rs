@@ -770,6 +770,12 @@ pub enum Left {
     Folders,
 }
 
+/// How often [`take_away_now`] found a folder that can't go yet.
+static LOOKS: AtomicU32 = AtomicU32::new(0);
+/// After so many, a millisecond apart, the opened folders are closed all the same: well
+/// within the second that spyc waits at most as it ends.
+const LOOKS_AT_MOST: u32 = 300;
+
 /// [`take_away_running`] without the wait: what is left. With the folders gone it closes
 /// those that were opened for a copy or a removal ([`opened`]).
 ///
@@ -793,8 +799,9 @@ pub fn take_away_now() -> Left {
             left = Left::Folders;
         }
     }
-    // Nothing goes from a closed folder, so these are last.
-    if left != Left::Folders && opened::close_now() {
+    // Nothing goes from a closed folder, so these are last, but for a folder that doesn't go.
+    let waited = left == Left::Folders && LOOKS.fetch_add(1, Ordering::SeqCst) >= LOOKS_AT_MOST;
+    if (left != Left::Folders || waited) && opened::close_now() {
         left = Left::Folders;
     }
     left

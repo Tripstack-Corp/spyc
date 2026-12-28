@@ -87,10 +87,10 @@ only once you approve that list. The rest of a repo's file counts, such as its c
   rest of the file applies. A `config:` message names the file and mostly the line too, such as
   `~/.spycrc.toml:12: keymap line skipped`. With more than three mistakes, it counts the others.
   Only a colour spyc can't read is skipped without a word.
-- **A mistake in your own file for a project** never puts the repo's setting in force. If you write
-  `confirm = "true"` there and the repo says `confirm = false`, neither counts, and spyc goes by
-  `~/.spycrc.toml` or else by its default. A mistyped name of a setting is one spyc doesn't know,
-  and then the repo's does count.
+- **A value of the wrong type in your own file for a project** doesn't put the repo's in force. If
+  you write `confirm = "true"` there and the repo says `confirm = false`, neither counts, and spyc
+  goes by `~/.spycrc.toml` or else by its default. The repo's does count if you mistype the name of
+  a setting, and so do its startup tabs, once you approve them, if yours have a mistake.
 - **A section written as a list**, such as `pane = ["claude", "bash"]`, costs you that section, and
   the message names the file and the line.
 - **A mistake in your startup tabs** costs you all the tabs in that file, so that `^a 2` never goes
