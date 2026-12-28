@@ -340,10 +340,7 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("|", "toggle diff layout (unified ⇄ side-by-side)"),
             ("w", "toggle whitespace markers (·, ^M, $, → tab)"),
             ("W", "toggle line wrap (default on for content pagers)"),
-            (
-                "m",
-                "toggle alt view (.md render ↔ source, .json pretty ↔ raw)",
-            ),
+            ("m", "formatted ↔ source (.md .json .csv .tsv)"),
             ("f", "toggle full-width / centered"),
         ],
     ),
