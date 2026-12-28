@@ -19,9 +19,11 @@ use crate::ui::pager::PagerView;
 
 pub mod copying;
 mod in_sight;
+mod moved;
 mod skips;
 
 use copying::{copied, copies_to, run_copy_in};
+use moved::Moves;
 pub use skips::Skips;
 
 /// Where an opened file's pager view should be installed — carried from the
@@ -182,6 +184,7 @@ pub enum FileOutcome {
     Moved {
         count: usize,
         dest: PathBuf,
+        moved: Moves,
         skips: Skips,
         result: Result<(), String>,
     },
@@ -193,6 +196,8 @@ pub enum FileOutcome {
         is_move: bool,
         /// The sources that are there whole.
         arrived: Vec<PathBuf>,
+        /// Those of them that were moved.
+        moved: Moves,
         skips: Skips,
         result: Result<(), String>,
     },
@@ -526,7 +531,8 @@ impl App {
         self.settle_copies_in();
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
-            let outcome = self.for_its_opening(outcome);
+            let mut outcome = self.for_its_opening(outcome);
+            self.picks_follow(&outcome.take_moved());
             if origin == self.state.active {
                 self.apply_one_file_outcome(outcome, &mut effects);
             } else {

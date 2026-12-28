@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::moved::{Moves, goes_into, place_of, those_gone};
 use super::skips::Skips;
 use super::{FileOp, FileOutcome, run_file_op};
 use crate::app::archive::CopyIn;
@@ -67,6 +68,7 @@ pub(super) fn move_all(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
     let mut skips = Skips::default();
+    let into = goes_into(&sources, &dest);
     let result = ops::Copies::begin(&pairs, &[], "move").and_then(|mut copies| {
         let moved = ops::move_selection_by(&sources, &dest, &mut copies);
         skips = Skips::of(&mut copies);
@@ -74,6 +76,7 @@ pub(super) fn move_all(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
     });
     FileOutcome::Moved {
         count: paths.len(),
+        moved: those_gone(paths, &dest, into),
         dest,
         skips: skips.refused(result.as_ref().err()),
         result: result.map_err(|e| e.to_string()),
@@ -102,6 +105,7 @@ pub(super) fn rename_each(
     let count = pairs.len();
     let mut failed = None;
     let mut arrived = Vec::new();
+    let mut moved = Moves::new();
     let each: Vec<(&Path, &Path)> = (pairs.iter())
         .map(|(src, dest)| (src.as_path(), dest.as_path()))
         .collect();
@@ -113,6 +117,7 @@ pub(super) fn rename_each(
                 count,
                 is_move,
                 arrived,
+                moved,
                 skips: Skips::default(),
                 result: Err(e.to_string()),
             };
@@ -127,6 +132,7 @@ pub(super) fn rename_each(
         // sensible outcome for a per-file target.
         let one = [src.as_path()];
         let missed = copies.missed();
+        let into = is_move && was_folder && goes_into(&one, dest);
         let taken = if was_folder {
             Ok(false)
         } else {
@@ -143,12 +149,16 @@ pub(super) fn rename_each(
         }
         if copies.missed() == missed {
             arrived.push(src.clone());
+            if is_move {
+                moved.push((src.clone(), place_of(src, dest, into)));
+            }
         }
     }
     FileOutcome::RenamedEach {
         count,
         is_move,
         arrived,
+        moved,
         skips: Skips::of(&mut copies).refused(failed.as_ref()),
         result: with_what_was_left(failed, &mut copies),
     }

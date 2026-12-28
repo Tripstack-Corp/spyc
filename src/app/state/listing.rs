@@ -183,7 +183,7 @@ impl AppState {
     /// Ghosts are interleaved via the listing's own sort so a deleted file sorts
     /// into place — e.g. the source of an unstaged rename sits right next to its
     /// new name under name order.
-    fn build_dir_rows(&self, side: Side) -> Vec<RowData> {
+    pub(super) fn build_dir_rows(&self, side: Side) -> Vec<RowData> {
         use std::collections::HashSet;
 
         let masks = &self.col(side).masks;

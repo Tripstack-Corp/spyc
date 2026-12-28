@@ -378,7 +378,9 @@ Picks feed into file operations and shell commands, where they become
   delete it. Where an ACL lets nothing in the folder be deleted, spyc gives the old
   file an ACL entry that lets you delete it, a moment before it is replaced: a spyc
   that ends just then leaves the old file with it
-- **M** move selection to a destination. One on another disk is a copy, refused
+- **M** move selection to a destination. If the other column or another project has picked
+  what you move, the pick follows it while that list shows it by its new name, and ends
+  where it doesn't. One on another disk is a copy, refused
   as above if a link there leads back, then a removal. Each source is removed only
   once every file of it has one of its own there: if not, it all stays, and spyc
   says which file and why. A file that another program changes or adds while the

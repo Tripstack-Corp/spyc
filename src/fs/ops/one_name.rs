@@ -154,7 +154,7 @@ fn is_at(at: &Path, there: &Metadata) -> bool {
 /// Whether `dst` is `src` itself, by another form of the name it has in its folder: on a
 /// disk that takes `Notes` and `notes` for one. A file with two hard links there has both
 /// its names listed, and neither is a form of the other.
-pub(super) fn is_new_form(src: &Path, dst: &Path) -> bool {
+pub fn is_new_form(src: &Path, dst: &Path) -> bool {
     let Some((name, new)) = src.file_name().zip(dst.file_name()) else {
         return false;
     };

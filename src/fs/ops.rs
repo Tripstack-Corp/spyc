@@ -25,7 +25,7 @@ mod special;
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 pub use arrive::{new_file, unpack_new};
 pub use in_the_way::{InTheWay, as_listed};
-pub use one_name::{Skipped, Why};
+pub use one_name::{Skipped, Why, is_new_form};
 pub use own_source::Copies;
 
 use super::atomic;
@@ -686,7 +686,7 @@ pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
 /// is renamed, though something is at `dest`: that one itself.
 pub fn move_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) -> io::Result<()> {
     if let [src] = sources
-        && one_name::is_new_form(src, dest)
+        && is_new_form(src, dest)
     {
         return copies.brings(src, dest, |_| take_new_form(src, dest));
     }
@@ -698,7 +698,7 @@ pub fn move_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) ->
 /// and says that it went well.
 fn take_new_form(src: &Path, dst: &Path) -> io::Result<()> {
     fs::rename(src, dst).map_err(|e| named::moving(e, src, dst))?;
-    if one_name::is_new_form(src, dst) {
+    if is_new_form(src, dst) {
         return Err(are_one_file(src, dst, "move"));
     }
     Ok(())

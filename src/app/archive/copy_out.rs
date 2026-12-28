@@ -222,6 +222,7 @@ fn not_done(op: FileOp, why: String) -> FileOutcome {
             count: pairs.len(),
             is_move,
             arrived: Vec::new(),
+            moved: Vec::new(),
             skips: Skips::default(),
             result: Err(why),
         },
