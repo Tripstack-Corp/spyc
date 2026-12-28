@@ -106,6 +106,50 @@ impl Row {
         }
     }
 
+    /// Why it isn't connected, or what else runs there.
+    fn last_words(&self) -> String {
+        match &self.state {
+            State::Failed(why) => why.clone(),
+            _ => self.more.words(),
+        }
+    }
+
+    /// Its line in columns of `widths`, `gap` apart.
+    fn in_columns(&self, widths: [usize; 4], gap: usize, room: usize) -> String {
+        let cells = [
+            self.host.clone(),
+            self.state.words(),
+            self.system.clone(),
+            self.tabs_words(),
+        ];
+        let mut text = String::from("  ");
+        for (cell, width) in cells.iter().zip(widths) {
+            if width > 0 {
+                text.push_str(&display_pad_right(&cut(cell, width), width));
+                text.push_str(&" ".repeat(gap));
+            }
+        }
+        let left = room.saturating_sub(display_width(&text));
+        text.push_str(crate::ui::display_truncate(&self.last_words(), left));
+        text
+    }
+
+    /// Its line where the columns don't fit, the name `width` wide. What has no
+    /// room is left out whole, but for a reason.
+    fn run_on(&self, width: usize, room: usize) -> String {
+        let name = display_pad_right(&cut(&self.host, width), width);
+        let mut text = format!("  {name}  {}", self.state.words());
+        let failed = matches!(self.state, State::Failed(_));
+        for word in [self.tabs_words(), self.last_words(), self.system.clone()] {
+            let word = format!(", {word}");
+            let left = room.saturating_sub(display_width(&text));
+            if word.len() > 2 && (failed || display_width(&word) <= left) {
+                text.push_str(crate::ui::display_truncate(&word, left));
+            }
+        }
+        text
+    }
+
     /// Every tab on it, in any project.
     pub fn all_tabs(&self) -> usize {
         self.tabs + self.elsewhere.iter().map(|(_, n)| n).sum::<usize>()
@@ -179,8 +223,9 @@ impl Board {
         self.line_of(&self.rows[to.min(self.rows.len() - 1)].host)
     }
 
-    /// The board drawn for `room` columns, the name and the state cut first in a
-    /// narrow terminal. A reason goes last, on what a row has left.
+    /// The board drawn for `room` columns. A reason, or what else runs there, goes
+    /// last. Where the columns don't all fit, what follows a name runs on in one
+    /// line, the system last.
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
         if self.is_empty() {
             return vec![Line::from(NONE)];
@@ -199,6 +244,9 @@ impl Board {
         let heading = Style::default()
             .fg(theme.prompt_prefix)
             .add_modifier(Modifier::BOLD);
+        let more = widest(&|r| r.more.words(), usize::MAX);
+        let columns = widths.iter().filter(|w| **w > 0).map(|w| w + gap);
+        let fits = 2 + columns.sum::<usize>() + more <= room;
         let dim = Style::default().add_modifier(Modifier::DIM);
         self.entries()
             .map(|entry| {
@@ -206,25 +254,11 @@ impl Board {
                     Entry::Heading(words) => return Line::from(Span::styled(words, heading)),
                     Entry::Host(row) => row,
                 };
-                let cells = [
-                    row.host.clone(),
-                    row.state.words(),
-                    row.system.clone(),
-                    row.tabs_words(),
-                ];
-                let mut text = String::from("  ");
-                for (cell, width) in cells.iter().zip(widths) {
-                    if width > 0 {
-                        text.push_str(&display_pad_right(&cut(cell, width), width));
-                        text.push_str(&" ".repeat(gap));
-                    }
-                }
-                let last = match &row.state {
-                    State::Failed(why) => why.clone(),
-                    _ => row.more.words(),
+                let text = if fits {
+                    row.in_columns(widths, gap, room)
+                } else {
+                    row.run_on(widths[0], room)
                 };
-                let left = room.saturating_sub(display_width(&text));
-                text.push_str(crate::ui::display_truncate(&last, left));
                 let quiet = !matches!(row.state, State::Connected) && row.all_tabs() == 0;
                 let style = if quiet { dim } else { Style::default() };
                 Line::from(Span::styled(text.trim_end().to_owned(), style))
@@ -305,10 +339,17 @@ mod tests {
         for line in drawn(&sample(), 52) {
             assert!(display_width(&line) <= 52, "{line:?}");
         }
-        let narrow = drawn(&sample(), 52).join("\n");
-        for word in ["buildbox", "lost, trying again in 8 s", "2 tabs"] {
-            assert!(narrow.contains(word), "no {word:?} in {narrow}");
-        }
+        assert_eq!(
+            drawn(&sample(), 52),
+            [
+                "This project's hosts",
+                "  buildbox  connected, 2 tabs, 1 more running",
+                "  gpu       not connected",
+                "Other hosts",
+                "  old       failed, can't connect: Connection refuse",
+                "  staging   lost, trying again in 8 s, 1 tab in web",
+            ]
+        );
     }
 
     /// The tabs on a host are counted for this project and named for another.

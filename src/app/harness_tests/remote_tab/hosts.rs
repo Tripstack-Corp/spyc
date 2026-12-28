@@ -2,6 +2,7 @@
 //! picker says of a real one (`Space h`, #2182).
 
 use super::super::jar_orphans::run;
+use super::super::projects_close::leader_from_pane;
 use super::super::projects_open::leader;
 use super::stall::turn;
 use super::*;
@@ -157,7 +158,8 @@ fn picker_says(app: &mut App, words: &str) -> String {
     let mut patience = crate::patience::Patience::new(format!("the picker to say {words:?}"));
     loop {
         turn(app);
-        app.settle_remote_hosts(std::time::Instant::now(), &mut RunCtx::for_test());
+        app.settle_remote_programs();
+        app.redraw_hosts();
         let pager = app.view.project().pager.as_ref().expect("the picker");
         let lines: Vec<String> = pager.lines.iter().map(ToString::to_string).collect();
         if let Some(line) = lines.iter().find(|l| l.contains(words)) {
@@ -176,7 +178,10 @@ fn a_program_no_tab_has_is_opened_in_one() {
     // The host lists every jar in its runtime directory, so it has one of its own:
     // the default is this user's, whose jars are no test's to look at.
     let runtime = short_dir();
-    let set = [("XDG_RUNTIME_DIR", runtime.path().to_str().expect("its path"))];
+    let set = [(
+        "XDG_RUNTIME_DIR",
+        runtime.path().to_str().expect("its path"),
+    )];
     let setup = Setup {
         far_env: &set,
         ..Setup::default()
@@ -190,7 +195,11 @@ fn a_program_no_tab_has_is_opened_in_one() {
         first.settle_jar_info();
         let (_, at) = crate::remote::ssh::hosts().connected("rt-more").unwrap();
         let own = runtime.path().to_str().unwrap();
-        assert!(at.sockets.contains(own), "premise: {} isn't the test's", at.sockets);
+        assert!(
+            at.sockets.contains(own),
+            "premise: {} isn't the test's",
+            at.sockets
+        );
         // Its spyc goes as a crash does, its connection to the host left up.
         tabs(&mut first).active().host.sever_jar();
         std::mem::forget(first);
@@ -212,7 +221,7 @@ fn a_program_no_tab_has_is_opened_in_one() {
         type_into(&mut app, b"typed after\r");
         shows(&mut app, "typed after");
 
-        leader(&mut app, 'h');
+        leader_from_pane(&mut app, 'h');
         let row = picker_says(&mut app, "1 tab");
         assert!(!row.contains("more running"), "{row}");
         enter(&mut app);

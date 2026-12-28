@@ -69,10 +69,8 @@ mod tests {
 
     /// A link whose `ssh` is a program that runs `body`.
     fn link(dir: &std::path::Path, body: &str) -> Link {
-        use std::os::unix::fs::PermissionsExt;
         let program = dir.join("ssh");
-        std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::fork_lock::write_program(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
         Link {
             program,
             args: Vec::new(),
@@ -102,7 +100,7 @@ mod tests {
         let long = Duration::from_secs(600);
         let said = ends("exec sleep 600", Duration::from_millis(1500));
         assert!(said.contains("no answer within"), "{said}");
-        let said = ends("while :; do echo xxxxxxxxxxxxxxxx; done", long);
+        let said = ends("exec yes xxxxxxxxxxxxxxxx", long);
         assert!(said.contains("too long"), "{said}");
     }
 

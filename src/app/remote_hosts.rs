@@ -107,9 +107,9 @@ impl App {
 
     /// Say that spyc knows no host `name`.
     pub(super) fn no_such_host(&mut self, name: &str) {
-        let name = shown(name);
+        let said = shown(name);
         self.state.flash_error(format!(
-            "remote: no host named {name} in [remote.hosts], or added: :remote add {name} \
+            "remote: no host named {said} in [remote.hosts], or added: :remote add {said} \
              <ssh alias> adds it"
         ));
     }
@@ -162,7 +162,7 @@ impl App {
             self.open_remote_hosts();
             self.relocate_flash_into_pager();
         }
-        self.refresh_hosts(Instant::now());
+        self.redraw_hosts();
         self.highlight_host(name);
     }
 
@@ -280,7 +280,7 @@ impl App {
         match (asked.kind, key.code) {
             (PromptKind::DisconnectHost(name), KeyCode::Char('y' | 'Y')) => {
                 let fx = vec![self.disconnects(&name)];
-                self.refresh_hosts(Instant::now());
+                self.redraw_hosts();
                 fx
             }
             _ => Vec::new(),
@@ -375,8 +375,7 @@ impl App {
             next: Some(now + LOOK_AGAIN),
             ..of(state)
         };
-        let mut projects = self.runtime.projects.values();
-        if projects.any(|p| p.remote_connecting.contains(host)) {
+        if self.runtime.connects_to(host) {
             return Some(soon(State::Connecting));
         }
         Some(match ssh::hosts().standing(host)? {
@@ -492,16 +491,16 @@ impl App {
     pub(super) fn open_remote_hosts(&mut self) {
         self.clear_pending_pickers();
         self.asks_hosts_anew();
-        self.show_remote_hosts(Instant::now());
+        self.show_remote_hosts();
     }
 
-    fn show_remote_hosts(&mut self, now: Instant) {
+    fn show_remote_hosts(&mut self) {
         self.runtime.pickers.hosts.added = kept::load();
         let mut view = Self::hosts_view(TITLE);
         view.picker = Some(PickerKind::Hosts);
         view.remote_hosts = Some(Board::default());
         self.set_pager(view);
-        self.refresh_hosts(now);
+        self.redraw_hosts();
     }
 
     /// Bring the picker in view up to date, and arm the wake for its next change;
@@ -520,9 +519,8 @@ impl App {
         changed
     }
 
-    /// The picker redrawn from what is known, no host asked.
-    #[cfg(test)]
-    pub(super) fn settle_shown_hosts(&mut self) {
+    /// The picker redrawn from what is known now, no host asked.
+    pub(super) fn redraw_hosts(&mut self) {
         self.refresh_hosts(Instant::now());
     }
 
@@ -675,7 +673,7 @@ impl App {
             (KeyCode::Char('t' | 'c' | 'D' | 'x') | KeyCode::Enter, None) => Vec::new(),
             _ => return None,
         };
-        self.refresh_hosts(Instant::now());
+        self.redraw_hosts();
         Some(fx)
     }
 
@@ -693,7 +691,6 @@ impl App {
         }
         self.state.mode = Mode::Prompting(prompt);
     }
-
 }
 
 /// [`App::host_state`]'s answer.

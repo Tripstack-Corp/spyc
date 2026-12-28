@@ -291,7 +291,11 @@ fn what_cant_be_taken_is_listed_and_left() {
         for why in ["leave that spyc first", "no key to it", "detach it there"] {
             press(t, KeyCode::Enter);
             let pager = t.app.view.project().pager.as_ref().expect("the list stays");
-            assert!(pager.flash.as_ref().is_some_and(|f| f.contains(why)), "{:?}", pager.flash);
+            assert!(
+                pager.flash.as_ref().is_some_and(|f| f.contains(why)),
+                "{:?}",
+                pager.flash
+            );
             press(t, KeyCode::Char('j'));
         }
         press(t, KeyCode::Char('q'));
@@ -309,7 +313,7 @@ fn a_host_that_cant_say_holds_up_no_other() {
         let heard = &mut t.app.runtime.pickers.hosts.programs;
         heard.hear("build", Err("no answer within 15 s".into()));
         heard.hear("gpu", Ok(vec![found("a", None, true)]));
-        t.app.settle_shown_hosts();
+        t.app.redraw_hosts();
         let shown = lines(&t.app).unwrap();
         assert!(shown[1].contains("can't tell what runs"), "{shown:?}");
         assert!(shown[2].contains("1 more running"), "{shown:?}");
@@ -322,7 +326,7 @@ fn a_host_that_cant_say_holds_up_no_other() {
 /// The frame at `width`, as text.
 fn frame(t: &mut Many, width: u16) -> String {
     t.app.view.term_size = (width, 30);
-    t.app.settle_shown_hosts();
+    t.app.redraw_hosts();
     let buf = super::projects_attention::draw(&mut t.app, width);
     let row = |y| (0..width).map(move |x| (x, y));
     let text = |y| {

@@ -13,7 +13,6 @@
 //! another machine, or by a spyc on the host itself, is listed and not opened.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
 
 use super::super::landing::{Landing, spawn_worker};
 use super::super::state::ProjectId;
@@ -103,7 +102,7 @@ impl App {
 
     /// With the picker in view, ask each connected host that hasn't been, and
     /// take what has landed.
-    pub(super) fn settle_remote_programs(&mut self) {
+    pub(in crate::app) fn settle_remote_programs(&mut self) {
         let heard = &mut self.runtime.pickers.hosts.programs;
         for (host, answer) in heard.landed.drain() {
             heard.out.remove(&host);
@@ -273,14 +272,14 @@ impl App {
 
     /// Have the spyc on this machine that has the jar let its session go, as
     /// `:attach tab` does; say how, when none that can be asked saved it.
-    fn takes_from_another(&mut self, host: &str, socket: &str, name: &str, pid: Option<u32>) {
+    fn takes_from_another(&mut self, host: &str, socket: &str, called: &str, pid: Option<u32>) {
         let names = |tab: &crate::state::sessions::SavedTab| {
             (tab.remote.as_ref()).is_some_and(|r| r.host == host && r.socket == socket)
         };
         let Some(session) = self.running_session_with(&names) else {
             let pid = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
             self.state.flash_info(format!(
-                "{name} is open in another spyc{pid}, whose session can't be asked for it: \
+                "{called} is open in another spyc{pid}, whose session can't be asked for it: \
                  leave that spyc first"
             ));
             return;
@@ -291,7 +290,7 @@ impl App {
 
     /// From what runs on `host` back to the hosts, it highlighted.
     pub(super) fn back_to_hosts(&mut self, host: &str) {
-        self.show_remote_hosts(Instant::now());
+        self.show_remote_hosts();
         self.highlight_host(host);
     }
 }

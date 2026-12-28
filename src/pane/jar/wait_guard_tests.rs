@@ -58,6 +58,11 @@ mod checks {
             "how often a take-back looks whether its program has stopped, not a wait",
         ),
         (
+            "src/pane/jar/listed.rs",
+            "DESCRIBE",
+            "a jar listed for another spyc over ssh: running out lists it as giving no answer, and concludes nothing of its program",
+        ),
+        (
             "src/pane/jar/attach/takeover.rs",
             "LOOK_AGAIN",
             "when a client the jar named is looked at once more, not a wait on the jar: naming it still, it refuses an attach with no `-d`, which says to try again in a moment",

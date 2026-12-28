@@ -806,6 +806,11 @@ impl Runtime {
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
     }
 
+    /// Whether a project has a `:remote connect` of `host` under way.
+    pub(super) fn connects_to(&self, host: &str) -> bool {
+        (self.projects.values()).any(|project| project.remote_connecting.contains(host))
+    }
+
     /// Every open project's runtime, by project.
     pub(super) fn every_project_mut(
         &mut self,
