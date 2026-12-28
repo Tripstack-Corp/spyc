@@ -372,6 +372,19 @@ fn hide_others(others: &mut Value, map: &PathMap) {
 mod tests {
     use super::*;
 
+    /// A door answers its connection's next call once the wait has ended, and
+    /// hears no cancel before: the tool's text there promises neither (#817).
+    #[test]
+    fn the_scope_waits_text_promises_nothing_the_door_doesnt_do() {
+        let all = listed_tools();
+        let mut tools = all["tools"].as_array().unwrap().iter();
+        let wait = tools.find(|t| t["name"] == "wait_for_scope_clear");
+        let says = wait.unwrap()["description"].as_str().unwrap();
+        assert!(says.contains("hard cap 10m"), "{says}");
+        assert!(!says.contains("while it waits"), "{says}");
+        assert!(!says.contains("cancelling"), "{says}");
+    }
+
     /// Another tab's claim shows the paths the map gives, as the host's, and no
     /// other path, owner or PR of this machine's.
     #[test]

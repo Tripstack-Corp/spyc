@@ -348,3 +348,135 @@ fn a_wait_with_no_thread_to_be_had_is_refused() {
     assert_eq!(client.next().expect("the next call's answer")["id"], 2);
     assert!(spyc.waits.try_recv().is_err(), "the loop was asked");
 }
+
+/// A cancel gives its call's place back at once, but the call's thread stays
+/// until the loop hears. So an agent that waits and cancels over and over,
+/// while the loop is busy, is refused in time, and is served again once the
+/// loop has let the cancelled calls go.
+#[test]
+fn cancelled_waits_hold_no_more_than_a_few_threads() {
+    let (tx, spyc) = Loop::new();
+    let mut client = Client::bound_to("parked-817-threads", tx);
+    for id in 1..=24 {
+        client.send(&wait(id));
+        client.send(&cancel(id));
+    }
+    client.send(&list_scopes(100));
+    let mut refused = 0;
+    loop {
+        let answer = client.next().expect("an answer");
+        if answer["id"] == 100 {
+            break;
+        }
+        assert!(text(&answer).contains("not run"), "{answer}");
+        refused += 1;
+    }
+    // The loop answered the last call after it took every wait before it.
+    let held: Vec<_> = spyc.waits.try_iter().collect();
+    assert_eq!(refused + held.len(), 24);
+    assert!(held.len() <= 16, "{} threads at once", held.len());
+    drop(held);
+    let mut id = 100;
+    crate::patience::until(
+        "a wait to be served again",
+        Duration::from_millis(5),
+        || {
+            id += 1;
+            client.send(&wait(id));
+            client.send(&cancel(id));
+            client.send(&list_scopes(1000 + id));
+            while client.next().expect("an answer")["id"] != 1000 + id {}
+            spyc.waits.try_iter().count() > 0
+        },
+    );
+}
+
+/// A cancel ends every wait with the id it names, as the agent reads no answer
+/// to that id, and none whose id only looks like it. One for an id that no
+/// call has ends nothing.
+#[test]
+fn a_cancel_ends_the_waits_with_its_very_id() {
+    let (tx, spyc) = Loop::new();
+    let mut client = Client::bound_to("parked-817-ids", tx);
+    let mut replies = Vec::new();
+    for id in [json!("7"), json!("7"), json!(7), json!("other")] {
+        let mut msg = wait(0);
+        msg["id"] = id;
+        client.send(&msg);
+        replies.push(spyc.wait());
+    }
+    for id in [json!("nobody's"), json!(null), json!("7")] {
+        let mut msg = cancel(0);
+        msg["params"]["requestId"] = id;
+        client.send(&msg);
+    }
+    client.send(&list_scopes(8));
+    assert_eq!(client.next().expect("the next call's answer")["id"], 8);
+    for reply in replies {
+        let _ = reply.send(cleared());
+    }
+    let mut answered = Vec::new();
+    for _ in 0..2 {
+        answered.push(client.next().expect("a wait's answer")["id"].clone());
+    }
+    answered.sort_by_key(Value::is_string);
+    assert_eq!(answered, [json!(7), json!("other")]);
+    let ended = spyc.heard.try_iter().filter(|c| c.starts_with("WaitEnded"));
+    assert_eq!(ended.count(), 2);
+    let rest = client.rest();
+    assert!(rest.is_empty(), "a cancelled call was answered: {rest:?}");
+}
+
+/// A loop that never answers holds a wait no longer than its time: each is
+/// answered with why, once, and its place is free again.
+#[test]
+fn a_wait_whose_time_is_up_is_answered_and_makes_room() {
+    let (tx, spyc) = Loop::new();
+    let mut client = Client::bound_to("parked-817-time", tx);
+    let mut held = Vec::new();
+    for id in 1..=8 {
+        let args = json!({"paths": ["src/a.rs"], "timeout_ms": 0});
+        client.send(&call(id, "wait_for_scope_clear", args));
+        held.push(spyc.wait());
+    }
+    let mut ids = Vec::new();
+    for _ in 1..=8 {
+        let answer = client.next().expect("a wait's answer");
+        assert!(text(&answer).contains("did not respond"), "{answer}");
+        ids.push(answer["id"].as_u64().expect("a number"));
+    }
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8]);
+    client.send(&wait(9));
+    let _ninth = spyc.wait();
+    drop(held);
+}
+
+/// A wait asked of a spyc whose loop has ended is answered, once: the refused
+/// send and the call's own thread both see it.
+#[test]
+fn a_wait_with_no_loop_left_is_answered_once() {
+    let (tx, rx) = mpsc::channel::<McpRequest>();
+    let (gone_tx, gone) = mpsc::channel();
+    std::thread::spawn(move || {
+        for McpRequest { command, reply, .. } in &rx {
+            if matches!(command, McpCommand::Bind { .. }) {
+                let message = json!({"pane": true, "project": PROJECT}).to_string();
+                let _ = reply.send(McpResponse::Ok { message });
+                break;
+            }
+        }
+        drop(rx);
+        let _ = gone_tx.send(());
+    });
+    let mut client = Client::bound_to("parked-817-no-loop", tx);
+    coming(&gone, "the loop to end");
+    for id in 1..=20 {
+        client.send(&wait(id));
+        let answer = client.next().expect("the wait's answer");
+        assert_eq!(answer["id"], id, "{answer}");
+        assert_eq!(answer["result"]["isError"], true, "{answer}");
+    }
+    let rest = client.rest();
+    assert!(rest.is_empty(), "a wait was answered twice: {rest:?}");
+}
