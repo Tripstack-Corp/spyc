@@ -125,7 +125,7 @@ fn an_agents_tools_come_back_with_its_link() {
                 .jar()
                 .socket,
         );
-        let named = || crate::pane::jar::owner_mcp(&jar);
+        let named = || crate::pane::jar::owner_mcp_answered(&jar).ok().flatten();
         eventually("the jar to name the socket", || {
             named().as_ref() == Some(&socket)
         });
