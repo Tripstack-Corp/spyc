@@ -94,7 +94,7 @@ fn why_status_lines(tabs: &PaneTabs) -> Vec<String> {
 /// its program reports its own status.
 fn verdict(e: &TabEntry) -> Vec<String> {
     let info = &e.info;
-    if !is_agent(info) && info.program.activity().is_none() {
+    if !is_agent(info) && info.said_activity().is_none() {
         return vec![format!(
             "\"{}\" is not a known agent, so it has no dot",
             info.shown_label()

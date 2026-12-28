@@ -247,7 +247,7 @@ impl ActivityScan<'_> {
         } else {
             App::effective_activity(
                 entry.info.reported.as_ref(),
-                entry.info.program.activity(),
+                entry.info.said_activity(),
                 entry.info.scrape_status.map(|(s, _)| s),
                 kind,
                 entry.info.last_output_at,

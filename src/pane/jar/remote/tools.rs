@@ -107,8 +107,16 @@ impl Reached<'_> {
     /// The tab's socket for spyc's tools on its host: the one there is, else
     /// one made now. `None` when it can't have one.
     pub(super) fn tools(&self) -> Option<String> {
-        let _ = (Self::open_tools, no_tools);
-        None
+        let tab = self.start.tab;
+        let to_loop = tab.tools.to_loop.clone()?;
+        match self.open_tools(to_loop) {
+            Ok(there) => Some(there),
+            Err(why) => {
+                tab.tools.close();
+                no_tools(&tab.id, &tab.host, &format!("{why:#}"));
+                None
+            }
+        }
     }
 
     fn open_tools(&self, to_loop: Sender<McpRequest>) -> anyhow::Result<String> {

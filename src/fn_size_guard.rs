@@ -31,7 +31,7 @@ const FUNCTION: Rule = Rule {
     advice: "Extract a cohesive helper",
     pins: &[
         ("src/app/actions.rs::App::apply_inner", 260),
-        ("src/app/bootstrap.rs::App::new", 135),
+        ("src/app/bootstrap.rs::App::new", 131),
         ("src/app/effect/executor.rs::App::run_effects", 129),
         ("src/app/file_ops.rs::run_file_op", 130),
         (

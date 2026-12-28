@@ -247,6 +247,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the per-tab SSH agent links, in the runtime directory the jars' place makes 0700 and checks with private_dir",
     ),
     (
+        "src/mcp/far.rs",
+        "UnixListener::bind(path)",
+        "a remote tab's door, beside its forwards in the runtime directory, which private_dir has checked, and made 0600",
+    ),
+    (
         "src/pane/jar/place.rs",
         "",
         "the jars' socket directories in the runtime directory, made 0700 and checked with private_dir, and a failed jar's record there",

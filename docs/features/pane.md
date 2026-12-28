@@ -815,12 +815,38 @@ the terminal's type.
   starts it, sending any prompt again. This holds for codex too.
 
 Nothing of a remote tab ever runs on this machine, whatever state it is in. Its paths are
-the host's, so `gf`, `gF` and `J` don't read them here, and spyc's own tools for agents
-aren't there for an agent on the host. A remote tab can't become a background task.
+the host's, so `gf`, `gF` and `J` don't read them here. A remote tab can't become a
+background task.
 
 A 3.0 spyc that opens the session leaves the tab unstarted and says where its program may
 run. If it then saves the session, the tab's host is lost, and `^a R` there or in a later
 spyc starts the command on this machine.
+
+### spyc's tools for an agent on a host
+
+An agent in a remote tab can use a part of spyc's tools. It needs spyc's entry in its own
+settings on the host, as an agent here does: spyc doesn't put it there yet, so run
+`spyc --install-agents` there once, with a spyc installed on that host. Then:
+
+- **It reports its turn**, and its tab's dot follows, as a local agent's does.
+- **It claims files** for its own tab, lists and releases its own claims and waits for others'.
+  Of another tab's claim it learns only the paths your `map` gives. A claim with a wildcard
+  needs the whole path on the host (`/srv/app/src/*`).
+- **It reads and searches files here**, and asks git, only in the directories the host's
+  [`map`](../config/remote.md#files-an-agent-there-may-read-map) names. With no `map` it is
+  refused.
+
+Every other tool is refused: it can't write, move, run or delete anything here, steer spyc,
+type into a tab, or name another tab. What runs as your user on a host can use the socket of
+any of your tabs there, so all the agents on one host are trusted alike: one that means harm
+could report or claim for another of that host's tabs, though never for a tab on another host
+or here.
+
+It reaches spyc through the ssh connection, by a socket on the host that only your user there
+can open. The socket goes when the tab closes or spyc ends. When the link drops, the tab that
+comes back has a new one, and the agent finds it by itself. A tab starts without the tools
+where the host allows no such socket (`AllowStreamLocalForwarding no`, or `MaxSessions 1`), and
+`mcp.log` in spyc's state directory says why; `^a R` tries again.
 
 ## Quick Select — labelled overlay picker
 

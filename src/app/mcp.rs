@@ -484,21 +484,17 @@ impl App {
             return;
         };
         let ids: Vec<&str> = tabs.tabs().iter().map(|t| t.info.id.as_str()).collect();
-        let (owner, _) = match resolve_report_target(
-            pane_id.as_deref(),
-            pane,
-            &ids,
-            tabs.active_index(),
-        ) {
-            Ok(idx) => {
-                let info = &tabs.tabs()[idx].info;
-                (info.claim_owner.clone(), info.far.is_some())
-            }
-            Err(message) => {
-                let _ = reply.send(McpResponse::Error { message });
-                return;
-            }
-        };
+        let (owner, far) =
+            match resolve_report_target(pane_id.as_deref(), pane, &ids, tabs.active_index()) {
+                Ok(idx) => {
+                    let info = &tabs.tabs()[idx].info;
+                    (info.claim_owner.clone(), info.far.is_some())
+                }
+                Err(message) => {
+                    let _ = reply.send(McpResponse::Error { message });
+                    return;
+                }
+            };
         // Fast path: already clear ⇒ answer now, don't park.
         if crate::state::scope_registry::conflicts(&self.state.scope_registry, &owner, &paths)
             .is_empty()
@@ -507,6 +503,11 @@ impl App {
                 message: serde_json::json!({ "outcome": "cleared", "conflicts": [] }).to_string(),
             });
             return;
+        }
+        if far {
+            // Its door allows one wait, so an earlier one's door has closed:
+            // links that drop leave no more than one behind.
+            self.runtime.scope_waiters.retain(|w| w.owner != owner);
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
         self.runtime.scope_waiters.push(super::PendingScopeWait {
@@ -668,7 +669,7 @@ impl App {
                     hook_event.as_ref(),
                 )
         } else {
-            report_decision(kind, &status, activity)
+            report_decision(&entry.info, &status, activity)
         };
         // A direct agent call carries neither; spyc's status hook always sends
         // at least one.
@@ -869,16 +870,18 @@ fn pin_live_session(
 /// Whether a report to a non-Codex tab moves its dot (Codex's go through its
 /// question recovery). A question signal needs a Codex pane. A tab with no
 /// agent keeps the report as evidence only: a shell tab's agents can reach the
-/// socket, but until the tab knows which one runs, a report is not a status.
+/// socket, but until the tab knows which one runs, a report is not a status. One
+/// from a tab on another host is: only that tab's own door brings it.
 fn report_decision(
-    kind: crate::state::sessions::AgentKind,
+    info: &crate::pane::tabs::TabInfo,
     status: &str,
     activity: crate::pane::AgentActivity,
 ) -> Result<crate::pane::AgentActivity, &'static str> {
     use crate::agent::codex_recovery::{QUESTION_END, QUESTION_START};
     if matches!(status, QUESTION_START | QUESTION_END) {
         Err("Codex question hook requires a Codex pane")
-    } else if kind == crate::state::sessions::AgentKind::Other {
+    } else if info.far.is_none() && info.agent().kind() == crate::state::sessions::AgentKind::Other
+    {
         Err("no agent is running in this tab")
     } else {
         Ok(activity)

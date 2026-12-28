@@ -249,6 +249,24 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/mcp/far.rs",
+        "open",
+        true,
+        "takes the connections at a remote tab's door, on its start's worker: no file",
+    ),
+    (
+        "src/mcp/far.rs",
+        "accept",
+        true,
+        "answers one connection of a remote tab's agent, from the loop or by reading: no file",
+    ),
+    (
+        "src/pane/jar/remote/tools.rs",
+        "drop",
+        false,
+        "has a host stop forwarding a closed tab's socket and removes it there: no file here",
+    ),
+    (
         "src/pane/in_hand.rs",
         "start",
         false,
@@ -800,6 +818,18 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// run-time check, and why what it changes is no handover's: a session,
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
+    (
+        "src/mcp/far.rs",
+        "open",
+        "closes a remote tab's new door, its own socket here, to other users, which no other spyc reads: \
+         no session, token or session jar's socket",
+    ),
+    (
+        "src/mcp/far.rs",
+        "drop",
+        "removes a remote tab's door as it closes, its own socket here, which no other spyc reads: \
+         no session, token or session jar's socket",
+    ),
     (
         "src/mcp/let_go.rs",
         "make_token",
