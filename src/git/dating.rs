@@ -9,8 +9,9 @@
 //!
 //! Each repository has a share of its own, [`AT_ONCE`] and [`MOST`], over
 //! every list of it one [`Dating`] was given, so a silent disk under one keeps
-//! no other waiting. Within it, once a walk is quiet, the folder with the fewest
-//! walks goes first: the trees beside a quiet one are likely on its disk.
+//! no other waiting. Within it the trees of one folder are likely on one disk, so
+//! a folder may hold no more than [`BESIDE`], and once a walk is quiet the folder
+//! with the fewest walks goes first.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,10 @@ const AT_ONCE: usize = 4;
 
 /// The most threads that walk the trees of one repository, those a silent disk
 /// holds included.
-pub const MOST: usize = 16;
+const MOST: usize = 32;
+
+/// The most of them in one folder.
+pub const BESIDE: usize = 8;
 
 /// How long a walk comes to nothing new before another may begin beside it.
 const QUIET: Duration = Duration::from_millis(500);
@@ -131,19 +135,27 @@ impl State {
         self.walks.iter().any(|walk| !walk.quiet)
     }
 
-    /// Whether another tree of `repo` may be walked now.
-    fn has_room(&self, repo: &Path) -> bool {
-        self.going(repo) < AT_ONCE && self.of(repo).count() < MOST
+    /// How many walks of `repo`'s trees are in the folder `tree` is in.
+    fn beside(&self, tree: &Tree, repo: &Path) -> usize {
+        let beside = |walk: &&Walk| walk.path.parent() == tree.path.parent();
+        self.of(repo).filter(beside).count()
+    }
+
+    /// Whether `tree` of `repo` may be walked now.
+    fn has_room(&self, tree: &Tree, repo: &Path) -> bool {
+        self.going(repo) < AT_ONCE
+            && self.of(repo).count() < MOST
+            && self.beside(tree, repo) < BESIDE
     }
 
     /// How many walks to let go before `tree` of `repo`: those in its folder,
     /// once any in `repo` is quiet.
     fn after(&self, tree: &Tree, repo: &Path) -> usize {
-        if !self.of(repo).any(|walk| walk.quiet) {
-            return 0;
+        if self.of(repo).any(|walk| walk.quiet) {
+            self.beside(tree, repo)
+        } else {
+            0
         }
-        let beside = |walk: &&Walk| walk.path.parent() == tree.path.parent();
-        self.of(repo).filter(beside).count()
     }
 
     /// The tree to walk next, if one may be now.
@@ -151,7 +163,7 @@ impl State {
         self.queue.retain(|(_, list)| list.is_wanted());
         let free = |tree: &Tree| self.walks.iter().all(|walk| walk.path != tree.path);
         let may = self.queue.iter().enumerate();
-        let may = may.filter(|(_, (tree, list))| self.has_room(&list.repo) && free(tree));
+        let may = may.filter(|(_, (tree, list))| self.has_room(tree, &list.repo) && free(tree));
         let (at, _) = may.min_by_key(|(_, (tree, list))| self.after(tree, &list.repo))?;
         self.queue.remove(at)
     }
@@ -414,12 +426,22 @@ mod tests {
     /// and one whose walks go on takes no more than its own.
     #[test]
     fn each_repository_has_a_share_of_its_own() {
-        let held = || (0..MOST).map(|i| walk_of("a", &format!("/a/{i}"), true));
+        let held = || (0..MOST).map(|i| walk_of("a", &format!("/a{i}/t"), true));
         assert_eq!(next_of(held().collect(), &[("a", "/x/t")]), None);
         let queue = [("a", "/x/t"), ("b", "/b/t")];
         assert_eq!(next_of(held().collect(), &queue), Some("/b/t".into()));
         let busy = (0..AT_ONCE).map(|i| walk_of("a", &format!("/a/{i}"), false));
         assert_eq!(next_of(busy.collect(), &queue), Some("/b/t".into()));
+    }
+
+    /// A silent folder takes its own share of its repository's threads, and
+    /// leaves the rest to the others.
+    #[test]
+    fn each_folder_has_a_share_of_its_repositorys() {
+        let held = || (0..BESIDE).map(|i| walk_of("a", &format!("/a/{i}"), true));
+        assert_eq!(next_of(held().collect(), &[("a", "/a/t")]), None);
+        let queue = [("a", "/a/t"), ("a", "/x/t")];
+        assert_eq!(next_of(held().collect(), &queue), Some("/x/t".into()));
     }
 
     /// From the top while each walk goes on. Once one is quiet the folder with

@@ -485,8 +485,8 @@ fn a_silent_folder_holds_back_no_tree_elsewhere_however_often_the_list_opens() {
     drop(silent);
 }
 
-/// A silent disk holds as many threads as one repository may have, and the
-/// worktrees of another are dated all the same.
+/// A silent disk holds as many threads as one folder may have, and the
+/// worktrees of another repository are dated all the same.
 #[test]
 fn a_silent_disk_holds_back_no_other_repository() {
     let (here, there) = (Trees::new(), Trees::new());
@@ -508,7 +508,7 @@ fn a_silent_disk_holds_back_no_other_repository() {
             for (tree, held) in silent.iter().zip(&mut held) {
                 *held = held.take().or_else(|| tree.reached());
             }
-            held.iter().flatten().count() == crate::git::dating::MOST
+            held.iter().flatten().count() == crate::git::dating::BESIDE
         });
         app.switch_project(second);
         open_list(app);
