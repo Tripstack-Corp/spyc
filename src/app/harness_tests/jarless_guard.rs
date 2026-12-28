@@ -117,14 +117,6 @@ app::harness_tests::saved_in_time::a_closed_terminal_gives_up_a_save_that_never_
 app::harness_tests::saved_in_time::a_closed_terminal_waits_for_the_autosave_in_flight
 app::harness_tests::saved_in_time::a_new_name_alone_is_saved
 app::harness_tests::saved_in_time::each_change_to_what_the_file_holds_moves_the_fingerprint
-app::harness_tests::session_restore::a_refused_selected_tab_falls_forward_and_new_restore_clears_old_refusals
-app::harness_tests::session_restore::a_refused_tab_does_not_prevent_layout_or_scope_restore
-app::harness_tests::session_restore::a_restored_agy_tab_keeps_its_conversation_through_the_next_save
-app::harness_tests::session_restore::a_restored_tab_takes_back_its_saved_pane_id
-app::harness_tests::session_restore::a_saved_pane_id_is_taken_back_only_once
-app::harness_tests::session_restore::mixed_restore_opens_valid_tabs_and_keeps_active_tab_identity
-app::harness_tests::session_restore::partial_restore_preserves_refused_metadata_on_save_and_second_restore
-app::harness_tests::session_restore::unopened_tabs_survive_debounced_autosave_without_live_panes
 app::harness_tests::sessions_elsewhere::a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command
 app::harness_tests::sessions_elsewhere::a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command
 app::harness_tests::sessions_elsewhere::a_restart_starts_the_program_a_copy_left_unstarted
@@ -240,7 +232,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 219;
+const STILL_OUTSIDE: usize = 211;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
