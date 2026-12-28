@@ -382,16 +382,14 @@ fn a_map_opens_the_file_here_and_types_the_path_there() {
     });
 }
 
-/// Give the host's login shell start-up files that hold `line`; empty, take
-/// them away.
-fn start_up_files(scene: &Scene, line: &str) {
-    for name in [".zshenv", ".bashrc"] {
-        let at = scene.ssh.remote_dir().join(name);
-        if line.is_empty() {
-            std::fs::remove_file(at).unwrap();
-        } else {
-            std::fs::write(at, format!("{line}\n")).unwrap();
-        }
+/// Give the host's login shell a start-up file that runs `line`, and notes in
+/// `~/started` that it did; empty, take it away.
+fn start_up_file(scene: &Scene, line: &str) {
+    let at = scene.ssh.remote_dir().join("start-up");
+    if line.is_empty() {
+        std::fs::remove_file(at).unwrap();
+    } else {
+        std::fs::write(at, format!(": > \"$HOME/started\"\n{line}\n")).unwrap();
     }
 }
 
@@ -425,9 +423,11 @@ fn a_start_up_file_that_reads_its_input_never_has_one_file_shown_as_another() {
             ("read x; read y", true),
             ("cat > /dev/null", false),
         ] {
-            start_up_files(scene, line);
+            start_up_file(scene, line);
             for (key, press) in keys {
                 press(&mut app);
+                let started = std::fs::remove_file(scene.ssh.remote_dir().join("started"));
+                assert!(started.is_ok(), "premise: {line:?} ran for {key}");
                 let shown = app.view.project().pager.is_some().then(|| paged(&app));
                 let right = match &shown {
                     Some((title, _, text)) => {
@@ -440,7 +440,7 @@ fn a_start_up_file_that_reads_its_input_never_has_one_file_shown_as_another() {
                 }
             }
         }
-        start_up_files(scene, "");
+        start_up_file(scene, "");
         scene.close(&mut app);
         assert!(wrong.is_empty(), "{wrong:#?}");
     });
