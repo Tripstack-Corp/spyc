@@ -126,9 +126,18 @@ pub fn program_start(command: &str) -> usize {
 /// `NAME=…` with a POSIX name: unquoted, so the shell takes it as an
 /// assignment rather than a word.
 pub fn is_assignment(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
-        return false;
-    };
+    word.split_once('=').is_some_and(|(name, _)| is_name(name))
+}
+
+/// Whether `command` opens with an assignment, `NAME=` or `NAME+=`, even one
+/// whose end [`split_assignments`] can't tell.
+pub fn opens_with_assignment(command: &str) -> bool {
+    let opening = command.trim_start_matches(ENDS).split_once('=');
+    opening.is_some_and(|(name, _)| is_name(name.strip_suffix('+').unwrap_or(name)))
+}
+
+/// A POSIX variable name.
+fn is_name(name: &str) -> bool {
     name.chars().next().is_some_and(|c| !c.is_ascii_digit())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -205,6 +214,8 @@ impl Line {
         }
         let within = self.open.last().copied();
         match (within, c) {
+            // An escaped backslash: every shell ends the quote at a `'` after it.
+            (Some(Open::Ansi), '\\') if prev == Some('\\') => self.prev = None,
             (Some(Open::Ansi), '\'') if prev == Some('\\') => return false,
             (Some(Open::Single | Open::Ansi), '\'')
             | (Some(Open::Double), '"')

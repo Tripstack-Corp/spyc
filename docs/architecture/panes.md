@@ -191,6 +191,26 @@ in a pane that works fine outside spyc. Restoring `-i` for a shell command
 reintroduces it. The symptom is always third-party (spyc logs nothing), so
 "pane-only rc weirdness + pid-keyed temp files" is the signature.
 
+`exec` goes after the assignments a command opens with (`FOO=1 exec claude`),
+and never before one: the shell would look for a program named `FOO=1` and the
+tab would end at once with 127. Where they end can't always be told: a `case`,
+a comment or a here-document in `$(…)`, an open quote, `FOO=1; claude`. Such a
+line runs as it was typed, with no `exec` (`shell::exec_command`), and a tab of
+one differs in four ways:
+
+- *Its process.* zsh and bash start the last command of a line in their own
+  place, so one command after its assignments (`FOO=$(case …) claude`) has the
+  wrapper's pid, `^z` and exit code as with `exec`. After `;` or `&&` bash
+  stays as the program's parent, and so does zsh when something comes after it.
+- *`^z`*, where the wrapper stays under `-i`: it has job control, so it sees
+  its program stopped, takes the terminal back and goes on or ends, and the tab
+  ends with 145 or runs what comes next.
+- *The exit code*, where the wrapper stays: a program a signal ended reads as
+  128 and the signal's number, 143 for `SIGTERM`, not as the signal.
+- *Its name* is the first setting without its value, `FOO=…`, and spyc can't
+  tell that its program is a shell: `^z` is not forwarded, and the wrapper
+  keeps its `-i`, so `FOO=$(case …) zsh` has the two rc passes described here.
+
 ## Grapheme clustering (DEC mode 2027)
 
 Pane terminals run mode 2027 **on**, which is not libghostty's default, so a
