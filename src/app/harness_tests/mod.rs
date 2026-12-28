@@ -630,6 +630,7 @@ mod jar_unread;
 mod jar_unwelcomed;
 mod jar_upgrade_silent;
 mod jar_upgrade_which;
+pub(super) mod jarless_guard;
 mod jump_default;
 mod kitty_keys;
 mod large_files;
