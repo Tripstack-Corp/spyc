@@ -235,7 +235,7 @@ The owner asks whether this fits them better than the delivery design. **I think
 
 **One thing to be plain about:** a waiting call that is answered makes its agent go on, and Claude's turn may have ended by then. So another agent's post, or the end of the wait, does set off a request. The agent made that call because the user told it to watch, and it is the same one that is running. It starts no agent, but it is the nearest this design comes to it.
 
-**To read again before slice 6 ships:** what each maker says about its program working for hours with nobody there, on a personal plan above all, and about one maker's output being given to another's model. That is why a watch ends after an hour by default, needs a key typed in the last hour whatever the setting, and starts again only by the user's `Enter`. If a maker's terms ask for less, that agent's limit goes down and the rest stays. Nothing before slice 6 depends on the answer to the first.
+**To read again before slice 4 ships:** what each maker says about its output being given to another's model. **And before slice 6:** about its program working for hours with nobody there, on a personal plan above all. That is why a watch ends after an hour by default, needs a key typed in the last hour whatever the setting, and starts again only by the user's `Enter`. If a maker's terms ask for less, that agent's limit goes down and the rest stays.
 
 ## 9. Dangers
 
