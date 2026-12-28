@@ -506,6 +506,45 @@ fn gf_says_which_newer_file_it_couldnt_read() {
     });
 }
 
+/// Once the program has ended no relative path can be placed, so `gf` opens an
+/// older whole one, and says which newer path it passed by.
+#[test]
+fn gf_says_which_newer_path_it_couldnt_place() {
+    let Some(scene) = Scene::new("rf-place") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        std::fs::write(src.join("old.rs"), "old\n").unwrap();
+        std::fs::write(src.join("new.rs"), "new\n").unwrap();
+        prints(&mut app, "older/still.rs:1");
+        prints(&mut app, &format!("{}/old.rs:1", src.display()));
+        let quiet = |app: &App| {
+            let pager = app.view.project().pager.as_ref();
+            pager.and_then(|p| p.flash.clone()).unwrap_or_default()
+        };
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "old\n");
+        assert_eq!(quiet(&app), "", "nothing newer was printed");
+
+        prints(&mut app, "new.rs:1");
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "new\n", "premise: the newest");
+        app.set_pane_focus(true);
+        type_into(&mut app, b"\x04");
+        scene.all_ended();
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "old\n");
+        let why = quiet(&app);
+        assert!(
+            why.contains("new.rs") && why.contains("which folder"),
+            "{why:?}"
+        );
+        scene.close(&mut app);
+    });
+}
+
 /// `Esc` once the file has come ends the building of its view too.
 #[test]
 fn esc_ends_the_building_of_the_view() {
