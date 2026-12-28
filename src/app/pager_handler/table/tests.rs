@@ -1,0 +1,205 @@
+//! A CSV file under the user's keys.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::app::pager_handler::with_limits;
+
+/// An app with `text` open from a file called `name`, as `Enter` opens it.
+fn opened<T>(name: &str, text: &str, test: impl FnOnce(&mut App, &Path) -> T) -> T {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join(name);
+    std::fs::write(&path, text).unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        open(&mut app, &path);
+        test(&mut app, &path)
+    })
+}
+
+fn open(app: &mut App, path: &Path) {
+    let view = app.build_pager_view_for_file(path, None).expect("it opens");
+    app.set_pager(view);
+}
+
+fn pager(app: &App) -> &PagerView {
+    app.view.project().pager.as_ref().expect("a pager")
+}
+
+fn cell(app: &App) -> (usize, usize) {
+    pager(app).table.as_ref().expect("a table").cell()
+}
+
+fn press(app: &mut App, keys: &str) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for c in keys.chars() {
+        let code = match c {
+            '\n' => KeyCode::Enter,
+            '\u{1b}' => KeyCode::Esc,
+            c => KeyCode::Char(c),
+        };
+        effects = app.handle_pager_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    effects
+}
+
+const TEXT: &str = "id,name,note\n1,Ann,\"a \"\"b\"\"\"\n2,Bob,\n3,Cy,\"x\ny\"\n4,Dee,z\n";
+
+#[test]
+fn the_keys_move_by_row_and_by_column() {
+    opened("a.csv", TEXT, |app, _| {
+        for (keys, at) in [
+            ("jj", (2, 0)),
+            ("l", (2, 1)),
+            ("$", (2, 2)),
+            ("k", (1, 2)),
+            ("0", (1, 0)),
+            ("G", (3, 0)),
+            ("g", (0, 0)),
+            (":3\n", (2, 0)),
+            ("h", (2, 0)),
+            ("/dee\n", (3, 1)),
+        ] {
+            press(app, keys);
+            assert_eq!(cell(app), at, "{keys:?}");
+        }
+        // On its side, the fields go down and the records across.
+        press(app, "g\njjl");
+        assert_eq!(cell(app), (1, 2));
+        press(app, "\u{1b}j");
+        assert_eq!(cell(app), (2, 2), "Esc turns it back");
+        press(app, "q");
+        assert!(app.view.project().pager.is_none());
+    });
+}
+
+#[test]
+fn y_copies_the_field_and_capital_y_the_row_as_written() {
+    opened("a.csv", TEXT, |app, _| {
+        press(app, "$");
+        for (key, wanted) in [("y", "a \"b\""), ("Y", "1,Ann,\"a \"\"b\"\"\"")] {
+            let effects = press(app, key);
+            let [Effect::CopyToPagerClipboard { text, .. }] = effects.as_slice() else {
+                panic!("{key} copies: {effects:?}");
+            };
+            assert_eq!(text, wanted);
+        }
+    });
+}
+
+/// `m` shows the file as written, on the same record, and back.
+#[test]
+fn m_turns_to_the_file_as_written_and_back() {
+    let rows: Vec<String> = (1..200).map(|i| format!("{i},\"a\nb\"\n")).collect();
+    let rows = rows.concat();
+    opened("a.csv", &format!("id,note\n{rows}"), |app, _| {
+        press(app, ":100\nm");
+        assert!(pager(app).table.is_none());
+        let line = pager(app).scroll;
+        assert_eq!(pager(app).lines[line].to_string(), "100,\"a");
+        press(app, "jm");
+        assert_eq!(cell(app).0, 99, "its second line is the same record");
+        assert!(press(app, "V").is_empty() && !pager(app).is_placement());
+    });
+}
+
+/// A table is found again where it was left, and the text at the same place.
+#[test]
+fn a_table_opens_where_it_was_left() {
+    let rows: Vec<String> = (1..200).map(|i| format!("{i},\"a\nb\"\n")).collect();
+    let rows = rows.concat();
+    opened("a.csv", &format!("id,note\n{rows}"), |app, path| {
+        press(app, ":100\nq");
+        open(app, path);
+        assert_eq!(cell(app).0, 99);
+    });
+}
+
+#[test]
+fn a_file_that_is_no_table_opens_as_text_and_says_so() {
+    for text in ["just\nsome\nlines\n", ""] {
+        opened("a.csv", text, |app, _| {
+            assert!(pager(app).table.is_none());
+            assert_eq!(pager(app).line_count(), text.lines().count());
+            let said = pager(app).flash.as_deref();
+            assert_eq!(said, Some("not a table: shown as text"));
+        });
+    }
+    opened("a.csv", "a,b\0\n1,2\n", |app, _| {
+        assert!(pager(app).title.contains("[hex]"));
+    });
+}
+
+#[test]
+fn a_tsv_and_a_file_that_is_not_utf8_are_tables_too() {
+    opened("a.tsv", "a\tb\n1,5\t2\n", |app, _| {
+        press(app, "l");
+        assert_eq!(pager(app).table.as_ref().unwrap().field(), "2");
+    });
+    opened("a.csv", "", |app, path| {
+        std::fs::write(path, b"a,b\ncaf\xe9,2\n").unwrap();
+        open(app, path);
+        assert_eq!(pager(app).table.as_ref().unwrap().field(), "caf\u{fffd}");
+        assert!(pager(app).title.contains("not UTF-8"));
+    });
+}
+
+/// A table longer than the limit says where it ends, and `D` opens one in the
+/// pager up to there.
+#[test]
+fn a_table_past_the_limit_says_that_it_is_cut() {
+    let text = "a,b\n".to_owned() + &"1,2\n".repeat(50);
+    with_limits(43, 5, || {
+        opened("a.csv", &text, |app, _| {
+            assert!(pager(app).title.contains("truncated"));
+            assert_eq!(pager(app).line_count(), 10);
+        });
+    });
+}
+
+/// A file too long for text has room as a table only if it is one.
+#[test]
+fn a_long_file_goes_to_the_pager_only_as_a_table() {
+    use crate::app::pager_handler::loading::has_room_for;
+    let tmp = tempfile::tempdir().unwrap();
+    let limits = super::super::loading::Limits::current();
+    let long = limits.bytes + 1;
+    for (name, text, room) in [
+        ("a.csv", "a,b\n1,2\n", true),
+        ("one.csv", "a\nb\n", false),
+        ("a.txt", "a,b\n1,2\n", false),
+    ] {
+        let path = tmp.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(has_room_for(&path, long), room, "{name}");
+        assert!(has_room_for(&path, limits.bytes));
+        assert!(!has_room_for(&path, limits.table + 1));
+    }
+}
+
+/// The preview beside the list reads its file again and stays on the record.
+#[test]
+fn a_preview_read_again_stays_on_its_record() {
+    use crate::app::preview_ops::{PreviewReloadReq, reload};
+    opened("a.csv", TEXT, |app, path| {
+        assert!(app.load_right_preview(path));
+        let on_preview = |app: &mut App| {
+            let view = app.view.project_mut().right_pager.as_mut();
+            let table = view.expect("a preview").table.as_mut();
+            table.expect("a table").move_rows(1);
+        };
+        on_preview(app);
+        std::fs::write(path, TEXT.replacen("1,Ann", "0,New,\n1,Ann", 1)).unwrap();
+        let again = reload(PreviewReloadReq {
+            path: PathBuf::from(path),
+            theme: app.view.theme.clone(),
+            open_as_rendered: true,
+            wrap_width: 80,
+            outline: app.outline_look(),
+        });
+        app.runtime.preview_results.land(again);
+        assert!(app.apply_preview_reloads());
+        let view = app.view.project().right_pager.as_ref().unwrap();
+        assert_eq!(view.table.as_ref().unwrap().row_as_written(), "2,Bob,");
+    });
+}

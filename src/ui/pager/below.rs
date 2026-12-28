@@ -73,6 +73,8 @@ enum Goal {
     /// A line and a byte in it.
     Line(usize, usize),
     End,
+    /// A table's row.
+    Row(usize),
     /// What the search finds first.
     Hit,
 }
@@ -212,6 +214,10 @@ impl PagerView {
 
     /// A last line, for display only, that says why the text ends there.
     pub fn say_it_ends_here(&mut self, why: Line<'static>) {
+        if let Some(table) = &mut self.table {
+            table.end_with(why.to_string());
+            return;
+        }
         for line in [Line::from(""), why] {
             self.display_only.add_line(self.lines.len());
             self.lines.push_back(line);
@@ -297,6 +303,10 @@ impl PagerView {
     }
 
     fn go_to_place(&mut self, line: usize, byte: usize) {
+        if let Some(table) = &mut self.table {
+            table.go_to_line(line, byte);
+            return;
+        }
         self.go_to_line(line);
         if byte > 0 && self.scroll == line {
             self.inside = Some(Inside {
@@ -313,8 +323,12 @@ impl PagerView {
         match &mut self.loading {
             Some(loading) => loading.wanted = Some(Wanted { to, from, asked }),
             None => {
-                if let Goal::Line(line, _) = to {
-                    self.scroll = line;
+                if let Goal::Line(line, byte) = to {
+                    if self.table.is_some() {
+                        self.go_to_place(line, byte);
+                    } else {
+                        self.scroll = line;
+                    }
                 }
             }
         }
@@ -340,7 +354,9 @@ impl PagerView {
 
     /// Whether the view shows its other side, or will once that is in.
     pub(super) fn is_on_its_other_side(&self) -> bool {
-        self.markdown_rendered || self.loading.as_ref().is_some_and(|loading| loading.side)
+        self.markdown_rendered
+            || self.table.is_some()
+            || self.loading.as_ref().is_some_and(|loading| loading.side)
     }
 
     /// Where to go on to, unless the user went somewhere else meanwhile. A
@@ -382,7 +398,62 @@ impl PagerView {
         true
     }
 
+    /// Have a table's search go on in the rows still to come.
+    pub(super) fn want_a_hit(&mut self) {
+        if self.more_below() {
+            self.want(Goal::Hit, true);
+        }
+    }
+
+    /// Go on to what is wanted of a table, whose rows from `first_new` on have
+    /// just come.
+    pub(super) fn go_on_in_the_table(&mut self, first_new: usize) {
+        let more = self.more_below();
+        let wanted = self.wanted();
+        let (Some(table), Some(wanted)) = (&mut self.table, wanted) else {
+            return;
+        };
+        let there = match wanted {
+            Goal::Line(line, col) => {
+                let there = !more || table.has_line(line);
+                if there {
+                    table.go_to_line(line, col);
+                }
+                there
+            }
+            Goal::Row(row) => {
+                let there = !more || row < table.rows();
+                if there {
+                    table.go_to(row, table.cell().1);
+                }
+                there
+            }
+            Goal::End => {
+                if !more {
+                    table.go_to_last_row();
+                }
+                !more
+            }
+            Goal::Hit => {
+                let found = table.go_to_hit_from(first_new) || (!more && table.go_to_a_name(false));
+                if found {
+                    self.unsay(LOADING);
+                } else if !more {
+                    self.flash = Some(self.nothing_found());
+                }
+                found || !more
+            }
+        };
+        if there {
+            self.forget_what_is_wanted();
+        }
+    }
+
     fn go_on_to_what_is_wanted(&mut self) {
+        if let Some(table) = &self.table {
+            self.go_on_in_the_table(table.rows());
+            return;
+        }
         let Some(loading) = &self.loading else { return };
         let more = loading.more;
         let asked = loading.wanted.is_some_and(|wanted| wanted.asked);
@@ -418,7 +489,7 @@ impl PagerView {
                     self.unsay(LOADING);
                 }
             }
-            None => {}
+            Some(Goal::Row(_)) | None => {}
         }
         self.forget_what_is_wanted();
     }
@@ -444,7 +515,7 @@ impl PagerView {
 
     /// Say, after going to the bottom, that it isn't the last of it, and go on
     /// to the end once that has come.
-    pub(super) fn say_if_more_below(&mut self) {
+    pub fn say_if_more_below(&mut self) {
         if self.more_below() {
             self.flash = Some(format!("the end so far: {LOADING}"));
             self.want(Goal::End, true);
@@ -464,6 +535,17 @@ impl PagerView {
     /// Go to line `line`, from 0, for `:N`; if it isn't in yet, say so and go
     /// there once it is.
     pub fn jump_to_line(&mut self, line: usize) {
+        if let Some(table) = &mut self.table {
+            let waits = line >= table.rows();
+            table.go_to(line, table.cell().1);
+            if waits && self.more_below() {
+                self.flash = Some(format!(":{} waits: {LOADING}", line + 1));
+                self.want(Goal::Row(line), true);
+            } else {
+                self.stop_wanting();
+            }
+            return;
+        }
         if line < self.lines.len() || !self.more_below() {
             self.stop_wanting();
             self.go_to_line(line);
@@ -532,6 +614,13 @@ impl PagerView {
 
     /// Put the reader where they were in `old`, the same file as it was.
     pub fn go_on_from(&mut self, old: &Self) {
+        if let Some(table) = &mut self.table {
+            match &old.table {
+                Some(old) => table.stay_on(old),
+                None => table.go_to_line(old.reading_line(), 0),
+            }
+            return;
+        }
         let last = self.lines.len().saturating_sub(1);
         self.scroll = old.reading_line().min(last);
         self.inside = old.inside.filter(|inside| inside.line == self.scroll);
@@ -555,6 +644,7 @@ impl PagerView {
     pub fn show_instead(&mut self, other: Self) {
         self.title = other.title;
         self.lines = other.lines;
+        self.table = None;
         self.source_path = other.source_path;
         self.display_only = DisplayOnly::default();
         self.scroll_to_top();

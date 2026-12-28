@@ -81,6 +81,7 @@ impl PagerView {
             md_fold: None,
             md_kept: Vec::new(),
             outline: super::panel::Panel::default(),
+            table: None,
         }
     }
 
@@ -356,6 +357,17 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "to the outline and back (j/k move, Enter reads there)",
             ),
             ("<  >", "outline narrower / wider (or drag its edge)"),
+        ],
+    ),
+    (
+        "Table (.csv, .tsv)",
+        &[
+            ("h  l  ←  →", "previous / next column"),
+            ("0  $", "first / last column"),
+            ("Enter", "the row on its side, a field per line, and back"),
+            ("y  Y", "copy the field / the row as the file has it"),
+            ("m", "the file as written, and back"),
+            (":N", "go to row N"),
         ],
     ),
     (

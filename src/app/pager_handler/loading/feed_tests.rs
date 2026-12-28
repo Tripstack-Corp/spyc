@@ -12,11 +12,13 @@ use crate::app::Effect;
 
 #[cfg(test)]
 mod gone_back_to;
+mod tables;
 mod waiting_copies;
 
 const BIG: Limits = Limits {
     bytes: 1 << 30,
     lines: 1 << 30,
+    table: 1 << 30,
 };
 
 /// A load whose pieces wait to be handed over.

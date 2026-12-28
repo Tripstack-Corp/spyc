@@ -10,6 +10,8 @@
 //! kept, in a column, under the help or among the closed ones, the load goes on;
 //! once it is dropped, the worker ends at its next send.
 
+mod table;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -23,6 +25,7 @@ use crate::fs::file_parts::{FileParts, Stamp};
 use crate::ui::pager::PagerView;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::Look;
+use crate::ui::pager::table::rows::{Rows, is_table_path};
 use crate::ui::plain_line;
 use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
@@ -34,6 +37,10 @@ pub(super) const READ_BEHIND: u64 = 256 * 1024;
 /// The largest file that gets colours, or its markdown or JSON laid out. Each
 /// coloured word takes some fifty bytes beside its text.
 const LAID_OUT: usize = 5 * 1024 * 1024;
+
+/// The most of a CSV or TSV file that is shown as a table. Its rows take
+/// little more memory than the file itself, unlike a text's lines.
+const TABLE: u64 = 256 * 1024 * 1024;
 
 /// What the first part and each later one read, in bytes.
 const FIRST: usize = 64 * 1024;
@@ -48,6 +55,8 @@ const COLOURED_AT_ONCE: (usize, usize) = (500, 64 * 1024);
 pub(super) struct Limits {
     pub bytes: u64,
     pub lines: usize,
+    /// The bytes of a table.
+    pub table: u64,
 }
 
 impl Limits {
@@ -64,6 +73,7 @@ impl Limits {
         Self {
             bytes: crate::fs::ops::MAX_PAGER_BYTES,
             lines: crate::fs::ops::MAX_PAGER_LINES,
+            table: TABLE,
         }
     }
 }
@@ -77,7 +87,11 @@ thread_local! {
 /// file, so that a test needs no file of that size.
 #[cfg(test)]
 pub(in crate::app) fn with_limits<T>(bytes: u64, lines: usize, body: impl FnOnce() -> T) -> T {
-    let before = TEST_LIMITS.replace(Some(Limits { bytes, lines }));
+    let before = TEST_LIMITS.replace(Some(Limits {
+        bytes,
+        lines,
+        table: bytes,
+    }));
     let done = body();
     TEST_LIMITS.set(before);
     done
@@ -88,7 +102,7 @@ pub(super) struct Request {
     pub path: PathBuf,
     pub theme: Theme,
     /// Whether the file opens on its other side, if it has one: its markdown
-    /// rendered, its JSON laid out.
+    /// rendered, its JSON laid out, its rows as a table.
     pub other_side: bool,
     /// The columns markdown is wrapped to.
     pub width: u16,
@@ -109,6 +123,14 @@ pub enum Piece {
         first_again: bool,
         expected: usize,
     },
+    /// More of a table, whose fields `separator` parts. `expected` is as above.
+    Rows {
+        separator: u8,
+        rows: Rows,
+        expected: usize,
+    },
+    /// The file isn't a table after all. Its text comes next.
+    NotATable,
     /// All of the text is sent. `changed` when the file did as it was read
     /// ([`FileParts::changed`]).
     End {
@@ -140,7 +162,15 @@ pub struct FileLoad {
 /// Whether the file at `path` has another side that is the one to open on.
 pub(super) fn opens_on_its_other_side(path: &Path, open_as_rendered: bool) -> bool {
     crate::ui::json::is_json_path(path)
+        || is_table_path(path)
         || (open_as_rendered && crate::ui::markdown::is_markdown_path(path))
+}
+
+/// Whether the pager shows all of the file at `path`, `size` bytes long. The
+/// start of one too long for text is looked at, as a table has more room.
+pub(super) fn has_room_for(path: &Path, size: u64) -> bool {
+    let limits = Limits::current();
+    size <= limits.bytes || (size <= limits.table && is_table_path(path) && table::is_one(path))
 }
 
 fn name_of(path: &Path) -> String {
@@ -274,6 +304,12 @@ pub(super) fn load(
         let view = hex_view(&read, &name, &request.theme)?;
         Ok::<_, String>(Piece::Instead(Box::new(view)))
     };
+    if request.other_side
+        && is_table_path(&request.path)
+        && table::load(request, &read, part, send)?
+    {
+        return Ok(());
+    }
     let size = std::fs::metadata(&read).map_or(0, |m| m.len());
     let mut parts = FileParts::open(&read, request.limits.bytes).map_err(failed)?;
     let mut colours = None;
@@ -338,7 +374,7 @@ pub(super) fn load(
     let shown = lines.count.min(request.limits.lines);
     let end = Piece::End {
         not_utf8: parts.not_utf8,
-        cut: cut.then(|| cut_line(shown, size, &request.theme)),
+        cut: cut.then(|| cut_line(shown, "lines", size, &request.theme)),
         changed: parts.changed(),
         file: parts.stamp,
     };
@@ -355,12 +391,12 @@ pub(super) fn load(
 }
 
 /// What a view that doesn't hold the whole file says at its end.
-fn cut_line(lines: usize, size: u64, theme: &Theme) -> Line<'static> {
+fn cut_line(count: usize, what: &str, size: u64, theme: &Theme) -> Line<'static> {
     let style = ratatui::style::Style::default()
         .fg(theme.pick)
         .add_modifier(ratatui::style::Modifier::BOLD);
     let said = format!(
-        "[truncated at {lines} lines · {} MB total · press p to open in $PAGER]",
+        "[truncated at {count} {what} · {} MB total · press p to open in $PAGER]",
         size / (1024 * 1024)
     );
     Line::styled(said, style)
@@ -441,7 +477,7 @@ fn colour(
 fn take_in(view: &mut PagerView, piece: Piece) -> bool {
     if matches!(
         piece,
-        Piece::Text { .. } | Piece::End { .. } | Piece::Instead(_)
+        Piece::Text { .. } | Piece::Rows { .. } | Piece::End { .. } | Piece::Instead(_)
     ) {
         view.let_go = None;
     }
@@ -461,6 +497,15 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
             view.line_count_hint = Some(expected);
             view.append(lines, first_again);
         }
+        Piece::Rows {
+            separator,
+            rows,
+            expected,
+        } => {
+            view.line_count_hint = Some(expected);
+            view.append_rows(separator, rows);
+        }
+        Piece::NotATable => view.show_as_text(),
         Piece::End {
             not_utf8,
             cut,
@@ -574,7 +619,7 @@ impl App {
             };
             let over = loop {
                 match load.pieces.try_recv() {
-                    Ok(Piece::Failed(why)) if view.lines.is_empty() && view.let_go.is_none() => {
+                    Ok(Piece::Failed(why)) if view.has_nothing_yet() && view.let_go.is_none() => {
                         self.close_unread_view(load.id, why);
                         changed = true;
                         break true;
@@ -710,7 +755,16 @@ mod tests {
             (19, 4, &["one", "two", "three", "four"][..], ""),
         ] {
             for part in 1..=text.len() + 1 {
-                let view = view_in_parts("a.unknown", text, part, Limits { bytes, lines });
+                let view = view_in_parts(
+                    "a.unknown",
+                    text,
+                    part,
+                    Limits {
+                        bytes,
+                        lines,
+                        table: bytes,
+                    },
+                );
                 let mut rows = rows(&view);
                 if !said.is_empty() {
                     let last = rows.pop().unwrap();

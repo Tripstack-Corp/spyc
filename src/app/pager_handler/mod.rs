@@ -60,6 +60,7 @@ mod outline;
 mod pager_action;
 mod pickers;
 mod pointer;
+mod table;
 
 use file_view::build_pager_view_on;
 pub(super) use file_view::{build_pager_view, build_pager_view_beside};
@@ -164,6 +165,9 @@ impl App {
             return r;
         }
         if let Some(r) = self.handle_pager_session_pick(key, viewport) {
+            return r;
+        }
+        if let Some(r) = self.handle_pager_table(key, viewport) {
             return r;
         }
         if let Some(r) = self.handle_pager_placement(key, viewport) {
@@ -664,7 +668,7 @@ impl App {
 
     /// `D` on `path`, a file on disk: the in-app pager in the focused column's
     /// top pane, or `$PAGER` in the top overlay for a file past
-    /// `MAX_PAGER_BYTES`, since `less` streams from disk while the in-app
+    /// `MAX_PAGER_BYTES`, or a table's own limit, since `less` streams from disk while the in-app
     /// pager holds what it shows in memory. A special file
     /// comes back as the off-thread read to run.
     pub(super) fn plan_display_in_pane(&mut self, path: &Path) -> Option<FileOp> {
@@ -672,7 +676,7 @@ impl App {
         // A char device reports length 0, so it never lands here. `$PAGER`
         // takes a pty, which in a project out of view would wait unseen; the
         // in-app pager shows the file's first lines there instead.
-        if file_size > loading::Limits::current().bytes && !self.state.in_background {
+        if !loading::has_room_for(path, file_size) && !self.state.in_background {
             self.spawn_pager_overlay_for_path(path);
             return None;
         }
@@ -759,7 +763,7 @@ impl App {
         let key = PagerPositions::key(path);
         let saved = self.view.pager_positions.get_by(&key);
         match self.view_of_file(path, wrap_width, other_side) {
-            Ok(mut view) if view.loading.is_some() => {
+            Ok(mut view) if view.loading.is_some() || view.table.is_some() => {
                 view.position_key = Some(key);
                 if let Some(saved) = saved {
                     view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));

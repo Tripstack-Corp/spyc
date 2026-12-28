@@ -183,7 +183,9 @@ impl PagerView {
     }
 
     pub fn line_count(&self) -> usize {
-        self.lines.len()
+        self.table
+            .as_ref()
+            .map_or(self.lines.len(), |table| table.rows())
     }
 
     /// Lines visible per "page" — viewport_height * columns.
@@ -249,6 +251,10 @@ impl PagerView {
     }
 
     pub fn scroll_by(&mut self, delta: i32, viewport_height: u16) {
+        if let Some(table) = &mut self.table {
+            table.scroll(delta as isize, viewport_height.into());
+            return;
+        }
         // The wheel moves the view under a selection, not the selection.
         if !self.is_visual() {
             self.stop_wanting();
@@ -453,6 +459,9 @@ impl PagerView {
                 return true;
             }
         };
+        if self.table.is_some() {
+            return self.commit_table_search(&query, backward);
+        }
         if query.is_empty() {
             return true;
         }
@@ -848,7 +857,10 @@ impl PagerView {
             });
         }
         match &self.search {
-            Search::Off => self.top_so_far().map(str::to_owned),
+            Search::Off => match &self.table {
+                Some(table) => table.find_status(),
+                None => self.top_so_far().map(str::to_owned),
+            },
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
             }
