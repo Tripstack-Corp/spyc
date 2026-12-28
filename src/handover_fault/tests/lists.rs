@@ -1651,7 +1651,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a unit test's temporary state root, made once per test process",
     ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
-    ("src/skill/mod.rs", "remove_from", "the agent skill's files"),
+    ("src/skill/mod.rs", "remove_in", "the agent skill's files"),
     (
         "src/state/event_log.rs",
         "append",

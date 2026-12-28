@@ -911,8 +911,11 @@ const OUTLINE_VIEWPORT: u16 = 3;
 
 /// A rendered-markdown pager over `# One / ## Two / ### Three / ## Four`.
 fn outline_view() -> PagerView {
+    outline_of("# One\n\nalpha\n\n## Two\n\nbeta\n\n### Three\n\ngamma\n\n## Four\n\ndelta\n")
+}
+
+fn outline_of(src: &str) -> PagerView {
     let theme = crate::ui::theme::Theme::default();
-    let src = "# One\n\nalpha\n\n## Two\n\nbeta\n\n### Three\n\ngamma\n\n## Four\n\ndelta\n";
     let doc = crate::ui::markdown::render_doc(src, &theme, Some(60));
     let mut v = PagerView::new_styled("doc.md", doc.lines.clone());
     v.markdown_rendered = true;
@@ -1027,6 +1030,69 @@ fn fold_all_then_unfold_all_restores_the_document() {
     assert!(v.unfold_all(OUTLINE_VIEWPORT));
     assert_eq!(body_lines(&v), original, "zR is the exact inverse of zM");
     assert!(v.md_kept.iter().enumerate().all(|(i, &k)| i == k));
+}
+
+/// A page that all fits can't scroll its front matter away, so no heading is
+/// ever at or above the top. After `zM`, `za` opens the sections on screen one
+/// by one, then folds and opens the first.
+#[test]
+fn a_short_page_with_front_matter_opens_again_after_folding_all() {
+    const TALL: u16 = 40;
+    let mut v =
+        outline_of("---\nname: x\n---\n\n# One\n\nalpha\n\n## Two\n\nbeta\n\n## Three\n\ngamma\n");
+    v.last_viewport_h.set(TALL);
+    let original = body_lines(&v);
+    assert_eq!(v.scroll_max(TALL), 0, "it all fits: {original:?}");
+
+    assert!(v.fold_all(TALL));
+    for shown in ["alpha", "beta", "gamma"] {
+        assert!(!body_lines(&v).iter().any(|l| l == shown), "{shown}");
+        assert!(v.toggle_fold(TALL), "opening the section of {shown}");
+        let lines = body_lines(&v);
+        assert!(lines.iter().any(|l| l == shown), "{shown}: {lines:?}");
+    }
+    assert_eq!(body_lines(&v), original);
+
+    assert!(v.toggle_fold(TALL));
+    assert!(!body_lines(&v).iter().any(|l| l == "alpha"), "One folds");
+    assert!(v.toggle_fold(TALL));
+    assert_eq!(body_lines(&v), original, "and opens");
+}
+
+/// With the front matter on top of a longer page, `za` takes a heading on
+/// screen, never one below it.
+#[test]
+fn front_matter_that_fills_the_screen_has_no_section_to_fold() {
+    let keys = "key: v\n".repeat(8);
+    let mut v = outline_of(&format!("---\n{keys}---\n\n# One\n\nalpha\n"));
+    let original = body_lines(&v);
+    assert!(!v.toggle_fold(OUTLINE_VIEWPORT), "no heading is on screen");
+    assert_eq!(body_lines(&v), original);
+}
+
+/// With the top line half scrolled off, its rows above the screen don't count:
+/// a heading that is on screen is one `za` takes.
+#[test]
+fn a_heading_under_a_half_scrolled_line_is_on_screen() {
+    // One rendered line, of six rows at ten columns.
+    let long = "word ".repeat(11);
+    let mut v = outline_of(&format!(
+        "{long}\n\n# One\n\nalpha\n\n{}",
+        "end\n\n".repeat(9)
+    ));
+    v.wrap = true;
+    v.last_body_w.set(10);
+    v.last_viewport_h.set(OUTLINE_VIEWPORT);
+    assert!(!v.toggle_fold(OUTLINE_VIEWPORT), "no heading is on screen");
+    // To its last row: that, a blank one and the heading are the screen.
+    while v.top_place().0 == 0 {
+        v.scroll_by(1, OUTLINE_VIEWPORT);
+    }
+    v.scroll_by(-1, OUTLINE_VIEWPORT);
+    let (line, byte) = v.top_place();
+    assert!(line == 0 && byte > 0, "half scrolled: {line}, {byte}");
+    assert!(v.toggle_fold(OUTLINE_VIEWPORT), "the heading is on screen");
+    assert!(!body_lines(&v).iter().any(|l| l == "alpha"), "One folds");
 }
 
 /// `[[` / `]]` move between headings and report the ends rather than wrapping —

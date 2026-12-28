@@ -303,21 +303,6 @@ pub enum FlashKind {
     Progress(state::ProjectId),
 }
 
-/// True when the active prompt is a file/directory-path entry
-/// (copy-to, move-to, mkdir). These prompts get vi editing via
-/// `Prompt::shell` but skip history nav — they share the
-/// shell-command history slot, which has nothing useful for a
-/// path prompt and was surfacing `make sync-all` on Up arrow.
-const fn is_path_prompt_kind(mode: &Mode) -> bool {
-    matches!(
-        mode,
-        Mode::Prompting(Prompt {
-            kind: PromptKind::CopyTo | PromptKind::MoveTo | PromptKind::MakeDir,
-            ..
-        })
-    )
-}
-
 /// Which persistent history bucket a prompt kind browses and records
 /// into. Kept as a single pure mapping so the *browse* path
 /// (`history_for_prompt`) and the *record-on-submit* path can't drift.
@@ -326,7 +311,7 @@ const fn is_path_prompt_kind(mode: &Mode) -> bool {
 /// command history's Up/Down browse. One mapping, two callers, no skew.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum HistoryBucket {
-    /// Shell prompts (`!`, `;`, path prompts) — the default bucket.
+    /// `!` and `;`, whose lines `!?` lists and runs.
     Shell,
     /// "pane command:" — commands tabs were launched with.
     PaneCmd,
@@ -340,14 +325,17 @@ enum HistoryBucket {
     Project,
 }
 
-const fn history_bucket_for(kind: Option<&PromptKind>) -> HistoryBucket {
+/// `None`: the prompt keeps no history, as for a place typed for `c` or `M` or
+/// a new branch's name.
+const fn history_bucket_for(kind: &PromptKind) -> Option<HistoryBucket> {
     match kind {
-        Some(PromptKind::PaneNewTabCmd { .. }) => HistoryBucket::PaneCmd,
-        Some(PromptKind::PaneNewTabCwd) => HistoryBucket::PaneCwd,
-        Some(PromptKind::Jump) => HistoryBucket::Jump,
-        Some(PromptKind::Command) => HistoryBucket::Command,
-        Some(PromptKind::ProjectOpen) => HistoryBucket::Project,
-        _ => HistoryBucket::Shell,
+        PromptKind::ShellCmd | PromptKind::ShellCmdCaptured => Some(HistoryBucket::Shell),
+        PromptKind::PaneNewTabCmd { .. } => Some(HistoryBucket::PaneCmd),
+        PromptKind::PaneNewTabCwd => Some(HistoryBucket::PaneCwd),
+        PromptKind::Jump => Some(HistoryBucket::Jump),
+        PromptKind::Command => Some(HistoryBucket::Command),
+        PromptKind::ProjectOpen => Some(HistoryBucket::Project),
+        _ => None,
     }
 }
 

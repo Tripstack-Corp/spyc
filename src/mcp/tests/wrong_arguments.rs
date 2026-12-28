@@ -45,6 +45,7 @@ fn an_argument_of_the_wrong_type_is_refused_by_name() {
         ("git_status", json!({"root": ["/tmp"]}), "root", "a string"),
         ("git_log", json!({"limit": "5"}), "limit", "a whole number"),
         ("git_log", json!({"limit": -1}), "limit", "a whole number"),
+        ("git_log", json!({"limit": 2.0}), "limit", "a whole number"),
         (
             "git_diff",
             json!({"paths": "src"}),

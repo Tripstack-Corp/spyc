@@ -155,7 +155,8 @@ also knows:
 
 In rendered Markdown, you can fold sections away as in vim:
 
-- **`za`** folds or unfolds the section you are reading.
+- **`za`** folds or unfolds the section you are reading. When the view starts above the first
+  heading, as with front matter, it takes the first folded section in view, or else the first.
 - **`zM`** folds everything, and **`zR`** unfolds it. In a page with one title at the top,
   `zM` leaves only that. `za` on it then lists the sections.
 - **`[[`** and **`]]`** go to the previous and the next heading.

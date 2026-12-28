@@ -202,13 +202,25 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
 
     let conflicts = submodules_in_conflict(&index, paths);
 
+    // gix's own default takes only what is below the process's directory, which
+    // is the browsed folder.
+    let mut whole = repo
+        .pathspec(
+            false,
+            None::<&str>,
+            false,
+            &index,
+            gix::worktree::stack::state::attributes::Source::IdMapping,
+        )
+        .ok()?;
+
     // Collect owned changes first so the diff resource cache (also borrowing
     // the repo's object store) isn't borrowed at the same time.
     let mut owned: Vec<OwnedIndexChange> = Vec::new();
     repo.tree_index_status(
         &head_tree_id,
         &index,
-        None,
+        Some(&mut whole),
         gix::status::tree_index::TrackRenames::Given(gix::diff::Rewrites::default()),
         |change, _tree_index, _worktree_index| -> gix::error::Result<gix::diff::index::Action> {
             if let Some(oc) = own_index_change(&change) {
@@ -1116,5 +1128,112 @@ mod tests {
             "filter leaked: {:?}",
             only_sub.files
         );
+    }
+
+    /// `.` is how an agent names the whole of a repository, and `./f.txt` a
+    /// file of it.
+    #[test]
+    fn a_dot_names_the_whole_repository_in_every_scope() {
+        let (_t, root) = repo_with_commit();
+        std::fs::write(root.join("f.txt"), "staged\n").unwrap();
+        run_git(&root, &["add", "."]);
+        std::fs::write(root.join("f.txt"), "and edited\n").unwrap();
+        for path in [".", "./", "./f.txt", "f.txt"] {
+            let only = [path.to_string()];
+            let found = [
+                diff_cached(&root, &only),
+                diff_index_to_worktree(&root, &only),
+                diff_head_to_worktree(&root, &only),
+            ]
+            .map(|model| model.map(|m| m.files.len()));
+            assert_eq!(found, [Some(1); 3], "{path}");
+        }
+        for path in ["", "./other", "/", ".."] {
+            let found = diff_cached(&root, &[path.to_string()]).map(|m| m.files.len());
+            assert_eq!(found, Some(0), "{path:?}");
+        }
+    }
+
+    /// The repository [`the_git_reads_from_a_folder_of_it_alone`] reads.
+    const READ_FROM_BELOW: &str = "SPYC_TEST_GIT_READS_FROM_BELOW";
+
+    /// Each git read an agent's tool or the pager makes is of the whole
+    /// repository it names, whichever folder spyc's process is in, as that is
+    /// the one the user browses. The reads have a process of their own: moving
+    /// this one would move every test beside it.
+    #[test]
+    fn the_git_reads_are_the_same_from_a_folder_below() {
+        let (_t, root) = repo_with_commit();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/in.txt"), "in\n").unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "c2"]);
+        for (staged, then) in [("f.txt", "staged\n"), ("sub/in.txt", "staged below\n")] {
+            std::fs::write(root.join(staged), then).unwrap();
+        }
+        std::fs::write(root.join("new.txt"), "new\n").unwrap();
+        run_git(&root, &["add", "."]);
+        std::fs::write(root.join("f.txt"), "staged, then edited\n").unwrap();
+        std::fs::write(root.join("untracked.txt"), "u\n").unwrap();
+
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "git::diff_model::tests::the_git_reads_from_a_folder_of_it_alone",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(READ_FROM_BELOW, &root)
+            .fork_output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
+    /// The reads of [`the_git_reads_are_the_same_from_a_folder_below`].
+    #[test]
+    #[ignore = "run in a process of its own: it moves its process's directory"]
+    fn the_git_reads_from_a_folder_of_it_alone() {
+        fn named(model: Option<DiffModel>) -> Vec<String> {
+            let files = model.expect("a diff").files;
+            let name = |f: crate::git::model::FileDiff| f.new_path.or(f.old_path);
+            files.into_iter().filter_map(name).collect()
+        }
+        fn reads(root: &Path) -> Vec<(&'static str, Vec<String>)> {
+            let one = ["f.txt".to_string()];
+            let base = |paths: &[String]| diff_since_base(root, Some("HEAD~1"), paths).ok();
+            let status = crate::git::status::repo_status(root).expect("a status");
+            let mut status: Vec<_> = status.iter().map(|e| format!("{e:?}")).collect();
+            // The walk's own order varies from run to run.
+            status.sort();
+            let log = crate::git::log::recent(root, 10);
+            vec![
+                ("staged", named(diff_cached(root, &[]))),
+                ("staged, one path", named(diff_cached(root, &one))),
+                ("unstaged", named(diff_index_to_worktree(root, &[]))),
+                ("all", named(diff_head_to_worktree(root, &[]))),
+                ("base", named(base(&[]).map(|b| b.model))),
+                ("base, one path", named(base(&one).map(|b| b.model))),
+                ("commit", named(show_model(root, "HEAD~1").map(|(_, m)| m))),
+                ("status", status),
+                ("log", log.into_iter().map(|c| c.id).collect()),
+            ]
+        }
+        let Some(root) = std::env::var_os(READ_FROM_BELOW).map(PathBuf::from) else {
+            return;
+        };
+        std::env::set_current_dir(&root).unwrap();
+        let above = reads(&root);
+        assert!(
+            above.iter().all(|(_, found)| !found.is_empty()),
+            "{above:?}"
+        );
+        std::env::set_current_dir(root.join("sub")).unwrap();
+        assert_eq!(reads(&root), above);
     }
 }

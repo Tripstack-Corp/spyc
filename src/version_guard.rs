@@ -127,7 +127,7 @@ const READERS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/app/skill.rs",
-        "cmd_skill",
+        "say_skill_status",
         "let embedded = skill::embedded_version();",
         "`:skill status` prints it",
     ),

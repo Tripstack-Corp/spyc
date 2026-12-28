@@ -123,9 +123,9 @@ a `zsh` tab:
 spyc --install-skill      # for Claude Code, Codex and Antigravity
 ```
 
-If you changed the guide, running this again replaces your changes. When spyc has a newer guide, it
-offers it to you, and tells you if you changed yours. `:skill` says whether the guide is installed
-and up to date. [INSTALL.md](../INSTALL.md#mcp-configuration) lists the files spyc writes, and what
+If you changed the guide, running this again leaves yours as it is and says so. When spyc has a
+newer guide, it offers it to you, and tells you if you changed yours. `:skill` says whether the
+guide is installed and up to date. [INSTALL.md](../INSTALL.md#mcp-configuration) lists the files spyc writes, and what
 to do if your company manages Claude's settings.
 
 ## Running multiple agents

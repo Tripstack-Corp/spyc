@@ -199,7 +199,8 @@ struct Cli {
 
     /// Install spyc's agent skill and exit — the usage guide that teaches an
     /// agent spyc's worktree / search / git tools. Written to every host that
-    /// supports personal skills: `~/.claude/skills/spyc/` (Claude Code),
+    /// supports personal skills: `$CLAUDE_CONFIG_DIR/skills/spyc/` (Claude Code,
+    /// default `~/.claude/skills/`),
     /// `$CODEX_HOME/skills/spyc/` (codex, default `~/.codex/skills/`) and
     /// `~/.gemini/config/skills/spyc/` (Antigravity). Re-run to
     /// update; spyc also offers an update on startup when its embedded copy has
@@ -358,21 +359,21 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
 }
 
 fn install_skill() -> Result<()> {
-    // Note where hand-edits were replaced: --install-skill overwrites
-    // unconditionally, and that is otherwise silent.
-    let before = skill::status_all();
-    for (host, dir) in skill::install_all(false)? {
-        let note = match before.iter().find(|(h, _)| *h == host).map(|(_, s)| s) {
-            Some(skill::Status::Modified { .. }) => " (replaced your local edits)",
-            _ => "",
-        };
+    let done = skill::install_to(skill::hosts(), skill::Install::All)?;
+    for (host, dir) in done.done {
         println!(
-            "\u{1f336}\u{fe0f} installed the spyc skill v{} for {} \u{2192} {}{}",
+            "\u{1f336}\u{fe0f} installed the spyc skill v{} for {} \u{2192} {}",
             skill::embedded_version(),
             host.label(),
             dir.display(),
-            note
         );
+    }
+    for (host, dir, why) in done.kept {
+        println!("{}", why.says(host, &dir));
+    }
+    let left = skill::copy_left(skill::default_claude_dir().as_deref(), &skill::hosts());
+    for line in skill::no_claude_folder().into_iter().chain(left) {
+        println!("{line}");
     }
     Ok(())
 }

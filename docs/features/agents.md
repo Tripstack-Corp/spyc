@@ -159,7 +159,7 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
 
 An agent can report its status, claim files and wait for others' claims only in the name of
 its own tab. A call that names another tab is refused. So is one for a tab that has closed,
-or from an agent with no tab. It never lands on the tab you are in. How reports, hooks and
+one whose `pane` is no tab's number, or one from an agent with no tab. It never lands on the tab you are in. How reports, hooks and
 interrupts combine: [`docs/AGENT_ORCHESTRATION.md`](../AGENT_ORCHESTRATION.md).
 
 ### Share files with other agents
@@ -261,10 +261,9 @@ they look in `PROJECT_HOME`, or else in the column's directory. They leave out w
 - **`git_status`** gives `{path, staged, unstaged, untracked}` for each changed file.
 - **`git_log([limit])`** gives recent commits, as `{short_id, author, time, subject}`.
 - **`git_diff([cached], [unstaged], [base], [paths])`** gives a diff, for the whole worktree
-  or only for `paths`. An agent uses it to review its own changes before it commits:
+  or only for `paths`, where `.` is the whole worktree. An agent uses it to review its own changes before it commits:
   - by default, everything that differs from the last commit, new files too (`gd`)
-  - with `cached:true`, what is staged (`gD`), but only in the directory you are in and below
-    it, even with `root` or `paths`. Press `gw` first, to go to the top of the worktree.
+  - with `cached:true`, what is staged (`gD`)
   - with `unstaged:true`, what changed since it was staged (`gu`)
   - with `base:"main"`, everything the branch changed since it left `main`, committed or not
     (`gm` and `:diff`)
@@ -305,13 +304,17 @@ share files with other agents.
 
 ```sh
 spyc --install-skill
-#  → ~/.claude/skills/spyc/          (Claude Code)
+#  → ~/.claude/skills/spyc/          (Claude Code; honors $CLAUDE_CONFIG_DIR)
 #  → ~/.codex/skills/spyc/           (codex; honors $CODEX_HOME)
 #  → ~/.gemini/config/skills/spyc/   (agy / Antigravity)
 ```
 
 That writes the same guide into each agent's **personal** directory. So it applies in every
 project, and no repository changes.
+
+If you set `$CLAUDE_CONFIG_DIR`, spyc puts Claude's copy there. One that is in `~/.claude`
+already stays as it is, and spyc names it. If the variable isn't an absolute path, spyc
+writes no copy for Claude and says why.
 
 | File | What it covers |
 |---|---|
@@ -334,15 +337,24 @@ If you say no, spyc asks again only when the skill itself changes, not at each n
 The question waits for `y` or `n`. Any other key, or a click elsewhere, makes the border
 pulse so that you see it.
 
-**If you have edited the skill, keep a copy.** A yes replaces it for every agent that has it,
-and your edits are lost. The question warns you if any of them has edits. `:skill update`
-replaces edits without asking. `:skill` says which agents' skills you have edited.
+**What you wrote stays.** You may have edited spyc's skill, or have one of your own named
+`spyc`. `spyc --install-skill`, `:skill update` and `:skill remove` leave it as it is and
+say so. `:skill` then opens a page that names its directory and what you can do:
+
+- Move it away, then install spyc's.
+- Type `:skill update replace`. It replaces every such copy, for all three agents, and what
+  you wrote in those files is lost.
+
+A yes to the question at the start replaces your edits only if the question warned you of
+them. Then it does so for every agent that has the skill. spyc never replaces or removes
+notes of yours in other files there.
 
 | Command | What it does |
 |---|---|
-| `:skill` or `:skill status` | Shows the installed version, and whether it is behind or edited |
-| `:skill update` | Installs or replaces it now, for all three agents. It also forgets that you said no |
-| `:skill remove` | Deletes the three directories above, without asking |
+| `:skill` or `:skill status` | Shows the installed version, and whether it is behind, edited or not spyc's |
+| `:skill update` | Installs it now, or updates a copy you haven't edited, for all three agents. It also forgets that you said no |
+| `:skill update replace` | Does the same, and replaces the copies you wrote or edited |
+| `:skill remove` | Deletes spyc's files from the three directories above, without asking. A directory goes only once it is empty |
 | `:skill ask` | Forgets that you said no, so the next launch asks again |
 
 ## Native agent HUD

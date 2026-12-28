@@ -4,6 +4,8 @@
 
 use serde_json::Value;
 
+use super::commands::whole_number;
+
 /// Why `tool` can't take `args`: the first argument its schema lists with
 /// another type. `null` is an argument left out. One the schema doesn't list
 /// is let by, as a status hook sends its own.
@@ -22,7 +24,11 @@ pub(super) fn wrong_type(tool: &str, args: &Value) -> Option<String> {
             let (fits, wanted) = match wants {
                 "string" => (value.is_string(), "a string"),
                 "boolean" => (value.is_boolean(), "true or false"),
-                "integer" => (value.is_u64(), "a whole number"),
+                // Only `pane` is read so: another `2.0` would pass for one left out.
+                "integer" => {
+                    let pointed = name == "pane" && whole_number(value).is_some();
+                    (value.is_u64() || pointed, "a whole number")
+                }
                 "array" => {
                     let items = value.as_array();
                     let strings = items.is_some_and(|items| items.iter().all(Value::is_string));

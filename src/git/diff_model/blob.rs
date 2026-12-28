@@ -293,14 +293,16 @@ pub fn tree_blob_at(
 
 /// Whether a repo-relative `path` is selected by the (possibly empty) filter
 /// `paths`: empty filter selects everything; otherwise a path is selected if
-/// it equals or is under one of the filter entries.
+/// it equals or is under one of the filter entries. `.` is the whole repository,
+/// and a `./` before a path says nothing more.
 pub fn path_selected(path: &str, paths: &[String]) -> bool {
     if paths.is_empty() {
         return true;
     }
     paths.iter().any(|p| {
-        let p = p.trim_end_matches('/');
-        path == p || path.starts_with(&format!("{p}/"))
+        let under = Path::new(p);
+        let under = under.strip_prefix(".").unwrap_or(under);
+        !p.is_empty() && Path::new(path).starts_with(under)
     })
 }
 

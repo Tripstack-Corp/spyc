@@ -99,7 +99,6 @@ you can [take it back](#a-task-that-spyc-lost-touch-with).
 In the history, `j`, `k`, `gg` and `G` move. `/` searches, with `n` and `N` for the next
 match and the previous one. `:12` goes to entry 12. `i` edits the command, `Enter` runs it
 as a `!` command, `Ctrl+D` deletes the entry, and `Esc` closes the history.
-The places you typed for `c` and `M` are in the list too, so look before you press `Enter`.
 
 You can open the history from a prompt you have begun, too. Press `Esc`, then `?` or
 `Space`. In a `!` or `;` prompt that opens the commands, in the prompt of `J`, which jumps
