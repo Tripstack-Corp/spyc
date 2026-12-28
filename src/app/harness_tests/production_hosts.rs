@@ -269,3 +269,98 @@ fn a_tab_on_another_host_is_asked_about_as_before() {
         assert!(!asked(t).expect("a question").contains("production"));
     });
 }
+
+/// Quitting and closing the project read the mark again: another spyc may have
+/// set it since.
+#[test]
+fn leaving_names_a_host_another_spyc_marked() {
+    with_marked(|t| {
+        says(t, "remote add gpu gpu.example");
+        on_host(t, 0, "gpu");
+        for leave in ["q", "project close"] {
+            crate::state::remote_hosts::mark("gpu", false).unwrap();
+            t.app.dispatch_command("remote list");
+            t.app.clear_pager();
+            assert!(crate::state::remote_hosts::mark("gpu", true).unwrap());
+            if leave == "q" {
+                t.app.dispatch_command("q");
+            } else {
+                t.app.close_project();
+            }
+            let said = asked(t).expect("a question");
+            assert!(said.contains("production host gpu"), "{leave}: {said}");
+        }
+    });
+}
+
+/// A program there that ended by itself isn't one that quitting ends.
+#[test]
+fn leaving_names_no_host_whose_programs_have_ended() {
+    use crate::state::sessions::{SavedProgramState, SavedRemote};
+    with_marked(|t| {
+        let tab = on_host(t, 0, "box");
+        t.edit(0, tab, |info| {
+            let saved = SavedRemote {
+                host: "box".into(),
+                instance: "i".into(),
+                socket: "/run/0123456789abcdef.sock".into(),
+            };
+            let ran = SavedProgramState::Running;
+            let cwd = std::path::Path::new("/srv");
+            info.far = Some(FarTab::from_saved(&info.id, &saved, cwd, ran));
+            assert!(info.far.as_ref().unwrap().jar().may_run(), "premise");
+        });
+        let said = t.app.production_everywhere().unwrap_or_default();
+        assert!(said.contains("production host box"), "running: {said}");
+        let tabs = t.app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        let pane = tabs.active_mut();
+        pane.shutdown_reporting(std::time::Duration::from_millis(500), || {});
+        assert!(pane.is_closed() && pane.host.saw_program_end(), "premise");
+        assert_eq!(t.app.production_everywhere(), None);
+    });
+}
+
+/// With more tabs than have room for the word, the one in front keeps it.
+#[test]
+fn the_tab_in_front_has_its_word_among_many() {
+    with_marked(|t| {
+        for _ in 0..5 {
+            on_host(t, 0, "box");
+        }
+        for front in [4, 0] {
+            let tabs = t.app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.switch_to(front);
+            let (line, ..) = divider(t, 40);
+            let word = format!("PROD[{}]", front + 1);
+            assert!(line.contains(&word), "{line:?}");
+            assert!(line.contains("[1]") && line.contains("[5]"), "{line:?}");
+        }
+    });
+}
+
+/// The mark of a host added in spyc holds in a project whose own file names that
+/// host and says nothing of it, and can be cleared there; one that another
+/// project's file sets can't.
+#[test]
+fn a_mark_holds_in_every_project() {
+    with_marked(|t| {
+        says(t, "remote add gpu gpu.example");
+        says(t, "remote production gpu");
+        t.app.make_active(t.ids[1]);
+        let mine = &mut t.app.state.active_project_mut().config.remote;
+        mine.hosts.insert("gpu".into(), "gpu.example".into());
+        mine.hosts.remove("box");
+        mine.production.clear();
+        assert!(row(t, "gpu").contains("production"));
+        t.app.clear_pager();
+        let said = says(t, "remote production gpu off");
+        assert!(said.contains("no longer a production host"), "{said}");
+        assert!(!row(t, "gpu").contains("production"));
+        t.app.clear_pager();
+
+        says(t, "remote add box box.example");
+        let said = says(t, "remote production box off");
+        assert!(!said.contains("no longer"), "{said}");
+        assert!(row(t, "box").contains("production"));
+    });
+}

@@ -298,3 +298,29 @@ fn a_production_host_is_disconnected_only_once_asked() {
         row_says(&mut app, "rt-prod", "not connected");
     });
 }
+
+/// A connected host that another spyc has marked since is neither forgotten nor
+/// disconnected by `:remote remove`.
+#[test]
+fn a_host_another_spyc_marked_is_not_forgotten() {
+    let Some(scene) = Scene::new("rt-mark") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        (app.state.active_project_mut().config.remote.hosts).remove("rt-mark");
+        let alias = scene.ssh.client().host.to_string();
+        app.dispatch_command(&format!("remote add rt-mark {alias}"));
+        scene.tab(&mut app);
+        scene.close(&mut app);
+        row_says(&mut app, "rt-mark", "connected");
+        assert!(crate::state::remote_hosts::mark("rt-mark", true).unwrap());
+        for _ in 0..2 {
+            let fx = app.dispatch_command("remote remove rt-mark");
+            assert!(fx.is_empty(), "it was disconnected: {fx:?}");
+        }
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("isn't forgotten"), "{said}");
+        assert!(crate::state::remote_hosts::load().contains_key("rt-mark"));
+    });
+}
