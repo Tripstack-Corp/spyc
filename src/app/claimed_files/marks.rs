@@ -431,4 +431,20 @@ mod tests {
             assert_eq!(alone[1], one, "one agent's: {other:?}");
         }
     }
+
+    /// A name that isn't UTF-8 has no glob on it, as [`Cover::has`] has it.
+    #[test]
+    fn no_glob_is_on_a_name_with_odd_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let all = Covers {
+            all: vec![glob("src/*")],
+            ..Covers::default()
+        };
+        let held = [("a", &all)];
+        let mut claims = Claims::new(&held);
+        assert_eq!(claims.on(&place("src/a")), Some(Who::One("a")));
+        let odd = place("src").join(Path::new(OsStr::from_bytes(b"\xff")));
+        assert!(!all.all[0].has(&odd));
+        assert_eq!(claims.on(&odd), None);
+    }
 }
