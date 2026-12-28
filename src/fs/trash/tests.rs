@@ -132,7 +132,8 @@ fn a_file_arrives_as_it_was_and_a_desktop_can_list_it() {
 /// Who asks deletes its own copy after an `Ok`.
 #[test]
 fn nothing_to_move_is_an_error() {
-    assert!(super::to_trash(&[]).is_err());
+    let why = super::to_trash(&[]).unwrap_err().to_string();
+    assert!(why.contains("nothing"), "{why}");
 }
 
 /// Each keeps its own, though a file or an info file is there without the other.
@@ -206,8 +207,8 @@ fn what_cannot_go_stays_and_leaves_no_info_file() {
     close_to(&place.at("shut"), 0o755);
     assert!(refused.is_err());
     assert_eq!(place.read("shut/a"), "alpha");
-    assert!(place.names_in("Trash/files").is_empty());
-    assert!(place.names_in("Trash/info").is_empty());
+    assert_eq!(place.names_in("Trash/files"), Vec::<String>::new());
+    assert_eq!(place.names_in("Trash/info"), Vec::<String>::new());
 }
 
 /// macOS's disk takes no such name.
@@ -254,7 +255,7 @@ fn a_shared_trash_that_is_a_link_or_not_sticky_is_passed_over() {
         trash.take(&file, Path::new("a")).unwrap();
         let own = format!(".Trash-{}/files/a", uid());
         assert_eq!(place.read(&own), "alpha");
-        assert!(place.names_in(".Trash").is_empty());
+        assert_eq!(place.names_in(".Trash"), Vec::<String>::new());
     }
 }
 
@@ -264,7 +265,7 @@ fn a_trash_that_is_a_link_or_anothers_is_refused() {
     fs::create_dir(place.at("theirs")).unwrap();
     symlink("theirs", place.at(&format!(".Trash-{}", uid()))).unwrap();
     assert!(Trash::of_disk(&place.root, uid()).is_err());
-    assert!(place.names_in("theirs").is_empty());
+    assert_eq!(place.names_in("theirs"), Vec::<String>::new());
     // As if the folder there were made by the user before this one.
     let other = uid() + 1;
     fs::create_dir(place.at(&format!(".Trash-{other}"))).unwrap();
@@ -316,7 +317,7 @@ fn a_copy_over_that_fails_leaves_all_where_it_was() {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::super::macos::{ITEMS, in_order, script, url};
+    use super::super::macos::{ITEMS, file_manager, finder, in_order, script, url};
     use super::*;
     use crate::fork_lock::Fork as _;
     use std::cell::RefCell;
@@ -461,12 +462,16 @@ mod macos {
         assert!(url(&not_text).is_err());
     }
 
-    /// The real thing, by hand: `SPYC_TRASH_THIS` names a file made for it, which the test
-    /// moves to the user's own trash and leaves there.
+    /// By hand: `SPYC_TRASH_THIS` names a file made for it, which goes to the user's own
+    /// trash and stays there. `--nocapture` shows what each way said.
     #[test]
     #[ignore = "moves a file to the user's own trash"]
     fn the_real_trash_takes_a_file() {
         let at = std::env::var_os("SPYC_TRASH_THIS").expect("SPYC_TRASH_THIS names a file");
-        super::super::macos::put(&[PathBuf::from(at)]).unwrap();
+        let told = |name: &'static str, way: fn(&[PathBuf]) -> io::Result<()>| {
+            move |paths: &[PathBuf]| way(paths).inspect_err(|e| println!("{name} refused: {e}"))
+        };
+        let (finder, manager) = (told("Finder", finder), told("NSFileManager", file_manager));
+        in_order(&[at.into()], &AtomicBool::new(false), finder, manager).unwrap();
     }
 }

@@ -177,6 +177,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "what was made in that folder, moved to its place among the user's files",
     ),
     (
+        "src/fs/trash/freedesktop.rs",
+        "",
+        "the user's own system trash, which their desktop shares: its folders made 0700 and what says where an item was 0600, by the freedesktop rules",
+    ),
+    (
         "src/fs/ops/moved.rs",
         "",
         "the copy of a folder that the user moves to another disk, no more open than that one",

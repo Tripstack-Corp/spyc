@@ -28,11 +28,11 @@ pub(super) fn name_in_trash(name: &OsStr, nth: usize) -> OsString {
         format!(".{nth}")
     };
     let room = LONGEST - INFO.len() - number.len();
-    let kept = name.to_str().map_or_else(
-        || &name.as_bytes()[..name.len().min(room)],
-        |text| text[..text.floor_char_boundary(room)].as_bytes(),
+    let end = name.to_str().map_or_else(
+        || name.len().min(room),
+        |text| text.floor_char_boundary(room),
     );
-    OsString::from_vec([kept, number.as_bytes()].concat())
+    OsString::from_vec([&name.as_bytes()[..end], number.as_bytes()].concat())
 }
 
 /// The name of the file that says where `name`, in the trash, was.

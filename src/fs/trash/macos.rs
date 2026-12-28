@@ -8,12 +8,14 @@
 
 use super::about;
 use objc2_foundation::{NSFileManager, NSURL};
-use std::io;
+use std::io::{self, Read as _, Seek as _};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// A test's trash is `stand_in`'s.
+#[cfg(not(test))]
 pub(super) fn put(paths: &[PathBuf]) -> io::Result<()> {
     static FINDER_REFUSES: AtomicBool = AtomicBool::new(false);
     in_order(paths, &FINDER_REFUSES, finder, file_manager)
@@ -76,20 +78,24 @@ pub(super) fn script(paths: &[PathBuf]) -> io::Result<Command> {
     Ok(script)
 }
 
-fn finder(paths: &[PathBuf]) -> io::Result<()> {
+pub(super) fn finder(paths: &[PathBuf]) -> io::Result<()> {
     let mut script = script(paths)?;
+    // Not a pipe: a program that spyc starts meanwhile could hold it open.
+    let mut said = crate::state::private::nameless_file()?;
     let quiet = script.stdin(Stdio::null()).stdout(Stdio::null());
-    quiet.stderr(Stdio::piped());
-    let asked = crate::fork_lock::forking(|| script.spawn())?;
-    let said = asked.wait_with_output()?;
-    if said.status.success() {
+    quiet.stderr(said.try_clone()?);
+    let mut asked = crate::fork_lock::forking(|| script.spawn())?;
+    if asked.wait()?.success() {
         return Ok(());
     }
-    let why = String::from_utf8_lossy(&said.stderr);
+    let mut why = Vec::new();
+    said.rewind()?;
+    said.read_to_end(&mut why)?;
+    let why = String::from_utf8_lossy(&why);
     Err(io::Error::other(format!("Finder: {}", why.trim())))
 }
 
-fn file_manager(paths: &[PathBuf]) -> io::Result<()> {
+pub(super) fn file_manager(paths: &[PathBuf]) -> io::Result<()> {
     // All of them first: one that has no URL then stops it with nothing moved.
     let urls = paths.iter().map(|at| url(at));
     let urls = urls.collect::<io::Result<Vec<_>>>()?;
