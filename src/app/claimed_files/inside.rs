@@ -94,7 +94,7 @@ fn named<'a>(held: &[(usize, Held<'a>)], spots: &[Place]) -> Vec<Named<'a>> {
 struct Row<'a> {
     /// The folder the row is in.
     dir: &'a Place,
-    row: &'a RowData,
+    data: &'a RowData,
     /// The rows that lead elsewhere.
     elsewhere: &'a HashMap<PathBuf, Place>,
     /// The live claims, each after its place among all.
@@ -140,7 +140,7 @@ impl Row<'_> {
     /// they have.
     fn owners(&self) -> Vec<&str> {
         let held: Vec<Held<'_>> = self.held.iter().map(|(_, held)| *held).collect();
-        let row = std::slice::from_ref(self.row);
+        let row = std::slice::from_ref(self.data);
         match who_on(&held, self.dir, self.elsewhere, row).first() {
             None | Some(None) => Vec::new(),
             Some(Some(Who::One(one))) => vec![one],
@@ -154,11 +154,11 @@ impl Row<'_> {
 
     /// Where the row is: by its name and, when it leads elsewhere, there.
     fn spots(&self) -> Vec<Place> {
-        let led = self.elsewhere.get(&self.row.path);
+        let led = self.elsewhere.get(&self.data.path);
         if let Some(at) = led.filter(|at| at.is_checkout()) {
             return vec![at.clone()];
         }
-        let name = self.row.path.file_name();
+        let name = self.data.path.file_name();
         let listed = name.map(|name| self.dir.join(Path::new(name)));
         listed.into_iter().chain(led.cloned()).collect()
     }
@@ -272,7 +272,7 @@ impl App {
         let owner = |n: &usize| files.claims[*n].claim.owner.as_str();
         let row = Row {
             dir,
-            row,
+            data: row,
             elsewhere: &files.elsewhere[self.state.focused_side() as usize].places,
             held,
             on_it: on_it.iter().map(owner).collect(),
