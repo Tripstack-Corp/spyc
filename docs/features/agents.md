@@ -303,10 +303,15 @@ which is what lets it tell "spyc's copy moved on" from "you edited this." A
 `spyc` skill you wrote yourself, or one of spyc's that you edited, is left as it
 is by `--install-skill`, `:skill update` and `:skill remove`: they say so, and
 `:skill` opens a page with its folder and what to do. Move it away, or type
-`:skill update replace` to have spyc's in the place of every such copy; your
-words in the files spyc writes are then gone. A `y` to the question at startup
-replaces edits only when that question said so. Notes you keep beside spyc's
-files are never replaced or removed.
+`:skill update replace claude` (or `codex`, or `agy`) to have spyc's in the
+place of that agent's copy. `Tab` completes the agent's name. Without a name it
+replaces your copy if you have only one; with more it does nothing and asks you
+whose. Then it says which folder it replaced your copy in. The whole folder, as
+it was, goes to the [graveyard](browsing.md#graveyard--soft-delete-recovery) first:
+`:graveyard` lists it. If the graveyard
+can't take it, your copy stays. A `y` to the question at startup replaces edits
+only when that question said so, and they go to the graveyard too. Notes you
+keep beside spyc's files are never replaced or removed.
 
 Manage it in-app with `:skill`:
 
@@ -314,7 +319,8 @@ Manage it in-app with `:skill`:
 |---|---|
 | `:skill` / `:skill status` | report installed version and whether it's stale, edited or not spyc's; a page when there is more to say than the message row holds |
 | `:skill update` | install now, or update a copy you haven't edited (also clears a remembered decline) |
-| `:skill update replace` | the same, and replace the copies you wrote or edited |
+| `:skill update replace` | the same, and replace the copy you wrote or edited, if there is only one |
+| `:skill update replace AGENT` | replace the copy you wrote or edited for that agent, and leave the others |
 | `:skill remove` | delete spyc's files, and each folder that leaves empty, from `$CLAUDE_CONFIG_DIR/skills/spyc/` (default `~/.claude`), `$CODEX_HOME/skills/spyc/` (default `~/.codex`), and `~/.gemini/config/skills/spyc/` |
 | `:skill ask` | forget a decline, so the next launch offers again |
 
