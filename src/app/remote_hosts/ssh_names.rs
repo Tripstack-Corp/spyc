@@ -19,12 +19,24 @@ pub(super) struct Names {
     waits: Option<String>,
 }
 
-/// The alias at the end of a `remote add <host> ` line, as far as it is typed,
-/// and the line before it.
-fn alias_typed(line: &str) -> Option<(&str, &str)> {
-    let (before, typed) = split_word(line, true);
+/// The word at the end of a `remote add ` line, as far as it is typed.
+#[derive(Debug, PartialEq, Eq)]
+struct Typed<'a> {
+    /// The line before it.
+    before: &'a str,
+    word: &'a str,
+    /// It is the host's alias. Any other is the user's to choose, and no file.
+    alias: bool,
+}
+
+fn host_word(line: &str) -> Option<Typed<'_>> {
+    let (before, word) = split_word(line, true);
     let words: Vec<&str> = before.split_whitespace().collect();
-    matches!(words[..], ["remote", "add", _]).then_some((before, typed))
+    matches!(words[..], ["remote", "add", ..]).then_some(Typed {
+        before,
+        word,
+        alias: words.len() == 3,
+    })
 }
 
 impl App {
@@ -89,21 +101,25 @@ impl App {
         names.waits = None;
     }
 
-    /// `Tab` on `line`, where it types a host's alias: the names to offer with
-    /// the text before the alias and what is typed of it. `None` on any other
-    /// line. With the names not in yet it offers none, and does once they are.
+    /// `Tab` on `line`, where it adds a host: the names to offer with the text
+    /// before the last word and what is typed of it, none unless that word is
+    /// the alias. `None` on any other line. With the names not in yet it offers
+    /// none, and does once they are.
     pub(in crate::app) fn ssh_names_for<'a>(
         &mut self,
         line: &'a str,
     ) -> Option<(&'a str, &'a str, Vec<String>)> {
-        let (before, typed) = alias_typed(line)?;
+        let typed = host_word(line)?;
+        if !typed.alias {
+            return Some((typed.before, typed.word, Vec::new()));
+        }
         let names = &mut self.runtime.pickers.hosts.names;
         let Some(had) = &names.had else {
             names.waits = Some(line.to_string());
-            return Some((before, typed, Vec::new()));
+            return Some((typed.before, typed.word, Vec::new()));
         };
-        let matching = had.iter().filter(|name| name.starts_with(typed));
-        Some((before, typed, matching.cloned().collect()))
+        let matching = had.iter().filter(|name| name.starts_with(typed.word));
+        Some((typed.before, typed.word, matching.cloned().collect()))
     }
 
     /// `Tab` in a prompt that completes paths, with what that needs done.
@@ -126,19 +142,25 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::alias_typed;
+    use super::host_word;
 
+    /// The alias is completed, and no other word of the line is, not by a
+    /// file's name either.
     #[test]
     fn only_the_alias_of_a_host_being_added_is_completed() {
-        assert_eq!(alias_typed("remote add b "), Some(("remote add b ", "")));
-        assert_eq!(alias_typed("remote add b g"), Some(("remote add b ", "g")));
-        for other in [
-            "remote add b",
-            "remote add b g h",
-            "remote remove b g",
-            "add b g",
+        for (line, word, alias) in [
+            ("remote add b ", "", true),
+            ("remote add b g", "g", true),
+            ("remote add ", "", false),
+            ("remote add b", "b", false),
+            ("remote add b g h", "h", false),
         ] {
-            assert_eq!(alias_typed(other), None, "{other}");
+            let typed = host_word(line).expect(line);
+            assert_eq!((typed.word, typed.alias), (word, alias), "{line}");
+            assert_eq!(format!("{}{word}", typed.before), line);
+        }
+        for other in ["remote add", "remote remove b g", "add b g"] {
+            assert_eq!(host_word(other), None, "{other}");
         }
     }
 }

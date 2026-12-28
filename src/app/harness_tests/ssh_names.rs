@@ -61,8 +61,13 @@ fn the_hosts_of_the_users_configuration_complete_the_alias() {
         for typed in ["b sec", "b we", "b *", "b mat", "b 10", "b HostN"] {
             assert_eq!(completed(t, typed), format!("remote add {typed}"));
         }
-        // The name is the user's to choose.
+        // The name is the user's to choose, and a file here isn't one.
+        assert!(
+            super::process_cwd::crate_dir("build.rs").exists(),
+            "premise"
+        );
         assert_eq!(completed(t, "bu"), "remote add bu");
+        assert_eq!(completed(t, "b g bu"), "remote add b g bu");
     });
 }
 
