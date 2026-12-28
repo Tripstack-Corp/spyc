@@ -435,7 +435,14 @@ impl super::tabs::TabEntry {
         self.pane.starting() && far.is_some_and(|far| far.jar().away())
     }
 
-    /// Whether [`Self::host_away`] may have changed since last asked.
+    /// Whether [`Self::host_away`] is so because the user disconnected the host.
+    pub(crate) fn host_cut_off(&self) -> bool {
+        let far = self.info.far.as_ref();
+        self.pane.starting() && far.is_some_and(|far| far.jar().cut_off())
+    }
+
+    /// Whether [`Self::host_away`] or [`Self::host_cut_off`] may have changed
+    /// since last asked.
     pub(crate) fn take_away_change(&self) -> bool {
         let far = self.info.far.as_ref();
         far.is_some_and(crate::pane::jar::remote::FarTab::take_away_change)

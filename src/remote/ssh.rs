@@ -363,7 +363,7 @@ pub struct Master {
     control: PathBuf,
     /// What every `ssh` through it takes too ([`Ssh::foreground_option`]).
     foreground: &'static [&'static str],
-    process: Mutex<Option<Leader>>,
+    pub(super) process: Mutex<Option<Leader>>,
     said: Mutex<File>,
     /// When its login is given up.
     until: Instant,
@@ -805,7 +805,7 @@ pub struct Hosts {
     /// Set by [`Hosts::end_all`], under `masters`' lock: no master starts
     /// after it.
     ended: AtomicBool,
-    readied: Mutex<HashMap<String, (Link, super::Ready)>>,
+    pub(super) readied: Mutex<HashMap<String, (Link, super::Ready)>>,
     /// How to connect each host a tab may need, whether or not it has been.
     ways: Mutex<HashMap<String, super::Way>>,
     /// What this build is for each target it was readied on.
@@ -816,7 +816,8 @@ pub struct Hosts {
 
 impl Hosts {
     /// Keep `way` as how to connect host `name`, in place of an older one, and
-    /// have a tab that waits for it try that way at once.
+    /// have a tab that waits for it try that way at once, unless the user has
+    /// disconnected it.
     pub fn note_way(&self, name: &str, way: super::Way) {
         self.ways
             .lock()
@@ -857,7 +858,7 @@ impl Hosts {
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned()
-            .ok_or_else(|| Failure::Other(format!("no host named {name} in [remote.hosts]")))?;
+            .ok_or_else(|| Failure::Other(format!("spyc knows no host named {name}")))?;
         way.ready(self, name)?;
         self.connected(name).ok_or_else(|| Failure::Lost {
             step: "using it",
@@ -878,6 +879,10 @@ impl Hosts {
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if self.ended.load(Ordering::SeqCst) {
             return Err(Failure::CantConnect("spyc is ending".into()));
+        }
+        // Asked under the lock that ends a disconnected host's master.
+        if self.is_cut_off(name) {
+            return Err(Failure::CutOff);
         }
         let running = masters
             .get(name)

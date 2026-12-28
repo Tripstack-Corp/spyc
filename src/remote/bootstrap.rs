@@ -34,6 +34,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use super::ssh::{Hosts, Master, Ran, Ssh};
+use super::standing::Connecting;
 use super::{Failure, Source, Target};
 
 /// This build's binaries for a target, and the build its `spyc-jar` says
@@ -109,6 +110,25 @@ pub struct Ready {
 /// the push when its store lacks this build. `sources` says where this
 /// build's binaries for a target are.
 pub fn connect(
+    hosts: &Hosts,
+    ssh: &Ssh,
+    name: &str,
+    alias: &str,
+    sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
+) -> Result<Ready, Failure> {
+    let mut noted = Connecting::new(hosts, name);
+    let went = connect_noted(hosts, ssh, name, alias, sources);
+    // Whatever a disconnect cut short says no more of the host.
+    let went = if hosts.is_cut_off(name) {
+        Err(Failure::CutOff)
+    } else {
+        went
+    };
+    noted.failed = went.as_ref().err().cloned();
+    went
+}
+
+fn connect_noted(
     hosts: &Hosts,
     ssh: &Ssh,
     name: &str,

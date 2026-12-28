@@ -108,7 +108,9 @@ pub struct FarJar {
     trouble: String,
     /// Its start under way waits for its host, which can't be reached.
     away: bool,
-    /// `away` changed since the tab last looked.
+    /// It waits because the user disconnected its host.
+    cut_off: bool,
+    /// `away` or `cut_off` changed since the tab last looked.
     away_changed: bool,
     /// When its program was last taken back, and the pause a next take-back
     /// begins with should its connection end as soon.
@@ -131,6 +133,11 @@ impl FarJar {
     /// Whether its host can't be reached for the start under way.
     pub const fn away(&self) -> bool {
         self.away
+    }
+
+    /// Whether that is because the user disconnected its host.
+    pub const fn cut_off(&self) -> bool {
+        self.away && self.cut_off
     }
 
     /// The name its start was sent under.

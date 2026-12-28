@@ -5,7 +5,8 @@
 //! target and directories, the store entry this build needs there, and the
 //! push of this build's `spyc-jar` and `spyc` when it isn't there. A tab's jar
 //! there is started, and asked after, by [`far_jar`]. A host that is away is
-//! tried again for all its tabs at once ([`away`]). The directory there for the
+//! tried again for all its tabs at once ([`away`]). How each host stands, and
+//! the user's own end of its connection, are [`standing`]'s. The directory there for the
 //! sockets its agents reach spyc by is kept by [`tools_dir`]. Where
 //! this build keeps the binaries of the other targets is [`binaries`]'s.
 //!
@@ -25,6 +26,7 @@ pub mod far_jar;
 pub mod given_up;
 pub mod own_session;
 pub mod ssh;
+mod standing;
 pub mod target;
 mod tools_dir;
 
@@ -35,6 +37,7 @@ use std::sync::Arc;
 pub use binaries::Source;
 pub use bootstrap::{Ready, Sources, connect, word};
 pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
+pub use standing::Standing;
 pub use target::Target;
 
 /// Where this build's binaries for a target are, for a push.
@@ -71,6 +74,8 @@ impl Way {
 pub enum Failure {
     /// The connection couldn't be made: what `ssh` said last.
     CantConnect(String),
+    /// The user disconnected it, and hasn't asked for it since.
+    CutOff,
     /// The connection went while spyc was doing `step`.
     Lost { step: &'static str, said: String },
     /// The far side runs `uname`, a target spyc ships no build for.
@@ -121,6 +126,7 @@ impl fmt::Display for Failure {
         let clean = |said: &str| spyc_jar::clean::shown(said, spyc_jar::client::SHOWN_AT_MOST);
         match self {
             Self::CantConnect(said) => write!(f, "can't connect: {}", clean(said)),
+            Self::CutOff => f.write_str("you disconnected it"),
             Self::Lost { step, said } if said.is_empty() => {
                 write!(f, "the connection was lost while {step}")
             }

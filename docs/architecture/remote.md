@@ -296,6 +296,12 @@ tried again. While ssh lives the jar is asked again, for as long as it takes. A 
 still again in the middle of a hello, and the jar answers one it didn't get whole with
 `INVALID`: that refuses nobody, so the take-back asks again. Any other refusal is final.
 
+A host the user disconnects is marked so before its connection ends (`Hosts::cut_off`,
+`src/remote/standing.rs`), and `Hosts::master`, the one place a connection starts, refuses
+it under the lock that ends the old one. So a tab's wait, a close and an agent's read are
+all refused, and only what the user asks for (`Hosts::ask_for`) takes the mark off. The
+picker's look at a host waits for no lock and asks no host.
+
 A start whose tab goes gives up the `ssh` it waits for at once (`src/remote/given_up.rs`):
 a script's, its own child, is ended, and says no more of the host than a lost answer does.
 A login is shared, so each who may use it is counted (`Wanting`): a tab that waits
