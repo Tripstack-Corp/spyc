@@ -459,7 +459,9 @@ mod tests {
             .arg("-c")
             .arg(format!("echo {ANSWER}; {script}"))
             .stdin(crate::child_io::input(input.as_bytes()).unwrap())
-            .fork_output()
+            .stdout(std::process::Stdio::piped())
+            .fork_spawn()
+            .and_then(std::process::Child::wait_with_output)
             .unwrap();
         read_reply(&ran.stdout, count, Ask::Bytes, MARK)
     }
