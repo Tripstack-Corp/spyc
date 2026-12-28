@@ -217,12 +217,32 @@ your main branch, go to `b` first.
 - A number and then `Enter` goes to that row, such as `12 Enter`. The number shows at the
   foot while you type it, and `Esc` drops it.
 - `/` searches, with the cursor on the match. `n` and `N` go to the next and the previous.
+- `s` sorts the list by when each worktree was last updated, with the cursor still on the
+  worktree it was on.
 
 The main worktree comes first, marked `(main worktree)`. The others follow, the one
 updated last first. Each row has the branch, cut with `…` past 40 characters, and when the
 worktree was last updated, in local time and how long ago. That is its newest commit,
 checkout or change to a file or directory that Git doesn't ignore. So a build into
 `target/` doesn't count. `← current` marks the worktree that the column is at the top of.
+
+Finding those times takes a look at every file, so the list waits for them for a moment
+only. When they aren't all in by then, it opens in the best order known. A `…` stands for
+each time still to come, and `?` for one that couldn't be found out, as when the system has
+no thread left for it. A worktree whose folder is gone shows `—`.
+
+Once the list is open, no row moves and no number changes by itself. The times fill in where
+the rows are. When they show that another order is the right one, the title says so, and `s`
+puts the rows in it. The next `W l` begins in the order found last.
+
+A worktree on a disk that doesn't answer keeps its `…` until the disk does. The worktrees of
+other repositories don't wait for it, nor do those of the same one, unless they are in the
+same folder as many that don't answer.
+
+You can type on before the list is there: what you type after `W l` goes to it, so
+`W l 2 Enter` takes you to the worktree updated last. When not every time was in as the list
+opened, a number begun before then opens nothing yet. The cursor goes to its row, and a
+second `Enter` opens it. `Esc` before the list is there gives it up.
 
 An agent can do this too. It can make a worktree, open it in `b`, work there and remove it,
 while `a` stays on your main branch ([Worktree tools](agents.md)).

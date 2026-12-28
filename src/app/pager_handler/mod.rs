@@ -217,7 +217,7 @@ impl App {
     /// The pager's content viewport height (body rows). Prefers the
     /// renderer's cached `last_viewport_h`; falls back to the centred-
     /// overlay heuristic only before the first frame has run.
-    fn pager_viewport(&self) -> u16 {
+    pub(super) fn pager_viewport(&self) -> u16 {
         let Some(view) = self.active_pager_ref() else {
             return 2;
         };

@@ -449,8 +449,9 @@ impl App {
             self.run_effects(startup_fx, terminal, foreground_exec);
         }
 
-        // The keys typed for a folder that has opened, after the `spyc -c`
-        // commands, which came first.
+        self.settle_worktrees(now_pre, ctx);
+        // The keys typed for a folder that has opened or a `W l` just drawn,
+        // after the `spyc -c` commands, which came first.
         self.settle_typed_ahead(ctx, terminal, foreground_exec);
         self.settle_folder_notice(now_pre, ctx);
 

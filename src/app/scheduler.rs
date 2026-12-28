@@ -128,6 +128,9 @@ pub enum Deadline {
     /// (`app/navigate/opening.rs`). Armed only while one is and it isn't said.
     /// PRE-recv.
     FolderNotice,
+    /// When a `W l`'s list waits no longer for its times
+    /// (`app/worktree_picker.rs`). Armed only while one does. PRE-recv.
+    WorktreeList,
     /// #1865: wake every 12 hours to make the running tabs' SSH-agent links
     /// again, before a cleaner of the temporary directory takes them. Armed
     /// only while there is an agent and a running tab; it draws nothing.

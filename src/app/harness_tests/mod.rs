@@ -379,16 +379,7 @@ fn worktree_picker_jk_moves_highlight() {
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(std::path::PathBuf::from("/tmp/harness"));
         // Simulate an open worktree picker: 3 entries, cursor on the first.
-        app.state.pending_worktrees = Some(vec![
-            std::path::PathBuf::from("/tmp/wt0"),
-            std::path::PathBuf::from("/tmp/wt1"),
-            std::path::PathBuf::from("/tmp/wt2"),
-        ]);
-        let mut view =
-            PagerView::new_plain("worktrees", vec!["wt0".into(), "wt1".into(), "wt2".into()]);
-        view.picker_cursor = Some(0);
-        view.picker = Some(crate::ui::pager::PickerKind::Worktrees);
-        app.view.project_mut().pager = Some(view);
+        app.open_test_worktrees(&["/tmp/wt0", "/tmp/wt1", "/tmp/wt2"].map(std::path::Path::new));
 
         let cursor = |app: &App| app.view.project().pager.as_ref().unwrap().picker_cursor;
         app.handle_key(key('j')).unwrap();
@@ -403,7 +394,7 @@ fn worktree_picker_jk_moves_highlight() {
             app.view.project().pager.is_some(),
             "j/k keep the picker open"
         );
-        assert!(app.state.pending_worktrees.is_some());
+        assert!(app.view.project().worktree_list.is_some());
     });
 }
 
@@ -709,6 +700,7 @@ mod view_own_keys;
 mod vsplit;
 mod why_status;
 mod worktree_delete;
+mod worktree_list;
 mod writes_to_pane;
 mod yank_dir;
 mod yank_lines;

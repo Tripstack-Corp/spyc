@@ -613,7 +613,8 @@ impl App {
         self.state.flash_info(said);
     }
 
-    /// Give the list what was typed while its folder opened, as if typed now,
+    /// Give the list what was typed while its folder opened, or `W l`'s what was
+    /// typed before it was drawn, as if typed now,
     /// each key after a frame that nobody sees: `PageDown` moves by the pages,
     /// and a pager by the height, that a frame settles. A chord under way ends
     /// first, since a held key would end it instead.
@@ -647,6 +648,7 @@ impl App {
         // A chord that opens another folder isn't what the keys before it were
         // for. An effect that came with this one is.
         if !still_there || (moves_on && ahead.after_a_chord) {
+            self.worktrees_have_been_typed_at();
             self.say_dropped();
             return;
         }
@@ -681,12 +683,14 @@ impl App {
                 self.relocate_flash_into_pager();
             }
             // What was typed before a program took the terminal, or after a quit
-            // or a detach was asked for, is dropped, as in `dispatch_effective`.
-            if ends_here || self.is_leaving() {
+            // or a detach was asked for, is dropped, as in `dispatch_effective`,
+            // and so is what follows a worktree not opened.
+            if ends_here || self.is_leaving() || self.worktrees_refused() {
                 break;
             }
             self.snapshot_pane_routing();
         }
+        self.worktrees_have_been_typed_at();
         // A question a key raised takes what was typed ahead, as ever.
         ctx.question_up = self.question_up();
     }
@@ -711,9 +715,12 @@ impl App {
         true
     }
 
-    /// The prompt row's line for a folder slow to open. How to leave comes
-    /// first, where a long path can't push it off.
+    /// The prompt row's line for a folder slow to open, or a `W l` slow to list.
+    /// How to leave comes first, where a long path can't push it off.
     pub(in crate::app) fn folder_notice(&self) -> Option<String> {
+        if let Some(notice) = self.worktrees_notice() {
+            return Some(notice);
+        }
         let opening = self.state.cur().opening.as_ref()?;
         opening.shown.then(|| {
             let folder = opening.shown_as();

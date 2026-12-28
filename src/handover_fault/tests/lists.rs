@@ -323,6 +323,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "writes spyc's output to its terminal, standard output: no file",
     ),
     (
+        "src/git/dating.rs",
+        "start",
+        false,
+        "dates the worktrees of a `W l` list: it reads, and writes nothing",
+    ),
+    (
+        "src/git/dating.rs",
+        "begin",
+        false,
+        "walks one worktree to date it: it reads, and writes nothing",
+    ),
+    (
         "src/remote/control.rs",
         "end_left",
         false,
@@ -437,12 +449,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "wire_at_startup",
         false,
         "writes an agent's own configuration, no session or token",
-    ),
-    (
-        "src/app/worktree_picker.rs",
-        "read_rows",
-        false,
-        "reads the worktrees for the picker",
     ),
     (
         "src/clipboard.rs",
@@ -664,6 +670,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reaches; what it runs for a caller is this table's claim, read by a
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/git/dating.rs",
+        "start",
+        "say",
+        "sends the time of a `W l` list's worktree over a channel, and wakes the loop",
+    ),
     (
         "src/pane/in_hand.rs",
         "start",
