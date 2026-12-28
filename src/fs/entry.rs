@@ -24,13 +24,14 @@ pub struct FileId {
 }
 
 impl FileId {
-    /// `None` where the disk doesn't say when it was made.
+    /// `None` where the disk doesn't say when it was made, which macOS gives as 0: many
+    /// disks over the network. Their numbers alone may be given again.
     fn of(md: &Metadata) -> Option<Self> {
         use std::os::unix::fs::MetadataExt as _;
         Some(Self {
             disk: md.dev(),
             number: md.ino(),
-            made: md.created().ok()?,
+            made: (md.created().ok()).filter(|at| *at > SystemTime::UNIX_EPOCH)?,
         })
     }
 }
