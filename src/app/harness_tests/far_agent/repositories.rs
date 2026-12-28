@@ -322,3 +322,37 @@ fn a_git_folder_by_another_name_is_kept_back() {
         assert!(patch.contains("+in the map"), "{patch}");
     });
 }
+
+/// `git_diff`'s `paths` are read as its schema says: by `root` if one is given,
+/// else by the repository's top, or whole as the host has them. One that isn't
+/// in the repository is refused, as an empty patch reads as no change.
+#[test]
+fn a_far_agents_diff_reads_paths_by_its_root() {
+    with_far(|far| {
+        let repo = far.repository();
+        std::fs::write(repo.join("src/a.rs"), "fn changed() {}\n").unwrap();
+        for args in [
+            json!({ "paths": "src" }),
+            json!({ "paths": ["./src/a.rs"] }),
+            json!({ "paths": ["/srv/app/src/a.rs"] }),
+            json!({ "root": "/srv/app/src", "paths": "a.rs" }),
+            json!({ "root": "/srv/app/src", "paths": ["."] }),
+            json!({ "root": "/srv/app/src", "paths": ["../src/a.rs"] }),
+            json!({ "root": "/srv/app/src", "paths": ["/srv/app/src"] }),
+        ] {
+            let patch = far.call("git_diff", args.clone()).to_string();
+            assert!(patch.contains("fn changed() {}"), "{args}: {patch}");
+            assert!(!patch.contains("beside"), "{args}: {patch}");
+        }
+        for paths in [json!([]), json!(["."]), json!("/srv/app"), Value::Null] {
+            let args = json!({ "root": "/srv/app/src", "paths": paths });
+            let patch = far.call("git_diff", args.clone()).to_string();
+            let whole = patch.contains("beside");
+            assert_eq!(whole, paths != json!(["."]), "{args}: {patch}");
+        }
+        for path in ["", "..", "../secret/key", "/srv/other", "/srv/app/../b", "/etc"] {
+            let why = far.refused("git_diff", json!({ "paths": [path] }));
+            assert!(why.contains(&format!("`{path}`")), "{path}: {why}");
+        }
+    });
+}
