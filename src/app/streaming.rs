@@ -685,6 +685,10 @@ fn drain_held(entry: &mut TabEntry, never_read: &mut Vec<(String, usize)>) -> (b
 }
 
 #[cfg(test)]
+mod output_tests;
+
+
+#[cfg(test)]
 mod cap_buffer_tests {
     use super::{TASK_BUFFER_CAP, cap_stream_buffer};
 
