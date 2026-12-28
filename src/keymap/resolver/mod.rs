@@ -144,12 +144,6 @@ impl Resolver {
         !matches!(self.pending, PendingSeq::Normal)
     }
 
-    /// Whether the chord half typed is the pane's (`^a`, `^w`) or the leader's, whose next
-    /// key is for somewhere else than the list.
-    pub const fn is_for_elsewhere(&self) -> bool {
-        matches!(self.pending, PendingSeq::W(_) | PendingSeq::Leader)
-    }
-
     /// Display string for the current pending sequence, or `None` when idle.
     /// Shown in the prompt line so the user knows spyc is waiting for more input.
     /// Enter the leader chord directly, without a key having been pressed.

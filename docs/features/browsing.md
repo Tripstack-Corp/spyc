@@ -414,8 +414,9 @@ meant for the list. After a `y` the pause is a little longer, as a `y` may be he
   meant it.
 - **After that,** a no does nothing more, whatever the key does in the list, the inventory or
   the graveyard. Only a key that begins something longer goes on with it: `:`, `/`, `=`, `!`,
-  `;`, `c`, `M`, `J`, `F`, `T`, `+` and `O` open their prompts, `^a`, `^w` and `Space` begin
-  their chords and `^d` detaches.
+  `;`, `c`, `M`, `J`, `F`, `T`, `+` and `O` open their prompts, `^d` detaches, and a count or the
+  first key of any chord, as of `^a j`, `gg`, `'a` or `dd`, begins it. So `dd` asks whether to
+  remove your picks, which are back, or the row under the cursor.
 - `n` and `Esc` alone and `^c` are never more than a no. A paste is no answer.
 - spyc counts the half second from when it sends the question to your terminal. Where the
   terminal is slow to show it, as over a slow link, a `y` that you typed before you saw the

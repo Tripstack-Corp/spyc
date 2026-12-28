@@ -85,8 +85,8 @@ When `c` or `M` asks where, `%` is each file's own name and `%%` a plain `%`. So
 The question before files are replaced takes a `y` only once you have typed nothing for half a
 second. Until then `Enter` and the keys that move the cursor answer nothing. Any other key is a
 no at once, and then does what it does in the list, unless it would remove or move something.
-After the half second a no does nothing more, but `^a`, `^w`, `Space`, `^d` and the keys that
-open a prompt, such as `:` and `!`, go on as in the list.
+After the half second a no does nothing more, but `^d`, a count, the first key of any chord, such as
+`^a`, `g` or `d`, and the keys that open a prompt, such as `:` and `!`, go on as in the list.
 
 ## Picks & inventory
 

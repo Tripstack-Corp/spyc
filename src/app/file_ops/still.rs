@@ -8,8 +8,9 @@
 //! is the whole of that rule.
 //!
 //! Once the hands were still, the user has seen the question, and a no does nothing more. But
-//! one that begins something longer goes on with it, so that what follows a `:`, a `!` or a
-//! `^a` isn't read as keys of the list's, where a `z` empties the inventory.
+//! one that begins something longer goes on with it: a prompt, any chord or a count. So what
+//! follows a `:`, a `'` or a `^a` isn't read as keys of the list's, where a `z` empties the
+//! inventory.
 //!
 //! Until then the user is still at what they were typing in the list, and a no does its own
 //! work there too. If it is the second key of a chord, whose first was typed in the list or
@@ -106,10 +107,11 @@ fn is_of_chord(key: &KeyEvent, chord: &Resolver, keymap: &UserKeymap) -> bool {
 /// What a key does where the question came up, as far as a no goes on with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Does {
-    /// It opens a prompt of the list's, begins a chord for elsewhere or detaches.
+    /// It opens a prompt of the list's, begins a chord or a count, or detaches.
     BeginsMore,
-    /// `M`'s prompt. Typed on, it may not be for the picks put back.
-    AsksWhereTo,
+    /// The same for what may take the picks put back, or an entry: `M`'s prompt, the first `d`
+    /// of a `dd`, and the graveyard's own chords. Only once the question was read.
+    OnceRead,
     /// It removes, purges, empties or moves, or may.
     ThrowsAway,
     Else,
@@ -130,7 +132,7 @@ const fn does_action(action: &Action) -> Does {
         | Action::MakeDirPrompt
         | Action::NewFilePrompt
         | Action::Detach => Does::BeginsMore,
-        Action::MovePrompt => Does::AsksWhereTo,
+        Action::MovePrompt => Does::OnceRead,
         action if action.throws_away() => Does::ThrowsAway,
         _ => Does::Else,
     }
@@ -144,6 +146,10 @@ fn does(key: &KeyEvent, view: View, chord: &Resolver, keymap: &UserKeymap) -> Do
     match (view, key.code) {
         (View::Graveyard, KeyCode::Char('?') | KeyCode::F(1)) if is_the_views => {
             return Does::Else;
+        }
+        // The first of its `dd` and `gg`.
+        (View::Graveyard, KeyCode::Char('d' | 'g')) if is_the_views && is_bare => {
+            return Does::OnceRead;
         }
         // Any other that can be a no restores, purges or does nothing.
         (View::Graveyard, _) if is_the_views => return Does::ThrowsAway,
@@ -169,9 +175,9 @@ fn does(key: &KeyEvent, view: View, chord: &Resolver, keymap: &UserKeymap) -> Do
             does_action(&action)
         }
         ResolverOutcome::User(bound) if bound.may_throw_away() => Does::ThrowsAway,
-        ResolverOutcome::Pending if chord.is_for_elsewhere() => Does::BeginsMore,
         // The `d` of a `dd` with no count, which goes by the picks.
-        ResolverOutcome::Pending if chord.removal_begun() == Some(None) => Does::ThrowsAway,
+        ResolverOutcome::Pending if chord.removal_begun() == Some(None) => Does::OnceRead,
+        ResolverOutcome::Pending => Does::BeginsMore,
         _ => Does::Else,
     }
 }
@@ -287,7 +293,7 @@ impl OnceStill {
             // A chord half typed before the question was read has ended.
             let anew = Resolver::new();
             let does = does(key, view, &anew, keymap);
-            let begins = matches!(does, Does::BeginsMore | Does::AsksWhereTo);
+            let begins = matches!(does, Does::BeginsMore | Does::OnceRead);
             return (begins && !only_answers(key)).then_some(anew);
         }
         let mut chord = self.chord.clone();
@@ -297,7 +303,7 @@ impl OnceStill {
         }
         let is_more = of_chord || !only_answers(key);
         let does = does(key, view, &chord, keymap);
-        let is_kept = matches!(does, Does::ThrowsAway | Does::AsksWhereTo);
+        let is_kept = matches!(does, Does::ThrowsAway | Does::OnceRead);
         (is_more && !is_kept).then_some(chord)
     }
 }
@@ -439,14 +445,14 @@ mod tests {
             (Some(c('d')), None, c('p'), Some(Some("d-")), None),
             (None, Some(c('y')), c('p'), Some(Some("y-")), None),
             (None, Some(c('y')), c(':'), Some(None), Some(None)),
-            (None, Some(c('g')), c('d'), Some(Some("g-")), None),
+            (None, Some(c('g')), c('d'), Some(Some("g-")), Some(None)),
             // The key left out ended the chord.
             (Some(c('g')), Some(c('g')), c('t'), Some(None), None),
             // `dd` removes the picks, and `3dd` goes by the cursor. `^a x` closes a tab, and
             // `z` empties the inventory.
-            (Some(c('d')), None, c('d'), None, None),
-            (None, None, c('d'), None, None),
-            (Some(c('3')), None, c('d'), Some(Some("3")), None),
+            (Some(c('d')), None, c('d'), None, Some(None)),
+            (None, None, c('d'), None, Some(None)),
+            (Some(c('3')), None, c('d'), Some(Some("3")), Some(None)),
             (None, None, c('!'), Some(None), Some(None)),
             (None, None, c('M'), None, Some(None)),
             (Some(ctrl('a')), None, c('x'), None, None),
@@ -513,13 +519,22 @@ mod tests {
     fn what_each_key_of_a_view_does_to_a_no() {
         let (list, inventory, graveyard) = (View::Dir, View::Inventory, View::Graveyard);
         for (what, view, expected) in [
-            (Does::ThrowsAway, list, "R Y d p z"),
+            (Does::ThrowsAway, list, "R Y p z"),
             (Does::ThrowsAway, inventory, "R Y d p x z"),
-            (Does::AsksWhereTo, list, "M"),
-            (Does::AsksWhereTo, inventory, "M"),
+            (Does::OnceRead, list, "M d"),
+            (Does::OnceRead, inventory, "M"),
+            (Does::OnceRead, graveyard, "d g"),
             // The first is `Space`.
-            (Does::BeginsMore, list, "  ! + / : ; = F J O T c ^a ^d ^w"),
-            (Does::BeginsMore, inventory, "! + / : ; = F J O c ^a ^d ^w"),
+            (
+                Does::BeginsMore,
+                list,
+                "  ! ' + / 1 2 3 4 5 6 7 8 9 : ; = F H J O T W Z [ ] c g m y ^a ^d ^s ^w",
+            ),
+            (
+                Does::BeginsMore,
+                inventory,
+                "! ' + / 1 2 3 4 5 6 7 8 9 : ; = F H J O W Z [ ] c g m y ^a ^d ^s ^w",
+            ),
             (Does::BeginsMore, graveyard, "^a ^w"),
             // All else there throws away, or does nothing.
             (Does::Else, graveyard, "? F(1) F(10) ^\\"),
