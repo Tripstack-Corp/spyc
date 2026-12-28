@@ -635,3 +635,68 @@ fn gf_says_which_newer_path_it_wouldnt_ask_for() {
         scene.close(&mut app);
     });
 }
+
+/// Of a file that can't be read and a path that isn't asked for, both newer
+/// than the one that opens, `gf` names the newer.
+#[test]
+fn gf_says_the_newer_of_two_paths_it_passed_by() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let Some(scene) = Scene::new("rf-two") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        for name in ["old.rs", "shut.rs"] {
+            std::fs::write(src.join(name), "old\n").unwrap();
+        }
+        let shut = std::fs::Permissions::from_mode(0o0);
+        std::fs::set_permissions(src.join("shut.rs"), shut).unwrap();
+        prints(&mut app, "old.rs:1");
+        for (newer, said) in [
+            ("caf\u{fffd}.rs:1", "characters that don't show"),
+            ("shut.rs:1", "can't be read"),
+        ] {
+            prints(&mut app, newer);
+            gf(&mut app, true);
+            let pager = app.view.project().pager.as_ref().expect("old.rs opens");
+            let why = pager.flash.clone().unwrap_or_default();
+            assert!(why.contains(said), "{newer}: {why:?}");
+        }
+        app.clear_pager();
+        scene.close(&mut app);
+    });
+}
+
+/// The same with a folder printed after both, which is neither.
+#[test]
+fn a_folder_printed_last_hides_neither_path_gf_passed_by() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let Some(scene) = Scene::new("rf-after") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        for name in ["old.rs", "shut.rs"] {
+            std::fs::write(src.join(name), "old\n").unwrap();
+        }
+        let shut = std::fs::Permissions::from_mode(0o0);
+        std::fs::set_permissions(src.join("shut.rs"), shut).unwrap();
+        prints(&mut app, "old.rs:1");
+        prints(&mut app, "shut.rs:1");
+        prints(&mut app, "caf\u{fffd}.rs:1");
+        prints(&mut app, &format!("me@box {}/ %", src.display()));
+        gf(&mut app, true);
+        let pager = app.view.project().pager.as_ref().expect("old.rs opens");
+        let why = pager.flash.clone().unwrap_or_default();
+        assert!(why.contains("characters that don't show"), "{why:?}");
+        scene.close(&mut app);
+    });
+}
