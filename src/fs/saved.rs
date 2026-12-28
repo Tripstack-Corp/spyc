@@ -1,9 +1,11 @@
 //! What the user saves from a pager or a pane's scrollback, in a file named for the time.
 
+use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-/// Save `text` in `dir` as `<kind>_<time>.txt`. Where it went.
+/// Save `text` in `dir` as `<kind>_<time>.txt`, or under the next free name: what is
+/// there, a link too, is never written over. Where it went.
 pub fn save_new(dir: &Path, kind: &str, text: &str) -> io::Result<PathBuf> {
     let now = crate::sysinfo::format_now().replace([' ', ':'], "_");
     let stamp = now.trim_end_matches("_UTC");
@@ -11,9 +13,19 @@ pub fn save_new(dir: &Path, kind: &str, text: &str) -> io::Result<PathBuf> {
 }
 
 fn save_as(dir: &Path, stem: &str, text: &str) -> io::Result<PathBuf> {
-    let path = dir.join(format!("{stem}.txt"));
-    std::fs::write(&path, text)?;
-    Ok(path)
+    let mut n = 1;
+    loop {
+        let path = dir.join(match n {
+            1 => format!("{stem}.txt"),
+            n => format!("{stem}-{n}.txt"),
+        });
+        let file = OpenOptions::new().write(true).create_new(true).open(&path);
+        match file {
+            Ok(mut file) => return file.write_all(text.as_bytes()).map(|()| path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 #[cfg(test)]

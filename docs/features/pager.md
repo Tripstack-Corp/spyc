@@ -44,7 +44,9 @@ spyc.
 - **f** toggle full-width mode vs. centred overlay
 - **v** open pager content in `$EDITOR`
 - **p** open the file in `$PAGER`
-- **s** save pager content to a file
+- **s** save pager content to a new file, `spyc_output_<time>.txt` in the list's folder, or
+  `…-2.txt` where that name is taken: no file is written over. A pane's own save is the
+  same, as `spyc_pane_<time>.txt`
 - **y** yank pager content to the system clipboard (always operates
   on the *source* — yanking a rendered Markdown view gives you back
   the markdown text, not the styled rendering); **Y** yanks the view
