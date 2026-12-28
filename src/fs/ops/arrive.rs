@@ -211,7 +211,7 @@ fn move_new(from: &Path, to: &Path, had: Option<kept::Had>) -> io::Result<()> {
     if closed {
         fs::set_permissions(from, Permissions::from_mode(mode | 0o200))?;
     }
-    let moved = rename_new(from, to);
+    let moved = rename_new(from, to).inspect(|()| atomic::did(atomic::Step::Renamed));
     let at = if moved.is_ok() { to } else { from };
     if closed {
         let _ = fs::set_permissions(at, Permissions::from_mode(mode));
@@ -225,7 +225,7 @@ fn move_new(from: &Path, to: &Path, had: Option<kept::Had>) -> io::Result<()> {
 /// Rename `from` to `to` if nothing is there. A filesystem that can't do that in one
 /// step is asked first, so that there a file put in the way between the two is
 /// replaced.
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use rustix::io::Errno;
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
@@ -236,6 +236,5 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
         Err(Errno::EXIST) => return Err(already(to)),
         done => done?,
     }
-    atomic::did(atomic::Step::Renamed);
     Ok(())
 }

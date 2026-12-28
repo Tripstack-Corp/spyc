@@ -23,22 +23,27 @@ impl App {
         let answer = Self::confirm_answer(&prompt.kind)?;
         // The hook consent hands any key but its letters on to what has
         // focus (#326), so it gets the key as typed and reads its letters
-        // through `unchorded` itself.
+        // through `unchorded` itself. A key that is a no to replacing files
+        // goes on too (`file_ops::still`).
         let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
         // A repeat is of a key pressed before it.
         let repeats = passes_on && key.kind == KeyEventKind::Repeat;
-        if repeats || !prompt.answered_by.takes(self.runtime.inputs_handled) {
+        let as_typed = passes_on || matches!(prompt.kind, PromptKind::ReplaceConfirm(..));
+        let (handled, before) = (self.runtime.inputs_handled, self.view.last_keys.before);
+        let keymap = &self.state.active_project().user_keymap;
+        if repeats || !prompt.answered_by.takes(&key, handled, before, keymap) {
             if passes_on {
                 return Some(
                     self.pass_under_the_question(|app| app.dispatch_key(key).unwrap_or_default()),
                 );
             }
+            self.say_a_key_was_left_out(key);
             // `dropped` in tests/handover_faults/closed_pane.rs counts this
             // exact line.
             crate::spyc_debug!("question: key dropped: read before it was drawn");
             return Some(Vec::new());
         }
-        Some(answer(self, if passes_on { key } else { unchorded(key) }))
+        Some(answer(self, if as_typed { key } else { unchorded(key) }))
     }
 
     /// What was typed or pasted before the question up now was drawn goes to
@@ -64,11 +69,12 @@ impl App {
             kind: PromptKind::HookConsent { agent },
             answered_by,
             ..
-        }) = self.state.mode
+        }) = &self.state.mode
         else {
             return Vec::new();
         };
-        if !answered_by.takes(self.runtime.inputs_handled) {
+        let agent = *agent;
+        if !answered_by.takes_input(self.runtime.inputs_handled) {
             return self.pass_under_the_question(|app| app.dispatch_paste(text));
         }
         self.state.mode = Mode::Normal;
@@ -106,6 +112,7 @@ impl App {
             PromptKind::OrphanJars => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard { .. } => Self::handle_orphan_jars_discard_key,
             PromptKind::PipeConfirm { .. } => Self::handle_pipe_confirm_key,
+            PromptKind::ReplaceConfirm(..) => Self::handle_replace_confirm_key,
             PromptKind::RestoreElsewhere(..) => Self::handle_restore_elsewhere_key,
             PromptKind::PatternPick
             | PromptKind::ShellCmd

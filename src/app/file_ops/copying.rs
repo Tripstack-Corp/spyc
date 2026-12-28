@@ -5,25 +5,26 @@ use std::path::{Path, PathBuf};
 use super::skips::Skips;
 use super::{FileOp, FileOutcome, run_file_op};
 use crate::app::archive::CopyIn;
-use crate::fs::ops;
+use crate::fs::ops::{self, May};
 
 /// Run `op`, a copy, unless it would write to one of `also` or to what it copies.
-/// What it skipped is in the outcome, and not yet in its result.
-pub(in crate::app) fn run_copy(op: FileOp, also: &[&Path]) -> FileOutcome {
+/// It replaces no file but those of `may`. What it skipped is in the outcome, and not yet
+/// in its result.
+pub(in crate::app) fn run_copy(op: FileOp, also: &[&Path], may: May) -> FileOutcome {
     match op {
-        FileOp::Copy { paths, dest } => copy(&paths, dest, also),
-        FileOp::RenameEach { pairs, is_move } => rename_each(&pairs, is_move, also),
+        FileOp::Copy { paths, dest } => copy(&paths, dest, also, may),
+        FileOp::RenameEach { pairs, is_move } => rename_each(&pairs, is_move, also, may),
         op => run_file_op(op),
     }
 }
 
 /// Copy `paths` to `dest`, up to the first that fails. One whose place is taken by
-/// another of them is skipped.
-pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutcome {
+/// another of them, or by a file that `may` hasn't, is skipped.
+pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path], may: May) -> FileOutcome {
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
     let mut copies = match ops::Copies::begin(&pairs, also, "copy") {
-        Ok(copies) => copies,
+        Ok(copies) => copies.only(may),
         Err(e) => {
             return FileOutcome::Copied {
                 count: paths.len(),
@@ -62,12 +63,13 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutc
 }
 
 /// Move `paths` to `dest`, up to the first that fails. One whose place is taken by
-/// another of them stays where it is.
-pub(super) fn move_all(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
+/// another of them, or by a file that `may` hasn't, stays where it is.
+pub(super) fn move_all(paths: &[PathBuf], dest: PathBuf, may: May) -> FileOutcome {
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
     let mut skips = Skips::default();
-    let result = ops::Copies::begin(&pairs, &[], "move").and_then(|mut copies| {
+    let result = ops::Copies::begin(&pairs, &[], "move").and_then(|copies| {
+        let mut copies = copies.only(may);
         let moved = ops::move_selection_by(&sources, &dest, &mut copies);
         skips = Skips::of(&mut copies);
         moved
@@ -90,11 +92,12 @@ fn with_what_was_left(result: Result<(), String>, copies: &mut ops::Copies) -> R
 }
 
 /// Copy or move each of `pairs` to its own place, up to the first that fails. One whose
-/// place is taken by another of them is skipped.
+/// place is taken by another of them, or by a file that `may` hasn't, is skipped.
 pub(super) fn rename_each(
     pairs: &[(PathBuf, PathBuf)],
     is_move: bool,
     also: &[&Path],
+    may: May,
 ) -> FileOutcome {
     let count = pairs.len();
     let mut result = Ok(());
@@ -104,7 +107,7 @@ pub(super) fn rename_each(
         .collect();
     let verb = if is_move { "move" } else { "copy" };
     let mut copies = match ops::Copies::begin(&each, also, verb) {
-        Ok(copies) => copies,
+        Ok(copies) => copies.only(may),
         Err(e) => {
             return FileOutcome::RenamedEach {
                 count,
@@ -159,6 +162,7 @@ pub(super) fn copies_to(op: &FileOp) -> Option<&Path> {
             pairs,
             is_move: false,
         } => pairs.first().map(|(_, dest)| dest.as_path()),
+        FileOp::Allowed(yes) => copies_to(&yes.op),
         _ => None,
     }
 }
@@ -173,6 +177,7 @@ pub(super) fn copied(op: &FileOp) -> Vec<(PathBuf, PathBuf)> {
     match op {
         FileOp::Copy { paths, dest } => paths.iter().map(|from| to(from, dest)).collect(),
         FileOp::RenameEach { pairs, .. } => pairs.iter().map(|(from, at)| to(from, at)).collect(),
+        FileOp::Allowed(yes) => copied(&yes.op),
         _ => Vec::new(),
     }
 }

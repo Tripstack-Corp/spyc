@@ -68,12 +68,8 @@ impl super::Pane {
                 .join("\n")
         });
 
-        let now = crate::sysinfo::format_now().replace([' ', ':'], "_");
-        let stamp = now.trim_end_matches("_UTC");
-        let filename = format!("spyc_pane_{stamp}.txt");
-        let path = std::env::current_dir()?.join(&filename);
-        std::fs::write(&path, text.trim_end().to_string() + "\n")?;
-        Ok(path)
+        let text = text.trim_end().to_string() + "\n";
+        crate::fs::saved::save_new(&std::env::current_dir()?, "spyc_pane", &text)
     }
 
     /// The real maximum scrollback offset: the engine's actual buffered

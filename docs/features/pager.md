@@ -75,7 +75,7 @@ says `changed as it was read`. Open the file again to read it anew.
 |---|---|
 | `v` | Opens the text in your editor |
 | `p` | Opens a text file in `$PAGER` |
-| `s` | Saves output, such as a command's or a diff's, to a new file in the current directory. It does nothing on a file, which is on your disk already |
+| `s` | Saves output, such as a command's or a diff's, to a new file in the current directory, `spyc_output_<time>.txt`, or `…-2.txt` where that name is taken. It never writes over a file. It does nothing on a file, which is on your disk already |
 
 ### Copy text
 

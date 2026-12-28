@@ -1180,11 +1180,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a pager's output, saved where the user said",
     ),
     (
-        "src/app/effect/executor.rs",
-        "save_pager_output",
-        "a pager's output, saved where the user said",
-    ),
-    (
         "src/app/image_ops.rs",
         "viewer_scratch_path",
         "a scratch or chosen file for viewing or saving what is shown",
@@ -1347,7 +1342,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops.rs",
-        "move_tree_by",
+        "rename_to",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
@@ -1678,9 +1673,9 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the store of spyc-jar binaries, and the copies beside the sockets",
     ),
     (
-        "src/pane/scroll.rs",
-        "save_to_file",
-        "a scratch or chosen file for viewing or saving what is shown",
+        "src/fs/saved.rs",
+        "save_as",
+        "a pager's output or a pane's text the user saves, in their own directory",
     ),
     (
         "src/pane/ssh_agent.rs",

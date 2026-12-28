@@ -12,6 +12,7 @@ pub mod ops;
 pub mod picture;
 #[cfg(test)]
 pub mod read_watch;
+pub mod saved;
 pub mod trash;
 pub mod waking_sender;
 

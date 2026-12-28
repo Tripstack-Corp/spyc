@@ -12,7 +12,7 @@ pub use hints::ChordEntry;
 
 /// State carried between keystrokes while we wait for a multi-key sequence
 /// to complete (count prefix, `gg`, future operator-pending, marks, search).
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Resolver {
     count: Option<u32>,
     pending: PendingSeq,
@@ -142,6 +142,12 @@ impl Resolver {
     /// the pty pane is focused.
     pub const fn is_pending(&self) -> bool {
         !matches!(self.pending, PendingSeq::Normal)
+    }
+
+    /// Whether the chord half typed is the pane's (`^a`, `^w`) or the leader's, whose next
+    /// key is for somewhere else than the list.
+    pub const fn is_for_elsewhere(&self) -> bool {
+        matches!(self.pending, PendingSeq::W(_) | PendingSeq::Leader)
     }
 
     /// Display string for the current pending sequence, or `None` when idle.
