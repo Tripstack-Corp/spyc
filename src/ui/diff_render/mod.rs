@@ -446,8 +446,19 @@ fn styled_content(
 
 #[cfg(test)]
 thread_local! {
+    /// Spans and ranges [`overlay_ranges_bg`] has looked at on this thread.
     static OVERLAY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// Count one span or range looked at, for a test.
+#[cfg(test)]
+fn count_visit() {
+    OVERLAY_VISITS.with(|n| n.set(n.get() + 1));
+}
+
+/// Only a test counts visits.
+#[cfg(not(test))]
+const fn count_visit() {}
 
 /// Overlay background `bg` on the byte sub-`ranges` of a styled span run,
 /// splitting spans at the range boundaries, in one pass over both. `ranges`
@@ -459,11 +470,11 @@ fn overlay_ranges_bg(
     bg: Color,
 ) -> Vec<Span<'static>> {
     let mut out = Vec::with_capacity(spans.len() + ranges.len() * 2);
-    let mut ranges = ranges.iter().filter(|r| !r.is_empty()).peekable();
+    let looked_at = ranges.iter().inspect(|_| count_visit());
+    let mut ranges = looked_at.filter(|r| !r.is_empty()).peekable();
     let mut end = 0usize;
     for Span { content, style } in spans {
-        #[cfg(test)]
-        OVERLAY_VISITS.with(|n| n.set(n.get() + 1));
+        count_visit();
         let start = end;
         end += content.len();
         let mut piece = |from: usize, to: usize, style: Style| {
