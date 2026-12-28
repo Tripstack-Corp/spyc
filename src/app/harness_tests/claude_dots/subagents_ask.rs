@@ -151,6 +151,9 @@ fn the_main_agent_goes_on_while_a_subagents_question_waits() {
         let mut line: serde_json::Value = serde_json::from_str(&desk.tapes[0].hooks[2]).unwrap();
         line["hook_event_name"] = "Notification".into();
         line["notification_type"] = "idle_prompt".into();
+        for list in ["background_tasks", "session_crons"] {
+            line.as_object_mut().unwrap().remove(list);
+        }
         line.to_string()
     };
     for (then, last) in [(0, Waiting), (1, Waiting), (2, Working), (3, Done)] {

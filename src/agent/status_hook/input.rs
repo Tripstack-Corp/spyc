@@ -1028,7 +1028,8 @@ mod tests {
                 r#"{{"hook_event_name":"Stop","background_tasks":[{ambient},{work}]}}"#
             )),
             serde_json::json!({
-                "hook_event_name":"Stop", "background_tasks":5, "background_shells":2, "background_helpers":1
+                "hook_event_name":"Stop", "background_tasks":5, "background_shells":2, "background_helpers":1,
+                "helper_ids":["a1"]
             }),
             "a model's monitor, a shell described as a watch, `ambient: false`, a later null description and a nested look-alike all count"
         );
