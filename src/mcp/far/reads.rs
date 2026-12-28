@@ -3,10 +3,10 @@
 //!
 //! A path is the host's. The map gives the one here, which is then followed to
 //! where it really is and refused when that is outside the mapped directory, so
-//! no link in a checkout leads out of it. A repository's own `.git` isn't read,
-//! as its configuration may hold a password, and git is asked only of a
-//! repository whole inside the mapped directory: one above it would tell of the
-//! files beside. What a reader here says of a failure may name a path of this
+//! no link in a checkout leads out of it. A git folder isn't read, whatever its
+//! name, as its configuration may hold a password, and git is asked only of a
+//! repository whole inside the map ([`super::git`]): one above it would tell of
+//! the files beside. What a reader here says of a failure may name a path of this
 //! machine's, so it isn't passed on.
 
 use std::path::{Component, Path, PathBuf};
@@ -16,11 +16,12 @@ use serde_json::{Value, json};
 
 use super::super::deadline::READ_TOOL_TIMEOUT;
 use super::super::protocol::call_with_timeout;
-use super::super::readers::{
-    git_diff_reply, git_log_json, git_status_json, grep_matches_to_json, read_file_content,
-};
+use super::super::readers::{grep_matches_to_json, read_file_content};
 use super::Reading;
+use super::git::Repository;
 use crate::config::remote_map::PathMap;
+use crate::fs::GitFolders;
+use crate::git::discovery::is_git_folder;
 
 /// The longest query or pattern, in bytes.
 const QUERY_MOST: usize = 1024;
@@ -59,8 +60,12 @@ impl Read<'_> {
             ));
         }
         let git = |c: Component| c.as_os_str().eq_ignore_ascii_case(".git");
-        if here.components().any(git) {
-            return Err(format!("refused: {there} is in a repository's own `.git`"));
+        // What the mapped directory is itself in is the user's own to know.
+        let mut folders = (here.ancestors()).take_while(|dir| dir.starts_with(&within));
+        if here.components().any(git) || folders.any(is_git_folder) {
+            return Err(format!(
+                "refused: {there} is in a repository's own git folder"
+            ));
         }
         Ok(Place { here, within })
     }
@@ -98,20 +103,28 @@ impl Read<'_> {
         self.place(self.root_there()?)
     }
 
-    /// The top of the root's repository, which is whole inside the mapped
-    /// directory; the root itself when it is in none.
-    fn repository(&self) -> Result<PathBuf, String> {
+    /// The root's repository. Whether its parts are inside the map is seen as
+    /// it is opened.
+    fn repository(&self) -> Result<Repository, String> {
         let root = self.root()?;
         let top = (root.here.ancestors()).find(|dir| dir.join(".git").symlink_metadata().is_ok());
-        match top {
-            Some(top) if !top.starts_with(&root.within) => Err(
+        let Some(top) = top else {
+            let there = self.root_there()?;
+            return Err(format!("refused: {there} is in no git repository"));
+        };
+        if !top.starts_with(&root.within) {
+            return Err(
                 "refused: the map gives a part of this repository, and git would tell of the \
                  rest. Mapping the whole repository allows it."
                     .into(),
-            ),
-            Some(top) => Ok(top.to_path_buf()),
-            None => Ok(root.here),
+            );
         }
+        let real = |(_, here): &(String, PathBuf)| std::fs::canonicalize(here).ok();
+        Ok(Repository {
+            top: top.to_path_buf(),
+            within: root.within.clone(),
+            dirs: self.map.pairs().iter().filter_map(real).collect(),
+        })
     }
 
     /// `get_file_content`: a file's text.
@@ -134,8 +147,8 @@ impl Read<'_> {
 
     /// `git_diff`: the patch.
     pub(super) fn diff(&self, reading: Arc<Reading>) -> Result<String, String> {
-        let (root, args) = (self.repository()?, self.args.clone());
-        timed("git_diff", reading, move || git_diff_reply(&root, &args))?
+        let (repo, args) = (self.repository()?, self.args.clone());
+        timed("git_diff", reading, move || repo.diff(&args))?
             .map_err(|why| pathless("git_diff", &why))
     }
 
@@ -164,7 +177,7 @@ pub(super) fn look(name: &str, read: &Read<'_>, reading: Arc<Reading>) -> Result
             let (root, query) = (read.root()?.here, read.query("query")?);
             let limit = read.limit(100, 1000);
             let found = timed(name, reading, move || {
-                crate::fs::finder::find_paths(&root, &query, limit)
+                crate::fs::finder::find_paths_in(&root, &query, limit, GitFolders::KeptBack)
             })?;
             let under = found.iter().filter(|p| p.is_relative());
             let paths: Vec<_> = under.map(|p| p.to_string_lossy()).collect();
@@ -178,19 +191,19 @@ pub(super) fn look(name: &str, read: &Read<'_>, reading: Arc<Reading>) -> Result
             let limit = read.limit(200, 5000);
             let lines = crate::fs::grep::Lines::AsFiled;
             let mut found = timed(name, reading, move || {
-                crate::fs::grep::search_to_vec(&root, &pattern, lines, limit)
+                crate::fs::grep::search_to_vec_in(&root, &pattern, lines, limit, GitFolders::KeptBack)
             })?
             .map_err(|why| pathless(name, &why))?;
             found.retain(|hit| hit.path.is_relative());
             Ok(grep_matches_to_json(&found).to_string())
         }
         "git_status" => {
-            let root = read.repository()?;
-            timed(name, reading, move || git_status_json(&root))
+            let repo = read.repository()?;
+            timed(name, reading, move || repo.status())?
         }
         "git_log" => {
-            let (root, limit) = (read.repository()?, read.limit(20, 500));
-            timed(name, reading, move || git_log_json(&root, limit))
+            let (repo, limit) = (read.repository()?, read.limit(20, 500));
+            timed(name, reading, move || repo.log(limit))?
         }
         _ => Err(format!("refused: {name} reads nothing here")),
     }

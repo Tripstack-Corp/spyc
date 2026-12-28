@@ -47,9 +47,18 @@ out when it is the host's name.
 
 - Both sides are whole paths with no `..`; `~` is allowed on this machine's side.
 - **Everything in a mapped directory can be read from the host**, a `.env` or another
-  file git ignores included. Only `.git` is kept back, and a link that leads out of the
-  directory is refused. Map a checkout, not your home directory.
-- git's tools want the whole repository mapped, not a part of it.
+  file git ignores included. Only git folders are kept back, a
+  `.git` or a bare repository of any name, and a link that leads out of the directory is
+  refused. Map a checkout, not your home directory.
+- git's tools want the whole repository mapped, not a part of it. That goes for its git folder
+  too: for a linked worktree, map the repository it belongs to as well. A repository whose own
+  configuration names a folder outside your map, as its working folder or for its objects, is
+  refused.
+- For the host, a file your git configuration includes isn't read, and no filter is run
+  (git-lfs's, for one). A changed submodule shows when it is at another commit, not when a file
+  in it has changed.
+- Don't map a directory the host can write to, such as one mounted from it. It could change
+  what is there while spyc reads it, and what it writes into a `.git` there your own git obeys.
 
 [`docs/features/pane.md`](../features/pane.md#tabs-on-a-remote-host) has what a
 remote tab does.

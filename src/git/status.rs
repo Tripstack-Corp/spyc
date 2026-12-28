@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::git::reach::Opened;
 use crate::ui::list_view::{GitChange, GitFileStatus};
 
 /// One changed repo-relative path, fully decoded into both porcelain halves.
@@ -188,7 +189,7 @@ pub fn map_to_listing(entries: &[StatusEntry], prefix: &str) -> HashMap<String, 
 /// for the working-tree diff plan. Keeping this config in one place ensures
 /// the two callers can't drift on parity-sensitive options.
 pub fn make_status_platform(
-    repo: &gix::Repository,
+    repo: &Opened,
     untracked: gix::status::UntrackedFiles,
 ) -> Option<gix::status::Platform<'_, gix::progress::Discard>> {
     make_status_platform_result(repo, untracked).ok()
@@ -200,17 +201,22 @@ pub fn make_status_platform(
 /// "no markers this tick". A caller about to REFUSE a destructive operation
 /// needs to say why, which is what this is for.
 pub fn make_status_platform_result(
-    repo: &gix::Repository,
+    repo: &Opened,
     untracked: gix::status::UntrackedFiles,
 ) -> std::io::Result<gix::status::Platform<'_, gix::progress::Discard>> {
     use gix::status::tree_index::TrackRenames;
-    Ok(repo
+    let platform = repo
         .status(gix::progress::Discard)
         .map_err(|e| {
             std::io::Error::other(format!("build status: {}", crate::git::error_chain(&e)))
         })?
         .untracked_files(untracked)
-        .tree_index_track_renames(TrackRenames::Given(gix::diff::Rewrites::default())))
+        .tree_index_track_renames(TrackRenames::Given(gix::diff::Rewrites::default()));
+    Ok(if repo.looks_into_submodules() {
+        platform
+    } else {
+        platform.index_worktree_submodules(None::<gix::status::Submodule>)
+    })
 }
 
 /// The live status backend (run by the background git worker, bootstrap.rs):
@@ -251,24 +257,30 @@ pub fn repo_status(repo_root: &Path) -> Option<Vec<StatusEntry>> {
 /// on. (That is not hypothetical — it sent one investigation down a wrong path
 /// entirely.)
 pub fn repo_status_result(repo_root: &Path) -> std::io::Result<Vec<StatusEntry>> {
-    use gix::bstr::ByteSlice;
-    use gix::diff::index::ChangeRef;
-    use gix::status::index_worktree::Item as IwItem;
-    use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
-    use gix::status::{Item, UntrackedFiles};
-
-    let repo = gix::open(repo_root).map_err(|e| {
+    let repo = Opened::own(repo_root).map_err(|e| {
         std::io::Error::other(format!(
             "open {}: {}",
             repo_root.display(),
             crate::git::error_chain(&e)
         ))
     })?;
+    status_of(&repo)
+}
+
+/// [`repo_status_result`] of a repository already open, less what its reader
+/// isn't shown.
+pub fn status_of(repo: &Opened) -> std::io::Result<Vec<StatusEntry>> {
+    use gix::bstr::ByteSlice;
+    use gix::diff::index::ChangeRef;
+    use gix::status::index_worktree::Item as IwItem;
+    use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
+    use gix::status::{Item, UntrackedFiles};
+
     // `-unormal`: collapse a fully-untracked dir to one `dir/` entry, but list
     // an untracked file inside a tracked dir individually. See the doc comment
     // above for why this is `Collapsed`, not `Files`. Rename-detection config
     // is shared with `collect_worktree_plan` via `make_status_platform`.
-    let platform = make_status_platform_result(&repo, UntrackedFiles::Collapsed)?;
+    let platform = make_status_platform_result(repo, UntrackedFiles::Collapsed)?;
 
     // Accumulate per repo-relative path: the staged column (TreeIndex) and the
     // unstaged/untracked column (IndexWorktree) for the same path merge into
@@ -388,6 +400,10 @@ pub fn repo_status_result(repo_root: &Path) -> std::io::Result<Vec<StatusEntry>>
         }
     }
 
+    for path in repo.moved_submodules() {
+        entry(&mut by_path, path).unstaged = Some(GitChange::Modified);
+    }
+    by_path.retain(|path, _| !repo.keeps_back(path));
     Ok(by_path.into_values().collect())
 }
 

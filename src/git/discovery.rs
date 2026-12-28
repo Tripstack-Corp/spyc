@@ -51,6 +51,17 @@ pub fn shared_config_path(gitdir: &Path) -> Option<PathBuf> {
     Some(common.join("config"))
 }
 
+/// Whether `dir` is a git folder, whatever its name: a bare repository, a
+/// `.git`, or a worktree's own part of one. A `HEAD` alone doesn't make one, as
+/// a file may have that name.
+pub fn is_git_folder(dir: &Path) -> bool {
+    let there = |name: &str| dir.join(name).symlink_metadata();
+    there("HEAD").is_ok_and(|meta| !meta.is_dir())
+        && ["objects", "refs", "commondir"]
+            .iter()
+            .any(|name| there(name).is_ok())
+}
+
 /// Branch display string for the repo at `repo_root`: the short branch
 /// name for an attached HEAD (`refs/heads/main` → `main`), or a 7-char
 /// commit prefix for a detached HEAD (matching git's `--short` default and

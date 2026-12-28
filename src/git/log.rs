@@ -11,9 +11,11 @@ use crate::git::model::CommitMeta;
 /// The most recent `limit` commits reachable from HEAD, newest first. Empty when
 /// the repo can't be opened, HEAD is unborn, or the walk fails.
 pub fn recent(repo_root: &Path, limit: usize) -> Vec<CommitMeta> {
-    let Ok(repo) = gix::open(repo_root) else {
-        return Vec::new();
-    };
+    gix::open(repo_root).map_or_else(|_| Vec::new(), |repo| recent_of(&repo, limit))
+}
+
+/// [`recent`] of a repository already open.
+pub fn recent_of(repo: &gix::Repository, limit: usize) -> Vec<CommitMeta> {
     let Ok(head) = repo.head_id() else {
         return Vec::new();
     };

@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::fs::WakingSender;
+use crate::fs::{GitFolders, WakingSender};
 use grep_matcher::Matcher;
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkError, SinkMatch};
@@ -96,6 +96,7 @@ pub fn search_streaming(
     pattern: &str,
     lines: Lines,
     tx: WakingSender<Vec<GrepMatch>>,
+    git: GitFolders,
 ) -> Result<(), String> {
     let matcher = RegexMatcherBuilder::new()
         .case_smart(true)
@@ -104,7 +105,7 @@ pub fn search_streaming(
 
     let mut count = 0usize;
 
-    if !search_one(root, root, &matcher, lines, &tx, &mut count) {
+    if !search_one(root, root, &matcher, lines, &tx, &mut count, git) {
         return Ok(());
     }
 
@@ -112,8 +113,8 @@ pub fn search_streaming(
     // `.git` as a gitdir-pointer file, but is still a repo root whose
     // pass-2 nested-clone scan should run. Mirrors finder.rs.
     if root.join(".git").exists() {
-        for extra in crate::fs::finder::find_nested_git_repos(root) {
-            if !search_one(&extra, root, &matcher, lines, &tx, &mut count) {
+        for extra in git.outside(root, crate::fs::finder::find_nested_git_repos(root)) {
+            if !search_one(&extra, root, &matcher, lines, &tx, &mut count, git) {
                 return Ok(());
             }
         }
@@ -131,12 +132,9 @@ fn search_one(
     lines: Lines,
     tx: &WakingSender<Vec<GrepMatch>>,
     count: &mut usize,
+    git: GitFolders,
 ) -> bool {
-    let walker = ignore::WalkBuilder::new(walk_root)
-        .standard_filters(true)
-        .max_filesize(None)
-        .parents(false)
-        .build();
+    let walker = git.walk(walk_root);
     // Match ripgrep: stop on the first NUL byte, so tracked binaries
     // (.pdf, .jar, …) don't emit raw bytes that wreck the terminal.
     let mut searcher = SearcherBuilder::new()
@@ -343,13 +341,24 @@ pub fn search_to_vec(
     lines: Lines,
     limit: usize,
 ) -> Result<Vec<GrepMatch>, String> {
+    search_to_vec_in(root, pattern, lines, limit, GitFolders::Searched)
+}
+
+/// [`search_to_vec`], going into git folders or not.
+pub fn search_to_vec_in(
+    root: &Path,
+    pattern: &str,
+    lines: Lines,
+    limit: usize,
+    git: GitFolders,
+) -> Result<Vec<GrepMatch>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let r = root.to_path_buf();
     let p = pattern.to_string();
     // Synchronous collector — no event loop to wake (rx is drained right
     // here), so a no-op wake.
     let tx = WakingSender::new(tx, Arc::new(|| {}));
-    let handle = std::thread::spawn(move || search_streaming(&r, &p, lines, tx));
+    let handle = std::thread::spawn(move || search_streaming(&r, &p, lines, tx, git));
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
         for m in batch {
@@ -455,7 +464,7 @@ fn search(root: &Path, pattern: &str) -> Vec<GrepMatch> {
     let r = root.to_path_buf();
     let p = pattern.to_string();
     std::thread::spawn(move || {
-        let _ = search_streaming(&r, &p, Lines::Drawn, tx);
+        let _ = search_streaming(&r, &p, Lines::Drawn, tx, GitFolders::Searched);
     });
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
@@ -704,7 +713,13 @@ mod tests {
         let tmp = tempdir().unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         let tx = WakingSender::new(tx, Arc::new(|| {}));
-        let result = search_streaming(tmp.path(), "[unterminated", Lines::Drawn, tx);
+        let result = search_streaming(
+            tmp.path(),
+            "[unterminated",
+            Lines::Drawn,
+            tx,
+            GitFolders::Searched,
+        );
         assert!(result.is_err());
     }
 
@@ -724,7 +739,7 @@ mod tests {
         let tx = WakingSender::new(tx, Arc::new(|| {}));
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = search_streaming(&root, "needle", Lines::Drawn, tx);
+            let _ = search_streaming(&root, "needle", Lines::Drawn, tx, GitFolders::Searched);
             let _ = done_tx.send(());
         });
         drop(rx);

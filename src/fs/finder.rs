@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::fs::WakingSender;
+use crate::fs::{GitFolders, WakingSender};
 use nucleo_matcher::{Config, Matcher, Utf32Str, pattern::Pattern};
 
 /// Soft cap on candidate set. A monorepo with 200K files would
@@ -58,11 +58,11 @@ const STREAM_BATCH: usize = 256;
 /// Cancellation: when the receiver is dropped (e.g. user closes
 /// the picker), `tx.send` fails and we exit cleanly without
 /// finishing the walk -- no lingering threads.
-pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>) {
+pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>, git: GitFolders) {
     let mut count = 0usize;
 
     // Pass 1: standard walk from the requested root.
-    if !walk_one(root, root, &tx, &mut count) {
+    if !walk_one(root, root, &tx, &mut count, git) {
         return;
     }
 
@@ -70,8 +70,8 @@ pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>) {
     // pass 1's gitignore masked. `.exists()` not `.is_dir()`, so a worktree/
     // submodule `.git` pointer file still counts as a repo root.
     if root.join(".git").exists() {
-        for extra in find_nested_git_repos(root) {
-            if !walk_one(&extra, root, &tx, &mut count) {
+        for extra in git.outside(root, find_nested_git_repos(root)) {
+            if !walk_one(&extra, root, &tx, &mut count, git) {
                 return;
             }
         }
@@ -89,12 +89,9 @@ fn walk_one(
     display_root: &Path,
     tx: &WakingSender<Vec<PathBuf>>,
     count: &mut usize,
+    git: GitFolders,
 ) -> bool {
-    let walker = ignore::WalkBuilder::new(walk_root)
-        .standard_filters(true) // gitignore + hidden + .git/
-        .max_filesize(None)
-        .parents(false) // don't pull in gitignores from above walk_root
-        .build();
+    let walker = git.walk(walk_root);
     let mut batch: Vec<PathBuf> = Vec::with_capacity(STREAM_BATCH);
     for entry in walker {
         let Ok(entry) = entry else { continue };
@@ -183,11 +180,16 @@ pub fn find_nested_git_repos(root: &Path) -> Vec<PathBuf> {
 /// shape (no streaming UI). Returns the top `limit` paths, scored
 /// against `query` (empty query = natural walk order, truncated).
 pub fn find_paths(root: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
+    find_paths_in(root, query, limit, GitFolders::Searched)
+}
+
+/// [`find_paths`], going into git folders or not.
+pub fn find_paths_in(root: &Path, query: &str, limit: usize, git: GitFolders) -> Vec<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     // Synchronous collector — no event loop to wake (rx drained right here).
     let tx = WakingSender::new(tx, Arc::new(|| {}));
     let walk_root = root.to_path_buf();
-    std::thread::spawn(move || walk_streaming(&walk_root, tx));
+    std::thread::spawn(move || walk_streaming(&walk_root, tx, git));
     let mut all = Vec::new();
     while let Ok(batch) = rx.recv() {
         all.extend(batch);
@@ -207,7 +209,7 @@ fn walk(root: &Path) -> Vec<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = WakingSender::new(tx, Arc::new(|| {}));
     let walk_root = root.to_path_buf();
-    std::thread::spawn(move || walk_streaming(&walk_root, tx));
+    std::thread::spawn(move || walk_streaming(&walk_root, tx, GitFolders::Searched));
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
         out.extend(batch);
@@ -408,7 +410,7 @@ mod tests {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = WakingSender::new(tx, Arc::new(|| {}));
-        std::thread::spawn(move || walk_streaming(&root, tx));
+        std::thread::spawn(move || walk_streaming(&root, tx, GitFolders::Searched));
         let mut total = 0;
         let mut batch_count = 0;
         while let Ok(batch) = rx.recv() {
@@ -503,7 +505,7 @@ mod tests {
         let tx = WakingSender::new(tx, Arc::new(|| {}));
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            walk_streaming(&root, tx);
+            walk_streaming(&root, tx, GitFolders::Searched);
             let _ = done_tx.send(());
         });
         drop(rx); // immediate cancel

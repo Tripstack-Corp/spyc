@@ -16,6 +16,7 @@
 //! message ends its connection without a word on the user's screen.
 
 mod calls;
+mod git;
 mod reads;
 
 use std::collections::HashMap;

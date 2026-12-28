@@ -11,6 +11,7 @@ use super::blob::{
     worktree_kind, worktree_similarity,
 };
 use crate::git::model::{DiffKind, FileDiff, FileStatus, lang_hint_for};
+use crate::git::reach::Opened;
 use std::collections::BTreeSet;
 
 /// One unit of work for the working-tree (`gd`) diff: either a detected
@@ -29,6 +30,15 @@ pub enum WorkItem {
 }
 
 impl WorkItem {
+    /// Whether any path of it is kept back from the reader of `repo`.
+    pub fn kept_back(&self, repo: &Opened) -> bool {
+        let source = match self {
+            Self::Rename { source, .. } => Some(source),
+            Self::Path { .. } => None,
+        };
+        repo.keeps_back(self.key()) || source.is_some_and(|source| repo.keeps_back(source))
+    }
+
     /// The destination/own path used to sort and path-filter the plan.
     pub fn key(&self) -> &str {
         match self {
@@ -43,7 +53,7 @@ impl WorkItem {
 /// `WorkItem::Path` per changed/untracked path. Untracked files are requested
 /// individually (`UntrackedFiles::Files`) so each becomes its own addition,
 /// not a collapsed `dir/` entry. `None` if the status walk can't run.
-pub fn collect_worktree_plan(repo: &gix::Repository) -> Option<Vec<WorkItem>> {
+pub fn collect_worktree_plan(repo: &Opened) -> Option<Vec<WorkItem>> {
     use gix::bstr::ByteSlice;
     use gix::diff::index::ChangeRef;
     use gix::status::index_worktree::Item as IwItem;
@@ -116,6 +126,7 @@ pub fn collect_worktree_plan(repo: &gix::Repository) -> Option<Vec<WorkItem>> {
         }
     }
 
+    plain.extend(repo.moved_submodules());
     let mut out = renames;
     for p in plain {
         if !consumed.contains(&p) {
@@ -135,7 +146,7 @@ pub fn collect_worktree_plan(repo: &gix::Repository) -> Option<Vec<WorkItem>> {
 /// unstaged rename decomposes into a deletion + an addition, matching git's
 /// rename-detection-off default for the working-tree diff. `None` if the walk
 /// can't run.
-pub fn collect_index_worktree_plan(repo: &gix::Repository) -> Option<Vec<String>> {
+pub fn collect_index_worktree_plan(repo: &Opened) -> Option<Vec<String>> {
     use gix::bstr::ByteSlice;
     use gix::status::index_worktree::Item as IwItem;
     use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
@@ -192,6 +203,7 @@ pub fn collect_index_worktree_plan(repo: &gix::Repository) -> Option<Vec<String>
         }
     }
 
+    plain.extend(repo.moved_submodules());
     Some(plain.into_iter().collect())
 }
 
@@ -244,7 +256,7 @@ pub fn committed_paths(
 /// `old_tree`'s blob at `source`, new side is the worktree file at `dest`.
 pub fn build_worktree_rename(
     rc: &mut gix::diff::blob::Platform,
-    repo: &gix::Repository,
+    repo: &Opened,
     old_tree: &gix::Tree<'_>,
     source: &str,
     dest: &str,
@@ -436,7 +448,7 @@ pub fn with_conflicts(mut files: Vec<FileDiff>, conflicts: Vec<FileDiff>) -> Vec
 /// checked out there, or `staged` where none is (it isn't initialized).
 /// `None` when its directory is gone.
 fn submodule_in_worktree(
-    repo: &gix::Repository,
+    repo: &Opened,
     path: &str,
     staged: gix::ObjectId,
 ) -> Option<gix::ObjectId> {
@@ -444,10 +456,7 @@ fn submodule_in_worktree(
     if !std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
         return None;
     }
-    let checked_out = gix::open(&dir)
-        .ok()
-        .and_then(|sub| sub.head_id().ok().map(gix::Id::detach));
-    Some(checked_out.unwrap_or(staged))
+    Some(repo.head_of(&dir).unwrap_or(staged))
 }
 
 /// The `FileDiff` of `path` where a side is a submodule: the commits it
@@ -502,7 +511,7 @@ fn moved_submodule(
 /// commit; everything else is [`build_worktree_file`]'s.
 pub fn build_worktree_path(
     rc: &mut gix::diff::blob::Platform,
-    repo: &gix::Repository,
+    repo: &Opened,
     path: &str,
     old: Side,
     staged: Side,

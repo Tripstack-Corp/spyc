@@ -34,6 +34,7 @@ pub use blob::{commit_meta, format_git_time};
 
 use crate::git::branch::ForkPoint;
 use crate::git::model::DiffModel;
+use crate::git::reach::Opened;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -61,7 +62,11 @@ use build::{
 /// `paths` (repo-relative, forward-slash) optionally restricts the result to
 /// matching files/subtrees; empty means "everything".
 pub fn diff_head_to_worktree(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
-    let mut repo = gix::open(repo_root).ok()?;
+    head_to_worktree(&mut Opened::own(repo_root).ok()?, paths)
+}
+
+/// [`diff_head_to_worktree`] of a repository already open.
+pub fn head_to_worktree(repo: &mut Opened, paths: &[String]) -> Option<DiffModel> {
     // Cache decoded objects so the per-changed-path old-tree lookups in
     // `diff_tree_to_worktree` (`tree_blob_at` → root-down
     // `lookup_entry_by_path`, and the same call in `build_worktree_rename`)
@@ -71,9 +76,9 @@ pub fn diff_head_to_worktree(repo_root: &Path, paths: &[String]) -> Option<DiffM
     // LRU (only caches trees actually touched); `_if_unset` respects a
     // user-configured `core.deltaBaseCacheLimit`-style size if one is already
     // set.
-    repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
+    repo.cache_objects(OBJECT_CACHE_BYTES);
     let head_tree = repo.head_tree().ok();
-    diff_tree_to_worktree(&repo, head_tree.as_ref(), BTreeSet::new(), paths)
+    diff_tree_to_worktree(repo, head_tree.as_ref(), BTreeSet::new(), paths)
 }
 
 /// A branch's changes since it left its base, and where it left it.
@@ -99,19 +104,29 @@ pub fn diff_since_base(
     paths: &[String],
 ) -> anyhow::Result<BranchDiff> {
     use anyhow::Context;
-    let mut repo = gix::open(repo_root)
+    let mut repo = Opened::own(repo_root)
         .with_context(|| format!("{} is not a git repository", repo_root.display()))?;
-    repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
-    let fork = crate::git::branch::fork_point(&repo, base)?;
+    since_base(&mut repo, base, paths)
+}
+
+/// [`diff_since_base`] of a repository already open.
+pub fn since_base(
+    repo: &mut Opened,
+    base: Option<&str>,
+    paths: &[String],
+) -> anyhow::Result<BranchDiff> {
+    use anyhow::Context;
+    repo.cache_objects(OBJECT_CACHE_BYTES);
+    let fork = crate::git::branch::fork_point(repo, base)?;
     let fork_tree = repo
         .find_commit(fork.commit)
         .context("reading the fork commit")?
         .tree()
         .context("reading the fork's tree")?;
     let head_tree = repo.head_tree().context("reading HEAD's tree")?;
-    let committed = committed_paths(&repo, &fork_tree, &head_tree)
+    let committed = committed_paths(repo, &fork_tree, &head_tree)
         .context("listing the branch's committed changes")?;
-    let model = diff_tree_to_worktree(&repo, Some(&fork_tree), committed, paths)
+    let model = diff_tree_to_worktree(repo, Some(&fork_tree), committed, paths)
         .context("reading the working tree")?;
     Ok(BranchDiff { fork, model })
 }
@@ -121,7 +136,7 @@ pub fn diff_since_base(
 /// since `old_tree` changed. `gd` is the case where `old_tree` is `HEAD`'s and
 /// `committed` is empty. `None` if there's no working tree or the walk fails.
 fn diff_tree_to_worktree(
-    repo: &gix::Repository,
+    repo: &Opened,
     old_tree: Option<&gix::Tree<'_>>,
     committed: BTreeSet<String>,
     paths: &[String],
@@ -149,7 +164,9 @@ fn diff_tree_to_worktree(
     if !committed.is_empty() {
         plan = fold_committed(plan, committed, old_tree);
     }
-    plan.retain(|w| path_selected(w.key(), paths) && !is_in_conflict(&conflicts, w.key()));
+    plan.retain(|w| {
+        path_selected(w.key(), paths) && !is_in_conflict(&conflicts, w.key()) && !w.kept_back(repo)
+    });
     plan.sort_by(|a, b| a.key().cmp(b.key()));
 
     let mut budget = MAX_DIFF_LINES;
@@ -191,7 +208,11 @@ fn diff_tree_to_worktree(
 /// index) with git's default rename detection (50%), then runs a blob diff
 /// per change. `paths` restricts the result as in [`diff_head_to_worktree`].
 pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
-    let repo = gix::open(repo_root).ok()?;
+    head_to_index(&Opened::own(repo_root).ok()?, paths)
+}
+
+/// [`diff_cached`] of a repository already open.
+pub fn head_to_index(repo: &Opened, paths: &[String]) -> Option<DiffModel> {
     // The HEAD tree id (empty tree on an unborn HEAD → everything staged is an
     // addition).
     let head_tree_id = match repo.head_tree_id() {
@@ -230,11 +251,14 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
             break;
         }
         // One in conflict reads here as a submodule removed.
-        if !path_selected(oc.path(), paths) || is_in_conflict(&conflicts, oc.path()) {
+        if !path_selected(oc.path(), paths)
+            || is_in_conflict(&conflicts, oc.path())
+            || repo.keeps_back(oc.path())
+        {
             continue;
         }
         let file = build_index_submodule(&oc)
-            .unwrap_or_else(|| build_index_change_file(&mut rc, &repo, &oc));
+            .unwrap_or_else(|| build_index_change_file(&mut rc, repo, &oc));
         account_file(&file, &mut budget, &mut truncated);
         files.push(file);
     }
@@ -261,10 +285,14 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
 ///
 /// `paths` restricts the result as in [`diff_head_to_worktree`].
 pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
-    let mut repo = gix::open(repo_root).ok()?;
+    index_to_worktree(&mut Opened::own(repo_root).ok()?, paths)
+}
+
+/// [`diff_index_to_worktree`] of a repository already open.
+pub fn index_to_worktree(repo: &mut Opened, paths: &[String]) -> Option<DiffModel> {
     // Same rationale as `diff_head_to_worktree`: cache decoded objects so the
     // per-path index-blob reads below reuse shared parent objects.
-    repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
+    repo.cache_objects(OBJECT_CACHE_BYTES);
     let workdir = repo.workdir()?.to_path_buf();
     // The index supplies the OLD (staged) side for each changed path; loaded
     // once and indexed by path inside the loop.
@@ -284,8 +312,10 @@ pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<Diff
         .ok()?;
 
     // Plan: only the unstaged (index↔worktree) half of the status walk.
-    let mut plan = collect_index_worktree_plan(&repo)?;
-    plan.retain(|p| path_selected(p, paths) && !is_in_conflict(&conflicts, p));
+    let mut plan = collect_index_worktree_plan(repo)?;
+    plan.retain(|p| {
+        path_selected(p, paths) && !is_in_conflict(&conflicts, p) && !repo.keeps_back(p)
+    });
     plan.sort();
 
     let mut budget = MAX_DIFF_LINES;
@@ -298,7 +328,7 @@ pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<Diff
         }
         // Old side = the index entry's staged blob (None ⇒ untracked addition).
         let staged = staged_at(&index, &path);
-        if let Some(file) = build_worktree_path(&mut rc, &repo, &path, staged, staged) {
+        if let Some(file) = build_worktree_path(&mut rc, repo, &path, staged, staged) {
             account_file(&file, &mut budget, &mut truncated);
             files.push(file);
         }
