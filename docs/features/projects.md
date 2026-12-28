@@ -495,9 +495,9 @@ all such tabs of the project in view, also once you press `y`.
   a prompt from the option's value. It holds the tab and says so. It also holds one
   where it can't tell a resume flag from another option's value, such as
   `claude --new-option -c "fix it"`, even when it knows the conversation.
-- **When the command doesn't begin with the agent,** as in `cd api && claude "fix it"` or
-  `sh -c '…'`, spyc finds the agent in the command line and holds the tab the same way,
-  for Codex too. It can't take the prompt out of such a command. When a script or another
+- **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
+  `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
+  same way, for Codex too. It can't take the prompt out of such a command. When a script or another
   program starts the agent, as in `./fix.sh` or `make agent`, or a substitution does, as
   in `echo "$(claude -p '…')"`, spyc doesn't see that. It starts the tab again and the
   prompt is sent again.
