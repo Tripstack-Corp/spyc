@@ -1068,3 +1068,70 @@ fn binding_writes_the_bound_projects_context_file() {
         assert!(path.exists(), "the bound project's context is on disk");
     });
 }
+
+/// #817: `end` ends a wait of `b`'s agent on `a`'s merge, by its cancel or its
+/// connection's end: the loop keeps nothing of it. Another agent's wait stays.
+fn a_wait_ended_leaves_the_loops_list(end: impl FnOnce(std::os::unix::net::UnixStream)) {
+    use std::io::Write as _;
+
+    with_projects(|p| {
+        let (a_pane, b_pane) = (p.a_pane.clone(), p.b_pane.clone());
+        let merging = json!({"paths": ["src/x.rs"], "intent": "merging"});
+        p.call_from(&a_pane, "register_scope", merging);
+        let default = p.app.view.project().context_path.clone();
+        let mut ctx = RunCtx::for_test();
+        let mut parked = Vec::new();
+        for n in 1..=2 {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut conn = Conn::open(default.clone(), tx);
+            let pane = b_pane.clone();
+            let asks = std::thread::spawn(move || {
+                conn.initialize(Some(&pane));
+                let mut stream = conn.into_stream();
+                let body = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+                    "name": "wait_for_scope_clear",
+                    "arguments": {"paths": ["src/x.rs"], "timeout_ms": 600_000}}})
+                .to_string();
+                write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                stream
+            });
+            crate::patience::until("the wait parks", Duration::from_millis(5), || {
+                ctx.mcp_pending.extend(rx.try_iter());
+                p.app.drain_mcp_pending(&mut ctx);
+                p.app.runtime.scope_waiters.len() == n
+            });
+            parked.push((asks.join().expect("the wait is sent"), rx));
+        }
+        let (other, _other_rx) = parked.pop().expect("the second wait");
+        let (stream, rx) = parked.pop().expect("the first wait");
+        end(stream);
+        crate::patience::until("the wait leaves the loop", Duration::from_millis(5), || {
+            ctx.mcp_pending.extend(rx.try_iter());
+            p.app.drain_mcp_pending(&mut ctx);
+            p.app.runtime.scope_waiters.len() < 2
+        });
+        assert_eq!(p.app.runtime.scope_waiters.len(), 1, "the other wait stays");
+        p.app.settle_scope_waiters(Instant::now(), &mut ctx);
+        assert_eq!(p.app.runtime.scope_waiters.len(), 1, "it waits on");
+        drop(other);
+    });
+}
+
+#[test]
+fn a_cancelled_scope_wait_leaves_nothing_in_the_loop() {
+    use std::io::Write as _;
+
+    let mut kept = None;
+    a_wait_ended_leaves_the_loops_list(|mut stream| {
+        let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                            "params": {"requestId": 7}})
+        .to_string();
+        write!(stream, "Content-Length: {}\r\n\r\n{cancel}", cancel.len()).unwrap();
+        kept = Some(stream);
+    });
+}
+
+#[test]
+fn a_closed_connections_scope_wait_leaves_nothing_in_the_loop() {
+    a_wait_ended_leaves_the_loops_list(drop);
+}
