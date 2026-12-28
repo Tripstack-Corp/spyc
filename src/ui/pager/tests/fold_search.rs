@@ -96,3 +96,20 @@ fn a_fold_leaves_nothing_marked() {
     assert!(v.fold_all(OUTLINE_VIEWPORT));
     assert!(v.visual.is_none());
 }
+
+/// Whatever took lines away, `n` goes to none that isn't there.
+#[test]
+fn n_looks_again_once_its_line_has_gone() {
+    let lines = |n: usize| (0..n).map(|i| format!("line {i}")).collect();
+    let mut v = PagerView::new_plain("v", lines(40));
+    v.last_viewport_h.set(OUTLINE_VIEWPORT);
+    v.last_body_w.set(60);
+    v.begin_search();
+    "line".chars().for_each(|c| v.search_push_char(c));
+    assert!(v.commit_search(OUTLINE_VIEWPORT));
+    v.search_repeat_opposite(OUTLINE_VIEWPORT);
+    assert_eq!(v.current_match_line(), Some(39), "premise: at the last");
+    v.lines.truncate(5);
+    v.search_repeat_opposite(OUTLINE_VIEWPORT);
+    assert!(hit_of(&v, "line").is_some());
+}
