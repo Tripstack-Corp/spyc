@@ -441,7 +441,10 @@ fn a_slow_count_shows_and_is_stopped() {
             assert_eq!(picks, [on.here.join("notes")]);
 
             slow.let_go();
-            ends_not_begun(on);
+            let results = &mut on.app.runtime.file_results;
+            crate::patience::until("the worker's end", Duration::from_millis(1), || {
+                results.any(|(_, outcome)| matches!(outcome, FileOutcome::NotBegun))
+            });
             on.pass();
             assert_eq!(question(on), None);
             assert_eq!(all_in(&to), before);
@@ -540,13 +543,6 @@ fn a_yes_for_a_member_isnt_one_for_another_since() {
     });
 }
 
-/// Wait for the worker's end, which is that it began nothing.
-fn ends_not_begun(on: &mut Loop) {
-    let results = &mut on.app.runtime.file_results;
-    results.wait_for_one();
-    assert!(results.any(|(_, outcome)| matches!(outcome, FileOutcome::NotBegun)));
-}
-
 /// spyc ends as it counts: that is a no, though the count ends first.
 #[test]
 fn a_count_under_way_as_spyc_ends_copies_nothing() {
@@ -562,7 +558,10 @@ fn a_count_under_way_as_spyc_ends_copies_nothing() {
         slow.until_held();
         on.app.end_loop(&Ok(()));
         slow.let_go();
-        ends_not_begun(on);
+        let results = &mut on.app.runtime.file_results;
+        crate::patience::until("the worker's end", Duration::from_millis(1), || {
+            results.any(|(_, outcome)| matches!(outcome, FileOutcome::NotBegun))
+        });
         assert!(!to.join("notes/a.txt").exists());
     });
 }
