@@ -118,9 +118,8 @@ fn a_tabs_own_label_shows_no_setting() {
 /// A tab an earlier spyc labelled with the setting its command opens with.
 #[test]
 fn a_restored_tab_labelled_with_a_setting_shows_none() {
-    let tmp = tempfile::tempdir().unwrap();
-    crate::state::with_state_root(&tmp.path().join("state"), || {
-        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    in_jars(|app| {
+        let dir = app.state.cur().listing.dir.clone();
         let saved = parsed(serde_json::json!({
             "id": 991, "name": "OLD_LABEL", "saved_at": "", "epoch_secs": 0,
             "cwd": env!("CARGO_MANIFEST_DIR"),
@@ -130,8 +129,8 @@ fn a_restored_tab_labelled_with_a_setting_shows_none() {
             ],
             "active_tab": 0, "pane_height_pct": 75, "pane_focused": true
         }));
-        let mut app = App::test_app(dir);
         app.restore_session(&saved);
+        app.land_starting_tabs();
         let tabs = app.runtime.project().pane_tabs.as_ref().expect("the tabs");
         let shown: Vec<String> = tabs.tabs().iter().map(|t| t.info.shown_label()).collect();
         assert_eq!(shown, ["TOKEN=…", "mine=1"]);
