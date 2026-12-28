@@ -76,9 +76,8 @@ fn seen(on: &mut Loop) {
     on.app.note_frame_drawn(on.app.runtime.inputs_handled);
 }
 
-/// The next time at which the question takes keys it left out until then has come.
-/// Whether there was one.
-fn a_wait_ends(on: &mut Loop) -> bool {
+/// When the loop is to wake for the question, which leaves keys out until then.
+fn wait_due(on: &mut Loop) -> Option<std::time::Instant> {
     let (app, ctx) = (&mut on.app, &mut on.ctx);
     // The reader has sent what the loop has taken, and no more.
     let read = app.runtime.inputs_handled;
@@ -86,9 +85,16 @@ fn a_wait_ends(on: &mut Loop) -> bool {
     // As the loop does before it waits, at a time when no wait of the question's is over.
     let early = ctx.last_refresh;
     app.settle_question_waits(early, ctx);
-    let Some(due) = ctx.scheduler.at(Deadline::QuestionWait) else {
+    ctx.scheduler.at(Deadline::QuestionWait)
+}
+
+/// The next time at which the question takes keys it left out until then has come.
+/// Whether there was one.
+fn a_wait_ends(on: &mut Loop) -> bool {
+    let Some(due) = wait_due(on) else {
         return false;
     };
+    let (app, ctx) = (&mut on.app, &mut on.ctx);
     app.settle_question_waits(due, ctx);
     let still = ctx.scheduler.at(Deadline::QuestionWait);
     assert_ne!(still, Some(due), "it waits for a time that has come");
@@ -696,6 +702,121 @@ fn a_key_that_comes_with_the_questions_first_frame_is_no_answer() {
             assert_eq!(question(on), None);
         });
     }
+}
+
+/// Someone who goes on in the list, a key each 130 ms, and doesn't look down says nothing by
+/// it. Once their hands are still the loop wakes once, and their next `y` is a yes.
+#[test]
+fn one_who_types_on_in_the_list_answers_nothing() {
+    with_loop(|on| {
+        let to = two_of_one_name(on);
+        let before = all_in(&to);
+        on.keys("c../to\n");
+        counted(on);
+        seen(on);
+        for key in "jkyyjyG:".chars() {
+            on.press(KeyCode::Char(key));
+            assert!(question(on).is_some(), "{key:?} answered it");
+            assert_eq!(all_in(&to), before, "{key:?}");
+            let due = wait_due(on);
+            let due = due.unwrap_or_else(|| panic!("{key:?}: nothing wakes the loop"));
+            let soon = due.checked_sub(Duration::from_millis(370)).unwrap();
+            on.app.settle_question_waits(soon, &mut on.ctx);
+        }
+        assert!(a_wait_ends(on));
+        assert_eq!(on.ctx.scheduler.at(Deadline::QuestionWait), None);
+        assert!(!a_wait_ends(on), "it woke the loop again");
+        on.keys("y");
+        said(on);
+        assert_eq!(read(to.join("notes/a.txt")), "new a");
+    });
+}
+
+/// A no loses nothing, so it is taken at once: before a frame shows the question and after.
+#[test]
+fn a_no_is_taken_at_once() {
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    for key in [plain(KeyCode::Char('n')), plain(KeyCode::Esc), ctrl_c] {
+        for shown in [false, true] {
+            with_loop(|on| {
+                let to = two_of_one_name(on);
+                let before = all_in(&to);
+                on.keys("c../to\n");
+                counted(on);
+                if shown {
+                    seen(on);
+                    on.keys("y");
+                }
+                on.send(Event::Key(key));
+                assert_eq!(question(on), None, "{key:?}, shown: {shown}");
+                assert_eq!(on.said(), "nothing copied");
+                assert_eq!(all_in(&to), before);
+            });
+        }
+    }
+}
+
+/// A `y` left out is said, so that nobody waits for a copy that hasn't begun.
+#[test]
+fn a_yes_left_out_shows_that_the_question_is_open() {
+    with_loop(|on| {
+        let to = two_of_one_name(on);
+        on.keys("c../to\n");
+        counted(on);
+        seen(on);
+        on.keys("j");
+        assert!(!drawn(&mut on.app).contains("pause,"), "no yes yet");
+        on.keys("y");
+        // "still open: pause, then y", which the prompt row may wrap.
+        let shows = drawn(&mut on.app);
+        for word in ["still", "open:", "pause,", "then y"] {
+            assert!(shows.contains(word), "{word}: {shows}");
+        }
+        answer(on, KeyCode::Char('y'));
+        said(on);
+        assert!(!drawn(&mut on.app).contains("pause,"));
+        assert_eq!(read(to.join("notes/a.txt")), "new a");
+    });
+}
+
+/// A click on the drawn `y` waits as the key does, but is no key that begins the wait anew.
+#[test]
+fn a_click_on_y_waits_too() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let _lock = crate::mouse_test_lock();
+    with_loop(|on| {
+        crate::set_mouse_capture_for_test(true);
+        let to = two_of_one_name(on);
+        let before = all_in(&to);
+        on.keys("c../to\n");
+        counted(on);
+        drawn(&mut on.app);
+        seen(on);
+        let choices = on.app.view.confirm_choices.borrow().clone();
+        let at = choices.iter().find(|c| c.key == KeyCode::Char('y'));
+        let (column, row) = at.map(|c| (c.x, c.y)).expect("premise: a drawn y");
+        let click = |on: &mut Loop| {
+            on.send(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }));
+        };
+        let first = wait_due(on);
+        assert!(first.is_some(), "it waits for nothing");
+        click(on);
+        assert!(question(on).is_some(), "the click answered it");
+        assert_eq!(all_in(&to), before);
+        assert_eq!(wait_due(on), first);
+        while a_wait_ends(on) {}
+        click(on);
+        assert_eq!(question(on), None, "the click answered nothing");
+        said(on);
+        assert_eq!(read(to.join("notes/a.txt")), "new a");
+        crate::set_mouse_capture_for_test(false);
+    });
 }
 
 /// `y` held down, its repeats going on long after the half second in which no key answers.
