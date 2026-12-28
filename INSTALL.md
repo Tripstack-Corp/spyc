@@ -77,16 +77,26 @@ From then on, `sudo apt upgrade` brings new releases. There are packages for
 
    On a Mac without `sha256sum`, use `shasum -a 256` in its place.
 
-3. Unpack the tarball and install both binaries:
+3. Unpack the tarball and install what it holds. To upgrade, do the same again:
 
    ```sh
-   tar xzf spyc-<tag>-<platform>.tar.gz
-   mkdir -p ~/.local/bin
+   mkdir spyc-<tag>
+   tar xzf spyc-<tag>-<platform>.tar.gz -C spyc-<tag>
+   cd spyc-<tag>
+   mkdir -p ~/.local/bin ~/.local/lib/spyc
+   rm -rf ~/.local/lib/spyc/targets
    install -m 755 spyc spyc-jar ~/.local/bin/
+   cp -R lib/spyc/targets ~/.local/lib/spyc/
    ```
 
 Keep `spyc` and `spyc-jar` in the same directory. spyc runs each tab's program in
 a `spyc-jar`, and looks for it beside itself.
+
+`lib/spyc/targets` holds spyc's programs for the other systems, which it puts on a
+[remote host](docs/features/pane.md#remote-hosts). spyc looks for it beside the
+directory it is in: a spyc in `/usr/local/bin` looks in `/usr/local/lib/spyc/targets`.
+You can leave it out if you use no such host. Never keep an older release's there:
+spyc would put that release's programs on the host.
 
 That directory has to be on your `PATH`. If your shell doesn't find `spyc`, add this
 to its startup file, which on macOS is `~/.zshrc` (or `~/.bash_profile`):
@@ -107,6 +117,11 @@ cargo install spyc
 The C compiler is for Lua, spyc's scripting engine, which is built from source.
 The pre-built binaries above are faster to install. On Linux they also avoid
 [a rare crash](#a-crash-in-a-spyc-built-by-cargo).
+
+A spyc built by Cargo has no programs for a
+[remote host](docs/features/pane.md#remote-hosts) of another system or processor. It
+says `this spyc carries no build for` that system, and starts nothing there. For such
+a host, install spyc in one of the ways above.
 
 ## Build from source
 

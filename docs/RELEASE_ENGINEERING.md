@@ -481,8 +481,19 @@ are the source of truth — Actions *call them* so local and CI never drift.
   published. (A crate first published by hand, §5a, is out already: if the fix
   changes it, take the next version.) Don't leave the tag: `make
   test-jar-compat` fails on a release tag with no release.
-- **Package:** `make dist` collects them into `dist/`; `make dist-checksums`
-  emits `SHA256SUMS`.
+- **Package:** each build job hands on its programs, not an archive, and the
+  `archives` job packs all three from them with `scripts/release_archives.py`;
+  nothing is built twice.
+  - `stage` copies a target's `spyc` and `spyc-jar`, writes what that `spyc-jar
+    build-info` printed beside them and a `SHA256SUMS` of the three. It runs where the
+    programs run: `macos` for the Mac's, `linux` for x86_64's, and `linux-arm`, on
+    an arm64 runner, for those `linux` cross-built for aarch64. A build-info that
+    names another commit than the tag's fails it.
+  - `pack` checks each file against its `SHA256SUMS`, packs the archives and
+    reads them back; `publish` reads them again (`check`) before it writes
+    `SHA256SUMS` and signs. A missing target or file, another commit's
+    build-info, or a program that isn't the same bytes in every archive
+    fails the release before anything is published.
 - **Sign (§9):** GitHub artifact attestations (SLSA provenance, keyless OIDC) +
   sign `SHA256SUMS` (cosign keyless, and/or `make dist-sign` GPG with `GPG_KEY`
   secret).
@@ -493,7 +504,8 @@ are the source of truth — Actions *call them* so local and CI never drift.
   notes are `git cliff --unreleased --tag <tag>`, every commit since the last
   stable release.
 - **Publish:** create the GitHub Release, attach the three
-  `spyc-vN.M.P-<target>.tar.gz` (each holding `spyc` and `spyc-jar`),
+  `spyc-vN.M.P-<target>.tar.gz` (each holding `spyc` and `spyc-jar`, and the
+  other two targets' under `lib/spyc/targets`),
   `SHA256SUMS`, signatures. Then **dispatch** `homebrew.yml` + `apt.yml`: a
   GITHUB_TOKEN-created release does NOT fire their `on: release` triggers (GitHub
   blocks token events from cascading), so release.yml runs them via
@@ -505,11 +517,12 @@ are the source of truth — Actions *call them* so local and CI never drift.
 - **As built (deviations from the sketch above):** the `macos`/`linux` build
   jobs run per-runner and call the platform Makefile targets directly (rather
   than `make dist` / `make dist-checksums`, which build *all* platforms on one
-  host); a `publish` job downloads the artifacts, computes `SHA256SUMS`,
+  host); a `publish` job downloads the archives, computes `SHA256SUMS`,
   and creates the release with `gh release create` (no third-party publish
   action). Three platform tarballs ship, each
   holding `spyc` and `spyc-jar`, which the `.deb`s and the Homebrew formula
-  install side by side (`scripts/test_release_ships_spyc_jar.py`). Signing
+  install side by side (`scripts/test_release_archives.py`,
+  `scripts/test_release_ships_spyc_jar.py`). Signing
   is **keyless only** — build-provenance attestations + a cosign-signed
   `SHA256SUMS.cosign.bundle`; GPG (`make dist-sign`), the Homebrew tap, and the
   hand-written highlights block are fast-follows. Zig for the musl cross-links
@@ -655,7 +668,10 @@ in `ci.yml`); the `apt-publish` environment holds `APT_GPG_PRIVATE_KEY` +
 
 Each tarball holds `spyc` and `spyc-jar`, which spyc runs each pane tab's
 program in and looks for beside itself; the `.deb`s and the Homebrew formula
-install the two side by side.
+install the two side by side. Each also carries the other two targets' `spyc`,
+`spyc-jar` and `build-info` under `lib/spyc/targets/<triple>/`, which spyc puts on
+a remote host of that target (`docs/architecture/remote.md`). The formula
+installs them in the keg's `lib/spyc/targets`, and apt has them in `spyc-targets`.
 
 **Checksums:** `SHA256SUMS` (`make dist-checksums`).
 

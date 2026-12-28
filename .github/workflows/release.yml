@@ -12,7 +12,12 @@
 #   spyc-<tag>-linux-aarch64.tar.gz     static, musl
 #   SHA256SUMS                          checksums over all three tarballs
 # Each tarball holds `spyc` and `spyc-jar`, which runs beside it, with the
-# LICENSE and README.
+# LICENSE and README, and carries the other two targets' under
+# lib/spyc/targets, for a remote host of theirs (scripts/release_archives.py).
+#
+# The build jobs hand on each target's programs with the build its spyc-jar
+# says it is, asked where it can run. `archives` packs the tarballs from those
+# files alone, checked by hash, and builds nothing; a missing target fails it.
 #
 # Signing is keyless — no stored secrets (RELEASE_ENGINEERING.md §13.8):
 #   - GitHub build-provenance attestations   verify: `gh attestation verify <file>`
@@ -59,15 +64,14 @@ jobs:
       # Each binary under its size budget before anything ships (#933).
       - name: Check the binaries' sizes
         run: scripts/binary-size.sh spyc-macos-aarch64=dist/spyc-macos-aarch64 spyc-jar-macos-aarch64=dist/spyc-jar-macos-aarch64
-      - name: Package tarball
+      - name: Stage the programs and the build they say they are
         run: |
-          install -m 0755 dist/spyc-macos-aarch64 spyc
-          install -m 0755 dist/spyc-jar-macos-aarch64 spyc-jar
-          tar -czf "spyc-${GITHUB_REF_NAME}-macos-aarch64.tar.gz" spyc spyc-jar LICENSE README.md
+          scripts/release_archives.py stage macos-aarch64 --commit "$GITHUB_SHA" --out staged \
+            --spyc dist/spyc-macos-aarch64 --jar dist/spyc-jar-macos-aarch64
       - uses: actions/upload-artifact@v7
         with:
-          name: macos-aarch64
-          path: spyc-*-macos-aarch64.tar.gz
+          name: target-macos-aarch64
+          path: staged
           if-no-files-found: error
 
   linux:
@@ -102,18 +106,65 @@ jobs:
             spyc-jar-linux-x86_64=target/x86_64-unknown-linux-musl/release/spyc-jar \
             spyc-linux-aarch64=target/aarch64-unknown-linux-musl/release/spyc \
             spyc-jar-linux-aarch64=target/aarch64-unknown-linux-musl/release/spyc-jar
-      - name: Package tarballs
+      - name: Stage the x86_64 programs and the build they say they are
         run: |
-          install -m 0755 target/x86_64-unknown-linux-musl/release/spyc spyc
-          install -m 0755 target/x86_64-unknown-linux-musl/release/spyc-jar spyc-jar
-          tar -czf "spyc-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" spyc spyc-jar LICENSE README.md
-          install -m 0755 target/aarch64-unknown-linux-musl/release/spyc spyc
-          install -m 0755 target/aarch64-unknown-linux-musl/release/spyc-jar spyc-jar
-          tar -czf "spyc-${GITHUB_REF_NAME}-linux-aarch64.tar.gz" spyc spyc-jar LICENSE README.md
+          scripts/release_archives.py stage linux-x86_64 --commit "$GITHUB_SHA" --out staged \
+            --spyc target/x86_64-unknown-linux-musl/release/spyc \
+            --jar target/x86_64-unknown-linux-musl/release/spyc-jar
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-musl
-          path: spyc-*-linux-*.tar.gz
+          name: target-linux-x86_64
+          path: staged
+          if-no-files-found: error
+      # The aarch64 programs can't run on this runner: `linux-arm` stages them.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs-linux-aarch64
+          path: |
+            target/aarch64-unknown-linux-musl/release/spyc
+            target/aarch64-unknown-linux-musl/release/spyc-jar
+          if-no-files-found: error
+
+  linux-arm:
+    name: Stage Linux aarch64 where it runs
+    needs: linux
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs-linux-aarch64
+          path: programs
+      - name: Stage the programs and the build they say they are
+        run: |
+          scripts/release_archives.py stage linux-aarch64 --commit "$GITHUB_SHA" --out staged \
+            --spyc programs/spyc --jar programs/spyc-jar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: target-linux-aarch64
+          path: staged
+          if-no-files-found: error
+
+  archives:
+    name: Pack the release archives
+    needs: [macos, linux, linux-arm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect every target's programs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: target-*
+          merge-multiple: true
+          path: staged
+      - name: Pack the archives
+        run: |
+          scripts/release_archives.py pack --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \
+            --staged staged --out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-archives
+          path: dist
           if-no-files-found: error
 
   # ci.yml whole, at the tag's commit. `publish` needs it, and `crates` needs
@@ -137,7 +188,7 @@ jobs:
 
   publish:
     name: Sign + publish release
-    needs: [tests, macos, linux, vendored-archives]
+    needs: [tests, archives, vendored-archives]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release + upload assets
@@ -148,14 +199,14 @@ jobs:
         with:
           # Full history so git-cliff can build the notes for this tag.
           fetch-depth: 0
-      - name: Collect build artifacts
+      - name: Collect the archives
         uses: actions/download-artifact@v8
         with:
-          path: artifacts
-      - name: Stage dist/ + checksums
+          name: release-archives
+          path: dist
+      - name: Check the archives + checksums
         run: |
-          mkdir -p dist
-          find artifacts -name 'spyc-*.tar.gz' -exec cp {} dist/ \;
+          scripts/release_archives.py check --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --dir dist
           cd dist && shasum -a 256 spyc-*.tar.gz > SHA256SUMS
           echo "=== SHA256SUMS ===" && cat SHA256SUMS
       - name: Attest build provenance

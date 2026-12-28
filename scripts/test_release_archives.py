@@ -265,7 +265,8 @@ class InstalledByHand(Case):
         home.mkdir()
         old = home / ".local/lib/spyc/targets/riscv64-unknown-linux-musl/spyc"
         for build, tag in (("1", "v9.9.8"), ("2", "v9.9.9")):
-            shutil.rmtree(self.d / "staged", ignore_errors=True)
+            for made in ("staged", "dist"):
+                shutil.rmtree(self.d / made, ignore_errors=True)
             archive = self.packed(tag, build=build)["macos-aarch64"]
             work = self.d / f"down-{build}"
             work.mkdir()
