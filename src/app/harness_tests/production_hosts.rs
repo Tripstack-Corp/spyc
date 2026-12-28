@@ -9,6 +9,7 @@ use super::many_agents::{Many, with_projects};
 use super::projects_attention::draw;
 use super::projects_open::leader;
 use super::*;
+use crate::pane::AgentActivity;
 use crate::pane::jar::remote::FarTab;
 
 /// `web` open, the user's own file naming `box`, a production host, and `lab`.
@@ -424,8 +425,10 @@ fn a_host_another_spyc_forgot_keeps_its_open_tabs_marked() {
 #[test]
 fn an_agent_on_a_production_host_is_marked_on_the_board() {
     with_marked(|t| {
-        on_host(t, 0, "box");
-        on_host(t, 1, "lab");
+        for (i, host, secs) in [(0, "box", 1), (1, "lab", 2)] {
+            let tab = on_host(t, i, host);
+            t.says_at(i, tab, AgentActivity::Working, secs);
+        }
         t.edit(0, 0, |info| info.relabel("deploys"));
         for width in [160, 80, 60, 40] {
             t.app.clear_pager();
