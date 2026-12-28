@@ -2,19 +2,19 @@
 //! test's programs look for them, are `tests/no-agents/bin`'s, which start
 //! nothing. A test that wants an agent makes a stand-in of its own.
 //!
-//! Before any test of a process runs, [`before_any_test`] puts that folder on
-//! the process's `PATH`, which all it starts inherits, and gives zsh start-up
-//! files that leave `PATH` so. A test that gives a program a `PATH` of its own
-//! starts it through `fork_lock` ([`told`]) or in a tab ([`tell`]), and the
-//! folder goes into that one too. It goes behind the folders a test made
+//! Cargo starts a test binary through `scripts/test-runner.sh`, which puts that
+//! folder first on the process's `PATH`, which all it starts inherits, and gives
+//! zsh start-up files that leave `PATH` so. A test that gives a program a `PATH`
+//! of its own starts it through `fork_lock` ([`told`]) or in a tab ([`tell`]),
+//! and the folder goes into that one too. It goes behind the folders a test made
 //! ([`a_tests_own`]) and before any other, so a test's own stand-in is found
-//! first and the user's agent never is.
+//! first and the user's agent never is. A test binary run without the script
+//! starts nothing ([`in_place`]).
 //!
 //! One that is started all the same writes the test's name ([`name`]) and its
-//! own command line to the process's record. The test's next look, in whatever
+//! own command line to the run's record. The test's next look, in whatever
 //! wait it is in (`patience`), fails it with that line. A test with no wait
-//! left can end first: what the record then holds fails the run as the process
-//! ends ([`at_the_end`]).
+//! left can end first: a record with a line in it fails the run, by the script.
 //!
 //! Out of reach: an agent named by its full path, and one started with neither
 //! this `PATH` nor a tab's, as by a shell whose start-up files set another.
@@ -28,10 +28,12 @@
 
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+
+/// The variable that names `tests/no-agents`, set by `scripts/test-runner.sh`.
+const OURS: &str = "SPYC_TEST_NO_AGENTS";
 
 /// The variable that names the record: the outermost test process's, which the
 /// test binaries it runs as helpers write to as well.
@@ -42,7 +44,21 @@ const NAME: &str = "SPYC_TEST_NAME";
 
 /// Where the refusing agents and zsh's start-up files are.
 fn ours() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/no-agents")
+    std::env::var_os(OURS).map_or_else(
+        || {
+            panic!(
+                "a test could start a real agent: run the tests with cargo, in the checkout, or \
+                 a test binary by scripts/test-runner.sh"
+            )
+        },
+        PathBuf::from,
+    )
+}
+
+/// Fail a test that is about to start a program in a process that
+/// `scripts/test-runner.sh` didn't start.
+pub fn in_place() {
+    let _ = ours();
 }
 
 /// The folder of refusing agents.
@@ -53,48 +69,6 @@ pub fn folder() -> PathBuf {
 /// The folder of zsh's start-up files, a test process's `ZDOTDIR`.
 pub fn zsh_files() -> PathBuf {
     ours().join("zsh")
-}
-
-// Run by the loader before `main`, so before the test harness starts a thread:
-// `std` has no such hook, and `set_var` is sound only then.
-#[used]
-#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
-#[cfg_attr(not(target_os = "macos"), unsafe(link_section = ".init_array"))]
-static FIRST: extern "C" fn() = before_any_test;
-
-extern "C" fn before_any_test() {
-    if !folder().join("claude").is_file() {
-        eprintln!(
-            "{} isn't there, so a test could start a real agent: run the tests where they were built",
-            folder().display()
-        );
-        std::process::abort();
-    }
-    let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-    let of_a_test = std::env::var_os(RECORD).is_some();
-    // SAFETY: the loader runs this before `main`, on the process's only
-    // thread, so nothing reads the environment meanwhile.
-    unsafe {
-        std::env::set_var("PATH", guarded(&path));
-        if !of_a_test {
-            std::env::set_var("ZDOTDIR", zsh_files());
-            std::env::set_var(RECORD, new_record());
-        }
-    }
-    if !of_a_test {
-        // SAFETY: `at_the_end` is there as long as the process is, and takes
-        // and returns nothing, as `atexit` asks.
-        unsafe { libc::atexit(at_the_end) };
-    }
-    spyc_jar::patience::on_each_tick(fail_if_this_test_started_one);
-}
-
-/// This process's record, not there until an agent is started.
-fn new_record() -> PathBuf {
-    let record = std::env::temp_dir().join(format!("spyc-test-agents-{}", std::process::id()));
-    // One a process that had this pid left.
-    let _ = std::fs::remove_file(&record);
-    record
 }
 
 /// `path` with the refusing agents behind the folders a test made and before
@@ -151,6 +125,8 @@ pub fn for_this_test<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 
 /// `env`, a tab's or a capture's: its `PATH`s [`guarded`], and the test named.
 pub fn tell(env: &mut Vec<(String, String)>) {
+    in_place();
+    spyc_jar::patience::on_each_tick(fail_if_this_test_started_one);
     for (_, path) in env.iter_mut().filter(|(key, _)| key == "PATH") {
         if let Ok(with) = guarded(OsStr::new(path)).into_string() {
             *path = with;
@@ -159,33 +135,26 @@ pub fn tell(env: &mut Vec<(String, String)>) {
     env.extend(name().map(|name| (NAME.to_owned(), name)));
 }
 
-/// `command`, about to be started: a `PATH` it is given [`guarded`], the test
-/// and its record named, whatever became of this process's environment.
+/// `command`, about to be started: given [`vars`].
 pub fn told(command: &mut Command) {
     let path = command
         .get_envs()
         .find(|(key, _)| *key == "PATH")
-        .and_then(|(_, path)| path.map(guarded));
-    command.envs(path.map(|path| ("PATH", path)));
-    command.envs(names());
+        .and_then(|(_, path)| path.map(OsStr::to_owned));
+    command.envs(vars(path.as_deref()));
 }
 
-/// [`told`], for a program on a terminal portable-pty starts.
-pub fn told_on_a_terminal(command: &mut portable_pty::CommandBuilder) {
-    if let Some(path) = command.get_env("PATH").map(guarded) {
-        command.env("PATH", path);
-    }
-    for (key, value) in names() {
-        command.env(key, value);
-    }
-}
-
-/// The variables a refusing agent writes its line by.
-fn names() -> impl Iterator<Item = (&'static str, OsString)> {
+/// What a program is started with on top of its own variables: the `path` it
+/// was given, if one, [`guarded`], and those the refusing agents and a test
+/// binary run as a helper read, which a cleared environment lacks.
+pub fn vars(path: Option<&OsStr>) -> Vec<(&'static str, OsString)> {
+    spyc_jar::patience::on_each_tick(fail_if_this_test_started_one);
     let record = std::env::var_os(RECORD).map(|record| (RECORD, record));
-    record
-        .into_iter()
+    std::iter::once((OURS, ours().into_os_string()))
+        .chain(path.map(|path| ("PATH", guarded(path))))
+        .chain(record)
         .chain(name().map(|name| (NAME, name.into())))
+        .collect()
 }
 
 /// How many of the record's lines have failed a test.
@@ -220,39 +189,8 @@ fn fail_if_this_test_started_one() {
     };
     said.push(at);
     drop(said);
-    panic!("{}", started(&test, &agent));
-}
-
-fn started(test: &str, agent: &str) -> String {
-    let test = if test.is_empty() {
-        "a thread that names no test"
-    } else {
-        test
-    };
-    format!(
-        "{test} started {agent}: a test starts no agent but a stand-in of its own, in a folder \
-         it made (src/no_agents.rs)"
-    )
-}
-
-/// The process ends: fail it if an agent was started and failed no test.
-extern "C" fn at_the_end() {
-    let left = unsaid(
-        &SAID
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    panic!(
+        "{test} started {agent}: a test starts no agent but a stand-in of its own, in a folder it \
+         made (src/no_agents.rs)"
     );
-    if let Some(record) = std::env::var_os(RECORD) {
-        let _ = std::fs::remove_file(record);
-    }
-    if left.is_empty() {
-        return;
-    }
-    let mut err = std::io::stderr();
-    for (_, test, agent) in left {
-        // Not `eprintln`, which panics where standard error is closed.
-        let _ = writeln!(err, "FAILED after its test: {}", started(&test, &agent));
-    }
-    // SAFETY: it ends the process at once, whatever other threads do.
-    unsafe { libc::_exit(101) };
 }

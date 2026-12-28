@@ -81,6 +81,7 @@ pub fn writing<T>(write: impl FnOnce() -> T) -> T {
 /// is started. spyc's own code only.
 #[cfg(test)]
 pub fn forking<T>(start: impl FnOnce() -> T) -> T {
+    no_agents::in_place();
     spyc_jar::fork_gate::forking(start)
 }
 
@@ -236,7 +237,9 @@ pub fn spawn_on(
     slave: &dyn portable_pty::SlavePty,
     mut command: portable_pty::CommandBuilder,
 ) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
-    no_agents::told_on_a_terminal(&mut command);
+    for (key, value) in no_agents::vars(command.get_env("PATH")) {
+        command.env(key, value);
+    }
     let _one = lookups();
     forking(|| slave.spawn_command(command))
 }

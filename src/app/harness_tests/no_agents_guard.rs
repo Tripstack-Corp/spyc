@@ -189,7 +189,10 @@ fn case_no_wait() {
 /// `PATH` given, in a test that ends without another wait.
 #[test]
 fn an_agent_no_wait_sees_fails_the_run() {
-    fails("case_no_wait", "no_agents_guard::case_no_wait\tclaude --resume");
+    fails(
+        "case_no_wait",
+        "no_agents_guard::case_no_wait\tclaude --resume",
+    );
 }
 
 /// A test binary run by hand, without the runner, starts nothing: its first
