@@ -11,6 +11,7 @@ use ratatui::text::Span;
 
 mod above;
 mod below;
+mod fold_search;
 mod hidden;
 mod hits;
 mod scroll_cost;
