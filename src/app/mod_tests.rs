@@ -160,7 +160,7 @@ mod guard_tests {
             ("lua.rs", "name", "lua: unknown action "),
             ("lua.rs", "name", "lua: action "),
             // A key of a menu.
-            ("mod.rs", "key", "shown_name(label)"),
+            ("fire.rs", "key", "shown_name(label)"),
         ];
         // `{name}` and `{name:?}`, put together here so that this guard's own
         // source holds neither.
