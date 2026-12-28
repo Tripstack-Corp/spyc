@@ -47,6 +47,9 @@ struct Model<'a> {
     words: usize,
     /// Lines typed for the focused program, by start, that it is owed.
     typed: Vec<String>,
+    /// Whether a step has cut a connection, which takes the keys on their way:
+    /// of a line, only some may come.
+    lossy: bool,
     /// Set once the reader of the connection a step cut has found its end.
     cut: Option<Arc<AtomicBool>>,
     /// Whether this spyc is late to find that a jar has let it go.
@@ -212,9 +215,14 @@ impl Model<'_> {
                 let Some((thief, socket)) = self.thief.take() else {
                     return false;
                 };
+                let gone = thief.pid().to_string();
                 drop(thief);
                 // Until then the jar refuses this spyc for one that has gone.
-                eventually("the jar to have seen it go", || owner_none(&socket));
+                // This one may have it back at once.
+                eventually("the jar to have seen it go", || {
+                    owner_none(&socket)
+                        || jar_says(&socket, "owner_pid").is_some_and(|now| now != gone)
+                });
             }
             Settle => {}
             _ => return false,
@@ -230,6 +238,7 @@ impl Model<'_> {
 
     /// The tab's jar lets this spyc go.
     fn lapse(&mut self) {
+        self.lossy = true;
         let host = &tabs(self.app).active().host;
         self.cut = Some(Arc::clone(&host.closed_atomic));
         self.end = self.late.then(|| host.hold_jars_end());
@@ -308,9 +317,14 @@ impl Model<'_> {
         if all.len() > self.may {
             return Err(format!("{all:?} started, {} asked for", self.may));
         }
+        let typed = self.typed.join("\n") + "\n";
         for start in &all {
             let heard = std::fs::read_to_string(self.dir.join(format!("heard.{start}")));
-            for line in heard.unwrap_or_default().lines() {
+            let heard = heard.unwrap_or_default();
+            if self.lossy && in_order(&heard, &typed) {
+                continue;
+            }
+            for line in heard.lines() {
                 if !self.typed.iter().any(|t| t == line) {
                     return Err(format!("a program read {line:?}, never typed at it"));
                 }
@@ -354,6 +368,23 @@ impl Model<'_> {
             return Ok(());
         }
         Err(format!("{label:?}, and {run:?} runs"))
+    }
+}
+
+/// Whether `some` is `all` with characters left out: none twice, none early.
+fn in_order(some: &str, all: &str) -> bool {
+    let mut all = all.chars();
+    some.chars().all(|c| all.any(|a| a == c))
+}
+
+#[test]
+fn what_a_cut_connection_leaves_is_in_order_and_comes_once() {
+    let typed = "w1\nw2\nw3\n";
+    for left in ["", "w1\nw2\nw3\n", "w1w3\n", "ww3\n", "w2\n"] {
+        assert!(in_order(left, typed), "{left:?}");
+    }
+    for never in ["w2w1\n", "w1\nw1\nw2\nw3\n", "w4\n", "w3\nw3\n"] {
+        assert!(!in_order(never, typed), "{never:?}");
     }
 }
 
@@ -420,6 +451,7 @@ fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
             may: 1,
             words: 0,
             typed: Vec::new(),
+            lossy: false,
             cut: None,
             late,
             end: None,
