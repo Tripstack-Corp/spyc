@@ -139,7 +139,7 @@ impl Apart {
         ) {
             return Err(refused);
         }
-        let (loose, there) = Loose::made_in(folder, from)?;
+        let (loose, there) = Loose::made_in(folder, at.file_name(), from)?;
         let made = self.loose.insert(loose).at.clone();
         Ok((made, there))
     }
@@ -355,7 +355,9 @@ struct Loose {
 }
 
 impl Loose {
-    fn made_in(of: &Path, from: Option<&Path>) -> io::Result<(Self, There)> {
+    /// In the folder `of`, for the file to go to `name` there, which is never its own
+    /// name: half a file would show at its place, and the move there would be refused.
+    fn made_in(of: &Path, name: Option<&OsStr>, from: Option<&Path>) -> io::Result<(Self, There)> {
         let whole = std::path::absolute(of)?;
         let within = if room_in(&whole) > 0 { &whole } else { of };
         // With little room, the shortest name is a letter: the path it goes to has one.
@@ -367,6 +369,13 @@ impl Loose {
             .prefix(&PREFIX[..prefix])
             .rand_bytes(room - prefix)
             .make_in(within, |at| {
+                // Whatever the case: a disk may take both for one name.
+                if let (Some(drawn), Some(name)) = (at.file_name(), name)
+                    && drawn.eq_ignore_ascii_case(name)
+                {
+                    // Another is drawn.
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
                 let taken = Place::of_a_file(at);
                 unless_ending()?;
                 let there = if from.is_some_and(|from| kept::clone(from, at).is_ok()) {

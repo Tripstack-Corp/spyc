@@ -99,7 +99,7 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
     let status = 128 + sig;
     let mut given = false;
     for looks in 0_u32.. {
-        if !given && last_word::is_ours(looks >= CUT_AFTER) && words.said() {
+        if !given && last_word::is_ours(looks >= CUT_AFTER.load(Ordering::SeqCst)) && words.said() {
             put_the_settings_back();
             given = true;
         }
@@ -134,8 +134,9 @@ static UNTIMED: AtomicBool = AtomicBool::new(false);
 
 /// How many looks, a millisecond or more apart, the writer has to finish its frame in.
 /// One that a slow terminal takes longer over, an image, is cut then, which leaves the
-/// rest of the second for the terminal to make room for the last words.
-const CUT_AFTER: u32 = 200;
+/// rest of the second for the terminal to make room for the last words. A test of what
+/// follows a whole frame puts it off.
+static CUT_AFTER: AtomicU32 = AtomicU32::new(200);
 
 /// `SIGALRM` once [`signal_terminate`] has waited long enough: die without the rest. The
 /// terminal may not have been given back; its settings wait for nothing.

@@ -3,9 +3,12 @@
 //! it is made when that folder takes no other in it, lets nothing in it be removed or
 //! has a path with no room for more.
 
+use super::apart::meanwhile;
 use super::tests::{NEW, OLD, names, over_another};
 use super::*;
+use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt as _;
+use std::rc::Rc;
 use tempfile::tempdir;
 
 fn mode(path: &Path, mode: u32) {
@@ -93,6 +96,34 @@ fn a_file_goes_to_the_longest_path() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A file made beside its place never has the name it goes to, which would show half of
+/// it there. Every other name of a letter or a digit but `m` is taken, so that name is
+/// drawn half of the time.
+#[test]
+fn a_file_is_never_made_under_the_name_it_goes_to() {
+    let tmp = tempdir().unwrap();
+    let (from, _) = over_another(tmp.path());
+    let dest = deep(tmp.path(), LONGEST - 2);
+    for taken in ('0'..='9').chain('a'..='z').chain('A'..='Z') {
+        if !"nNmM".contains(taken) {
+            fs::write(dest.join(taken.to_string()), "").unwrap();
+        }
+    }
+    let had = names(&dest);
+    let at = dest.join("n");
+    for _ in 0..30 {
+        let seen = Rc::new(Cell::new(None));
+        meanwhile("copy.file-made", {
+            let (at, seen) = (at.clone(), Rc::clone(&seen));
+            move || seen.set(Some(at.exists()))
+        });
+        copy_tree(&from, &at).unwrap();
+        assert_eq!(seen.get(), Some(false), "it was made there");
+        fs::remove_file(&at).unwrap();
+        assert_eq!(names(&dest), had);
+    }
 }
 
 /// One that fails there leaves the old file, and nothing beside it.
