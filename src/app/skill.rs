@@ -643,6 +643,39 @@ mod tests {
         });
     }
 
+    /// What is replaced through a folder of the copy that is a link, as one a
+    /// dotfiles manager makes, is in the graveyard too, or is left alone.
+    #[test]
+    fn a_replaced_copy_with_a_linked_folder_loses_no_words() {
+        use crate::state::graveyard::Graveyard;
+        with_skills(|app, skills| {
+            let dir = write_own(skills, "claude");
+            let dotfiles = skills.join("dotfiles");
+            std::fs::create_dir_all(&dotfiles).unwrap();
+            let words = dotfiles.join("git.md");
+            std::fs::write(&words, "my git notes").unwrap();
+            std::os::unix::fs::symlink(&dotfiles, dir.join("references")).unwrap();
+            let said = done_by(app, "update replace claude");
+
+            let left = std::fs::read_to_string(&words).unwrap();
+            let back = tempfile::tempdir().unwrap();
+            let kept = Graveyard::load().entries;
+            for entry in &kept {
+                Graveyard::restore(entry, back.path()).unwrap();
+            }
+            let buried = kept.iter().any(|entry| {
+                let refs = back.path().join(&entry.filename).join("references");
+                !refs.is_symlink()
+                    && std::fs::read_to_string(refs.join("git.md"))
+                        .is_ok_and(|text| text == "my git notes")
+            });
+            assert!(
+                left == "my git notes" || buried,
+                "the user's words are gone, and it said: {said}"
+            );
+        });
+    }
+
     /// `:skill remove` takes the files spyc wrote. Notes the user keeps beside
     /// them stay, and don't stand in the way of the next install.
     #[test]
