@@ -574,6 +574,7 @@ impl App {
             self.work_cut_short(),
             self.unseen_everywhere(),
             self.held_everywhere(),
+            self.production_everywhere(),
         ];
         let what: Vec<String> = what.into_iter().flatten().collect();
         if what.is_empty() {

@@ -1,6 +1,8 @@
 //! The remote hosts added in spyc (`:remote add`, `a` in `Space h`).
 //!
-//! A `{name: alias}` JSON map in the XDG state dir, for every session. The
+//! A JSON map in the XDG state dir, for every session: each name with its alias, or
+//! with both the alias and `production`, for a host the user marked as one
+//! (`app::remote_hosts::production`). The
 //! user's own `[remote.hosts]` is never written, and wins where both name a host
 //! (`App::alias_of`). No repository's file reaches this one. Each entry is held
 //! to what `[remote.hosts]` is as it is read ([`usable`]), since the alias goes
@@ -10,11 +12,50 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
+use serde::{Deserialize, Serialize};
 
 use crate::config::remote::usable;
 
-/// Each added host's name, then its `ssh` alias.
-pub type Added = BTreeMap<String, String>;
+/// Each added host, by its name.
+pub type Added = BTreeMap<String, Host>;
+
+/// A host as it was added.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(from = "Written", into = "Written")]
+pub struct Host {
+    /// What `ssh` is given for it.
+    pub alias: String,
+    /// The user marked it as a production host.
+    pub production: bool,
+}
+
+/// [`Host`] in the file.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Written {
+    Alias(String),
+    Marked { alias: String, production: bool },
+}
+
+impl From<Written> for Host {
+    fn from(written: Written) -> Self {
+        let (alias, production) = match written {
+            Written::Alias(alias) => (alias, false),
+            Written::Marked { alias, production } => (alias, production),
+        };
+        Self { alias, production }
+    }
+}
+
+impl From<Host> for Written {
+    fn from(Host { alias, production }: Host) -> Self {
+        if production {
+            Self::Marked { alias, production }
+        } else {
+            Self::Alias(alias)
+        }
+    }
+}
 
 fn disk_path() -> Option<PathBuf> {
     crate::state::state_root().map(|d| d.join("remote_hosts.json"))
@@ -30,7 +71,7 @@ fn read() -> anyhow::Result<Added> {
     };
     let mut added: Added =
         serde_json::from_str(&text).with_context(|| format!("read {}", path.display()))?;
-    added.retain(|name, alias| usable(name, alias).is_ok());
+    added.retain(|name, host| usable(name, &host.alias).is_ok());
     Ok(added)
 }
 
@@ -47,13 +88,34 @@ pub fn load() -> Added {
     read().unwrap_or_default()
 }
 
-/// Keep `name`, which `ssh` is to reach as `alias`, in place of one of that name.
+/// Bring `added` up to date; a file that can't be read leaves it as it is.
+pub fn reload(added: &mut Added) {
+    if let Ok(now) = read() {
+        *added = now;
+    }
+}
+
+/// Keep `name`, which `ssh` is to reach as `alias`, in place of one of that name,
+/// whose production mark stays.
 /// A file that can't be read is left as it is.
 pub fn add(name: &str, alias: &str) -> anyhow::Result<()> {
     usable(name, alias).map_err(anyhow::Error::msg)?;
     let mut added = read()?;
-    added.insert(name.to_string(), alias.to_string());
+    let production = added.get(name).is_some_and(|host| host.production);
+    let alias = alias.to_string();
+    added.insert(name.to_string(), Host { alias, production });
     write(&added)
+}
+
+/// Mark `name` as a production host, or clear the mark. Whether it is there.
+pub fn mark(name: &str, production: bool) -> anyhow::Result<bool> {
+    let mut added = read()?;
+    let Some(host) = added.get_mut(name) else {
+        return Ok(false);
+    };
+    host.production = production;
+    write(&added)?;
+    Ok(true)
 }
 
 /// Forget `name`. Whether it was there.
@@ -79,11 +141,37 @@ mod tests {
             add("box", "me@box.example").unwrap();
             add("gpu", "gpu").unwrap();
             add("box", "box2").unwrap();
-            let kept = Added::from([("box".into(), "box2".into()), ("gpu".into(), "gpu".into())]);
-            assert_eq!(load(), kept);
+            let aliases = || Vec::from_iter(load().into_iter().map(|(name, h)| (name, h.alias)));
+            let kept =
+                [("box", "box2"), ("gpu", "gpu")].map(|(n, a)| (n.to_string(), a.to_string()));
+            assert_eq!(aliases(), kept);
             assert!(forget("box").unwrap());
             assert!(!forget("box").unwrap());
             assert_eq!(load().len(), 1);
+        });
+    }
+
+    /// The mark is kept with its host alone, and clearing it leaves the file as one
+    /// that never had it. A file that can't be read clears none that is known.
+    #[test]
+    fn a_mark_is_kept_until_it_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(dir.path(), || {
+            add("box", "box").unwrap();
+            add("gpu", "gpu").unwrap();
+            let path = disk_path().unwrap();
+            let plain = std::fs::read(&path).unwrap();
+            assert!(mark("box", true).unwrap());
+            assert!(!mark("nowhere", true).unwrap());
+            add("box", "box2").unwrap();
+            let mut known = load();
+            assert!(known["box"].production && !known["gpu"].production);
+            add("box", "box").unwrap();
+            mark("box", false).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), plain);
+            crate::state::private::write(&path, b"not json").unwrap();
+            reload(&mut known);
+            assert!(known["box"].production);
         });
     }
 

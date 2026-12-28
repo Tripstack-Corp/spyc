@@ -15,7 +15,7 @@ const SILENT: &str = "not answering";
 
 /// The tab bar's text, as the renderer lays it out.
 fn bar(app: &mut App) -> String {
-    super::super::mouse::tab_hit::tab_layout(tabs(app), false, 400)
+    super::super::mouse::tab_hit::tab_layout(tabs(app), false, 400, |_| false)
         .into_iter()
         .map(|cell| cell.label_text)
         .collect()

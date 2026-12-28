@@ -38,6 +38,21 @@ spyc keeps these hosts in a file of its own, `~/.local/state/spyc/remote_hosts.j
 every session and project. It never writes your `.spycrc.toml`. If both name a host,
 `.spycrc.toml` wins. A host added this way has no `map`.
 
+## A production host: `production`
+
+```toml
+[remote.hosts.shop]
+alias = "shop-prod-1"
+production = true
+```
+
+spyc marks a production host in red wherever a tab on it shows, and asks before it closes or
+restarts a tab there or disconnects the host
+([details](../features/pane.md#production-hosts)). It is `false` when you leave it out. If
+two of your own files name the host, the later one says all of it, the mark too. A host you
+added in spyc has its mark in spyc's own file, by `P` in `Space h` or
+`:remote production <host>`. A repository's `.spycrc.toml` can neither set nor clear one.
+
 ## Files an agent there may read: `map`
 
 An agent in a tab on the host can use some of [spyc's

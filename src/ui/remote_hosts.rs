@@ -15,6 +15,9 @@ use crate::ui::{display_pad_right, display_width};
 /// What a list with no host in it says.
 pub const NONE: &str = "No remote hosts yet: a adds one";
 
+/// What the row of a production host says beside its name.
+const PRODUCTION: &str = "production";
+
 /// How a host is, as a row says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -74,6 +77,8 @@ pub struct Row {
     pub host: String,
     /// It is on this project's list.
     pub ours: bool,
+    /// The user marked it as a production host.
+    pub production: bool,
     pub state: State,
     /// `linux-x86_64`; empty until it is connected.
     pub system: String,
@@ -114,15 +119,25 @@ impl Row {
         }
     }
 
+    const fn mark(&self) -> &'static str {
+        if self.production { PRODUCTION } else { "" }
+    }
+
+    /// Its name in `width` columns, which its mark comes `gap` after.
+    fn head(&self, width: usize, gap: usize) -> String {
+        let name = display_pad_right(&cut(&self.host, width), width);
+        format!("  {name}{}", " ".repeat(gap))
+    }
+
     /// Its line in columns of `widths`, `gap` apart.
-    fn in_columns(&self, widths: [usize; 4], gap: usize, room: usize) -> String {
+    fn in_columns(&self, [name, widths @ ..]: [usize; 5], gap: usize, room: usize) -> String {
         let cells = [
-            self.host.clone(),
+            self.mark().to_string(),
             self.state.words(),
             self.system.clone(),
             self.tabs_words(),
         ];
-        let mut text = String::from("  ");
+        let mut text = self.head(name, gap);
         for (cell, width) in cells.iter().zip(widths) {
             if width > 0 {
                 text.push_str(&display_pad_right(&cut(cell, width), width));
@@ -137,8 +152,9 @@ impl Row {
     /// Its line where the columns don't fit, the name `width` wide. What has no
     /// room is left out whole, but for a reason.
     fn run_on(&self, width: usize, room: usize) -> String {
-        let name = display_pad_right(&cut(&self.host, width), width);
-        let mut text = format!("  {name}  {}", self.state.words());
+        let mark = if self.production { ", " } else { "" };
+        let head = self.head(width, 2);
+        let mut text = format!("{head}{}{mark}{}", self.mark(), self.state.words());
         let failed = matches!(self.state, State::Failed(_));
         for word in [self.tabs_words(), self.last_words(), self.system.clone()] {
             let word = format!(", {word}");
@@ -237,6 +253,7 @@ impl Board {
         };
         let widths = [
             widest(&|r| r.host.clone(), (room / 4).max(NAME_MIN)),
+            widest(&|r| r.mark().to_string(), usize::MAX),
             widest(&|r| r.state.words(), STATE_MOST),
             widest(&|r| r.system.clone(), SYSTEM_MOST),
             widest(&Row::tabs_words, (room / 4).max(NAME_MIN)),
@@ -254,14 +271,23 @@ impl Board {
                     Entry::Heading(words) => return Line::from(Span::styled(words, heading)),
                     Entry::Host(row) => row,
                 };
-                let text = if fits {
-                    row.in_columns(widths, gap, room)
+                let (gap, text) = if fits {
+                    (gap, row.in_columns(widths, gap, room))
                 } else {
-                    row.run_on(widths[0], room)
+                    (2, row.run_on(widths[0], room))
                 };
                 let quiet = !matches!(row.state, State::Connected) && row.all_tabs() == 0;
                 let style = if quiet { dim } else { Style::default() };
-                Line::from(Span::styled(text.trim_end().to_owned(), style))
+                let text = text.trim_end();
+                let at = row.head(widths[0], gap).len();
+                match text.get(at..).and_then(|t| t.strip_prefix(row.mark())) {
+                    Some(rest) if row.production => Line::from(vec![
+                        Span::styled(text[..at].to_owned(), style),
+                        Span::styled(PRODUCTION, theme.production()),
+                        Span::styled(rest.to_owned(), style),
+                    ]),
+                    _ => Line::from(Span::styled(text.to_owned(), style)),
+                }
             })
             .collect()
     }
@@ -285,6 +311,7 @@ mod tests {
         Row {
             host: host.into(),
             ours,
+            production: false,
             state,
             system: String::new(),
             tabs: 0,
@@ -350,6 +377,40 @@ mod tests {
                 "  staging   lost, trying again in 8 s, 1 tab in web",
             ]
         );
+    }
+
+    /// A production host says so right after its name, on red, wide and narrow; no
+    /// other row says anything.
+    #[test]
+    fn a_production_hosts_row_says_so_after_its_name() {
+        let mut board = sample();
+        board.rows[0].production = true;
+        let theme = Theme::default();
+        for (room, marked, other) in [
+            (
+                120,
+                "  buildbox   production   connected ",
+                "  gpu                     not connected",
+            ),
+            (
+                52,
+                "  buildbox  production, connected, 2 tabs",
+                "  gpu       not connected",
+            ),
+        ] {
+            let lines = board.lines(room, &theme);
+            let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+            assert!(text[1].starts_with(marked), "{text:?}");
+            assert_eq!(text[2], other);
+            assert!(
+                text.iter().all(|line| display_width(line) <= room),
+                "{text:?}"
+            );
+            let mark = &lines[1].spans[1];
+            assert_eq!(mark.content, PRODUCTION);
+            assert_eq!(mark.style.bg, Some(theme.delete_warning));
+            assert_eq!(lines[2].spans.len(), 1);
+        }
     }
 
     /// The tabs on a host are counted for this project and named for another.

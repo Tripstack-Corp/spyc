@@ -575,7 +575,7 @@ impl App {
     /// ^W x — close the active pane tab. If its child is still running (a live
     /// claude, a shell mid-task), confirm first — closing it loses that
     /// session. An already-exited tab closes silently, unless its program's end
-    /// wasn't seen and it may run (`unseen_ends`).
+    /// wasn't seen and it may run (`unseen_ends`), or it is on a production host.
     pub fn close_active_tab(&mut self) {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
@@ -583,7 +583,10 @@ impl App {
             self.ask_of_active_tab(Prompt::simple(PromptKind::ClosePane, question));
             return;
         }
-        if self.asked_to_end_unseen() || self.asked_to_end_far() {
+        if self.asked_to_end_unseen()
+            || self.asked_to_end_far()
+            || self.asked_as_production(PromptKind::ClosePane, "close")
+        {
             return;
         }
         self.close_active_tab_now();
@@ -591,6 +594,7 @@ impl App {
 
     /// Ask `prompt` about the active tab.
     pub(super) fn ask_of_active_tab(&mut self, prompt: Prompt) {
+        let prompt = self.naming_production(prompt);
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let id = tabs.map(|tabs| tabs.active_info().id.clone());
         self.state.ask_of_tab(prompt, id);
@@ -689,7 +693,8 @@ impl App {
     /// ^a R — restart the active tab's command. Confirms first when its child is
     /// still running: a restart kills that session exactly as `^a x` would, and
     /// `R` sits one shift away from `r` (rename). So does a tab held unstarted
-    /// whose start sends a prompt again. Any other exited tab restarts silently.
+    /// whose start sends a prompt again, and any tab on a production host. Any
+    /// other exited tab restarts silently.
     pub fn restart_active_tab(&mut self) {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return;
@@ -708,6 +713,9 @@ impl App {
         }
         if let Some(question) = self.question_of_a_held_prompt() {
             self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
+            return;
+        }
+        if self.asked_as_production(PromptKind::RestartPane, "restart") {
             return;
         }
         self.restart_active_tab_now();

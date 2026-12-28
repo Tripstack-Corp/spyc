@@ -1,4 +1,4 @@
-//! A production host (`app::production`): its mark wherever its tabs are, what
+//! A production host (`app::remote_hosts::production`): its mark wherever its tabs are, what
 //! asks before it touches one, and who may set or clear it. No host is reached.
 
 use ratatui::buffer::Buffer;

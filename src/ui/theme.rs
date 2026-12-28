@@ -145,6 +145,17 @@ impl Theme {
         }
     }
 
+    /// The mark of a production host, which is a word: on red, and in mono in
+    /// reverse video.
+    pub fn production(&self) -> Style {
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        if self.mono {
+            bold.add_modifier(Modifier::REVERSED)
+        } else {
+            bold.fg(self.cursor_fg).bg(self.delete_warning)
+        }
+    }
+
     /// The underline that in mono parts two marks whose backgrounds do it in
     /// colour: the cursor's row from a selected one. None in colour.
     pub const fn mono_underline(&self) -> Modifier {

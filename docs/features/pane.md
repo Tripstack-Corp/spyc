@@ -1130,6 +1130,7 @@ Other hosts
 | `c` | Connects to it |
 | `D` | Disconnects it |
 | `a` | Adds a host: type its name, then what `ssh` is given for it |
+| `P` | Marks it as a [production host](#production-hosts), or clears the mark |
 | `x` | Takes it off this project's list |
 | `/` | Searches |
 | `q` | Closes the list |
@@ -1158,8 +1159,44 @@ host that doesn't answer in time says so on its own row, and holds up nothing el
 | `started from elsewhere` | Nothing: only the machine that started it can open it |
 | `has ended` | Nothing |
 
-`:remote list`, `:remote connect`, `:remote disconnect`, `:remote add` and `:remote remove`
-do the same without the list.
+`:remote list`, `:remote connect`, `:remote disconnect`, `:remote add`, `:remote remove` and
+`:remote production` do the same without the list.
+
+### Production hosts
+
+Mark a host as a production host, so that you don't end something there by habit. In your
+own `.spycrc.toml`:
+
+```toml
+[remote.hosts.shop]
+alias = "shop-prod-1"
+production = true
+```
+
+For a host you added in spyc, press `P` on it in `Space h`, or type
+`:remote production shop`. `P` again, or `:remote production shop off`, clears the mark. A
+host that your configuration names is marked only there. A repository's `.spycrc.toml` can
+neither set nor clear a mark.
+
+```
+─[1]  web ─PROD[2]  sh@shop  PRODUCTION host shop ── shop:~/ ─────────────
+```
+
+**You see it** in red, and as a word when there is no colour. Each tab on the host has `PROD`
+before its number, at any width. While such a tab is in front the pane's divider is red and
+names the host. The host's row in `Space h` says `production`.
+
+**spyc asks once, naming the host,** before it:
+
+- closes a tab there (`^a x`) or restarts one (`^a R`), even one whose program has ended;
+- disconnects the host (`D`), even with no tab on it;
+- closes a project with a program there (`Space x`), or quits (`:q`, and `Q` in its message).
+
+`:remote remove` doesn't forget a production host while it is connected.
+
+The mark does nothing else. `^d` leaves the programs running as always, and what you type goes
+straight to them. An agent on the host can do what one on any other host can, no more and no
+less ([its tools](#spycs-tools-for-an-agent-on-a-host)).
 
 ## Tabs on a remote host
 

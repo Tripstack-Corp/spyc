@@ -540,6 +540,10 @@ const SECTIONS: &[Section] = &[
                 "put a host on this project's list; remove takes it off",
             ),
             (
+                ":remote production <host>",
+                "mark a host red, asked about first; off clears the mark",
+            ),
+            (
                 ":remote list",
                 "this project's hosts and the others, as Space h shows them",
             ),

@@ -194,11 +194,13 @@ impl App {
             // tab fitted. The lines it holds are said in the cwd's place.
             if !held.is_empty() {
                 used += self.push_held_spans(&mut spans, held, area, used);
-            } else if active_shown
-                && let Some(cwd) = cwd_span(tabs, &styles, width.saturating_sub(used), tag_len)
-            {
-                used += crate::ui::display_width(cwd.content.as_ref());
-                spans.push(cwd);
+            } else if active_shown {
+                used += self.push_production_tag(&mut spans, room);
+                let room = width.saturating_sub(used);
+                if let Some(cwd) = cwd_span(tabs, &styles, room, tag_len) {
+                    used += crate::ui::display_width(cwd.content.as_ref());
+                    spans.push(cwd);
+                }
             }
         }
 
@@ -255,6 +257,29 @@ impl App {
             ));
         }
         self.draw_chrome_line(frame, area, Line::from(spans));
+    }
+
+    /// Push the whole words for a production host the active tab is on, where
+    /// `room` columns hold them; the tab's own mark is there without. The columns
+    /// they take.
+    fn push_production_tag(
+        &self,
+        spans: &mut Vec<ratatui::text::Span<'static>>,
+        room: usize,
+    ) -> usize {
+        let Some(host) = self.active_production_host() else {
+            return 0;
+        };
+        let tag = format!(" PRODUCTION host {host} ");
+        let width = crate::ui::display_width(&tag);
+        if width > room {
+            return 0;
+        }
+        spans.push(ratatui::text::Span::styled(
+            tag,
+            self.view.theme.production(),
+        ));
+        width
     }
 
     /// Push `held`, what the divider says of the lines the active tab holds,
@@ -328,7 +353,16 @@ impl App {
         // as a UI signal. The `[SCROLL]` tag uses the same
         // colour, plus the active tab's label stays uppercased (shape
         // cue independent of colour).
-        let rule = if is_scrolling {
+        let rule = if self.active_production_host().is_some() {
+            // The pane's only frame: red whatever else it would say, which the tags
+            // and the cursor say too.
+            let red = Style::default().fg(self.view.theme.diff_del_fg);
+            if self.state.pane_focused() || is_scrolling {
+                red.add_modifier(Modifier::BOLD)
+            } else {
+                red
+            }
+        } else if is_scrolling {
             Style::default()
                 .fg(self.view.theme.dir)
                 .add_modifier(Modifier::BOLD)
@@ -375,7 +409,7 @@ impl App {
     ) -> (usize, bool) {
         use ratatui::style::Style;
         use ratatui::text::Span;
-        let tab_layout = super::super::mouse::tab_hit::tab_layout(tabs, is_scrolling, bar_width);
+        let tab_layout = self.tab_cells(tabs, is_scrolling, bar_width);
         let in_view = self.in_view_tab();
         let mut used = 0usize;
         let mut active_shown = false;
@@ -383,6 +417,12 @@ impl App {
             let is_active = i == tabs.active_index();
             let seen = in_view == Some(i);
             let sep = "─";
+            let production = self.is_on_production(entry);
+            let mark = if production {
+                super::super::mouse::tab_hit::PRODUCTION
+            } else {
+                ""
+            };
             // FIXED-WIDTH indicator so the divider never reflows as statuses
             // change: every tab is `[N]` + exactly one status cell + label.
             // The active tab is marked by reverse-video (`styles.active`),
@@ -436,6 +476,7 @@ impl App {
             debug_assert_eq!(
                 tab_len,
                 crate::ui::display_width(sep)
+                    + crate::ui::display_width(mark)
                     + crate::ui::display_width(&bracket)
                     + dot
                         .as_ref()
@@ -445,6 +486,9 @@ impl App {
                 "tab {i} paints a different width than tab_layout budgeted"
             );
             spans.push(Span::styled(sep, styles.rule));
+            if production {
+                spans.push(Span::styled(mark, self.view.theme.production()));
+            }
             // An agent tab's eye-pull comes from the coloured dot, so its
             // label stays calm (inactive style); a shell tab keeps the teal
             // `unseen` highlight for unseen output.
@@ -454,6 +498,11 @@ impl App {
                 styles.unseen
             } else {
                 styles.inactive
+            };
+            let style = if production {
+                style.fg(self.view.theme.diff_del_fg)
+            } else {
+                style
             };
             spans.push(Span::styled(bracket, style));
             if let Some(dot) = dot {

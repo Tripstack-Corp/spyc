@@ -5,7 +5,7 @@
 //! host the repository chose, or choose which files here an agent there reads
 //! (its `map`, [`super::remote_map`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Deserialize;
@@ -20,6 +20,9 @@ pub struct RemoteConfig {
     pub hosts: BTreeMap<String, String>,
     /// `[remote.hosts.<name>] map`: which directories there are which here.
     pub maps: BTreeMap<String, PathMap>,
+    /// `[remote.hosts.<name>] production = true`: the hosts marked so
+    /// (`app::remote_hosts::production`).
+    pub production: BTreeSet<String>,
 }
 
 /// On-disk shape of `[remote]`.
@@ -30,7 +33,7 @@ pub(super) struct FileRemote {
 }
 
 /// One entry of `[remote.hosts]`: an ssh alias, or a table with the alias (the
-/// host's name when it gives none) and the path map.
+/// host's name when it gives none), the path map and the production mark.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum FileHost {
@@ -39,6 +42,8 @@ enum FileHost {
         alias: Option<String>,
         #[serde(default)]
         map: BTreeMap<String, String>,
+        #[serde(default)]
+        production: bool,
     },
 }
 
@@ -63,9 +68,13 @@ impl RemoteConfig {
             return;
         }
         for (name, host) in file.hosts {
-            let (alias, map) = match host {
-                FileHost::Alias(alias) => (alias, BTreeMap::new()),
-                FileHost::Table { alias, map } => (alias.unwrap_or_else(|| name.clone()), map),
+            let (alias, map, production) = match host {
+                FileHost::Alias(alias) => (alias, BTreeMap::new(), false),
+                FileHost::Table {
+                    alias,
+                    map,
+                    production,
+                } => (alias.unwrap_or_else(|| name.clone()), map, production),
             };
             match usable(&name, &alias) {
                 Ok(()) => {
@@ -75,6 +84,11 @@ impl RemoteConfig {
                     }));
                     // The file that names a host last says all of it.
                     self.maps.insert(name.clone(), map);
+                    if production {
+                        self.production.insert(name.clone());
+                    } else {
+                        self.production.remove(&name);
+                    }
                     self.hosts.insert(name, alias);
                 }
                 Err(why) => warnings.push(format!(

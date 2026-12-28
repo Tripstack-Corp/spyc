@@ -12,7 +12,7 @@
 //! neighbouring tab, and only for the tabs *after* the one that drifted — which
 //! reads as "clicks are off by one sometimes" rather than as a width bug.
 
-use crate::pane::tabs::PaneTabs;
+use crate::pane::tabs::{PaneTabs, TabEntry};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// A tab's clickable extent on the divider: absolute screen columns
@@ -45,11 +45,15 @@ pub const HOST_AWAY: &str = "host away";
 /// What it adds while the tab waits for a host the user disconnected.
 pub const HOST_CUT_OFF: &str = "disconnected";
 
+/// What stands before the number of a tab on a production host, never cropped.
+pub const PRODUCTION: &str = "PROD";
+
 /// Fit every tab into `bar_width` display columns — the bar never overflows
 /// and never silently drops a tab.
 ///
 /// Mirrors what `render_divider` paints for each tab: the `─` separator, the
-/// `[N]` bracket, exactly one status cell, and the (possibly cropped) label.
+/// mark of one `is_production` says is on a production host, the `[N]` bracket,
+/// exactly one status cell, and the (possibly cropped) label.
 ///
 /// The status cell is one column for every tab except a suspended one, whose
 /// 💤 is two columns wide — the one deliberate width difference in the bar (a
@@ -68,7 +72,12 @@ pub const HOST_CUT_OFF: &str = "disconnected";
 ///
 /// Only if the fixed chrome alone (`─[N]` + status cells) exceeds the bar do
 /// tabs still drop, via the overflow break in `tab_spans` / the renderer.
-pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<TabCell> {
+pub fn tab_layout(
+    tabs: &PaneTabs,
+    is_scrolling: bool,
+    bar_width: u16,
+    is_production: impl Fn(&TabEntry) -> bool,
+) -> Vec<TabCell> {
     let active = tabs.active_index();
     let items = tabs
         .tabs()
@@ -102,6 +111,7 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             };
             let cell = if entry.info.suspended { 2 } else { 1 };
             let fixed = 1 // "─" separator
+                + if is_production(entry) { PRODUCTION.len() } else { 0 }
                 + crate::ui::display_width(&format!("[{}]", i + 1))
                 + cell;
             (fixed, label)

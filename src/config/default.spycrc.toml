@@ -529,6 +529,13 @@
 # [remote.hosts.gpu]
 # alias = "gpubox"
 # map = { "/home/me/src/app" = "~/src/app" }
+#
+# `production = true` marks a host red wherever a tab on it shows, and has
+# spyc ask before it closes or restarts one or disconnects the host.
+#
+# [remote.hosts.shop]
+# alias = "shop-prod-1"
+# production = true
 
 # ── prompts ───────────────────────────────────────────────────────────
 # Prompt templates: a message typed into the active pane tab by
