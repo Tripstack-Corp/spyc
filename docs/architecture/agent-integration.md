@@ -146,12 +146,15 @@ closed tabs are discarded. Pending image bytes remain in memory only.
 
 The strip is a visible consumer of `codex_metrics` for a Codex tab,
 `claude_metrics` for a Claude Code tab and `agy_metrics` for an agy tab, not an
-activity authority. Claude's and agy's readers fill one set of types,
+activity authority, but for what a Claude Code session file says of its turns
+where no hook runs (`agent::turn_facts`). Claude's and agy's readers fill one set of types,
 `agent::metrics`, whose token counts are disjoint; Codex's overlap, so it keeps
 its own.
 `AppState::agent_hud_said` is the mode `:agent hud` named in this run. It is given
 to each open project as its `choice`, which is what a session saves, and to each
-project opened after. An edit of `~/.spycrc.toml`'s own `agent_hud` clears it. A
+project opened after. An edit of `~/.spycrc.toml`'s own `agent_hud` clears it, with
+the choice each closed project kept. The first read of that file after one that
+couldn't tell its mode (`config::agent_hud::Doubt`) is no edit. A
 restore finds it again where every project saved one mode, so `:upgrade` keeps it.
 `AppState.pane.agent_hud` holds one bounded snapshot keyed by its feed, stable
 pane id, session (Codex's pinned thread, or the session Claude Code's hooks
@@ -206,7 +209,7 @@ is drawn at, and is told none as figures arrive.
 Drawing reads cached facts and timestamps. Metric landings compare the same
 visible projection the renderer uses, so hidden fields cause no repaint. One
 finite freshness edge can mark stale data; no recurring elapsed-time timer is
-added. Semantic dots, hook trust and child input retain their existing paths.
+added. Hook trust and child input retain their existing paths.
 
 ## Process & TTY ownership
 
@@ -318,7 +321,13 @@ prompt is up, and records the answer in `state::wiring_consent`; `:hooks on|off|
 `spyc --install-agents` / `--remove-agents` change it later. The install runs
 on a worker, because claude's MCP entry goes through its CLI, and wakes the
 loop with `Wake::Wiring`. Agents that read their hooks only at startup (codex,
-agy) are flagged for a restart when an install changes their hooks. At startup
+agy) are flagged for a restart when an install changes their hooks. Every agent
+finds a new MCP entry only as it starts, so for each tab that ran the agent as
+its install landed a flash says that `^a R` restarts it, once a frame has shown
+it with the tab in front (`app::wiring::restart`). It asks nothing, as the user
+may be typing to the agent. The `[Y/n]` itself hands a paste and any key but its
+letters on to the agent, and its answer's key, still held down, goes nowhere
+(`app::key_dispatch::held_answer`). At startup
 spyc refreshes every wired agent's files, so a moved or renamed spyc command is
 caught up. Nothing is removed at exit: the wiring serves every spyc and every
 later session. The files:

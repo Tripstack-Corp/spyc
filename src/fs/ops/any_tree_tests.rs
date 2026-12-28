@@ -135,7 +135,7 @@ fn plainly(sources: &[&Path], dest: &Path) -> std::io::Result<()> {
             dest.to_path_buf()
         };
         reject_self_or_nested(src, &dst, "copy")?;
-        copy_tree_recursive(src, &dst, &mut copies)?;
+        copy_tree_recursive(src, &dst, false, &mut copies)?;
     }
     Ok(())
 }

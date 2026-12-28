@@ -72,10 +72,43 @@ These are the names. Use them in code and when writing.
   cuts the label before it loses that `■`. Each step holds its width as
   the agents change: a glyph's place stays, blank, while there is nothing
   to show, so the segments after it never shift.
-- **List** — the file area. Vi-navigated. Each row: cursor bar,
-  pick check, take check, name, git marker, size/age (depending on
-  mode). The "central widget" — most operations resolve against the
+- **List** — the file area. Vi-navigated. Each row is a gutter of two
+  cells, then the name with its kind's suffix (`/`, `*`). The gutter holds
+  Git's pair, staged then unstaged, or `*` for a picked row or `+` for one
+  taken, which hide the pair. Harpoon has no mark here, and a symlink only
+  its colour. The "central widget" — most operations resolve against the
   cursor row or the picked set.
+  - **The claim mark** (#2443) is a third cell, left of the gutter: `=` for
+    a file an agent claimed, `#` when several did. On the left it never
+    touches a name, which may start with either character, and Git's pair, a
+    pick and a take all show beside it. A folder that holds a claimed file
+    has the mark too, `#` if several agents claimed files in it, so a claim
+    can be followed down.
+  - A claim never moves the list. Whether it has the cell is settled only as
+    the user changes what is shown: another folder, project, filter, sort or
+    size, or a page turned. It has it then if a row is marked, or if the
+    project has an agent's tab, as agents are who claims. A claim that lands
+    in between is marked at once where the cell is there, and at the next such
+    change where it isn't; the status bar names it meanwhile. With a claim
+    gone the cell stays, blank, until such a change too. The cell changes how
+    many names a page holds, so a page turned leaves it to a later change where
+    the new page wouldn't meet the last one: paging passes no name by.
+  - The cell is on every row and page of the list, so the names line up. The
+    other column doesn't widen with it. A list under 11 columns never has it:
+    eight columns of the name come first.
+  - The two are different characters, so they read with no colour. In colour
+    `=` is lavender and `#` the bold red of a conflict; on the cursor's row
+    both take its text colour, as Git's red marks do on its red bar.
+
+  A list without the cell, then with it and claims:
+
+  ```
+    docs/                 docs/
+   ~src/               = ~src/
+  * a.rs               #* a.rs
+  ~~b.rs               =~~b.rs
+   ?new.rs               ?new.rs
+  ```
 - **Prompt** — one row, anchored opposite the status bar. A
   prefix character indicates mode: `:` command line, `!` captured
   shell, `;` interactive shell, `$` interactive shell handoff, `/`
@@ -97,6 +130,12 @@ These are the names. Use them in code and when writing.
   `!` captured output, `gd`/`gD`/`gb` git output, `I` info, help
   (`?`), pane-output dump. Shares a search bar (`/`), `:N` jump,
   hex toggle, line-number toggle, save (`s`), `q` to dismiss.
+  Beside a text with parts to go to it lists them in a panel at the
+  right, inside its borders: 30% of the pager, 24 columns at least,
+  none where the text would keep under 74. `O` shows and hides it,
+  `Tab` moves the keys there and back, `<` and `>` or its edge set
+  the width. It marks the part being read, and moving in it shows
+  that part at once.
 - **Top overlay** — interactive `;` command. Embedded `Pane` over
   the top portion of the screen. Owns all keys until the
   subprocess exits, then a single key dismisses.
@@ -116,6 +155,9 @@ rather than create a new modal type.
   (red). The default surface for "something happened" feedback.
   **Use this** for non-blocking notifications; reach for an overlay
   only when the user needs to read more than one line or interact.
+  A restart spyc suggests unasked, while the user may be typing to the
+  agent, is a flash that names the chord (`^a R`), never a question: a
+  letter meant for the agent would answer it.
 - **Confirm** — typed-letter inline confirmation embedded in the
   prompt (`y`/`n`). Used by destructive operations (`R` remove,
   worktree delete) and interrupt-on-quit. Do not introduce a
@@ -269,6 +311,8 @@ Used sparingly — every glyph below has a specific meaning.
 | `?` | git-untracked marker |
 | `-` | git-deleted marker |
 | `>` | git-renamed marker; a renamed archive member |
+| `=` | left of Git's marker in the list: an agent claimed the file, or one in the folder |
+| `#` | the same, claimed by several agents |
 | `↪` | live pane cwd has drifted from spawn cwd |
 | `↻` | when a plan window resets, on the agent strip |
 | `│` | dim, under the agent strip's activity dot: the rows that belong to it |

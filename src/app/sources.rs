@@ -200,7 +200,8 @@ impl App {
     }
 
     /// The pre-recv filesystem step — drain the buffered `fs_pending` FsEvents
-    /// (via `ingest_fs_event`), reload config on a config hit, then run the
+    /// (via `ingest_fs_event`), reload config on a config hit once its file is
+    /// whole (`settle_config`), then run the
     /// trailing-debounce/max-defer listing refresh (`should_fire_refresh`) and
     /// keep the advisory `RefreshQuiet` deadline armed at the predicate edge.
     /// The debounce state (`last_event_at` / `first_event_after_refresh` /
@@ -265,8 +266,7 @@ impl App {
                 &mut ctx.first_event_after_refresh,
             );
         }
-        if needs_reload {
-            self.reload_config();
+        if self.settle_config(needs_reload, now_pre, ctx) {
             needs_draw = true;
         }
         // A discrete git operation (commit / stage / checkout / branch switch)
@@ -597,7 +597,10 @@ mod tests {
                     let mut ctx = RunCtx::for_test();
                     ctx.fs_pending
                         .push(notify::Event::new(kind).add_path(config.join("projects")));
-                    app.ingest_fs_and_maybe_refresh(std::time::Instant::now(), &mut ctx);
+                    let now = std::time::Instant::now();
+                    app.ingest_fs_and_maybe_refresh(now, &mut ctx);
+                    let later = now + std::time::Duration::from_secs(1);
+                    app.ingest_fs_and_maybe_refresh(later, &mut ctx);
                     app.state
                         .flash
                         .as_ref()
@@ -607,7 +610,7 @@ mod tests {
         })
     }
 
-    /// The projects folder appearing is read at once: a file written into it
+    /// The projects folder appearing is read by itself: a file written into it
     /// before its watch began has no event of its own.
     #[test]
     fn the_projects_folder_appearing_reloads_config() {

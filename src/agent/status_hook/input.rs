@@ -1,4 +1,6 @@
-//! Read complete hook JSON without retaining tool arguments or responses.
+//! Read complete hook JSON without retaining tool arguments or responses, save
+//! a question's `tool_input` for as long as its hash takes to make
+//! ([`CallHash`]).
 //!
 //! serde's `IgnoredAny` validates and skips the document without allocating its
 //! strings. This reader observes only root metadata fields, `toolCall.name`,
@@ -13,12 +15,15 @@ use std::io::{self, Read};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value};
 
+use crate::agent::call_hash::CallHash;
+
 #[derive(Clone, Copy)]
 #[repr(usize)]
 enum Field {
     HookEventName,
     ToolName,
     TurnId,
+    PromptId,
     ToolUseId,
     NotificationType,
     SessionId,
@@ -28,10 +33,11 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::HookEventName,
         Self::ToolName,
         Self::TurnId,
+        Self::PromptId,
         Self::ToolUseId,
         Self::NotificationType,
         Self::SessionId,
@@ -45,6 +51,7 @@ impl Field {
             "hook_event_name" => Some(Self::HookEventName),
             "tool_name" => Some(Self::ToolName),
             "turn_id" => Some(Self::TurnId),
+            "prompt_id" => Some(Self::PromptId),
             "tool_use_id" => Some(Self::ToolUseId),
             "notification_type" => Some(Self::NotificationType),
             "session_id" => Some(Self::SessionId),
@@ -60,6 +67,7 @@ impl Field {
             Self::HookEventName => "hook_event_name",
             Self::ToolName => "tool_name",
             Self::TurnId => "turn_id",
+            Self::PromptId => "prompt_id",
             Self::ToolUseId => "tool_use_id",
             Self::NotificationType => "notification_type",
             Self::SessionId => "session_id",
@@ -118,6 +126,8 @@ const PAGE_WATCH: [&str; 2] = ["live updates for artifact ", "presence on artifa
 const TOKEN_LIMIT: usize = 1024; // Includes quotes and up to six bytes per ASCII escape.
 const STRING_LIMIT: usize = 128;
 const DEPTH_LIMIT: usize = 128;
+/// A longer `tool_input` gets no hash.
+const INPUT_LIMIT: usize = 1024 * 1024;
 
 /// Returns only bounded metadata from a valid root object, normalized to the
 /// wire's field names. Content is never retained, including when parsing fails.
@@ -183,6 +193,9 @@ pub fn read_payload(reader: impl Read) -> Option<String> {
     }
     if let Some(idle) = input.fully_idle {
         fields.insert("fully_idle".to_owned(), Value::Bool(idle));
+    }
+    if let Some(call) = input.call(&fields) {
+        fields.insert("call_hash".to_owned(), Value::String(call.to_string()));
     }
     if let Some(detail) = detail {
         fields.insert(
@@ -285,6 +298,8 @@ struct MetadataReader<R> {
     tool_call_name: Option<String>,
     tool_description: Option<String>,
     tool_file: Option<String>,
+    /// `tool_input`'s own bytes, `None` once past [`INPUT_LIMIT`].
+    tool_input: Option<Vec<u8>>,
     fully_idle: Option<bool>,
     slot: Option<RootSlot>,
     counting: Option<usize>,
@@ -317,6 +332,7 @@ impl<R> MetadataReader<R> {
             tool_call_name: None,
             tool_description: None,
             tool_file: None,
+            tool_input: Some(Vec::new()),
             fully_idle: None,
             slot: None,
             counting: None,
@@ -356,6 +372,30 @@ impl<R> MetadataReader<R> {
             NestedField::Name => &mut self.tool_call_name,
             NestedField::Description => &mut self.tool_description,
             NestedField::File => &mut self.tool_file,
+        }
+    }
+
+    /// The hash of the call that a hook of a question is about.
+    fn call(&mut self, fields: &Map<String, Value>) -> Option<CallHash> {
+        let field = |field: Field| fields.get(field.wire_name())?.as_str();
+        let asks = ["PermissionRequest", "PreToolUse"].contains(&field(Field::HookEventName)?);
+        let input = self.tool_input.take().filter(|_| asks)?;
+        CallHash::of(
+            field(Field::ToolName)?,
+            serde_json::from_slice(&input).ok()?,
+        )
+    }
+
+    const fn in_tool_input(&self) -> bool {
+        matches!(self.nested, Some(Nested::ToolInput))
+    }
+
+    fn keep_input(&mut self, byte: u8) {
+        if let Some(input) = &mut self.tool_input {
+            input.push(byte);
+            if input.len() > INPUT_LIMIT {
+                self.tool_input = None;
+            }
         }
     }
 
@@ -403,6 +443,7 @@ impl<R> MetadataReader<R> {
             Some(RootSlot::Nested(Nested::ToolInput)) => {
                 self.tool_description = None;
                 self.tool_file = None;
+                self.tool_input = Some(Vec::new());
             }
             Some(RootSlot::FullyIdle) => self.fully_idle = None,
             None => {}
@@ -680,7 +721,11 @@ impl<R: Read> Read for MetadataReader<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let count = self.inner.read(buffer)?;
         for byte in &buffer[..count] {
+            let within = self.in_tool_input();
             self.observe(*byte)?;
+            if within || self.in_tool_input() {
+                self.keep_input(*byte);
+            }
         }
         Ok(count)
     }
@@ -706,6 +751,38 @@ mod tests {
                 "hook_event_name":"PreToolUse", "turn_id":"turn-1", "tool_use_id":"call-1"
             })
         );
+    }
+
+    /// A question's hook gives the hash of the tool and its whole input, and no
+    /// other hook does. An input it can't read or hold gives none, and the rest
+    /// is read all the same.
+    #[test]
+    fn a_question_has_the_hash_of_its_call() {
+        let input = r#"{"command":"private {\"}\" [","more":{"a":[1,{"b":null}]}}"#;
+        let hook = |event: &str, input: &str| {
+            metadata(&format!(
+                r#"{{"hook_event_name":"{event}","tool_input":{input},"tool_name":"Bash","session_id":"s"}}"#
+            ))
+        };
+        let hash = CallHash::of("Bash", serde_json::from_str(input).unwrap()).unwrap();
+        for event in ["PermissionRequest", "PreToolUse"] {
+            let said = hook(event, input);
+            assert_eq!(said["call_hash"], hash.to_string(), "{event}");
+            assert!(!said.to_string().contains("private"));
+            let twice = format!(r#"{{"a":1}},"tool_input":{input}"#);
+            assert_eq!(hook(event, &twice)["call_hash"], hash.to_string());
+        }
+        let long = format!(r#"{{"command":"{}"}}"#, "x".repeat(INPUT_LIMIT));
+        for (event, input) in [
+            ("PostToolUse", input),
+            ("PermissionRequest", r#"{"command":"\ud800"}"#),
+            ("PermissionRequest", &long),
+            ("PermissionRequest", "7"),
+        ] {
+            let said = hook(event, input);
+            assert_eq!(said["call_hash"], Value::Null, "{event}");
+            assert_eq!(said["session_id"], "s");
+        }
     }
 
     #[test]

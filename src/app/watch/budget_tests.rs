@@ -360,21 +360,25 @@ mod real {
             .collect()
     }
 
-    /// How many of `inodes` this process watches, by `/proc/self/fdinfo`.
-    fn held(inodes: &HashSet<u64>) -> usize {
+    /// The inodes the inotify descriptor `fd` of this process watches, by `/proc`; none
+    /// for one that has closed. They are named without their disk, so another watcher's
+    /// may have the same number.
+    fn watched_by(fd: &str) -> Vec<u64> {
+        let info = std::fs::read_to_string(Path::new("/proc/self/fdinfo").join(fd));
+        info.unwrap_or_default()
+            .lines()
+            .filter(|line| line.starts_with("inotify "))
+            .filter_map(|line| line.split_once(" ino:")?.1.split(' ').next())
+            .filter_map(|ino| u64::from_str_radix(ino, 16).ok())
+            .collect()
+    }
+
+    /// The descriptor of this process that watches `inode` and nothing else.
+    fn watching_alone(inode: u64) -> Option<String> {
         std::fs::read_dir("/proc/self/fdinfo")
             .unwrap()
-            // Another test's descriptor may close meanwhile.
-            .filter_map(|fd| std::fs::read_to_string(fd.unwrap().path()).ok())
-            .map(|info| {
-                info.lines()
-                    .filter(|line| line.starts_with("inotify "))
-                    .filter_map(|line| line.split_once(" ino:")?.1.split(' ').next())
-                    .filter_map(|ino| u64::from_str_radix(ino, 16).ok())
-                    .filter(|ino| inodes.contains(ino))
-                    .count()
-            })
-            .sum()
+            .map(|fd| fd.unwrap().file_name().into_string().unwrap())
+            .find(|fd| watched_by(fd) == [inode])
     }
 
     /// A watch worker, and what it hears.
@@ -384,6 +388,8 @@ mod real {
         notes: Receiver<WatchNote>,
         barriers: tempfile::TempDir,
         settled: usize,
+        /// Its inotify descriptor: the tests beside this one have watchers too.
+        inotify: String,
     }
 
     impl Worker {
@@ -391,13 +397,30 @@ mod real {
             let (msg_tx, heard) = std::sync::mpsc::channel();
             let (notes_tx, notes) = std::sync::mpsc::channel();
             let tell = WakingSender::new(notes_tx, Arc::new(|| {}));
+            let barriers = tempfile::tempdir().unwrap();
+            let first = barriers.path().join("first");
+            std::fs::create_dir(&first).unwrap();
+            let inode = std::fs::metadata(&first).unwrap().ino();
+            let tx = spawn_watch_worker(&msg_tx, vec![first], tell).expect("a watcher");
+            let mut inotify = None;
+            patience::until("the worker's own watch", Duration::from_millis(5), || {
+                inotify = watching_alone(inode);
+                inotify.is_some()
+            });
             Self {
-                tx: spawn_watch_worker(&msg_tx, Vec::new(), tell).expect("a watcher"),
+                tx,
                 heard,
                 notes,
-                barriers: tempfile::tempdir().unwrap(),
+                barriers,
                 settled: 0,
+                inotify: inotify.unwrap(),
             }
+        }
+
+        /// How many of `inodes` this worker watches.
+        fn held(&self, inodes: &HashSet<u64>) -> usize {
+            let watched = watched_by(&self.inotify);
+            watched.iter().filter(|ino| inodes.contains(ino)).count()
         }
 
         /// Watch `dir` as the listing, and wait until the worker has.
@@ -424,7 +447,7 @@ mod real {
             patience::until(
                 "the worker's last command",
                 Duration::from_millis(5),
-                || held(&inode) == 1,
+                || self.held(&inode) == 1,
             );
         }
 
@@ -470,16 +493,31 @@ mod real {
 
         let mut worker = Worker::start();
         worker.show(&root);
-        assert!(held(&all) <= MOST, "holds {} of {}", held(&all), all.len());
+        let holds = worker.held(&all);
+        assert!(holds <= MOST, "holds {holds} of {}", all.len());
         std::fs::write(root.join("new"), "").unwrap();
         worker.hears(&root.join("new"));
 
         worker.show(small.path());
-        assert_eq!(held(&all), 0, "left, and still held");
+        assert_eq!(worker.held(&all), 0, "left, and still held");
         worker.show(&root);
         let mut told: Vec<_> = worker.notes.try_iter().collect();
         told.retain(|note| matches!(note, WatchNote::TooLarge(_)));
         assert_eq!(told, [WatchNote::TooLarge(root)], "told once");
+    }
+
+    /// What another watcher of this process holds isn't the worker's.
+    #[test]
+    fn another_watchers_folders_arent_counted() {
+        let (tree, small) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fill(tree.path(), 3);
+        let mut beside = RecommendedWatcher::new(|_| {}, listening_for()).unwrap();
+        beside.watch(tree.path(), RecursiveMode::Recursive).unwrap();
+        let mut worker = Worker::start();
+        worker.show(small.path());
+        assert_eq!(worker.held(&inodes(tree.path())), 0);
+        worker.show(tree.path());
+        assert_eq!(worker.held(&inodes(tree.path())), 4);
     }
 
     /// What spyc reads itself takes no room in inotify's queue.
@@ -509,7 +547,7 @@ mod real {
         worker.show(&root);
         std::fs::write(deep.join("new"), "").unwrap();
         worker.hears(&deep.join("new"));
-        assert_eq!(held(&inodes(&root)), 4);
+        assert_eq!(worker.held(&inodes(&root)), 4);
         let told: Vec<_> = worker.notes.try_iter().collect();
         let listening = WatchNote::Listening {
             number: 0,
@@ -536,7 +574,7 @@ mod real {
             names(ev, &last) || ev.need_rescan()
         });
         worker.settle();
-        let held = held(&inodes(&root));
+        let held = worker.held(&inodes(&root));
         assert!(held <= MOST + SLACK, "holds {held}");
         std::fs::write(root.join("new"), "").unwrap();
         worker.hears(&root.join("new"));
@@ -559,7 +597,7 @@ mod real {
         worker.hears_one("the listing to be read again", |ev| {
             ev.need_rescan() && names(ev, &root)
         });
-        let held = held(&inodes(&root));
+        let held = worker.held(&inodes(&root));
         assert!(held <= MOST, "holds {held}");
         std::fs::write(root.join("new"), "").unwrap();
         worker.hears(&root.join("new"));

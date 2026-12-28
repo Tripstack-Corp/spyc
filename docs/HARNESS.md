@@ -208,9 +208,13 @@ own Claude home, the `CLAUDE_CONFIG_DIR` its status hook reports, else the one
 its pane shell exported at launch, else spyc's own (`src/app/claude_home.rs`),
 so two profiles in one folder never show each other's conversation. When an Antigravity step in
 `transcript.jsonl` marks `content` or `tool_calls` in `truncated_fields`, spyc
-hydrates the newest truncated steps from sibling `transcript_full.jsonl` within
-a bounded scan and byte budget; any step left unhydrated renders its compact
-preview followed by a `[truncated]` line. zot has none yet.
+hydrates it from sibling `transcript_full.jsonl`, 4 MiB at most for each stretch
+of the conversation; any step left unhydrated renders its compact preview
+followed by a `[truncated]` line. Both files are read from their ends, the full
+one on from where the messages below left it, which `step_index` going up through
+a conversation allows. Tool results and the other steps the view never shows are
+told from a line's first 100 bytes (`step_index`, `source`, `type`) and passed
+over unparsed. zot has none yet.
 
 Codex scrollback accepts both legacy message/function-call events and current
 `item_completed` user/agent, command and MCP items, plus custom-tool calls.
@@ -224,9 +228,19 @@ to be duplicates.
 **A forked codex thread's rollout holds only its own turns.** Its
 `session_meta.history_base` names the parent thread and the byte offset in the
 parent's rollout where the fork branched, instead of copying what came before.
-So `^a v` on a fork reads the parent's rollout up to that offset first, and
-further back for a fork of a fork (`src/state/codex_history.rs`). Without that
-walk a branch would show none of the history it was forked to keep.
+So `^a v` on a fork reads its own rollout from the end, then the parent's back
+from that offset, and further back for a fork of a fork
+(`src/state/codex_history.rs`). Without that walk a branch would show none of
+the history it was forked to keep.
+
+**A rollout is read from its end.** Each line says what it is in its first 130
+bytes or so (`type`, then `payload.type`), so the records the view never shows
+are passed over unparsed: the wire's copy of each message, encrypted reasoning,
+token counts and the copy of the history that a compaction writes. A record
+written twice shows where it was written first. The exception is a copy that
+comes long after the first, as when a command ends many turns later: it is on
+the screen before the first copy has been read, so it shows where it was written
+last.
 
 ---
 
@@ -413,6 +427,13 @@ there. Claude Code `2.1.355` in a pty, its API answered by a local stand-in,
 | a scheduled prompt wakes it | `working` | `UserPromptSubmit` |
 | the woken turn's first request fails | `error` | `UserPromptSubmit`, then `StopFailure` |
 
+No hook runs either as a queued prompt's own turn starts (its
+`UserPromptSubmit` runs as it is queued, naming the turn at work), nor when a
+question is answered or refused. The recorded sessions
+(`tests/fixtures/claude.md`) show both. The session file has a line for each,
+which mends the dot while the strip follows it:
+[what it mends](AGENT_ORCHESTRATION.md#claude-codes-session-file-mends-the-dot).
+
 Its spinner redrew at least every 1.5 seconds throughout, with
 `prefersReducedMotion` on as well. A spyc that takes a running tab back (a
 restore, an upgrade) has not seen the turn's `working`, so until the next one the
@@ -464,8 +485,7 @@ That is why identifying "which rollout belongs to this pane" is genuinely hard,
 and why two codex panes in the same directory is the case that breaks it. See
 **#230**. codex's status hooks, once you trust them in codex, tell spyc a tab's
 session, and so does a `codex resume <uuid>` command. For any other tab spyc has
-only the two times of each rollout, and it uses one only where it can be one
-tab's:
+only each rollout's times, and it uses a rollout only where it can be one tab's:
 
 - **A rollout begun while a tab ran** is that tab's when no other codex tab
   there, open or since closed, could have begun it. A tab already in a session
@@ -479,8 +499,23 @@ tab's:
   you have closed, and a first prompt in a tab taken back from its jar. While
   another tab may have written the older rollout, the tab gets none, and no later
   rollout either.
-- **A sub-agent's rollout**, from `/review` for one, is no tab's. codex says in
-  its first line that another session began it.
+- **A rollout begun as a tab's codex started**, before `^d`, `:upgrade` or a
+  crash, whose file was made after spyc took the tab back from its jar, is that
+  tab's too. codex notes a session's start as it starts itself, and makes the
+  file at the first prompt. spyc goes by it only within two seconds of the
+  program's start, and only when no other codex tab there started in the same
+  seconds, or started earlier and still waits. A codex that takes longer to start, behind a slow shell rc for one,
+  gets none, and neither does one whose file system doesn't say when a file was
+  made. On Linux it gives none either while the clock has been set, back or
+  forward, since the first spyc of this boot started.
+- **A codex in another spyc's tab** in the same directory, as after `:detach
+  tab` or `:detach project`, counts too, from that session's saved file. Its
+  session is given to no tab here. A tab taken back from its jar beside one gets
+  only the rollout begun as its own codex started: anything else written there
+  may be either's. Used first by `/resume`, or by a codex that took longer than
+  two seconds to start, it gets none.
+- **A sub-agent's rollout**, from `/review` for one, is no tab's, and neither is
+  one codex begins for itself. codex says so in the first line.
 
 **A tab with no session known starts fresh at the next restore and says so.**
 A wrong session would be worse. An idle codex tab therefore keeps spyc from
@@ -489,15 +524,16 @@ open. Trust the hooks to avoid all of this.
 
 What the times can't show (#2736):
 
-- **A codex in a terminal, or in another spyc, in the same directory.** While
-  just one of your tabs there has no session yet, one that codex begins, or an
-  older one it goes on in, looks like the tab's, and the tab keeps it after its
-  own first prompt. In a copied session, spyc leaves out the sessions the copy's
+- **A codex in a terminal in the same directory.** While just one of your tabs
+  there has no session yet, one that codex begins, or an older one it goes on
+  in, looks like the tab's, and the tab keeps it after its own first prompt. In a copied session, spyc leaves out the sessions the copy's
   record names as the original's. It can't leave out one the record doesn't
   name, such as one the original began later.
 - **A `/new`, or a second `/resume`, in a tab without hooks.** spyc keeps the
   first session it matched to the tab, and may take the new one for a waiting
-  tab's.
+  tab's. So may a tab you open yourself while a codex in another spyc does the
+  same.
+- **What another spyc has yet to save.** Its file is a couple of seconds behind.
 - **A codex started in a shell tab.** spyc doesn't look for its program once it
   has left, so its session is given to no other tab.
 

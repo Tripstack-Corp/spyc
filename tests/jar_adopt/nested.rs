@@ -78,7 +78,7 @@ enum Env {
     /// No jar's name: a tab under `[pane] jars = false`, and codex with an
     /// entry a 3.0.0 spyc wrote, which passes its proxy the other two alone.
     NoJar,
-    /// The name of a jar that has gone.
+    /// The pane's jar, gone: its name, in a folder no jar is in.
     JarGone,
     /// The outer spyc's socket under the ended one's name, as when it took
     /// the same pid.
@@ -105,7 +105,8 @@ fn the_agents_calls_stay_in_its_own_project(end: Signal, given: Env) {
         Env::Whole => env,
         Env::NoJar => with(&env, "SPYC_JAR_SOCKET", None),
         Env::JarGone => {
-            let gone = socket.with_file_name("0123456789abcdef.sock");
+            let folder = socket.with_file_name("gone");
+            let gone = folder.join(socket.file_name().unwrap());
             with(&env, "SPYC_JAR_SOCKET", Some(&gone))
         }
         Env::PidTaken => with(&env, "SPYC_MCP_SOCK", Some(&outer_socket)),
@@ -419,9 +420,21 @@ impl InAPane {
                 vec!["main".to_string()],
                 vec!["main".to_string(), "own".to_string()]
             ),
-            "the outer repo's branches, then the agent's own; {env:?}: {reply}"
+            "the outer repo's branches, then the agent's own; {env:?}: {reply}{}",
+            self.how_it_looked(env)
         );
         assert!(made, "{reply}");
+    }
+
+    /// What the proxies logged of the spycs they asked, and what the jar in `env` says
+    /// of itself now.
+    fn how_it_looked(&self, env: &[(String, String)]) -> String {
+        let log = std::fs::read_to_string(self.dirs.state.join("spyc/mcp.log"));
+        let jar = given(env, "SPYC_JAR_SOCKET").map(|jar| spyc_jar::client::describe(&jar));
+        format!(
+            "\nthe jar now: {jar:?}\nthe MCP log:\n{}",
+            log.unwrap_or_default()
+        )
     }
 
     /// A new proxy given `env` makes no worktree `branch`, in the outer
@@ -589,6 +602,106 @@ fn a_script_in_a_jar_whose_outer_spyc_left_acts_in_its_own_project() {
     let mut nested = nested(Starts::Tabs { jars: true }, true);
     nested.outer_leaves();
     nested.acts_in_its_own_project(&nested.script);
+}
+
+/// A jar that runs and answers nothing, until dropped.
+struct Silent(i32);
+
+impl Silent {
+    fn the_jar_of(env: &[(String, String)]) -> Self {
+        let jar = given(env, "SPYC_JAR_SOCKET").expect("a jarred tab");
+        let pid = described(&jar, "pid").expect("premise: the jar answers");
+        let silent = Self(pid.parse().unwrap());
+        signal(silent.0, Signal::STOP);
+        eventually("the jar answers nothing", || {
+            described(&jar, "pid").is_none()
+        });
+        silent
+    }
+}
+
+impl Drop for Silent {
+    fn drop(&mut self) {
+        signal(self.0, Signal::CONT);
+    }
+}
+
+/// A script's own jar that doesn't answer in time may be any pane's: the call runs
+/// nowhere, and in the script's own project once the jar answers.
+fn a_script_whose_jar_is_silent_waits_for_it(nested: &InAPane, env: &[(String, String)]) {
+    let silent = Silent::the_jar_of(env);
+    let mut agents = proxy(&nested.dirs, env);
+    let (made, reply) = create(&mut agents, 2, "silent");
+    let now = || (branches(&nested.outer_dir), branches(&nested.dirs.project));
+    let only = || vec!["main".to_string()];
+    assert_eq!(
+        now(),
+        (only(), only()),
+        "the outer repo's, then its own: {reply}"
+    );
+    assert!(!made, "{reply}");
+    // Its spyc runs, and has the tab.
+    let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        said.contains("ry again") && !said.contains("spyc -r"),
+        "{said}"
+    );
+    drop(silent);
+    // A jar held for long lets its owner go, which comes back to it.
+    let mut id = 2;
+    eventually("the call runs once the jar names its spyc", || {
+        id += 1;
+        create(&mut agents, id, "own").0
+    });
+    assert_eq!(
+        now(),
+        (only(), vec!["main".into(), "own".into()]),
+        "the outer repo's, then its own"
+    );
+}
+
+#[test]
+fn a_script_whose_jar_is_silent_never_acts_in_the_outer_project() {
+    let nested = spyc_in_a_pane(true);
+    a_script_whose_jar_is_silent_waits_for_it(&nested, &nested.script);
+}
+
+#[test]
+fn a_script_whose_jar_is_silent_never_acts_in_the_project_of_the_outer_session() {
+    let mut nested = nested(Starts::Tabs { jars: true }, true);
+    nested.outer_leaves();
+    a_script_whose_jar_is_silent_waits_for_it(&nested, &nested.script);
+}
+
+/// Codex passes no context file on.
+#[test]
+fn codex_in_a_script_whose_jar_is_silent_never_acts_in_the_outer_project() {
+    let nested = spyc_in_a_pane(true);
+    let env = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    a_script_whose_jar_is_silent_waits_for_it(&nested, &env);
+}
+
+/// Its jar has its pane's name, and its spyc says it holds the pane.
+#[test]
+fn an_agent_whose_jar_is_silent_acts_in_its_own_project() {
+    let nested = spyc_in_a_pane(true);
+    let _silent = Silent::the_jar_of(&nested.agent);
+    nested.acts_in_its_own_project(&nested.agent);
+}
+
+/// A program the script leaves running (`nohup`) outlives the script's jar. That jar
+/// can't say it isn't the outer pane's, so a new proxy of the program's acts nowhere.
+#[test]
+fn a_script_whose_jar_is_gone_never_acts_in_the_outer_project() {
+    let nested = spyc_in_a_pane(true);
+    let jar = given(&nested.script, "SPYC_JAR_SOCKET").expect("a jarred tab");
+    let pid = described(&jar, "pid").expect("premise: the jar answers");
+    let pid: i32 = pid.parse().unwrap();
+    kill(pid);
+    eventually("the jar has gone", || !alive(pid));
+    let codex = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    nested.acts_nowhere(&nested.script, "script");
+    nested.acts_nowhere(&codex, "codex");
 }
 
 /// Its own spyc has ended, and the outer one has the pane it names.

@@ -32,17 +32,16 @@ const FUNCTION: Rule = Rule {
     pins: &[
         ("src/app/actions.rs::App::apply_inner", 260),
         ("src/app/bootstrap.rs::App::new", 135),
-        ("src/app/effect/executor.rs::App::run_effects", 129),
+        ("src/app/effect/executor.rs::App::run_effects", 118),
         ("src/app/file_ops.rs::run_file_op", 130),
         (
             "src/app/key_dispatch/prompts.rs::App::handle_vi_prompt_key",
             133,
         ),
         ("src/app/mcp.rs::App::execute_mcp_command", 143),
-        ("src/app/pager_handler/file_view.rs::build_view_of", 151),
         (
             "src/app/pager_handler/motion.rs::App::handle_pager_motion",
-            196,
+            193,
         ),
         ("src/app/prompt.rs::App::dispatch_prompt", 120),
         ("src/app/render/overlays.rs::App::render_image_gallery", 129),
@@ -55,7 +54,7 @@ const FUNCTION: Rule = Rule {
         ("src/keymap/action/names.rs::action_from_name", 103),
         ("src/keymap/resolver/mod.rs::Resolver::feed", 386),
         ("src/lua/api.rs::install", 170),
-        ("src/mcp/protocol.rs::handle_tools_call", 306),
+        ("src/mcp/protocol.rs::handle_tools_call", 267),
         ("src/ui/markdown/renderer.rs::Renderer::start_tag", 135),
     ],
 };

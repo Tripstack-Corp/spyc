@@ -159,8 +159,10 @@ pub enum Action {
     PaneStartHeld,      // :start-held — start the tabs a copy of a session held
     PanePipeContent,    // ^W p — send file contents of selection to pane
     PanePipeInventory,  // ^W i — send file contents of inventory to pane
+    PaneSendHeld,       // ^a > — send the lines the active tab holds
+    PaneDropHeld,       // ^a Del — drop the lines the active tab holds
 
-    // Vertical (left/right) split — file panes labelled a/b.
+    // Vertical (left/right) split — columns a and b.
     VsplitToggle,       // ^s | / ^a | — open (a preview) or close the split
     VsplitToggleHeight, // ^s f / ^a f — flip an open split full-height ⇄ top-only
     VsplitFocusLeft,    // ^a a / ^a h — focus the left region (a)
@@ -286,6 +288,7 @@ impl Action {
                 | Self::PaneSendCtrlW
                 | Self::PanePipeContent
                 | Self::PanePipeInventory
+                | Self::PaneSendHeld
         )
     }
 
@@ -346,6 +349,8 @@ impl Action {
             | Self::PaneContextMenu
             | Self::PanePipeContent
             | Self::PanePipeInventory
+            | Self::PaneSendHeld
+            | Self::PaneDropHeld
             | Self::VsplitToggle
             | Self::VsplitToggleHeight
             | Self::VsplitFocusLeft
@@ -452,12 +457,12 @@ impl Action {
             Self::PaneRestartTab | Self::PaneStartHeld => self.describe_start_again(),
             Self::PaneForkTab => "fork pane tab's conversation",
             Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.describe_aside(),
-            Self::PanePipeContent => "pipe file contents to pane",
-            Self::PanePipeInventory => "pipe inventory contents to pane",
+            Self::PanePipeContent | Self::PanePipeInventory => self.describe_pipe(),
+            Self::PaneSendHeld | Self::PaneDropHeld => self.describe_held(),
             Self::VsplitToggle => "vertical split: open / close",
             Self::VsplitToggleHeight => "vertical split: full-height / top-only",
-            Self::VsplitFocusLeft => "focus left pane (a)",
-            Self::VsplitFocusRight => "focus right pane (b)",
+            Self::VsplitFocusLeft => "focus column a (left)",
+            Self::VsplitFocusRight => "focus column b (right)",
             Self::ToggleDim => "toggle dimming of the inactive pane",
             Self::OpenSecondCommander => "open a second file-commander (right column)",
             Self::CloseSecondCommander => "close the second file-commander",
@@ -618,8 +623,8 @@ impl Action {
             Self::PaneRestartTab | Self::PaneStartHeld => self.start_again_name(),
             Self::PaneForkTab => "pane_fork_tab",
             Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.tab_aside_name(),
-            Self::PanePipeContent => "pane_pipe_content",
-            Self::PanePipeInventory => "pane_pipe_inventory",
+            Self::PanePipeContent | Self::PanePipeInventory => self.pipe_name(),
+            Self::PaneSendHeld | Self::PaneDropHeld => self.held_name(),
             // Vertical split.
             Self::VsplitToggle => "vsplit_toggle",
             Self::VsplitToggleHeight => "vsplit_toggle_height",

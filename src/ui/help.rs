@@ -374,7 +374,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":skill",
-                "agent skill (claude, codex and agy skills dirs): status | update | remove | ask",
+                "agent skill (claude, codex and agy skills dirs): status | update [replace] | remove | ask",
             ),
             (
                 "^a +  ^a -",
@@ -389,8 +389,8 @@ const SECTIONS: &[Section] = &[
                 "^s f  ^a f",
                 "vertical split: flip height — full-height / top-only ([layout] vsplit_mode)",
             ),
-            ("^a a  ^a h", "focus the left file pane (a)"),
-            ("^a b  ^a l", "focus the right file pane (b)"),
+            ("^a a  ^a h", "focus column a (left)"),
+            ("^a b  ^a l", "focus column b (right)"),
             ("^a d", "toggle the fade on what lacks the keys"),
             ("^s n", "open a second file-commander (at PROJECT_HOME)"),
             ("^s x", "close the second file-commander"),
@@ -430,6 +430,11 @@ const SECTIONS: &[Section] = &[
             ("^a !", "go to the agent that needs you, in any project"),
             ("^a P", "pipe file contents of selection to pane"),
             ("^a i", "pipe inventory file contents to pane"),
+            (
+                "^a >",
+                "send the lines held for a shell that would run them",
+            ),
+            ("^a Del", "drop the lines held for a shell"),
             (
                 "^z",
                 "suspend/resume the pane's child (💤); shell ^z forwards as usual",
@@ -558,6 +563,27 @@ const SECTIONS: &[Section] = &[
                 "[b  ]b",
                 "(in pager) walk buffer history back/forward (chord)",
             ),
+            (
+                "O / Tab / < >",
+                "(in pager) the outline beside a markdown file: show or hide, to it and back, width",
+            ),
+        ],
+    },
+    Section {
+        title: "Claim marks (left of a row)",
+        rows: &[
+            (
+                "[=]",
+                "an agent claimed the file, or one in the folder (register_scope)",
+            ),
+            (
+                "[#]",
+                "several agents did; the status bar and the file's menu (.) say who",
+            ),
+            (
+                "[ ]",
+                "none did; the column stays while the project has an agent's tab",
+            ),
         ],
     },
     Section {
@@ -653,11 +679,12 @@ const SECTIONS: &[Section] = &[
 
 /// The sections whose rows a binding doesn't touch: another view's own keys,
 /// and rows that name no key.
-const NOT_THE_LISTS: [&str; 6] = [
+const NOT_THE_LISTS: [&str; 7] = [
     "Key tiers",
     "Inventory view (inside i)",
     "Pane default command (^a c)",
     "Capture mode (! / !!) — substitution & runtime keys",
+    "Claim marks (left of a row)",
     "Divider glyphs",
     "CLI Flags",
 ];

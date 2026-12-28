@@ -318,6 +318,17 @@ impl App {
             self.state.flash_info(format!("project {label} is open"));
             return;
         }
+        // Nothing says yet whether a tab caught starting ran a program.
+        let saved = &match self.as_its_starts_left_it(saved.clone()) {
+            Ok(saved) => saved,
+            Err(tab) => {
+                self.state.flash_error(format!(
+                    "project {label} not reopened: its tab {tab} is still being ended; try again \
+                     in a moment"
+                ));
+                return;
+            }
+        };
         let held = self.held_conversations();
         let jars: Vec<&Path> = (saved.tabs.iter())
             .filter_map(|t| t.jar_socket.as_deref())
@@ -478,10 +489,13 @@ impl App {
         let NewProject {
             dir,
             anchor,
-            config,
+            mut config,
             problem,
             repo,
         } = new;
+        for open in self.state.open_projects() {
+            config.pane.agent_hud_as_beside(&open.config.pane);
+        }
         let mut user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         self.install_lua_maps(&mut user_keymap);
         let left = state::Commander::unread_at(&dir, &config);
@@ -539,7 +553,10 @@ impl App {
             n => format!(" ({n} running)"),
         };
         let kind = PromptKind::CloseProject(id);
-        let asks = format!("close project '{label}'{count}?");
+        let mut asks = format!("close project '{label}'{count}?");
+        if let Some(held) = self.held_in_view() {
+            asks = format!("{asks} {held}");
+        }
         self.state.mode = Mode::Prompting(match unseen {
             None => Prompt::simple(kind, format!("{asks} [y/N] ")),
             Some(unseen) => {
@@ -575,6 +592,7 @@ impl App {
     ///   `Space j` to reopen ([`Self::closed_snapshot`]).
     pub(super) fn drop_project(&mut self, id: ProjectId) {
         let snapshot = self.closed_snapshot(id);
+        self.note_closed_starts(id);
         let ids: Vec<String> = self
             .runtime
             .every_tab_set()
@@ -597,6 +615,13 @@ impl App {
             "a project is dropped once the user is out of it"
         );
         let mut owners = HashSet::new();
+        let mut held = Vec::new();
+        for (_, tabs) in (self.runtime.every_tab_set()).filter(|(project, _)| *project == id) {
+            let tabs = tabs.tabs().iter();
+            held.extend(tabs.map(|t| (t.info.id.clone(), t.pane.held_bytes())));
+        }
+        // Said while the tabs are there to be named.
+        self.say_never_read(held);
         let closes = self.closes().clone();
         if let Some(mut project) = self.runtime.remove_project(id) {
             for answer in std::mem::take(&mut project.folder_answers) {

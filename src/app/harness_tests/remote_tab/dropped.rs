@@ -1,13 +1,13 @@
 //! A link to the host that drops, with keys typed as it does, and a stall that
-//! ends in a drop or is followed by another: the tab says so, no key is lost
-//! unsaid, and no program that may run there is ended unasked (#2182).
+//! ends in a drop or is followed by another: no key is lost unsaid or sent
+//! twice, and no program that may run there is ended unasked (#2182).
 
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 
 use spyc_jar::proto::{self, Msg, Role};
 
-use super::stall::{far_socket, jar_says, keeping, let_go, lines_in, taken_by_a_terminal, turn};
+use super::stall::{keeping, let_go, lines_in, turn};
 use super::*;
 
 /// What a gate does with the owner's hellos.
@@ -54,6 +54,11 @@ fn pass_on(near: UnixStream, there: &std::path::Path, hello: &Msg) {
         return;
     };
     let _ = proto::write_msg(&mut &far, hello);
+    carry_both(near, far);
+}
+
+/// Carry what `near` and `far` say to each other.
+pub(super) fn carry_both(near: UnixStream, far: UnixStream) {
     let ends = (near.try_clone(), far.try_clone());
     let (Ok(near_too), Ok(far_too)) = ends else {
         return;
@@ -75,7 +80,7 @@ fn pass_on(near: UnixStream, there: &std::path::Path, hello: &Msg) {
 fn says_dropped(app: &mut App) {
     eventually("the tab to say that its link dropped", || {
         turn(app);
-        shown(app).contains("dropped") && tabs(app).active().is_closed()
+        shown(app).contains("dropped") && !tabs(app).active().jarred()
     });
 }
 
@@ -116,53 +121,25 @@ fn asked_about(app: &mut App) {
     assert!(app.unread_input().is_some(), "^d no longer asks");
 }
 
-/// What the program has had once the jar let the dropped link go, nothing of
-/// `counted` a second time: the host may still have passed on some of it.
-/// Typed by a terminal there, so that whatever the next spyc sends shows.
-fn had_once_at_most(app: &mut App, typed: &std::path::Path, counted: &str) -> Vec<String> {
-    let socket = far_socket(app);
-    eventually("the jar to let the dropped link go", || {
-        jar_says(&socket, spyc_jar::state::OWNER_LEFT).is_some()
-    });
-    let (_reads, terminal) = taken_by_a_terminal(app, &socket);
-    let bytes = b"\rthere\r".to_vec();
-    terminal.send(&Msg::Input { bytes }).expect("typed there");
-    eventually("the program to have what was typed there", || {
-        lines_in(typed).last().is_some_and(|l| l == "there")
-    });
-    let had = lines_in(typed);
-    let of_counted = had[1..had.len() - 1].concat();
-    assert!(counted.starts_with(&of_counted), "sent twice: {had:?}");
-    had
+/// Go round the loop until the program's last line is `line`: what it had
+/// after `before`.
+fn has_come(scene: &Scene, app: &mut App, (pid, typed): &(i32, PathBuf), line: &str) -> String {
+    let mut patience = crate::patience::Patience::new(format!("the program to have {line:?}"));
+    while lines_in(typed).last().is_none_or(|l| l != line) {
+        turn(app);
+        let said = shown(app);
+        patience.tick(|| format!("it has {:?}, and the tab says {said:?}", lines_in(typed)));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(scene.start(1), *pid, "another copy was started");
+    lines_in(typed)[1..].join("\n")
 }
 
-/// The next spyc has the program, which had `had`, and never has more of what
-/// was typed meanwhile.
-fn had_only(scene: &Scene, mut app: App, (pid, typed): (i32, PathBuf), had: &[impl AsRef<str>]) {
-    let (manifest, _) = saved(&mut app);
-    std::mem::forget(app);
-    let mut next = scene.app();
-    next.restore_session(&manifest);
-    lands_jarred(&mut next);
-    type_into(&mut next, b"after\r");
-    eventually("the program to have what was typed after", || {
-        // Held until the replay's end is noted, and sent by the loop's next drain.
-        next.drain_pane_output();
-        lines_in(&typed)
-            .last()
-            .is_some_and(|l| l.ends_with("after"))
-    });
-    let had = had.iter().map(AsRef::as_ref);
-    let had: Vec<&str> = had.chain(["after"]).collect();
-    assert_eq!(lines_in(&typed), had);
-    assert_eq!(scene.start(1), pid, "another copy was started");
-    scene.close(&mut next);
-}
-
-/// A link that drops as keys are typed: the tab says so, and how many bytes
-/// may not have come, those sent and not answered for and those behind them.
+/// A link that drops as keys are typed: the tab is taken back by itself, and
+/// says how many bytes may not have come, those sent and not answered for. The
+/// ones behind them never went, and go once.
 #[test]
-fn keys_typed_as_the_link_drops_are_counted_and_asked_about() {
+fn keys_typed_as_the_link_drops_are_said_or_sent_once() {
     let Some(mut scene) = Scene::new("rt-drop") else {
         return;
     };
@@ -172,27 +149,27 @@ fn keys_typed_as_the_link_drops_are_counted_and_asked_about() {
         let program = keeping(scene, &mut app);
         // Nothing of what is typed now gets there.
         let link = scene.ssh.stall_link();
-        type_into(&mut app, b"one\r");
+        // An Enter goes alone, so what follows waits behind it.
+        type_into(&mut app, b"\r");
         eventually("the first to be on its way", || {
             tabs(&mut app).active().host.input_writing()
         });
         type_into(&mut app, b"two\r");
-        type_into(&mut app, b"x");
+        type_into(&mut app, b"x\r");
         scene.ssh.drop_link();
         // No process is left to let run again.
         std::mem::forget(link);
-        says_dropped(&mut app);
-        says(&mut app, "9 bytes of input may not have reached");
-        asked_about(&mut app);
-        had_only(scene, app, program, &["before"]);
+        says(&mut app, "1 byte of input may not have reached");
+        assert_eq!(has_come(scene, &mut app, &program, "x"), "two\nx");
+        scene.close(&mut app);
     });
 }
 
 /// A link that stands still until ssh gives it up drops: each byte typed
-/// meanwhile is counted, not only the first. As the host runs again it may pass
-/// them on, once: what is counted may not have come, and never goes again.
+/// meanwhile is said to be lost or comes once, in order, though the old link
+/// moves again later.
 #[test]
-fn keys_typed_in_a_stall_that_ends_in_a_drop_are_counted() {
+fn keys_typed_in_a_stall_that_ends_in_a_drop_are_said_or_sent_once() {
     let Some(scene) = Scene::new("rt-stall-drop") else {
         return;
     };
@@ -203,19 +180,26 @@ fn keys_typed_in_a_stall_that_ends_in_a_drop_are_counted() {
         for key in [b"o", b"n", b"e", b"\r"] {
             type_into(&mut app, key);
         }
-        says_dropped(&mut app);
-        says(&mut app, "4 bytes of input may not have reached");
-        asked_about(&mut app);
+        says(&mut app, "of input may not have reached");
+        let said = app.flash_text().unwrap_or_default().to_string();
+        let lost: usize = (said.split(' ').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no count in {said:?}"));
+        type_into(&mut app, b"after\r");
+        let had = has_come(scene, &mut app, &program, "after");
+        assert_eq!(had, "one\nafter"[lost..], "{lost} said to be lost");
         drop(link);
-        let had = had_once_at_most(&mut app, &program.1, "one");
-        had_only(scene, app, program, &had);
+        type_into(&mut app, b"last\r");
+        let had = has_come(scene, &mut app, &program, "last");
+        assert_eq!(had, "one\nafter\nlast"[lost..], "sent twice");
+        scene.close(&mut app);
     });
 }
 
 /// The link drops while a tab is being taken back after a stall: what was
-/// typed meanwhile is counted, and asked about while it waits too.
+/// typed meanwhile is asked about while it waits, and goes once.
 #[test]
-fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key_unsaid() {
+fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key() {
     let Some(mut scene) = Scene::new("rt-back-drop") else {
         return;
     };
@@ -236,18 +220,15 @@ fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key_unsaid() {
         assert_eq!(app.tab_to_move(""), None, ":detach tab doesn't say");
         assert_eq!(app.tab_to_move(""), Some(0), "it can never move");
         scene.ssh.drop_link();
-        says_dropped(&mut app);
-        says(&mut app, "5 bytes");
-        asks_as_out_of_reach(&mut app, "rt-back-drop");
-        asked_about(&mut app);
-        had_only(scene, app, program, &["before"]);
+        assert_eq!(has_come(scene, &mut app, &program, "held"), "held");
+        scene.close(&mut app);
     });
 }
 
-/// A key typed into a tab whose link has dropped goes nowhere: it says so,
-/// and the way back, and `^d` asks about it.
+/// A key typed into a tab whose host is away waits for it, `^d` and
+/// `:detach project` asking about it, and goes once the tab is back.
 #[test]
-fn a_key_typed_into_a_dropped_tab_is_said_not_to_go() {
+fn a_key_typed_into_a_tab_whose_host_is_away_is_kept() {
     let Some(scene) = Scene::new("rt-drop-key") else {
         return;
     };
@@ -257,19 +238,58 @@ fn a_key_typed_into_a_dropped_tab_is_said_not_to_go() {
         eventually("the jar to have what was typed", || {
             !tabs(&mut app).active().host.input_writing()
         });
-        scene.ssh.drop_link();
+        scene.unreachable();
         says_dropped(&mut app);
         assert_eq!(app.unread_input(), None, "nothing was typed since");
         app.set_pane_focus(true);
         app.snapshot_pane_routing();
-        app.handle_key(key('k')).expect("a key");
+        let effects = app.handle_key(key('k')).expect("a key");
+        super::super::process_cwd::run(&mut app, effects);
         let said = app.flash_text().unwrap_or_default().to_string();
-        assert!(
-            said.contains("not sent") && said.contains("spyc attach"),
-            "{said:?}"
-        );
+        assert!(!said.contains("not sent"), "{said:?}");
         asked_about(&mut app);
-        had_only(scene, app, program, &["before"]);
+        scene.note_way(None, &[]);
+        type_into(&mut app, b"\r");
+        assert_eq!(has_come(scene, &mut app, &program, "k"), "k");
+        scene.close(&mut app);
+    });
+}
+
+/// The link drops before a tab's program has had what was typed as it started:
+/// that isn't said to be lost, is asked about, and wakes the loop for nothing
+/// meanwhile. It goes to the same program, once, after the tab is back.
+#[test]
+fn what_a_started_tab_holds_as_its_link_drops_goes_once_it_is_back() {
+    let Some(scene) = Scene::new("rt-drop-early") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let typed = scene.dir.path().join("typed");
+        let tee = format!("exec tee {}", typed.display());
+        let program = scene.noting().replace("exec cat", &tee);
+        let effects = app.dispatch_command(&format!("tab @{} {program}", scene.name));
+        assert!(effects.is_empty(), "{effects:?}");
+        // Lines wait until the program asks for marks, which `tee` never does.
+        crate::app::harness_tests::jar_paste::paste(&mut app, "a\nb\n");
+        land(&mut app);
+        assert!(tabs(&mut app).active().holds_input(), "premise: it waits");
+        let program = (scene.start(1), typed);
+        app.state.flash = None;
+        scene.unreachable();
+        says_dropped(&mut app);
+        let said = app.flash_text().unwrap_or_default();
+        assert!(!said.contains("wasn't sent"), "{said:?}");
+        assert_eq!(tabs(&mut app).active().held_until(), None, "a wake");
+        asked_about(&mut app);
+        scene.note_way(None, &[]);
+        lands_jarred(&mut app);
+        assert!(tabs(&mut app).active().holds_input(), "it waits no more");
+        tabs(&mut app).active_mut().early_wait_ends();
+        type_into(&mut app, b"after\r");
+        assert_eq!(has_come(scene, &mut app, &program, "after"), "b\nafter");
+        assert_eq!(lines_in(&program.1)[0], "a");
+        scene.close(&mut app);
     });
 }
 
@@ -317,7 +337,7 @@ fn closing_a_dropped_tab_asks_as_its_program_may_run() {
     scene.run(|scene| {
         let mut app = scene.app();
         let pid = scene.tab(&mut app);
-        scene.ssh.drop_link();
+        scene.unreachable();
         says_dropped(&mut app);
         app.close_active_tab();
         let Mode::Prompting(asked) = &app.state.mode else {
@@ -341,6 +361,12 @@ fn closing_a_dropped_tab_asks_as_its_program_may_run() {
         assert!(app.unseen_in_view().is_some(), "Space x doesn't ask");
         asks_as_out_of_reach(&mut app, "rt-drop-close");
         app.close_active_tab();
+        scene.note_way(None, &[]);
+        eventually("the host to be connected", || {
+            crate::remote::ssh::hosts()
+                .connected("rt-drop-close")
+                .is_some()
+        });
         answer(&mut app, 'y');
         let closed = app.runtime.project().pane_tabs.is_none();
         assert!(closed, "`y` closed nothing: {:?}", app.flash_text());
@@ -366,7 +392,9 @@ fn a_quit_in_a_stall_is_left_by_ctrl_c() {
         let closes = app.closes().clone();
         let interrupts = Arc::clone(&app.runtime.handover_state.interrupts);
         let ctrl_c = std::thread::spawn(move || {
-            eventually("the quit to wait for the host", || closes.any_far());
+            eventually("the quit to wait for the host", || {
+                !closes.hosts().is_empty()
+            });
             interrupts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
         app.run_teardown();

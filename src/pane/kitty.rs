@@ -59,7 +59,7 @@ impl Pane {
     /// Whether a taken-back tab's keys wait on its jar's answer: one awaited,
     /// or come but not yet applied to flags that are off until the replay
     /// brings them.
-    pub(super) const fn kitty_answer_pending(&self) -> bool {
+    pub(crate) const fn kitty_answer_pending(&self) -> bool {
         self.kitty_owner_asked.is_some() || self.kitty_owner_named.is_some()
     }
 
@@ -87,7 +87,7 @@ impl Pane {
                 Err(TryRecvError::Disconnected) => {
                     self.kitty_owner_named = Some(Answer(None));
                     self.kitty_owner_asked = None;
-                    if !self.held_input.0.is_empty() {
+                    if !self.held_input.held.is_empty() {
                         self.kitty_note = Some(
                             "its jar didn't say in time who turned the kitty keyboard flags on; \
                              what was typed meanwhile went by the program in front"

@@ -305,7 +305,7 @@ fn the_send_pass_says_what_a_gone_jar_never_took() {
         assert!(
             said.lines()
                 .any(|l| l.starts_with("spyc: the capture's jar never took")
-                    && l.contains("not sent")),
+                    && l.contains("word that its program's end was seen")),
             "nothing said of what the jar never took: {said:?}"
         );
     });
@@ -418,7 +418,7 @@ fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
             stderr
                 .lines()
                 .any(|l| l.starts_with("spyc: the capture's jar never took")
-                    && l.contains("not sent")),
+                    && l.contains("word that its program's end was seen")),
             "a {how} didn't say on standard error what the jar never took: {stderr:?}"
         );
     }
@@ -516,12 +516,7 @@ fn the_send_pass_names_no_acknowledgement_or_upgrade_a_jar_never_took() {
         let mut said = Vec::new();
         app.send_each_jar_its_queue(&mut said);
         let said = String::from_utf8(said).expect("what is said is text");
-        assert!(said.contains("never took"), "premise: {said:?}");
-        for (what, kind) in [("an acknowledgement", ack), ("an upgrade", upgrade)] {
-            assert!(
-                !said.contains(&format!("kind {kind} ")),
-                "{what} was named as something the jar never took: {said:?}"
-            );
-        }
+        // The filler, names, and neither of the two.
+        assert_eq!(said, "spyc: the capture's jar never took a new name\n");
     });
 }

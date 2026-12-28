@@ -46,6 +46,9 @@ pub(super) fn lacks_its_codex_home(info: &TabInfo) -> bool {
     info.far.is_none() && info.codex_home.is_none() && crate::agent::detect(cmd).kind() == codex
 }
 
+/// What needs a tab says when the pane has none.
+pub(super) const NO_PANE: &str = "no pane open (^a c opens one)";
+
 impl App {
     /// [`needs_live_child_confirm`] over a snapshot of the active tab. False
     /// when there is no pane at all.
@@ -119,13 +122,19 @@ impl App {
 
     /// What a key typed to the active tab, which has exited, flashes. A restart
     /// is refused beside a program whose end wasn't seen while it may run
-    /// (#1851), so it is promised outright only once that end was (#2571).
+    /// (#1851), so it is promised outright only once that end was, and not at
+    /// all when neither a program nor a jar is there to look for (#2571).
     pub(super) fn exited_hint(&self) -> &'static str {
         use crate::pane::earlier::Earlier;
         let tabs = self.runtime.project().pane_tabs.as_ref();
         match tabs.map(|t| t.active().earlier()) {
             None | Some(Earlier::None | Earlier::Ended) => {
                 "pane exited — `^a R` to restart, `^a x` to close"
+            }
+            Some(Earlier::Unknown { .. } | Earlier::Starting { .. })
+                if tabs.is_some_and(|t| self.held_jar_of(t.active_index()).is_none()) =>
+            {
+                "pane exited — it can't be restarted: nothing names the program it had; `^a x` closes it"
             }
             Some(_) => {
                 "pane exited — `^a R` restarts it once its program has ended, `^a x` closes it"
@@ -157,12 +166,14 @@ impl App {
     /// instead (`fullscreen_tab_if_list_zoomed`), as `^a c` does.
     pub(super) fn go_to_tab(&mut self, pick: impl FnOnce(&mut PaneTabs)) {
         self.stash_scrollback_pager_to_active_tab();
+        let held = self.held_before_a_switch();
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
             pick(tabs);
             self.state.active_project_mut().focus = state::Focus::Pane;
         }
         self.fullscreen_tab_if_list_zoomed();
         self.restore_active_tab_scrollback_pager();
+        self.say_held_after_a_switch(held);
         self.view.needs_full_repaint = true;
     }
 
@@ -418,7 +429,7 @@ impl App {
                 self.state.active_project_mut().focus = state::Focus::Pane;
                 self.state.flash_hint(format!(
                     "pane: {} (^W k for list)",
-                    spyc_jar::clean::shown_name(cmd)
+                    super::capture_starts::at_quit::shown(cmd)
                 ));
                 self.put_in_slot(TabEntry::new(p, info), slot);
                 self.note_tab_start(&pane_id, cmd, restoring);
@@ -437,11 +448,16 @@ impl App {
     /// Give the active project the tab `entry`, in `slot`.
     pub(super) fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
         let closes = self.closes().clone();
+        let mut held = 0;
         match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
-            (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry, &closes),
+            (Some(tabs), TabSlot::Replace(idx)) => {
+                held = tabs.tabs().get(idx).map_or(0, |e| e.pane.held_bytes());
+                tabs.replace_at(idx, entry, &closes);
+            }
             (Some(tabs), TabSlot::Append) => tabs.push(entry),
             (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
         }
+        self.say_never_sent(held);
     }
 
     /// `^z` toggle for the active bottom pane: suspend it with `SIGSTOP` or
@@ -563,7 +579,7 @@ impl App {
     pub fn close_active_tab(&mut self) {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
-            let question = format!("close running tab '{label}'? [y/N] ");
+            let question = self.naming_held_lines(format!("close running tab '{label}'? [y/N] "));
             self.ask_of_active_tab(Prompt::simple(PromptKind::ClosePane, question));
             return;
         }
@@ -630,6 +646,8 @@ impl App {
             .pane_tabs
             .as_ref()
             .and_then(|t| t.active().restart_told_to_end());
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let held = tabs.map_or(0, |t| t.active().held_bytes());
         let closes = self.closes().clone();
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && !tabs.close_active(&closes)
@@ -640,6 +658,7 @@ impl App {
             self.view.needs_full_repaint = true;
             self.state.flash_info("pane: last tab closed");
         }
+        self.say_never_sent(held);
         if let Some(socket) = told {
             self.state.flash_info(format!(
                 "pane: tab closed: {}",
@@ -682,6 +701,7 @@ impl App {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
             let question = self.restart_question(&label);
+            let question = self.naming_held_lines(question);
             self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
             return;
         }

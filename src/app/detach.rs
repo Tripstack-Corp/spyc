@@ -697,8 +697,8 @@ impl App {
         };
         self.release_jars(saved.clone(), released);
         // Every thread but this one ends with the `exec` or the exit below.
-        self.end_closed_starts(leaving);
-        self.see_closes_out(leaving);
+        self.end_copies();
+        self.see_closed_out(leaving);
         self.end_remote_hosts();
         self.close_event_log();
         if *in_place {
@@ -761,6 +761,7 @@ impl App {
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
         self.wait_for_reads(&mut std::io::stderr());
+        self.say_resumes_left();
         // One jar at a time, its queue sent and its connection ended before
         // the next's, under one deadline: each `released` point has let one
         // more jar go. A capture's jar goes with the others, and the session's

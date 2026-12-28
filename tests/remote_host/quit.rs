@@ -32,6 +32,9 @@ mod moved_tab;
 #[path = "as_a_master_starts.rs"]
 mod as_a_master_starts;
 
+#[path = "joined.rs"]
+mod joined;
+
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[6n", b"\x1b[1;1R"),
@@ -86,11 +89,15 @@ impl Spyc {
     ) -> Self {
         let home = root.join("home");
         std::fs::create_dir_all(&home).expect("spyc's home");
-        fork_lock::write_file(
+        let (settings, named) = (
             home.join(".spycrc.toml"),
             "[remote.hosts]\nfar = \"spyc-test-remote\"\n",
-        )
-        .expect("spyc's configuration");
+        );
+        // Written once: a write empties it first, and a spyc that an earlier one
+        // started may be reading it.
+        if std::fs::read_to_string(&settings).ok().as_deref() != Some(named) {
+            fork_lock::write_file(&settings, named).expect("spyc's configuration");
+        }
         let mut client = host.client();
         if !lines.is_empty() {
             let at = client

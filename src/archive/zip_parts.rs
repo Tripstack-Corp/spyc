@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufRead as _, BufReader, BufWriter, Read, Seek as _, SeekFrom, Write as _};
+use std::io::{BufRead as _, BufReader, BufWriter, Cursor, Read, Seek as _, SeekFrom, Write as _};
 use std::ops::Range;
 use std::os::unix::fs::FileExt as _;
 
@@ -39,8 +39,14 @@ const IS_UTF8: u16 = 1 << 11;
 /// The longest run of zeros between members that is looked at: more is data.
 const PADDING: u64 = 64 * 1024;
 
+/// Some programs end a zip with one, and every reader of the zip has passed over
+/// it. So it is carried across: that costs nothing, and leaves nothing to say.
+const NEWLINE: &[u8] = b"\n";
+
 /// What a write says when the file isn't what it was as the write began.
 const CHANGED: &str = "the zip has changed";
+
+const NO_RECORD: &str = "a new member has no record";
 
 const fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
@@ -236,6 +242,9 @@ pub struct ZipParts {
     pub damaged: usize,
     /// There are bytes that belong to no member and to no part of the zip.
     pub unlisted: bool,
+    /// What follows the end of the zip, and a write puts there again: nothing, or
+    /// [`NEWLINE`].
+    after: &'static [u8],
 }
 
 impl ZipParts {
@@ -260,7 +269,9 @@ impl ZipParts {
             at += record.0.len() as u64;
         }
         out.damaged += names.len().saturating_sub(zip.len());
-        out.unlisted = !ends_at(file, at)? || (out.damaged == 0 && out.has_gap(file, start));
+        let after = after_end(file, at)?;
+        out.unlisted = after.is_none() || (out.damaged == 0 && out.has_gap(file, start));
+        out.after = after.unwrap_or_default();
         Ok(out)
     }
 
@@ -357,15 +368,16 @@ fn has_data(file: &File, range: Range<u64>) -> bool {
     }
 }
 
-/// Whether a directory that stops at `at` is followed by the end of a zip, with
-/// its comment, and by nothing else but filling: `bsdtar` ends a zip it writes to
-/// a pipe with zeros.
-fn ends_at(file: &File, mut at: u64) -> std::io::Result<bool> {
+/// What a write is to put after the end of the zip that follows a directory which
+/// stops at `at`, comment and all. Filling is nothing: `bsdtar` ends a zip it
+/// writes to a pipe with zeros. `None` when that isn't the end of a zip, or
+/// something else follows it.
+fn after_end(file: &File, mut at: u64) -> std::io::Result<Option<&'static [u8]>> {
     let wide = bytes_at(file, at, 56);
     if wide.starts_with(END64) {
         // More than the fixed fields is data for some program.
         if wide.get(4..12) != Some(&44u64.to_le_bytes()) {
-            return Ok(false);
+            return Ok(None);
         }
         at += 56;
     }
@@ -374,14 +386,20 @@ fn ends_at(file: &File, mut at: u64) -> std::io::Result<bool> {
     }
     let end = bytes_at(file, at, END_LEN);
     if end.len() < END_LEN || !end.starts_with(END) {
-        return Ok(false);
+        return Ok(None);
     }
     let to = at + END_LEN as u64 + u64::from(u16_at(&end, 20));
     let size = file.metadata()?.len();
-    Ok(to <= size && !has_data(file, to..size))
+    if to > size {
+        return Ok(None);
+    }
+    if bytes_at(file, to, NEWLINE.len() + 1) == NEWLINE {
+        return Ok(Some(NEWLINE));
+    }
+    Ok((!has_data(file, to..size)).then_some(&[]))
 }
 
-/// A zip being written: the members carried across first, then the new ones.
+/// A zip being written, a member after the other.
 pub struct NewZip {
     out: BufWriter<File>,
     at: u64,
@@ -443,7 +461,33 @@ impl NewZip {
         Ok(())
     }
 
-    /// Put the members `add` writes after those carried across.
+    /// [`Self::with_new`], the members made in memory first: for small ones, of
+    /// which there may be thousands between members carried across. The file is
+    /// only written on, never read back or cut.
+    pub fn add_small(
+        &mut self,
+        add: impl FnOnce(&mut zip::ZipWriter<Cursor<Vec<u8>>>) -> Result<()>,
+    ) -> Result<()> {
+        let mut new = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        add(&mut new)?;
+        let new = new.finish_into_readable()?;
+        let start = usize::try_from(new.central_directory_start())?;
+        let count = new.len();
+        let bytes = new.into_inner().into_inner();
+        let (stored, mut directory) = bytes.split_at(start);
+        for _ in 0..count {
+            let mut record = Record::next(&mut directory).context(NO_RECORD)?;
+            let [.., at] = record.numbers().context(NO_RECORD)?;
+            record.move_to(self.at + at)?;
+            self.directory.extend(record.0);
+            self.members += 1;
+        }
+        self.out.write_all(stored)?;
+        self.at += stored.len() as u64;
+        Ok(())
+    }
+
+    /// Put the members `add` writes after those there are.
     pub fn with_new(
         mut self,
         add: impl FnOnce(&mut zip::ZipWriter<File>) -> Result<()>,
@@ -466,7 +510,7 @@ impl NewZip {
             at: start,
         });
         for _ in 0..count {
-            let record = Record::next(&mut from).context("a new member has no record")?;
+            let record = Record::next(&mut from).context(NO_RECORD)?;
             self.directory.extend(record.0);
             self.members += 1;
         }
@@ -478,12 +522,14 @@ impl NewZip {
         Ok(self)
     }
 
-    /// Write the directory and the zip's `comment`.
-    pub fn finish(mut self, comment: &[u8]) -> Result<()> {
+    /// Write the directory, the zip's `comment` and what followed the end of the
+    /// zip with the members `parts`.
+    pub fn finish(mut self, comment: &[u8], parts: &ZipParts) -> Result<()> {
         let size = self.directory.len() as u64;
         self.out.write_all(&self.directory)?;
         self.out
             .write_all(&end(self.members, size, self.at, comment)?)?;
+        self.out.write_all(parts.after)?;
         self.out.flush()?;
         Ok(())
     }

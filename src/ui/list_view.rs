@@ -7,13 +7,18 @@
 //! the screen the remainder paginates.
 //!
 //! Each column's width is the longest display string in that column plus
-//! the 2-char marker prefix, so one long filename only widens its own
+//! the marker prefix, so one long filename only widens its own
 //! column. Column widths are computed per page.
+//!
+//! The marker prefix is Git's pair of cells, and left of it one for the mark of
+//! a file an agent claimed (#2443), there only while the list has marks to
+//! show or may get some (`app::claimed_files`): [`gutter`] is its width, for the
+//! grid, the pages and the hit-test alike.
 
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     widgets::Widget,
 };
 
@@ -91,8 +96,19 @@ pub struct Row {
     pub pending_delete: bool,
 }
 
+/// Whose claim a row is marked with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimMark {
+    One,
+    Several,
+}
+
 pub struct ListView<'a> {
     pub rows: &'a [Row],
+    /// Each row's claim mark, an empty slice when no row has one; `None` for a
+    /// list without the marks' cell. Beside the rows rather than in them, as claims
+    /// change without the listing.
+    pub claims: Option<&'a [Option<ClaimMark>]>,
     pub cursor: usize,
     pub view_top: usize,
     pub empty_marker: bool,
@@ -112,7 +128,7 @@ pub struct ListView<'a> {
 pub struct Grid {
     pub cols: u16,
     pub rows: u16,
-    /// Width of each column (includes the 2-char marker prefix).
+    /// Width of each column (includes the marker prefix).
     pub col_widths: Vec<u16>,
 }
 
@@ -153,6 +169,37 @@ pub struct PageSpan {
     pub next: (usize, usize),
 }
 
+impl PageSpan {
+    /// The row after the page's last, in a list of `len` rows.
+    const fn end(&self, len: usize) -> usize {
+        match self.next.0 {
+            0 => len,
+            next => next,
+        }
+    }
+
+    /// Whether this page, of a list of `len` rows cut anew, can be shown for
+    /// `turned`, the one the user turned to from `was`: it is on the same side
+    /// of that and, where `turned` meets it, passes no name between them by. The
+    /// first page after the last is the list's start either way; in a list of two
+    /// pages it is the one before as well.
+    pub fn can_stand_for(&self, turned: &Self, was: &Self, len: usize) -> bool {
+        if turned.start == 0 && was.next.0 == 0 && self.start != 0 {
+            return false;
+        }
+        let down = turned.start > was.start;
+        let meets = |page: &Self| {
+            if down {
+                page.start <= was.end(len)
+            } else {
+                page.end(len) >= was.start
+            }
+        };
+        let same_side = self.start.cmp(&was.start) == turned.start.cmp(&was.start);
+        same_side && (meets(self) || !meets(turned))
+    }
+}
+
 /// Where the listing's fixed pages start. The first starts at row 0 and each
 /// starts where the one before it ends. A page holds as many columns as fit,
 /// and a column is as wide as its longest name, so pages differ in length and
@@ -162,8 +209,9 @@ pub struct PageSpan {
 /// runs once per listing and list size, and only as far as it is asked.
 #[derive(Debug, Default)]
 pub struct Pages {
-    /// The rows' generation and the list's rect the starts were measured for.
-    key: Option<(u64, Rect)>,
+    /// The rows' generation, the list's rect and the marker prefix's width the
+    /// starts were measured for.
+    key: Option<(u64, Rect, u16)>,
     /// Ascending, from 0.
     starts: Vec<usize>,
     /// Where the last measured page ends.
@@ -172,11 +220,19 @@ pub struct Pages {
 
 impl Pages {
     /// The page holding `index`, with its neighbours. `generation` names the
-    /// rows: a new one, or a new `area`, restarts the walk.
-    pub fn around(&mut self, rows: &[Row], area: Rect, generation: u64, index: usize) -> PageSpan {
-        if self.key != Some((generation, area)) {
+    /// rows: a new one, or a new `area` or `marker_w`, restarts the walk.
+    pub fn around(
+        &mut self,
+        rows: &[Row],
+        marker_w: u16,
+        area: Rect,
+        generation: u64,
+        index: usize,
+    ) -> PageSpan {
+        let key = Some((generation, area, marker_w));
+        if self.key != key {
             *self = Self {
-                key: Some((generation, area)),
+                key,
                 ..Self::default()
             };
         }
@@ -185,10 +241,10 @@ impl Pages {
             return PageSpan::default();
         }
         let index = index.min(len - 1);
-        self.measure_while(rows, area, |pages| pages.end <= index);
+        self.measure_while(rows, marker_w, area, |pages| pages.end <= index);
         let k = self.starts.partition_point(|&s| s <= index) - 1;
         // The page after: the next one, or the first from the last.
-        self.measure_while(rows, area, |pages| pages.starts.len() <= k + 1);
+        self.measure_while(rows, marker_w, area, |pages| pages.starts.len() <= k + 1);
         let next = if k + 1 < self.starts.len() {
             self.page(k + 1)
         } else {
@@ -208,11 +264,17 @@ impl Pages {
     }
 
     /// Measure pages, one after another, while `more` holds and rows remain.
-    fn measure_while(&mut self, rows: &[Row], area: Rect, more: impl Fn(&Self) -> bool) {
+    fn measure_while(
+        &mut self,
+        rows: &[Row],
+        marker_w: u16,
+        area: Rect,
+        more: impl Fn(&Self) -> bool,
+    ) {
         while self.end < rows.len() && more(self) {
             let start = self.end;
             // `grid_at` always yields at least one row-tall column, so this ends.
-            let len = grid_at(rows, start, area).items_per_page();
+            let len = grid_at(rows, marker_w, start, area).items_per_page();
             self.starts.push(start);
             self.end = (start + len).min(rows.len());
         }
@@ -248,8 +310,21 @@ impl Grid {
 }
 
 const COL_GAP: u16 = 2;
+/// The marker prefix's cells for Git's pair, a pick or a take.
 const MARKER_W: u16 = 2;
+/// And for a claim's mark.
+const CLAIM_W: u16 = 1;
 const MIN_NAME_WIDTH: u16 = 8;
+
+/// The width of the marker prefix of a list `width` wide, with the cell of the
+/// claims' marks or without. One too narrow for a short name beside it has none.
+pub const fn gutter(claims: bool, width: u16) -> u16 {
+    if !claims || width < CLAIM_W + MARKER_W + MIN_NAME_WIDTH {
+        MARKER_W
+    } else {
+        CLAIM_W + MARKER_W
+    }
+}
 
 impl ListView<'_> {
     /// Map a pointer position to the row index under it, or `None` when it names
@@ -287,8 +362,51 @@ impl ListView<'_> {
 
     /// Compute the grid for the page that starts at `self.view_top`.
     pub fn grid(&self, area: Rect) -> Grid {
-        grid_at(self.rows, self.view_top, area)
+        let marker_w = gutter(self.claims.is_some(), area.width);
+        grid_at(self.rows, marker_w, self.view_top, area)
     }
+    /// The pair of cells left of `row`'s name. A pick or a take overrides
+    /// Git's, whose two each carry a style of their own, so
+    /// green-staged-vs-amber-unstaged is legible at a glance.
+    fn markers(&self, row: &Row) -> [(char, Style); 2] {
+        let one = |mark, style| [(mark, style), (' ', style)];
+        if row.picked {
+            one('*', self.theme.pick_style())
+        } else if row.taken {
+            one('+', self.theme.take_style())
+        } else {
+            git_marker_pair(row.git_status, self.theme)
+        }
+    }
+
+    /// The cell of a row's claim mark. No colour tells the two marks apart
+    /// where there is none, and neither is Git's, a pick's or a take's. On a
+    /// row with a `bar`, which may be of the mark's own colour, it has the
+    /// name's.
+    fn claim_glyph(&self, claim: Option<ClaimMark>, bar: bool) -> (&'static str, Style) {
+        let (mark, style, colour) = match claim {
+            None => return (" ", Style::default()),
+            Some(ClaimMark::One) => ("=", Style::default(), self.theme.status_user),
+            Some(ClaimMark::Several) => {
+                let bold = Style::default().add_modifier(Modifier::BOLD);
+                ("#", bold, self.theme.cursor_bg)
+            }
+        };
+        let colour = if bar { self.theme.cursor_fg } else { colour };
+        (mark, style.fg(colour))
+    }
+
+    /// `style`, a mark's, for a row whose bar is `bar`: in the name's colour
+    /// where its own is the bar's, as a deletion's and a conflict's are the
+    /// cursor's. The character says what it is.
+    fn seen_on(&self, bar: Option<Color>, style: Style) -> Style {
+        if bar.is_some() && style.fg == bar {
+            style.fg(self.theme.cursor_fg)
+        } else {
+            style
+        }
+    }
+
     /// The bar a row gets: its background and modifiers, or `None`
     /// for a plain row. The cursor row forces the bright bar bg + fg over both
     /// marker cells and the filename; DIM doesn't apply to it, and
@@ -304,7 +422,7 @@ impl ListView<'_> {
         pending_delete: bool,
         selected: bool,
         highlighted: bool,
-    ) -> (Option<ratatui::style::Color>, Modifier) {
+    ) -> (Option<Color>, Modifier) {
         if pending_delete {
             let bold = Modifier::BOLD.union(self.theme.mono_underline());
             (Some(self.theme.delete_warning), bold)
@@ -339,7 +457,7 @@ impl ListView<'_> {
 
 /// The grid for the page starting at `view_top`: the one geometry the
 /// renderer, the hit-test and the page walk ([`Pages`]) all derive.
-pub fn grid_at(rows: &[Row], view_top: usize, area: Rect) -> Grid {
+pub fn grid_at(rows: &[Row], marker_w: u16, view_top: usize, area: Rect) -> Grid {
     let height = area.height.max(1) as usize;
     let width = area.width as usize;
 
@@ -347,7 +465,7 @@ pub fn grid_at(rows: &[Row], view_top: usize, area: Rect) -> Grid {
         return Grid {
             cols: 1,
             rows: height as u16,
-            col_widths: vec![MIN_NAME_WIDTH + MARKER_W],
+            col_widths: vec![MIN_NAME_WIDTH + marker_w],
         };
     }
 
@@ -384,7 +502,7 @@ pub fn grid_at(rows: &[Row], view_top: usize, area: Rect) -> Grid {
         if start >= count {
             break;
         }
-        let col_w = col_max_width(col_idx) + MARKER_W as usize;
+        let col_w = col_max_width(col_idx) + marker_w as usize;
         let addition = col_w + if col_idx > 0 { COL_GAP as usize } else { 0 };
         if total + addition > width {
             break;
@@ -398,7 +516,7 @@ pub fn grid_at(rows: &[Row], view_top: usize, area: Rect) -> Grid {
         // measured from the first column's rows only (what's drawn), not
         // the whole tail.
         let widest = col_max_width(0).max(MIN_NAME_WIDTH as usize);
-        col_widths.push((widest + MARKER_W as usize).min(width.max(1)) as u16);
+        col_widths.push((widest + marker_w as usize).min(width.max(1)) as u16);
         col_idx = 1;
     }
     Grid {
@@ -424,6 +542,7 @@ impl Widget for ListView<'_> {
             return;
         }
 
+        let marker_w = gutter(self.claims.is_some(), area.width);
         let grid = self.grid(area);
         let x_offsets = grid.col_x_offsets(COL_GAP);
         let rows_per_col = grid.rows as usize;
@@ -455,25 +574,6 @@ impl Widget for ListView<'_> {
             let x = area.x + x_offsets[col_idx];
             let y = area.y + row_idx as u16;
 
-            // Pick / take override the git pair entirely (single-char
-            // marker + space). Otherwise we render the staged + unstaged
-            // pair from `git_marker_pair`, with each char carrying its
-            // own style so green-staged-vs-amber-unstaged is legible at
-            // a glance.
-            let (chars_styles, single_marker) = if row.picked {
-                (
-                    [(' ', Style::default()); 2],
-                    Some(('*', self.theme.pick_style())),
-                )
-            } else if row.taken {
-                (
-                    [(' ', Style::default()); 2],
-                    Some(('+', self.theme.take_style())),
-                )
-            } else {
-                (git_marker_pair(row.git_status, self.theme), None)
-            };
-
             let name_style = row_style(row.kind, row.git_status, self.theme);
             let abs_idx = start + i;
             let highlighted = abs_idx == self.cursor;
@@ -492,17 +592,17 @@ impl Widget for ListView<'_> {
                 }
             };
 
-            // Marker cells: two chars, two independent styles.
-            if let Some((marker, marker_style)) = single_marker {
-                // Pick / take: write the single char + a space.
-                let style = apply_row_style(marker_style);
-                buf.set_string(x, y, format!("{marker} "), style);
-            } else {
-                let [(c0, s0), (c1, s1)] = chars_styles;
-                let s0 = apply_row_style(s0);
-                let s1 = apply_row_style(s1);
-                buf.set_string(x, y, c0.to_string(), s0);
-                buf.set_string(x + 1, y, c1.to_string(), s1);
+            if marker_w > MARKER_W {
+                let claims = self.claims.unwrap_or_default();
+                let claim = claims.get(abs_idx).copied().flatten();
+                let bar = highlighted || row.pending_delete;
+                let (mark, style) = self.claim_glyph(claim, bar);
+                buf.set_string(x, y, mark, apply_row_style(style));
+            }
+            let git_x = x + marker_w - MARKER_W;
+            for (i, (mark, style)) in (0..).zip(self.markers(row)) {
+                let style = self.seen_on(cursor_bg, style);
+                buf.set_string(git_x + i, y, mark.to_string(), apply_row_style(style));
             }
 
             let final_name_style = if highlighted || row.pending_delete {
@@ -518,7 +618,7 @@ impl Widget for ListView<'_> {
                 apply_row_style(name_style)
             };
 
-            let name_w = cell_w.saturating_sub(MARKER_W) as usize;
+            let name_w = cell_w.saturating_sub(marker_w) as usize;
             let drawn = super::display_truncate(&row.display, name_w);
             let drawn_w = super::display_width(drawn) as u16;
             // A git-deleted "ghost" row (the file is gone from disk) strikes
@@ -530,9 +630,9 @@ impl Widget for ListView<'_> {
             } else {
                 final_name_style
             };
-            buf.set_string(x + MARKER_W, y, drawn, drawn_style);
+            buf.set_string(x + marker_w, y, drawn, drawn_style);
 
-            let used = MARKER_W + drawn_w;
+            let used = marker_w + drawn_w;
             if used < cell_w {
                 let pad: String = " ".repeat((cell_w - used) as usize);
                 buf.set_string(x + used, y, &pad, final_name_style);
@@ -619,6 +719,7 @@ mod tests {
                 let mut buf = Buffer::empty(Rect::new(0, 0, 20, buffer_h));
                 ListView {
                     rows,
+                    claims: None,
                     cursor: 0,
                     view_top: 0,
                     empty_marker,
@@ -652,6 +753,7 @@ mod tests {
         let rows: Vec<Row> = names.iter().map(|n| row(n)).collect();
         let lv = ListView {
             rows: &rows,
+            claims: None,
             cursor: 0,
             view_top: 0,
             empty_marker: false,
@@ -688,7 +790,7 @@ mod tests {
     fn pages_are_counted_from_the_top_and_wrap() {
         let rows = uneven();
         let mut pages = Pages::default();
-        let mut span = |i| pages.around(&rows, UNEVEN_AREA, 0, i);
+        let mut span = |i| pages.around(&rows, MARKER_W, UNEVEN_AREA, 0, i);
         let page = |start, prev, next| PageSpan { start, prev, next };
         assert_eq!(span(0), page(0, None, (2, 2)));
         assert_eq!(span(3), page(2, Some((0, 2)), (4, 8)));
@@ -699,10 +801,14 @@ mod tests {
     #[test]
     fn a_rows_page_ignores_what_was_asked_before() {
         let rows = uneven();
-        let fresh = |i| Pages::default().around(&rows, UNEVEN_AREA, 0, i);
+        let fresh = |i| Pages::default().around(&rows, MARKER_W, UNEVEN_AREA, 0, i);
         let mut warm = Pages::default();
         for i in [11, 0, 5, 2, 7, 1] {
-            assert_eq!(warm.around(&rows, UNEVEN_AREA, 0, i), fresh(i), "row {i}");
+            assert_eq!(
+                warm.around(&rows, MARKER_W, UNEVEN_AREA, 0, i),
+                fresh(i),
+                "row {i}"
+            );
         }
     }
 
@@ -711,7 +817,7 @@ mod tests {
     fn new_rows_or_a_new_size_measure_again() {
         let rows = uneven();
         let mut pages = Pages::default();
-        assert_eq!(pages.around(&rows, UNEVEN_AREA, 0, 5).start, 4);
+        assert_eq!(pages.around(&rows, MARKER_W, UNEVEN_AREA, 0, 5).start, 4);
         let wide = Rect {
             width: 200,
             ..UNEVEN_AREA
@@ -721,9 +827,9 @@ mod tests {
             prev: None,
             next: (0, 12),
         };
-        assert_eq!(pages.around(&rows, wide, 0, 5), one_page);
+        assert_eq!(pages.around(&rows, MARKER_W, wide, 0, 5), one_page);
         let short: Vec<Row> = (0..12).map(|_| row("a")).collect();
-        assert_eq!(pages.around(&short, UNEVEN_AREA, 1, 5).start, 0);
+        assert_eq!(pages.around(&short, MARKER_W, UNEVEN_AREA, 1, 5).start, 0);
     }
 
     /// Placing the first page measures it and the next, not the whole listing.
@@ -731,13 +837,13 @@ mod tests {
     fn the_first_page_measures_only_what_it_shows() {
         let rows: Vec<Row> = (0..10_000).map(|_| row("a")).collect();
         let mut pages = Pages::default();
-        pages.around(&rows, UNEVEN_AREA, 0, 0);
+        pages.around(&rows, MARKER_W, UNEVEN_AREA, 0, 0);
         assert_eq!(pages.starts, [0, 8]);
     }
 
     #[test]
     fn an_empty_listing_has_no_pages() {
-        let span = Pages::default().around(&[], UNEVEN_AREA, 0, 0);
+        let span = Pages::default().around(&[], MARKER_W, UNEVEN_AREA, 0, 0);
         assert_eq!(span, PageSpan::default());
     }
 
@@ -824,6 +930,7 @@ mod tests {
                 let area = Rect::new(0, 0, w, h);
                 let lv = ListView {
                     rows,
+                    claims: None,
                     cursor,
                     view_top: 0,
                     empty_marker: true,
@@ -887,6 +994,172 @@ mod tests {
         insta::assert_snapshot!(out);
     }
 
+    /// `rows`, each with its claim mark, in a list `w` wide with the cursor on
+    /// the last.
+    fn claimed(
+        rows: &[Row],
+        claims: Option<&[Option<ClaimMark>]>,
+        w: u16,
+        theme: &Theme,
+    ) -> Buffer {
+        let area = Rect::new(0, 0, w, rows.len() as u16);
+        let mut buf = Buffer::empty(area);
+        ListView {
+            rows,
+            claims,
+            cursor: rows.len() - 1,
+            view_top: 0,
+            empty_marker: true,
+            focused: true,
+            theme,
+            selection: None,
+        }
+        .render(area, &mut buf);
+        buf
+    }
+
+    fn shown(buf: &Buffer) -> String {
+        let row = |y| (0..buf.area.width).map(move |x| buf[(x, y)].symbol());
+        let rows = (0..buf.area.height).map(|y| row(y).collect::<String>().trim_end().to_owned());
+        rows.collect::<Vec<_>>().join("\n")
+    }
+
+    const MARKS: [Option<ClaimMark>; 5] = [
+        None,
+        Some(ClaimMark::One),
+        Some(ClaimMark::Several),
+        Some(ClaimMark::One),
+        None,
+    ];
+
+    /// A row beside each mark the gutter has, the names long enough to be cut
+    /// at 40 columns.
+    fn marked_rows() -> Vec<Row> {
+        let long = "x".repeat(40);
+        let mut rows = ["docs/", "src/", "a.rs", "b.rs", &long].map(row);
+        rows[1].git_status = GitFileStatus::unstaged(GitChange::Modified);
+        rows[2].picked = true;
+        rows[3].git_status = GitFileStatus {
+            staged: Some(GitChange::Added),
+            ..GitFileStatus::unstaged(GitChange::Modified)
+        };
+        rows[4].git_status.untracked = true;
+        rows.into()
+    }
+
+    /// A claim's mark is left of the others and takes one column of every name,
+    /// none when there is no mark, nor in a list under 11 columns.
+    #[test]
+    fn snapshot_list_claims() {
+        let (rows, theme) = (marked_rows(), Theme::default());
+        let list = |claims, w| shown(&claimed(&rows, claims, w, &theme));
+        let [with, without, narrow, narrower] = [
+            list(Some(&MARKS), 40),
+            list(None, 40),
+            list(Some(&MARKS), 11),
+            list(Some(&MARKS), 10),
+        ];
+        insta::assert_snapshot!(format!(
+            "40, none:\n{without}\n\n40:\n{with}\n\n11:\n{narrow}\n\n10:\n{narrower}"
+        ));
+    }
+
+    /// The marks' colours differ from each other and from the cursor's bar, and
+    /// with none the characters are the same.
+    #[test]
+    fn a_claims_mark_reads_in_colour_and_without() {
+        let rows = marked_rows();
+        let (colour, mono) = (Theme::default(), Theme::default().toggled());
+        let all = [Some(ClaimMark::Several); 5];
+        let drawn = claimed(&rows, Some(&MARKS), 40, &colour);
+        assert_ne!(drawn[(0, 1)].fg, drawn[(0, 2)].fg, "one and several");
+        let bar = claimed(&rows, Some(&all), 40, &colour);
+        assert_ne!(bar[(0, 4)].fg, bar[(0, 4)].bg, "on the cursor's row");
+        assert_eq!(
+            shown(&claimed(&rows, Some(&MARKS), 40, &mono)),
+            shown(&drawn)
+        );
+    }
+
+    /// Each of Git's marks can be told from every bar a row can have, at both
+    /// colour depths, and is the same character on all of them and with no
+    /// colour.
+    #[test]
+    fn gits_marks_are_seen_on_every_bar() {
+        use crate::ui::color_depth::{ColorDepth, downgrade_buffer, strip_buffer};
+        let (theme, mono) = (Theme::default(), Theme::default().toggled());
+        let mut hidden = Vec::new();
+        for (change, want) in [
+            (GitChange::Modified, "~"),
+            (GitChange::Added, "+"),
+            (GitChange::Deleted, "-"),
+            (GitChange::Renamed, ">"),
+            (GitChange::Conflicted, "!"),
+        ] {
+            for (bar, focused, selection, pending_delete, y) in [
+                ("no", true, None, false, 1),
+                ("the cursor's", true, None, false, 0),
+                ("the unfocused cursor's", false, None, false, 0),
+                ("a selection's", true, Some((0, 1)), false, 1),
+                ("a delete's", true, None, true, 0),
+            ] {
+                let rows = ["a.rs", "b.rs"].map(|name| Row {
+                    git_status: GitFileStatus {
+                        staged: Some(change),
+                        ..GitFileStatus::unstaged(change)
+                    },
+                    pending_delete,
+                    ..row(name)
+                });
+                let drawn = |theme| {
+                    let area = Rect::new(0, 0, 20, 2);
+                    let mut buf = Buffer::empty(area);
+                    ListView {
+                        rows: &rows,
+                        claims: None,
+                        cursor: 0,
+                        view_top: 0,
+                        empty_marker: true,
+                        focused,
+                        theme,
+                        selection,
+                    }
+                    .render(area, &mut buf);
+                    buf
+                };
+                for depth in [ColorDepth::TrueColor, ColorDepth::Ansi256] {
+                    let mut buf = drawn(&theme);
+                    downgrade_buffer(&mut buf, depth);
+                    for x in 0..2 {
+                        let cell = &buf[(x, y)];
+                        assert_eq!(cell.symbol(), want, "on {bar} bar");
+                        if cell.fg == cell.bg {
+                            hidden.push(format!("{want} on {bar} bar, {depth:?}"));
+                        }
+                    }
+                }
+                let mut bare = drawn(&mono);
+                strip_buffer(&mut bare);
+                for x in 0..2 {
+                    let cell = &bare[(x, y)];
+                    assert_eq!(cell.symbol(), want, "on {bar} bar with no colour");
+                    assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+                }
+            }
+        }
+        assert!(hidden.is_empty(), "{hidden:?}");
+    }
+
+    /// The pages are measured again when the marks come and go: four columns of
+    /// one-letter names fit in 20 columns, and three with a mark each.
+    #[test]
+    fn a_new_gutter_measures_the_pages_again() {
+        let rows = uneven();
+        let mut pages = Pages::default();
+        let mut start = |marker_w| pages.around(&rows, marker_w, UNEVEN_AREA, 0, 11).start;
+        assert_eq!([start(2), start(3), start(2)], [4, 10, 4]);
+    }
+
     #[test]
     fn snapshot_list_empty() {
         let rows: Vec<Row> = Vec::new();
@@ -924,6 +1197,7 @@ mod tests {
             .draw(|f| {
                 let lv = ListView {
                     rows: &rows,
+                    claims: None,
                     cursor: 0, // cursor on keep.md, so the ghost row isn't highlighted
                     view_top: 0,
                     empty_marker: true,
@@ -978,6 +1252,7 @@ mod row_at_tests {
     fn lv<'a>(rows: &'a [Row], theme: &'a Theme, view_top: usize) -> ListView<'a> {
         ListView {
             rows,
+            claims: None,
             cursor: 0,
             view_top,
             empty_marker: false,

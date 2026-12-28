@@ -2,7 +2,8 @@
 //! MCP entry live in that agent's own user configuration (`src/wiring/`), set
 //! up once. This asks the one `[Y/n]` per agent, runs installs and removals on
 //! a worker, serves `:hooks`, makes the startup pass, and says what
-//! `:why-status` knows.
+//! `:why-status` knows. What is said of an agent that ran as it was wired
+//! is `wiring/restart.rs`'s.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -14,6 +15,12 @@ use crate::state::sessions::AgentKind;
 use crate::state::wiring_consent;
 use crate::threads;
 use crate::wiring::{self, Env, Status};
+
+#[cfg(test)]
+mod consent_tests;
+mod restart;
+#[cfg(test)]
+mod restart_tests;
 
 /// What a worker does to one agent's wiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +58,9 @@ pub(super) struct WiringWork {
     /// The agents that started while something was being asked, oldest first,
     /// each to be offered once nothing is.
     to_offer: Vec<AgentKind>,
+    /// The tabs that ran an agent as it was wired, each to be told of once it
+    /// is in front.
+    to_tell: Vec<restart::ToTell>,
 }
 
 /// Whether `kind`'s status hooks are in place for an agent starting now: in
@@ -173,12 +183,13 @@ impl App {
         ));
     }
 
-    /// Make the next offer that waited, when nothing else is being asked.
-    /// Whether it asked.
+    /// Make the next offer to wire an agent that waited, or else say what waits
+    /// to be said of the tab in front, when nothing else is being asked. Whether
+    /// it did either.
     pub(super) fn offer_waiting_wiring(&mut self) -> bool {
         while matches!(self.state.mode, Mode::Normal) {
             if self.runtime.wiring.to_offer.is_empty() {
-                return false;
+                return self.tell_of_restart();
             }
             let kind = self.runtime.wiring.to_offer.remove(0);
             self.offer_wiring(kind);
@@ -276,9 +287,30 @@ impl App {
                     .as_ref()
                     .is_none_or(|(part, _)| *part != wiring::Part::Current)
             });
-        if installing && (wrote_hooks || wrote_sl) && !live {
+        let finds = restart::Finds {
+            tools: installing
+                && after.mcp == wiring::Part::Current
+                && (outcome.before.as_ref()).is_none_or(|b| b.mcp != wiring::Part::Current),
+            hooks: installing && (wrote_hooks || wrote_sl) && !live,
+        };
+        let in_a_shell = if finds.tools || finds.hooks {
+            let but = match &outcome.op {
+                WiringOp::Install { restart } => restart.as_deref(),
+                WiringOp::Remove => None,
+            };
+            self.restarts_to_tell(outcome.kind, finds, &after, but)
+        } else {
+            false
+        };
+        if finds.hooks {
             self.flag_wiring_restart(outcome.kind);
             let _ = write!(text, " — restart {name} to load them");
+        } else if in_a_shell {
+            let _ = write!(text, " — restart {name} to find spyc's tools");
+        }
+        if !installing {
+            let waiting = &mut self.runtime.wiring.to_tell;
+            waiting.retain(|w| w.agent != outcome.kind);
         }
         for note in &after.notes {
             let _ = write!(text, "; {note}");
@@ -454,7 +486,7 @@ mod tests {
     }
 
     /// Run `body` in an app with a throwaway state dir and agent configuration.
-    fn with_app(body: impl FnOnce(&mut App, &Path)) {
+    pub(super) fn with_app(body: impl FnOnce(&mut App, &Path)) {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         crate::state::with_state_root(&root.join("state"), || {
@@ -635,7 +667,7 @@ mod tests {
     const SHELL_TAB_RESTART: &str = "claude runs in a shell here";
 
     /// A shell tab running claude (#544), over a `cat` standing in for both.
-    fn shell_running_claude(app: &mut App, dir: &Path) -> crate::pane::TabEntry {
+    pub(super) fn shell_running_claude(app: &mut App, dir: &Path) -> crate::pane::TabEntry {
         let wake = app.make_pane_wake();
         let pane =
             crate::pane::Pane::spawn("cat", 24, 80, dir, &app.view.project().context_path, wake)

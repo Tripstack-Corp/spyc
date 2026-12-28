@@ -74,6 +74,11 @@ fn yank_lines_copies_the_newest_lines() {
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let (mut app, clipboard) = counted(tmp.path(), rows);
             run(&mut app, command);
+            let tick = std::time::Duration::from_millis(10);
+            crate::patience::until("the copy to end", tick, || {
+                app.apply_clipboard_writes();
+                app.flash_text() != Some("copying to the clipboard…")
+            });
             let flash = app.flash_text().unwrap_or_default();
             let want = format!("yanked {} lines from pane", 41 - first);
             assert_eq!(flash, want, "`:{command}` in {rows} rows");

@@ -3,16 +3,22 @@
 //! whose prompt isn't in INSERT mode is dropped and flashed, while `Shift-Esc`
 //! and `^a Esc` send a plain `Esc`. Each case presses its keys through
 //! `handle_key`, with the mode landed as `spyc --statusline` forwards it.
+//!
+//! The statusline is late: a second `Esc` can follow the one that leaves
+//! INSERT mode before it says NORMAL. So that first `Esc` moves the mode
+//! itself, and it ends no turn.
 
 use super::agent_readiness::agent_app;
 use super::jar_start::short_dir;
 use super::*;
 use crate::agent::claude_statusline::{Statusline, project_bytes};
-use crate::app::effect::PaneTarget;
+use crate::agent::status_hook::StatusHookEvent;
+use crate::app::effect::{PaneInput, PaneTarget};
 use crate::mcp_cmd::McpCommand;
 use crate::pane::AgentActivity;
 use crate::pane::jar::test_dir::TestDir;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 fn esc() -> KeyEvent {
     KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
@@ -35,6 +41,15 @@ fn active(app: &App) -> &crate::pane::tabs::TabInfo {
         .active_info()
 }
 
+fn ctrl(letter: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL)
+}
+
+/// Settle the tab's dot as it would be `after` from now.
+fn settle(app: &mut App, after: Duration) {
+    app.settle_agent_activity(std::time::Instant::now() + after, &mut RunCtx::for_test());
+}
+
 /// A tab running `agent` with the keyboard, its `status` reported and
 /// settled. `cat` is no agent: it takes no report.
 fn agent_tab(jars: &TestDir, dir: &std::path::Path, agent: &str, status: &str) -> App {
@@ -51,7 +66,7 @@ fn agent_tab(jars: &TestDir, dir: &std::path::Path, agent: &str, status: &str) -
         claude_credential: None,
         hook_event: None,
     });
-    app.settle_agent_activity(std::time::Instant::now(), &mut RunCtx::for_test());
+    settle(&mut app, Duration::ZERO);
     let expected = if agent == "cat" {
         AgentActivity::Unknown
     } else {
@@ -87,6 +102,30 @@ fn vim(mode: &str) -> Value {
 /// A statusline input with vim mode off.
 fn no_vim() -> Value {
     json!({"context_window": {"context_window_size": 200_000}})
+}
+
+/// What spyc's status hook sends for Claude Code's `event`.
+fn hook(app: &mut App, status: &str, event: &str) {
+    app.execute_mcp_command(McpCommand::ReportStatus {
+        pane_id: None,
+        pane: None,
+        status: status.into(),
+        ttl_ms: None,
+        note: None,
+        session_id: Some("session-1".into()),
+        claude_home: None,
+        claude_credential: None,
+        hook_event: StatusHookEvent::from_value(&json!({"hook_event_name": event})),
+    });
+}
+
+/// Press `key` and deliver what it sends, as the loop does before it takes the
+/// next key. Returns the bytes sent.
+fn press(app: &mut App, key: KeyEvent) -> Option<Vec<u8>> {
+    let fx = app.handle_key(key).unwrap();
+    let sent = fx.pane_bytes();
+    execute(app, fx);
+    sent
 }
 
 fn blocked_flash(mode: &str, through: &str) -> String {
@@ -250,4 +289,198 @@ fn ctrl_a_esc_sends_a_plain_esc_to_any_tab() {
             );
         });
     }
+}
+
+/// An `Esc` in INSERT mode only leaves it, so the turn's `working` report
+/// stays: the dot holds through a silent tool, and the guard with it.
+#[test]
+fn an_esc_that_leaves_insert_mode_keeps_the_working_report() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = claude(&tmp, tmp.path(), "working");
+        statusline(&mut app, &vim("INSERT"));
+        assert_eq!(press(&mut app, esc()), Some(vec![0x1b]));
+        settle(&mut app, Duration::from_secs(10));
+        assert_eq!(active(&app).activity, AgentActivity::Working);
+        statusline(&mut app, &vim("NORMAL"));
+        assert_eq!(press(&mut app, esc()), None, "the turn runs on");
+    });
+}
+
+/// The keys that mean an interrupt retire the report in INSERT mode too, and so
+/// does a bare `Esc` in another agent's tab, whatever mode it reports.
+#[test]
+fn an_interrupt_in_insert_mode_retires_the_working_report() {
+    let cases: [(&str, &[KeyEvent]); 4] = [
+        ("claude", &[shift_esc()]),
+        ("claude", &[ctrl_a(), esc()]),
+        ("claude", &[ctrl('c')]),
+        ("agy", &[esc()]),
+    ];
+    for (agent, keys) in cases {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = agent_tab(&tmp, tmp.path(), agent, "working");
+            statusline(&mut app, &vim("INSERT"));
+            for key in keys {
+                press(&mut app, *key);
+            }
+            assert!(active(&app).reported.is_none(), "{agent} {keys:?}");
+        });
+    }
+}
+
+/// From the `Esc` that leaves INSERT mode on, the prompt is in NORMAL mode. A
+/// second one right behind it, or the first held down, is blocked, and a
+/// statusline that was under way and still says INSERT changes nothing.
+#[test]
+fn a_second_esc_right_behind_the_first_is_blocked() {
+    let repeat = KeyEvent::new_with_kind(
+        KeyCode::Esc,
+        KeyModifiers::NONE,
+        crossterm::event::KeyEventKind::Repeat,
+    );
+    for (first, second) in [
+        (esc(), esc()),
+        (esc(), repeat),
+        (ctrl('['), ctrl('[')),
+        (ctrl('['), esc()),
+    ] {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = claude(&tmp, tmp.path(), "working");
+            statusline(&mut app, &vim("INSERT"));
+            assert!(press(&mut app, first).is_some(), "it leaves INSERT");
+            assert_eq!(press(&mut app, second), None, "{second:?}");
+            assert_eq!(
+                app.flash_text(),
+                Some(blocked_flash("NORMAL", "^a Esc").as_str())
+            );
+            statusline(&mut app, &vim("INSERT"));
+            assert_eq!(press(&mut app, second), None, "a late statusline");
+        });
+    }
+}
+
+/// A key let go types nothing: the first `Esc`'s own release leaves the prompt
+/// in NORMAL mode.
+#[test]
+fn the_first_escs_release_leaves_the_second_blocked() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = claude(&tmp, tmp.path(), "working");
+        statusline(&mut app, &vim("INSERT"));
+        press(&mut app, esc());
+        let release = PaneInput::KeyRelease(esc());
+        app.execute_pane_input(PaneTarget::Active, release, None, None);
+        assert_eq!(press(&mut app, esc()), None);
+    });
+}
+
+/// The statusline has the last word again once it reports a mode other than
+/// INSERT, or none.
+#[test]
+fn a_statusline_past_insert_mode_decides_again() {
+    for (input, guarded) in [
+        (vim("VISUAL"), true),
+        (vim("NORMAL"), true),
+        (no_vim(), false),
+    ] {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = claude(&tmp, tmp.path(), "working");
+            statusline(&mut app, &vim("INSERT"));
+            press(&mut app, esc());
+            assert_eq!(press(&mut app, esc()), None, "premise: NORMAL");
+            statusline(&mut app, &input);
+            if guarded {
+                assert_eq!(press(&mut app, esc()), None, "{input}");
+                statusline(&mut app, &vim("INSERT"));
+            }
+            assert!(press(&mut app, esc()).is_some(), "{input}");
+        });
+    }
+}
+
+/// Anything else sent to the tab may have gone back to INSERT mode, so the
+/// statusline's INSERT counts again.
+#[test]
+fn any_other_input_ends_the_assumed_normal_mode() {
+    let key = |code| PaneInput::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let inputs: [&dyn Fn() -> PaneInput; 4] = [
+        &|| key(KeyCode::Char('i')),
+        &|| key(KeyCode::Enter),
+        &|| PaneInput::Bytes(b"text".to_vec()),
+        &|| PaneInput::Paste {
+            text: "text".into(),
+        },
+    ];
+    for input in inputs {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = claude(&tmp, tmp.path(), "working");
+            statusline(&mut app, &vim("INSERT"));
+            press(&mut app, esc());
+            assert_eq!(press(&mut app, esc()), None, "premise: NORMAL");
+            app.execute_pane_input(PaneTarget::Active, input(), None, None);
+            assert!(press(&mut app, esc()).is_some(), "after {:?}", input());
+        });
+    }
+}
+
+/// An `Esc` that answers a question is the question's: the prompt keeps its
+/// mode, so the next one goes through though Claude is at work again.
+#[test]
+fn an_esc_that_answers_a_question_leaves_the_mode_alone() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = claude(&tmp, tmp.path(), "blocked");
+        statusline(&mut app, &vim("INSERT"));
+        assert!(press(&mut app, esc()).is_some());
+        assert!(active(&app).reported.is_none(), "the question is settled");
+        hook(&mut app, "working", "UserPromptSubmit");
+        assert!(press(&mut app, esc()).is_some());
+    });
+}
+
+/// A tool silent for longer than a `working` report lasts leaves the dot to
+/// output timing, but the turn a hook opened has not ended: the guard holds
+/// until its end, a question or an interrupt.
+#[test]
+fn the_guard_outlasts_the_working_report_of_an_open_turn() {
+    for end in ["Stop", "PermissionRequest", "Shift-Esc"] {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = agent_app(&tmp, tmp.path(), "claude");
+            app.set_pane_focus(true);
+            hook(&mut app, "working", "UserPromptSubmit");
+            statusline(&mut app, &vim("NORMAL"));
+            settle(&mut app, Duration::from_mins(6));
+            assert_eq!(active(&app).activity, AgentActivity::Idle, "premise");
+            assert_eq!(press(&mut app, esc()), None, "the turn is open");
+            match end {
+                "Stop" => hook(&mut app, "done", end),
+                "PermissionRequest" => hook(&mut app, "blocked", end),
+                _ => assert!(press(&mut app, shift_esc()).is_some()),
+            }
+            settle(&mut app, Duration::from_mins(12));
+            assert!(press(&mut app, esc()).is_some(), "after {end}");
+        });
+    }
+}
+
+/// Leaving INSERT mode in a turn whose report ran out ends it no more than in
+/// one whose report is live.
+#[test]
+fn an_esc_that_leaves_insert_mode_keeps_an_outlasted_turn() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
+        app.set_pane_focus(true);
+        hook(&mut app, "working", "UserPromptSubmit");
+        statusline(&mut app, &vim("INSERT"));
+        settle(&mut app, Duration::from_mins(6));
+        assert!(press(&mut app, esc()).is_some());
+        assert_eq!(press(&mut app, esc()), None);
+    });
 }

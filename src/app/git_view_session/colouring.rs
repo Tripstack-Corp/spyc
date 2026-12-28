@@ -211,8 +211,14 @@ impl GitView {
 
     /// The rows of `file`'s piece `at` in their colours. `None` when syntect
     /// failed on the way, which leaves the file's earlier pieces to be laid
-    /// out again.
-    fn colour(&self, laid: &Laid, file: usize, at: usize) -> Option<Vec<Line<'static>>> {
+    /// out again, or once `stopped`.
+    fn colour(
+        &self,
+        laid: &Laid,
+        file: usize,
+        at: usize,
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Vec<Line<'static>>> {
         let mut colours = self.colours_of(file);
         let look = &laid.look;
         let model = match &self.content {
@@ -227,7 +233,7 @@ impl GitView {
                 };
                 let rows = pieces[at].rows.clone();
                 return colours
-                    .advance(model, rows.end)
+                    .advance(model, rows.end, stopped)
                     .then(|| blame_render::blame_rows(model, rows, Some(&**colours), &look.theme));
             }
         };
@@ -239,7 +245,7 @@ impl GitView {
             unreachable!("a diff's colours and plans are a diff's")
         };
         colours.at(intraline);
-        pieces::colour_piece(diff, plan, at, colours, look)
+        pieces::colour_piece(diff, plan, at, colours, look, stopped)
     }
 }
 
@@ -371,8 +377,10 @@ impl Run {
     }
 
     /// Put what landed into `view`. Whether that shows, and whether the run is
-    /// over.
-    pub fn drain(&mut self, view: &mut PagerView) -> (bool, bool) {
+    /// over. New rows wait while the user marks some of those there (with the
+    /// mouse if `dragging`), since a selection goes by its rows' places: the
+    /// key or the button that ends it is followed by the next drain.
+    pub fn drain(&mut self, view: &mut PagerView, dragging: bool) -> (bool, bool) {
         self.shown.store(view.scroll, Ordering::Relaxed);
         self.backlog.extend(self.landed.try_iter());
         // A row of the view takes one of the screen or more.
@@ -380,7 +388,13 @@ impl Run {
         let (mut changed, mut room) = (false, ROWS_PER_PASS);
         while let Some(landed) = self.backlog.pop_front() {
             match landed {
+                rows @ Landed::Rows(..) if view.is_marking(dragging) => {
+                    self.backlog.push_front(rows);
+                    break;
+                }
                 Landed::Rows(manner, rows) => {
+                    // A drag that is over, whose rows are gone.
+                    view.cancel_visual();
                     show(view, manner, rows);
                     changed = true;
                 }
@@ -410,7 +424,7 @@ impl Run {
 }
 
 impl Drop for Run {
-    /// A view closed, or laid out anew: the workers stop at their next piece.
+    /// A view closed, or laid out anew: the workers stop at their next line.
     fn drop(&mut self) {
         self.progress.cancel();
         let landed = std::mem::replace(&mut self.landed, mpsc::channel().1);
@@ -439,7 +453,15 @@ pub fn drop_off_loop<T: Send + 'static>(value: T) {
     let _ = std::thread::Builder::new().spawn(move || drop(value));
 }
 
-/// Colour what `laid` left plain, on every core, until it is done or stopped.
+/// How many workers colour `files` files: half of the cores at most. The loop
+/// shares the cores with them, and with only one left it still waited up to
+/// 30 ms for its turn, a key pressed meanwhile with it.
+fn workers(files: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    (cores / 2).max(1).min(files)
+}
+
+/// Colour what `laid` left plain, on several cores, until it is done or stopped.
 fn colour(
     view: &GitView,
     laid: &Laid,
@@ -448,8 +470,7 @@ fn colour(
     parts: &WakingSender<Landed>,
 ) {
     let queue = Queue::new(laid);
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    let workers = cores.min(queue.waiting());
+    let workers = workers(queue.waiting());
     let queue = Mutex::new(queue);
     let locked = || queue.lock().unwrap_or_else(PoisonError::into_inner);
     let work = || {
@@ -457,7 +478,7 @@ fn colour(
             let taken = locked().take(shown.load(Ordering::Relaxed));
             // The worker that has a file takes its next piece too.
             let Some((file, at)) = taken else { break };
-            let next = match view.colour(laid, file, at) {
+            let next = match view.colour(laid, file, at, &|| progress.cancelled()) {
                 Some(rows) => {
                     let at_row = laid.files[file].piece(at).0.start;
                     if parts.send(Landed::Piece { at: at_row, rows }).is_err() {
@@ -495,6 +516,21 @@ mod tests {
         Queue {
             files: files.iter().map(queued).collect(),
         }
+    }
+
+    /// What a view leaves behind is freed on another thread than the loop's.
+    #[test]
+    fn a_views_leavings_are_freed_off_the_loop() {
+        use std::thread::ThreadId;
+        struct Told(mpsc::Sender<ThreadId>);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                let _ = self.0.send(std::thread::current().id());
+            }
+        }
+        let (tx, freed_on) = mpsc::channel();
+        drop_off_loop(Told(tx));
+        assert_ne!(freed_on.recv().unwrap(), std::thread::current().id());
     }
 
     /// The file on the screen goes first, whichever that is by the time a

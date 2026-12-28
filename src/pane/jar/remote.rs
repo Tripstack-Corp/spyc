@@ -36,20 +36,21 @@ use super::{Jarred, Lost, Place, WRITE_STALL, Watch, link, place, quit_ended, to
 use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
+use crate::remote::given_up::Wanting;
 use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
 use crate::state::sessions::{SavedProgramState, SavedRemote};
 
+mod back;
 mod doubt;
 mod end;
 mod forwards;
 mod mark;
 mod pace;
-mod stall;
 
+use back::passing;
 pub use doubt::{Doubt, HAS_ITS_PROMPT};
 pub use end::end_there;
 use pace::{Pace, wanted};
-pub(super) use stall::let_go_meanwhile;
 
 /// A tab whose program runs on another host.
 #[derive(Debug, Clone)]
@@ -67,6 +68,9 @@ pub struct FarTab {
     jar: Arc<Mutex<FarJar>>,
     /// The connection its start has made, until the tab's pane has it.
     made: Arc<Mutex<Made>>,
+    /// On what a closed tab leaves to end: the login of its host, which goes on
+    /// for that end when the tab's own start gives it up.
+    login: Option<Arc<Wanting<'static>>>,
 }
 
 /// A start's connection to its jar, and whether the tab has been let go to
@@ -99,13 +103,20 @@ pub struct FarJar {
     asked_about: Option<Doubt>,
     /// Why spyc last failed to reach it while its host said it ran.
     trouble: String,
-    /// The link dropped as its program was being taken back.
-    dropped: bool,
+    /// Its start under way waits for its host, which can't be reached.
+    away: bool,
+    /// `away` changed since the tab last looked.
+    away_changed: bool,
+    /// When its program was last taken back, and the pause a next take-back
+    /// begins with should its connection end as soon.
+    taken: Option<(Instant, Pace)>,
     /// Nothing more is started for this pane of the tab: it closed, or
     /// another took its place.
     closed: bool,
     /// What it may run is the next pane's to end.
     passed_on: bool,
+    /// Its closed project is open again: the end of it stops ([`end`]).
+    reopened: bool,
 }
 
 impl FarJar {
@@ -114,9 +125,9 @@ impl FarJar {
         !self.socket.is_empty() && !self.gone
     }
 
-    /// Whether the link dropped as its program was being taken back.
-    pub const fn link_dropped(&self) -> bool {
-        self.dropped
+    /// Whether its host can't be reached for the start under way.
+    pub const fn away(&self) -> bool {
+        self.away
     }
 
     /// The name its start was sent under.
@@ -149,6 +160,7 @@ impl FarTab {
             place: None,
             jar: Arc::default(),
             made: Arc::default(),
+            login: None,
         }
     }
 
@@ -248,7 +260,29 @@ impl FarTab {
         jar.closed = true;
         let ends = jar.may_run() && !jar.passed_on;
         drop(jar);
-        ends.then(|| self.pass_on())
+        ends.then(|| Self {
+            login: Some(Arc::new(ssh::hosts().wanting(&self.host))),
+            ..self.pass_on()
+        })
+    }
+
+    /// At a quit, leave what this closed tab may run to the next spyc, its host
+    /// not reached: no login goes on to end it.
+    pub fn leave(&mut self) {
+        self.login = None;
+    }
+
+    /// This closed tab as it is remembered once it has ended: that wants no login.
+    #[must_use]
+    pub fn remembered(&self) -> Self {
+        let mut tab = self.clone();
+        tab.leave();
+        tab
+    }
+
+    /// Whether [`Self::leave`] left it.
+    pub const fn is_left(&self) -> bool {
+        self.login.is_none()
     }
 
     /// Name the jar at `socket` as its own, on disk and then here, unless the
@@ -382,10 +416,9 @@ pub enum Why {
     /// A restored one whose command gives its agent a prompt: taken back while
     /// it runs, and never started, which would send the prompt again.
     OnlyBack,
-    /// Its jar let this spyc go while the link stood still ([`stall`]): its
-    /// program is taken back over the ssh connection there still is, and
-    /// nothing is started in its place.
-    Stalled,
+    /// The connection to its jar ended ([`back`]): its program is taken back,
+    /// and nothing is started in its place.
+    Back,
     /// `^a R`: its program is ended there, and starts again.
     Again,
 }
@@ -412,26 +445,20 @@ enum Next {
     Done(Box<Jarred>),
 }
 
-/// Whether trying a host again may mend `failure`: a connection that couldn't
-/// be made, or went.
-const fn passing(failure: &Failure) -> bool {
-    matches!(failure, Failure::CantConnect(_) | Failure::Lost { .. })
-}
-
 impl FarStart<'_> {
     /// The tab's program on its host, started once, or a stand-in saying why
     /// there is none. It waits on the host for as long as the tab is open
     /// once a program of the tab's may run there, or is to be started again.
     pub fn run_far_start(&self) -> anyhow::Result<Jarred> {
-        let mut pace = Pace::new();
-        let mut said = String::new();
+        let _asking = self.watch.map(Watch::waits_while_open);
+        let mut pace = self.first_pause()?;
+        let (mut said, mut told) = (String::new(), 0);
         // Whether the jar asked about is one this start sent for.
         let mut own = false;
         if self.reason != Why::New {
             self.tab.read_mark(&self.place);
         }
-        self.tab.lock().dropped = false;
-        if self.reason == Why::Stalled {
+        if self.reason == Why::Back {
             self.tab.lock().trouble.clear();
         }
         let jar = self.tab.jar();
@@ -446,20 +473,16 @@ impl FarStart<'_> {
         };
         loop {
             wanted(self.watch)?;
-            let (link, at) = match self.reach_host() {
-                Ok(reached) => reached,
-                Err(_) if self.reason == Why::Stalled => {
-                    self.tab.lock().dropped = true;
-                    return Ok(self.left(&dropped(&self.tab.host)));
-                }
-                Err(e) => {
+            let (link, at) = match self.reach_host(&mut told, &mut said) {
+                Some(Ok(reached)) => reached,
+                Some(Err(e)) => {
                     self.unreached(&e, &mut said)?;
                     if !passing(&e) {
                         return Ok(self.left_for(&e));
                     }
-                    self.pause(&mut pace)?;
                     continue;
                 }
+                None => continue,
             };
             let host = Reached {
                 start: self,
@@ -474,11 +497,16 @@ impl FarStart<'_> {
                     host.send_start()
                 }
                 Next::Ask => host.ask_host(own),
-                Next::Done(jarred) => return Ok(*jarred),
+                Next::Done(jarred) => {
+                    if jarred.signals.is_some() {
+                        self.tab.taken_back(pace);
+                    }
+                    return Ok(*jarred);
+                }
             };
             next = match went {
                 Ok(Next::Ask) => {
-                    self.pause(&mut pace)?;
+                    pace.wait(self.watch)?;
                     Next::Ask
                 }
                 Ok(next) => next,
@@ -492,7 +520,7 @@ impl FarStart<'_> {
                             self.tab.host, self.tab.host
                         ),
                     );
-                    self.pause(&mut pace)?;
+                    pace.wait(self.watch)?;
                     Next::Ask
                 }
             };
@@ -507,7 +535,7 @@ impl FarStart<'_> {
                 let why = doubt::ended_before(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
-            Why::Stalled => {
+            Why::Back => {
                 let why = doubt::ended_meanwhile(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
@@ -523,51 +551,6 @@ impl FarStart<'_> {
             self.tab.read_mark(&self.place);
         }
         self.tab.jar().may_run()
-    }
-
-    /// Say `line` on the tab's screen, once in a row.
-    fn say(&self, said: &mut String, line: String) {
-        if *said != line {
-            if let Some(watch) = self.watch {
-                watch.say(&line);
-            }
-            *said = line;
-        }
-    }
-
-    /// The host can't be reached: a new tab, nothing of which can run there,
-    /// fails, as does one no try will reach the host for; any other says so.
-    fn unreached(&self, e: &Failure, said: &mut String) -> anyhow::Result<()> {
-        let host = &self.tab.host;
-        let jar = self.tab.jar();
-        if !jar.may_run() && (self.reason == Why::New || !passing(e)) {
-            anyhow::bail!("{host}: {e}");
-        }
-        let program = if jar.may_run() {
-            "Its program may still run there, so nothing is started until it answers"
-        } else {
-            "Its program starts there once it can be"
-        };
-        self.say(
-            said,
-            format!("{host} can't be reached ({e}). {program}; trying it again…"),
-        );
-        Ok(())
-    }
-
-    /// The stand-in for a tab whose host no try will reach, `e` saying why:
-    /// its program isn't said to have ended.
-    fn left_for(&self, e: &Failure) -> Jarred {
-        self.left(&format!(
-            "{} can't be used ({e}), so nothing was started, and what this tab ran there may \
-             still run.\n^a R tries again; ^a x closes this tab.",
-            self.tab.host
-        ))
-    }
-
-    /// A tab left `[detached]`, `why` on its screen.
-    fn left(&self, why: &str) -> Jarred {
-        super::ended(why, Lost::Held, self.size)
     }
 }
 
@@ -703,10 +686,15 @@ impl Reached<'_> {
                 }
                 now.heard = true;
                 (now.doubt, now.asked_about) = (None, None);
+                if now.reopened {
+                    return Ok(Next::Ask);
+                }
+                let ends = self.start.reason == Why::Again && !own && jar.asked_about.is_none();
+                now.gone |= ends && !jar.asked;
                 drop(now);
                 // One in doubt that runs after all is taken back: the user
                 // was asked about another, not about ending this one.
-                if self.start.reason == Why::Again && !own && jar.asked_about.is_none() {
+                if ends {
                     return if jar.asked {
                         self.end_far_program()
                     } else {
@@ -842,7 +830,7 @@ impl Reached<'_> {
     /// there was none.
     fn not_taken(&self, e: &anyhow::Error, forward: &Path) -> Result<Next, Unsettled> {
         let host = &self.start.tab.host;
-        if stall::hello_cut_short(e) {
+        if back::hello_cut_short(e) {
             return Err(Unsettled::Unheard(
                 "the link stood still as its jar there was asked".into(),
             ));
@@ -857,7 +845,7 @@ impl Reached<'_> {
                 )));
             }
             let holder = take::holder_far(forward);
-            if holder == Some(Holder::Unnamed) && self.taken_in_a_stall() {
+            if holder == Some(Holder::Unnamed) && self.taken_meanwhile() {
                 return Ok(self.done(&format!(
                     "A terminal (spyc attach) has this tab's program on {host}, so it wasn't \
                      taken back.\n^a x closes this tab."
@@ -901,6 +889,13 @@ impl Reached<'_> {
             Next::Done(jarred) if jarred.signals.is_some() => jarred,
             other => return Ok(other),
         };
+        // Open again by now: that tab takes it back.
+        if let Some(signals) = &jarred.signals
+            && self.start.tab.jar().reopened
+        {
+            signals.close_and_wait(Instant::now() + WRITE_STALL);
+            return Ok(Next::Ask);
+        }
         let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
         host.end_unless_restarted(END_GRACE);
         host.close_jar_and_wait(Instant::now() + WRITE_STALL);
@@ -938,15 +933,6 @@ impl super::Signals {
     pub fn runs_far(&self) -> bool {
         self.0.far.is_some()
     }
-}
-
-/// What a tab's screen says once the connection to its jar on `host` has gone.
-pub(super) fn dropped(host: &str) -> String {
-    format!(
-        "\n[spyc: the link to {host} dropped. Unless this tab's program has ended, it runs on \
-         there: ^d detaches this spyc, and spyc attach takes the program back. ^a R ends it there \
-         and starts it again; ^a x ends it and closes the tab.]\n"
-    )
 }
 
 /// Another machine's words, cleaned for a tab's screen.

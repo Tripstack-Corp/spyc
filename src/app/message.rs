@@ -200,7 +200,7 @@ pub enum Wake {
     /// drains it in the pre-recv scan and feeds the text to `handle_paste`.
     ClipboardPaste,
     /// An off-thread clipboard *write* finished and landed its outcome on
-    /// `runtime.clipboard_copy_results`. Payloadless, same shape as
+    /// `runtime.copies.said`. Payloadless, same shape as
     /// `ClipboardPaste`; `apply_clipboard_writes` drains it in the
     /// pre-recv scan and flashes anything that failed.
     ClipboardCopy,
@@ -235,7 +235,7 @@ pub enum Wake {
     /// pre-recv scan.
     SessionsJudged,
     /// The switcher's closed rows (`spawn_closed_rows`) were read and landed
-    /// on `runtime.closed_rows_results`. Payloadless, same shape as
+    /// on `runtime.closed.rows`. Payloadless, same shape as
     /// `JumpDefault`; `apply_closed_rows` drains it in the pre-recv scan.
     ClosedRows,
     /// A worker judged a batch of the watcher's events by the exclude files

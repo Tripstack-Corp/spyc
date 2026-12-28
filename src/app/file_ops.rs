@@ -18,8 +18,10 @@ use crate::state::inventory::Inventory;
 use crate::ui::pager::PagerView;
 
 pub mod copying;
+mod skips;
 
 use copying::{copied, copies_to, run_copy_in};
+pub use skips::Skips;
 
 /// Where an opened file's pager view should be installed — carried from the
 /// open site, through the (possibly off-thread) build, to the install. `Copy`
@@ -84,8 +86,8 @@ pub enum FileOp {
         paths: Vec<PathBuf>,
     },
     /// Read + render a **non-regular** file (char/block device, etc.) into a
-    /// `PagerView` on the worker. The read this performs (`looks_like_text` +
-    /// `read_truncated`/`read_hex_window`) is byte-capped, but on an exotic
+    /// `PagerView` on the worker. The read this performs (`FileParts`,
+    /// `read_hex_window`) is byte-capped, but on an exotic
     /// blocking-read device (`/dev/input/*`) it can block forever — so it must
     /// not run on the input thread. A *readable* device (`/dev/zero`,
     /// `/dev/urandom`) samples and lands a pager; a truly-blocking one parks
@@ -173,11 +175,13 @@ pub enum FileOutcome {
         dest: PathBuf,
         /// The sources that are there whole.
         arrived: Vec<PathBuf>,
+        skips: Skips,
         result: Result<(), String>,
     },
     Moved {
         count: usize,
         dest: PathBuf,
+        skips: Skips,
         result: Result<(), String>,
     },
     /// Outcome of a [`FileOp::RenameEach`] fan-out: `verb_move` picks the
@@ -188,6 +192,7 @@ pub enum FileOutcome {
         is_move: bool,
         /// The sources that are there whole.
         arrived: Vec<PathBuf>,
+        skips: Skips,
         result: Result<(), String>,
     },
     PipedContent {
@@ -285,7 +290,7 @@ impl FileOutcome {
 /// What a file operation whose worker stopped lands as: a listing or folder
 /// read as a failed read, so what waits for it ends, and anything else as
 /// stopped.
-fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + 'static {
+fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + 'static + use<> {
     enum Read {
         Listing(Side, u64),
         Folder(u64),
@@ -369,20 +374,12 @@ fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
     match op {
-        FileOp::Copy { paths, dest } => copying::copy(&paths, dest, &[]),
+        FileOp::Copy { paths, dest } => copying::copy(&paths, dest, &[]).with_skips_said(),
         FileOp::CopyOut(copy) => copy.copy_it_out(),
-        FileOp::Move { paths, dest } => {
-            let count = paths.len();
-            let paths_ref: Vec<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
-            let result =
-                crate::fs::ops::move_selection_to(&paths_ref, &dest).map_err(|e| e.to_string());
-            FileOutcome::Moved {
-                count,
-                dest,
-                result,
-            }
+        FileOp::Move { paths, dest } => copying::move_all(&paths, dest).with_skips_said(),
+        FileOp::RenameEach { pairs, is_move } => {
+            copying::rename_each(&pairs, is_move, &[]).with_skips_said()
         }
-        FileOp::RenameEach { pairs, is_move } => copying::rename_each(&pairs, is_move, &[]),
         FileOp::GitRestore {
             repo_root,
             rela_path,
@@ -572,7 +569,17 @@ impl App {
             FileOutcome::PipedContent { .. } => self.drop_landing(origin, "pipe dropped"),
             other if !self.state.has_project(origin) => {
                 if let Some(why) = self.named_failure(&other) {
-                    self.land_closed(origin, |app| app.state.flash_error(why));
+                    let did = match &other {
+                        FileOutcome::OfPicks { failed, .. } => &**failed,
+                        other => other,
+                    };
+                    let skipped = did.skipped_in_full();
+                    self.land_closed(origin, |app| {
+                        for line in &skipped {
+                            app.state.note_event(line);
+                        }
+                        app.state.flash_error(why);
+                    });
                 }
             }
             other => {
@@ -587,6 +594,9 @@ impl App {
     }
 
     fn apply_one_file_outcome(&mut self, outcome: FileOutcome, effects: &mut Vec<Effect>) {
+        for line in outcome.skipped_in_full() {
+            self.state.note_event(&line);
+        }
         match outcome {
             FileOutcome::Copied {
                 count,
@@ -612,6 +622,7 @@ impl App {
                 count,
                 dest,
                 result,
+                ..
             } => {
                 match result {
                     Ok(()) => self
@@ -903,16 +914,29 @@ impl App {
             },
             op => op,
         };
+        let results = self
+            .runtime
+            .file_results
+            .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
+        let (work, stopped) = self.file_work(op);
+        super::landing::spawn_worker(results, work, stopped);
+    }
+
+    /// What the worker does for `op`, and what lands when it panics. A copy into an
+    /// archive runs from now on.
+    pub(in crate::app) fn file_work(
+        &mut self,
+        op: FileOp,
+    ) -> (
+        impl FnOnce() -> Landed + Send + use<>,
+        impl FnOnce(String) -> Landed + Send + use<>,
+    ) {
         let work = op
             .reads()
             .and_then(|reads| self.state.folders.work.take(&reads));
         let picks = work.and_then(|on| self.state.unpick_worked_on(on));
         let at_a_stop = picks.clone();
         let origin = self.state.active;
-        let results = self
-            .runtime
-            .file_results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
         let stopped = stopped_outcome(&op);
         // The user waits on none of these, and one of a dead disk may never end.
         let cooks = !matches!(
@@ -925,20 +949,21 @@ impl App {
         };
         let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
         let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
-        super::landing::spawn_worker(
-            results,
-            move || {
-                let _cooking = cooking;
-                let outcome = match copy_in {
-                    Some(copy_in) => run_copy_in(&op, &copy_in),
-                    None => run_file_op(op),
-                };
-                (origin, outcome.of(picks))
-            },
-            move |message| (origin, stopped(message).of(at_a_stop)),
-        );
+        let work = move || {
+            let _cooking = cooking;
+            let outcome = match copy_in {
+                Some(copy_in) => run_copy_in(&op, &copy_in),
+                None => run_file_op(op),
+            };
+            (origin, outcome.of(picks))
+        };
+        let stopped = move |message| (origin, stopped(message).of(at_a_stop));
+        (work, stopped)
     }
 }
+
+/// What came of an op, and the project it was asked in.
+type Landed = (super::state::ProjectId, FileOutcome);
 
 #[cfg(test)]
 mod own_source_tests;
@@ -980,6 +1005,46 @@ mod tests {
         assert!(a.exists(), "copy leaves the source in place");
     }
 
+    /// A folder with a socket in it isn't whole there, and stays picked. What is picked
+    /// after it is copied.
+    #[test]
+    fn a_copy_goes_past_what_it_leaves_out_and_says_so() {
+        let work = tempdir().unwrap();
+        let [folder, dest] = ["d", "dest"].map(|name| work.path().join(name));
+        for at in [&folder, &dest] {
+            std::fs::create_dir(at).unwrap();
+        }
+        let _socket = std::os::unix::net::UnixListener::bind(folder.join("s")).unwrap();
+        let after = write_file(work.path(), "z.txt", "zeta");
+        let pairs = [&folder, &after].map(|at| (at.clone(), dest.clone()));
+        let ops = [
+            FileOp::Copy {
+                paths: vec![folder, after.clone()],
+                dest: dest.clone(),
+            },
+            FileOp::RenameEach {
+                pairs: pairs.to_vec(),
+                is_move: false,
+            },
+        ];
+        for op in ops {
+            let (FileOutcome::Copied {
+                arrived, result, ..
+            }
+            | FileOutcome::RenamedEach {
+                arrived, result, ..
+            }) = run_file_op(op)
+            else {
+                panic!("expected a copy");
+            };
+            let why = result.unwrap_err();
+            assert!(why.contains("d/s") && why.contains("a socket"), "{why}");
+            assert_eq!(arrived, std::slice::from_ref(&after));
+            assert_eq!(std::fs::read(dest.join("z.txt")).unwrap(), b"zeta");
+            std::fs::remove_file(dest.join("z.txt")).unwrap();
+        }
+    }
+
     #[test]
     fn move_op_relocates_files() {
         let work = tempdir().unwrap();
@@ -997,6 +1062,130 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
         assert!(dest.join("a.txt").exists());
         assert!(!a.exists(), "move removes the source");
+    }
+
+    /// Two files of one name have one place there: the second stays where it is, and what
+    /// is after it goes.
+    #[test]
+    fn a_move_goes_past_a_name_that_is_taken_and_removes_nothing_it_skipped() {
+        for each in [false, true] {
+            let work = tempdir().unwrap();
+            let [one, two, dest] = ["one", "two", "dest"].map(|name| work.path().join(name));
+            for at in [&one, &two, &dest] {
+                std::fs::create_dir(at).unwrap();
+            }
+            let paths = vec![
+                write_file(&one, "a.txt", "one"),
+                write_file(&two, "a.txt", "two"),
+                write_file(&two, "z.txt", "zeta"),
+            ];
+            let pairs = paths.iter().map(|path| (path.clone(), dest.clone()));
+            let op = if each {
+                FileOp::RenameEach {
+                    pairs: pairs.collect(),
+                    is_move: true,
+                }
+            } else {
+                FileOp::Move {
+                    paths: paths.clone(),
+                    dest: dest.clone(),
+                }
+            };
+            let mut app = App::test_app(work.path().to_path_buf());
+            let origin = app.state.active;
+            app.runtime.file_results.land((origin, run_file_op(op)));
+            app.apply_file_outcomes();
+            let said = app.flash_text().unwrap_or_default();
+            assert!(said.contains("1 not moved: "), "{said}");
+            assert!(said.contains("two/a.txt"), "{said}");
+            let there: Vec<_> = paths.iter().map(|path| path.exists()).collect();
+            assert_eq!(there, [false, true, false], "each {each}: {said}");
+            assert_eq!(std::fs::read(dest.join("a.txt")).unwrap(), b"one");
+            assert_eq!(std::fs::read(dest.join("z.txt")).unwrap(), b"zeta");
+        }
+    }
+
+    /// `Notes` and `notes`, one name on this disk: the one skipped is skipped again when
+    /// the same `M` or `c` is made of it alone, to a folder and to a name for each.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_same_move_again_never_puts_one_file_over_the_other() {
+        for (is_move, each) in [(true, false), (false, false), (true, true), (false, true)] {
+            let how = format!("move {is_move}, each {each}");
+            let work = tempdir().unwrap();
+            let [one, two, dest] = ["one", "two", "dest"].map(|name| work.path().join(name));
+            for folder in [&one, &two, &dest] {
+                std::fs::create_dir(folder).unwrap();
+            }
+            let first = write_file(&one, "Notes", "upper");
+            let second = write_file(&two, "notes", "lower");
+            for picked in [vec![&first, &second], vec![&second], vec![&second]] {
+                let paths: Vec<PathBuf> = picked.into_iter().cloned().collect();
+                let to = |at: &PathBuf| dest.join(at.file_name().unwrap());
+                let pairs = paths.iter().map(|at| (at.clone(), to(at))).collect();
+                let to = dest.clone();
+                let out = run_file_op(match (each, is_move) {
+                    (true, _) => FileOp::RenameEach { pairs, is_move },
+                    (false, true) => FileOp::Move { paths, dest: to },
+                    (false, false) => FileOp::Copy { paths, dest: to },
+                });
+                let (FileOutcome::Copied { result, .. }
+                | FileOutcome::Moved { result, .. }
+                | FileOutcome::RenamedEach { result, .. }) = out
+                else {
+                    panic!("{how}: another outcome");
+                };
+                let said = result.expect_err(&how);
+                assert!(said.starts_with("1 not "), "{how}: {said}");
+                assert!(said.contains("(Notes is in its place)"), "{how}: {said}");
+                let there = std::fs::read(dest.join("Notes")).unwrap();
+                assert_eq!(there, b"upper", "{how}");
+                assert_eq!(std::fs::read(&second).unwrap(), b"lower", "{how}");
+            }
+        }
+    }
+
+    /// As `c %.bak` of `A`, `a` and `z`, where `a.bak` is `A.bak`: a link stands for that.
+    /// A second folder isn't put in the first either.
+    #[test]
+    fn each_to_a_name_goes_past_one_that_is_taken() {
+        for (is_move, folders) in [(false, false), (true, false), (false, true), (true, true)] {
+            let how = format!("move {is_move}, folders {folders}");
+            let work = tempdir().unwrap();
+            let dest = work.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            let names = ["one", "two", "z"];
+            let from = names.map(|name| work.path().join(name));
+            for (at, name) in from.iter().zip(names) {
+                if folders {
+                    std::fs::create_dir(at).unwrap();
+                    write_file(at, "in", name);
+                } else {
+                    std::fs::write(at, name).unwrap();
+                }
+            }
+            std::os::unix::fs::symlink("one.bak", dest.join("two.bak")).unwrap();
+            let to = names.map(|name| dest.join(format!("{name}.bak")));
+            let out = run_file_op(FileOp::RenameEach {
+                pairs: from.iter().cloned().zip(to.iter().cloned()).collect(),
+                is_move,
+            });
+            let FileOutcome::RenamedEach {
+                arrived, result, ..
+            } = out
+            else {
+                panic!("expected RenamedEach");
+            };
+            let said = result.expect_err(&how);
+            assert!(said.starts_with("1 not ") && said.contains("two"), "{said}");
+            assert_eq!(arrived, [from[0].clone(), from[2].clone()], "{how}");
+            assert!(from[1].exists(), "{how}");
+            for (at, name) in [(&to[0], "one"), (&to[2], "z")] {
+                let held = if folders { at.join("in") } else { at.clone() };
+                assert_eq!(std::fs::read_to_string(held).unwrap(), name, "{how}");
+            }
+            assert!(!to[0].join("two").exists(), "{how}");
+        }
     }
 
     #[test]

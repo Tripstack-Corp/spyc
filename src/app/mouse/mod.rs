@@ -132,6 +132,8 @@ pub enum MouseDragTarget {
     Chrome,
     /// A project's label dragged along the status bar ([`ProjectDrag`]).
     Project,
+    /// The edge between a pager's text and its outline, in this slot.
+    OutlineEdge(crate::app::pager_handler::PagerSlot),
 }
 
 /// A project's label held down on the status bar: the project, the place it
@@ -381,11 +383,21 @@ impl super::App {
             .map(|c| c.key)
     }
 
+    /// A click that answered nothing while a confirm waits: pulse the border.
+    fn nudge_prompt(&mut self) -> Vec<Effect> {
+        self.pulse_border();
+        Vec::new()
+    }
+
     /// A click on a confirm prompt's answer: the key it stands for, typed, so
     /// the prompt takes it as it takes the key.
     fn answer_by_click(&mut self, code: crossterm::event::KeyCode) -> Vec<Effect> {
         let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
-        self.handle_key(key).unwrap_or_else(|e| {
+        // No key is down: neither an earlier answer's nor the one this stands for.
+        self.view.held_answer = None;
+        let effects = self.handle_key(key);
+        self.view.held_answer = None;
+        effects.unwrap_or_else(|e| {
             self.state.flash_error(format!("{e:#}"));
             Vec::new()
         })
@@ -493,7 +505,7 @@ impl super::App {
                 Vec::new()
             }
             MouseSink::Pager(slot) => {
-                self.scroll_pager_in_slot(slot, delta);
+                self.wheel_over_pager(ev, slot, delta);
                 Vec::new()
             }
             MouseSink::FocusRegion => {
@@ -519,13 +531,11 @@ impl super::App {
             }
             MouseSink::SelectChrome => self.begin_chrome_selection(ev, now),
             MouseSink::StderrLog => self.open_stderr_log(),
+            MouseSink::HeldLines(chord) => self.press_held_chord(chord),
             MouseSink::TaskViewer => self.click_tasks(),
             MouseSink::Answer(code) => self.answer_by_click(code),
             MouseSink::ClimbTo(levels) => self.climb_to(levels),
-            MouseSink::NudgePrompt => {
-                self.pulse_border();
-                Vec::new()
-            }
+            MouseSink::NudgePrompt => self.nudge_prompt(),
             MouseSink::ClosePager => {
                 self.apply_pager_action(crate::app::pager_handler::PagerAction::Close)
             }
@@ -628,6 +638,7 @@ impl super::App {
             prompt_on_divider: matches!(region, Some(route::Region::Divider))
                 && self.prompt_has_the_divider(layout),
             over_stderr_notice: self.stderr_notice_under(ev),
+            held_chord: self.held_chord_at(ev.column, ev.row),
             over_tasks: self.tasks_indicator_under(ev),
             status_segment: self.status_segment_under(ev),
             // The renderer records every selectable chrome row each frame, so

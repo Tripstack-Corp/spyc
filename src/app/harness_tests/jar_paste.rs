@@ -6,7 +6,8 @@
 //! commands.
 
 use super::jar_start::{
-    built_jar, eventually, jar_app, jar_says, land, lapse, short_dir, shows, tabs, type_into,
+    built_jar, eventually, jar_app, jar_says, land, lapse, script, short_dir, shows, tabs,
+    type_into,
 };
 use super::*;
 use crate::pane::engine::Engine;
@@ -20,7 +21,13 @@ const END: Duration = Duration::from_millis(500);
 /// Paste `text` as the terminal hands it, the pane in focus.
 pub(super) fn paste(app: &mut App, text: &str) {
     app.set_pane_focus(true);
-    for effect in app.handle_paste(text.into()) {
+    let effects = app.handle_paste(text.into());
+    deliver(app, effects);
+}
+
+/// Send the pane what `effects`, a key's or a paste's, hold for it.
+pub(super) fn deliver(app: &mut App, effects: Vec<Effect>) {
+    for effect in effects {
         let Effect::SendToPane {
             target,
             input,
@@ -28,7 +35,7 @@ pub(super) fn paste(app: &mut App, text: &str) {
             err_prefix,
         } = effect
         else {
-            panic!("a paste goes to the pane");
+            panic!("it goes to the pane");
         };
         app.execute_pane_input(target, input, on_ok, err_prefix);
     }
@@ -65,6 +72,26 @@ fn a_paste_as_the_tab_is_taken_back_keeps_its_marks() {
             "the program read the paste without its marks"
         );
         tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+    });
+}
+
+/// The limit on what a starting tab holds isn't one on a tab taken back, whose
+/// program runs: a paste past it is held whole, with what is typed after.
+#[test]
+fn a_big_paste_as_the_tab_is_taken_back_is_held() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        land(&mut app);
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        paste(&mut app, &"x".repeat(2 << 20));
+        type_into(&mut app, b"k");
+        let held = tabs(&mut app).active().held_bytes();
+        land(&mut app);
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+        assert_eq!(held, (2 << 20) + 1);
     });
 }
 
@@ -424,6 +451,165 @@ fn a_pane_that_read_the_asking_says_so_before_its_replay_ends() {
         assert!(!tab.host.replay_ended(), "premise: a byte is still to come");
         assert_eq!(tab.known_paste_mode(), Some(true));
         jar.vanish();
+    });
+}
+
+/// A program that reads nothing until the test opens `go`, a pipe, as a shell in
+/// its startup file does, then prints what it is told to and notes all it is sent
+/// in `got`.
+pub(super) struct Slow {
+    pub(super) dir: crate::pane::jar::test_dir::TestDir,
+}
+
+impl Slow {
+    pub(super) fn new() -> Self {
+        Self { dir: short_dir() }
+    }
+
+    /// A tab running it as `name`, landed, while it is still busy; it prints
+    /// `says` once it goes on.
+    pub(super) fn open(&self, name: &str, says: &str) -> App {
+        let dir = self.dir.path();
+        let body = format!(
+            "stty raw -echo\nmkfifo '{dir}/go'\nprintf 'starting up'\n\
+             : < '{dir}/go'\nprintf '{says}'\nexec cat > '{dir}/got'\n",
+            dir = dir.display()
+        );
+        let program = script(dir, name, &body).display().to_string();
+        let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&program, dir));
+        land(&mut app);
+        shows(&mut app, "starting up");
+        app
+    }
+
+    pub(super) fn goes_on(&self) {
+        std::fs::write(self.dir.path().join("go"), "").unwrap();
+    }
+
+    pub(super) fn got(&self) -> String {
+        let got = std::fs::read(self.dir.path().join("got")).unwrap_or_default();
+        String::from_utf8(got).expect("text")
+    }
+
+    /// What it was sent, once that ends with `last`.
+    pub(super) fn got_up_to(&self, app: &mut App, last: char) -> String {
+        eventually("the program to read what was sent", || {
+            app.drain_pane_output();
+            self.got().ends_with(last)
+        });
+        self.got()
+    }
+}
+
+/// Whether the active tab holds lines for its program.
+fn holds_lines(app: &mut App) -> bool {
+    tabs(app).active().lines_held().is_some()
+}
+
+/// #2635: lines pasted into a shell still reading its startup file wait for it
+/// to ask for marks, or it would run them one by one; a key typed behind them
+/// stays behind them.
+#[test]
+fn lines_pasted_into_a_shell_still_starting_get_the_marks_it_then_asks_for() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("zsh", "\\033[?2004hready");
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        app.drain_pane_output();
+        assert!(holds_lines(&mut app), "sent at once");
+        slow.goes_on();
+        let got = slow.got_up_to(&mut app, 'k');
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+        assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
+    });
+}
+
+/// Leaving a shell with lines held for it is asked about, naming it, and one
+/// that ends with them held never got them, which is said.
+#[test]
+fn lines_held_for_a_shell_are_named_at_a_detach_and_said_once_it_ends() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("sh", "ready");
+        assert_eq!(app.unread_input(), None, "premise: nothing is held");
+        paste(&mut app, "one\ntwo\n");
+        let unread = app.unread_input().unwrap_or_default();
+        let named = format!("{} hasn't read", tabs(&mut app).active_info().shown_label());
+        assert!(unread.starts_with(&named), "{unread:?}, not {named:?}");
+        let pid = tabs(&mut app).active().process_id().unwrap();
+        let pid = rustix::process::Pid::from_raw(pid.cast_signed()).unwrap();
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+        eventually("spyc to say the lines weren't pasted", || {
+            app.drain_pane_output();
+            (app.flash_text()).is_some_and(|said| said.starts_with("not pasted"))
+        });
+        assert!(!holds_lines(&mut app), "held for no program");
+        assert_eq!(app.unread_input(), None);
+    });
+}
+
+/// A tab whose lease lapsed holds lines for its shell still, and the pane that
+/// takes the jar back waits for the shell to ask for marks as well.
+#[test]
+fn lines_held_for_a_shell_wait_on_once_its_tab_is_taken_back() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("zsh", "\\033[?2004hready");
+        paste(&mut app, "one\ntwo\n");
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        type_into(&mut app, b"k");
+        land(&mut app);
+        eventually("the pane to read its replay", || {
+            app.drain_pane_output();
+            holds_lines(&mut app)
+        });
+        slow.goes_on();
+        let got = slow.got_up_to(&mut app, 'k');
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+        assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
+    });
+}
+
+/// A program that is no shell runs nothing of what it reads, and may never ask
+/// for marks: its paste goes at once.
+#[test]
+fn lines_pasted_into_a_program_that_is_no_shell_go_at_once() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("reader", "ready");
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        assert!(!holds_lines(&mut app));
+        slow.goes_on();
+        let got = slow.got_up_to(&mut app, 'k');
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+        assert_eq!(got, "one\ntwo\nk");
+    });
+}
+
+/// A key sent at once behind the `y` that restarts a tab comes before there is
+/// a program to read it, and goes to the new one.
+#[test]
+fn what_is_typed_behind_a_restarts_y_goes_to_the_new_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        land(&mut app);
+        app.set_pane_focus(true);
+        app.restart_active_tab();
+        app.handle_key(key('y')).unwrap();
+        assert!(tabs(&mut app).active().starting(), "premise: it restarts");
+        for typed in ['k', 'z'] {
+            let typed = app.handle_key(key(typed)).unwrap();
+            deliver(&mut app, typed);
+        }
+        land(&mut app);
+        shows(&mut app, "kz");
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
     });
 }
 

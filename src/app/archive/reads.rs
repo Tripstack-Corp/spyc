@@ -27,6 +27,12 @@ impl App {
         self.runtime.archive_reads.contains_key(read)
     }
 
+    /// Whether an archive in the staging tree `staging` is being read.
+    pub(super) fn is_reading_in(&self, staging: &Path) -> bool {
+        let mut reads = self.runtime.archive_reads.keys();
+        reads.any(|read| read.starts_with(staging))
+    }
+
     /// Record that a read of `read` starts.
     pub(super) fn start_read(&mut self, read: &Path) {
         self.runtime

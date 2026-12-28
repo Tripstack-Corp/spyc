@@ -271,6 +271,42 @@ fn send_and_pipe_no_pane_emit_no_effect() {
     });
 }
 
+/// What needs a tab and finds no pane names the key that opens one, `^a c`; `^\\`
+/// shows or hides a pane there is.
+#[test]
+fn without_a_pane_each_refusal_names_the_key_that_opens_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(std::path::PathBuf::from("/tmp/harness"));
+        type Asks = fn(&mut App) -> Vec<Effect>;
+        let refused: [(&str, Asks); 5] = [
+            ("^a s", App::send_selection_to_pane),
+            ("^a ^a", |app| {
+                app.send_prefix_to_pane(crate::keymap::PanePrefix::CtrlA)
+            }),
+            ("^a Esc", App::send_esc_to_pane),
+            ("^a >", App::send_held_to_pane),
+            (":prompt", |app| app.send_prompt("any")),
+        ];
+        for (what, run) in refused {
+            app.state.flash = None;
+            assert!(run(&mut app).is_empty(), "{what}");
+            let said = app.flash_text().unwrap_or_default();
+            assert!(
+                said.contains("no pane open") && said.contains("^a c") && !said.contains("Ctrl-"),
+                "{what}: {said}"
+            );
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL))
+            .unwrap();
+        app.handle_key(key('c')).unwrap();
+        assert!(
+            matches!(app.state.mode, Mode::Prompting(_)),
+            "^a c asks for a tab's command"
+        );
+    });
+}
+
 fn esc() -> KeyEvent {
     KeyEvent::new(KeyCode::Esc, KeyModifiers::empty())
 }
@@ -532,16 +568,26 @@ mod board_later;
 mod board_news;
 mod board_places;
 mod branch_diff;
+mod broken_config;
+mod check_view_3;
+mod claim_marks;
 mod claimed_files;
+mod claims_paged;
 mod claims_pressed;
 mod claims_shown;
+mod claims_still;
+mod claude_dots;
+mod claude_fixtures;
 mod claude_home;
 mod clicks;
+mod codex_elsewhere;
 mod codex_home;
 mod codex_images;
 mod codex_pins;
 mod codex_questions;
 mod column_state;
+mod command_settings;
+mod config_saves;
 mod copied_tabs;
 mod ctrl_w;
 mod cwd_file;
@@ -558,8 +604,11 @@ mod git_looks;
 mod git_view_parts;
 mod handover;
 mod harpoon_columns;
+mod held_keys;
+mod held_lines;
 mod history_editor;
 mod hostile_label;
+mod hud_model;
 mod jar_cancel;
 mod jar_captures;
 mod jar_ends;
@@ -583,6 +632,7 @@ mod jar_upgrade_silent;
 mod jar_upgrade_which;
 mod jump_default;
 mod kitty_keys;
+mod large_files;
 mod list_double_click;
 mod loop_reads;
 mod manifest_v2;
@@ -593,6 +643,7 @@ mod mcp_bind;
 mod never_twice;
 mod no_colour;
 mod no_threads;
+mod outline_panel;
 mod pager_click_away;
 mod pager_resize;
 mod pager_tail;
@@ -622,6 +673,8 @@ mod projects_reopen;
 mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
+#[cfg(target_os = "linux")]
+mod purge_trash;
 mod quick_select;
 mod remote_tab;
 mod restart_resume;
@@ -631,6 +684,7 @@ mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
 mod setenv;
+mod slow_clipboard;
 mod ssh_agent_links;
 mod start_fresh;
 mod startup_commands;
@@ -639,6 +693,7 @@ mod tab_completion;
 mod tab_cwd;
 mod thinking_history;
 mod tiny_terminal_input;
+mod transcript_codex;
 mod transcript_mermaid;
 mod transcript_newest_first;
 mod transcript_parts_land;

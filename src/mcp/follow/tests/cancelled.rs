@@ -6,7 +6,6 @@
 #![cfg(test)]
 
 use std::io::{self, BufReader, Write as _};
-use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -194,7 +193,8 @@ fn a_held_call_cancelled_in_the_follow_never_reaches_the_spyc_that_takes_the_pan
 /// An agent over a [`Watched`] reader to a proxy on a thread of its own,
 /// which starts at `first` and follows `jar`.
 pub(super) struct WatchedAgent {
-    writer: UnixStream,
+    /// `None` once the agent has closed its input.
+    writer: Option<UnixStream>,
     said: usize,
     asks: mpsc::Receiver<usize>,
     reader: BufReader<UnixStream>,
@@ -228,7 +228,7 @@ impl WatchedAgent {
             .unwrap();
         });
         Self {
-            writer,
+            writer: Some(writer),
             said: 0,
             asks,
             reader: BufReader::new(agent_out),
@@ -242,6 +242,8 @@ impl WatchedAgent {
     pub(super) fn say(&mut self, msg: &Value) -> usize {
         let line = format!("{msg}\n");
         self.writer
+            .as_mut()
+            .expect("the agent's input is open")
             .write_all(line.as_bytes())
             .expect("the agent's line");
         self.said += line.len();
@@ -291,9 +293,10 @@ impl WatchedAgent {
     }
 
     /// Everything the agent read, once its input is closed and the proxy
-    /// has ended.
+    /// has ended. The input is closed, not half shut: macOS 27 can leave a
+    /// reader blocked after `shutdown(Write)` (#2657).
     pub(super) fn done(mut self) -> Vec<Value> {
-        let _ = self.writer.shutdown(Shutdown::Write);
+        self.writer = None;
         while self.until_answer(&json!("never")) {}
         self.proxy.join().expect("the proxy ends");
         self.read

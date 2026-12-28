@@ -10,6 +10,7 @@
 
 use super::jarred_tasks::{ended_words, say_let_go};
 use super::{App, TASK_BUFFER_CAP, TaskStatus, buffer_to_lines, eof_marker_line};
+use crate::pane::TabEntry;
 use crate::pane::pty_host::ExitOutcome;
 
 /// A child-exit event, finalized by [`App::apply_exit_event`].
@@ -445,19 +446,27 @@ impl App {
         let now = std::time::Instant::now();
         // What a jar refused of what its tab sent: said, never dropped.
         let mut refused = Vec::new();
+        // What was typed for a program that ended before it had it.
+        let mut never_read = Vec::new();
         let (mark, mut shown) = (self.runtime.attach.mark, false);
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let active_idx = tabs.active_index();
             for (i, entry) in tabs.tabs_mut().iter_mut().enumerate() {
                 refused.extend(entry.pane.take_jar_notes());
-                if entry.pane.take_answering_change() && project == in_view {
+                let relabelled = entry.pane.take_answering_change() | entry.take_away_change();
+                if relabelled && project == in_view {
                     needs_draw = true;
                     draw_reason = 1;
                 }
                 // Clear the wake edge BEFORE the gen load (clear-before-read).
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();
-                let drained = entry.pane.drain_output();
+                let (drained, sent) = drain_held(entry, &mut never_read);
+                refused.extend(entry.pane.take_input_notes());
+                if sent && project == in_view {
+                    needs_draw = true;
+                    draw_reason = 1;
+                }
                 // What a tab taken back held for its jar's answer, sent by
                 // the program in front when none came.
                 if let Some(note) = entry.pane.take_kitty_note() {
@@ -529,8 +538,7 @@ impl App {
             }
         }
         self.runtime.attach.shown |= shown;
-        if let Some(note) = refused.pop() {
-            self.state.flash_error(note);
+        if self.say_not_sent(never_read, refused.pop()) {
             needs_draw = true;
             draw_reason = 1;
         }
@@ -554,6 +562,18 @@ impl App {
         }
         (needs_draw, draw_reason)
     }
+}
+
+/// Take in what `entry`'s program printed, which may let what the tab holds go.
+/// Whether it printed any, and whether the tab holds nothing any more; what a
+/// program that has ended never had goes in `never_read`, by tab.
+fn drain_held(entry: &mut TabEntry, never_read: &mut Vec<(String, usize)>) -> (bool, bool) {
+    let held = entry.pane.holds_input();
+    let drained = entry.pane.drain_output();
+    if let Some(bytes) = entry.pane.take_never_read() {
+        never_read.push((entry.info.id.clone(), bytes));
+    }
+    (drained, held && !entry.pane.holds_input())
 }
 
 #[cfg(test)]

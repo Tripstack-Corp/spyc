@@ -244,6 +244,24 @@ fn table_wraps_overlong_cells_to_multiple_visual_rows() {
     );
 }
 
+/// A table is as wide as the text it is among, in a pager narrower than 80
+/// columns too: a row wider than that would be cut or broken by the pager.
+#[test]
+fn a_table_fits_a_narrow_text() {
+    let cell = "alpha bravo charlie delta echo";
+    let src =
+        format!("| A | B | C | D |\n|---|---|---|---|\n| {cell} | {cell} | {cell} | {cell} |\n");
+    for width in [40, 60, 79, 80, 120] {
+        let lines = render(&src, &Theme::default(), Some(width));
+        let widest = lines.iter().map(Line::width).max().unwrap();
+        assert!(widest <= width, "{widest} columns in {width}");
+        assert!(
+            widest + 8 > width.min(80),
+            "{widest} columns in {width}: it uses them"
+        );
+    }
+}
+
 #[test]
 fn is_markdown_path_matches_md_and_markdown() {
     use std::path::Path;

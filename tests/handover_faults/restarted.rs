@@ -641,6 +641,35 @@ fn a_crash_in_a_restart_whose_jar_dies_unasked_starts_the_tab_again() {
     comes_back_running(&world);
 }
 
+/// The jar killed by its terminal's end, still in that terminal's session: it
+/// wrote no record and holds no lock, and the tab starts again.
+#[test]
+fn chk_a_crash_in_a_restart_whose_jar_goes_with_its_terminal_starts_the_tab_again() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("jar-spawned").jars_pausing_at("in-session");
+    let mut a = one_tab(&world);
+    saved_as(&world, "running", &a);
+    let go = fifo(&world, "jar-spawned");
+    let jars_stop = world.pause_fifo();
+    restart(&a);
+    let held = hold(&go, "the spyc stands in its restart");
+    let stands = hold(&jars_stop, "the jar stands, in its spyc's session");
+    let start = restart_mark(&world);
+    let jar = marked_jar(&start);
+    assert!(alive(jar), "premise: the jar runs");
+    crash(&mut a);
+    eventually(
+        "the jar ends, let go by nobody",
+        || !alive(jar),
+        String::new,
+    );
+    drop((held, stands));
+    let socket = start["socket"].as_str().expect("the mark names a socket");
+    assert!(!Path::new(socket).exists(), "premise: it never listened");
+    std::fs::remove_file(jars_stop).unwrap();
+    comes_back_running(&world);
+}
+
 /// So for a jar no spyc asked in all the time it waits, which ends itself.
 #[test]
 fn a_crash_in_a_restart_whose_jar_gives_up_waiting_starts_the_tab_again() {

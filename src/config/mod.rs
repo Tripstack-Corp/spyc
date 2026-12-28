@@ -23,7 +23,9 @@ pub mod remote;
 pub const DEFAULT_TEMPLATE: &str = include_str!("default.spycrc.toml");
 
 mod agent_hud;
-pub use agent_hud::{AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+mod pager;
+pub use pager::PagerConfig;
 mod ui;
 pub use ui::{MenuHints, UiConfig};
 
@@ -296,6 +298,7 @@ pub struct PaneConfig {
     pub agent_hud: Option<AgentHudMode>,
     /// `~/.spycrc.toml`'s own `agent_hud`, whatever a project's file names.
     pub agent_hud_home: Option<AgentHudMode>,
+    pub agent_hud_doubt: agent_hud::Doubt,
     /// How the strip says when a plan window resets: clock time, or a countdown.
     pub agent_hud_resets: AgentHudResets,
     /// Startup pane tabs. When non-empty, the bottom pane opens at launch
@@ -357,6 +360,7 @@ impl Default for PaneConfig {
             jars: crate::pane::jar::BY_DEFAULT,
             agent_hud: None,
             agent_hud_home: None,
+            agent_hud_doubt: agent_hud::Doubt::default(),
             agent_hud_resets: AgentHudResets::Clock,
             tabs: Vec::new(),
             project_tabs: None,
@@ -457,28 +461,6 @@ struct FileYank {
     include_pager_title: Option<bool>,
 }
 
-/// Pager / viewer knobs.
-#[derive(Debug, Clone)]
-pub struct PagerConfig {
-    /// How many columns a tab character expands to in the pager (and
-    /// the `^a v` scrollback). Default 4. `w` reveals each expanded tab
-    /// with a `→` marker; with `w` off the tab is plain indentation.
-    /// Clamped to at least 1 on load (a 0-width tab would vanish).
-    pub tab_width: usize,
-    /// Whether the `^a v` scrollback opens with line numbers. Default off;
-    /// `l` still toggles it once open.
-    pub scrollback_line_numbers: bool,
-}
-
-impl Default for PagerConfig {
-    fn default() -> Self {
-        Self {
-            tab_width: 4,
-            scrollback_line_numbers: false,
-        }
-    }
-}
-
 /// `[mouse] pane_scroll_view` — what a wheel tick does the first time it hits an
 /// agent pane whose own scrollback view (today: codex's `^T`) isn't open yet.
 ///
@@ -541,16 +523,6 @@ impl Default for MouseConfig {
             invert_scroll: false,
         }
     }
-}
-
-/// On-disk shape of `[pager]`. `Option` for the same "didn't set"
-/// distinguishability as the other tables.
-#[derive(Debug, Default, Deserialize)]
-struct FilePager {
-    #[serde(default)]
-    tab_width: Option<usize>,
-    #[serde(default)]
-    scrollback_line_numbers: Option<bool>,
 }
 
 /// `[mouse]` as parsed from the file — every field optional so an absent key
@@ -778,12 +750,12 @@ pub struct NotifyConfig {
     /// the on-screen flash is a "needs me" cue, so a per-turn `Done` strobe is
     /// distracting while you work.
     pub visual_done: bool,
-    /// Suppress every channel when the transitioning tab is the one the user is
-    /// actively watching (its pane owns the keyboard). **Off by default**: spyc's
-    /// keyboard focus doesn't mean the user is looking at the terminal — with the
-    /// agent pane focused they're usually off in another app while it works, so
-    /// the "needs me" / "done" ping is exactly when it's wanted. Set true to stay
-    /// quiet for the on-screen tab.
+    /// Suppress every channel for the tab that has the keyboard: the active tab
+    /// of the project in view, while the pane is focused. A tab only on screen,
+    /// with the keyboard in the list, still notifies. **Off by default**: the
+    /// keyboard being there doesn't mean the user is looking at the terminal.
+    /// They're usually off in another app while the agent works, so the "needs
+    /// me" / "done" ping is exactly when it's wanted.
     pub suppress_focused_tab: bool,
     /// Name what the tool a blocked agent asks to use acts on, after its label:
     /// Bash's own description of its command, or the file an edit or write is
@@ -934,7 +906,7 @@ struct FileConfig {
     layout: FileLayout,
     pane: FilePane,
     yank: FileYank,
-    pager: FilePager,
+    pager: pager::FilePager,
     mouse: FileMouse,
     ui: ui::FileUi,
     markdown: FileMarkdown,
@@ -1320,6 +1292,22 @@ mod tests {
         std::fs::write(&path, "[pager]\ntab_width = 0\n").unwrap();
         let cfg = Config::load_from(&[Some(&path)]).unwrap();
         assert_eq!(cfg.pager.tab_width, 1, "a 0-width tab would vanish");
+    }
+
+    #[test]
+    fn the_outline_starts_open_and_its_width_stays_within_bounds() {
+        let by_default = Config::default().pager;
+        assert!(by_default.outline);
+        assert_eq!(by_default.outline_width, 30);
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("rc.toml");
+        for (width, kept) in [(15, 15), (0, 5), (100, 60)] {
+            let text = format!("[pager]\noutline = false\noutline_width = {width}\n");
+            std::fs::write(&path, text).unwrap();
+            let cfg = Config::load_from(&[Some(&path)]).unwrap();
+            assert!(!cfg.pager.outline);
+            assert_eq!(cfg.pager.outline_width, kept);
+        }
     }
 
     #[test]

@@ -33,8 +33,73 @@ docs=(
   size_guard::hub_pages_stay_overviews
   style_guard::
 )
-# A library test whose name holds one of these, and none of those, is a `guards` test.
-guards=(guard handover_fault::tests)
+# A library test whose name holds one of these, and none of those, is a `guards` test:
+# one that reads the source, to fail on code wherever it is.
+guards=(
+  guard
+  handover_fault::tests
+  app::harness_tests::agent_approval::approval_scan_is_wired_to_the_current_viewport_and_loop
+  app::harness_tests::error_drawn_first::the_loops_frame_counts_as_one
+  app::harness_tests::jar_orphans::a_pop_up_counts_keys_from_after_its_frame_is_written
+  app::harness_tests::jar_signals::no_number_is_signalled_outside_the_listed_sites
+  app::harness_tests::pane_program_life::
+  app::harness_tests::the_harness_prelude_names_what_it_imports
+  app::jar_upgrades::tests::every_upgrade_spyc_asks_for_names_upgrade_targets_entry
+  app::landing::tests::the_loop_flashes_a_noted_worker_panic
+  app::pane_input::tests::send_effect_uses_the_tested_input_executor
+  app::pane_starts::tests::a_retake_closes_its_old_connection_before_it_asks
+  app::pane_starts::tests::no_start_with_a_record_reaches_a_pty_around_its_jar
+  app::pane_starts::tests::one_function_starts_a_tabs_program_and_checks_first
+  app::pane_starts::tests::only_a_worker_asks_for_a_tabs_jar
+  app::pre_recv::tests::every_landing_is_drained_by_the_loop_and_every_sender_wakes_it
+  app::pre_recv::tests::the_loop_runs_both_phases_before_it_waits
+  app::process_cwd::tests::a_foreground_child_is_given_the_focused_columns_directory
+  app::process_cwd::tests::the_loop_settles_the_process_cwd
+  app::process_cwd::tests::the_pure_layers_never_move_the_process_cwd
+  app::startup_commands::tests::the_flag_reaches_the_loop
+  app::startup_commands::tests::the_loop_runs_each_command_before_the_next
+  app::state::tests::folder::the_install_half_names_nothing_that_reads_the_disk
+  archive::read::tests::every_declared_size_allocation_is_capped
+  crash_report::tests::the_crash_message_tells_the_link_from_the_file
+  fuzz::fuzz_target_registration_tests::
+  git::commit_hook_is_current::
+  git::lookup_tests::the_build_looks_users_up_with_getpwnam_r
+  git::lookup_tests::the_copys_lookup_is_upstreams_as_merged
+  git::no_subprocess_git_in_production::
+  pane::jar::client_rule_tests::every_client_meets_an_unknown_critical_kind_through_the_one_rule
+  pane::jar::connect_refusal_tests::checks::a_client_acts_only_on_reasons_a_jar_answers_a_hello_with
+  pane::jar::exit_tests::panicked_is_101
+  pane::jar::exit_tests::the_holders_busy_status_is_no_other_exit_of_the_jar
+  pane::jar::place::tests::every_jar_socket_is_reached_through_the_ownership_check
+  pane::jar::place::tests::every_owners_hello_clears_the_start_mark_first
+  pane::jar::place::tests::only_a_tabs_note_or_spyc_jars_marks_a_record_shown
+  pane::jar::refusal_tests::checks::no_client_compares_a_refusals_text
+  pane::jar::start_tests::checks::no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold
+  pane::jar::take::tests::a_take_back_asks_its_jar_no_lookup_for_its_pid
+  pane::jar::tests::a_jar_ends_only_through_its_end
+  pane::jar::tests::every_send_the_jar_makes_answers_a_gone_peer_with_epipe
+  pane::jar::tests::every_thread_the_jar_starts_can_be_refused
+  pane::jar::tests::no_timer_in_jar_code_is_written_inline
+  pane::jar::tests::with_jars_on_no_path_launches_the_program_outside_its_jar
+  pane::pty_host::shell_tests::no_code_of_spycs_looks_the_user_up_in_a_shared_buffer
+  proc_group::tests::no_start_or_boot_time_is_read_but_start_ofs
+  state::private_tests::one_check_decides_which_directories_spyc_trusts
+  state::sessions::cross_version_tests::every_enum_a_manifest_holds_reads_an_unknown_value
+  state::sessions::cross_version_tests::every_manifest_field_has_a_decision_on_the_version
+  state::sessions::cross_version_tests::no_type_a_manifest_holds_refuses_a_field_it_doesnt_know
+  state::sessions::manifest::tests::every_manifest_written_is_this_version
+  state::sessions::saved_path_tests::every_saved_path_keeps_its_bytes
+  state::sessions::tests::claude_lookups_never_choose_their_own_home
+  state::state_writes_are_atomic::
+  terminal::capture_per_test_tests::the_capture_flag_is_reached_only_through_its_helpers
+  terminal::key_event_types_tests::suspend_forgets_the_key_reports
+  terminal::keyboard_enhancement_tests::resume_pushes_the_flag_onto_the_alt_screen
+  terminal::keyboard_enhancement_tests::suspend_pops_and_resume_conditionally_repushes_the_flag
+  terminal::mouse_reporting_tests::every_restore_path_writes_the_one_restore_string
+  terminal::mouse_reporting_tests::every_restore_undoes_every_mode_spyc_sets
+  terminal::mouse_reporting_tests::production_code_never_uses_crossterms_mouse_capture
+  ui::emoji_diff::tests::the_frame_loop_runs_the_pass
+)
 not_docs=()
 for d in "${docs[@]}"; do not_docs+=(--skip "$d"); done
 not_guards=()
@@ -68,10 +133,14 @@ if [ "${1:-}" = --check ]; then
   for p in "${parts[@]}"; do part "$p" --list; done | names > "$dir/parts"
   [ -s "$dir/all" ] || { echo "no tests listed" >&2; exit 1; }
   diff -u "$dir/all" "$dir/parts" || { echo "the parts don't hold each test once (- in none, + in two)" >&2; exit 1; }
-  # A pattern of `docs` that names no test is a test renamed, now in another part.
+  # A pattern of either that names no test is a test renamed, now in another part.
   part docs --list | names > "$dir/docs"
+  part guards --list | names > "$dir/guards"
   for d in "${docs[@]}"; do
-    grep -qF -- "$d" "$dir/docs" || { echo "no test is named $d" >&2; exit 1; }
+    grep -qF -- "$d" "$dir/docs" || { echo "no docs test is named $d" >&2; exit 1; }
+  done
+  for g in "${guards[@]}"; do
+    grep -qF -- "$g" "$dir/guards" || { echo "no guards test is named $g" >&2; exit 1; }
   done
   echo "$(wc -l < "$dir/all" | tr -d ' ') tests, each in one part"
   exit 0

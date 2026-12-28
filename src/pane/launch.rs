@@ -177,6 +177,8 @@ impl Pane {
         if host.jarred() {
             spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiStart);
         }
+        #[cfg(test)]
+        stops::reached(command);
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it
         // answers, who turned the kitty keyboard flags in force on.
@@ -188,6 +190,7 @@ impl Pane {
         let parser = starting_engine(snapshot.as_ref(), marked, size);
         let mut pane = Self::adopt_on(thread, host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
+        pane.guard_pastes(command);
         pane.host.finish_start(unfinished);
         Ok(pane)
     }
@@ -255,6 +258,15 @@ impl Pane {
             .is_some_and(jar::Watch::has_found_ended)
     }
 
+    /// Whether this stand-in's start goes ahead once the jar its program had,
+    /// which has ended, is gone.
+    pub(crate) fn starts_once_its_jar_goes(&self) -> bool {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .is_some_and(jar::Watch::has_waited_for_its_jar)
+    }
+
     /// Whether the exit of the program this stand-in's tab had was seen, by
     /// the tab or over its connection as its start went (#2532).
     pub fn start_saw_exit(&self) -> bool {
@@ -279,6 +291,37 @@ impl Pane {
         let mut pane = Self::adopt_parsing(parses, host, parser, wake);
         pane.starting = starting;
         Ok(pane)
+    }
+}
+
+/// Starts that a test has stop where `tui.start` is, their program begun.
+#[cfg(test)]
+pub mod stops {
+    use std::sync::{Mutex, PoisonError};
+
+    static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// The next start of `command` stops.
+    pub fn ask(command: &str) {
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.push(command.to_string());
+    }
+
+    /// Whether the start asked for with `ask` was made, which is asked for no
+    /// more.
+    pub fn made(command: &str) -> bool {
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = asked.len();
+        asked.retain(|c| c != command);
+        asked.len() == before
+    }
+
+    pub(super) fn reached(command: &str) {
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = asked.iter().position(|c| command.contains(c.as_str()));
+        let stops = at.map(|at| asked.swap_remove(at)).is_some();
+        drop(asked);
+        assert!(!stops, "a start that stops, as its test asked");
     }
 }
 

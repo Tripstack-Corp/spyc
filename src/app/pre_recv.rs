@@ -26,6 +26,24 @@ impl App {
         }
     }
 
+    /// What pager streams and files being read have brought, then what that
+    /// settles: the `y` that waited for the last of a file, and the views closed
+    /// since the last pass, with those a file still lands in, held to what
+    /// closed views may hold together.
+    fn land_pager_streams(
+        &mut self,
+        ctx: &mut RunCtx,
+        terminal: &mut Tui,
+        foreground_exec: &ForegroundExec,
+    ) {
+        if self.drain_pager_stream() {
+            ctx.draw.mark(3);
+        }
+        let copies = self.land_due_copies();
+        self.take_landing(copies, ctx, terminal, foreground_exec);
+        self.settle_closed_views();
+    }
+
     /// Land every off-thread result that arrived since the last iteration:
     /// streaming sources, worker outcomes, pager streams, pane output. Each
     /// landing is drained regardless of which wake survived coalescing.
@@ -106,7 +124,7 @@ impl App {
         // `Message::Wake(Wake::ClipboardPaste)`). Routing runs here, against the
         // focus of *now* — see `apply_clipboard_pastes`.
         // A clipboard write that landed (woke us via
-        // `Message::Wake(Wake::ClipboardCopy)`). Only failures have anything to say.
+        // `Message::Wake(Wake::ClipboardCopy)`). It says how it went.
         if self.apply_clipboard_writes() {
             ctx.draw.mark(3);
         }
@@ -173,8 +191,9 @@ impl App {
         // install the rebuilt right-column view, preserving scroll. Always
         // drained here; the apply re-kicks if a save landed mid-render. And a
         // look at a repository's files that found something new
-        // (`Wake::GitLook`), before the flush that sends the walk it asks for.
-        if self.apply_preview_reloads() | self.apply_git_looks() {
+        // (`Wake::GitLook`), before the flush that sends the walk it asks for. Last,
+        // a markdown page laid out for another width (`Wake::PagerStream`).
+        if self.apply_preview_reloads() | self.apply_git_looks() | self.settle_outlines() {
             ctx.draw.mark(3);
         }
 
@@ -208,9 +227,7 @@ impl App {
         // The unified pager-stream drain (the `pager_stream` abstraction
         // grep / git-view / transcript collapse onto). A no-op while no
         // stream is active; id-gated against the live pager's `stream_id`.
-        if self.drain_pager_stream() {
-            ctx.draw.mark(3);
-        }
+        self.land_pager_streams(ctx, terminal, foreground_exec);
 
         // Pre-recv pane-output scan: drain every tab + overlay, flip the
         // background-tab divider glyph, mark exited tabs (see

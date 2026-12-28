@@ -53,6 +53,6 @@ fn a_window_closed_in_the_middle_of_a_put_leaves_no_part() {
 
 #[test]
 fn a_window_closed_in_the_middle_of_an_undo_leaves_no_part() {
-    let away: (&[u8], &str) = (b"Ry", "recoverable: gy");
+    let away: (&[u8], &str) = (b"Ry", ":graveyard");
     closed_at("restore.halfway", away, b":undo\r", "graveyard");
 }

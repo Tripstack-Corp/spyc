@@ -149,6 +149,7 @@ fn a_side_by_side_diff_stays_in_line_with_marks_in_it() {
     let line = |origin, text: &str| DiffLine {
         origin,
         text: text.to_owned(),
+        no_newline: false,
     };
     let model = |name: &str| DiffModel {
         files: vec![FileDiff {
@@ -261,4 +262,25 @@ fn a_flash_with_a_mark_in_it_has_its_room_beside_the_title() {
     let top = rows(&view, 60, 8).join("\n");
     assert!(top.contains("a<U+202E>b saved"), "{top}");
     assert!(top.contains("not UTF-8"), "{top}");
+}
+
+/// Each help names the markers `w` draws, and no other.
+#[test]
+fn the_helps_name_the_whitespace_markers_drawn() {
+    let mut view = bare(&["a\tb  ", "one\r"]);
+    view.show_whitespace = true;
+    let drawn = rows(&view, 30, 3).concat();
+    let theme = Theme::default();
+    for help in [
+        crate::ui::pager::build_pager_help(&theme),
+        crate::ui::pager::build_scrollback_help(&theme),
+    ] {
+        let lines: Vec<String> = help.lines.iter().map(ToString::to_string).collect();
+        let row = lines.iter().find(|l| l.contains("whitespace markers"));
+        let row = row.expect("a row on the markers");
+        assert!(row.contains("(·, ^M, $, → tab)"), "{row}");
+    }
+    for marker in ["·", "^M", "$", "→"] {
+        assert!(drawn.contains(marker), "{marker} isn't drawn: {drawn}");
+    }
 }

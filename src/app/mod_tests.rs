@@ -916,8 +916,10 @@ mod guard_tests {
         const AS_GROUP: &[&str] = &[
             "activity_diagnostics",
             "agent_board",
+            "claimed_files",
             "codex_pin",
             "commands",
+            "config",
             "detach",
             "lua",
             "mcp",
@@ -940,6 +942,7 @@ mod guard_tests {
             "run",
             "tasks",
             "watch",
+            "wiring",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -2086,12 +2089,12 @@ mod history_bucket_tests {
         // directories typed at "pane cwd:" leaked into the "pane
         // command:" Up/Down browse.
         assert_eq!(
-            history_bucket_for(Some(&PromptKind::PaneNewTabCmd { ask_cwd: false })),
-            HistoryBucket::PaneCmd
+            history_bucket_for(&PromptKind::PaneNewTabCmd { ask_cwd: false }),
+            Some(HistoryBucket::PaneCmd)
         );
         assert_eq!(
-            history_bucket_for(Some(&PromptKind::PaneNewTabCwd)),
-            HistoryBucket::PaneCwd
+            history_bucket_for(&PromptKind::PaneNewTabCwd),
+            Some(HistoryBucket::PaneCwd)
         );
         assert_ne!(HistoryBucket::PaneCmd, HistoryBucket::PaneCwd);
     }
@@ -2099,12 +2102,12 @@ mod history_bucket_tests {
     #[test]
     fn jump_and_command_stay_isolated() {
         assert_eq!(
-            history_bucket_for(Some(&PromptKind::Jump)),
-            HistoryBucket::Jump
+            history_bucket_for(&PromptKind::Jump),
+            Some(HistoryBucket::Jump)
         );
         assert_eq!(
-            history_bucket_for(Some(&PromptKind::Command)),
-            HistoryBucket::Command
+            history_bucket_for(&PromptKind::Command),
+            Some(HistoryBucket::Command)
         );
     }
 
@@ -2112,23 +2115,26 @@ mod history_bucket_tests {
     #[test]
     fn project_open_has_its_own_bucket() {
         assert_eq!(
-            history_bucket_for(Some(&PromptKind::ProjectOpen)),
-            HistoryBucket::Project
+            history_bucket_for(&PromptKind::ProjectOpen),
+            Some(HistoryBucket::Project)
         );
     }
 
+    /// The shell's history is `!`'s and `;`'s alone, as `!?` runs a line of it.
     #[test]
-    fn shell_and_path_prompts_fall_back_to_shell_bucket() {
-        assert_eq!(
-            history_bucket_for(Some(&PromptKind::ShellCmd)),
-            HistoryBucket::Shell
-        );
-        assert_eq!(
-            history_bucket_for(Some(&PromptKind::CopyTo)),
-            HistoryBucket::Shell
-        );
-        // Normal mode (no prompt) also resolves to the default bucket.
-        assert_eq!(history_bucket_for(None), HistoryBucket::Shell);
+    fn a_prompt_for_a_place_or_a_name_has_no_bucket() {
+        for kind in [PromptKind::ShellCmd, PromptKind::ShellCmdCaptured] {
+            assert_eq!(history_bucket_for(&kind), Some(HistoryBucket::Shell));
+        }
+        for kind in [
+            PromptKind::CopyTo,
+            PromptKind::MoveTo,
+            PromptKind::MakeDir,
+            PromptKind::PaneRenameTab,
+            PromptKind::WorktreeNewBranch,
+        ] {
+            assert_eq!(history_bucket_for(&kind), None);
+        }
     }
 }
 

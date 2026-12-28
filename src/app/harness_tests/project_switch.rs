@@ -491,3 +491,39 @@ fn a_resize_while_away_lays_xs_help_out_again() {
         );
     });
 }
+
+/// A checker's probe: a large file still being read in x when the user leaves
+/// goes on into its own view, whether it lands while they are in y or after,
+/// and y shows none of it.
+#[test]
+fn a_large_file_left_loading_in_x_is_whole_on_return() {
+    for lands_in_y in [true, false] {
+        with_two(|t| {
+            let app = &mut t.app;
+            let path = t.x_home.join("big.log");
+            let lines: Vec<String> = (0..40_000).map(|i| format!("x's line {i}")).collect();
+            std::fs::write(&path, lines.join("\n")).unwrap();
+            let watch = crate::fs::read_watch::ReadWatch::holding(&path);
+            let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
+            assert!(app.plan_pager_open(&path, None, dest).is_none());
+            watch.until_held();
+            app.switch_project(t.y);
+            if lands_in_y {
+                watch.let_go();
+                until_landed(app, |app| {
+                    app.drain_pager_stream();
+                    !app.runtime.cooking.any()
+                });
+            }
+            assert!(app.view.project().pager.is_none(), "y has no pager");
+            app.switch_project(t.x);
+            watch.let_go();
+            until_landed(app, |app| {
+                app.drain_pager_stream();
+                let view = app.view.project().pager.as_ref();
+                view.is_some_and(|view| view.loading.is_none())
+            });
+            assert_eq!(text_of(app.view.project().pager.as_ref()), lines);
+        });
+    }
+}

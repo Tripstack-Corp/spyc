@@ -104,7 +104,8 @@ fn tab_named(whose: &str, entry: &TabEntry) -> String {
 
 /// The capture `title`, as a refusal names it.
 fn capture_named(title: &str) -> String {
-    format!("the capture {}", spyc_jar::clean::shown_name(title))
+    let name = crate::pane::tabs::task_name(title);
+    format!("the capture {}", crate::pane::tabs::shown_label(&name))
 }
 
 /// What a handover would end, or must wait for.

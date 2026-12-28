@@ -58,8 +58,8 @@ impl EditedHistory {
 
     const fn title(self) -> &'static str {
         match self {
-            Self::Shell => "history — j/k move, i edit, Enter run, ^D delete, q close",
-            Self::Command => ": history — j/k move, i edit, Enter run, ^D delete, q close",
+            Self::Shell => "history — j/k move, i edit, Enter run, ^D delete, Esc close",
+            Self::Command => ": history — j/k move, i edit, Enter run, ^D delete, Esc close",
         }
     }
 
@@ -362,6 +362,7 @@ impl App {
             closed.project.anchor().hash(&mut h);
             closed.closed_secs.hash(&mut h);
             closed.project.tabs.len().hash(&mut h);
+            closed.project.agent_hud.hash(&mut h);
         }
         h.finish()
     }
@@ -561,12 +562,18 @@ impl App {
     /// What quitting would lose, for a confirm to name: unwritten archive
     /// changes, else the processes it ends (every project's tabs and tasks),
     /// then the work on files it cuts short (`files_cut_short`), then the
-    /// programs it ends that may still run (`unseen_ends`), and that
+    /// programs it ends that may still run (`unseen_ends`), the lines held for
+    /// programs that never got them (`held_lines`), and that
     /// `^d` keeps them when it would (#1846). `None` when nothing would be
     /// lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
         let loses = self.what_quitting_loses();
-        let what = [loses, self.files_cut_short(), self.unseen_everywhere()];
+        let what = [
+            loses,
+            self.files_cut_short(),
+            self.unseen_everywhere(),
+            self.held_everywhere(),
+        ];
         let what: Vec<String> = what.into_iter().flatten().collect();
         if what.is_empty() {
             return None;

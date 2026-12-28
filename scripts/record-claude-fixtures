@@ -1,0 +1,825 @@
+#!/usr/bin/env python3
+"""Record a set of Claude Code sessions as test fixtures, cleaned.
+
+    scripts/record-claude-fixtures              # record and clean every situation
+    scripts/record-claude-fixtures --only fork  # some of them
+    scripts/record-claude-fixtures --clean DIR  # clean a recording kept with --keep
+
+Runs the `claude` on PATH in a terminal of its own, in a new folder that is its
+HOME, its CLAUDE_CONFIG_DIR and its project, with an environment built here:
+nothing of the caller's reaches it, a login included. The model is a stand-in
+on 127.0.0.1 with set replies, so a recording costs nothing and has no one's
+account in it. What Claude Code writes, its session files and what it gives its
+hooks, is its own. tests/fixtures/claude.md says what that does and doesn't show.
+"""
+import argparse
+import fcntl
+import getpass
+import http.server
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import signal
+import socket
+import socketserver
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests/fixtures"
+MODEL = "claude-haiku-5-5"
+WAIT = 60  # Seconds any one step may take before the recording is given up.
+
+# macOS can hold a program to this machine; elsewhere only env() asks it to be.
+SANDBOX = "/usr/bin/sandbox-exec"
+LOOPBACK_ONLY = [SANDBOX, "-p", "(version 1)(allow default)(deny network-outbound)"
+                 "(allow network-outbound (remote ip \"localhost:*\") (remote unix-socket))",
+                 ] if os.path.exists(SANDBOX) else []
+
+# The hooks spyc installs (src/mcp/hooks.rs, STATUS_HOOKS).
+HOOKS = [("UserPromptSubmit", ""), ("PermissionRequest", ""), ("Notification", ""),
+         ("PreToolUse", "AskUserQuestion|ExitPlanMode"), ("Stop", ""), ("StopFailure", "")]
+
+
+class Failed(Exception):
+    pass
+
+
+# --- The stand-in model -----------------------------------------------------
+
+def tool(name, **given):
+    return {"type": "tool_use", "name": name, "input": given}
+
+
+def text(words):
+    return {"type": "text", "text": words}
+
+
+# What the model answers to what was just said to it: the first line whose
+# words are in that. `hold` waits for the scene before the reply ends.
+REPLIES = [
+    ("Say hello to the garden", [{"type": "thinking", "thinking": "A greeting."},
+                                 text("Hello, garden.")]),
+    ("Name a colour of the sky", [text("Blue.")]),
+    ("Name a colour of the grass", [text("Green.")]),
+    ("Name a colour of the sand", [text("Yellow.")]),
+    ("Count the clouds slowly", [text("One cloud, "), "hold"]),
+    ("Tell a long story", [text("Once there was a pear."), "hold"]),
+    ("Helper, read the notes", [tool("Read", file_path="notes.txt")]),
+    ("Three apples", [text("The notes say three apples."), "hold"]),
+    ("Ask a helper about the notes", [tool(
+        "Agent", description="Read the notes", prompt="Helper, read the notes.",
+        subagent_type="general-purpose")]),
+    ("Async agent launched", [text("The helper is reading.")]),
+    ("Make the pear file", [tool("Bash", command="touch pear.txt",
+                                 description="Make the pear file")]),
+    ("Make the plum file", [tool("Write", file_path="plum.txt", content="plum\n")]),
+    ("Start the slow job", [tool("Bash", command="./slow-job", description="Run the slow job",
+                                 run_in_background=True)]),
+    ("running in background", [text("The slow job is running.")]),
+    ("<summary> block", [text("<summary>The colours of the sky and the grass were named."
+                              "</summary>")]),
+]
+
+
+class Model(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, log, home):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.log, self.home = log, home
+        self.release = threading.Event()
+        self.holding = threading.Event()
+        self.count, self.lock = 0, threading.Lock()
+
+    def server_bind(self):
+        """HTTPServer's own also looks the host's name up, which can take long."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+    def next_id(self):
+        with self.lock:
+            self.count += 1
+            return self.count
+
+
+def newest_words(body):
+    """What was said since the model's last turn, without Claude Code's reminders."""
+    blocks = []
+    for message in body["messages"]:
+        content = message["content"]
+        if message["role"] == "assistant":
+            blocks = []
+        elif message["role"] == "user":
+            blocks += [text(content)] if isinstance(content, str) else content
+    words = []
+    for block in blocks:
+        if block["type"] == "tool_result":
+            inner = block.get("content") or ""
+            words.append(inner if isinstance(inner, str) else
+                         " ".join(b.get("text", "") for b in inner))
+        elif block["type"] == "text":
+            words.append(block["text"])
+    return re.sub(r"<system-reminder>.*?</system-reminder>", "", "\n".join(words), flags=re.S)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.answer(404, {"type": "error", "error": {"type": "not_found_error", "message": "no"}})
+
+    do_HEAD = do_GET
+
+    def answer(self, status, body):
+        body = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or "{}")
+        if "messages" not in body:
+            return self.do_GET()
+        if "count_tokens" in self.path:
+            return self.answer(200, {"input_tokens": 100})
+        words = newest_words(body)
+        reply = next((r for key, r in REPLIES if key in words), [text("Done.")])
+        if not body.get("tools") and "<session>" in words:
+            reply = [text("A garden")]  # The session's title.
+        with open(self.server.log, "a") as log:
+            log.write(json.dumps({"path": self.path, "stream": body.get("stream"),
+                                  "words": words[-300:], "reply": reply,
+                                  "tools": [t.get("name") for t in body.get("tools", [])]}) + "\n")
+        reply = [self.placed(block) for block in reply]
+        try:
+            self.speak(body, reply)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
+    def placed(self, block):
+        """A tool's file lies in the project."""
+        if isinstance(block, dict) and "file_path" in block.get("input", {}):
+            given = dict(block["input"])
+            given["file_path"] = str(self.server.home / given["file_path"])
+            return {**block, "input": given}
+        return block
+
+    def speak(self, body, reply):
+        number = self.server.next_id()
+        blocks = []
+        for block in (b for b in reply if b != "hold"):
+            block = dict(block)
+            if block["type"] == "tool_use":
+                block["id"] = f"toolu_standin{number:06}"
+            if block["type"] == "thinking":
+                block["signature"] = "c3RhbmQtaW4gc2lnbmF0dXJl"
+            blocks.append(block)
+        stop = "tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end_turn"
+        usage = {"input_tokens": 10 + number, "cache_creation_input_tokens": 200,
+                 "cache_read_input_tokens": 3000, "output_tokens": 1, "service_tier": "standard"}
+        message = {"id": f"msg_standin{number:06}", "type": "message", "role": "assistant",
+                   "model": body["model"], "stop_reason": None, "stop_sequence": None,
+                   "usage": usage, "content": []}
+        final = {**usage, "output_tokens": 20 + number}
+        if not body.get("stream"):
+            return self.answer(200, {**message, "content": blocks, "stop_reason": stop,
+                                     "usage": final})
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        self.event("message_start", message=message)
+        for at, block in enumerate(blocks):
+            kind = block["type"]
+            start = {"tool_use": {**block, "input": {}}, "text": {**block, "text": ""},
+                     "thinking": {**block, "thinking": "", "signature": ""}}[kind]
+            self.event("content_block_start", index=at, content_block=start)
+            deltas = {"tool_use": [("input_json_delta", "partial_json",
+                                    json.dumps(block.get("input")))],
+                      "text": [("text_delta", "text", block.get("text"))],
+                      "thinking": [("thinking_delta", "thinking", block.get("thinking")),
+                                   ("signature_delta", "signature", block.get("signature"))]}
+            for name, key, value in deltas[kind]:
+                self.event("content_block_delta", index=at, delta={"type": name, key: value})
+            if at == len(blocks) - 1 and "hold" in reply:
+                self.server.holding.set()
+                while not self.server.release.wait(1):
+                    self.event("ping")  # Fails once the client has gone.
+            self.event("content_block_stop", index=at)
+        self.event("message_delta", delta={"stop_reason": stop, "stop_sequence": None},
+                   usage={"output_tokens": final["output_tokens"]})
+        self.event("message_stop")
+
+    def event(self, kind, **data):
+        data = json.dumps({"type": kind, **data})
+        self.wfile.write(f"event: {kind}\ndata: {data}\n\n".encode())
+        self.wfile.flush()
+
+
+# --- Claude Code in a terminal ----------------------------------------------
+
+class Stage:
+    """A HOME, a config and a project for one situation, and its stand-in model."""
+
+    def __init__(self, work, name):
+        self.dir = Path(work) / name
+        self.home, self.config = self.dir / "home", self.dir / "config"
+        self.project, self.tmp = self.dir / "demo", self.dir / "tmp"
+        for path in (self.home, self.config, self.project, self.tmp):
+            path.mkdir(parents=True, mode=0o700)
+        self.hooks = self.dir / "hooks.jsonl"
+        self.hooks.touch()
+        take = self.dir / "take-hook"
+        take.write_text("import os, sys\n"
+                        "said = sys.stdin.buffer.read().strip().replace(b'\\n', b' ') + b'\\n'\n"
+                        f"to = os.open({str(self.hooks)!r}, os.O_WRONLY | os.O_APPEND)\n"
+                        "os.write(to, said)\n")
+        command = f"{sys.executable} -I {take}"
+        settings = {"hooks": {event: [{"matcher": matcher,
+                                       "hooks": [{"type": "command", "command": command}]}]
+                              for event, matcher in HOOKS},
+                    "permissions": {"allow": ["Bash(./slow-job)"]}}
+        (self.config / "settings.json").write_text(json.dumps(settings))
+        (self.config / ".claude.json").write_text(json.dumps({
+            "hasCompletedOnboarding": True, "theme": "dark",
+            "projects": {str(self.project): {"hasTrustDialogAccepted": True}}}))
+        (self.project / "notes.txt").write_text("Three apples.\n")
+        job = self.project / "slow-job"
+        job.write_text("#!/bin/sh\nuntil [ -e finish ]; do sleep 1; done\n")
+        job.chmod(0o700)
+        self.model = Model(self.dir / "requests.jsonl", self.project)
+        threading.Thread(target=self.model.serve_forever, daemon=True).start()
+        self.claude = None
+
+    def env(self):
+        return {"PATH": os.environ["PATH"], "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
+                "SHELL": "/bin/sh", "HOME": str(self.home), "TMPDIR": str(self.tmp),
+                "CLAUDE_CONFIG_DIR": str(self.config),
+                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{self.model.server_port}",
+                "ANTHROPIC_AUTH_TOKEN": "stand-in",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1",
+                "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+                "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
+
+    def events(self):
+        return [json.loads(line) for line in self.hooks.read_text().splitlines()]
+
+    def session(self, id=None):
+        """The session file of `id`, else the newest."""
+        found = [f for f in self.config.glob("projects/*/*.jsonl") if id in (None, f.stem)]
+        return max(found, key=lambda f: f.stat().st_mtime) if found else None
+
+    def wrote(self, words, count=1):
+        """Wait until the newest session file has `words` in it."""
+        def there():
+            file = self.session()
+            return file and file.read_text().count(words) >= count
+        self.claude.wait(f"{words!r} {count} in the session file", there)
+
+    def turn(self, count=1):
+        """Wait for the end of the turn that is `count`th to end."""
+        self.claude.hook("Stop", count)
+        self.wrote('"turn_duration"', count)
+
+    def start(self, *args):
+        self.claude = Claude(self, args)
+        return self.claude
+
+    def close(self):
+        if self.claude:
+            self.claude.end()
+        self.model.shutdown()
+
+
+class Claude:
+    def __init__(self, stage, args):
+        self.stage, self.seen, self.mark = stage, b"", 0
+        parent, child = pty.openpty()
+        fcntl.ioctl(child, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+        self.fd = parent
+        self.process = subprocess.Popen(
+            [*LOOPBACK_ONLY, "claude", "--model", MODEL, "--strict-mcp-config",
+             "--permission-mode", "default", *args], cwd=stage.project,
+            env=stage.env(), stdin=child, stdout=child, stderr=child,
+            preexec_fn=lambda: (os.setsid(), fcntl.ioctl(0, termios.TIOCSCTTY, 0)))
+        os.close(child)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        with open(self.stage.dir / "screen.raw", "ab") as log:
+            while True:
+                try:
+                    got = os.read(self.fd, 65536)
+                except OSError:
+                    return
+                if not got:
+                    return
+                log.write(got)
+                log.flush()
+                self.seen += got
+
+    def screen(self):
+        """What was drawn since the last key, with no escapes and no spaces."""
+        drawn = self.seen[self.mark:].decode(errors="replace")
+        drawn = re.sub(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b.", "",
+                       drawn)
+        return re.sub(r"\s", "", drawn)
+
+    def keys(self, keys):
+        self.mark = len(self.seen)
+        os.write(self.fd, keys.encode())
+
+    def wait(self, what, true):
+        end = time.monotonic() + WAIT
+        while not true():
+            if self.process.poll() is not None:
+                raise Failed(f"claude ended before {what}")
+            if time.monotonic() > end:
+                raise Failed(f"no {what} in {WAIT} s; it shows: {self.screen()[-600:]}")
+            time.sleep(0.05)
+
+    def shows(self, words):
+        self.wait(f"{words!r} on the screen", lambda: words.replace(" ", "") in self.screen())
+
+    def hook(self, event, count=1):
+        self.wait(f"{event} hook {count}", lambda: sum(
+            e.get("hook_event_name") == event for e in self.stage.events()) >= count)
+
+    def say(self, words):
+        self.keys(words)
+        self.shows(words)
+        self.keys("\r")
+
+    def end(self):
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+            try:
+                self.process.wait(10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+
+# --- The situations ----------------------------------------------------------
+
+def plain(stage, keep):
+    """A plain turn, then the same session resumed, then a fork of it."""
+    stage.start("Say hello to the garden.")
+    stage.turn()
+    stage.claude.end()
+    first = stage.session()
+    keep("plain", first)
+    stage.start("--resume", first.stem, "Name a colour of the sky.")
+    stage.turn(2)
+    stage.claude.end()
+    keep("resume", first)
+    said = len(stage.events())
+    stage.start("--resume", first.stem, "--fork-session", "Name a colour of the grass.")
+    stage.claude.hook("Stop", 3)
+    fork = stage.session()
+    if fork == first:
+        raise Failed("the fork wrote no session file of its own")
+    stage.wrote('"turn_duration"')
+    stage.claude.end()
+    keep("fork", fork, parent=first, since=said)
+
+
+def turns(stage, keep):
+    claude = stage.start("Name a colour of the sky.")
+    stage.turn()
+    claude.say("Name a colour of the grass.")
+    stage.turn(2)
+    claude.say("Name a colour of the sand.")
+    stage.turn(3)
+    claude.end()
+    keep("turns", stage.session())
+
+
+def interrupt(stage, keep):
+    claude = stage.start("Count the clouds slowly.")
+    claude.wait("the reply's start", stage.model.holding.is_set)
+    claude.shows("esc to interrupt")
+    claude.keys("\x1b")
+    stage.wrote("[Request interrupted by user]")
+    claude.end()
+    keep("interrupt", stage.session())
+
+
+def approval(stage, keep):
+    """A tool call allowed, then one refused."""
+    claude = stage.start("Make the pear file.")
+    claude.hook("PermissionRequest")
+    claude.shows("Do you want to")
+    claude.keys("1")
+    stage.turn()
+    claude.say("Make the plum file.")
+    claude.hook("PermissionRequest", 2)
+    claude.shows("Do you want to")
+    claude.keys("\x1b")
+    stage.wrote("[Request interrupted by user for tool use]")
+    claude.end()
+    keep("approval", stage.session())
+
+
+def subagent(stage, keep):
+    claude = stage.start("Ask a helper about the notes.")
+    stage.turn()  # The helper is held, so this turn ends while it works.
+    claude.wait("the helper's reply", stage.model.holding.is_set)
+    stage.model.release.set()
+    stage.turn(2)
+    claude.end()
+    keep("subagent", stage.session())
+
+
+def background(stage, keep):
+    claude = stage.start("Start the slow job.")
+    stage.turn()
+    (stage.project / "finish").touch()
+    stage.turn(2)
+    claude.end()
+    keep("background", stage.session())
+
+
+def queued(stage, keep):
+    claude = stage.start("Tell a long story.")
+    claude.wait("the reply's start", stage.model.holding.is_set)
+    claude.say("Name a colour of the sky.")
+    stage.wrote('"queue-operation"')
+    stage.model.release.set()
+    stage.turn(2)
+    claude.end()
+    keep("queued", stage.session())
+
+
+def compaction(stage, keep):
+    claude = stage.start("Name a colour of the sky.")
+    stage.turn()
+    claude.say("Name a colour of the grass.")
+    stage.turn(2)
+    claude.say("/compact")
+    stage.wrote('"compact_boundary"')
+    claude.shows("Compacted")
+    claude.say("Name a colour of the sand.")
+    stage.turn(3)
+    claude.end()
+    keep("compaction", stage.session())
+
+
+# Each scene and the fixtures it makes.
+SCENES = {plain: ["plain", "resume", "fork"], turns: ["turns"], interrupt: ["interrupt"],
+          approval: ["approval"], subagent: ["subagent"], background: ["background"],
+          queued: ["queued"], compaction: ["compaction"]}
+
+
+def record(scene, raw):
+    """Run a scene and copy what it wrote, uncleaned, to `raw`/<situation>/."""
+    work = Path(tempfile.mkdtemp(prefix="cfx-", dir="/private/tmp" if sys.platform == "darwin"
+                                 else "/tmp"))
+    stage = Stage(work, scene.__name__)
+
+    def keep(name, session, parent=None, since=0):
+        to = raw / name
+        to.mkdir(parents=True)
+        shutil.copy(session, to / "session.jsonl")
+        if parent:
+            shutil.copy(parent, to / "parent.jsonl")
+        beside = session.with_suffix("")
+        for file in sorted(f for f in beside.rglob("*") if f.is_file()):
+            shutil.copy(file, to / "-".join(file.relative_to(beside).parts))
+        lines = stage.hooks.read_text().splitlines(keepends=True)[since:]
+        (to / "hooks.jsonl").write_text("".join(lines))
+        (to / "paths.json").write_text(json.dumps([
+            [str(stage.project), "/home/user/demo"],
+            [str(stage.config), "/home/user/.claude"],
+            [re.sub(r"[^A-Za-z0-9]", "-", str(stage.project)), "-home-user-demo"],
+            [f"/private/tmp/claude-{os.getuid()}", "/tmp/claude"],
+            [f"/tmp/claude-{os.getuid()}", "/tmp/claude"],
+            [str(stage.home), "/home/user"]]))
+
+    try:
+        scene(stage, keep)
+    finally:
+        stage.close()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- Cleaning ----------------------------------------------------------------
+#
+# Every field a record may have, by its path, with what is done to its value:
+#
+#   WORD  kept: a short name with no space or slash in it
+#   NUM   kept: a number, true or false
+#   ZERO  0: a duration, a cost or a clock, which each recording has its own of
+#   ID    a made-up id, the same one wherever the id was
+#   TIME  a made-up time, in the order of the real ones
+#   SAID  kept, with its paths and ids made up, cut short when it is long
+#   CUT   CUT_MARK: Anthropic's prompts, tool descriptions, signatures and
+#         requests, and what is of this machine
+#
+# null, "", [] and {} are kept under any path that is here. A path that isn't
+# stops the cleaning.
+WORD, NUM, ZERO, ID, TIME, SAID, CUT = "WORD NUM ZERO ID TIME SAID CUT".split()
+CUT_MARK = "<cut>"
+LONGEST = 400
+
+
+def fields(kind, prefix, names):
+    return {prefix + name: kind for name in names.split()}
+
+
+def tool_input(prefix):
+    return {**fields(SAID, prefix, "command description file_path content prompt"),
+            **fields(WORD, prefix, "subagent_type"), **fields(NUM, prefix, "run_in_background")}
+
+
+ENVELOPE = {**fields(ID, "", "parentUuid uuid sessionId session_id promptId agentId"),
+            **fields(WORD, "", "type subtype level userType entrypoint version gitBranch"),
+            **fields(NUM, "", "isSidechain isMeta"), "timestamp": TIME, "cwd": SAID, "slug": CUT,
+            "toolLimits.tools[]": CUT}
+TURN = {"permissionMode": WORD, "origin.kind": WORD, "origin.producer": WORD, "origin.runId": ID,
+        "promptSource": WORD, "turnOrigin": WORD, "turnPromptId": ID,
+        "turnPosition.promptIndex": NUM, "turnPosition.turnIndex": NUM, "sentAtMs": ZERO,
+        "queueSkipAttachments": NUM, "rowSource": WORD, "turnCompanion": NUM, "brief": WORD}
+RECORDS = {
+    "mode": fields(WORD, "", "mode"),
+    "permission-mode": fields(WORD, "", "permissionMode"),
+    "atis-latch": {"atis": CUT},
+    "ai-title": {"aiTitle": SAID},
+    "last-prompt": {"lastPrompt": SAID, "leafUuid": ID},
+    "tools-used": {"tools[]": WORD},
+    "cost-state": {"modelUsage": CUT, "hasUnknownModelCost": NUM, **fields(
+        ZERO, "", "totalCostUSD totalAPIDuration totalAPIDurationWithoutRetries totalToolDuration "
+        "totalLinesAdded totalLinesRemoved totalDuration startTime")},
+    "file-history-snapshot": {
+        "messageId": ID, "snapshot.messageId": ID, "snapshot.trackedFileBackups": CUT,
+        "snapshot.timestamp": TIME, "snapshot.hasUntrackedChanges": NUM, "isSnapshotUpdate": NUM},
+    "queue-operation": {"operation": WORD, "content": SAID},
+    "call-started": {"toolUseId": ID, "name": WORD, "promptUuid": ID, "lastRowUuid": ID,
+                     **tool_input("input.")},
+    "declined-call": {"call.id": ID, "call.name": WORD, "call.fromHost": NUM,
+                      "call.madeElsewhere": NUM, "call.at": TIME, "call.message": SAID,
+                      "call.markers": CUT, **tool_input("call.input.")},
+    "api-request-route": fields(WORD, "", "provider credential"),
+    "api-request-shape": fields(CUT, "", "shapeHash shape"),
+    "api-request-blob": fields(CUT, "", "hash message"),
+    "api-request": {**fields(ID, "", "id base"), "querySource": WORD, "keep": NUM, **fields(
+        CUT, "", "shapeHash params thread echoWireToolInputs tail cacheControl requestDigest")},
+    "attachment": {"attachment": CUT, "rendered": CUT, "renderedRole": WORD,
+                   "renderedBesideToolResult": NUM},
+    "user": {
+        **TURN, "message.role": WORD, "message.content": SAID, "message.content[].type": WORD,
+        "message.content[].text": SAID, "message.content[].tool_use_id": ID,
+        "message.content[].content": SAID, "message.content[].is_error": NUM,
+        "message.content[].content[].type": WORD, "message.content[].content[].text": SAID,
+        "toolUseResult": SAID,
+        **fields(SAID, "toolUseResult.", "stdout stderr description prompt outputFile "
+                 "backgroundOutputPath file.filePath file.content"),
+        **fields(NUM, "toolUseResult.", "interrupted isImage noOutputExpected isAsync "
+                 "canReadOutputFile canContinueAgent file.numLines file.startLine "
+                 "file.totalLines"),
+        **fields(ID, "toolUseResult.", "backgroundTaskId agentId"),
+        **fields(WORD, "toolUseResult.", "type status resolvedModel"),
+        **fields(WORD, "permissionDecision.", "decision source grantScope reasonCode reasonType "
+                 "ruleSource"),
+        "sandboxed": NUM, "sourceToolAssistantUUID": ID, "toolResultScreened": NUM,
+        "toolDenialKind": WORD, "toolDenialBeforeRun": NUM, "interruptedMessageId": ID,
+        "isVisibleInTranscriptOnly": NUM, "isCompactSummary": NUM},
+    "assistant": {
+        "message.id": ID, "message.stop_details": CUT,
+        **fields(WORD, "message.", "type role model stop_reason stop_sequence usage.service_tier "
+                 "usage.inference_geo usage.speed"),
+        **fields(NUM, "message.usage.", "input_tokens cache_creation_input_tokens "
+                 "cache_read_input_tokens output_tokens output_tokens_details.thinking_tokens "
+                 "server_tool_use.web_search_requests server_tool_use.web_fetch_requests "
+                 "cache_creation.ephemeral_1h_input_tokens "
+                 "cache_creation.ephemeral_5m_input_tokens fallback_credit"),
+        "message.usage.iterations": CUT,
+        "message.content[].type": WORD, "message.content[].text": SAID,
+        "message.content[].thinking": SAID, "message.content[].signature": CUT,
+        "message.content[].id": ID, "message.content[].name": WORD,
+        **tool_input("message.content[].input."),
+        **fields(ZERO, "", "thinkingDurationMs toolInputStreamMs"), "apiBlockIndex": NUM,
+        "requestRef": ID, "requestSessionId": ID, "isAbortedMidStream": NUM,
+        "serverClassifierRequest": CUT,
+        **fields(WORD, "", "thinkingDisplay requestedModel promptCacheRequested effort "
+                 "perTurnEffort madeBy attributionAgent")},
+    "system": {
+        "hookCount": NUM, "hookInfos[].command": CUT, "hookInfos[].durationMs": ZERO,
+        **fields(CUT, "", "hookErrors failedHookErrorIndexes hookAdditionalContext stopReason"),
+        "preventedContinuation": NUM, "hasOutput": NUM, "toolUseID": ID, "durationMs": ZERO,
+        "messageCount": NUM, "pendingBackgroundAgentCount": NUM, "logicalParentUuid": ID,
+        "content": SAID, "compactMetadata.trigger": WORD, "compactMetadata.durationMs": ZERO,
+        **fields(NUM, "compactMetadata.", "preTokens postTokens cumulativeDroppedTokens "
+                 "preCompactOrganizationsCoverStart"),
+        **fields(ID, "compactMetadata.", "preservedSegment.headUuid preservedSegment.anchorUuid "
+                 "preservedSegment.tailUuid preservedMessages.anchorUuid "
+                 "preservedMessages.uuids[] preservedMessages.allUuids[]")},
+}
+# A subagent's metadata file, and what a hook is given.
+META = {"agentType": WORD, "description": SAID, "toolUseId": ID, "model": WORD,
+        "requestShape": WORD, "pickedEffortModel": WORD, **fields(
+            NUM, "", "isBuiltIn launchedWithDefaults spawnDepth requestNonInteractive "
+            "modelNotNamed finished")}
+HOOK = {**fields(ID, "", "session_id prompt_id"), "transcript_path": SAID, "cwd": SAID,
+        **fields(WORD, "", "permission_mode hook_event_name effort.level model tool_name "
+                 "notification_type permission_suggestions[].type "
+                 "permission_suggestions[].destination permission_suggestions[].mode"),
+        **fields(SAID, "", "prompt last_assistant_message message "
+                 "permission_suggestions[].directories[] background_tasks[].description "
+                 "background_tasks[].command"),
+        "context_window.context_window_size": NUM, "stop_hook_active": NUM, "session_crons": CUT,
+        "background_tasks[].id": ID, **fields(WORD, "background_tasks[].",
+                                              "type status agent_type"),
+        **tool_input("tool_input.")}
+ATTACHMENTS = set("""environment model deferred_tools_delta agent_listing_delta skill_listing
+    total_tokens_reminder session_context date remote_session_change prompt_snapshot task_status
+    auto_mode queued_command""".split())
+# Written beside a session and read by nothing in spyc.
+NOT_KEPT = {"subagents-model-calls-calls.jsonl.record"}
+
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+class Cleaner:
+    """One situation's files, with one set of made-up ids and times."""
+
+    def __init__(self, paths):
+        self.paths, self.ids, self.times = paths, {}, set()
+
+    def rules(self, where, value):
+        if where == "hook":
+            return HOOK
+        if where == "meta":
+            return META
+        kind = value.get("type")
+        if kind not in RECORDS:
+            raise Failed(f"{where}: a record of a type not known: {kind!r}")
+        if kind == "attachment" and value["attachment"].get("type") not in ATTACHMENTS:
+            raise Failed(f"{where}: an attachment not known: {value['attachment'].get('type')!r}")
+        return {**ENVELOPE, **RECORDS[kind]}
+
+    def walk(self, value, rules, path, name, leaf):
+        """`value` with `leaf` applied to each value the rules name."""
+        rule = rules.get(path)
+        if rule == CUT:
+            return CUT_MARK if value not in (None, "", [], {}) else value
+        if isinstance(value, dict) and (value or rule):
+            return {key: self.walk(inner, rules, f"{path}.{key}" if path else key, name, leaf)
+                    for key, inner in value.items()}
+        if isinstance(value, list) and (value or rule or any(
+                known.startswith(path + "[]") for known in rules)):
+            return [self.walk(inner, rules, path + "[]", name, leaf) for inner in value]
+        if rule is None:
+            raise Failed(f"{name}: a field not known: {path} = {json.dumps(value)[:80]}")
+        return value if value is None or value == "" else leaf(rule, value, f"{name}: {path}")
+
+    def collect(self, rule, value, at):
+        """The first pass: every id and time there is."""
+        if rule == ID and value not in self.ids:
+            self.ids[value] = self.made_up(value, len(self.ids) + 1)
+        elif rule == TIME:
+            self.times.add(value)
+        return value
+
+    @staticmethod
+    def made_up(id, n):
+        if re.fullmatch(UUID, id):
+            return f"00000000-0000-4000-8000-{n:012}"
+        for prefix in ("toolu_", "msg_"):
+            if id.startswith(prefix):
+                return f"{prefix}{n:06}"
+        return f"a{n:016}" if re.fullmatch(r"a[0-9a-f]{16}", id) else f"id-{n:06}"
+
+    def replace(self, rule, value, at):
+        """The second pass: what a value becomes."""
+        if rule == ID:
+            return self.ids[value]
+        if rule == TIME:
+            second = sorted(self.times).index(value)
+            return f"2026-01-01T12:{second // 60:02}:{second % 60:02}.000Z"
+        if rule in (NUM, ZERO):
+            if not isinstance(value, (int, float)):
+                raise Failed(f"{at} is no number: {json.dumps(value)[:80]}")
+            return value if rule == NUM else 0
+        if not isinstance(value, str):
+            raise Failed(f"{at} is no text: {json.dumps(value)[:80]}")
+        if rule == WORD:
+            if not re.fullmatch(r"[A-Za-z0-9_.:\-]{1,60}", value) or value in self.ids:
+                raise Failed(f"{at} is no plain word: {value[:80]!r}")
+            return value
+        for real, instead in self.paths + sorted(self.ids.items(), key=lambda i: -len(i[0])):
+            value = value.replace(real, instead)
+        return value if len(value) <= LONGEST else value[:LONGEST] + CUT_MARK
+
+    def lines(self, file, where, leaf):
+        for n, line in enumerate(file.read_text().splitlines(), 1):
+            if line.strip():
+                value = json.loads(line)
+                yield self.walk(value, self.rules(where, value), "", f"{file.name}:{n}", leaf)
+
+
+def clean(raw, out):
+    """`raw`, one situation as recorded, cleaned into `out`."""
+    cleaner = Cleaner(json.loads((raw / "paths.json").read_text()))
+    files = [raw / "session.jsonl", raw / "hooks.jsonl"]
+    files += sorted(f for f in raw.iterdir()
+                    if f not in files and f.name != "paths.json" and f.name not in NOT_KEPT)
+    known = re.compile(r"(session|parent|hooks)\.jsonl|subagents-agent-(\w+)(\.jsonl|\.meta\.json)")
+    for file in files:
+        if not known.fullmatch(file.name):
+            raise Failed(f"{raw.name}: a file not known: {file.name}")
+
+    def where(file):
+        return ("hook" if file.name == "hooks.jsonl" else
+                "meta" if file.name.endswith(".meta.json") else raw.name)
+
+    for file in files:
+        for _ in cleaner.lines(file, where(file), cleaner.collect):
+            pass
+    out.mkdir(parents=True)
+    for file in files:
+        name = known.fullmatch(file.name)
+        to = out / file.name
+        if name[2]:
+            if name[2] not in cleaner.ids:
+                raise Failed(f"{raw.name}: no record names the subagent of {file.name}")
+            to = out / "subagents" / f"agent-{cleaner.ids[name[2]]}{name[3]}"
+            to.parent.mkdir(exist_ok=True)
+        text = "".join(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n"
+                       for value in cleaner.lines(file, where(file), cleaner.replace))
+        for shape in unclean(text):
+            raise Failed(f"{raw.name}/{file.name}: {shape} is left after cleaning")
+        to.write_text(text)
+
+
+def unclean(text):
+    """What of this machine or a real session is still in `text`. The guard
+    test, src/claude_fixture_guard.rs, looks for the shapes again."""
+    machine = [getpass.getuser(), socket.gethostname().split(".")[0], os.path.expanduser("~")]
+    for word in machine:
+        if len(word) > 3 and re.search(rf"(?<![A-Za-z]){re.escape(word)}(?![A-Za-z])", text):
+            yield "the user's, the host's or the home's name"
+    for name, shape in (("a real path", r"/Users/|/private/|/var/folders|/home/(?!user\b)"),
+                        ("a real id", rf"(?!00000000-0000-4000-8000-){UUID}|standin"),
+                        ("a real time", r"20\d\d-\d\d-\d\d(?<!2026-01-01)")):
+        if found := re.search(shape, text):
+            yield f"{name} ({text[max(0, found.start() - 30):found.end() + 30]!r})"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", action="append", choices=[s.__name__ for s in SCENES],
+                        help="record this scene; `plain` also makes `resume` and `fork`")
+    parser.add_argument("--keep", type=Path, metavar="DIR",
+                        help="keep the recording as it was, uncleaned: never commit it")
+    parser.add_argument("--clean", type=Path, metavar="DIR", help="clean what --keep kept")
+    parser.add_argument("--out", type=Path, default=OUT, help="default: tests/fixtures")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="cfx-") as tmp:
+        raw = args.clean or args.keep or Path(tmp) / "raw"
+        if not args.clean:
+            version = subprocess.run(["claude", "--version"], capture_output=True, text=True,
+                                     check=True).stdout.split()[0]
+            raw.mkdir(parents=True, exist_ok=True)
+            (raw / "version").write_text(version)
+            for scene in SCENES:
+                if not args.only or scene.__name__ in args.only:
+                    print(f"recording {', '.join(SCENES[scene])}", flush=True)
+                    for name in SCENES[scene]:
+                        shutil.rmtree(raw / name, ignore_errors=True)
+                    record(scene, raw)
+        version = (raw / "version").read_text()
+        done = Path(tmp) / "clean"
+        names = sorted(d.name for d in raw.iterdir() if d.is_dir())
+        for name in names:
+            clean(raw / name, done / name)
+        for name in names:  # Only once each of them is clean.
+            to = args.out / f"claude@{version}" / name
+            shutil.rmtree(to, ignore_errors=True)
+            shutil.copytree(done / name, to)
+            print(f"wrote {to}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Failed as why:
+        sys.exit(f"record-claude-fixtures: {why}")

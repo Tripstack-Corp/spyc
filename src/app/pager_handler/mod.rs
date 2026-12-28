@@ -12,9 +12,12 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::fs::file_parts::Stamp;
 use crate::pane::Pane;
 use crate::shell;
+use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager;
+use crate::ui::pager::held_keys::Held;
 
 use super::file_ops::{FileOp, PagerDest};
 use super::{App, Effect, EntryKind, PagerView, state};
@@ -47,14 +50,23 @@ macro_rules! active_pager_mut {
     }};
 }
 
+mod closed;
 mod file_view;
 mod image;
+mod loading;
 mod modes;
 mod motion;
+mod outline;
 mod pager_action;
 mod pickers;
+mod pointer;
 
-pub(super) use file_view::build_pager_view;
+use file_view::build_pager_view_on;
+pub(super) use file_view::{build_pager_view, build_pager_view_beside};
+pub(super) use loading::FileLoad;
+#[cfg(test)]
+pub(super) use loading::with_limits;
+pub(super) use outline::{LaidOut, OutlineByHand};
 pub(super) use pager_action::{PagerAction, pager_menu};
 
 /// Which pager slot currently owns input. Decided once by
@@ -121,6 +133,10 @@ impl App {
             return r;
         }
 
+        if let Some(r) = self.hold_pager_key(key) {
+            return r;
+        }
+
         let viewport = self.pager_viewport();
 
         if let Some(r) = self.handle_pager_search_typing(key, viewport) {
@@ -156,10 +172,31 @@ impl App {
         if let Some(r) = self.handle_pager_visual(key, viewport) {
             return r;
         }
+        if let Some(r) = self.handle_pager_outline(key) {
+            return r;
+        }
         if let Some(r) = self.refuse_editing_read_only_member(key) {
             return r;
         }
         self.handle_pager_motion(key, viewport)
+    }
+
+    /// A key that has to wait for the line the view goes to is held. `[b` and
+    /// what closes the view don't wait.
+    fn hold_pager_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
+        let view = active_pager_mut!(self)?;
+        let copies = view.holds_a_copy();
+        let held = view.hold_key(key)?;
+        if held == Held::Taken {
+            return Some(Vec::new());
+        }
+        if copies {
+            self.state.flash_error(motion::LEFT_TOO_EARLY);
+        }
+        if let Held::Leaves(bracket) = held {
+            self.view.pager_pending_bracket = Some(bracket);
+        }
+        None
     }
 
     /// `v` on a pager showing a member of a read-only mount: refused with the
@@ -217,11 +254,20 @@ impl App {
     pub fn remember_pager_position(&mut self) {
         // The active pager (focused column's `D`, the modal, or the preview) —
         // so a right-column `D`'s scroll survives close+reopen too.
-        if let Some((path, scroll)) = self
-            .active_pager_ref()
-            .and_then(|v| v.source_path.clone().map(|p| (p, v.scroll)))
-        {
-            self.view.pager_positions.record(&path, scroll as u64);
+        // A row whose file couldn't be read again shows none of its lines.
+        let Some(view) = self.active_pager_ref().filter(|v| v.let_go.is_none()) else {
+            return;
+        };
+        let (key, line) = (
+            view.position_key.clone(),
+            view.reading_line_as_opened() as u64,
+        );
+        let Some(path) = view.source_path.clone() else {
+            return;
+        };
+        match key {
+            Some(key) => self.view.pager_positions.record_by(key, line),
+            None => self.view.pager_positions.record(&path, line),
         }
     }
 
@@ -492,94 +538,6 @@ impl App {
         }
     }
 
-    /// Which pager, if any, is painted under `(col, row)`.
-    ///
-    /// **This is what gives an open pager priority over the layout region beneath
-    /// it.** `region_at` answers from `compute_layout` geometry, but a pager is
-    /// drawn *over* that geometry: an `Overlay` renders into `frame.area()` and a
-    /// `^a v` scrollback renders into the pane's own rect. Since `region_at` tests
-    /// `layout.pane` first, both used to resolve as `Region::Pane` — so the wheel
-    /// scrolled the agent *behind* a full-screen pager, and a click was forwarded
-    /// to it (which is what made claude start its own selection under the pager).
-    ///
-    /// Answered from each pager's `last_content_area`, the rect the renderer
-    /// actually drew it into — the same source of truth `PagerView::hit_test` uses,
-    /// so "which pager did I click" and "which character did I click" can't
-    /// disagree. Content rect, not the whole box: a press on the border or the
-    /// title starts no selection.
-    ///
-    /// Checked in paint order (topmost first). A slot holding a pager that is not
-    /// currently drawn would carry a stale rect; in practice a pager is `take`n out
-    /// of its slot when it stops being drawn (closed, stashed on tab switch, split
-    /// closed), so an occupied slot is a drawn slot.
-    pub(super) fn pager_slot_at(&self, col: u16, row: u16) -> Option<PagerSlot> {
-        let covers = |v: &PagerView| {
-            let a = v.last_content_area.get();
-            a.width > 0
-                && a.height > 0
-                && col >= a.x
-                && row >= a.y
-                && col < a.x.saturating_add(a.width)
-                && row < a.y.saturating_add(a.height)
-        };
-        // A full-frame modal paints last, so it wins wherever it covers.
-        if let Some(v) = self.view.project().pager.as_ref()
-            && matches!(v.mount, crate::ui::pager::Mount::Overlay)
-            && covers(v)
-        {
-            return Some(PagerSlot::Modal);
-        }
-        if let Some(v) = self
-            .view
-            .project()
-            .scroll_pager
-            .as_ref()
-            .filter(|v| covers(v))
-        {
-            let _ = v;
-            return Some(PagerSlot::Scrollback);
-        }
-        if let Some(v) = self
-            .view
-            .project()
-            .pager_right
-            .as_ref()
-            .or(self.view.project().right_pager.as_ref())
-            .filter(|v| covers(v))
-        {
-            let _ = v;
-            return Some(PagerSlot::Right);
-        }
-        if let Some(v) = self.view.project().pager.as_ref().filter(|v| covers(v)) {
-            let _ = v;
-            return Some(PagerSlot::Top);
-        }
-        None
-    }
-
-    /// Scroll the pager in `slot` by `delta` lines. Targets the slot the pointer is
-    /// over, not the focused one, so the wheel scrolls what you are looking at.
-    pub(super) fn scroll_pager_in_slot(&mut self, slot: PagerSlot, delta: i32) {
-        let viewport = self.pager_viewport();
-        // A wheel-down that can't move in a `^a v` scrollback exits it, the same as
-        // the keyboard's `j` — see `exit_scrollback_past_the_end`. Decided against
-        // THIS slot rather than the focused pager: the wheel follows the pointer, so
-        // the view under it is the one that gets to close.
-        let exit_scrollback = self.pager_in_slot_mut(slot).is_some_and(|view| {
-            // Prefer the height the renderer recorded for THIS pager; `pager_viewport`
-            // reports the focused one, which is a different box when the pointer is
-            // over the other column.
-            let h = view.last_viewport_h.get();
-            let h = if h >= 2 { h } else { viewport };
-            let is_scrollback = view.pane_scroll;
-            let moved = motion::scrolled_down(view, delta, h);
-            is_scrollback && delta > 0 && !moved
-        });
-        if exit_scrollback {
-            self.close_pane_scroll_pager();
-        }
-    }
-
     /// Decide which pager slot owns input — the single source of truth shared by
     /// [`Self::active_pager_ref`] and the `active_pager_mut!` macro. A flat
     /// priority ladder: a full-frame modal first, then the focused region (right
@@ -707,23 +665,23 @@ impl App {
     /// `D` on `path`, a file on disk: the in-app pager in the focused column's
     /// top pane, or `$PAGER` in the top overlay for a file past
     /// `MAX_PAGER_BYTES`, since `less` streams from disk while the in-app
-    /// pager loads the (already truncated) buffer into memory. A special file
+    /// pager holds what it shows in memory. A special file
     /// comes back as the off-thread read to run.
     pub(super) fn plan_display_in_pane(&mut self, path: &Path) -> Option<FileOp> {
         let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
         // A char device reports length 0, so it never lands here. `$PAGER`
         // takes a pty, which in a project out of view would wait unseen; the
         // in-app pager shows the file's first lines there instead.
-        if file_size > crate::fs::ops::MAX_PAGER_BYTES && !self.state.in_background {
+        if file_size > loading::Limits::current().bytes && !self.state.in_background {
             self.spawn_pager_overlay_for_path(path);
             return None;
         }
         // With a vertical split open, `D`'s pager renders inside the focused
         // column (the carve scopes `top_unit` to it), so wrap to that column's
         // width — not the full terminal, or the markdown overflows the narrow
-        // column. (`None` = full width, used when there's no split.)
+        // column.
+        let (term_w, _) = self.view.term_size;
         let wrap = self.state.active_project().vsplit.and_then(|v| {
-            let (term_w, _) = self.view.term_size;
             super::vsplit::vsplit_column_widths(term_w, v.width_pct).map(
                 |(left_w, right_w)| match v.focus {
                     state::Side::Left => left_w,
@@ -734,7 +692,7 @@ impl App {
         // Regular file → built + mounted inline (no thread/flicker); a special
         // file → read off-thread so a blocking device can't freeze the input
         // thread.
-        self.plan_pager_open(path, wrap, PagerDest::TopPane)
+        self.plan_pager_open(path, wrap.or(Some(term_w)), PagerDest::TopPane)
     }
 
     /// Load a one-shot preview of the file under the cursor into the right
@@ -784,6 +742,8 @@ impl App {
     /// `d` (overlay) and `D` (top pane) share the same loading
     /// path.
     ///
+    /// A large file comes back as a view that a worker fills (`loading`).
+    ///
     /// The heavy load+render is the pure free fn [`build_pager_view`] (no
     /// `&mut self`), so the live-reload worker (`preview_ops`) can run it
     /// off-thread; this method adds the `&mut self` glue — flash on error,
@@ -794,16 +754,21 @@ impl App {
         path: &Path,
         wrap_width: Option<u16>,
     ) -> Option<PagerView> {
-        match build_pager_view(
-            path,
-            &self.view.theme,
-            self.state.active_project().config.markdown.open_as_rendered,
-            wrap_width,
-        ) {
+        let open_as_rendered = self.state.active_project().config.markdown.open_as_rendered;
+        let other_side = loading::opens_on_its_other_side(path, open_as_rendered);
+        let key = PagerPositions::key(path);
+        let saved = self.view.pager_positions.get_by(&key);
+        match self.view_of_file(path, wrap_width, other_side) {
+            Ok(mut view) if view.loading.is_some() => {
+                view.position_key = Some(key);
+                if let Some(saved) = saved {
+                    view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));
+                }
+                Some(view)
+            }
             Ok(mut view) => {
-                view.tab_width = self.state.active_project().config.pager.tab_width;
                 // Restore the scroll position from the previous visit (if any).
-                if let Some(saved) = self.view.pager_positions.get(path) {
+                if let Some(saved) = saved {
                     let last = view.lines.len().saturating_sub(1);
                     view.scroll = usize::try_from(saved).unwrap_or(usize::MAX).min(last);
                     // Then clamp to the document END for the viewport, not just
@@ -821,6 +786,32 @@ impl App {
                 None
             }
         }
+    }
+
+    /// The view of the file at `path`, at its top: read here if it is small,
+    /// else filled by a worker.
+    pub(super) fn view_of_file(
+        &mut self,
+        path: &Path,
+        wrap_width: Option<u16>,
+        other_side: bool,
+    ) -> Result<PagerView, String> {
+        let file = std::fs::metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file);
+        let mut view = match file {
+            Some(file) if file.len() > loading::READ_BEHIND => {
+                let mut view = self.view_loading(path, wrap_width, other_side, false);
+                view.file = Stamp::of(&file);
+                view
+            }
+            _ => {
+                let outline = self.outline_look();
+                build_pager_view_on(path, &self.view.theme, other_side, wrap_width, outline)?
+            }
+        };
+        view.tab_width = self.state.active_project().config.pager.tab_width;
+        Ok(view)
     }
 
     /// An `Effect::OpenImage` for `path` when it's an image spyc can decode.
@@ -846,9 +837,10 @@ impl App {
     /// *non-regular* file (char/block device, …) onto the file-op worker so a
     /// blocking read can't freeze the input thread. Returns:
     ///
-    /// * `None` — `path` is a regular file (the common case): it was built and
-    ///   installed **inline**, here, synchronously (no thread spawn, no
-    ///   one-frame "computing" flicker, an immediate read error flashes). A stat
+    /// * `None` — `path` is a regular file (the common case): its view was
+    ///   installed **inline**, here. A small one is read synchronously (no
+    ///   thread spawn, no one-frame "computing" flicker, an immediate read
+    ///   error flashes), a large one behind its view (`loading`). A stat
     ///   failure also counts as "regular" so a missing/typo'd path flashes its
     ///   real error now rather than after a worker round-trip.
     /// * `Some(op)` — `path` is non-regular: the caller runs `op` (a pure-side
@@ -891,7 +883,7 @@ impl App {
                 // gF lands at its referenced line; Enter keeps the builder's
                 // position (a regular file's restored scroll, or the top).
                 if let Some(s) = scroll {
-                    view.scroll = s;
+                    view.open_at(s);
                 }
                 self.set_pager(view);
             }

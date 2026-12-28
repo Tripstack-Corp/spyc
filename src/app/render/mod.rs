@@ -21,7 +21,7 @@ use ratatui::Frame;
 #[cfg(test)]
 use crate::config::StatusPosition;
 use crate::spyc_debug;
-use crate::ui::list_view::Row;
+use crate::ui::list_view::{Row, gutter};
 
 use super::{App, FrameLayout, state};
 
@@ -218,8 +218,7 @@ impl App {
         for view in pagers.into_iter().flatten() {
             let h = view.last_viewport_h.get();
             if view.pending_scroll_to_bottom.get() && h > 0 {
-                view.scroll_to_bottom(h);
-                view.pending_scroll_to_bottom.set(false);
+                view.settle_tail(h);
                 settled = true;
             }
         }
@@ -274,6 +273,7 @@ impl App {
     fn forget_drawn_rows(&self) {
         self.view.chrome_rows.borrow_mut().clear();
         self.view.status_row.borrow_mut().take();
+        self.view.held_chords.borrow_mut().clear();
         self.view.tasks_indicator.borrow_mut().take();
         self.view.confirm_choices.borrow_mut().clear();
     }
@@ -360,6 +360,7 @@ impl App {
         }
         self.prepare_claimers();
         self.prepare_panes(&layout);
+        self.show_outlines_as_asked();
         layout
     }
 
@@ -506,8 +507,7 @@ impl App {
             && let Some(view) = self.view.project_mut().scroll_pager.as_mut()
             && view.pending_scroll_to_bottom.get()
         {
-            view.scroll_to_bottom(rect.height);
-            view.pending_scroll_to_bottom.set(false);
+            view.settle_tail(rect.height);
         }
     }
 
@@ -527,6 +527,14 @@ impl App {
             self.view.project_mut().cached_rows_gen =
                 self.state.active_project().left.list_generation;
         }
+        self.note_project_in_view();
+        for (side, rect) in [
+            (state::Side::Left, Some(layout.list)),
+            (state::Side::Right, layout.right),
+        ] {
+            self.settle_claim_marks(side);
+            self.settle_claim_cell(side, rect);
+        }
         // Disjoint field borrows: cached_rows (read) + pages/cached_grid_key
         // (write) on `view`, and `state.left` (write) — all distinct fields, so
         // this passes the borrow checker without an accessor that locks all of
@@ -534,6 +542,7 @@ impl App {
         let pv = self.view.project_mut();
         settle_page(
             &pv.cached_rows,
+            &mut pv.claim_cells[state::Side::Left as usize],
             pv.cached_rows_gen,
             &mut self.state.active_project_mut().left,
             layout.list,
@@ -563,6 +572,7 @@ impl App {
                 let pv = self.view.project_mut();
                 settle_page(
                     &pv.right_cached_rows,
+                    &mut pv.claim_cells[state::Side::Right as usize],
                     pv.right_cached_rows_gen,
                     right,
                     rect,
@@ -579,6 +589,9 @@ impl App {
 /// neighbours for PageDown / PageUp. A row's page depends only on the listing
 /// and the list's size, never on where the view was before.
 ///
+/// A page turned also settles whether the list has the claims' cell
+/// (`app::claimed_files::cell`), as the names of another page move anyway.
+///
 /// Skips the work when nothing changed since the last frame (the
 /// `cached_grid_key` guard). Pure derived state: mutates only the commander's
 /// `cursor.view_top` / `grid_dims` / `page` and the caller's caches, no drawing
@@ -586,28 +599,45 @@ impl App {
 /// `view` / `state` fields stay disjoint; called once per visible column.
 fn settle_page(
     rows: &[Row],
+    cell: &mut super::claimed_files::ClaimCell,
     rows_gen: u64,
     commander: &mut state::Commander,
     rect: ratatui::layout::Rect,
     pages: &mut crate::ui::list_view::Pages,
-    cached_grid_key: &mut (u64, usize, usize, u16, u16),
+    cached_grid_key: &mut (u64, usize, usize, u16, u16, u16),
 ) {
-    let key = |c: &state::Commander| {
+    let key = |c: &state::Commander, marker_w| {
         (
             c.list_generation,
             c.cursor.view_top,
             c.cursor.index,
             rect.width,
             rect.height,
+            marker_w,
         )
     };
-    if key(commander) == *cached_grid_key {
+    let mut marker_w = gutter(cell.is_on(), rect.width);
+    if key(commander, marker_w) == *cached_grid_key {
         return;
     }
-    let page = pages.around(rows, rect, rows_gen, commander.cursor.index);
+    let index = commander.cursor.index;
+    let mut page = pages.around(rows, marker_w, rect, rows_gen, index);
+    let (last_gen, last_top, ..) = *cached_grid_key;
+    if cell.is_changing() && last_gen == commander.list_generation && page.start != last_top {
+        // The pages are cut anew with the claims' cell or without, and the one
+        // that then holds the cursor may be the last one again, or one further
+        // on. The cell stays as it is then, until the next change.
+        let changed_w = gutter(!cell.is_on(), rect.width);
+        let mut recut = crate::ui::list_view::Pages::default();
+        let changed = recut.around(rows, changed_w, rect, rows_gen, index);
+        if changed.can_stand_for(&page, &commander.page, rows.len()) {
+            cell.change();
+            (marker_w, page, *pages) = (changed_w, changed, recut);
+        }
+    }
     commander.cursor.view_top = page.start;
     commander.page = page;
-    commander.grid_dims = crate::ui::list_view::grid_at(rows, page.start, rect).dims();
+    commander.grid_dims = crate::ui::list_view::grid_at(rows, marker_w, page.start, rect).dims();
     spyc_debug!(
         "page settled: vt={} cursor={} grid={}x{} prev={:?} next={:?}",
         page.start,
@@ -617,7 +647,7 @@ fn settle_page(
         page.prev,
         page.next,
     );
-    *cached_grid_key = key(commander);
+    *cached_grid_key = key(commander, marker_w);
 }
 
 #[cfg(test)]
@@ -1294,6 +1324,13 @@ mod purity_guard {
             "Where the status bar's segments were drawn, for a click on a project's \
              label or another segment: the spans come from the pass that laid the bar \
              out, for `chrome_rows`'s reason, and are cleared with it every frame.",
+        ),
+        (
+            "held_chords",
+            "Where the divider names the chords for the lines the active tab holds, \
+             for a click on one: their columns come from the pass that laid the \
+             divider out, for `chrome_rows`'s reason, and are cleared with it every \
+             frame.",
         ),
         (
             "tasks_indicator",

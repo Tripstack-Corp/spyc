@@ -529,7 +529,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 12] = [
+        const EXCEPTIONS: [(&str, usize, &str); 13] = [
             (
                 "crates/spyc-jar/src/cli.rs",
                 3,
@@ -538,9 +538,15 @@ mod checks {
             ),
             (
                 "src/clipboard.rs",
-                3,
-                "the clipboard helpers' three pipes (paste's stdout and stderr, copy's \
-                 stdin): filed as #1323",
+                2,
+                "a paste's helper's stdout and stderr: filed as #1323",
+            ),
+            (
+                "src/clipboard/helper.rs",
+                1,
+                "a copy's helper's stdin: filed as #1323. spyc waits for no end of it: \
+                 the text is with the helper once it has read it all, and the next copy \
+                 ends a helper that still waits",
             ),
             (
                 "src/pane/pty_host/native.rs",

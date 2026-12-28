@@ -86,6 +86,10 @@ pub(super) struct Link {
     /// before it notes the replay's end ([`super::SnapshotSink::hold_replay_note`]).
     #[cfg(test)]
     pub replay_note: super::fake::Reading,
+    /// Holds the reader once it has read the connection's end, before it tells
+    /// anyone ([`super::Signals::hold_end_note`]).
+    #[cfg(test)]
+    pub end_note: super::fake::Reading,
     /// The critical kind the jar sent that spyc doesn't know, once the client
     /// rule closed this connection on it: the tab's fact, which keeps it from
     /// being taken back on spyc's own (SPYC-TRAP `jar-client-rule`).
@@ -101,9 +105,9 @@ pub(super) struct Link {
     /// spyc ended this connection itself, its jar and program to run on
     /// (`Signals::sever`).
     pub severed: AtomicBool,
-    /// A far jar let it go while the link stood still, the ssh connection
-    /// living on (`remote::let_go_meanwhile`): its tab is taken back.
-    pub stalled: AtomicBool,
+    /// The connection to a far jar ended, spyc not having ended it: its tab is
+    /// taken back (`remote::back`).
+    pub lost: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
     /// The jar's answers to the input sent over it (#2073).
@@ -374,6 +378,10 @@ impl Link {
     }
 
     pub(super) fn signal(&self, signal: JarSignal) -> io::Result<()> {
+        // The outbox may take one for a moment after the connection ended.
+        if self.has_ended() && !self.program_ended() {
+            return Err(io::Error::other("the connection to its jar has ended"));
+        }
         self.out.send(&Msg::Signal {
             signal: signal as i32,
         })
@@ -435,11 +443,11 @@ pub(super) fn read_frames(
         match got {
             Ok(Some(Msg::Output { offset, bytes: b })) => {
                 let end = offset + b.len() as u64;
-                let jumped = link
-                    .offsets
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .hand(offset, b.len() as u64);
+                let jumped = {
+                    let mut offsets = link.offsets.lock().unwrap_or_else(PoisonError::into_inner);
+                    offsets.front_is(link.fg.load(Ordering::Relaxed));
+                    offsets.hand(offset, b.len() as u64)
+                };
                 if jumped && pane_gone(bytes.send(vec![RESYNC])) {
                     break;
                 }
@@ -537,6 +545,8 @@ fn connection_lost(
     bytes: &mpsc::SyncSender<Vec<u8>>,
     socket: &std::path::Path,
 ) {
+    #[cfg(test)]
+    link.end_note.wait_while_held();
     // SPYC-TRAP(remote-gone-on-evidence): the end of a connection to another
     // host's jar says nothing of that jar, nor does the forward it came over.
     let lost = if link.far.is_some() {
@@ -558,16 +568,8 @@ fn connection_lost(
         let note = format!("\n{}\n", met_screen(met));
         let _ = bytes.send(vec![RESYNC]);
         let _ = bytes.send(super::as_screen(&note).into_bytes());
-    } else if let Some(host) = &link.far
-        && !link.severed.load(Ordering::Acquire)
-    {
-        if super::remote::let_go_meanwhile(host, socket) {
-            link.stalled.store(true, Ordering::Release);
-        } else {
-            link.undelivered.drop_link();
-            let _ = bytes.send(vec![RESYNC]);
-            let _ = bytes.send(super::as_screen(&super::remote::dropped(host)).into_bytes());
-        }
+    } else if link.far.is_some() && !link.severed.load(Ordering::Acquire) {
+        link.lost.store(true, Ordering::Release);
     }
     if lost == Lost::Gone {
         show_record(socket, bytes);
@@ -940,6 +942,7 @@ pub(super) fn stand_in(
         signals: None,
         snapshots: None,
         socket: socket.map(std::path::Path::to_path_buf),
+        tokens: None,
         adoption: None,
         process: None,
         unreached: false,

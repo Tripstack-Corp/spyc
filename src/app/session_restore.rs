@@ -20,6 +20,7 @@ use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
 mod flash;
 mod plans;
+pub(super) mod resumes;
 pub(super) mod shell_tab;
 pub(super) mod start_held;
 mod take;
@@ -127,14 +128,14 @@ impl App {
         for entry in entries.filter(|e| !e.pane.starting()) {
             match entry.info.pending_resume_send.take() {
                 Some(PendingResumeSend::Text { sid, after }) if now >= after => {
-                    let _ = entry.pane.send_bytes(format!("/resume {sid}").as_bytes());
+                    let _ = entry.pane.send_ahead(format!("/resume {sid}").as_bytes());
                     entry.info.pending_resume_send = Some(PendingResumeSend::Enter {
                         sid,
                         after: now + RESTORE_RESUME_ENTER_DELAY,
                     });
                 }
                 Some(PendingResumeSend::Enter { sid, after }) if now >= after => {
-                    let _ = entry.pane.send_bytes(b"\r");
+                    let _ = entry.pane.send_ahead(b"\r");
                     entry.info.pending_resume_send = Some(PendingResumeSend::Verify {
                         sid,
                         after: now + RESTORE_RESUME_VERIFY_DELAY,
@@ -148,7 +149,7 @@ impl App {
                 }) if now >= after => {
                     let tail = entry.pane.recent_lines(RESTORE_RESUME_VERIFY_TAIL);
                     if resume_still_unsubmitted(&tail, &sid) && retries_left > 0 {
-                        let _ = entry.pane.send_bytes(b"\r");
+                        let _ = entry.pane.send_ahead(b"\r");
                         entry.info.pending_resume_send = Some(PendingResumeSend::Verify {
                             sid,
                             after: now + RESTORE_RESUME_VERIFY_DELAY,
@@ -164,6 +165,8 @@ impl App {
                     entry.info.pending_resume_send = other;
                 }
             }
+            let resuming = entry.info.pending_resume_send.is_some();
+            entry.pane.set_resuming(resuming);
         }
     }
 
@@ -214,7 +217,7 @@ impl App {
                 let why = if unclaimed {
                     unstarted_unclaimed(host, tab)
                 } else {
-                    unstarted_in_a_copy(host, tab.is_an_agents())
+                    unstarted_in_a_copy(host, tab)
                 };
                 return self.open_unstarted_tab(tab, &tab.command, cwd, Some(host), &why);
             }
@@ -1065,17 +1068,56 @@ mod tests {
     /// may still run, and that `^a R` starts it.
     #[test]
     fn a_copys_unstarted_tab_says_where_the_original_may_run_and_how_to_start_it() {
-        for agent in [false, true] {
-            let said = unstarted_in_a_copy("elsewhere-1848", agent);
+        use crate::state::sessions::AgentKind::{Claude, Codex, Zot};
+        let id = "0195c0de-0000-7000-8000-000000000000";
+        let goes_on = "continues a conversation";
+        let may = "may go on in a conversation";
+        let afresh = "starts it afresh";
+        let rows = [
+            ("make watch".into(), None, "^a R starts it."),
+            ("claude".into(), Some(Claude), afresh),
+            ("claude --model opus".into(), Some(Claude), afresh),
+            (
+                "claude 'fix the tests'".into(),
+                Some(Claude),
+                "sends any prompt again",
+            ),
+            (format!("claude --resume {id}"), Some(Claude), goes_on),
+            ("claude --continue".into(), Some(Claude), goes_on),
+            (format!("claude attach {id}"), Some(Claude), may),
+            ("codex".into(), Some(Codex), afresh),
+            (format!("codex resume {id}"), Some(Codex), goes_on),
+            ("zot --session /tmp/s".into(), Some(Zot), goes_on),
+        ];
+        for (command, kind, does) in rows {
+            let mut held = tab(&command, None);
+            held.agent_kind = kind.unwrap_or_default();
+            if kind.is_none() {
+                (held.agent_session_id, held.codex_home) = (None, None);
+            }
+            let said = unstarted_in_a_copy("elsewhere-1848", &held);
+            // As a screen's lines read on.
+            let said = said.replace('\n', " ");
             let parts = [
                 "this is a copy",
                 "may still run on elsewhere-1848",
                 "^a R starts it",
+                does,
             ];
             for part in parts {
-                assert!(said.contains(part), "{said:?} doesn't say {part:?}");
+                assert!(
+                    said.contains(part),
+                    "{command}: {said:?} doesn't say {part:?}"
+                );
+            }
+            for other in [goes_on, may] {
+                assert_eq!(said.contains(other), does == other, "{command}: {said:?}");
             }
         }
+        let mut wrapper = tab("./run-claude", None);
+        wrapper.agent_hint = Some(Claude);
+        let said = unstarted_in_a_copy("elsewhere-1848", &wrapper).replace('\n', " ");
+        assert!(said.contains(may), "a wrapper's: {said:?}");
     }
 
     /// #1743: a session restored under the name a running session goes by

@@ -68,6 +68,8 @@ pub struct Shared {
     pub placed: Placed,
     /// What is being copied in (`App::copy_in`).
     pub copies: super::writes::CopiesIn,
+    /// What is being copied out (`App::copy_out`).
+    pub copied_out: super::copy_out::CopiesOut,
 }
 
 /// Whether `stat`, of the file at `at` that is `mount`'s member `inner` and

@@ -4,10 +4,50 @@
 //! `pub` — called from `actions`/`key_dispatch`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use super::landing::spawn_worker;
+use super::landing::{Landing, spawn_worker};
 use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Wake};
+use crate::clipboard::helper::{Copied, Copies, Copying};
 use crate::keymap::PanePrefix;
+
+/// Where the user hears how a copy went.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SaidIn {
+    /// The status bar.
+    Status,
+    /// The title of the pager they are in, which covers the status bar.
+    Pager,
+    /// The image over the screen.
+    Image,
+}
+
+/// What a copy's worker lands: what to say, `Err` why there is no copy.
+#[derive(Debug)]
+pub(super) struct CopySaid {
+    place: SaidIn,
+    said: Result<String, String>,
+}
+
+/// The copies helpers make off the loop.
+#[derive(Default)]
+pub(super) struct CopyWork {
+    /// What to say of each, `None` if there is nothing more to. A helper that
+    /// stays to serve the text, as an X11 one can, lands twice: once it has the
+    /// text, and as it ends.
+    pub said: Landing<Option<CopySaid>>,
+    /// They take turns, and the newest wins.
+    pub turns: Arc<Copies>,
+}
+
+/// How far a copy is as its key returns.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Delivery {
+    /// The terminal was sent it.
+    Sent,
+    /// A helper is given it, and its worker says how that went.
+    UnderWay,
+}
 
 impl App {
     /// yf — yank the cursor entry's absolute path, file or directory, to
@@ -84,7 +124,7 @@ impl App {
     /// when to submit.
     pub fn send_selection_to_pane(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         if self.refused_while_opening() {
@@ -113,7 +153,7 @@ impl App {
     /// a shell's ^w erases a word).
     pub fn send_prefix_to_pane(&mut self, prefix: PanePrefix) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         vec![Effect::SendToPane {
@@ -427,17 +467,15 @@ impl super::App {
     /// not one more mechanism to also try: when set, it's the ONLY thing run —
     /// `via`/OSC-52 are skipped entirely rather than layered underneath.
     ///
-    /// **Anything that spawns a helper is dispatched, not awaited.** `xclip` and
-    /// `xsel` legitimately stay alive after a successful copy — that is how they
-    /// serve the X11 selection — so `try_wait` never answers and the reap poll
-    /// spends its entire budget. Awaiting that put 150 ms of fully blocked event
-    /// loop on *every single yank* on the platform where most non-macOS users
-    /// are. So the helper runs on a worker (`spawn_clipboard_write`) and this
-    /// returns as soon as the payload is on its way; a failure arrives later and
-    /// `apply_clipboard_writes` flashes it, replacing the confirmation.
-    ///
-    /// OSC 52 stays inline — it is a write to spyc's own stdout, not a spawn.
-    pub(super) fn deliver_clipboard(&self, text: &str) -> Result<(), String> {
+    /// A helper runs on a worker, and its answer lands with `ok`, what to say
+    /// once it has the text, and `place`, where. OSC 52 is written here, to
+    /// spyc's own stdout.
+    pub(super) fn deliver_clipboard(
+        &self,
+        text: String,
+        ok: &str,
+        place: SaidIn,
+    ) -> Result<Delivery, String> {
         if let Some(cmd) = crate::clipboard::resolve_override(
             self.state
                 .active_project()
@@ -446,74 +484,145 @@ impl super::App {
                 .command
                 .as_deref(),
         ) {
-            let text = text.to_string();
-            self.spawn_clipboard_write(move || {
-                crate::clipboard::copy_via_user_command(&cmd, &text).map_err(|e| format!("{e:#}"))
+            self.spawn_clipboard_write(Some((ok.to_owned(), place)), move |copying, taken| {
+                crate::clipboard::copy_via_user_command(&cmd, &Arc::new(text), copying, taken)
             });
-            return Ok(());
+            return Ok(Delivery::UnderWay);
         }
         let (local, osc52) = clipboard_delivery(
             self.state.active_project().config.clipboard.via,
             self.view.is_ssh,
         );
-        let mut errs: Vec<String> = Vec::new();
-        let mut ok = false;
+        let mut refused = None;
+        let mut sent = false;
         if osc52 {
-            match crate::clipboard::copy_osc52(text) {
-                Ok(()) => ok = true,
-                Err(e) => errs.push(e),
+            match crate::clipboard::copy_osc52(&text) {
+                Ok(()) => sent = true,
+                Err(e) => refused = Some(e),
             }
         }
+        if sent {
+            self.runtime.copies.turns.overtake();
+        }
         if local {
-            // Whether OSC 52 already delivered it decides whether a later helper
-            // failure is worth interrupting the user for: with `Both`, the text
-            // IS on their clipboard, and the local helper failing is spyc's
-            // problem rather than theirs.
-            let already = ok;
-            let text = text.to_string();
-            self.spawn_clipboard_write(move || match crate::clipboard::copy(&text) {
-                Err(e) if !already => Err(format!("{e:#}")),
-                _ => Ok(()),
+            // With `both`, what the terminal was sent is on the user's
+            // clipboard, so the helper has nothing to add to that.
+            let says = (!sent).then(|| (ok.to_owned(), place));
+            self.spawn_clipboard_write(says, move |copying, taken| {
+                crate::clipboard::copy(&Arc::new(text), copying, taken)
             });
-            ok = true;
         }
-        if ok {
-            return Ok(());
+        match refused {
+            _ if sent => Ok(Delivery::Sent),
+            _ if local => Ok(Delivery::UnderWay),
+            Some(why) => Err(why),
+            None => Err("no clipboard mechanism enabled ([clipboard] via)".to_string()),
         }
-        Err(if errs.is_empty() {
-            "no clipboard mechanism enabled ([clipboard] via)".to_string()
+    }
+
+    /// Copy `text` and say `ok` in `place` once the clipboard has it, or why it
+    /// doesn't.
+    pub(super) fn copy_and_say(&mut self, text: String, ok: String, place: SaidIn) {
+        self.give_up_waiting_copies();
+        let said = match self.deliver_clipboard(text, &ok, place) {
+            Ok(Delivery::Sent) => Ok(ok),
+            Ok(Delivery::UnderWay) => return self.say_it_copies(place),
+            Err(e) => Err(format!("yank failed: {e}")),
+        };
+        self.say_of_copy(CopySaid { place, said });
+    }
+
+    fn say_it_copies(&mut self, place: SaidIn) {
+        const COPIES: &str = "copying to the clipboard\u{2026}";
+        match place {
+            SaidIn::Pager => self.set_active_pager_flash(COPIES.to_owned()),
+            SaidIn::Image => {
+                if let Some(image) = &mut self.view.image_view {
+                    image.flash = Some(COPIES.to_owned());
+                }
+            }
+            SaidIn::Status => self.state.flash_progress(COPIES),
+        }
+    }
+
+    /// Say how a copy went where the user asked for it, or in the status bar if
+    /// that has closed since.
+    fn say_of_copy(&mut self, CopySaid { place, said }: CopySaid) {
+        if matches!(place, SaidIn::Pager) && self.active_pager_ref().is_some() {
+            self.set_active_pager_flash(said.unwrap_or_else(|why| why));
+        } else if let (SaidIn::Image, Some(image)) = (place, &mut self.view.image_view) {
+            image.flash = Some(said.unwrap_or_else(|why| why));
         } else {
-            errs.join("; ")
-        })
+            match said {
+                Ok(ok) => self.state.flash_info(ok),
+                Err(why) => self.state.flash_error(why),
+            }
+        }
     }
 
     /// Run a clipboard write on a detached worker (the `graveyard_ops`
-    /// template), landing its outcome on `runtime.clipboard_copy_results` and
-    /// waking the loop.
-    fn spawn_clipboard_write(&self, write: impl FnOnce() -> Result<(), String> + Send + 'static) {
-        let results = self
-            .runtime
-            .clipboard_copy_results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::ClipboardCopy);
-        spawn_worker(results, || write().err(), Some);
+    /// template), which lands what `says` once the helper has the text, and why
+    /// if it doesn't get it. The worker lives as long as the helper: an X11 one
+    /// stays to serve the text.
+    fn spawn_clipboard_write(
+        &self,
+        says: Option<(String, SaidIn)>,
+        write: impl FnOnce(&mut Copying, &mut dyn FnMut()) -> std::io::Result<Copied> + Send + 'static,
+    ) {
+        let results = || {
+            let landing = &self.runtime.copies.said;
+            landing.sender(self.runtime.pane_wake_tx.clone(), Wake::ClipboardCopy)
+        };
+        let early = results();
+        let mut copying = self.runtime.copies.turns.begin();
+        let place = says.as_ref().map(|(_, place)| *place);
+        let failed = move |why: String| {
+            place.map(|place| CopySaid {
+                place,
+                said: Err(format!("clipboard: {why}")),
+            })
+        };
+        let work = move || {
+            let mut ok = says.map(|(ok, place)| CopySaid {
+                place,
+                said: Ok(ok),
+            });
+            let copied = write(&mut copying, &mut || {
+                let _ = early.send(ok.take());
+            });
+            match copied {
+                Ok(Copied::Taken) => ok,
+                Ok(Copied::GivenUp) => None,
+                Err(e) => failed(format!("{e:#}")),
+            }
+        };
+        spawn_worker(results(), work, failed);
     }
 
-    /// Drain every landed clipboard write and flash whichever failed. Called
-    /// each pre-recv scan, so the landing is always emptied whichever wake
-    /// survived coalescing. Returns whether the frame is dirty.
+    /// Drain what each clipboard write landed and say it. Called each pre-recv
+    /// scan, so the landing is always emptied whichever wake survived
+    /// coalescing. Returns whether the frame is dirty.
     ///
-    /// A failure arrives *after* the verb already flashed its confirmation, so it
-    /// replaces one — which is the right way round: the last thing on screen is
-    /// what actually happened. The clipboard is process-wide, so the failure
-    /// flashes where the user is, whichever project copied.
+    /// The clipboard is process-wide, so a copy whose pager is gone is told of
+    /// where the user is, whichever project copied.
     pub(crate) fn apply_clipboard_writes(&mut self) -> bool {
-        let landed = self.runtime.clipboard_copy_results.drain();
+        let landed = self.runtime.copies.said.drain();
         let mut dirty = false;
-        for err in landed.into_iter().flatten() {
-            self.state.flash_error(format!("clipboard: {err}"));
+        for said in landed.into_iter().flatten() {
+            self.say_of_copy(said);
             dirty = true;
         }
         dirty
+    }
+
+    /// spyc leaves the terminal: a copy that its helper is still reading gets a
+    /// moment for the rest, and one that isn't read is given up, out loud.
+    pub(super) fn end_copies(&self) {
+        if self.runtime.copies.turns.end() {
+            crate::stderr_capture::say(
+                "spyc: the last copy may not be on the clipboard: its helper hasn't read it",
+            );
+        }
     }
 
     /// Kick the middle-click clipboard read onto a detached worker
@@ -710,7 +819,7 @@ mod paste_tests {
 
 #[cfg(test)]
 mod copy_tests {
-    use super::App;
+    use super::{App, SaidIn};
     use std::time::{Duration, Instant};
 
     /// A helper that reads the payload and then keeps running, the way
@@ -727,15 +836,11 @@ mod copy_tests {
         stub
     }
 
-    /// **A write that fails still reaches the user, after the fact.**
-    ///
-    /// Dispatching instead of awaiting means the verb's "yanked" flash goes up
-    /// before the outcome is known. That is only honest if a failure arrives and
-    /// **replaces** it — otherwise this trades a 150 ms hitch for a silent
-    /// wrong answer, which is the defect #350 closed.
+    /// **A write that fails still reaches the user, after the fact** (#350), in
+    /// place of what they were told as it began.
     #[cfg(unix)]
     #[test]
-    fn a_failed_write_flashes_its_reason_after_the_confirmation() {
+    fn a_failed_write_flashes_its_reason() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -750,39 +855,34 @@ mod copy_tests {
             // A local session's yank: over SSH, `via = "auto"` writes OSC 52
             // and runs no helper, so nothing would land.
             app.view.is_ssh = false;
-            crate::clipboard::with_reap_budget(Duration::from_secs(10), || {
-                crate::clipboard::with_clipboard_override(&stub, || {
-                    app.deliver_clipboard("hello")
-                        .expect("dispatch reports no error of its own");
-                    // The verb's own confirmation is already on screen at this
-                    // point; production flashes it from `run_effects`.
-                    app.state.flash_info("yanked 1 line");
+            crate::clipboard::with_clipboard_override(&stub, || {
+                app.copy_and_say("hello".into(), "yanked 1 line".into(), SaidIn::Status);
+                assert_eq!(app.flash_text(), Some("copying to the clipboard\u{2026}"));
 
-                    let deadline = Instant::now() + Duration::from_secs(20);
-                    while Instant::now() < deadline {
-                        if app.apply_clipboard_writes() {
-                            let flash = app.flash_text().unwrap_or_default().to_string();
-                            assert!(
-                                flash.contains("clipboard:") && flash.contains("exited"),
-                                "the failure must replace the confirmation, got {flash:?}"
-                            );
-                            return;
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while Instant::now() < deadline {
+                    if app.apply_clipboard_writes() {
+                        let flash = app.flash_text().unwrap_or_default().to_string();
+                        // It had read all of it, a moment before it failed.
+                        if flash == "yanked 1 line" {
+                            continue;
                         }
-                        std::thread::sleep(Duration::from_millis(10));
+                        assert!(
+                            flash.contains("clipboard:") && flash.contains("exited"),
+                            "the failure must be said, got {flash:?}"
+                        );
+                        return;
                     }
-                    panic!("a failed clipboard write never surfaced");
-                });
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                panic!("a failed clipboard write never surfaced");
             });
         });
     }
 
     /// **A yank must not stall the loop while a helper persists.**
     ///
-    /// `xclip`/`xsel` legitimately stay alive after a successful copy, so
-    /// `try_wait` never answers and the reap poll runs its whole budget — 150 ms
-    /// of fully blocked event loop on *every single yank*, which on Linux is the
-    /// common case rather than an edge one. `HELPER_REAP_BUDGET`'s own comment
-    /// says the fix is moving the write off-thread.
+    /// A helper may stay alive after a successful copy, to serve the selection.
     ///
     /// Measured, not structural: what matters is that dispatching a yank returns
     /// promptly, wherever the waiting ends up living.
@@ -797,37 +897,34 @@ mod copy_tests {
             // and runs no helper, so nothing would land.
             app.view.is_ssh = false;
 
-            crate::clipboard::with_reap_budget(Duration::from_millis(150), || {
-                crate::clipboard::with_clipboard_override(&stub, || {
-                    let start = Instant::now();
-                    app.deliver_clipboard("hello")
-                        .expect("the yank is accepted");
-                    let spent = start.elapsed();
-                    assert!(
-                        spent < Duration::from_millis(50),
-                        "the yank blocked the loop for {spent:?}"
-                    );
+            crate::clipboard::with_clipboard_override(&stub, || {
+                let start = Instant::now();
+                app.copy_and_say("hello".into(), "yanked".into(), SaidIn::Status);
+                let spent = start.elapsed();
+                assert!(
+                    spent < Duration::from_millis(50),
+                    "the yank blocked the loop for {spent:?}"
+                );
 
-                    // …and the write still really happens, reported from wherever
-                    // it ran. A dispatch that returns fast by doing nothing would
-                    // pass the assertion above.
-                    let deadline = Instant::now() + Duration::from_secs(20);
-                    loop {
-                        let landed = app.runtime.clipboard_copy_results.latest();
-                        if let Some(outcome) = landed {
-                            assert_eq!(
-                                outcome, None,
-                                "a helper that read the payload and persisted is a success"
-                            );
-                            return;
-                        }
-                        assert!(
-                            Instant::now() < deadline,
-                            "the clipboard write never reported back"
+                // …and the write still really happens, reported from wherever
+                // it ran. A dispatch that returns fast by doing nothing would
+                // pass the assertion above.
+                let deadline = Instant::now() + Duration::from_secs(20);
+                loop {
+                    if app.apply_clipboard_writes() {
+                        assert_eq!(
+                            app.flash_text(),
+                            Some("yanked"),
+                            "a helper that read the payload and persisted is a success"
                         );
-                        std::thread::sleep(Duration::from_millis(10));
+                        return;
                     }
-                });
+                    assert!(
+                        Instant::now() < deadline,
+                        "the clipboard write never reported back"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             });
         });
     }

@@ -12,7 +12,8 @@ use std::time::Duration;
 use super::jar_start::short_dir;
 use super::*;
 use crate::app::View;
-use crate::app::file_ops::{FileOp, FileOutcome};
+use crate::app::file_ops::{FileOp, FileOutcome, Skips};
+use crate::app::pager_handler::with_limits;
 
 struct Two {
     app: App,
@@ -470,17 +471,20 @@ fn a_copy_that_fails_after_its_project_closed_says_so() {
                 count: 1,
                 dest: dest(),
                 arrived: Vec::new(),
+                skips: Skips::default(),
                 result: full(),
             },
             FileOutcome::Moved {
                 count: 1,
                 dest: dest(),
+                skips: Skips::default(),
                 result: full(),
             },
             FileOutcome::RenamedEach {
                 count: 1,
                 is_move: true,
                 arrived: Vec::new(),
+                skips: Skips::default(),
                 result: full(),
             },
             FileOutcome::Restored {
@@ -907,14 +911,15 @@ fn a_big_member_paged_with_d_from_x_starts_no_pager_overlay() {
         let app = &mut t.app;
         let x = t.x;
         let big = t.x_home.join("big.log");
-        let rows = usize::try_from(crate::fs::ops::MAX_PAGER_BYTES).unwrap() / 8 + 1;
-        std::fs::write(&big, "xxxxxxx\n".repeat(rows)).unwrap();
+        std::fs::write(&big, "xxxxxxx\n".repeat(200)).unwrap();
         app.file_archive_outcome(ArchiveOutcome::Materialized {
             real: big,
             then: MaterializeThen::OpenPager(PagerDest::TopPane),
         });
         app.make_active(t.y);
-        crate::shell::with_pager("tail -f", || settle_archive(app));
+        with_limits(1000, 1000, || {
+            crate::shell::with_pager("tail -f", || settle_archive(app));
+        });
         assert!(
             app.runtime.project().top_overlay.is_none(),
             "no `$PAGER` opens over Y"
@@ -1015,6 +1020,35 @@ fn an_archive_ys_column_stands_in_is_never_evicted_by_xs_mounts() {
             app.state.mounts.get(&ys).is_some(),
             "the archive Y's column stands in survives X's mounts"
         );
+    });
+}
+
+/// Twelve projects, as a session may restore, each with a column on its way into an
+/// archive of its own, and the reads landing together: each is in one that is open.
+#[test]
+fn twelve_columns_restored_into_archives_are_each_in_an_open_one() {
+    with_two(|t| {
+        let app = &mut t.app;
+        let mut at = Vec::new();
+        for n in 0..12 {
+            let home = t.x_home.parent().unwrap().join(format!("p{n}"));
+            std::fs::create_dir_all(&home).unwrap();
+            let zip = home.join("pkg.zip");
+            build_zip(&zip);
+            at.push((app.add_test_project(&home), zip));
+        }
+        for (project, zip) in &at {
+            app.make_active(*project);
+            kick_mount(app, zip);
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        settle_archive(app);
+        for (project, zip) in &at {
+            let here = app.as_project(*project, |app| app.state.cur().listing.dir.clone());
+            assert_eq!(&here, zip);
+            assert!(app.state.mounts.get(zip).is_some(), "{}", zip.display());
+        }
+        assert_eq!(app.state.mounts.len(), 12);
     });
 }
 

@@ -5,12 +5,25 @@
 //! looked at, on a worker, so the switcher opens at once with the open
 //! projects and the closed rows follow it.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::landing::spawn_worker;
+use super::landing::{Landing, spawn_worker};
+use super::pane_starts::ClosedStart;
 use super::state::{ProjectId, RECENTLY_CLOSED, newest_per_anchor};
 use super::{App, Wake};
 use crate::state::sessions::{ClosedProject, Manifest, SavedProject};
+
+/// What spyc keeps of closed projects beside the Model.
+#[derive(Default)]
+pub(super) struct Closed {
+    /// Where the switcher's rows land (`spawn_closed_rows`). Drained by
+    /// `apply_closed_rows`, which keeps only the rows for
+    /// `latest.closed_rows`, the switcher opened last.
+    pub(super) rows: Landing<ClosedRows>,
+    /// By tab id, the starts of their tabs (`as_its_starts_left_it`).
+    pub(super) starts: BTreeMap<String, ClosedStart>,
+}
 
 /// What one read of the saved sessions found for a switcher.
 pub(super) struct ClosedRows {
@@ -99,7 +112,8 @@ impl App {
         let dir = crate::state::sessions::sessions_dir();
         let results = self
             .runtime
-            .closed_rows_results
+            .closed
+            .rows
             .sender(self.runtime.pane_wake_tx.clone(), Wake::ClosedRows);
         let cooking = self.start_cooking();
         let work = move || {
@@ -138,7 +152,7 @@ impl App {
     /// never holds rows for a later switcher. Returns whether the frame
     /// changed.
     pub(crate) fn apply_closed_rows(&mut self) -> bool {
-        let landed = self.runtime.closed_rows_results.drain();
+        let landed = self.runtime.closed.rows.drain();
         let latest = self.runtime.latest.closed_rows;
         let Some(found) = landed.into_iter().find(|rows| rows.seq == latest) else {
             return false;
@@ -159,7 +173,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::landing::Landing;
     use crate::state::sessions::parse_manifest;
     use serde_json::json;
     use std::path::PathBuf;
@@ -277,12 +290,12 @@ mod tests {
         let mut app = App::test_app(std::env::temp_dir());
         app.open_project_switcher();
         // The worker the switcher started lands on the channel replaced here.
-        app.runtime.closed_rows_results = Landing::default();
+        app.runtime.closed.rows = Landing::default();
         app
     }
 
     fn land(app: &App, seq: u64, project: ProjectId) {
-        app.runtime.closed_rows_results.land(ClosedRows {
+        app.runtime.closed.rows.land(ClosedRows {
             seq,
             project,
             rows: Ok(vec![closed("/a", 1)]),
@@ -318,7 +331,7 @@ mod tests {
         app.clear_pending_pickers();
         land(&app, seq, here);
         assert!(!app.apply_closed_rows());
-        assert!(app.runtime.closed_rows_results.is_empty());
+        assert!(app.runtime.closed.rows.is_empty());
     }
 
     /// Rows read for a switcher the help covers land in it, under the help,

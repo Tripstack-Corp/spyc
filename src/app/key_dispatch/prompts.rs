@@ -7,9 +7,7 @@ use crate::state::History;
 
 use crate::app::session::EditedHistory;
 use crate::app::update::UiMsg;
-use crate::app::{
-    App, Effect, HistoryBucket, Mode, Prompt, PromptKind, history_bucket_for, is_path_prompt_kind,
-};
+use crate::app::{App, Effect, HistoryBucket, Mode, Prompt, PromptKind, history_bucket_for};
 
 /// What a prompt's history keeps of `text`: `text`, but a `setenv` line
 /// (`setenv [-p] NAME=VALUE`) by its name alone, `setenv NAME`, so Up
@@ -161,17 +159,6 @@ impl App {
         }
     }
 
-    /// Return the appropriate history for the current prompt kind.
-    /// Four buckets so they don't pollute each other:
-    ///   - `pane_history` for new-pane-tab cmd / cwd prompts
-    ///   - `jump_history` for the `J` jump-to-path prompt
-    ///   - `command_history` for `:` (vim-style command line)
-    ///   - `history` for shell-out prompts (`!`, `;`)
-    ///
-    /// Mixing `:` with `!` was the worst of these collisions: typing
-    /// `!make sync-all` then later hitting `:` + Up surfaces
-    /// `make sync-all` and submits it as a `:` command, which then
-    /// errors with "unknown command".
     /// Resolve a [`HistoryBucket`] to the owning `History`. The split
     /// from [`history_bucket_for`] keeps the kind→bucket decision pure
     /// (and testable) while this side does the `&mut self` projection.
@@ -186,12 +173,24 @@ impl App {
         }
     }
 
-    const fn history_for_prompt(&mut self) -> &mut History {
-        let kind = match &self.state.mode {
-            Mode::Prompting(p) => Some(&p.kind),
-            Mode::Normal => None,
+    /// The open prompt's own history, if it keeps one. Each kind has its own:
+    /// a line recalled at another would be run there, as `make sync-all` from
+    /// `!` would at `:`.
+    const fn history_for_prompt(&mut self) -> Option<&mut History> {
+        let Mode::Prompting(p) = &self.state.mode else {
+            return None;
         };
-        self.history_bucket_mut(history_bucket_for(kind))
+        match history_bucket_for(&p.kind) {
+            Some(bucket) => Some(self.history_bucket_mut(bucket)),
+            None => None,
+        }
+    }
+
+    /// Forget how far back the open prompt had browsed.
+    fn end_history_browse(&mut self) {
+        if let Some(hist) = self.history_for_prompt() {
+            hist.reset_nav();
+        }
     }
 
     /// Handle keys for shell prompts that use the vi line editor.
@@ -220,7 +219,7 @@ impl App {
         // vi muscle memory. Distinct from Esc only in keystroke,
         // identical in effect.
         if matches!(key.code, KeyCode::Char('c')) && key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.history_for_prompt().reset_nav();
+            self.end_history_browse();
             self.cancel_prompt();
             return Vec::new();
         }
@@ -335,26 +334,19 @@ impl App {
                 // cross-pollute each other's Up/Down browse. Same
                 // `history_bucket_for` mapping the browse path uses.
                 // `push` keeps nothing of an empty line.
-                let hist = self.history_bucket_mut(history_bucket_for(Some(&p.kind)));
-                hist.push(&history_entry(p.buffer.trim()));
-                hist.reset_nav();
+                if let Some(bucket) = history_bucket_for(&p.kind) {
+                    let hist = self.history_bucket_mut(bucket);
+                    hist.push(&history_entry(p.buffer.trim()));
+                    hist.reset_nav();
+                }
                 // Prompt submission is infallible (update wraps it in Ok).
                 return self.update(UiMsg::Prompt(p)).unwrap_or_default();
             }
             EditResult::Cancel => {
-                self.history_for_prompt().reset_nav();
+                self.end_history_browse();
                 self.cancel_prompt();
             }
             EditResult::HistoryPrev => {
-                // Path prompts (copy/move/mkdir) have a vi editor but
-                // share the shell-command history slot, which has
-                // nothing useful to offer them — surfacing
-                // `make sync-all` on Up in a `move to:` prompt was
-                // surprising. Skip nav for those kinds; let other
-                // shell-style prompts continue to cycle history.
-                if is_path_prompt_kind(&self.state.mode) {
-                    return Vec::new();
-                }
                 let current_text = {
                     let Mode::Prompting(p) = &self.state.mode else {
                         return Vec::new();
@@ -362,7 +354,7 @@ impl App {
                     p.buffer.clone()
                 };
                 let hist = self.history_for_prompt();
-                if let Some(entry) = hist.prev(&current_text) {
+                if let Some(entry) = hist.and_then(|h| h.prev(&current_text)) {
                     let entry = entry.to_string();
                     let Mode::Prompting(p) = &mut self.state.mode else {
                         return Vec::new();
@@ -374,10 +366,9 @@ impl App {
                 }
             }
             EditResult::HistoryNext => {
-                if is_path_prompt_kind(&self.state.mode) {
+                let Some(hist) = self.history_for_prompt() else {
                     return Vec::new();
-                }
-                let hist = self.history_for_prompt();
+                };
                 let replacement = match hist.next() {
                     Some(entry) => entry.to_string(),
                     None => hist.stashed().to_string(),

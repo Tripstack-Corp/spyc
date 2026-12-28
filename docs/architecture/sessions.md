@@ -822,7 +822,22 @@ gives none, and the tab stays one that may have begun the next. The files' times
 are gone through in order, so a scan that comes late, or finds the files in
 another order, names no other tab. What was worked out is taken back when a hook
 or a command names the conversation as another tab's; without either, nothing
-later shows it wrong and it stands. Until 3.1 a fresh tab took the first unclaimed conversation begun
+later shows it wrong and it stands.
+
+Another spyc's codex may write in the same directory, and `:detach` makes that
+case itself: the tab left behind goes on beside the one that moved (#2753). So a
+scan also reads the other sessions' files, after the conversations, and takes
+each codex tab they name by its program and that program's start. A conversation
+one of them is in is no tab's here. For a tab taken back from its jar, the rest
+of what such a codex could have written is in doubt too, all but the one begun
+within two seconds of the tab's own program. A tab opened here isn't held back
+so: two spycs side by side in one directory each keep what they learned before.
+A codex that has ended counts if its session was saved since the first codex
+here started, since what it wrote as it ended is newer than that tab. A tab that
+comes back by `:attach` is the codex that left, told by its program. The files
+say all of this already: no field was added.
+
+Until 3.1 a fresh tab took the first unclaimed conversation begun
 after it, so one gone back to an old conversation was saved with the next tab's.
 
 A tab whose jar runs isn't started at all, so none of this holds it back

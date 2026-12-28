@@ -18,9 +18,9 @@
 //!    unrun. Then `spyc-jar build-info` must say the target's build.
 //! 3. When it doesn't, the directories are made this user's alone to write,
 //!    and each file goes as the local store writes one: a temporary name,
-//!    its size checked, `0555`, `sync`, a rename, which replaces a link
-//!    or another user's file in its place; a trap takes the temporary file
-//!    away on any failure, a cut link's included, unless the far shell is
+//!    its size checked, `0555`, a wait until it is on the disk
+//!    ([`ON_DISK`]), a rename, which replaces a link or another user's file
+//!    in its place; a trap takes the temporary file away on any failure, a cut link's included, unless the far shell is
 //!    killed outright. Then step 2 again must say the build.
 //!
 //! Each script is one line holding no `'`, `\\`, `!` or newline, so the far
@@ -29,7 +29,9 @@
 //! and is quoted there all the same. What that shell prints before the
 //! script runs is no part of its answer ([`Master::run_far`]).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use super::ssh::{Hosts, Master, Ran, Ssh};
 use super::{Failure, Source, Target};
@@ -41,6 +43,40 @@ pub struct Sources {
     pub jar: Source,
     pub spyc: Source,
     pub build: (String, String),
+}
+
+/// What tells this build's two files for a target, and what its `spyc-jar`
+/// says it is.
+#[derive(Debug, Clone)]
+struct Build {
+    jar_sha256: String,
+    spyc_sha256: String,
+    says: (String, String),
+}
+
+/// This build for each target it was readied on. An install puts another spyc where
+/// this one runs from, and its files can't be read then: a host that has them
+/// already is still known by these, for its tabs to be taken back.
+#[derive(Default)]
+pub(super) struct Builds(Mutex<HashMap<Target, Build>>);
+
+impl Builds {
+    /// What `sources` are, kept for `target`; as kept before when they can't be
+    /// had.
+    fn of(&self, target: Target, sources: Result<&Sources, &Failure>) -> Result<Build, Failure> {
+        let kept = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let sources = match sources {
+            Ok(sources) => sources,
+            Err(e) => return kept().get(&target).cloned().ok_or_else(|| e.clone()),
+        };
+        let build = Build {
+            jar_sha256: sources.jar.sha256()?,
+            spyc_sha256: sources.spyc.sha256()?,
+            says: sources.build.clone(),
+        };
+        kept().insert(target, build.clone());
+        Ok(build)
+    }
 }
 
 /// A host readied.
@@ -80,7 +116,7 @@ pub fn connect(
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
 ) -> Result<Ready, Failure> {
     let master = hosts.master(ssh, name, alias)?;
-    let readied = ready_host(&master, ssh, sources);
+    let readied = ready_host(&master, ssh, sources, &hosts.builds);
     if matches!(readied, Err(Failure::Lost { .. })) && !master.alive() {
         hosts.forget_master(name, &master);
     }
@@ -96,13 +132,15 @@ fn ready_host(
     master: &Master,
     ssh: &Ssh,
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
+    builds: &Builds,
 ) -> Result<Ready, Failure> {
     let far = probe(master, ssh)?;
     let target = Target::from_uname(&far.uname).ok_or_else(|| Failure::NoBuild {
         uname: far.uname.clone(),
     })?;
-    let sources = sources(target)?;
-    let jar_sha256 = sources.jar.sha256()?;
+    let sources = sources(target);
+    let build = builds.of(target, sources.as_ref())?;
+    let jar_sha256 = build.jar_sha256;
     let store = format!("{}/jar-bin", far.state);
     let wanted = Wanted {
         state: far.state.clone(),
@@ -112,7 +150,7 @@ fn ready_host(
         ),
         store,
         jar_sha256,
-        spyc_sha256: sources.spyc.sha256()?,
+        spyc_sha256: build.spyc_sha256,
     };
     let entry = wanted.entry.clone();
     let jar = format!("{entry}/spyc-jar");
@@ -133,11 +171,10 @@ fn ready_host(
     };
     // Anything else there, this build's files that don't run included, is
     // replaced: `found` has refused a store spyc can't trust.
-    if found(master, ssh, &wanted, "looking for spyc's build")?
-        == Found::Build(sources.build.clone())
-    {
+    if found(master, ssh, &wanted, "looking for spyc's build")? == Found::Build(build.says) {
         return Ok(readied(false));
     }
+    let sources = sources?;
     push(master, ssh, &wanted, "spyc-jar", &sources.jar)?;
     push(master, ssh, &wanted, "spyc", &sources.spyc)?;
     match found(master, ssh, &wanted, "checking spyc's build")? {
@@ -523,6 +560,14 @@ const SWEEP: &str = "{ TZ=AAA0 touch -t \"$(TZ=AAA1 date +%Y%m%d%H%M.%S)\" \"$q\
     test -n \"$(find \"$f\" -type f -user \"$u\")\" && test -n \"$(find \"$q\" -newer \"$f\")\" \
     && rm -f \"$f\"; done; rm -f \"$q\"; } 2>/dev/null";
 
+/// Has `$t`, written, on the disk before the rename that names it: a host that loses its
+/// power just after could else have that name on an empty file, or half of one.
+///
+/// It waits for that file alone where the far `sync` takes one, as GNU's, busybox's and
+/// FreeBSD's do. One that refuses it is run plain, for all the host's disks, and one that
+/// takes no notice of it, as macOS's, does that by itself.
+const ON_DISK: &str = "sync \"$t\" 2>/dev/null || sync";
+
 /// The script placing `name` in the entry spyc wants from its standard
 /// input, `size` bytes. spyc's directories pass [`CHECK_DIR`] before and
 /// after they are made, and are made this user's alone to write. What a
@@ -550,7 +595,7 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
          trap cl EXIT; trap \"exit 1\" HUP INT PIPE TERM; {SWEEP}; \
          true > \"$t\" || exit 4; cat > \"$t\" || exit 5; \
          n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || {{ echo $((n+0)); exit 6; }}; chmod 555 \"$t\" || exit 4; \
-         sync; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
+         {ON_DISK}; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
     )
 }
 

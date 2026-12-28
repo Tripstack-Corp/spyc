@@ -66,6 +66,9 @@ mod typed_with_a_resize;
 #[path = "handover_faults/window_closed_in_a_put.rs"]
 mod window_closed_in_a_put;
 
+#[cfg(target_os = "macos")]
+#[path = "handover_faults/held_paste.rs"]
+mod held_paste;
 #[path = "handover_faults/typed_as_continued.rs"]
 mod typed_as_continued;
 #[path = "handover_faults/window_changed.rs"]
@@ -2483,3 +2486,6 @@ fn the_picker_number_is_read_off_the_row_that_names_the_session() {
     assert_eq!(picker_number(text, "ANISE_MACE"), Some(b'2'));
     assert_eq!(picker_number(text, "NUTMEG"), None);
 }
+
+#[path = "handover_faults/checker_typed.rs"]
+mod checker_typed;

@@ -5,7 +5,7 @@
 //! `transcript.jsonl` is read forward within a window, keeping a bounded number
 //! of steps, so a turn's prompt stays with its thoughts however much tool output
 //! lies between them. A field `transcript.jsonl` cut is hydrated from
-//! `transcript_full.jsonl` by [`super::load_full_records`].
+//! `transcript_full.jsonl` by [`super::full::load_full_records`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -15,9 +15,9 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use super::full::{HydratedRecord, MAX_FULL_SCAN_BYTES, STEP_ORDER_SLACK, load_full_records};
 use super::{
-    HydratedRecord, MAX_FULL_SCAN_BYTES, STEP_ORDER_SLACK, field_is_truncated, load_full_records,
-    open_regular_file, record_time, strip_user_request_tags, window_reader,
+    field_is_truncated, open_regular_file, record_time, strip_user_request_tags, window_reader,
 };
 use crate::ui::markdown::MarkdownDoc;
 use crate::ui::theme::Theme;
@@ -455,7 +455,7 @@ mod tests {
         .unwrap();
         f.flush().unwrap();
         assert!(
-            std::fs::metadata(&compact).unwrap().len() > crate::state::MAX_TRANSCRIPT_TAIL_BYTES
+            std::fs::metadata(&compact).unwrap().len() > crate::state::MAX_HYDRATION_BYTES as u64
         );
 
         let whole = shown(&compact, LIMITS);

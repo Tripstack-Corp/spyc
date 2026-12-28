@@ -267,7 +267,19 @@ To show what a performance change gains, run `cargo run --release --example perf
 
 **A test is evidence only once you've watched it fail.** Break what it covers, confirm it reports, put it back. Green proves nothing about code a test never reaches: the pre-2.1 review recorded two findings closed while they were still live — one fixed at two of its three named sites, one adding a bounded function no caller used. **A finding naming N sites is closed when N are fixed**, and when the fix is a helper, pin the *call site* too (`every_declared_size_allocation_is_capped` is that shape). **A differential comparison must normalize both sides through one function** — an instrument that shares the subject's model inherits its blind spots: the VT-engine spike's `adapter_probe` skipped wide continuation cells on the engine side and not on the buffer side, and reported a correct rendering as a defect that reached a decisions-log entry and two issues before the probe itself was checked.
 
+**A new Claude Code's records are recorded, not written by hand.** `scripts/record-claude-fixtures` runs the `claude` on your `PATH` through ten situations and writes `tests/fixtures/claude@<version>/`, cleaned; `harness_tests::claude_fixtures` runs each version through the HUD, dot and transcript readers, and `claude_fixture_guard` refuses anything of a real person or machine. How to, and what the fixtures don't show: `tests/fixtures/claude.md`.
+
 **A source-scan guard splits production from tests via `guard_support::production_half`** — never `split("#[cfg(test)]")`. That shortcut fails open twice: a comment *mentioning* the attribute truncates the scan (it read `render/mod.rs` as 22 production lines of 827), and a mid-file `#[cfg(test)] mod x;` hides everything after it (90% of `git/worktree.rs`). A guard that silently checks nothing is worse than no guard.
+
+### Random orders
+
+`src/app/harness_tests/never_twice/random_orders.rs` plays a tab's moves in random orders over the real `App`, real jars and stand-in programs: opened, typed at, pasted into, stopped, restarted, moved to a task and back, its project closed and reopened, detached, upgraded, moved to another spyc and back, and spyc, the jar or the program killed in between. After each move it checks what must always hold, a function each in `random_orders/promises.rs` naming its page: one program a tab at most, no program nothing names, nothing the user ended started again, what was typed read once or its loss said, a tab's words true and the same tabs after a restore.
+
+`make test` plays forty fixed orders. `make random-orders` plays many: `ORDERS=20000`, `FROM=N` the first seed, `AT_ONCE=10` side by side, `LONG=14` moves each. A change to how a tab starts, ends, is saved or is handed over runs a few thousand. An order that breaks a promise is cut to the moves it needs and printed as a line to paste into a test, `holds(&[Open, Hold, Lapse])`: it lands as the fault's own test, red first.
+
+A notice that input may be lost excuses only what was on its way to a jar just then, and one about nothing is a promise broken. On macOS a stopped program outlives its killed jar, as a hangup wakes none there: the run says how many did.
+
+A new move goes in `moves.rs` (its name and weight), `world.rs` (`can`: when a user could make it) and `making.rs` (the key's or the command's own entry into the `App`). A promise is checked once spyc has seen what happened, never after a time.
 
 ## Keep docs in sync
 

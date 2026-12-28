@@ -8,6 +8,7 @@ use std::io::Write as _;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use libc::{SIGHUP, SIGTERM};
@@ -66,10 +67,19 @@ fn a_process_on_a_terminal() {
             let asks = move || std::fs::write(asked, keeps_them_off().to_string()).unwrap();
             assert!(crate::term_out::frame_waits(asks));
         }
-        "a frame under way" => {
+        "a frame under way" | "a frame under way, never cut" => {
+            if case.ends_with("never cut") {
+                super::CUT_AFTER.store(u32::MAX, Ordering::SeqCst);
+            }
             out.write_all(&vec![b'x'; FRAME]).unwrap();
             out.flush().unwrap();
-            // The next one waits behind it.
+            // The next one waits behind it: one handed over before the writer took this
+            // one would be more of this one.
+            crate::patience::until(
+                "the writer",
+                Duration::from_millis(1),
+                last_word::is_writing,
+            );
             out.write_all(&vec![b'y'; FRAME]).unwrap();
             out.flush().unwrap();
         }
@@ -118,21 +128,63 @@ fn a_process_on_a_terminal() {
             let ended = program.fork_spawn().unwrap().wait().unwrap();
             assert_eq!(ended.into_raw() >> 8, 128 + SIGTERM);
         }
+        "a copy whose helper hasn't read it" => copy_with(UNREAD, at),
+        "a copy whose helper stays" => copy_with(STAYS, at),
         _ => {}
     }
-    let cut = at.join("cut");
+    let (over, cut) = (at.join("over"), at.join("cut"));
     let (off, watches) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         last_word::keep_the_signals_off();
         off.send(()).unwrap();
+        crate::patience::until("a signal", Duration::from_millis(1), last_word::is_over);
+        std::fs::write(over, "").unwrap();
         crate::patience::until("a cut", Duration::from_millis(1), last_word::is_cut);
         std::fs::write(cut, "").unwrap();
     });
-    // The handler on that thread would keep it from seeing the cut.
+    // The handler on that thread would keep it from seeing either.
     watches.recv().unwrap();
     std::fs::write(at.join("ready"), "").unwrap();
     std::thread::sleep(crate::patience::HANG_GUARD);
     panic!("nothing ended it");
+}
+
+/// A clipboard helper that reads once its `sleep`, whose pid is in `up`, has ended.
+const UNREAD: &str = "echo $$ > helper; sleep 1000 & echo $! > up; wait; cat > got";
+/// One that has read all, and stays until its `sleep` has ended.
+const STAYS: &str = "cat > got; sleep 1000 & echo $! > up; wait; : > stayed";
+
+/// Copy more than a pipe holds with the clipboard helper `script`, run in `at`,
+/// until it is up.
+fn copy_with(script: &str, at: &Path) {
+    let stub = at.join("helper.sh");
+    std::fs::write(&stub, format!("cd '{}'\n{script}\n", at.display())).unwrap();
+    std::thread::spawn(move || {
+        crate::clipboard::with_clipboard_override(&stub, || {
+            let mut copying = std::sync::Arc::<crate::clipboard::helper::Copies>::default().begin();
+            let text = std::sync::Arc::new("x".repeat(512 * 1024));
+            let _ = crate::clipboard::copy(&text, &mut copying, &mut || {});
+        });
+    });
+    pid_in(&at.join("up"));
+}
+
+/// The pid a helper of [`copy_with`] writes to `path`, once it has.
+fn pid_in(path: &Path) -> u32 {
+    let mut pid = None;
+    crate::patience::until("the helper", Duration::from_millis(5), || {
+        let up = std::fs::read_to_string(path).unwrap_or_default();
+        pid = up.strip_suffix('\n').and_then(|pid| pid.parse().ok());
+        pid.is_some()
+    });
+    pid.unwrap()
+}
+
+/// End the `sleep` a helper in `at` waits for, if it is still there.
+fn wake(at: &Path) {
+    let pid = i32::try_from(pid_in(&at.join("up"))).unwrap();
+    // SAFETY: a plain system call, to a program of this test's.
+    unsafe { libc::kill(pid, SIGTERM) };
 }
 
 /// Whether neither signal comes to this thread.
@@ -204,14 +256,20 @@ impl OnATerminal {
         it
     }
 
-    /// Drawing a frame that the terminal hasn't room for: some of it has come.
-    fn in_a_frame() -> Self {
-        let mut it = Self::at("a frame under way", true);
+    /// Drawing a frame that the terminal hasn't room for, in `case`: some of it has come.
+    fn in_a_frame(case: &str, untimed: bool) -> Self {
+        let mut it = Self::at(case, untimed);
         crate::patience::until("the frame begins", Duration::from_millis(5), || {
             it.read();
             it.seen.ends_with(b"x")
         });
         it
+    }
+
+    /// Wait, the terminal not read, until the process says `what`.
+    fn says(&self, what: &str) {
+        let said = self.at.path().join(what);
+        crate::patience::until(what, Duration::from_millis(5), || said.exists());
     }
 
     fn is_raw(&self) -> bool {
@@ -291,17 +349,18 @@ fn a_signal_gives_a_quiet_terminal_back() {
 }
 
 /// The writer is in its write, which the terminal hasn't room for, with the next frame
-/// behind it: the terminal is given back once it reads on, and nothing comes after.
+/// behind it: the terminal is given back once it reads on, and nothing comes after. The
+/// frame ends whole, never cut: a cut would keep the next one back by itself.
 #[test]
 fn a_signal_gives_the_terminal_back_after_a_frame_under_way() {
     for signal in [SIGTERM, SIGHUP] {
-        let mut it = OnATerminal::in_a_frame();
+        let mut it = OnATerminal::in_a_frame("a frame under way, never cut", true);
         it.signal(signal);
-        std::thread::sleep(A_WHILE);
+        it.says("over");
         let (status, drawn) = it.read_out(&terminal_restore_seq());
         assert_eq!(status, Some(128 + signal));
         let next = drawn.iter().filter(|b| **b != b'x').count();
-        assert_eq!(next, 0, "of the next frame");
+        assert_eq!((drawn.len(), next), (FRAME, 0), "and of the next frame");
     }
 }
 
@@ -337,10 +396,9 @@ fn a_signal_never_comes_to_the_writer() {
 /// second is the restore's.
 #[test]
 fn a_long_frame_is_cut_for_the_terminal_to_be_given_back() {
-    let mut it = OnATerminal::in_a_frame();
+    let mut it = OnATerminal::in_a_frame("a frame under way", true);
     it.signal(SIGTERM);
-    let cut = it.at.path().join("cut");
-    crate::patience::until("it is cut", Duration::from_millis(5), || cut.exists());
+    it.says("cut");
     let (status, drawn) = it.read_out(&terminal_restore_seq());
     assert_eq!(status, Some(128 + SIGTERM));
     assert!(drawn.iter().all(|b| *b == b'x') && drawn.len() < FRAME);
@@ -458,8 +516,14 @@ fn a_client_ended_says_why_on_the_terminal_given_back() {
 /// terminal's settings are put back all the same.
 #[test]
 fn a_terminal_that_never_reads_lets_spyc_end() {
-    for case in ["a frame under way", "full"] {
-        let mut it = OnATerminal::at(case, false);
+    for (case, begin) in [
+        (
+            "a frame under way",
+            OnATerminal::in_a_frame as fn(&str, bool) -> _,
+        ),
+        ("full", OnATerminal::at),
+    ] {
+        let mut it = begin(case, false);
         it.signal(SIGTERM);
         assert_eq!(it.ended(), Some(128 + SIGTERM), "{case}");
         assert!(!it.is_raw(), "{case}: it is left raw");
@@ -471,4 +535,36 @@ fn a_terminal_that_never_reads_lets_spyc_end() {
 #[test]
 fn the_restore_ends_a_string_cut_short_first() {
     assert!(terminal_restore_seq().starts_with("\x1b\\"));
+}
+
+/// A clipboard helper takes the end of its input for the end of the text, so
+/// one that spyc hasn't sent all of it ends before spyc does.
+#[test]
+fn a_signal_ends_a_clipboard_helper_that_has_a_part_of_its_text() {
+    for signal in [SIGTERM, SIGHUP] {
+        let mut it = OnATerminal::at("a copy whose helper hasn't read it", false);
+        let at = it.at.path().to_owned();
+        let helper = pid_in(&at.join("helper"));
+        it.signal(signal);
+        assert_eq!(it.ended(), Some(128 + signal));
+        wake(&at);
+        crate::patience::until("the helper ends", Duration::from_millis(5), || {
+            !crate::sysinfo::pid_alive(helper)
+        });
+        let got = std::fs::read(at.join("got")).map(|got| got.len());
+        assert!(got.is_err(), "it took {got:?} bytes for the text");
+    }
+}
+
+/// One that has all of its text serves it on, as an X11 one does.
+#[test]
+fn a_signal_leaves_a_clipboard_helper_that_has_its_text() {
+    let mut it = OnATerminal::at("a copy whose helper stays", false);
+    let at = it.at.path().to_owned();
+    it.signal(SIGHUP);
+    assert_eq!(it.ended(), Some(128 + SIGHUP));
+    wake(&at);
+    crate::patience::until("the helper goes on", Duration::from_millis(5), || {
+        at.join("stayed").exists()
+    });
 }

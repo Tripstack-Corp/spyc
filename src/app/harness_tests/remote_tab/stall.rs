@@ -84,7 +84,11 @@ fn a_tab_whose_link_stood_still_is_taken_back() {
             tabs(&mut app).active().jarred() && lines_in(&typed).iter().any(|l| l == "waiting")
         });
         type_into(&mut app, b"after\r");
-        shows(&mut app, "after");
+        // The terminal shows it before the program has it.
+        eventually("the program to have the last line", || {
+            turn(&mut app);
+            lines_in(&typed).iter().any(|l| l == "after")
+        });
         let mut lines = lines_in(&typed);
         if lines.get(1).is_some_and(|l| l == "on its way") {
             lines.remove(1);

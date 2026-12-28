@@ -69,7 +69,11 @@ impl App {
         if self.state.folders.asked != asked && self.folder_may_be_quick() {
             return Ok(());
         }
-        if !sent || self.input_may_redraw() || self.state.active_project().focus != focus {
+        if !sent
+            || self.input_may_redraw()
+            || self.holds_typed()
+            || self.state.active_project().focus != focus
+        {
             ctx.draw.mark(2);
         }
         Ok(())
@@ -91,16 +95,25 @@ impl App {
         }
     }
 
+    /// Whether the tab in view holds what was typed, which its label says: no
+    /// echo of it draws a frame.
+    fn holds_typed(&self) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        tabs.is_some_and(|tabs| tabs.active().holds_input())
+    }
+
     /// Whether spyc shows something that the next input may take down or
     /// change: a flash, a selection, a half-typed chord, a prompt, or the
-    /// activity overlay, which counts input.
-    const fn input_may_redraw(&self) -> bool {
+    /// activity overlay, which counts input; or the lines the active tab holds,
+    /// whose count grows with what is typed behind them.
+    fn input_may_redraw(&self) -> bool {
         self.state.flash.is_some()
             || self.view.list_selection.is_some()
             || self.view.pane_selection.is_some()
             || self.view.chrome_selection.is_some()
             || self.view.chord_hint.is_some()
             || self.view.show_activity
+            || self.active_lines_held().is_some()
             || self.state.resolver.is_pending()
             || matches!(self.state.mode, Mode::Prompting(_))
     }

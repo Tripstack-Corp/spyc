@@ -13,12 +13,23 @@
 //! indicator can be hidden, and its absence proves nothing. So the guard fails
 //! open: no report, a mode spyc doesn't know, any state but `working`, any
 //! other agent, or `[pane] claude_esc_guard = false` lets `Esc` through.
+//!
+//! Both reports can fall behind, and the tab makes up for it (`TabInfo`'s
+//! `vim_mode` and `turn_runs`). The statusline says INSERT for a moment after
+//! the `Esc` that left it, so that `Esc` moves the mode itself, which holds
+//! until a statusline says another or the tab is sent anything else. No clock
+//! ends it: a statusline has no time by which it must have come. And a
+//! `working` report runs out in a long silent tool, though the turn goes on.
+//!
+//! `Esc` right after an `i` is still held back. Which keys go to INSERT mode
+//! depends on what the prompt was in the middle of (`fi` finds an `i`), and a
+//! wrong guess there would interrupt the turn.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{App, Effect, PaneInput, PaneTarget};
 use crate::agent::claude_statusline::VimMode;
-use crate::pane::AgentActivity;
+use crate::pane::tabs::TabInfo;
 use crate::state::sessions::AgentKind;
 
 /// The plain `Esc` both ways through send.
@@ -31,9 +42,9 @@ pub(super) struct EscSnapshot {
     pub enabled: bool,
     /// The tab runs Claude Code.
     pub claude: bool,
-    /// Its activity is `working`, the one state an `Esc` interrupts.
+    /// Its turn runs, the one state an `Esc` interrupts.
     pub working: bool,
-    /// The vim mode its newest statusline reported.
+    /// The mode its vim prompt is in.
     pub vim_mode: Option<VimMode>,
 }
 
@@ -68,6 +79,22 @@ fn is_bare_esc(key: KeyEvent) -> bool {
         KeyCode::Char('[') => key.modifiers == KeyModifiers::CONTROL,
         _ => false,
     }
+}
+
+/// Follow the mode of `info`'s prompt through `input`, which its program has
+/// accepted. Returns whether it was a bare `Esc` that only left INSERT mode,
+/// and so interrupted nothing. `Shift-Esc` and `^a Esc` leave it too, but the
+/// user means them as an interrupt.
+pub(super) fn follow_prompt(info: &mut TabInfo, input: &PaneInput) -> bool {
+    let lone_esc = match input {
+        PaneInput::KeyRelease(_) => return false,
+        PaneInput::Key(key) => is_bare_esc(*key),
+        PaneInput::Bytes(bytes) => bytes.as_slice() == [ESC],
+        _ => false,
+    };
+    let leaves_insert = lone_esc && info.esc_leaves_insert();
+    info.follow_prompt(lone_esc);
+    leaves_insert && matches!(input, PaneInput::Key(_))
 }
 
 /// The flash for a blocked `Esc`, naming the key that goes through.
@@ -109,7 +136,7 @@ impl App {
     /// `^a Esc`: a plain `Esc` to the active pane, past the guard.
     pub(super) fn send_esc_to_pane(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         vec![Effect::SendToPane {
@@ -126,8 +153,8 @@ impl App {
         EscSnapshot {
             enabled: self.state.active_project().config.pane.claude_esc_guard,
             claude: info.is_some_and(|info| info.agent().kind() == AgentKind::Claude),
-            working: info.is_some_and(|info| info.activity == AgentActivity::Working),
-            vim_mode: info.and_then(|info| info.statusline.as_ref()?.0.vim_mode),
+            working: info.is_some_and(TabInfo::turn_runs),
+            vim_mode: info.and_then(TabInfo::vim_mode),
         }
     }
 }

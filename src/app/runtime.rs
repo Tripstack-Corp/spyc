@@ -59,6 +59,12 @@ pub(super) struct ProjectRuntime {
     /// drain reads the active project's only, so a stream left running here
     /// waits in its channel until this project is next in view.
     pub(super) pager_stream: Option<Box<dyn pager_stream::PagerStream>>,
+    /// The large files being read for this project's pagers
+    /// (`pager_handler::loading`), drained as `pager_stream` is.
+    pub(super) file_loads: Vec<super::pager_handler::FileLoad>,
+    /// Where a markdown page of this project laid out for another width lands
+    /// (`settle_outlines`).
+    pub(super) laid_out: Landing<super::pager_handler::LaidOut>,
     /// The lower-pane stream (agent transcript), drained into this project's
     /// `scroll_pager`. Kept in its own slot so starting a grep or git view
     /// does not kill a transcript still loading. Stashed / restored alongside
@@ -158,14 +164,17 @@ pub(super) struct HandoverState {
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The `spyc/upgrade`s accepted, their answers still to be written.
     pub(super) upgrade_answers: super::detach::AnswersDue,
-    /// How many `^c` had come as this quit began (`App::quit_begins`).
-    pub(super) quit_at: Option<u32>,
+    /// How many `^c` had come as spyc began to leave, from where one leaves what
+    /// runs on another host (`App::ctrl_c_leaves_far`).
+    pub(super) leaves_at: Option<u32>,
     /// A test's `^c`, beside the process's.
     #[cfg(test)]
     pub(super) interrupts: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,
+    /// The starts on other hosts, among `Runtime::pane_starts`.
+    pub(super) far_starts: super::pane_starts::FarStarts,
 }
 
 impl HandoverState {
@@ -368,7 +377,7 @@ pub(super) struct Runtime {
     /// worker lands a rollout snapshot here and wakes the loop with
     /// `Message::Wake(Wake::CodexSession)`; `apply_codex_session_pins` assigns
     /// session uuids to unpinned codex tabs.
-    pub(super) codex_pin_pending: Landing<Vec<super::codex_pin::HomeSnapshot>>,
+    pub(super) codex_pin_pending: Landing<super::codex_pin::Look>,
     pub(super) codexes: super::codex_pin::Codexes,
     /// The graveyard's work off the loop: where it lands, and the counts out.
     pub(super) graveyard: graveyard_ops::GraveyardWork,
@@ -512,21 +521,12 @@ pub(super) struct Runtime {
     /// The looks for agents in shell tabs that a worker is taking. Drained by
     /// `settle_shell_agents`.
     pub(super) shell_looks: super::shell_agents::Looks,
-    /// Where the switcher's closed rows land (`spawn_closed_rows`).
-    /// Drained by `apply_closed_rows`, which keeps only the rows for
-    /// `latest.closed_rows`, the switcher opened last.
-    pub(super) closed_rows_results: Landing<super::recently_closed::ClosedRows>,
+    pub(super) closed: super::recently_closed::Closed,
     /// `W l`'s worktrees, read and dated off the loop (`worktree_list`).
     pub(super) worktree_rows: super::worktree_picker::RowReads,
     /// The make menu's Makefile reads.
     pub(super) makefile_reads: super::make_menu::MakefileReads,
-    /// Where off-thread clipboard *writes* land. One value per dispatched
-    /// write: `None` succeeded, `Some(msg)` is what to flash.
-    ///
-    /// The write runs off the loop because the helpers legitimately outlive it —
-    /// `xclip`/`xsel` keep running to serve the X11 selection, so the reap poll
-    /// spends its whole budget on every yank. Yanks can overlap.
-    pub(super) clipboard_copy_results: Landing<Option<String>>,
+    pub(super) copies: super::clipboard::CopyWork,
     /// The watcher-driven listing refresh (`FileOp::RefreshListing`) reads the
     /// dir off-thread; `inflight` keeps a single read in flight at a time, and
     /// `dirty` records a refresh requested while one was running so the result
@@ -692,10 +692,10 @@ impl Runtime {
             latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
             shell_looks: super::shell_agents::Looks::default(),
-            closed_rows_results: Landing::default(),
+            closed: super::recently_closed::Closed::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
             worktree_rows: super::worktree_picker::RowReads::default(),
-            clipboard_copy_results: Landing::default(),
+            copies: super::clipboard::CopyWork::default(),
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),

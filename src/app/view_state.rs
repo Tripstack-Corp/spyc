@@ -237,8 +237,9 @@ pub(super) struct ProjectView {
     /// Cached `build_rows()` output; invalidated by `list_generation`.
     pub(super) cached_rows: Vec<Row>,
     pub(super) cached_rows_gen: u64,
-    /// Page settle cache key: (list_gen, view_top, cursor, width, height).
-    pub(super) cached_grid_key: (u64, usize, usize, u16, u16),
+    /// Page settle cache key: (list_gen, view_top, cursor, width, height,
+    /// marker prefix).
+    pub(super) cached_grid_key: (u64, usize, usize, u16, u16, u16),
     /// Where the left column's fixed pages start, measured over `cached_rows`.
     pub(super) pages: crate::ui::list_view::Pages,
     /// The same row cache, grid key and page starts for the **right** column's
@@ -246,8 +247,13 @@ pub(super) struct ProjectView {
     /// `MAX` gen) while no second commander is open.
     pub(super) right_cached_rows: Vec<Row>,
     pub(super) right_cached_rows_gen: u64,
-    pub(super) right_cached_grid_key: (u64, usize, usize, u16, u16),
+    pub(super) right_cached_grid_key: (u64, usize, usize, u16, u16, u16),
     pub(super) right_pages: crate::ui::list_view::Pages,
+    /// The marks of the claimed files among each column's cached rows, by
+    /// [`super::state::Side`] (`app::claimed_files`).
+    pub(super) claim_marks: [super::claimed_files::ClaimMarks; 2],
+    /// Whether each column's list has the cell those go in.
+    pub(super) claim_cells: [super::claimed_files::ClaimCell; 2],
     pub(super) overlay_awaiting_dismiss: bool,
     /// When the current top overlay's child exits, return to spyc **immediately**
     /// instead of holding the "[process exited — press any key]" frame. Set for
@@ -289,12 +295,14 @@ impl ProjectView {
             help_from: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
-            cached_grid_key: (u64::MAX, 0, 0, 0, 0),
+            cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
             pages: crate::ui::list_view::Pages::default(),
             right_cached_rows: Vec::new(),
             right_cached_rows_gen: u64::MAX, // force first build
-            right_cached_grid_key: (u64::MAX, 0, 0, 0, 0),
+            right_cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
             right_pages: crate::ui::list_view::Pages::default(),
+            claim_marks: <[super::claimed_files::ClaimMarks; 2]>::default(),
+            claim_cells: <[super::claimed_files::ClaimCell; 2]>::default(),
             overlay_awaiting_dismiss: false,
             overlay_auto_dismiss: false,
             overlay_column: None,
@@ -303,6 +311,58 @@ impl ProjectView {
             last_context: None,
             context_dirty,
         }
+    }
+
+    /// Each of the project's views, open or closed, but for one under a help.
+    fn views_mut(&mut self) -> impl Iterator<Item = &mut PagerView> {
+        let slots = [
+            &mut self.pager,
+            &mut self.pager_right,
+            &mut self.right_pager,
+            &mut self.scroll_pager,
+        ];
+        slots
+            .into_iter()
+            .flatten()
+            .chain(self.displaced_preview.as_mut().map(|(_, view)| view))
+            .chain(
+                self.before_b
+                    .as_mut()
+                    .and_then(super::navigate::BeforeB::preview_mut),
+            )
+            .chain(self.pager_history.iter_mut())
+    }
+
+    /// Do `what` to each view, wherever it is kept, under a help too.
+    fn each_view(&mut self, mut what: impl FnMut(&mut PagerView)) {
+        for view in self.views_mut() {
+            what(view);
+            if let Some(covered) = view.covered.as_deref_mut() {
+                what(covered);
+            }
+        }
+    }
+
+    /// The view that load `id` fills, wherever it is kept, under a help too.
+    pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
+        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
+        self.views_mut().find_map(|view| {
+            if is_it(view) {
+                Some(view)
+            } else {
+                view.covered.as_deref_mut().filter(|view| is_it(view))
+            }
+        })
+    }
+
+    /// The claim marks of `side`'s rows, as last settled; `None` while its list
+    /// has no cell for them.
+    pub(super) fn claims_of(
+        &self,
+        side: super::state::Side,
+    ) -> Option<&[Option<crate::ui::list_view::ClaimMark>]> {
+        let cell = self.claim_cells[side as usize].is_on();
+        cell.then(|| self.claim_marks[side as usize].rows())
     }
 }
 
@@ -319,6 +379,8 @@ pub struct ViewState {
     /// Which of `projects` the active-project accessors resolve to. Tracks
     /// `AppState::active`.
     pub(super) active: super::state::ProjectId,
+    /// How many views were ever closed, which tells the older of two.
+    pub(super) next_closed: u64,
     /// Whether to fade the inactive split column / list (the focus dim). On by
     /// default; toggled by `^a d` for users who prefer both columns bright.
     pub(super) dim_inactive: bool,
@@ -359,6 +421,8 @@ pub struct ViewState {
     pub(super) theme: Theme,
     /// One-shot full buffer clear/redraw request.
     pub(super) needs_full_repaint: bool,
+    /// The copy last asked for that waits for its file: gone once its view is.
+    pub(super) asked_copy: Option<std::sync::Weak<()>>,
     /// A frame held while the terminal took the last one (#2188), drawn once
     /// it has (`App::settle_terminal`).
     pub(super) frame_owed: bool,
@@ -371,6 +435,8 @@ pub struct ViewState {
     /// Bumped when the config dirs must be sent to the watch worker again
     /// though their list is the same: one has just been made (`sync_watch`).
     pub(super) config_watch_gen: u64,
+    /// The config files as last read, and as last heard of (`settle_config`).
+    pub(super) config_reads: super::config::ConfigReads,
     // --- The remaining UI-layer ephemerals + activity counters ---
     /// Active harpoon menu overlay (interactive: reorder, delete, jump).
     // Module-private (type `HarpoonMenu` is module-private).
@@ -413,6 +479,9 @@ pub struct ViewState {
     /// When a focus-switch chord just completed: (when, completing key) —
     /// the next dispatch drops a Press/Repeat of that key within ~60 ms.
     pub(super) focus_chord_completed: Option<(std::time::Instant, KeyCode)>,
+    /// The answer to the question whether to connect an agent, while its key
+    /// may still be down, and when it was last pressed.
+    pub(super) held_answer: Option<(super::key_dispatch::HeldAnswer, std::time::Instant)>,
     /// Keys whose press spyc took (a chord's keys, a binding's), not yet let
     /// go: their releases are spyc's too, never a program's.
     pub(super) keys_spyc_took: Vec<KeyCode>,
@@ -555,6 +624,10 @@ pub struct ViewState {
     /// one: recorded by the renderer as `chrome_rows` is, from the pass that
     /// laid the bar out. `None` while the bar isn't drawn.
     pub(super) status_row: std::cell::RefCell<Option<mouse::StatusRow>>,
+    /// Where the divider names the chords for the active tab's held lines this
+    /// frame, for a click on one. Recorded by the renderer as `chrome_rows` is;
+    /// empty while none are held.
+    pub(super) held_chords: std::cell::RefCell<Vec<super::held_lines::HeldChordSpan>>,
     /// Where the background tasks' indicator was drawn this frame, for a
     /// click on it: the divider's task tags, or the status bar's `bg:` when
     /// no pane is open. Recorded by the renderer as `chrome_rows` is; `None`
@@ -586,6 +659,9 @@ pub struct ViewState {
     /// the view in front, and every scrollback mounted after takes it, so a
     /// reload (`r`, `t`) keeps the choice. Session-scoped, defaults to shown.
     pub(super) transcript_show_times: bool,
+    /// Whether pagers show their outline and how wide, where the user said so:
+    /// for every pager until spyc quits.
+    pub(super) outline_by_hand: super::pager_handler::OutlineByHand,
     /// The scrollback source the user flipped to with `T`, and the pane tab id it
     /// was flipped on — ids are stable and never reused, so another tab's `^a v`
     /// can't inherit this choice. Outlives a re-open (`r` reloads the flipped
@@ -601,6 +677,13 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    /// Do `what` to each pager view of each project, wherever it is kept.
+    pub(super) fn each_pager(&mut self, mut what: impl FnMut(&mut PagerView)) {
+        for project in self.projects.values_mut() {
+            project.each_view(&mut what);
+        }
+    }
+
     /// Draw with `colours` from the next frame on, for the terminal that
     /// attached. `C`'s choice stands unless this terminal's `$NO_COLOR` says
     /// other than the last one's.
@@ -662,6 +745,7 @@ impl ViewState {
         Self {
             projects,
             active,
+            next_closed: 0,
             dim_inactive: true,
             preview_dirty: false,
             claimed_files: super::claimed_files::ClaimedFiles::default(),
@@ -677,10 +761,12 @@ impl ViewState {
             pager_positions: crate::state::pager_positions::PagerPositions::load(),
             theme,
             needs_full_repaint: false,
+            asked_copy: None,
             frame_owed: false,
             clear_owed: false,
             last_term_title: None,
             config_watch_gen: 0,
+            config_reads: super::config::ConfigReads::default(),
             harpoon_menu: None,
             attention_last: None,
             chord_hint: None,
@@ -699,6 +785,7 @@ impl ViewState {
             // Set from the `App::new` arg in bootstrap; the test harness never
             // writes client configs, so the default is fine there.
             focus_chord_completed: None,
+            held_answer: None,
             keys_spyc_took: Vec::new(),
             show_activity: false,
             activity_style: activity::HudStyle::default(),
@@ -734,6 +821,7 @@ impl ViewState {
             chrome_selection: None,
             chrome_rows: std::cell::RefCell::new(Vec::new()),
             status_row: std::cell::RefCell::new(None),
+            held_chords: std::cell::RefCell::new(Vec::new()),
             tasks_indicator: std::cell::RefCell::new(None),
             confirm_choices: std::cell::RefCell::new(Vec::new()),
             last_chrome_click: None,
@@ -742,6 +830,7 @@ impl ViewState {
             pane_view_sent: None,
             transcript_show_tool_calls: true,
             transcript_show_times: true,
+            outline_by_hand: super::pager_handler::OutlineByHand::default(),
             term_size: crossterm::terminal::size().unwrap_or((80, 24)),
         }
     }

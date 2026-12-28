@@ -16,18 +16,27 @@ use std::path::PathBuf;
 /// - `$VAR` and `${VAR}` expand to the corresponding environment value;
 ///   unset vars are left as-is so the user sees what they typed.
 pub fn expand(input: &str) -> PathBuf {
+    expand_with(input, home().as_deref(), crate::envset::var)
+}
+
+/// `~` and `~/rest` as [`expand`] reads them, any `$VAR` left as printed: for
+/// a path read from a program's output, which no shell has expanded.
+pub fn expand_tilde(printed: &str) -> PathBuf {
+    PathBuf::from(shellexpand::tilde_with_context(printed, home).into_owned())
+}
+
+fn home() -> Option<String> {
     // Prefer the `envset` overlay for HOME (the same source used for every
     // other variable via the `lookup` below), falling back to the process
     // environment — otherwise an overridden HOME applied everywhere else was
     // silently ignored by tilde expansion.
-    let home = crate::envset::var("HOME")
+    crate::envset::var("HOME")
         .or_else(|| std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned()))
         // An empty HOME can't name a directory; treat it as unset so `~` is
         // left verbatim (matching how an unset `$VAR` is handled, and the same
         // guard `display_tilde` applies on the way back out) rather than
         // expanding `~/foo` to the relative `foo`.
-        .filter(|h| !h.is_empty());
-    expand_with(input, home.as_deref(), crate::envset::var)
+        .filter(|h| !h.is_empty())
 }
 
 /// Pure variant of `expand` that takes the HOME value and an env
@@ -194,6 +203,20 @@ mod containment_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`expand`] would make one `$` of a `$$`.
+    #[test]
+    fn a_printed_path_keeps_its_dollars() {
+        crate::envset::set("HOME", "/h");
+        crate::envset::set("LAMBDA", "x");
+        for (printed, path) in [
+            ("~/out/Outer$$LAMBDA.class", "/h/out/Outer$$LAMBDA.class"),
+            ("out/${LAMBDA}/$LAMBDA", "out/${LAMBDA}/$LAMBDA"),
+            ("~other/x", "~other/x"),
+        ] {
+            assert_eq!(expand_tilde(printed), PathBuf::from(path), "{printed}");
+        }
+    }
 
     #[test]
     fn display_tilde_collapses_home_prefix() {

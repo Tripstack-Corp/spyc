@@ -38,7 +38,12 @@ it leaves the agent six rows, not 14, and shows in a narrow pane too.
 
 If a file of yours can't be loaded, spyc starts on the built-in defaults, but
 still takes the file's `agent_hud`, so a strip turned off stays off. It can't
-where the file isn't valid TOML.
+where the file isn't valid TOML. While spyc runs, a file with a mistake in it
+changes nothing: each project keeps the mode it had and one you open meanwhile
+takes the same. What you say with `:agent hud` meanwhile holds once the mistake
+is mended, even if the mended file names another mode. If `~/.spycrc.toml` itself
+has no mistake, an edit of its `agent_hud` after you said it still counts. A
+project you closed and open again follows such an edit, as the open ones do.
 
 Compact uses two rows below the child, under a dim rule: the activity row and
 the usage row. Full adds the tools row and the mode row, for four. Every agent
@@ -50,8 +55,10 @@ nine. It follows the active live
 Codex, Claude Code, or Antigravity tab, including pane zoom, vertical splits and
 scrollback. Hidden panes, closed tabs and other agents have no strip or metric
 subscription. An image over the whole window covers the strip and stops its
-collection, but the strip keeps its rows, so the agent is told no new size. The
-native composer and status line stay inside
+collection, but the strip keeps its rows, so the agent is told no new size. For a
+Claude Code tab the strip also makes its
+[dot](../AGENT_ORCHESTRATION.md#claude-codes-session-file-mends-the-dot) follow
+the session file where no hook runs. The native composer and status line stay inside
 the resized child.
 
 The activity row is the tab's own dot and state, the session's UUID suffix, the

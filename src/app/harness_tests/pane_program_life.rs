@@ -56,6 +56,13 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
         "a clipboard helper serving its selection a while, as `xclip` does",
     ),
     (
+        "harness_tests/slow_clipboard.rs",
+        "sleep 1000 & echo $! >",
+        7,
+        "what a clipboard helper waits for, never a tab's program: the test ends it, and \
+         the sleep bounds it if the test dies first",
+    ),
+    (
         "harness_tests/agent_approval.rs",
         "sleep 30",
         1,

@@ -28,6 +28,9 @@ pub enum Deadline {
     /// Watcher-driven listing-refresh trailing-debounce (`should_fire_refresh`).
     /// PRE-recv timer.
     RefreshQuiet,
+    /// A config file heard of is looked at again, to be read once it stays as
+    /// it is (`config/settle.rs`). Armed only while one waits. PRE-recv.
+    ConfigWhole,
     /// ~150 ms MCP context-write debounce. Armed while `context_dirty`.
     /// POST-recv timer.
     ContextWrite,
@@ -37,6 +40,10 @@ pub enum Deadline {
     /// Resume enter-delay (300 ms) before submitting `/resume`. Per-tab in
     /// `pending_resume_send`. PRE-recv.
     ResumeEnter,
+    /// What a tab holds from before its program ran waits no longer for it to
+    /// say how it wants its input (`pane::early`). Armed only while a landed
+    /// tab holds some. PRE-recv.
+    HeldInput,
     /// Resume verify tick (1 s): re-check that the `/resume` actually
     /// submitted and retry the `\r` if not. Per-tab in
     /// `pending_resume_send`. PRE-recv.
@@ -183,7 +190,8 @@ pub fn arm_resume_deadlines<'a>(
     let mut enter: Option<Instant> = None;
     let mut verify: Option<Instant> = None;
     for tabs in tab_sets {
-        for entry in tabs.tabs() {
+        // A starting tab's goes once its pane has landed, which wakes the loop.
+        for entry in tabs.tabs().iter().filter(|e| !e.pane.starting()) {
             match &entry.info.pending_resume_send {
                 Some(PendingResumeSend::Text { after, .. }) => {
                     settle = Some(settle.map_or(*after, |m: Instant| m.min(*after)));

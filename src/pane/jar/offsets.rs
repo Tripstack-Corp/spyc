@@ -17,6 +17,8 @@ pub struct Offsets {
     /// How many of the bytes handed over have been read, by the pane or by a
     /// task that held the program before it.
     read: u64,
+    /// The process group in front from the so-many-th byte handed over on.
+    fronts: Vec<(u64, u32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -36,6 +38,7 @@ impl Offsets {
             handed: 0,
             expected: from,
             read: 0,
+            fronts: Vec::new(),
         }
     }
 
@@ -73,6 +76,21 @@ impl Offsets {
         self.handed += len;
         self.expected = offset + len;
         jumped
+    }
+
+    /// `group` is in front as of the bytes handed over next.
+    pub fn front_is(&mut self, group: u32) {
+        if self.fronts.last().is_none_or(|(_, last)| *last != group) {
+            self.fronts.push((self.handed, group));
+        }
+    }
+
+    /// Who was in front as the byte after the first `parsed` was read, 0 for
+    /// not known. `parsed` only grows, so what was before is dropped.
+    pub fn front_at(&mut self, parsed: u64) -> u32 {
+        let last = self.fronts.iter().rposition(|(from, _)| *from <= parsed);
+        self.fronts.drain(..last.unwrap_or(0));
+        last.map_or(0, |_| self.fronts[0].1)
     }
 
     /// The jar offset just past the last byte handed over.

@@ -17,6 +17,9 @@ pub(super) struct Starting {
     unended: std::sync::OnceLock<super::JarProcess>,
     /// The start found the tab's earlier program ended (#1851).
     looked: std::sync::atomic::AtomicBool,
+    /// The program has ended, and the start waits for its jar to go
+    /// ([`Watch::waits_for_its_jar`]).
+    jar_goes: std::sync::atomic::AtomicBool,
     /// The program's exit was seen ([`Watch::saw_exit`]).
     exited: std::sync::atomic::AtomicBool,
     /// spyc is ending as a crash does ([`Watch::leave`]).
@@ -26,6 +29,13 @@ pub(super) struct Starting {
     pastes_marked: std::sync::OnceLock<bool>,
     /// The size a program taken back keeps, when it has it.
     may_keep: std::sync::OnceLock<(u16, u16)>,
+}
+
+impl Drop for Starting {
+    /// The tab no longer wants its start: one that waits for its host ends now.
+    fn drop(&mut self) {
+        crate::remote::ssh::hosts().look_again();
+    }
 }
 
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
@@ -64,6 +74,14 @@ impl Watch {
     pub(super) fn reads_while_wanted(&self) -> spyc_jar::client::rest::Asking {
         let watch = self.clone();
         spyc_jar::client::rest::while_wanted(move || watch.wanted())
+    }
+
+    /// Have this thread wait for no `ssh` once the tab has closed, until what
+    /// this returns drops (`remote::given_up`). It asks without waiting: what a
+    /// start that spyc left holds here is every tab's of that host.
+    pub(super) fn waits_while_open(&self) -> spyc_jar::client::rest::Asking {
+        let watch = self.clone();
+        spyc_jar::client::rest::while_wanted(move || watch.tab_stands())
     }
 
     /// Leave the start where it stands, as a crash of spyc does (#2556): its
@@ -182,6 +200,23 @@ impl Watch {
         self.tab
             .upgrade()
             .is_some_and(|tab| tab.looked.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// The program this start was to take back has ended, and the start goes
+    /// ahead once its jar has gone. What that program left may still run, so
+    /// this doesn't say [`Self::found_ended`].
+    pub fn waits_for_its_jar(&self) {
+        if let Some(tab) = self.tab.upgrade() {
+            tab.jar_goes
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Whether it waits so, or has.
+    pub fn has_waited_for_its_jar(&self) -> bool {
+        self.tab
+            .upgrade()
+            .is_some_and(|tab| tab.jar_goes.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// The restored tab's save says a kill went to its program, its end

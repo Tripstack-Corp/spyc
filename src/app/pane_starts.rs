@@ -27,9 +27,8 @@
 //! `[detached]`, saying why and what to do. A retake closes the tab's old
 //! connection before it asks for the lease.
 //!
-//! What's typed into a starting tab is dropped: nothing runs to read it, and
-//! keys held back would reach a program that has drawn a prompt they weren't
-//! typed for. A tab closed or restarted while it starts takes nothing: the
+//! What's typed into a starting tab is held for the program it is to run
+//! (`typed`). A tab closed or restarted while it starts takes nothing: the
 //! pane that lands for it is ended at once. A quit waits for every start in
 //! flight and ends what it started (`in_flight`). A landing lands only on the
 //! stand-in of the start that launched it, never on a later start that took the
@@ -56,10 +55,13 @@ mod left_running;
 mod still_there;
 pub(super) mod store_wait;
 mod taking;
+mod typed;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
+pub(super) use far::FarStarts;
 use held::held_by_its_saves_jar;
+pub(super) use in_flight::ClosedStart;
 use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
 use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
@@ -88,6 +90,8 @@ pub(super) struct PaneStart {
     /// The jar it was to take back or end first, whose program ends with a
     /// tab that wants the start no more (`in_flight`); `None` for a new tab.
     left: Option<(String, jar::LeftJar)>,
+    /// A start on another host, under way until this drops ([`FarStarts`]).
+    _far: Option<std::sync::Arc<str>>,
 }
 
 /// What a tab's start knows of a jar that may still hold its program: the
@@ -547,7 +551,7 @@ impl App {
         for (project, tab) in &lapsed {
             self.retake_tab(*project, tab);
         }
-        self.retake_stalled_tabs() || !lapsed.is_empty()
+        self.retake_lost_tabs() || !lapsed.is_empty()
     }
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's
@@ -708,7 +712,7 @@ impl App {
         }
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
-        taking.hand_over();
+        taking.hand_over(&mut stand_in);
         // A startup tab starts before `run()`: its landing wakes the loop
         // once it runs.
         let results = self
@@ -740,6 +744,7 @@ impl App {
                     process,
                     kept,
                     left,
+                    _far: None,
                 }
             },
             move |panic| PaneStart {
@@ -752,6 +757,7 @@ impl App {
                 process,
                 kept,
                 left: left_again,
+                _far: None,
             },
         );
         Ok(stand_in)
@@ -775,7 +781,7 @@ impl App {
                     app.land_in(start.project, |app| app.land_pane_start(start));
                 });
             } else {
-                self.end_unwanted_start(start.pane, start.left);
+                self.end_closed_start(start);
             }
         }
         self.far_question_outdated(&tabs);
@@ -804,9 +810,11 @@ impl App {
             process,
             kept,
             left,
+            _far: _,
         } = start;
         let wake = self.make_pane_wake();
         let exit_wake = wake.clone();
+        let jarless = self.runtime.jarless.chosen;
         let tokenless = self.tokenless_at_its_own(pane.as_ref().ok(), socket.as_deref());
         let Some(entry) = self
             .runtime
@@ -866,15 +874,15 @@ impl App {
         if adopted {
             self.state.note_event(&taken_back_note(&entry.info));
         }
-        settle_landed_tab(&mut entry.info, &pane, started);
-        super::project_move::land_carried_status(&mut entry.info, adopted);
-        super::project_move::land_carried_session(&mut entry.info, adopted);
-        let mut pane = pane;
+        if let Some(said) = settle_landed_tab(&mut entry.info, &pane, started, retake) {
+            self.state.flash_error(said);
+        }
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
-        if entry.info.far.is_none() || pane.jarred() {
-            pane.carry_held_input(entry.pane.take_held_input());
-        } else if let Some(said) = far::not_sent(&entry.pane, &pane) {
+        // Started again below, without a jar: the same start to whoever typed.
+        let again =
+            (unusable.is_some() && !retake && jarless).then(|| entry.pane.take_held_input());
+        if let Some(said) = typed::hand_on(entry, &mut pane, started) {
             self.state.flash_error(said);
         }
         let stand_in = std::mem::replace(&mut entry.pane, pane);
@@ -891,7 +899,9 @@ impl App {
         if let Some(why) = unusable
             && !retake
         {
-            self.tab_has_no_usable_jar(project, tab, (socket, process), &why);
+            self.hand_to_the_next_start(&tab, again.unwrap_or_default(), |app| {
+                app.tab_has_no_usable_jar(project, tab.clone(), (socket, process), &why);
+            });
         } else if start.owes_a_restart() {
             self.restart_as_asked(&tab);
         }
@@ -1337,6 +1347,9 @@ mod tests {
             // An `ssh` of spyc's own to a remote host, in a session of its own,
             // and the `pre_exec` that gives it back the signals its start held.
             ("remote/own_session.rs", "CommandExt", 2),
+            // A copy's clipboard helper, the system's in a process group of its own
+            // to be ended by: on no PTY, and never a tab's.
+            ("clipboard/helper.rs", "CommandExt", 1),
         ]
         .into_iter()
         .map(|(f, p, n)| ((f.to_string(), p), n))

@@ -160,11 +160,17 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
             open,
         } => {
             let anchor = create_anchor(&anchors);
-            let base = base
-                .or_else(|| crate::git::branch::default_base(home.as_deref()?))
-                .or_else(|| {
-                    crate::git::branch::default_base(&super::state::find_repo_root(anchor)?)
-                });
+            // A default branch with no local copy here, as `origin/HEAD` can
+            // name, leaves the start to HEAD; the caller's own base is `add`'s
+            // to refuse.
+            let base = base.or_else(|| {
+                (home.as_deref())
+                    .and_then(crate::git::branch::default_base)
+                    .or_else(|| {
+                        crate::git::branch::default_base(&super::state::find_repo_root(anchor)?)
+                    })
+                    .filter(|default| crate::git::worktree::names_a_commit(anchor, default))
+            });
             match crate::git::worktree::add(anchor, &branch, base.as_deref()) {
                 Ok(path) => {
                     let json = serde_json::json!({

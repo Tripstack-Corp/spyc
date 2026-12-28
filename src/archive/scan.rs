@@ -12,7 +12,7 @@ use super::index::{ArchiveIndex, Reject};
 pub struct IndexFacts {
     /// Members dropped for a `..` component — the slip attempt.
     pub traversal_names: usize,
-    /// Members dropped for having no usable name.
+    /// Members dropped for having no usable name. The archive's own root isn't one.
     pub empty_names: usize,
     /// Members dropped for a NUL in the name.
     pub nul_names: usize,

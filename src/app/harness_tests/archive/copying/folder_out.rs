@@ -581,7 +581,7 @@ fn several_to_a_new_name_make_nothing() {
         let archive = fx.archive.clone();
         pick(&mut fx.app, &archive, &["in", "top.txt"]);
         fx.copy_selected("no-such");
-        assert!(fx.told().contains("existing directory"), "{}", fx.told());
+        assert!(fx.told().contains("it isn't a folder"), "{}", fx.told());
         assert!(tree(&fx.out()).is_empty(), "{:?}", tree(&fx.out()));
     });
 }
@@ -781,4 +781,104 @@ fn the_picks_of_what_was_left_come_back() {
             assert_eq!(picked, [archive.join("in")], "{dest}: {}", fx.told());
         });
     }
+}
+
+/// Two folders' files of one name go to one place. The archive's own paths are said,
+/// never those of the files spyc made to copy from.
+#[test]
+fn the_second_of_two_of_one_name_is_skipped_and_the_rest_comes_out() {
+    let members = [
+        M::File("in/a.txt", "in"),
+        M::File("low/a.txt", "low"),
+        M::File("z.txt", "z"),
+    ];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            let paths = ["in/a.txt", "low/a.txt", "z.txt"].map(|at| fx.archive.join(at));
+            let copy = FileOp::Copy {
+                paths: paths.to_vec(),
+                dest: fx.out(),
+            };
+            settle(&mut fx.app, vec![Effect::FileOp(copy)]);
+            assert_eq!(tree(&fx.out()), ["a.txt=in", "z.txt=z"], "{kind}");
+            let named = format!("{kind}/low/a.txt");
+            fx.assert_left(&["1 not copied", &named, "in/a.txt"], kind);
+            assert!(!fx.told().contains("staging"), "{kind}: {}", fx.told());
+        });
+    }
+}
+
+/// `A` and `a` in a folder, and as two rows that are picked, where the disk ignores case:
+/// the second is skipped with all it holds.
+#[test]
+#[cfg(target_os = "macos")]
+fn two_folders_that_are_one_on_the_disk_are_not_mixed() {
+    let members = [
+        M::File("in/A/x", "upper"),
+        M::File("in/A/upper", "upper"),
+        M::File("in/a/x", "lower"),
+        M::File("in/a/lower", "lower"),
+        M::File("in/z", "z"),
+    ];
+    let whole = ["A/", "A/upper=upper", "A/x=upper", "z=z"];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            fx.copy("in", "");
+            let held: Vec<_> = tree(&fx.out().join("in"));
+            assert_eq!(held, whole, "{kind}: {}", fx.told());
+            fx.assert_left(&["2 of 5", "in/a/x", "in/a/lower"], kind);
+            std::fs::remove_dir_all(fx.out().join("in")).unwrap();
+
+            let folder = fx.archive.join("in");
+            fx.app.state.chdir(&folder).unwrap();
+            pick(&mut fx.app, &folder, &["A", "a", "z"]);
+            copy_by_its_worker(fx, "");
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+            fx.assert_left(&["2 of 5", "in/a/x", "in/a/lower"], kind);
+            let picked: Vec<_> = fx.app.state.cur().picks.iter().cloned().collect();
+            assert_eq!(picked, [folder.join("a")], "{kind}: {}", fx.told());
+        });
+    }
+}
+
+/// An empty one is counted as what it is named as.
+#[test]
+#[cfg(target_os = "macos")]
+fn an_empty_folder_that_is_skipped_is_said() {
+    let members = [M::Dir("in/A/"), M::Dir("in/a/"), M::File("in/z", "z")];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            fx.copy("in", "");
+            fx.assert_left(&["1 of 2 files", "in/a "], kind);
+            assert_eq!(tree(&fx.out()), ["in/", "in/A/", "in/z=z"], "{kind}");
+        });
+    }
+}
+
+/// More than a message names, where the disk ignores case: the event log has them all.
+#[test]
+#[cfg(target_os = "macos")]
+fn all_that_didnt_come_out_can_be_read_in_the_event_log() {
+    let members = [
+        M::File("in/a.txt", "x"),
+        M::File("in/A.txt", "x"),
+        M::File("in/b.txt", "x"),
+        M::File("in/B.txt", "x"),
+        M::File("in/c.txt", "x"),
+        M::File("in/C.txt", "x"),
+        M::File("in/d.txt", "x"),
+        M::File("in/D.txt", "x"),
+    ];
+    opened("pkg.zip", &members, |fx| {
+        fx.copy("in", "");
+        fx.assert_left(&["4 of 8", "1 more"], "a zip");
+        let log = &mut fx.app.state.events;
+        let pending = log.take_pending();
+        log.keep(pending);
+        let noted: String = log.iter().map(|e| e.text.as_str()).collect();
+        for name in ["a", "b", "c", "d"] {
+            let at = |name: &str| noted.contains(&format!("in/{name}.txt"));
+            assert!(at(name) || at(&name.to_uppercase()), "{noted}");
+        }
+    });
 }

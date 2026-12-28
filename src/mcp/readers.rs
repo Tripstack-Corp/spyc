@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin};
+use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin, NO_NEWLINE};
 
 /// The context file's text: read only when it is this user's own file that no
 /// one else can write, and not a link (`state::private::open_read`); a planted
@@ -604,11 +604,9 @@ const fn change_label(c: crate::ui::list_view::GitChange) -> &'static str {
 /// `git_status`: the focused worktree's working-tree status as a JSON array,
 /// one object per changed path — `{path, staged, unstaged, untracked}` (staged
 /// / unstaged are the change kind or null). Socket-thread, pure git on the
-/// search root; `[]` when clean or outside a repo.
-pub fn git_status_json(root: &Path) -> String {
-    let Some(entries) = crate::git::status::repo_status(root) else {
-        return "[]".to_string();
-    };
+/// search root; `[]` when clean, and the reason when it can't be read.
+pub(super) fn git_status_reply(root: &Path) -> Result<String, String> {
+    let entries = crate::git::status::repo_status_result(root).map_err(|e| format!("{e:#}"))?;
     let arr: Vec<Value> = entries
         .iter()
         .map(|e| {
@@ -620,7 +618,12 @@ pub fn git_status_json(root: &Path) -> String {
             })
         })
         .collect();
-    Value::Array(arr).to_string()
+    Ok(Value::Array(arr).to_string())
+}
+
+/// [`git_status_reply`] for a Lua script, `[]` when it can't be read too.
+pub fn git_status_json(root: &Path) -> String {
+    git_status_reply(root).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// `git_log`: the most recent `limit` commits reachable from `root`'s HEAD,
@@ -805,6 +808,9 @@ fn diff_model_to_unified(model: &DiffModel) -> String {
                             LineOrigin::Remove => '-',
                         };
                         let _ = writeln!(out, "{marker}{}", line.text);
+                        if line.no_newline {
+                            let _ = writeln!(out, "{NO_NEWLINE}");
+                        }
                     }
                 }
             }
@@ -841,6 +847,67 @@ fn hunk_header(h: &Hunk) -> String {
 mod tests {
     use super::*;
     use crate::git::test_support::run_git;
+
+    /// A line's end is part of it, as in git: a file whose only change is its
+    /// line endings, or the newline at its end, is listed with the lines git
+    /// lists, and a last line with no newline is followed by git's own words.
+    #[test]
+    fn line_ends_differ_as_in_gits_own_diff() {
+        let long: Vec<_> = (0..20).map(|i| format!("line {i}\n")).collect();
+        let long = long.concat();
+        let cases: &[(&str, &str)] = &[
+            ("a\r\nb\r\n", "a\nb\n"),
+            ("a\nb\n", "a\r\nb\n"),
+            ("a\nb\n", "a\nb"),
+            ("a\nb", "a\nb\n"),
+            ("a\nb", "a\nc"),
+            ("a\nb", "a\nb\nc\n"),
+            ("a\nb\nc", "x\nb\nc"),
+            ("a\r\nb", "a\r\nb\r\n"),
+            ("a", ""),
+            ("", "a"),
+            ("a\r\nb\r\nc\r\n", "a\r\nx\r\nc\r\n"),
+            (&long, long.trim_end()),
+        ];
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        run_git(&root, &["init", "-q", "--initial-branch=main"]);
+        let write = |new: bool| {
+            for (i, (old, changed)) in cases.iter().enumerate() {
+                let text = if new { changed } else { old };
+                std::fs::write(root.join(format!("f{i:02}.txt")), text).unwrap();
+            }
+        };
+        write(false);
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "one"]);
+        write(true);
+        // What spyc leaves out: the blobs' ids, and a hunk's enclosing line.
+        let git = |args: &[&str]| {
+            let said = run_git(&root, args);
+            let lines = said.split_inclusive('\n');
+            let lines = lines.filter(|l| !l.starts_with("index "));
+            let lines =
+                lines.map(
+                    |l| match l.strip_prefix("@@ ").and_then(|r| r.split_once(" @@")) {
+                        Some((at, _)) => format!("@@ {at} @@\n"),
+                        None => l.to_owned(),
+                    },
+                );
+            lines.collect::<String>()
+        };
+        let unstaged = git(&["diff"]);
+        assert_eq!(git_diff_text(&root, DiffMode::Unstaged, &[]), unstaged);
+        assert_eq!(
+            git_diff_text(&root, DiffMode::HeadToWorktree, &[]),
+            unstaged
+        );
+        run_git(&root, &["add", "."]);
+        assert_eq!(
+            git_diff_text(&root, DiffMode::Cached, &[]),
+            git(&["diff", "--cached"])
+        );
+    }
 
     /// #1977: the `Binary files`, both `Submodule` and `diff error:` lines
     /// name their file cleaned, as every line spyc writes around a patch does.
@@ -1215,6 +1282,45 @@ mod tests {
         assert_eq!(feat(&ctx)["locked"], json!(false));
     }
 
+    /// With no spyc to answer (#2755), a claim or a release changes nothing, as any
+    /// other call that would.
+    #[test]
+    fn with_no_spyc_a_worktree_is_neither_claimed_nor_released() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        run_git(&repo, &["init", "-q", "--initial-branch=main"]);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let wt = crate::git::worktree::add(&repo, "feature", None).unwrap();
+        let ctx = tmp.path().join("ctx.json");
+        std::fs::write(&ctx, json!({ "cwd": repo }).to_string()).unwrap();
+        let call = |tool: &str| {
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": tool, "arguments": {"path": wt}}});
+            let answer = super::super::server::answer_in_place(
+                &msg.to_string(),
+                &ctx,
+                crate::mcp::pane_spyc::Unfound::NoSpyc,
+            );
+            serde_json::from_str::<Value>(&answer.unwrap().unwrap()).unwrap()
+        };
+        let locked = || {
+            let list: Value = serde_json::from_str(&list_worktrees_json(&ctx, None)).unwrap();
+            let found = (list.as_array().unwrap().iter()).find(|e| e["branch"] == "feature");
+            found.expect("the worktree is listed")["locked"] == json!(true)
+        };
+        let claimed = call("claim_worktree");
+        assert!(!locked(), "claimed: {claimed}");
+        claim_worktree_result(&ctx, &wt.display().to_string(), "agent A").unwrap();
+        let released = call("release_worktree");
+        assert!(locked(), "released: {released}");
+        for reply in [claimed, released] {
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(said.starts_with("not run"), "{said}");
+        }
+    }
+
     #[test]
     fn git_status_and_log_reflect_the_worktree() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1482,6 +1588,7 @@ mod tests {
                         lines: vec![DiffLine {
                             origin: LineOrigin::Add,
                             text: "hello".into(),
+                            no_newline: false,
                         }],
                     }]),
                     lang_hint: "rs".into(),
@@ -1498,6 +1605,7 @@ mod tests {
                         lines: vec![DiffLine {
                             origin: LineOrigin::Remove,
                             text: "bye".into(),
+                            no_newline: false,
                         }],
                     }]),
                     lang_hint: String::new(),

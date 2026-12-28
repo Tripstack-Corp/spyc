@@ -48,6 +48,11 @@ decompressing all of it, so it extracts the members as it reads.
 An archive stays mounted when you leave it. `Enter` takes you back in without
 reading it again, and your pending changes are still there.
 
+spyc keeps eight archives mounted. When you open another, it unmounts the one you
+used longest ago. It never unmounts one that has pending changes, that a column is
+in or that holds another mounted archive, so there can be more than eight for a
+while.
+
 You can also come back to a place inside an archive by a mark (`ma`), by a
 harpoon slot (`Ha`) or by restoring the session you quit from. spyc mounts the
 archive again on the way, so it doesn't have to be open. `spyc -r` puts you back
@@ -110,8 +115,15 @@ there, as it is now:
 
 If a member can't come, such as an encrypted one or one with an unsafe name, spyc
 copies the rest. It names what it didn't copy: `1 of 12 files not copied:
-in/key.txt (encrypted or unsupported compression)`. When the archive is damaged,
-or spyc cut its index short, spyc says that some of the folder may be missing.
+in/key.txt (encrypted or unsupported compression)`. With more than three, `:events`
+lists them all.
+
+On a disk that ignores case, two members whose names differ only by case are one name.
+One comes out, and spyc names the other as not copied, with all that is in it if it is a
+folder. It does the same when the disk already has a file of that name in another case.
+
+When the archive is damaged, or spyc cut its index short, spyc says that some of the
+folder may be missing.
 
 The inventory remembers a yanked member by its path inside the archive, such as
 `pkg.zip/src/main.rs`. So the member's row shows as taken, and yanking it again
@@ -159,6 +171,8 @@ saved, however many members the archive has.
 As on disk, `c` over a file of the same name replaces it. spyc refuses:
 
 - `c` over a directory or a link
+- `c` of two files with the same name, picked in different folders
+- `c` of a folder, a named pipe, a socket or a device
 - `p` over any name already there
 - `c` or `p` under a name that a pending rename or delete still holds, until
   `:archive write`
@@ -172,7 +186,8 @@ pending. What it was to replace stays as it was.
 
 1. spyc makes the new archive. It carries members you haven't touched across as
    they are stored, with their comments, owners and other details, in the order
-   they had. In a zip, none is compressed again.
+   they had. In a zip, none is compressed again. A member you changed keeps its
+   place, and new ones go at the end.
 2. It reads the new archive back to check it.
 3. It renames the new archive over the original.
 
@@ -264,6 +279,15 @@ mounted. You still see the list spyc read as you entered it.
   another one's contents. Your changes stay pending. Copy your changed files out,
   `:archive unmount` the archive and enter it again.
 
+**When it was moved, renamed or removed**, or a folder above it was, `:archive write`
+is refused in the same way, and your changes stay pending. spyc doesn't look for the
+archive under another name. You can still get at your changed files: `:cd` to the path
+the archive had, and `c` copies them out. If the archive comes back to its path, spyc
+writes it.
+
+An archive inside another is written only while the outer one is where it was and
+unchanged. Otherwise its changes stay pending too.
+
 If the archive's contents are the same, because it was only touched or copied over
 itself, spyc reads and writes it as before.
 
@@ -280,6 +304,18 @@ spyc doesn't write an archive when that would lose a member. These are read-only
 - an archive with more members than `[archive] max_entries`
 - a tar with a hardlink, a device node or a sparse file
 - a compressed tar with a member that is reached only through a symlink
+
+Some things that belong to no member don't make an archive read-only. A write
+keeps these:
+
+- the `./` that stands for the directory itself, which `tar cf x.tar .` puts
+  first. spyc doesn't list it. When every name in the archive starts with `./`,
+  new members get such a name too.
+- a tar's volume label (`tar -V`), which spyc doesn't list either
+- the name and the time that a `.tar.gz` has for the tar in it
+- a newline after the end of a zip, when nothing else follows
+
+Zeros after the end of an archive only fill it up, and a write leaves them out.
 
 For a read-only archive the status bar shows `ro`, and `:archive info` gives the
 reason in full. Reading, yanking and copying members out work as they do anywhere
@@ -304,7 +340,13 @@ real file first. So each level needs disk space for a full copy of that archive.
 
 - Writing the inner archive makes a pending change in the outer one. spyc says so,
   and `:archive write` there puts it back.
-- You can write the outer archive only once the inner one is unmounted.
+- You can write the outer archive only once the inner one is unmounted. spyc says how:
+  `unmount bundle.zip first — :cd sub/bundle.zip, then :archive unmount`. That is the
+  path you opened it at, also when you renamed or removed its folder since.
+- While spyc reads an inner one, it doesn't write, unmount, move or delete the outer
+  one.
+- `R` and `M` work on an inner archive as on any member. If it is mounted, spyc
+  unmounts it first, or refuses while it has pending changes.
 - If the inner archive is a symlink, the one you write takes the link's place in
   the outer archive. The file the link led to isn't changed.
 
@@ -354,8 +396,14 @@ change. It doesn't open a member over 256 MiB in an editor.
 In the directory where it lives, you can yank, copy, rename or delete `pkg.zip`
 like any other file, mounted or not.
 
-Deleting or moving a mounted archive unmounts it too. spyc refuses that while the
-archive has pending changes, which would have nowhere to go.
+Deleting or moving a mounted archive unmounts it too, with each archive inside it.
+spyc refuses that while one of them has pending changes, which would have nowhere to
+go, and names it. It also refuses to delete or move a folder that holds an archive with
+pending changes.
+
+While `c` still copies files out of an archive, spyc doesn't delete or move it, nor a
+folder that holds it. It says so: `pkg.zip: try again once the copy out of it has
+ended`.
 
 ## The `:archive` commands
 

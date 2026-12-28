@@ -29,6 +29,10 @@ pub struct Project {
     pub left: Commander,
     /// The right (secondary) file-commander, when a second column is open.
     pub right: Option<Commander>,
+    /// The highest `list_generation` a right column closed or replaced had. The
+    /// next one's goes on from it, so nothing kept of an earlier one's rows is
+    /// taken for the new one's (`AppState::swap_right`).
+    pub right_generation: u64,
     /// The vertical (left/right) split, when open. `None` is the
     /// single-column default.
     pub vsplit: Option<VSplit>,
@@ -72,6 +76,7 @@ impl Project {
             home,
             left,
             right: None,
+            right_generation: 0,
             vsplit: None,
             focus: Focus::default(),
             pane,

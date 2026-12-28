@@ -21,7 +21,9 @@ pub mod tabs;
 mod widget;
 
 pub use closes::Closes;
+pub use early::Landed;
 pub use launch::Launch;
+pub use send::HeldInput;
 pub use tabs::{
     AgentActivity, PaneTabs, ReportedStatus, RetiredReason, RunningAgent, TabEntry, TabInfo,
 };
@@ -32,20 +34,25 @@ pub use widget::{PaneWidget, cell_style};
 // all wrap.
 pub mod closes;
 pub mod earlier;
+mod early;
 #[cfg(unix)]
 mod end_wake;
+pub mod held_paste;
 pub mod in_hand;
 mod in_turn;
 pub mod jar;
 mod kitty;
-mod launch;
+pub mod launch;
 pub mod launch_env;
+mod long_line;
 pub mod modes;
 pub mod paste;
 pub mod pty_host;
+mod runs_input;
 mod scroll;
 mod send;
 pub mod unread;
+mod who_asked;
 
 /// The engine `Pane` runs.
 ///
@@ -159,9 +166,17 @@ pub struct Pane {
     /// What was sent the program while the answer was awaited, in order
     /// (`send::Held`).
     held_input: send::HeldInput,
+    /// What it knows of the pastes among them (`held_paste`).
+    pastes: held_paste::Pastes,
+    /// The line it is being sent (`long_line`).
+    line: long_line::Line,
     /// A stand-in whose program runs on in its jar and may be being typed at:
     /// what is sent meanwhile is held for it (`Pane::hold_input`).
     holds_input: bool,
+    /// The wait of what was typed as the tab started, once its pane landed.
+    early: Option<(std::time::Instant, early::Early)>,
+    /// Since when the program's input queue has taken none of what is held.
+    stuck: Option<std::time::Instant>,
     /// Why held input went by the program in front, for the event log.
     kitty_note: Option<String>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
@@ -169,6 +184,9 @@ pub struct Pane {
     starting: bool,
     /// The worker starting it, as a stand-in's restart sees it.
     start: Option<jar::Watch>,
+    /// A stand-in for a program this spyc had or starts, not one another spyc
+    /// left ([`Pane::stands_in_for_ours`]).
+    ours: bool,
 }
 
 impl Pane {
@@ -217,6 +235,7 @@ impl Pane {
             replies: Some(host.reply_writer()),
             snapshots: host.snapshot_sink().map(jar::Snapshotter::new),
             program: host.process_id().filter(|_| !host.jarred()),
+            front: host.front(),
             #[cfg(test)]
             waits: Waits::default(),
         };
@@ -268,12 +287,17 @@ impl Pane {
             kitty_owner_asked: None,
             kitty_owner_named: None,
             held_input: send::HeldInput::default(),
+            pastes: held_paste::Pastes::default(),
+            line: long_line::Line::default(),
             holds_input: false,
+            early: None,
+            stuck: None,
             kitty_note: None,
             scroll_offset: 0,
             scrolling: false,
             starting: false,
             start: None,
+            ours: false,
         }
     }
 
@@ -315,6 +339,11 @@ impl Pane {
         if new {
             self.last_seen_gen = gen_now;
             self.saw_output();
+        }
+        // A jar says who is in front with no output as well; without one it
+        // takes a system call.
+        if new || self.host.jarred() {
+            self.look_who_asked();
         }
         // A taken-back tab's jar may have answered with no output since.
         self.settle_kitty_answer();
@@ -480,7 +509,7 @@ impl Pane {
     }
 
     /// Whether this is a stand-in for a tab whose jar is starting or being
-    /// taken back: nothing runs here yet, and what's typed is dropped.
+    /// taken back: nothing runs here yet, and what's typed is held.
     pub const fn starting(&self) -> bool {
         self.starting
     }
@@ -684,9 +713,24 @@ struct WorkerOpts {
     /// The pid of the program, a child of this process: `None` in a jar,
     /// whose program is the jar's child.
     program: Option<u32>,
+    /// Who is in front on a PTY of spyc's own ([`Self::in_front_of`]).
+    front: Option<pty_host::native::Front>,
     /// How long each of the worker's waits for output may last, in order.
     #[cfg(test)]
     waits: Waits,
+}
+
+/// Parse `bytes`, read with `front` in front: whether they leave a synchronized
+/// update open, and the replies to them.
+fn parse(parser: &Mutex<PaneEngine>, bytes: &[u8], front: Option<u32>) -> (bool, Vec<u8>) {
+    let mut p = parser
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if front.is_some() {
+        p.modes().read_with_in_front(front);
+    }
+    p.process(bytes);
+    (p.synchronized_update(), p.take_replies())
 }
 
 /// `replies`, unless they answer a jarred pane's replayed tail, whose
@@ -763,6 +807,7 @@ fn parser_worker(
             // The bell: the look at `stop` above is what it asks for.
             Ok(PtyEvent::Bytes(bytes)) if bytes.is_empty() => continue,
             Ok(PtyEvent::Bytes(bytes)) => {
+                let front = opts.in_front_of(&bytes);
                 if let Some(s) = &mut opts.snapshots {
                     s.parsed(bytes.len());
                 }
@@ -770,14 +815,7 @@ fn parser_worker(
                     append_pty_debug(&bytes);
                 }
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut p = parser
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    engine::Engine::process(&mut *p, &bytes);
-                    (
-                        engine::Engine::synchronized_update(&*p),
-                        engine::Engine::take_replies(&mut *p),
-                    )
+                    parse(&parser, &bytes, front)
                 }));
                 let (open, replies) = result.unwrap_or_else(|_| {
                     crate::spyc_debug!(
@@ -958,6 +996,8 @@ impl Pane {
 
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod held_paste_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]

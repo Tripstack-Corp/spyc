@@ -1,215 +1,216 @@
-# spyc — features
+# What spyc does
 
-spyc is a vi-keyboard-driven terminal file manager written in Rust. It's
-built for developers who live in the terminal and want a fast, modal
-interface for navigating files, running commands and working
-alongside AI coding assistants like Claude Code.
+spyc is a file manager for the terminal that you drive with vi's keys. Below the file list it
+runs coding agents such as Claude Code, and any other program. So you see your files and your
+agents together, and the agents can see which files you picked.
 
-In the lineage of keyboard-driven terminal file commanders like `spy`, spyc
-brings an "always-open workspace" philosophy to terminal workflows. The split-pane design lets you browse your
-project in the top half while Claude runs in the bottom half, so file
-context and AI conversation stay in the same window.
+Each part below says what you can do and links to the page with the rest. Small things are here
+in full. Press `?` in spyc for every key, or see [the keys](docs/KEYBINDINGS.md). The
+[glossary](docs/GLOSSARY.md) explains spyc's words, and [the tour](docs/TOUR.md) shows it in use.
 
-Each area below says what it covers and links to its full reference; the short ones are here in full. Every key is in [`docs/KEYBINDINGS.md`](docs/KEYBINDINGS.md), and `?` lists them inside spyc. The [glossary](docs/GLOSSARY.md) has spyc's words.
+`^a` means Ctrl and `a`, and `^Z` means Ctrl and `z`. `^a c` is `^a`, then `c`.
 
-## Vi-style navigation
+## Move around
 
-Everything is keyboard-driven with vi motions as the foundation.
+- **`h` `j` `k` `l`** move left, down, up and right. The names are in columns: at the end of a row
+  or column of names, you go round to its start.
+- **`gg`** goes to the top of the column of names the cursor is in and **`G`** to the bottom.
+- **`^F`** goes a page down and **`^B`** a page up.
+- **A number first** repeats `h`, `j`, `k` or `l`: `5j` goes down five. The number shows as you type it.
+- **`/`** searches the names, and **`n`** and **`N`** go to the next match and the previous one.
+- **`^a j`** gives the keyboard to the pane below, and **`^a k`** back to the file list.
+- **`Q` twice** quits.
 
-- **h/j/k/l** movement across a multi-column file listing (`h`/`l` wrap in the row, `j`/`k` in the column)
-- **gg / G** to the top or bottom of the cursor's column
-- **^B / ^F** page up and down
-- **Count prefix** — `5j`, `10k`, etc. with visual display in the prompt area
-- **/ search** case-insensitive substring match by default (so `/env`
-  finds `.env`, `.envrc`, *and* `environment.toml`); switches to glob
-  the moment the query contains `*`, `?`, or `[`. Anchor it with
-  `^`/`$` when you want starts-with / ends-with: `/^env` finds
-  `environment.toml` but not `.envrc`, `/env$` finds `.env` but not
-  `.envrc`, `/^env$` is an exact match. Anchors compose with globs
-  (`/^a?c$`). A `$` that doesn't trail the query stays literal, so
-  `/$RECYCLE` still finds `$RECYCLE.BIN`. `=` takes the same syntax.
-- **n / N** to repeat search forward / backward
+### Search patterns
 
-## Chord hints (which-key popup)
+Capitals don't matter. What you type can be anywhere in a name, so `/env` finds `.env`, `.envrc`
+and `environment.toml`. To be more exact:
 
-spyc has a lot of chord prefixes (`g`, `^a`, `H`, `W`, `y`, `m`, `[`/`]`,
-…). Rather than memorize them all, **press a prefix and wait** — after a
-short pause a popup appears listing every key that completes the chord,
-each with a one-line description, flowed into columns. Pressing the next
-key (or `Esc`) dismisses it, and so does a click anywhere outside it, which
-does nothing else. Clicking a row does what its key does, so the popup is a
-menu too, and it still shows the key to learn: once a click fires a row, the
-prompt row names its key, until you have typed that key three times
-(`[ui] menu_hints`; `:hints` lists what you have learned). It's spyc's
-on-demand answer to "what can I do from here?", modelled on Neovim's which-key.
+| You type | It finds |
+|---|---|
+| `/^env` | names that start with `env`: `environment.toml`, not `.envrc` |
+| `/env$` | names that end with it: `.env`, not `.envrc` |
+| `/^env$` | the name `env` alone |
+| `/*.rs` | names that fit the whole pattern, as in a shell. `*`, `?` and `[` do this |
+| `/^a?c$` | the whole name again: `abc`, and the directory `abc/` too |
 
-- The delay is `[layout] chord_hint_delay_ms` (default **300** ms);
-  **0** turns the popup off.
-- The popup shows the keys as they are bound now, yours included.
-- **An idle prompt row shows a few keys of the view you are in**
-  ([which, and how to hide them](docs/KEYBINDINGS.md#keys-of-the-view-you-are-in)).
-- `?` (or `F1`) opens the full, searchable key reference, those keys first.
-- **`.` opens the same kind of menu for the entry under the cursor**, and
-  **`^a .` for the active pane tab**: what you can do to that one thing, each
-  row with its key. The arrows and `Enter` pick a row, `Esc` closes, and any
-  other key closes the menu and does what it always does. A right-click opens
-  the menu of what it lands on ([Mouse](#mouse) lists them; hold ⌃ on
-  iTerm2). The idle prompt row names both keys.
+The `*` that spyc shows after a program's name counts as part of it, so use `/*.sh$` to find
+scripts you can run too. A `$` that isn't last is plain text, so `/$RECYCLE` finds `$RECYCLE.BIN`.
+The filter `=` takes the same patterns, and [a few words](docs/KEYBINDINGS.md#marks--filters) of
+its own.
+
+## See what a key can do
+
+You don't have to learn the keys first:
+
+- **Press the first key of several and wait.** Many keys take a second one, such as `g`, `^a`,
+  `H`, `W`, `y` and `m`. A popup lists most of what can follow. Press the next key or click its row.
+  `Esc` or a click outside closes it. After `^a`, `Esc` also goes to the pane's program, and may
+  interrupt an agent, so click instead.
+- **Press `.`** for what you can do to the entry under the cursor, or **`^a .`** for the active
+  tab. The arrows and `Enter` choose a row. Any other key closes the menu and does its own work.
+- **Right-click** for the menu of what is under the pointer. In iTerm2, hold Ctrl too.
+- **Press `?`** or `F1` for every key. You can search it with `/`.
+- **Look at the prompt row.** While it is idle, it shows
+  [a few keys of the view you are in](docs/KEYBINDINGS.md#keys-of-the-view-you-are-in).
+
+When you choose a menu row, spyc shows the key that does the same. It stops once you have used
+that key three times, and `:hints` lists those keys. The popup comes after 300 ms. The settings
+[`menu_hints` and `chord_hint_delay_ms`](CONFIGURATION.md#spycrctoml-at-a-glance) change these.
 
 ## Browsing files
 
-`Enter` descends into a directory, opens a text file in the pager, or shows an image; the `=` limit filter narrows the listing. Picks are a per-directory multi-select, and the inventory a persistent cache of files to put down elsewhere. `c`, `M` and `R` copy, move and remove, and a removed file goes to the graveyard, from which the `:graveyard` viewer restores it. `^s |` previews a file in a second column and `^s n` opens a second file list there, and `W l` moves either column to another worktree. Marks (`m{a-z}`), harpoon's nine pinned slots (`H`) and the ignore masks (`a`, `o`) round it out.
+`Enter` opens a directory, a file or a picture. `=` shows only the names that match. Pick files
+with `t`, then copy, move or remove them with `c`, `M` and `R`. What you remove goes to the
+graveyard, and `:graveyard` or `:undo` brings it back. `yy` copies files into the inventory, which
+keeps them until you put them down in another directory with `p`.
 
-Full reference: [Browsing files](docs/features/browsing.md).
+- **A second column:** `^s |` shows a file beside the list, and `^s n` opens a second file list
+  there. Close that list with `^s x` before you show a file again.
+- **Worktrees**, Git's extra checkouts of a repo: `W l` lists them, to take the column to one.
+- **Places:** `ma` marks this place as `a`, and `'a` goes back to it. Harpoon (`H`) pins up to nine
+  files or directories to jump to.
+- **Hidden files:** spyc hides dotfiles and what builds make. `a` shows the first and `o` the
+  second, and hides them again.
+
+See [Browsing files](docs/features/browsing.md).
 
 ## The agent pane
 
-The bottom of the screen is a full terminal, running `claude` by default, with as many tabs as you open. Each agent tab carries an activity dot saying whether the agent is working, needs you, failed, or is done, and any program can set its tab's dot with OSC 7501. `^a z` zooms, `^a F` forks the conversation into a new tab, `^z` suspends a tab's program, `^a s` sends the selection to it, `^a v` scrolls back through its output or timestamped transcript, and `^a u` labels printed URLs, paths and SHAs to yank or open. Each tab's program runs in a jar outliving spyc (see `spyc --jars`). `:tab @host` runs one over ssh.
+The pane is a terminal in the lower part of the screen, with a tab for each program. `^a c` opens
+a tab and offers to run `claude`. `^a n` goes to the next tab and `^a x` closes one. A dot on each
+agent's tab says if it is working, needs you, failed or is done. Any program can set its tab's dot
+by printing an escape sequence, [OSC 7501](docs/features/pane.md#activity-dots).
 
-Full reference: [The agent pane](docs/features/pane.md).
+- `^a s` types the paths of the files you picked.
+- `^a v` scrolls back through the tab's output, or through an agent's transcript with times.
+- `^a u` puts letters on the URLs, paths and SHAs on the screen, to copy or open them.
+- `^a z` gives the pane the whole screen, and `^z` suspends the tab's program.
+- `^a F` forks a Claude or Codex conversation into a new tab.
+- `:tab @host` runs a program on another machine, over SSH.
+
+Programs run on if spyc crashes or you detach, since each has a small process of its own, called
+a jar. `spyc --jars` lists them.
+
+See [The agent pane](docs/features/pane.md).
 
 ## Agents and MCP
 
-Every agent spyc launches reaches spyc's MCP server: tools to read the user's view, drive the file list, search, read git in-process, manage worktrees and report the agent's status. `spyc --install-skill` installs a guide that teaches an agent those tools. A strip below its pane shows an agent's session facts (`:agent hud off`), `^a g` lists the images an agent actually received, and `^a t` pages an `agy` tab's thinking history.
+Claude Code, Codex and Antigravity can ask spyc what you are looking at, move the file list,
+search, read git, manage worktrees and report how they are doing. They do so through MCP, the way
+agents call tools. The first time you start one, spyc offers to connect it: press `y`.
+`spyc --install-skill` gives your agents a guide to these tools.
 
-Full reference: [Agents and MCP](docs/features/agents.md).
+A strip below an agent shows its model, usage and more (`:agent hud off` hides it). `^a g` shows
+the images an agent received. In an Antigravity (`agy`) tab, `^a t` shows its thinking.
+
+See [Agents and MCP](docs/features/agents.md).
 
 ## Mouse
 
-Mouse reporting is on by default: the wheel scrolls whatever is under the pointer, a click focuses it (on a folder in the status bar's path, goes up to it; on a project in the status bar, anywhere between its chevrons, goes to that project; on the background tasks' tags, opens the task viewer; on a prompt's `y` or `n`, answers it), middle-click pastes, and right-click opens the menu of what it lands on (a file row, the pane, a tab label, the pane divider, the background tasks' tags, the split's divider, an open pager, a running `!` capture, or a project, git, agent or session segment of the status bar), or the leader menu anywhere else; on iTerm2, hold ⌃ as you right-click. A drag selects and copies text in a pane, the pager or any chrome row, or file names in the list; a double-click on a file row does what `Enter` does, and on a chrome row takes the whole line; a click beside a centred pager closes it. `:mouse off` gives the terminal its own selection back.
+The mouse is on. The wheel scrolls what is under the pointer. Click a pane, a tab, a project or a
+folder in the status bar's path to go there. When spyc asks a question, you can click its `y` or
+`n`. A double-click opens a file, a middle click pastes and a right-click opens a menu. Drag to
+select, and let go to copy. `:mouse off` gives your terminal its own selection back.
 
-Full reference: [Mouse](docs/features/mouse.md).
+See [Mouse](docs/features/mouse.md).
 
 ## The pager and git views
 
-Files and command output open in a built-in pager with syntax highlighting, ANSI colour, search, line numbers, a hex dump and markdown rendering. Closed views go on a history (`:bprev` / `:bnext`, and `gp` reopens the last). Git diff, show and blame are pager views too, built in-process, with intra-line highlighting and a split or unified layout.
+The pager is spyc's viewer for files and command output. It has search, line numbers, colours for
+code, formatted Markdown with its headings listed beside it, and a hex view. Changes, commits
+and blame open in it too: `gd` shows what changed in a file, and `|` puts old and new side by
+side or together. `gp` opens the last view you closed. In the pager, `[b` and `]b` go through the last ten.
 
-Full reference: [The pager and git views](docs/features/pager.md).
+See [The pager and git views](docs/features/pager.md).
 
 ## Shell and the command line
 
-`!` runs a command and streams its output into the pager, `;` runs an interactive one over the file list, the pane still in view, and `$` opens an interactive shell. `Space m` lists a Makefile's targets, read without running it, filters them as you type, and runs the one you pick the same way (`:make <target>` runs one directly). `:` opens a vim-style command line, where the less frequent features live as commands rather than default keys. `^Z` on a running `!` capture sends it to the background, where `:fg` resumes it and `:task N` peeks. `spyc --cwd-file <path>` (or `$SPYC_CWD_FILE`) writes the directory you were browsing when you quit, for a shell function to `cd` into.
+- `!` runs a command and shows its output as it comes. `^Z` sends it to the background, `:fg`
+  brings it back and `:task N` takes a look at it.
+- `;` runs a program that needs the screen, above the pane. `$` opens a shell.
+- `Space m` lists a Makefile's targets, and letters you type filter them. Choose one to run it,
+  as `:make <target>` does. spyc reads the Makefile and runs nothing to list them.
+- `:` takes spyc's own commands. Things you seldom need are there and have no key.
+- `spyc --cwd-file <path>` writes down where you were when you quit, so your shell can go there.
+  `$SPYC_CWD_FILE` does the same.
 
-Full reference: [Shell and the command line](docs/features/shell.md).
+See [Shell and the command line](docs/features/shell.md).
 
 ## Archives
 
-`Enter` on a zip or tarball walks into it as if it were a directory, and `u` climbs out. Entering one extracts nothing; a member is read when you open it. Changes to an archive (delete, rename, put, edit) are recorded and written back with `:archive write`.
+`Enter` opens a zip file or a tarball as if it were a directory, and `u` leaves it. spyc unpacks a
+file in it only when you open that file. A compressed tar is different: spyc unpacks it all to a
+temporary place when you open it. You can remove, rename, add and edit files, and
+`:archive write` writes your changes.
 
-Full reference: [Archives](docs/features/archives.md).
+See [Archives](docs/features/archives.md).
 
 ## Projects and sessions
 
-Workspace commands sit behind the leader: `Space` in the file list, `^a Space` from the pane. One spyc holds several projects (`Space n` opens, `Space x` closes, `Space j` lists and reopens), each with its own columns, tabs and `PROJECT_HOME`; `Space b` lists their agents. A session is saved as you go and on quit, and `spyc -r` restores every project's tabs and agent conversations. `^d` detaches; `spyc attach` returns.
+You can have several projects open, each with its own columns and tabs. `Space n` opens one,
+`Space x` closes it, and `Space j` lists them and those you closed. `Space b` lists every
+project's agents. From the pane, press `^a` before `Space`.
 
-Full reference: [Projects and sessions](docs/features/projects.md).
+spyc saves your session as you go. Quit with `Q` twice, and `spyc -r` later brings back the
+projects, tabs and conversations. `^d` detaches: spyc runs on without your terminal, and
+`spyc attach` comes back.
 
-## Powerline status bar
+See [Projects and sessions](docs/features/projects.md).
 
-The status bar uses powerline-style segments in this order:
+## Status bar
 
-- Pepper emoji (logo), glowing while spyc is cooking (a copy, a diff, a
-  search: work you may be waiting on, once it has run a quarter second),
-  then `⚠N` while spyc's own stderr has lines you haven't seen: `:stderr`
-  shows them ([Shell and the command line](docs/features/shell.md))
-- Session name in all caps (hidden when empty)
-- `PROJECT_HOME` basename (hidden when unset)
-- While several projects are open, a chip for each in its place,
-  with its agents' most urgent glyph ([Projects and sessions](docs/features/projects.md))
-- Current path (intelligently truncated)
-- Git branch with dirty flag (`main*`)
-- The active tab's agent
-- Column state, only what differs from rest: picks, inventory items, a
-  mask switched from its default, the hidden-entry count, the filter, a
-  sort other than by name (`[picks:3 hidden:14]`). A column at rest shows
-  none of it.
+From left to right, it shows:
 
-Under width pressure the suffix switches to short forms (`[p:3 h:14]`)
-before the path is cut; past that, the path is shortened in the middle.
-`[layout] status_flags` sets how the suffix is written (`auto`, `short`,
-or `full` for every field on every frame), and `:set flags=` changes it
-for the rest of the run.
+1. The spyc pepper. It glows while spyc works on something you may be waiting for.
+2. `⚠N` if spyc's own error log has lines you haven't seen. `:stderr` shows them.
+3. The session's name, then the project's. With several projects open, each has its name and
+   the dot of its most urgent agent.
+4. The directory you are in. If there is no room, its middle is left out.
+5. The git branch, with a `*` if there are changes, such as `main*`.
+6. The active tab's agent.
+7. What is out of the ordinary in this file list, such as `[picks:3 hidden:14]`. If there is no
+   room, that is `[p:3 h:14]`, or nothing. See
+   [the fields and `status_flags`](CONFIGURATION.md#status-bar-state--layout-status_flags).
 
-`user@host` is no longer in the top bar — run `:whoami` to flash it
-in the status line, or open the `I` info
-overlay where it appears alongside the session name, project home,
-and start directory.
+`:whoami` shows `user@host`, and `I` shows it with the session's details. With colours off (`C`),
+the bar is plain text, with no pepper, branch or agent.
 
-Falls back to a plain text layout in mono mode.
+## See which part has the keyboard
 
-## Focus indicators
+- The part without the keyboard is dimmed, and the pane's divider is brighter when the pane has
+  it. A program can dim some of its text too, and that text gets no dimmer. `^a d` turns the
+  dimming off and on.
+- The file list's cursor is duller while the pane has the keyboard.
+- The pane's cursor is a block. A full-screen program, such as vim, draws its own.
 
-When switching between the file list and the pane, focus is
-unambiguous:
-
-- **The whole unfocused side dims** — pane content (when the list
-  has focus) or non-cursor list rows (when the pane has focus)
-  render with SGR 2 / `Modifier::DIM`, so the focus target is
-  obvious at a glance. A child's *own* SGR 2 is honoured too, so
-  dim text in an agent CLI reads as dim rather than as normal
-  weight; because both use the one channel a terminal has for
-  "dimmer", the two are indistinguishable on an unfocused pane —
-  already-dim text does not get dimmer
-- **File list cursor** dims to a muted colour when the pane has focus
-- **Pane cursor** shows as a reverse-video block at the pty cursor
-  position when the pane is focused AND the child is on the main
-  screen (plain shell / REPL). Suppressed when the pane is
-  unfocused, when the child has switched to the alternate screen
-  (full-screen TUIs render their own cursor — nvim's beam, vim's
-  block, etc.), or when the child has explicitly hidden it
-  (`\e[?25l`)
-- The divider rule brightens when the pane is focused
-- The divider also shows the active tab's *live* cwd. If the subprocess
-  has `cd`'d away from where spyc launched it, the cwd is prefixed
-  with `↪` and rendered in the active-tab colour — useful when a `bash`
-  tab has wandered. A folder opened through a link keeps its name.
+If there is room, the divider also shows the active tab's directory. A `↪` before it says that
+the program has moved from where it started. A directory you opened through a link keeps the link's
+name there.
 
 ## Configuration
 
-`~/.spycrc.toml`, with a project's own `.spycrc.toml` layered on top, holds the keymap DSL (`map KEY action`, `unmap KEY`, and `unix`, `command`, `lua` and `prompt` bindings), prompt templates, Lua scripting, colours, ignore masks, layout and colour depth. Edits apply without a restart, and `^R` reloads by hand. `spyc --print-config` prints a commented template with every option at its default.
+Your settings are in `~/.spycrc.toml`: keys, such as `map <F7> git_blame`, colours, layout,
+startup tabs, prompts for your agents and more. A project can have its own. spyc reads them again
+when you save, and `^R` does it by hand. `spyc --print-config` prints nearly all of them.
 
-Full reference: [`CONFIGURATION.md`](CONFIGURATION.md).
+See [Configuring spyc](CONFIGURATION.md).
 
-## Info and diagnostics
+## About spyc and its state
 
-- **Space a** the about page (also `:about`) — spyc's origin story,
-  implementation notes, and where the name comes from, rendered in the
-  in-app pager's markdown mode (`m` toggles to the source, `/` searches,
-  `y` yanks). The copy is bundled into the binary, so it reads the same
-  from an installed spyc as from a checkout.
-- **:date** show date and time (UTC)
-- **gV** show spyc version (also `:version`)
-- **I** session info: PID, RSS memory usage, entry counts
-- **:activity** activity monitor: live draws/sec, cells/sec, draw reason
-  breakdown (pane/event/other), frame/render/echo peak latencies,
-  bg-task / git / fs / mcp rates, pid/rss/threads, build identity —
-  fixed-width so it doesn't bounce as rates rise and fall — plus an
-  extended section tallying cumulative per-tool **MCP call counts**
-  (every agent `tools/call`, read tools included), led by the live
-  agent connections and how many are bound to a tab (`conn:2 bound:1`).
-  `:activity dump` lists each connection with its tab (or
-  `unattributed`, an older proxy), when it connected, and its call
-  count, which is how to tell which agents are talking to *this*
-  spyc. Transparent by
-  default: only the text is painted, in each row's colour on the
-  terminal background, so the file list or pane shows through the
-  padding (and a click there reaches it). `:activity solid` switches
-  to opaque colour bands; `:activity transparent` switches back —
-  either one also shows the monitor
-- **C** toggle between colour and mono themes
-- **:setenv [-p] NAME=VALUE** set a variable for this project's programs
-  ([environment variables](docs/features/shell.md#environment-variables))
-- **:dump-scrollback** write the active pane's scrollback snapshot
-  (one line per row) to `spyc-scrollback.txt` in the state directory — diagnostic for
-  the `^a v` capture path when visible content seems to go missing
+- **`Space a`** or `:about`: where spyc and its name come from.
+- **`gV`** or `:version`: the version. **`:date`**: the date and time, in UTC.
+- **`I`**: this session, with its process, memory and number of files.
+- **`C`**: colours on or off.
+- **`:setenv NAME=VALUE`**: a variable for this project's programs, and `-p` keeps it
+  ([environment variables](docs/features/shell.md#environment-variables)).
+- **`:activity`**: a small see-through window over your files. It shows how often spyc draws the
+  screen and how long that takes, its memory, its work on git and files, and which of its tools the
+  agents call. `conn:2 bound:1` means that two agents are connected and one of them has a tab. The
+  screen has to be 82 columns wide. `:activity solid` shows it with a background, and
+  `:activity transparent` without one. `:activity dump` lists each agent's connection, its tab and
+  its calls.
+- **`:dump-scrollback`**: writes the active tab's scrollback to `spyc-scrollback.txt` in spyc's
+  state directory, for when text seems to be missing from `^a v`.
 
-## Building
-
-```sh
-cargo build            # dev build
-cargo build --release  # release build
-make                   # see Makefile for build, release, cross-compile, install, deploy
-```
-
-Cross-compilation targets are available via the Makefile for deployment
-to remote hosts.
+To build spyc yourself, see [BUILD.md](BUILD.md).

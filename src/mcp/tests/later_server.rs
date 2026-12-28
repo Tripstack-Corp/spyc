@@ -888,10 +888,12 @@ fn a_spyc_found_late_hears_the_session_opened_and_each_notice_after() {
     let (proxy_side, server_side) = UnixStream::pair().unwrap();
     let later = later_spyc(server_side);
     let looks = std::cell::RefCell::new(vec![Some(proxy_side), None]);
-    let look = || looks.borrow_mut().pop().flatten();
+    let none = crate::mcp::pane_spyc::Unfound::NoSpyc;
+    let look = || looks.borrow_mut().pop().flatten().ok_or(none);
     let dir = tempfile::tempdir().unwrap();
     let alone = Alone {
         look: &look,
+        last: None,
         context: &dir.path().join("context.json"),
     };
     let stdin = [

@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use super::{Closes, Pane};
 
 mod agent;
+mod esc;
 mod given;
 mod label;
 mod later;
@@ -17,6 +18,7 @@ mod report;
 mod resume;
 mod running;
 mod shown;
+pub use esc::EscWatch;
 pub use given::AsGiven;
 pub use label::TabLabel;
 pub use later::Later;
@@ -26,7 +28,7 @@ pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 pub use running::RunningAgent;
 use shown::exit_suffix;
 pub(super) use shown::signal_number;
-pub use shown::{shown_label, strip_exit_suffix};
+pub use shown::{CAPTURED, shown_label, strip_exit_suffix, task_name};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -194,6 +196,8 @@ pub struct TabInfo {
     /// The agent's own `waiting`, sent while its turn was open: it becomes the
     /// live report when the turn ends (`agent::waiting::held_for_turn_end`).
     pub held_waiting: Option<ReportedStatus>,
+    /// The questions a `blocked` report is live for. Never saved.
+    pub questions: crate::agent::turn_facts::Questions,
     /// Bounded reported lifecycle metadata, oldest first. No arguments or
     /// conversation content; reset on spawn, not persisted or proof of trust.
     pub recent_hook_events: std::collections::VecDeque<(
@@ -281,6 +285,8 @@ pub struct TabInfo {
     /// The latest statusline report from this tab's Claude Code or Antigravity
     /// (`spyc --statusline`), with when it arrived.
     pub statusline: Option<(crate::agent::claude_statusline::Statusline, jiff::Timestamp)>,
+    /// What the `Esc` guard knows beyond the reports.
+    pub esc: EscWatch,
     /// Which credential this tab's Claude Code sends its requests with, as its
     /// status hook last reported.
     pub claude_credential: Option<crate::agent::claude_credential::Credential>,
@@ -376,6 +382,9 @@ impl TabInfo {
                 {
                     last.retired_reason = Some(RetiredReason::PaneQuiet(window));
                 }
+                if expired && r.status == AgentActivity::Working && self.turn_open {
+                    self.esc.report_ran_out();
+                }
                 self.reported = None;
             }
         }
@@ -436,6 +445,7 @@ impl TabInfo {
             last_report_ignored: None,
             turn_open: false,
             held_waiting: None,
+            questions: crate::agent::turn_facts::Questions::default(),
             recent_hook_events: std::collections::VecDeque::new(),
             status_hooks_at_spawn: false,
             conversation_saved: false,
@@ -457,6 +467,7 @@ impl TabInfo {
             codex_home: None,
             claude_home: None,
             statusline: None,
+            esc: EscWatch::default(),
             claude_credential: None,
             live_session_id: None,
             scrape_status: None,
@@ -841,9 +852,13 @@ impl PaneTabs {
     pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry, closes: &Closes) {
         if idx < self.tabs.len() {
             // A restart's stand-in keeps a kill gone to the program in the
-            // jar it ends first (#1792); it names no program.
-            let was = &self.tabs[idx].pane;
+            // jar it ends first (#1792); it names no program. With the lease
+            // over, the restart alone ends it there.
+            let was = &mut self.tabs[idx].pane;
             if entry.pane.starting() && entry.pane.jar_socket() == was.jar_socket() {
+                if was.host.lapsed_lease().is_some() {
+                    was.host.sever_jar();
+                }
                 entry
                     .pane
                     .host

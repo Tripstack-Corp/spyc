@@ -143,7 +143,7 @@ impl App {
     /// the user's to check and finish, and Enter sends it.
     pub(super) fn send_prompt(&mut self, name: &str) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_info("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_info(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         let Some(template) = self.state.active_project().config.prompts.get(name) else {

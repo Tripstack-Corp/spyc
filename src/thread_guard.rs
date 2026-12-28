@@ -31,7 +31,7 @@ const BARE: &[(&str, usize, &str)] = &[
     ("src/app/watch.rs", 2, "spyc's start, before the loop"),
     (
         "src/clipboard.rs",
-        3,
+        1,
         "the clipboard worker: a panic there lands as the copy's failure",
     ),
     ("src/fs/finder.rs", 1, "an MCP call's thread"),

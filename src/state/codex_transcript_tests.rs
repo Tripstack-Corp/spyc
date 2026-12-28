@@ -298,12 +298,29 @@ fn a_scan_leaves_out_a_sub_agents_file_only() {
         scan_rollout_metas(tmp.path()).len()
     };
     let spawned = json!({"subagent": {"thread_spawn": {"parent_thread_id": OTHER_SESSION}}});
-    for source in [json!({"subagent": "review"}), spawned] {
+    let its_own = json!({"internal": "memory_consolidation"});
+    for source in [json!({"subagent": "review"}), spawned, its_own] {
         assert_eq!(found(source.clone()), 0, "{source}");
     }
     for source in [Value::Null, json!("cli"), json!({"other": 1}), json!([])] {
         assert_eq!(found(source.clone()), 1, "{source}");
     }
+}
+
+/// When a file was made isn't when its conversation began, nor its last write.
+#[test]
+fn a_scan_says_when_a_file_was_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let before = crate::sysinfo::epoch_secs();
+    let path = home_rollout(tmp.path(), HOME_SESSION);
+    let file = std::fs::File::options().append(true).open(path).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_mins(1);
+    file.set_modified(later).unwrap();
+    let after = crate::sysinfo::epoch_secs();
+    let found = scan_rollout_metas(tmp.path());
+    let made = found[0].made_secs.expect("this file system says");
+    // A file's times come from the kernel's coarser clock.
+    assert!((before - 1..=after).contains(&made), "{made}, {before}");
 }
 
 fn home_query<'a>(
@@ -395,4 +412,72 @@ fn codex_missing_or_unreadable_session_tree_stays_unbound() {
         None
     );
     assert!(scan_rollout_metas(tmp.path()).is_empty());
+}
+
+/// A line of a rollout, written at second `at` of a day.
+fn at_second(at: usize, kind: &str, payload: &serde_json::Value) -> String {
+    let at = format!(
+        "2026-12-18T{:02}:{:02}:{:02}.151Z",
+        at / 3600,
+        at / 60 % 60,
+        at % 60
+    );
+    format!(
+        r#"{{"timestamp":"{at}","type":"{kind}","payload":{payload}}}{}"#,
+        "\n"
+    )
+}
+
+fn prompt(at: usize, text: &str) -> String {
+    at_second(
+        at,
+        "event_msg",
+        &serde_json::json!({"type": "user_message", "message": text}),
+    )
+}
+
+fn prompts_shown(jsonl: &str) -> Vec<String> {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), jsonl).unwrap();
+    let lines = render_transcript(file.path(), &Theme::default(), None, true);
+    let lines = lines.iter().map(ToString::to_string);
+    lines.filter(|l| l.starts_with(['❯', '['])).collect()
+}
+
+/// Output of many megabytes doesn't keep what came before it out of the view.
+#[test]
+fn a_long_session_is_there_to_its_first_prompt() {
+    let output = serde_json::json!({
+        "type": "function_call_output", "call_id": "call-1", "output": "x".repeat(5 << 20)
+    });
+    let jsonl = [
+        prompt(0, "the first"),
+        at_second(1, "response_item", &output),
+        prompt(2, "the last"),
+    ];
+    assert_eq!(
+        prompts_shown(&jsonl.concat()),
+        ["❯ the first", "❯ the last"]
+    );
+}
+
+/// A record too long to read leaves a line in its place that says so, unless
+/// it is one that the view wouldn't render, as a compaction's copy of the
+/// history.
+#[test]
+fn a_record_too_long_to_read_says_so_in_its_place() {
+    let long = "x".repeat(17 << 20);
+    let compacted = serde_json::json!({"message": "", "replacement_history": [long]});
+    let jsonl = [
+        prompt(0, "before"),
+        prompt(1, &long),
+        prompt(2, "between"),
+        at_second(3, "compacted", &compacted),
+        prompt(4, "after"),
+    ];
+    let said = "[… a message of 17M left out: it is too long to show …]";
+    assert_eq!(
+        prompts_shown(&jsonl.concat()),
+        ["❯ before", said, "❯ between", "❯ after"]
+    );
 }

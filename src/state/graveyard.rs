@@ -36,6 +36,9 @@
 //! quadratic in filesystem work and — running synchronously in `App::new` —
 //! reached the user as a launch that appeared to hang.
 
+#[cfg(not(target_os = "macos"))]
+mod home_trash;
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -160,13 +163,15 @@ impl Graveyard {
     /// can decide what to do on failure (don't unlink if archiving
     /// fails).
     pub fn write_entry(src: &Path) -> std::io::Result<Entry> {
-        let basename = src
+        let name = src
             .file_name()
-            .ok_or_else(|| std::io::Error::other("path has no filename"))?
-            .to_string_lossy()
-            .into_owned();
-        let orig_path = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
-        Self::write_entry_as(src, &basename, orig_path)
+            .ok_or_else(|| std::io::Error::other("path has no filename"))?;
+        // Of the folder alone: `src` may be a link, whose place isn't that of what it
+        // leads to.
+        let folder = src.parent().filter(|at| !at.as_os_str().is_empty());
+        let folder = std::fs::canonicalize(folder.unwrap_or(Path::new(".")));
+        let orig_path = folder.map_or_else(|_| src.to_path_buf(), |folder| folder.join(name));
+        Self::write_entry_as(src, &name.to_string_lossy(), orig_path)
     }
 
     /// Like `write_entry` but with caller-supplied display name (the
@@ -285,13 +290,17 @@ impl Graveyard {
     /// user pick a different destination. Preserves mode bits and
     /// mtime.
     pub fn restore(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
+        let tarball = zstd::stream::read::Decoder::new(Self::stored(entry)?)?;
+        std::fs::create_dir_all(dest_dir)?;
+        crate::fs::ops::unpack_new(tarball, &entry.filename, dest_dir)
+    }
+
+    /// `entry`'s compressed tarball, open to read.
+    fn stored(entry: &Entry) -> std::io::Result<std::fs::File> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-        let (tar_file, _) = crate::state::private::open_stored(&tar_path)?;
-        let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
-        std::fs::create_dir_all(dest_dir)?;
-        crate::fs::ops::unpack_new(zstd_reader, &entry.filename, dest_dir)
+        Ok(crate::state::private::open_stored(&tar_path)?.0)
     }
 
     /// Delete `entry`'s spyc artifacts (.json and .tar.zst). Used
@@ -308,13 +317,32 @@ impl Graveyard {
     }
 
     /// Push `entry` into the system trash by unpacking the tarball
-    /// into a temp dir and handing each top-level path to
+    /// and handing each top-level path to
     /// [`trash_all`]. This is what the cascade calls per entry,
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
     /// On success, the spyc artifacts are removed. On failure, the
     /// entry stays put so the user can retry.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<()> {
+        Self::unpack_to_trash(entry)?;
+        Self::delete_entry(entry);
+        Ok(())
+    }
+
+    /// On the home trash's own disk ([`home_trash`]).
+    #[cfg(not(target_os = "macos"))]
+    fn unpack_to_trash(entry: &Entry) -> std::io::Result<()> {
+        let stored = Self::stored(entry)?;
+        let beside = home_trash::beside(&stored)?;
+        let tarball = zstd::stream::read::Decoder::new(stored)?;
+        crate::fs::ops::unpack_for(tarball, &entry.filename, &beside, |paths| {
+            trash_all(paths).map_err(|e| std::io::Error::other(format!("trash: {e}")))
+        })
+    }
+
+    /// In a temporary directory.
+    #[cfg(target_os = "macos")]
+    fn unpack_to_trash(entry: &Entry) -> std::io::Result<()> {
         let temp = crate::state::private::temp_dir("spyc-trash-")?;
         Self::restore(entry, temp.path())?;
         // Hand each top-level path to the system trash. Usually
@@ -326,7 +354,6 @@ impl Graveyard {
         if let Err(e) = trash_all(&to_trash) {
             return Err(std::io::Error::other(format!("trash: {e}")));
         }
-        Self::delete_entry(entry);
         Ok(())
     }
 
@@ -645,6 +672,30 @@ mod tests {
         (entry, tempdir().unwrap())
     }
 
+    /// Its place is its own, not that of what it leads to.
+    #[test]
+    fn a_link_that_was_removed_comes_back_where_it_was() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let tmp = tempdir().unwrap();
+            let work = std::fs::canonicalize(tmp.path()).unwrap();
+            for folder in ["here", "far/folder"] {
+                std::fs::create_dir_all(work.join(folder)).unwrap();
+            }
+            std::fs::write(work.join("far/file"), "far").unwrap();
+            let link = work.join("here/link");
+            for target in ["file", "folder", "nowhere"] {
+                std::os::unix::fs::symlink(format!("../far/{target}"), &link).unwrap();
+                let entry = Graveyard::write_entry(&link).unwrap();
+                std::fs::remove_file(&link).unwrap();
+                assert_eq!(entry.orig_path, link, "{target}");
+                Graveyard::restore(&entry, entry.orig_path.parent().unwrap()).unwrap();
+                assert!(link.is_symlink(), "{target}");
+                std::fs::remove_file(&link).unwrap();
+            }
+            assert_eq!(names(&work.join("far")), ["file", "folder"]);
+        });
+    }
+
     /// Modes, a read-only folder's too, times and links are as they were.
     #[test]
     fn a_restored_folder_has_its_modes_times_and_links() {
@@ -673,6 +724,25 @@ mod tests {
             let a = std::fs::metadata(proj.join("a.txt")).unwrap();
             assert_eq!(a.modified().unwrap(), then);
             assert_eq!(names(dest.path()), ["proj"]);
+        });
+    }
+
+    /// A date before 1970, or a far one, is one like any other.
+    #[test]
+    fn a_restored_file_has_its_date_however_far_it_is() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let (epoch, second) = (std::time::UNIX_EPOCH, std::time::Duration::from_secs(1));
+            for then in [epoch - second * 152_391_233, epoch + second * 4_000_000_000] {
+                let (entry, dest) = removed_folder(|proj| {
+                    let a = std::fs::File::options()
+                        .write(true)
+                        .open(proj.join("a.txt"));
+                    a.unwrap().set_modified(then).unwrap();
+                });
+                Graveyard::restore(&entry, dest.path()).unwrap();
+                let a = std::fs::metadata(dest.path().join("proj/a.txt")).unwrap();
+                assert_eq!(a.modified().unwrap(), then);
+            }
         });
     }
 

@@ -216,6 +216,18 @@ fn the_reporter_traces_while_the_spyc_that_asked_lives() {
     assert!(!log.contains("report-status:"), "{log}");
 }
 
+/// The hash of a question's call, taken out of a report's hook event. A short
+/// command could be guessed from it, so the trace never has it.
+fn take_call_hash(request: &mut Value, log: &str) -> Option<String> {
+    let event = request["params"]["arguments"]["hook_event"].as_object_mut();
+    let hash = event.unwrap().remove("call_hash")?;
+    let hash = hash.as_str().unwrap();
+    let digits = hash.bytes().all(|b| b.is_ascii_hexdigit());
+    assert!(digits && hash.len() == 32, "{hash}");
+    assert!(!log.contains("call_hash") && !log.contains(hash), "{log}");
+    Some(hash.to_owned())
+}
+
 #[test]
 fn status_hook_reporter_forwards_only_metadata_and_redacts_trace_at_the_call_site() {
     let payload = json!({
@@ -224,7 +236,9 @@ fn status_hook_reporter_forwards_only_metadata_and_redacts_trace_at_the_call_sit
         "tool_input": {"command": "private-command"}, "prompt": "private-prompt",
         "tool_response": "private-output", "last_assistant_message": "private-response"
     });
-    let (request, log) = run_reporter(&payload.to_string());
+    let (mut request, log) = run_reporter(&payload.to_string());
+    let hash = take_call_hash(&mut request, &log);
+    assert!(hash.is_some(), "a question is tied to its call");
     let args = &request["params"]["arguments"];
     assert_eq!(
         args["hook_event"],
@@ -373,7 +387,9 @@ fn large_hook_arguments_do_not_erase_permission_or_question_metadata() {
                 .trim_end_matches('}')
         );
         assert!(payload.len() > 8192);
-        let (request, log) = run_reporter_for(state, &payload);
+        let (mut request, log) = run_reporter_for(state, &payload);
+        let hash = take_call_hash(&mut request, &log);
+        assert_eq!(hash.is_some(), state == "blocked", "{state}");
         let args = &request["params"]["arguments"];
         let mut expected = metadata.clone();
         expected.as_object_mut().unwrap().remove("session_id");

@@ -11,9 +11,8 @@
 //!   `NotFound` error naming the installable helpers when none succeed.
 //! - Other platforms → `Unsupported`.
 //!
-//! Both are bounded by `HELPER_REAP_BUDGET`, because `xclip`/`xsel`
-//! legitimately outlive a successful copy — that is how they serve the X11
-//! selection.
+//! [`helper`] runs a copy's helper and says when it has the text. A paste's is
+//! bounded by [`PASTE_READ_BUDGET`].
 //!
 //! Two other tiers live here and are NOT this cascade:
 //!
@@ -27,7 +26,11 @@
 
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+pub mod helper;
+use helper::{Copied, Copying, Group};
 
 /// Test-only override: when set, `copy` spawns this binary instead of resolving
 /// a platform clipboard helper, so unit tests can inject a stub without mutating
@@ -92,57 +95,6 @@ pub fn with_paste_stub<R>(delay: Duration, text: &str, body: impl FnOnce() -> R)
 #[cfg(test)]
 pub fn with_paste_override<R>(text: &str, body: impl FnOnce() -> R) -> R {
     with_paste_stub(Duration::ZERO, text, body)
-}
-
-#[cfg(test)]
-/// Test-only override for [`HELPER_REAP_BUDGET`]. Production's budget is
-/// deliberately far too short to wait out a `/bin/sh` stub's fork+exec, which is
-/// right for a yank and useless for a test that has to observe the helper's exit
-/// status or the file it wrote.
-///
-/// Process-global for the same reason [`CLIPBOARD_OVERRIDE`] is — the budget is
-/// consumed on the worker thread that runs the write.
-static REAP_BUDGET_OVERRIDE: std::sync::RwLock<Option<std::time::Duration>> =
-    std::sync::RwLock::new(None);
-
-/// Serializes reap-budget installation.
-#[cfg(test)]
-static REAP_BUDGET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Test-only: run `body` with the reap budget pinned to `budget`.
-#[cfg(test)]
-pub fn with_reap_budget<R>(budget: std::time::Duration, body: impl FnOnce() -> R) -> R {
-    // The guard takes the lock BEFORE the override is installed and holds it for
-    // the whole body, so a concurrent test can neither see nor replace it.
-    let _g = std::mem::DropGuard::new(
-        REAP_BUDGET_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        |_lock| {
-            *REAP_BUDGET_OVERRIDE
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        },
-    );
-    *REAP_BUDGET_OVERRIDE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(budget);
-    body()
-}
-
-/// The bounded-wait budget [`spawn_and_pipe`] actually uses — the constant in
-/// production, the thread-local override under test.
-#[cfg(not(test))]
-const fn reap_budget() -> Duration {
-    HELPER_REAP_BUDGET
-}
-
-#[cfg(test)]
-fn reap_budget() -> Duration {
-    REAP_BUDGET_OVERRIDE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .unwrap_or(HELPER_REAP_BUDGET)
 }
 
 /// Test-only: run `body` with the clipboard helper pinned to `bin`.
@@ -232,17 +184,16 @@ fn paste_impl() -> io::Result<String> {
     ))
 }
 
-/// How long a clipboard READ waits for its helper before killing it.
-///
-/// Generous where [`HELPER_REAP_BUDGET`] is stingy, because the two are paid in
-/// different places: the write budget is spent on the event-loop thread, so a
-/// whole second there would be its own bug, while the read runs on a worker
-/// (`App::spawn_clipboard_read`) and the only cost of waiting is how late the
-/// failure is reported. What this bounds is the *leak* — `xclip -o` blocks until
+/// How long a clipboard READ waits for its helper before killing it. It runs on
+/// a worker (`App::spawn_clipboard_read`), so the only cost of waiting is how late
+/// the failure is reported. What this bounds is the *leak* — `xclip -o` blocks until
 /// the selection owner transfers, and a wedged owner would otherwise pin a
 /// thread and a child process for the rest of the session, one pair per middle
 /// click.
 const PASTE_READ_BUDGET: Duration = Duration::from_secs(5);
+
+/// Between two looks at whether that helper has ended.
+const PASTE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Read `pipe` to EOF on its own thread.
 ///
@@ -268,7 +219,7 @@ fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> std::sync::mpsc::Rec
 /// Bounded by [`PASTE_READ_BUDGET`]: a helper that never answers is killed and
 /// reported as `TimedOut` rather than waited out. `Command::output()` cannot do
 /// this — it blocks until the child exits — so the wait is a `try_wait` poll
-/// against a deadline, the same shape [`spawn_and_pipe`] uses for the write.
+/// against a deadline.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
     let mut command = Command::new(prog);
@@ -297,7 +248,7 @@ fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
                 format!("{prog} did not answer within {}s", budget.as_secs_f32()),
             ));
         }
-        std::thread::sleep(HELPER_REAP_POLL_INTERVAL);
+        std::thread::sleep(PASTE_POLL_INTERVAL);
     };
 
     // The child is gone, so both pipes are at EOF and these land immediately —
@@ -482,8 +433,14 @@ pub fn resolve_override(config_command: Option<&str>) -> Option<String> {
 /// Run a user-supplied clipboard command verbatim and pipe `text` to its
 /// stdin. Whitespace-split into argv — no shell features, same contract as
 /// `$EDITOR`/`$PAGER` resolution in `src/shell/mod.rs` (wrap it in a script if
-/// you need pipes/redirection/etc).
-pub fn copy_via_user_command(cmd: &str, text: &str) -> io::Result<()> {
+/// you need pipes/redirection/etc). It runs in spyc's own process group, so that it
+/// can use the terminal.
+pub fn copy_via_user_command(
+    cmd: &str,
+    text: &Arc<String>,
+    copying: &mut Copying,
+    taken: &mut dyn FnMut(),
+) -> io::Result<Copied> {
     let mut parts = cmd.split_whitespace();
     let Some(prog) = parts.next() else {
         return Err(io::Error::new(
@@ -492,11 +449,17 @@ pub fn copy_via_user_command(cmd: &str, text: &str) -> io::Result<()> {
         ));
     };
     let args: Vec<&str> = parts.collect();
-    spawn_and_pipe(prog, &args, text)
+    helper::run(Group::Spycs, prog, &args, text, copying, taken)
 }
 
-/// Write `text` to the system clipboard.
-pub fn copy(text: &str) -> io::Result<()> {
+/// Write `text` to the system clipboard. It returns once the helper has ended,
+/// which one that serves the text does much later: `taken` is called as soon as
+/// such a one has it ([`helper::run`]).
+pub fn copy(
+    text: &Arc<String>,
+    copying: &mut Copying,
+    taken: &mut dyn FnMut(),
+) -> io::Result<Copied> {
     #[cfg(test)]
     {
         let stub = CLIPBOARD_OVERRIDE
@@ -513,32 +476,45 @@ pub fn copy(text: &str) -> io::Result<()> {
             // sh opens the file for reading, so the busy-text race
             // goes away.
             let path = p.to_string_lossy().into_owned();
-            return spawn_and_pipe("/bin/sh", &[path.as_str()], text);
+            return helper::run(
+                Group::Its,
+                "/bin/sh",
+                &[path.as_str()],
+                text,
+                copying,
+                taken,
+            );
         }
     }
     if let Some(cmd) = resolve_override(None) {
-        return copy_via_user_command(&cmd, text);
+        return copy_via_user_command(&cmd, text, copying, taken);
     }
-    copy_impl(text)
+    copy_impl(text, copying, taken)
 }
 
 #[cfg(target_os = "macos")]
-fn copy_impl(text: &str) -> io::Result<()> {
-    spawn_and_pipe("pbcopy", &[], text)
+fn copy_impl(
+    text: &Arc<String>,
+    copying: &mut Copying,
+    taken: &mut dyn FnMut(),
+) -> io::Result<Copied> {
+    helper::run(Group::Its, "pbcopy", &[], text, copying, taken)
 }
 
 #[cfg(target_os = "linux")]
-fn copy_impl(text: &str) -> io::Result<()> {
+fn copy_impl(
+    text: &Arc<String>,
+    copying: &mut Copying,
+    taken: &mut dyn FnMut(),
+) -> io::Result<Copied> {
     // ENOENT (helper not installed) → fall through to the next
     // candidate. Any other error from a helper that *did* run is
     // returned immediately so the user sees the real problem instead
     // of a generic "no clipboard helper available".
-    let try_one = |prog: &str, args: &[&str]| -> Option<io::Result<()>> {
-        match spawn_and_pipe(prog, args, text) {
-            Ok(()) => Some(Ok(())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => Some(Err(e)),
-        }
+    let mut try_one = |prog: &str, args: &[&str]| {
+        let copied = helper::run(Group::Its, prog, args, text, copying, taken);
+        let is_there = |e: &io::Error| e.kind() != io::ErrorKind::NotFound;
+        copied.as_ref().err().is_none_or(is_there).then_some(copied)
     };
 
     if std::env::var_os("WAYLAND_DISPLAY").is_some()
@@ -561,163 +537,15 @@ fn copy_impl(text: &str) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn copy_impl(_text: &str) -> io::Result<()> {
+fn copy_impl(
+    _text: &Arc<String>,
+    _copying: &mut Copying,
+    _taken: &mut dyn FnMut(),
+) -> io::Result<Copied> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "clipboard not supported on this platform",
     ))
-}
-
-/// How long spawn_and_pipe will block waiting for a helper to exit before
-/// treating "still running" as success and detaching a reaper thread.
-/// xclip/xsel legitimately persist after a successful copy to keep serving
-/// the X11 selection until another app claims it — that is NOT a hang, and
-/// `Child::wait()` would block the caller (the event-loop thread, since
-/// Effect::CopyToClipboard runs inline in run_effects) for as long as the
-/// selection goes unclaimed, sometimes indefinitely. A genuine launch
-/// failure (bad $DISPLAY, missing libX11) exits within this window.
-///
-/// Deliberately short, because this budget is paid on the event-loop thread
-/// **every** time an X11 helper persists — i.e. on every single yank under
-/// `xclip`/`xsel`, which is the common case on that platform, not an edge one.
-/// A whole-second stall there would be a worse bug than the one this bounding
-/// exists to fix.
-///
-/// The cost of being short: a helper that launches, then fails *slower* than
-/// this, is reported as success (the user sees "yanked" and gets nothing on
-/// the clipboard). Accepted, because the fast-failure case this does catch —
-/// `xclip` with a bad `$DISPLAY` exits in single-digit ms — is the one that
-/// actually happens, and a broken clipboard announces itself at the next
-/// paste.
-///
-/// It bounds the **write** as well as the wait. It didn't: `write_all` ran
-/// before the loop, so a helper that never drained stdin blocked the caller
-/// past any budget — see `spawn_and_pipe`. What remains is that the budget is
-/// still spent on the calling thread; moving the whole write off-thread
-/// (AGENTS.md's `graveyard_ops` template, as the paste side now does) is what
-/// would remove that too.
-const HELPER_REAP_BUDGET: Duration = Duration::from_millis(150);
-
-/// Poll granularity for the bounded wait below — small enough that the
-/// common case (helper exits almost immediately) doesn't add perceptible
-/// latency to a yank.
-const HELPER_REAP_POLL_INTERVAL: Duration = Duration::from_millis(10);
-
-/// Collect the payload-writing thread's result. `None` means the child had no
-/// stdin to write to, which is not a failure.
-///
-/// A panic in the writer is reported as an error rather than resumed: the caller
-/// is the yank path, and taking spyc down over a clipboard helper would be a
-/// worse outcome than saying the yank failed.
-fn join_write(writer: Option<std::thread::JoinHandle<io::Result<()>>>) -> io::Result<()> {
-    match writer {
-        None => Ok(()),
-        Some(w) => w
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("clipboard writer panicked"))),
-    }
-}
-
-fn spawn_and_pipe(prog: &str, args: &[&str], text: &str) -> io::Result<()> {
-    // Null out stdout/stderr: spyc runs in raw-mode alternate-screen, so
-    // anything a helper prints (xclip usage text, a wl-copy warning) would
-    // scribble over the TUI. We surface failures via the exit status below,
-    // so we don't need the helper's own stderr.
-    let mut command = Command::new(prog);
-    command
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = crate::fork_lock::forking(|| command.spawn())?;
-    // Write the payload on its own thread, and drop stdin with it so the helper
-    // sees EOF.
-    //
-    // Not inline: `write_all` to a pipe blocks until the reader drains it, so a
-    // helper that never reads and never exits blocks the caller **forever** —
-    // and this runs from `run_effects`, i.e. on the event loop. The deadline
-    // below has to bound the write as well as the wait, which it can only do if
-    // the write is somewhere it can be abandoned. (Below the pipe buffer the
-    // write completes into the kernel regardless of whether the helper ever
-    // reads; that is genuinely written, and the same as it ever was.)
-    //
-    // The result is collected rather than `?`-returned for the original reason:
-    // a bare `?` here would drop the child handle unreaped, leaking a zombie.
-    let writer = child.stdin.take().map(|mut stdin| {
-        let bytes = text.as_bytes().to_vec();
-        std::thread::spawn(move || stdin.write_all(&bytes))
-    });
-
-    // Poll with `try_wait()` rather than block on `wait()` — see
-    // HELPER_REAP_BUDGET. A genuine launch failure exits promptly; a helper
-    // still serving the selection past the budget is not our problem to wait
-    // out.
-    let deadline = Instant::now() + reap_budget();
-    let mut exited = None;
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait()? {
-            exited = Some(status);
-            break;
-        }
-        std::thread::sleep(HELPER_REAP_POLL_INTERVAL);
-    }
-
-    let Some(status) = exited else {
-        // Still running past the budget. Two different situations, told apart by
-        // whether the payload actually went in.
-        match writer {
-            // Never took a byte of it. `xclip` persisting to serve the selection
-            // looks identical from the outside *except* for this: it reads first.
-            // So the text is nowhere, and saying "yanked" would be a lie. Killing
-            // the child is also what releases the writer — its pipe loses its
-            // reader, and the blocked `write_all` fails.
-            Some(w) if !w.is_finished() => {
-                let _ = child.kill();
-                let _ = child.wait();
-                drop(w);
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "{prog} did not read the clipboard payload within {:?}",
-                        reap_budget()
-                    ),
-                ));
-            }
-            // Took the text and is simply still running — the X11 helpers keep
-            // serving the selection for as long as they own it. Success; detach a
-            // reaper so it's still cleaned up (no zombie) whenever it exits.
-            // Nobody is waiting on that outcome, so no Message/feedback either.
-            other => {
-                join_write(other)?;
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                return Ok(());
-            }
-        }
-    };
-    // The child is gone, so the pipe has no reader and the writer can no longer
-    // block — joining it here is bounded.
-    let write_result = join_write(writer);
-
-    // A non-zero exit means xclip/wl-copy/xsel launched cleanly and then
-    // failed (no compositor, archived display, dbus unreachable…) — treat it
-    // as an error so the user sees the real reason instead of a phantom
-    // "yanked" flash, and so the Linux cascade doesn't get stuck on a
-    // present-but-broken helper. The exit status is the more informative
-    // signal, so it takes precedence over a stdin-write error (e.g. an EPIPE
-    // from a helper that bailed before reading). ErrorKind::Other is
-    // deliberate: callers only fall through on `NotFound`, so a non-zero exit
-    // stops the cascade and surfaces immediately.
-    if !status.success() {
-        return Err(io::Error::other(format!(
-            "{prog} exited unsuccessfully: {status}"
-        )));
-    }
-    // Helper succeeded but our write didn't complete → the clipboard wasn't
-    // set; report it rather than flash a false "yanked".
-    write_result?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -739,35 +567,16 @@ mod tests {
         assert_eq!(quarters(&picture), QUARTERS);
     }
 
-    /// Generous budget for tests that must observe the helper's exit status or
-    /// the file it wrote. Production's is deliberately too short for that (see
-    /// `HELPER_REAP_BUDGET`), so those tests say so explicitly rather than
-    /// racing a stub's fork+exec under a loaded parallel run.
-    const TEST_REAP_BUDGET: Duration = Duration::from_secs(10);
+    /// [`copy`] on its own: whether its text was taken.
+    fn copy_alone(text: &str) -> io::Result<Copied> {
+        let mut copying = Arc::<helper::Copies>::default().begin();
+        copy(&Arc::new(text.to_owned()), &mut copying, &mut || {})
+    }
 
-    /// Budget for the detach test. It has to sit between two things, and the
-    /// old 100ms cleared only one of them:
-    ///
-    /// - **Above** the writer thread's spawn-and-run latency. `spawn_and_pipe`
-    ///   treats a writer that hasn't finished by the deadline as "the helper
-    ///   never took the payload", kills the child and returns `TimedOut` — the
-    ///   conservative call it is designed to make, since it cannot confirm the
-    ///   text landed. At 100ms that verdict was one descheduled thread away,
-    ///   and it is what the flake actually tripped: forcing the budget to 1µs
-    ///   reproduces it every time with
-    ///   `"/bin/sh did not read the clipboard payload"`.
-    /// - **Below** [`STUB_LIFETIME`], or the child exits on its own and the
-    ///   test can no longer tell detaching from waiting.
-    ///
-    /// One second leaves ~1000× the first margin and 30× the second. It costs
-    /// a second of wall clock, all of it inside the deadline poll, in a suite
-    /// that runs its tests in parallel.
-    const DETACH_TEST_BUDGET: Duration = Duration::from_secs(1);
-
-    /// How long the persisting stub stays alive. Only has to outlast
-    /// [`DETACH_TEST_BUDGET`] by enough that the child is unambiguously still
-    /// there when the assertion runs.
-    const STUB_LIFETIME: Duration = Duration::from_secs(30);
+    fn user_command_alone(cmd: &str, text: &str) -> io::Result<Copied> {
+        let mut copying = Arc::<helper::Copies>::default().begin();
+        copy_via_user_command(cmd, &Arc::new(text.to_owned()), &mut copying, &mut || {})
+    }
 
     #[test]
     fn paste_via_override_returns_the_injected_text() {
@@ -835,20 +644,15 @@ mod tests {
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
 
-        // Long budget: this test reads the file the stub writes, so it needs
-        // spawn_and_pipe to have actually waited for the child.
-        with_reap_budget(TEST_REAP_BUDGET, || {
-            retry_text_busy(|| with_clipboard_override(&stub, || copy("hello world\n")))
-                .expect("copy via stub should succeed");
-        });
-
+        retry_text_busy(|| with_clipboard_override(&stub, || copy_alone("hello world\n")))
+            .expect("copy via stub should succeed");
         let captured = fs::read_to_string(&sidecar).expect("read sidecar");
         assert_eq!(captured, "hello world\n");
     }
 
     #[test]
-    fn spawn_and_pipe_returns_not_found_for_missing_binary() {
-        let err = spawn_and_pipe("this-binary-does-not-exist-spyc-test", &[], "ignored")
+    fn a_copy_returns_not_found_for_missing_binary() {
+        let err = user_command_alone("this-binary-does-not-exist-spyc-test", "ignored")
             .expect_err("missing binary should error");
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
@@ -868,10 +672,8 @@ mod tests {
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
 
-        let err = with_reap_budget(TEST_REAP_BUDGET, || {
-            retry_text_busy(|| with_clipboard_override(&stub, || copy("ignored")))
-                .expect_err("non-zero exit should surface as error")
-        });
+        let err = retry_text_busy(|| with_clipboard_override(&stub, || copy_alone("ignored")))
+            .expect_err("non-zero exit should surface as error");
         // Crucially NOT NotFound — the Linux cascade falls through
         // only on NotFound, so a present-but-failing helper must
         // produce a different ErrorKind to halt the cascade.
@@ -879,55 +681,6 @@ mod tests {
         assert!(
             err.to_string().contains("exited unsuccessfully"),
             "error message should mention non-zero exit, got: {err}"
-        );
-    }
-
-    /// **A helper that never reads stdin AND stays alive must not block the
-    /// caller.**
-    ///
-    /// The reap budget bounded the *wait*, not the write: `write_all` ran before
-    /// the deadline loop, so a full pipe blocked it indefinitely — on the event
-    /// loop, since a clipboard write is dispatched from `run_effects`. The
-    /// adjacent case where such a helper *exits* is covered
-    /// (`copy_reaps_child_and_errors_when_helper_ignores_large_stdin`): the
-    /// reader disappears, `write_all` gets EPIPE, and it errors promptly. That is
-    /// what hid this one — the never-reads-**and**-stays-alive shape had no test.
-    ///
-    /// The realistic trigger is `[clipboard] command` / `$SPYC_CLIPBOARD`, which
-    /// runs an arbitrary binary verbatim with nothing constraining it to drain
-    /// stdin.
-    ///
-    /// Run on its own thread so the assertion is a timeout rather than a hung
-    /// suite: before the fix this never returns.
-    #[cfg(unix)]
-    #[test]
-    fn copy_gives_up_on_a_helper_that_never_reads_and_never_exits() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let stub = tmp.path().join("stub-wedged.sh");
-        // Never reads stdin, never exits within any budget under test.
-        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n").expect("write stub");
-        let mut perms = fs::metadata(&stub).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&stub, perms).unwrap();
-
-        let big = "x".repeat(512 * 1024); // >> any pipe buffer
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let r = with_reap_budget(Duration::from_millis(200), || {
-                retry_text_busy(|| with_clipboard_override(&stub, || copy(&big)))
-            });
-            let _ = tx.send(r);
-        });
-
-        let outcome = rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("copy must give up rather than block on a wedged helper");
-        let err = outcome.expect_err("the helper never took the text, so the yank failed");
-        assert_eq!(
-            err.kind(),
-            io::ErrorKind::TimedOut,
-            "it must say the write timed out, not report a phantom success: {err:?}"
         );
     }
 
@@ -947,12 +700,8 @@ mod tests {
         fs::set_permissions(&stub, perms).unwrap();
 
         let big = "x".repeat(512 * 1024); // >> any pipe buffer
-        // Await the shell fixture's exit before asserting EPIPE. The production
-        // budget can expire during fixture startup and correctly yield TimedOut.
-        let err = with_reap_budget(DETACH_TEST_BUDGET, || {
-            retry_text_busy(|| with_clipboard_override(&stub, || copy(&big)))
-        })
-        .expect_err("a helper that ignores a large stdin should surface a write error");
+        let err = retry_text_busy(|| with_clipboard_override(&stub, || copy_alone(&big)))
+            .expect_err("a helper that ignores a large stdin should surface a write error");
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe, "got {err:?}");
     }
 
@@ -995,12 +744,8 @@ mod tests {
     }
 
     /// A `[clipboard] command` that runs `stub` through `/bin/sh` rather than
-    /// executing it. macOS scans a file the first time it is executed, and in a
-    /// loaded parallel run that scan can outlast even [`TEST_REAP_BUDGET`]: the
-    /// copy then returns once its text is in the pipe, before the stub has run,
-    /// and a test reading what the stub wrote finds nothing. `/bin/sh` is
-    /// scanned already and reads the stub as data, which also rules out the
-    /// `Text file busy` race [`retry_text_busy`] exists for.
+    /// executing it, which rules out the `Text file busy` race
+    /// [`retry_text_busy`] exists for.
     #[cfg(unix)]
     fn user_command_via_sh(stub: &std::path::Path) -> String {
         format!("/bin/sh {}", stub.display())
@@ -1023,10 +768,7 @@ mod tests {
         // The command names `/bin/sh` and the stub is its first argument: see
         // `user_command_via_sh`.
         let cmd = format!("{} first second", user_command_via_sh(&stub));
-        with_reap_budget(TEST_REAP_BUDGET, || {
-            copy_via_user_command(&cmd, "hello").expect("stub should succeed");
-        });
-
+        user_command_alone(&cmd, "hello").expect("stub should succeed");
         let captured = fs::read_to_string(&sidecar).expect("read sidecar");
         assert_eq!(captured.trim(), "first|second");
     }
@@ -1039,11 +781,8 @@ mod tests {
         let sidecar = tmp.path().join("captured.txt");
         fs::write(&stub, format!("cat > {}\n", sidecar.display())).expect("write stub");
 
-        with_reap_budget(TEST_REAP_BUDGET, || {
-            copy_via_user_command(&user_command_via_sh(&stub), "hello world\n")
-                .expect("stub should succeed");
-        });
-
+        user_command_alone(&user_command_via_sh(&stub), "hello world\n")
+            .expect("stub should succeed");
         let captured = fs::read_to_string(&sidecar).expect("read sidecar");
         assert_eq!(captured, "hello world\n");
     }
@@ -1055,90 +794,12 @@ mod tests {
         let stub = tmp.path().join("stub-user-fail.sh");
         fs::write(&stub, "cat > /dev/null\nexit 1\n").expect("write stub");
 
-        let err = with_reap_budget(TEST_REAP_BUDGET, || {
-            copy_via_user_command(&user_command_via_sh(&stub), "ignored")
-                .expect_err("non-zero exit should surface as error")
-        });
+        let err = user_command_alone(&user_command_via_sh(&stub), "ignored")
+            .expect_err("non-zero exit should surface as error");
         assert!(
             err.to_string().contains("exited unsuccessfully"),
             "got: {err}"
         );
-    }
-
-    /// Pins "detach, don't wait" as the actual executed behaviour, not just an
-    /// assertion of intent: a helper that keeps running well past
-    /// HELPER_REAP_BUDGET (mirrors xclip/xsel serving the X11 selection after
-    /// a successful copy) must not make `spawn_and_pipe` block for anywhere
-    /// close to its full lifetime.
-    #[cfg(unix)]
-    #[test]
-    fn spawn_and_pipe_detaches_a_persisting_child_instead_of_blocking() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let stub = tmp.path().join("stub-persist.sh");
-        let pidfile = tmp.path().join("child.pid");
-        // Records its pid, reads stdin so the write doesn't EPIPE, then persists
-        // — the shape of an X11 helper still serving the selection. `exec`s the
-        // sleep so the pid it published stays the only process there is, and
-        // killing it at the end leaves nothing orphaned.
-        crate::fork_lock::write_file(
-            &stub,
-            format!(
-                "#!/bin/sh\necho $$ > {}\ncat > /dev/null\nexec sleep {}\n",
-                pidfile.display(),
-                STUB_LIFETIME.as_secs()
-            ),
-        )
-        .expect("write stub");
-        let mut perms = fs::metadata(&stub).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&stub, perms).unwrap();
-
-        with_reap_budget(DETACH_TEST_BUDGET, || {
-            retry_text_busy(|| with_clipboard_override(&stub, || copy("hello")))
-                .expect("a persisting-but-successful helper must read as Ok, not an error");
-        });
-
-        // THE PROPERTY: `copy` came back while the helper is still running.
-        //
-        // This used to assert `elapsed < 4s` against a stub that slept 10s, and
-        // that is what made it flaky — a wall clock cannot tell "detached" from
-        // "descheduled", and 2.5× is not much room on a loaded machine. Whether
-        // the child is still alive says the same thing with no clock in it: had
-        // `spawn_and_pipe` waited, the child would have exited AND been reaped,
-        // so its pid would be gone.
-        let pid = read_stub_pid(&pidfile);
-        assert!(
-            crate::sysinfo::pid_alive(pid),
-            "the helper is gone, so spawn_and_pipe waited it out instead of detaching"
-        );
-
-        // Don't leave a sleeper behind for the rest of the suite to run under.
-        // `spawn_and_pipe`'s detached reaper collects it.
-        if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
-            let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
-        }
-    }
-
-    /// Poll for the stub's pidfile, then read it.
-    ///
-    /// Fixture synchronisation, NOT the assertion: `copy` can legitimately
-    /// return before the stub has run its first line, because a payload smaller
-    /// than the pipe buffer lands in the kernel whether or not the child ever
-    /// reads it. Bounded so a stub that never starts fails the test instead of
-    /// hanging it.
-    #[cfg(unix)]
-    fn read_stub_pid(pidfile: &std::path::Path) -> u32 {
-        let deadline = Instant::now() + STUB_LIFETIME / 2;
-        while Instant::now() < deadline {
-            if let Ok(text) = fs::read_to_string(pidfile)
-                && let Ok(pid) = text.trim().parse::<u32>()
-            {
-                return pid;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("stub never published its pid to {}", pidfile.display());
     }
 }
 

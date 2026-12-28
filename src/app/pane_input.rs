@@ -1,5 +1,6 @@
 //! Pane input execution and tracking of input accepted by the writer queue,
-//! and key releases for a program that asked for them (#1176).
+//! key releases for a program that asked for them (#1176) and lines sent to a
+//! program held as they are (#2635, `held_lines`).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -17,6 +18,9 @@ impl App {
         on_ok: Option<String>,
         err_prefix: Option<&'static str>,
     ) {
+        if matches!(input, PaneInput::Held) {
+            return self.send_held_lines();
+        }
         let result = match target {
             PaneTarget::Active => self.runtime.project_mut().pane_tabs.as_mut().map(|tabs| {
                 if let PaneInput::ConfirmedPipe { tab_id, .. } = &input
@@ -56,7 +60,10 @@ impl App {
                     self.track_accepted_pane_input(&input);
                 }
                 if let Some(message) = on_ok {
-                    self.state.flash_info(message);
+                    let held = self.held_as_sent(target);
+                    self.state.flash_info(held.unwrap_or(message));
+                } else if matches!(target, PaneTarget::Active) {
+                    self.say_held_without_room();
                 }
             }
             Some(Err(error)) => {
@@ -67,10 +74,25 @@ impl App {
         }
     }
 
+    /// What to say of input just sent to `target` that its program hasn't got
+    /// yet, held behind lines that wait or till the program is ready.
+    fn held_as_sent(&self, target: PaneTarget) -> Option<String> {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let pane = tabs.filter(|_| matches!(target, PaneTarget::Active))?;
+        if let Some(held) = pane.active().lines_held() {
+            return Some(format!("held for the tab's program, {held} in all"));
+        }
+        let holds = pane.active().holds_input();
+        holds.then(|| "held for the tab's program, till it is ready".into())
+    }
+
     /// A key let go goes where its press would have: to the pane in front, for
     /// a program that asked for releases (kitty flag 2); anywhere else it is
     /// dropped. `Pane::send_key` drops it for a program that didn't ask.
     pub(super) fn handle_key_release(&mut self, key: KeyEvent) -> Vec<Effect> {
+        if self.held_answer_let_go(key) {
+            return Vec::new();
+        }
         // The last key of a chord that just focused the pane is spyc's.
         if self
             .view
@@ -131,8 +153,13 @@ impl App {
     }
 
     /// Whether the active tab or an open top overlay holds a program that
-    /// asked for key repeats and releases, whatever has focus.
+    /// asked for key repeats and releases, whatever has focus; or spyc wants
+    /// them itself, to tell the answer to its question from that key held
+    /// (`key_dispatch/held_answer.rs`).
     pub(super) fn key_releases_wanted(&self) -> bool {
+        if self.asks_to_connect() || self.view.held_answer.is_some() {
+            return true;
+        }
         let project = self.runtime.project();
         let tab = project
             .pane_tabs

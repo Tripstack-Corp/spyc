@@ -141,6 +141,7 @@ fn forget_agent(info: &mut TabInfo) {
     info.last_report_ignored = None;
     info.turn_open = false;
     info.held_waiting = None;
+    info.questions.clear();
     info.recent_hook_events.clear();
     info.scrape_status = None;
     info.scrape_dirty = false;
@@ -151,6 +152,7 @@ fn forget_agent(info: &mut TabInfo) {
     info.later.heard();
     info.live_session_id = None;
     info.statusline = None;
+    info.esc = crate::pane::tabs::EscWatch::default();
     info.claude_credential = None;
     info.codex_session_id = None;
     info.codex_home = None;

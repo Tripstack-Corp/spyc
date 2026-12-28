@@ -12,7 +12,58 @@ fn letters(line: &Line<'_>) -> usize {
     chars.filter(|c| c.is_alphanumeric()).count()
 }
 
+/// A place in a markdown page that holds at every width.
+#[derive(Clone, Copy)]
+pub(super) struct InSection {
+    /// The heading it is under, if there is one above it.
+    heading: Option<usize>,
+    /// The letters between that and it.
+    letters: usize,
+    /// The blank lines it starts with.
+    blank: usize,
+}
+
 impl PagerView {
+    /// Where the top row is in its section. It reads that section alone.
+    pub(super) fn place_in_section(&self) -> InSection {
+        let top = self.unfolded_index(self.scroll);
+        let heading = self.section_at_the_top();
+        let (letters, blank) = self.md_fold.as_ref().map_or((0, 0), |fold| {
+            let from = heading.map_or(0, |h| fold.headings[h].line);
+            let top = top.min(fold.lines.len());
+            let above = fold.lines[from..top].iter().map(letters).sum();
+            let below = fold.lines[top..].iter().take(20);
+            (above, below.take_while(|l| letters(l) == 0).count())
+        });
+        InSection {
+            heading,
+            letters,
+            blank,
+        }
+    }
+
+    /// The unfolded line that `place` is on now.
+    pub(super) fn line_at(&self, place: InSection) -> usize {
+        let Some(fold) = self.md_fold.as_ref() else {
+            return 0;
+        };
+        let line_of = |h: usize| fold.headings.get(h).map(|h| h.line);
+        let from = place.heading.and_then(line_of).unwrap_or(0);
+        let next = line_of(place.heading.map_or(0, |h| h + 1));
+        let end = next.unwrap_or(fold.lines.len());
+        let mut seen = 0;
+        let holds_it = |line: &Line<'static>| {
+            seen += letters(line);
+            seen > place.letters
+        };
+        let section = &fold.lines[from..end];
+        let line = section.iter().position(holds_it);
+        let line = line.unwrap_or(section.len());
+        // The blank lines that were above it, as far as they are here too.
+        let above = section[..line].iter().rev().take(place.blank);
+        from + line - above.take_while(|l| letters(l) == 0).count()
+    }
+
     /// Scroll to the place `old` was at, `old` being the same page laid out for
     /// another width: the line that holds what its top line began with. A page
     /// that showed its markdown source goes on showing it.

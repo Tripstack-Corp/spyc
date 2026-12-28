@@ -555,7 +555,7 @@ fn a_failed_read_leaves_its_error_on_screen() {
         // "reading zip <path>", so the wording overlaps the progress message and
         // only the kind distinguishes them.
         assert!(
-            flash.text.contains("Could not find EOCD"),
+            flash.text.contains("it is damaged or cut short"),
             "and it still names the cause: {}",
             flash.text
         );
@@ -652,11 +652,16 @@ fn entering_an_archive_being_read_joins_the_read() {
 fn entering_a_nested_archive_being_read_joins_the_read() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
-        let dir = tmp.path().to_path_buf();
+        let _cwd = CwdGuard;
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let staged = dir.join("inner.zip");
         build_zip(&staged);
-        let at = dir.join("outer.zip").join("inner.zip");
+        let outer = dir.join("outer.zip");
+        super::navigation::build_nested_zip(&outer);
+        let at = outer.join("bundle.zip");
         let mut app = App::test_app(dir);
+        let reading = app.request_mount(&outer, false);
+        settle(&mut app, reading);
         let first = app.request_nested_mount(&at, &staged, None);
         assert!(starts_a_read(&first), "{first:?}");
         let second = app.request_nested_mount(&at, &staged, None);

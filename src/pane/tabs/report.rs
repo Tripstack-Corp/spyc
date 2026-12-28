@@ -2,6 +2,7 @@
 //! view ([`Away`]).
 
 use super::AgentActivity;
+use crate::agent::status_hook::asks_itself;
 
 /// Why a previously live [`ReportedStatus`] yielded before its TTL backstop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +65,12 @@ pub struct ReportedStatus {
     /// A `waiting` report has absorbed the hook `done` that ended the turn
     /// which reported it (`agent::waiting::meet`).
     pub turn_end_absorbed: bool,
+    /// The prompt whose turn it is about, when Claude Code's hook or session
+    /// file named one.
+    pub prompt: Option<String>,
+    /// Read from the session file (`agent::turn_facts`), this long after the
+    /// time its line bears. For the diagnostics.
+    pub file_lag: Option<std::time::Duration>,
 }
 
 impl ReportedStatus {
@@ -84,6 +91,8 @@ impl ReportedStatus {
             blocked_on: None,
             blocked_detail: None,
             turn_end_absorbed: false,
+            prompt: None,
+            file_lag: None,
         }
     }
 
@@ -128,5 +137,34 @@ impl ReportedStatus {
     ) -> bool {
         self.working_quiet_expiry(last_output_at, kind)
             .is_some_and(|exp| now >= exp)
+    }
+}
+
+impl super::TabInfo {
+    /// Count the question `report` asks beside those still open. A
+    /// `Notification` is about one asked before it. Any other report ends them
+    /// all, and a key that took the live report off settled them.
+    pub(super) fn note_question(
+        &mut self,
+        report: &ReportedStatus,
+        event: Option<&crate::agent::status_hook::StatusHookEvent>,
+        facts: Option<&crate::agent::turn_facts::TurnFacts>,
+    ) {
+        let blocked = |r: &ReportedStatus| r.status == AgentActivity::Blocked;
+        if !blocked(report) {
+            self.questions.clear();
+            return;
+        }
+        if !self.reported.as_ref().is_some_and(blocked) {
+            self.questions.settle();
+        }
+        if event.is_none_or(|e| e.hook_event_name != "Notification") {
+            let call = event.and_then(|event| event.call.clone());
+            let tool = event.and_then(|event| event.tool_name.as_deref());
+            // A form or a plan can run two hooks for its one call.
+            if !(tool.is_some_and(asks_itself) && self.questions.has(call.as_ref())) {
+                self.questions.ask(call, facts);
+            }
+        }
     }
 }

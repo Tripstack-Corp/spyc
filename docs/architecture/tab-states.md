@@ -18,7 +18,7 @@ are about a tab in a jar on this machine.
 |---|---|---|---|
 | 1 | Kept, unopened | no tab; session info (`Space s`) names it | `SavedTab::unopened`, held as a `DeferredTab` |
 | 2 | Not started | `[not started]` and why | a stand-in ended as `Lost::Unstarted`: held for its prompt (`held_for_its_prompt`), held by a copy of its session (`copy_of`), or its start ran nothing |
-| 3 | Starting | "Starting this tab's jar…" | `Pane::starting`, no jar named |
+| 3 | Starting | "Starting this tab's jar…", and `[input held]` once something is typed | `Pane::starting`, no jar named |
 | 4 | Running | its agent's dot | a jar that answers, no exit |
 | 5 | Not answering | `[not answering]` | 4, and `PtyHost::jar_silent` |
 | 6 | Stopped by `^z` | 💤 | 4, and `TabInfo::suspended` |
@@ -70,9 +70,12 @@ press. "Silent" means that no question comes first.
   (`TabEntry::awaits_its_conversation`). The next spyc would find it saved in a
   conversation it was never given. A tab still starting is waited for until
   12 s after its restore, so one whose jar never starts holds nothing up for
-  good.
+  good. A Claude made a task in that time is typed nothing until it is a tab
+  again, which may be never, so it holds up no handover: spyc says on the
+  terminal and in the event log which `/resume` to type
+  (`session_restore/resumes.rs`).
 - **Input a program hasn't read** makes `^d` and `:upgrade` ask first
-  (`App::unread_input`), what spyc holds for a tab in 7 included.
+  (`App::unread_input`), what spyc holds for a tab in 3, 7 or 8 included.
 - **A `^d` or `:upgrade` that waits** (`app/detach/start_wait.rs`) gives up
   after 60 s, or at `Esc` or `^c`. A closed tab's start is waited for too.
 - **`:detach project`, `:detach tab` and `:attach`** let a tab go as `^d`
@@ -90,7 +93,9 @@ The save says what a tab's program was at in `SavedTab::program_state`, from
 `Pane::program_state`. A crash leaves the last save, and it is read with the
 marks of the starts made since (`state::sessions::started_since`, SPYC-TRAP
 `restart-read-with-marks`). After a crash the programs run on in their jars.
-A closed project opened again (`Space j`) comes back as after a quit.
+A closed project opened again (`Space j`) comes back as after a quit. A tab
+that was starting as the project closed is then what its start began
+(`ClosedStart`), and the project isn't opened before that is known.
 
 | # | Saved as | `spyc -r` after a quit or a crash | After a handover |
 |---|---|---|---|
@@ -141,12 +146,12 @@ refused.
 | the start fails | 3, 7 or 8 to 2, 11, 12, 13 or 14 | `failed_start` |
 | `^a R` | 2 to 14, to 8 or 3 | `restart_tab_now`; `restart_claude_tab` for `:hooks on!` |
 | the restart's kill | 8 to told | `end_held` |
-| the program ends | 4, 5 or 6 to 9 or 10 | `try_harvest_exit_status`; its label, `mark_exited` |
+| the program ends | 4, 5 or 6 to 9 or 10 | `try_harvest_exit_status`; its label, `mark_exited`. A task's end is seen the same, where the tab it was had read it (`PtyHost::drain`) |
 | the jar goes, no exit seen | 4, 5 or 6 to 14 | `src/pane/jar/link.rs` |
-| `^z` | 4 to 6 and back | `toggle_pane_suspend`, then `Effect::SignalPane`, which puts the mark back when the signal fails |
-| the jar ends the lease | 4, 5 or 6 to 7 | `retake_lapsed_tabs` |
+| `^z` | 4 to 6 and back | `toggle_pane_suspend`, then `Effect::SignalPane`, which puts the mark back when the signal fails. One that went with its lease is mended as the tab lands, and spyc says so: the mark is then as the program is (`App::settle_stopped_programs`) |
+| the jar ends the lease | 4, 5 or 6 to 7 | `retake_lapsed_tabs`; on another host, any end of the connection, `retake_lost_tabs` |
 | a message of a kind spyc doesn't know | 4 to 13 | SPYC-TRAP `jar-client-rule` |
-| `^a x` | 2 to 14, to 15 | `drop_active_tab`; a start no tab waits for, `end_unwanted_start` |
+| `^a x` | 2 to 14, to 15 | `drop_active_tab`; a start no tab waits for, `end_unwanted_start`. With the lease over and not yet seen, the program is ended in its jar all the same, or named with it (`PtyHost::let_go_by`) |
 | `:q` | any, to gone | `end_session`, `end_starts_in_flight`, `see_closes_out` |
 | `^d` | any, to 16 | `prepare_handover`, `apply_handover_starts`, `hand_over` |
 | `:upgrade` in place | any, to 16 | `upgrade`, `hand_over` |
@@ -160,13 +165,23 @@ refused.
 - **An ended tab starts again after a quit, and not after a handover.** A quit
   is followed by a session started again. A handover is one session going on,
   and would run a finished command a second time.
-- **Keys typed into 3 are dropped, and into 7 are kept.** In 7 they were typed
-  for a program that is there, and they go to it once the tab is back. In 3
-  they would reach a program that has since drawn a prompt they weren't typed
-  for.
+- **Keys typed into 3, 7 and 8 are held for the tab's program**, and go to it
+  once it is there, in order and once (`pane::send`). In 7 they were typed for
+  a program that runs. In 3 and 8 they wait on after the tab lands, until the
+  program says how it wants its input, a `/resume` spyc still has to type has
+  gone, or the wait ends (`pane::early`). Lines pasted at a shell or an agent
+  never go by that end, only marked or by `^a >` (`pane::held_paste`), and a due
+  `/resume` goes before all of it. `^c` there drops what was typed
+  before it and goes on to the program. A start that starts nothing, `^a x`,
+  `^a R` and a program that ends without them drop them, and spyc says how
+  many (`pane_starts::typed`). A start spyc makes again itself, without a jar,
+  keeps them. When the link to a remote tab drops first, they count as input
+  that didn't get there. No save carries them.
+- **The other states without a program hold nothing.** What is typed at 2 or
+  11 to 14 was typed at what spyc says there, not at a program to come.
 - **The save doesn't say that a program is stopped.** The jar is told before
-  the signal goes, and a spyc that takes the tab back asks the jar
-  (`App::settle_stopped_programs`).
+  the signal goes, and a spyc that takes the tab back asks the jar, then the
+  program itself (`App::settle_stopped_programs`).
 
 ## What can't be
 
@@ -176,7 +191,7 @@ refused.
 | two spycs that own one jar | a jar has one owner (SPYC-TRAP `one-restore-adopts`) |
 | a copy of a session that takes the original's jar | `comes_back` takes none back for a copy |
 | a start that runs on after its tab closed | `end_unwanted_start` ends it as it lands, `end_closed_tabs_starts` before a handover |
-| `/resume` typed into a conversation taken back | `settle_landed_tab` drops it for a program that spyc didn't start |
+| `/resume` typed into a conversation taken back | `resumes::settle` drops it for a program that another spyc left. One this spyc had and took back still gets its own |
 | a tab stopped while it starts | `toggle_pane_suspend` refuses with no process to stop |
 | a shell tab in 6 | `^z` in a shell tab goes to the shell |
 | an ended tab shown stopped | `mark_exited` clears the mark once the end is seen. 13 and 14 keep it, as the program may still be there |
@@ -204,8 +219,12 @@ tab whatever its pane shows (SPYC-TRAP `remote-never-local`).
 - `^a R`, `^a x` and `:q` ask in every state where its program may still run
   on that host, 11 to 14 included (`asked_to_restart_far`, `asked_to_end_far`,
   `may_run_unseen_on`).
-- A tab that waits for its host holds up no handover (`waits_for_its_host`):
-  the next spyc asks the host for it.
+- Its connection's end, whatever ended it, takes it from 4, 5 or 6 to 7, and it stays
+  there until its host answers, `[host away]` on its label while the host can't be
+  reached (`retake_lost_tabs`, `Why::Back`). From 7 it goes to 4, to 13 when
+  another has its program, or to 10 when it has ended. Nothing is started.
+- A tab that waits for its host holds up no handover (`waits_for_its_host`), and no
+  quit (`close_far_tabs`): the next spyc asks the host for it.
 - The save names the host and no jar, process or program of this machine.
   `restore_far_tab` brings it back from what the host says.
 - [Remote hosts](remote.md) has the rest.

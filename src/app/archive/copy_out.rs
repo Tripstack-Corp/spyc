@@ -6,21 +6,22 @@
 //!
 //! A copy that leaves something out says what, and is one that failed: no count
 //! has a folder that isn't whole.
+//!
+//! It reads the archive at its path all the while, so spyc doesn't move or remove one
+//! that a copy still runs out of ([`CopiesOut`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 use super::sibling_of;
 use crate::app::file_ops::copying::run_copy;
-use crate::app::file_ops::{FileOp, FileOutcome, run_file_op};
+use crate::app::file_ops::{FileOp, FileOutcome, Skips, run_file_op};
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
 use crate::archive::read::take_out::take_out;
-use crate::archive::taking::{Left, Taking, is_in, taking};
+use crate::archive::taking::{Taking, is_in, taking};
 use crate::state::private;
-
-/// The most files a message names.
-const NAMED: usize = 3;
 
 #[derive(Debug)]
 pub struct CopyOut {
@@ -32,7 +33,8 @@ pub struct CopyOut {
 /// What of it is in one archive.
 #[derive(Debug)]
 struct FromMount {
-    archive: PathBuf,
+    /// Held until the copy ends, by which [`CopiesOut`] knows that it runs.
+    archive: Arc<Path>,
     origin: Origin,
     staging: PathBuf,
     out: Out,
@@ -56,6 +58,23 @@ struct Out(PathBuf);
 impl Drop for Out {
     fn drop(&mut self) {
         let _ = private::remove_tree(&self.0);
+    }
+}
+
+/// The archives that copies out are of. One whose copy ended, or never ran, is dead.
+#[derive(Debug, Default)]
+pub struct CopiesOut(Vec<Weak<Path>>);
+
+impl CopiesOut {
+    fn add(&mut self, archive: &Arc<Path>) {
+        self.0.retain(|of| of.strong_count() > 0);
+        self.0.push(Arc::downgrade(archive));
+    }
+
+    /// An archive that `is_meant` and that a copy still runs out of.
+    pub(super) fn running(&self, is_meant: impl Fn(&Path) -> bool) -> Option<Arc<Path>> {
+        let mut running = self.0.iter().filter_map(Weak::upgrade);
+        running.find(|archive| is_meant(archive))
     }
 }
 
@@ -83,16 +102,17 @@ impl App {
                 continue;
             }
             from.push(FromMount {
-                archive: mount.archive().to_path_buf(),
+                archive: Arc::from(mount.archive()),
                 origin: Origin::of(&mount.index),
                 staging: staging.clone(),
                 out: Out(sibling_of(staging, "out").expect("a staging tree has a name")),
                 rows: vec![row],
             });
         }
-        // A spyc that quits in the middle of it removes them.
         for from in &from {
+            // A spyc that quits in the middle of it removes them.
             self.state.mounts.defer_cleanup(from.out.0.clone());
+            self.runtime.archive_shared.copied_out.add(&from.archive);
         }
         Effect::FileOp(FileOp::CopyOut(Box::new(CopyOut { op, from })))
     }
@@ -119,13 +139,19 @@ impl CopyOut {
         }
         let rows: Vec<&Row> = from.iter().flat_map(|from| &from.rows).collect();
         // They come from the archives too, which a link there may lead to.
-        let archives: Vec<&Path> = from.iter().map(|from| from.archive.as_path()).collect();
+        let archives: Vec<&Path> = from.iter().map(|from| &*from.archive).collect();
         let mut outcome = run_copy(of_what_was_made(op, &made, &rows), &archives);
         if let FileOutcome::Copied {
-            result, arrived, ..
+            result,
+            arrived,
+            skips,
+            ..
         }
         | FileOutcome::RenamedEach {
-            result, arrived, ..
+            result,
+            arrived,
+            skips,
+            ..
         } = &mut outcome
         {
             *arrived = as_they_were_named(std::mem::take(arrived), &made, &rows);
@@ -136,12 +162,24 @@ impl CopyOut {
                     e.replace(&made, &from.archive.display().to_string())
                 })
             });
-            *result = match (failed, what_was_left(&rows)) {
-                (Some(e), Some(left)) => Err(format!("{e}; {left}")),
-                (failed, left) => failed.or(left).map_or(Ok(()), Err),
+            let unsure = rows.iter().find_map(|row| row.taking.unsure);
+            let unsure = unsure.map(|why| format!("some of it may be missing: {why}"));
+            *result = match (failed, unsure) {
+                (Some(e), Some(unsure)) => Err(format!("{e}; {unsure}")),
+                (failed, unsure) => failed.or(unsure).map_or(Ok(()), Err),
             };
+            *skips = std::mem::take(skips).named(|path| {
+                let its = |from: &FromMount| {
+                    let at = path.strip_prefix(&from.out.0).ok()?;
+                    Some(from.archive.join(at))
+                };
+                let its = from.iter().find_map(its);
+                its.unwrap_or_else(|| path.to_path_buf())
+            });
+            skips.of = rows.iter().map(|row| row.files).sum();
+            skips.left = (rows.iter().flat_map(|row| &row.taking.left).cloned()).collect();
         }
-        outcome
+        outcome.with_skips_said()
     }
 }
 
@@ -200,50 +238,17 @@ fn not_done(op: FileOp, why: String) -> FileOutcome {
             count: paths.len(),
             dest,
             arrived: Vec::new(),
+            skips: Skips::default(),
             result: Err(why),
         },
         FileOp::RenameEach { pairs, is_move } => FileOutcome::RenamedEach {
             count: pairs.len(),
             is_move,
             arrived: Vec::new(),
+            skips: Skips::default(),
             result: Err(why),
         },
         _ => FileOutcome::Stopped(why),
-    }
-}
-
-/// What the copy is without, in words: `None` when that is nothing.
-fn what_was_left(rows: &[&Row]) -> Option<String> {
-    let files: usize = rows.iter().map(|row| row.files).sum();
-    let left: Vec<&Left> = rows.iter().flat_map(|row| &row.taking.left).collect();
-    let name = |left: &Left| spyc_jar::clean::shown_path(&left.at, 60);
-    let left = match &left[..] {
-        [] => None,
-        [one] if files == 1 => Some(format!("{} not copied: {}", name(one), one.why)),
-        all => {
-            let mut names: Vec<String> = (all.iter().take(NAMED))
-                .map(|left| format!("{} ({})", name(left), left.why))
-                .collect();
-            if all.len() > NAMED {
-                names.push(format!("{} more", all.len() - NAMED));
-            }
-            let last = names.pop().unwrap_or_default();
-            let names = if names.is_empty() {
-                last
-            } else {
-                format!("{} and {last}", names.join(", "))
-            };
-            Some(format!(
-                "{} of {files} files not copied: {names}",
-                all.len()
-            ))
-        }
-    };
-    let unsure = rows.iter().find_map(|row| row.taking.unsure);
-    let unsure = unsure.map(|why| format!("some of it may be missing: {why}"));
-    match (left, unsure) {
-        (Some(left), Some(unsure)) => Some(format!("{left}; {unsure}")),
-        (left, unsure) => left.or(unsure),
     }
 }
 
@@ -254,7 +259,7 @@ impl FromMount {
             .flat_map(|row| std::mem::take(&mut row.taking.pieces))
             .collect();
         let mut left = Vec::new();
-        take_out(
+        let taken = take_out(
             &mut self.origin,
             &self.staging,
             &self.out.0,
@@ -262,14 +267,21 @@ impl FromMount {
             &mut left,
         )?;
         for row in &mut self.rows {
+            // What is at the place of one that isn't there may be another's.
+            let gone = left.iter().any(|left| left.at == row.shown)
+                || taken.iter().any(|folder| is_in(&row.shown, folder));
             let at = self.out.0.join(&row.shown);
-            if private::look(&at).is_ok() {
+            if !gone && private::look(&at).is_ok() {
                 made.insert(row.source.clone(), at);
             }
         }
         for row in &mut self.rows {
             let its = left.iter().filter(|left| is_in(&left.at, &row.shown));
             row.taking.left.extend(its.cloned());
+            // An empty one is named itself, so it counts.
+            let named = |folder: &&String| left.iter().any(|left| left.at == **folder);
+            let its = taken.iter().filter(|folder| is_in(folder, &row.shown));
+            row.files += its.filter(named).count();
         }
         Ok(())
     }

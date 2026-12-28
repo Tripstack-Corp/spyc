@@ -103,6 +103,9 @@ fn state_after(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> State {
             settle(on);
             type_keys(on, keys, settle);
         }
+        if keys.contains('M') {
+            on.land();
+        }
         if keys.contains(['y', 'p', '+']) {
             for _ in 0..20 {
                 std::thread::sleep(Duration::from_millis(20));

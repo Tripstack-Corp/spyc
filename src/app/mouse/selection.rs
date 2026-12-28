@@ -16,6 +16,7 @@ use super::super::Effect;
 use super::super::pager_handler::PagerSlot;
 use super::route::clamp_to_area;
 use super::{ChromeSelection, ListSelection, MouseDragTarget};
+use crate::ui::pager::below::Copied;
 
 impl super::super::App {
     /// An owned drag keeps its press, motion and release on the same surface.
@@ -53,6 +54,10 @@ impl super::super::App {
                         MouseDragTarget::Pane => self.extend_pane_selection(ev),
                         MouseDragTarget::Chrome => self.extend_chrome_selection(ev),
                         MouseDragTarget::Project => self.extend_project_drag(ev),
+                        MouseDragTarget::OutlineEdge(slot) => {
+                            self.drag_outline_edge(ev, slot);
+                            Vec::new()
+                        }
                     });
                 }
                 MouseEventKind::Up(MouseButton::Left) => {
@@ -62,6 +67,10 @@ impl super::super::App {
                         MouseDragTarget::Pane => self.finish_pane_selection(ev),
                         MouseDragTarget::Chrome => self.finish_chrome_selection(ev),
                         MouseDragTarget::Project => self.finish_project_drag(),
+                        MouseDragTarget::OutlineEdge(_) => {
+                            self.view.mouse_selection = None;
+                            Vec::new()
+                        }
                     });
                 }
                 // Any other button mid-drag abandons the selection rather than
@@ -97,6 +106,9 @@ impl super::super::App {
     /// anchor — and, because claiming is what diverts drags away from the child,
     /// an unclaimed press leaves forwarding exactly as it was.
     pub(super) fn begin_pager_selection(&mut self, ev: MouseEvent, slot: PagerSlot) -> Vec<Effect> {
+        if self.press_on_outline(ev, slot) {
+            return Vec::new();
+        }
         let Some(view) = self.pager_in_slot_mut(slot) else {
             return Vec::new();
         };
@@ -167,6 +179,19 @@ impl super::super::App {
             // A click, not a drag. Drop the zero-width selection so it doesn't
             // linger as a stray highlight, and leave the clipboard alone.
             view.visual = None;
+            return Vec::new();
+        }
+        self.copy_dragged(slot)
+    }
+
+    /// Copy what a drag selected in the pager of `slot`, once all of it has
+    /// come.
+    pub(in crate::app) fn copy_dragged(&mut self, slot: PagerSlot) -> Vec<Effect> {
+        let Some(view) = self.pager_in_slot_mut(slot) else {
+            return Vec::new();
+        };
+        if let Some(asked) = view.copy_waits(Copied::Drag) {
+            self.view.asked_copy = Some(asked);
             return Vec::new();
         }
         // Captured before `visual_yank_text` consumes it (exits visual mode — the
@@ -557,6 +582,7 @@ impl super::super::App {
         };
         crate::ui::list_view::ListView {
             rows: cached,
+            claims: self.view.project().claims_of(side),
             cursor: commander.cursor.index,
             view_top: commander.cursor.view_top,
             empty_marker: false,

@@ -4,7 +4,8 @@
 //! ([`ssh`]), and the bootstrap through it ([`bootstrap`]): the far side's
 //! target and directories, the store entry this build needs there, and the
 //! push of this build's `spyc-jar` and `spyc` when it isn't there. A tab's jar
-//! there is started, and asked after, by [`far_jar`]. Where
+//! there is started, and asked after, by [`far_jar`]. A host that is away is
+//! tried again for all its tabs at once ([`away`]). Where
 //! this build keeps the binaries of the other targets is [`binaries`]'s.
 //!
 //! spyc never reads ssh's configuration or keys: a host is an alias handed
@@ -15,10 +16,12 @@
 //! All of it blocks, so all of it runs on a worker off the loop
 //! (`app::remote_host`); nothing here touches the Model.
 
+mod away;
 pub mod binaries;
 pub mod bootstrap;
 mod control;
 pub mod far_jar;
+pub mod given_up;
 pub mod own_session;
 pub mod ssh;
 pub mod target;
@@ -86,6 +89,28 @@ pub enum Failure {
     NotThisBuild { entry: String, said: String },
     /// The far side said something spyc can't use, or this side failed.
     Other(String),
+}
+
+/// What `ssh` says last when it would have asked for a password, a passphrase
+/// or a host's key and may not (`BatchMode`).
+const WOULD_ASK: [&str; 3] = [
+    "Permission denied (",
+    "Host key verification failed",
+    "Too many authentication failures",
+];
+
+impl Failure {
+    /// Whether `ssh` can't log in without the user: it would ask for
+    /// something, or the login waited for a page the user was to open. Told by
+    /// its words, as its exit is the same for all; words not known here read as
+    /// a host that is away, which is tried again.
+    pub fn would_ask(&self) -> bool {
+        let Self::CantConnect(said) = self else {
+            return false;
+        };
+        WOULD_ASK.iter().any(|asks| said.contains(asks))
+            || (ssh::login_gave_up(said) && said.contains("https://"))
+    }
 }
 
 impl fmt::Display for Failure {

@@ -65,6 +65,13 @@ pub fn in_repo(dir: &Path) -> bool {
     gix::discover(dir).is_ok()
 }
 
+/// The top of the worktree `dir` is in, or the git directory of a bare
+/// repository; `None` in no repository.
+pub fn top_of(dir: &Path) -> Option<PathBuf> {
+    let repo = gix::discover(dir).ok()?;
+    Some(repo.workdir().unwrap_or_else(|| repo.git_dir()).into())
+}
+
 /// The main checkout of the repository whose shared git directory is
 /// `common_dir`, and its folder. `None` for a bare repository.
 fn main_of(common_dir: &Path) -> Option<(gix::Repository, PathBuf)> {
@@ -168,7 +175,8 @@ fn serialize_worktree_mutation() -> std::sync::MutexGuard<'static, ()> {
 /// Create a new worktree under a per-repo `<repo>.worktrees/` dir next to
 /// the working-tree root (`<repo_parent>/<repo>.worktrees/<branch>`): use an
 /// EXISTING branch `<branch>` if present, else create it at `base` (a ref/rev,
-/// typically the repo's default branch), or HEAD when `base` is `None`.
+/// typically the repo's default branch), or HEAD when `base` is `None`. A
+/// `base` that names no commit is an error.
 /// Returns the new worktree's path.
 pub fn add(dir: &Path, branch: &str, base: Option<&str>) -> std::io::Result<PathBuf> {
     #[cfg(test)]
@@ -462,10 +470,24 @@ fn lock_contention_is_transient(e: &gix::Error) -> bool {
         })
 }
 
+/// The commit `rev` names in `repo`, a tag's own commit for a tag.
+fn commit_at(repo: &gix::Repository, rev: &str) -> Option<gix::ObjectId> {
+    let id = repo.rev_parse_single(gix::bstr::BStr::new(rev.as_bytes()));
+    let commit = id.ok()?.object().ok()?.peel_to_commit().ok()?;
+    Some(commit.id)
+}
+
+/// Whether `rev` names a commit in the repository `dir` is in, so that
+/// [`add`] takes it for a base.
+pub fn names_a_commit(dir: &Path, rev: &str) -> bool {
+    gix::discover(dir).is_ok_and(|repo| commit_at(&repo, rev).is_some())
+}
+
 /// Resolve `full_ref` (`refs/heads/<branch>`) to its commit id. If the branch
 /// doesn't exist yet, create it at `base` (a ref/rev — typically the repo's
 /// default branch, so a new worktree starts off the trunk, NOT the asking
-/// column's HEAD), falling back to HEAD when `base` is `None` or unresolvable.
+/// column's HEAD), or at HEAD when `base` is `None`. A `base` that names no
+/// commit is an error naming it, and nothing is created.
 /// `common_dir` is the absolute shared git dir the loose ref is written under.
 fn resolve_or_create_branch(
     repo: &gix::Repository,
@@ -486,14 +508,10 @@ fn resolve_or_create_branch(
     // before writing the loose ref by hand.
     gix::refs::FullName::try_from(full_ref)
         .map_err(|e| std::io::Error::other(format!("invalid branch name '{branch}': {e:#}")))?;
-    // Start the new branch at `base` (the repo's default branch) when given and
-    // resolvable, else the current HEAD — the pre-POLA behaviour, and the
-    // fallback when there's no resolvable default (origin-less / unborn repo).
-    let start_commit = match base.and_then(|b| {
-        repo.rev_parse_single(gix::bstr::BStr::new(b.as_bytes()))
-            .ok()
-    }) {
-        Some(id) => id.detach(),
+    let start_commit = match base {
+        Some(base) => commit_at(repo, base).ok_or_else(|| {
+            std::io::Error::other(format!("base '{base}' names no commit in this repository"))
+        })?,
         None => repo
             .head_id()
             .map_err(|e| std::io::Error::other(format!("resolve HEAD: {e:#}")))?
@@ -931,6 +949,28 @@ mod tests {
             main_tip,
             "new branch must start at the base (main), not the checked-out HEAD"
         );
+    }
+
+    /// A `base` that names no commit is refused by its name, and makes neither
+    /// a branch nor a directory: a mistyped one never starts from HEAD.
+    #[test]
+    fn a_base_that_names_no_commit_is_refused() {
+        let (_tmp, main) = init_repo();
+        for base in ["mian", "main:f.txt"] {
+            let refused = add(&main, "wt", Some(base)).expect_err("a wrong base");
+            assert!(refused.to_string().contains(base), "{refused}");
+            assert_eq!(run_git(&main, &["branch", "--list", "wt"]), "", "{base}");
+        }
+        assert!(!main.with_file_name("repo.worktrees").exists());
+    }
+
+    /// An annotated tag is a start point: the branch is at its commit.
+    #[test]
+    fn a_new_branch_starts_at_an_annotated_tags_commit() {
+        let (_tmp, main) = init_repo();
+        run_git(&main, &["tag", "-a", "v1", "-m", "v1", "HEAD~1"]);
+        add(&main, "wt", Some("v1")).expect("a tag is a base");
+        assert_eq!(rev_parse(&main, "wt"), rev_parse(&main, "main~1"));
     }
 
     #[test]

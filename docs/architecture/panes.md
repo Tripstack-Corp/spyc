@@ -313,12 +313,77 @@ replaces knew. A confirmed file-pipe waits in the
 same queue, and a tab taken back again hands what it held, through its
 stand-in, to the next pane.
 
+A shell that has never asked for marks may be about to: one still reading its
+startup file hasn't yet, and the terminal keeps what it is sent, so lines pasted
+then ran one by one (#2635). `pane::held_paste` holds a paste with a line end in
+it from a program that runs what it reads (a shell with no command of its own,
+`ssh`, an agent), and all that is sent after it, until the program asks for
+marks. A program's silence never says that it won't ask, so nothing is concluded
+from a wait: the lines stay until the user sends or drops them. That is no
+question, which would take a key meant for the shell as its answer: the divider
+says what waits, and only spyc's own prefix (`^a >`, `^a Del`) or a click on it
+settles it (`app::held_lines`). Lines that wait go in only while the marks are
+on, and only once the tab's own shell has asked more often than lines were typed
+ahead at it: a shell asks once for each line it reads, and turns the marks off
+again for the command that line runs, which would get the lines.
+
+A shell that has asked before is sent a new paste by its mode of the moment, on
+or off, since it turns marks off for a program it runs. An editor's asking says
+nothing of the shell it was run from, though, and macOS's bash never asks. So
+`pane::who_asked` keeps the process groups seen in front, each above the one
+that ran it, and puts an asking down to the one in front as the output that asks
+was read. The marks are on for that group alone: a lost `ssh` or a killed editor
+leaves them on for a shell that would run marked lines too. A group that runs
+under one that asked is let in with it; once a group is back in front, what was
+above it is forgotten, its asking too, and so is a group that has gone. The
+group is read as output comes, never on a timer. A shell's line typed before it
+ever asked counts against its asking, so that a job behind a bash that never
+asks doesn't answer for it. An asking seen only once it is over lets in what its group runs, not
+the group, until something is sent to that group with the marks on: a wrong hold
+costs a chord, a wrong send runs commands.
+
+A paste can also wait for the jar's replay, and another program is in front by
+the time it goes. So it keeps who it was pasted at, by process group and the
+start of its leader, and goes without marks only to that one, if it is still in
+front and would get a new paste at once. In every other case its lines wait as a
+shell's do, also when nobody can say who was in front: the first program named
+after it may be newer. Until the jar has named one, that is whoever was in front
+as the pane before let go. Lines pasted at a shell wait while something it ran is
+in front, marks or not.
+
+What the pane knows of that, and that the user let the pastes in, is handed on
+with the held input when its tab is taken back; another spyc that takes the jar
+knows what the jar's snapshot and replay show and who is in front. Any other
+program (`cat`, or one `pane::runs_input` doesn't know) gets its paste at once.
+A tab made of a task holds nothing either.
+
+A line longer than a terminal takes while its program reads by the line (1024
+bytes on macOS, 4096 on Linux) would be cut, its Enter lost: so a long paste at a
+shell still in its startup files waits too, till the shell has its terminal raw
+(`pane::long_line`). The terminal is asked as output comes and as something is
+sent, never for a frame and never on a timer.
+
+A tab that is starting holds what is typed in that queue too, as events and
+not bytes: the program's modes, which decide the bytes, are known only once it
+runs, and a tab lands before its program has set any. So the landed pane keeps
+it, each event behind what came before it, until the program asks for kitty
+keys, marked pastes or application cursor keys: a paste of lines waits for the
+marks, and a key only the kitty flags can tell apart (Shift+Enter) for those.
+Sent sooner, it would meet a terminal the program hasn't set up, which turns an
+Enter into a newline. Many programs never ask, so the wait ends by itself, after
+1 s, or 10 s for an agent, such a paste and such a key; what is held then goes
+by the modes in force, as if typed at that moment (`pane::early`). Not lines
+pasted at a program that runs what it reads: those wait on, as above, and wake
+the loop no more. A full input queue is tried again after 20 ms, then ever less
+often, down to every 5 s.
+
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry
 (`CSI = 3 ; 1 u`) only while the active tab or an open top overlay holds a
-program that pushed flag 2, whatever has focus, so the host sends spyc no
-releases otherwise. A release reaching the
+program that pushed flag 2, whatever has focus, or while spyc asks whether to
+connect an agent and while the answer's key is held, so the host sends spyc
+no releases otherwise. A release reaching the
 loop skips `handle_key` and the redraw: `handle_key_release` sends it where its
 press would have gone (the pane in front, never spyc's own prefix, `^z`, a
 stopped tab or the last key of a chord that focused the pane) as its own

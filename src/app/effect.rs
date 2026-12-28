@@ -378,6 +378,7 @@ pub(super) fn clear_blocked_for_input(
     input: &PaneInput,
     recovery: Option<&mut crate::agent::codex_recovery::CodexRecovery>,
 ) {
+    let leaves_insert = super::esc_guard::follow_prompt(info, input);
     if !input.settles_prompt() {
         return;
     }
@@ -392,11 +393,11 @@ pub(super) fn clear_blocked_for_input(
             .as_ref()
             .is_some_and(|report| report.status == status)
     };
-    if !question_waiting
-        && input.interrupts_agent()
-        && reported(info, crate::pane::AgentActivity::Working)
-    {
-        info.reported = None;
+    if input.interrupts_agent() && !leaves_insert {
+        info.esc.interrupted();
+        if !question_waiting && reported(info, crate::pane::AgentActivity::Working) {
+            info.reported = None;
+        }
     }
     // A new prompt takes over from the background work the agent is waiting
     // on. An interrupt does not: it stops nothing that is running in the
@@ -442,6 +443,9 @@ pub enum PaneInput {
     Paste {
         text: String,
     },
+    /// `^a >`: the lines the pane holds until its program asks for paste marks,
+    /// as they are (`app::held_lines`).
+    Held,
     /// Large file content explicitly confirmed for this exact recipient.
     ConfirmedPipe {
         bytes: Vec<u8>,
@@ -461,6 +465,10 @@ impl PaneInput {
         match self {
             Self::Bytes(bytes) => pane.send_bytes(bytes),
             Self::Paste { text } => pane.send_paste(text),
+            Self::Held => {
+                pane.send_held_lines();
+                Ok(())
+            }
             Self::ConfirmedPipe { bytes, .. } => pane.send_confirmed_pipe(std::mem::take(bytes)),
             Self::Key(key) | Self::KeyRelease(key) => pane.send_key(*key),
             Self::Paths(paths) => {
@@ -525,6 +533,7 @@ impl PaneInput {
             },
             Self::Bytes(b) => matches!(b.as_slice(), b"\r" | b"\n" | b"\r\n" | b"\x1b" | b"\x03"),
             Self::KeyRelease(_)
+            | Self::Held
             | Self::Paths(_)
             | Self::Prompt(_)
             | Self::Paste { .. }
@@ -993,6 +1002,7 @@ mod tests {
         assert!(!key(KeyCode::Down).settles_prompt());
         assert!(!PaneInput::Bytes(b"line1\nline2".to_vec()).settles_prompt());
         assert!(!PaneInput::Bytes(b"1".to_vec()).settles_prompt());
+        assert!(!key(KeyCode::Char('3')).settles_prompt());
         // A bare `c` is a letter, not an interrupt — only the modifier makes it one.
         assert!(!key(KeyCode::Char('c')).settles_prompt());
         assert!(!PaneInput::Bytes(b"c".to_vec()).settles_prompt());

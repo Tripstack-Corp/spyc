@@ -36,6 +36,14 @@
 
 use std::path::Path;
 
+// By its path, as a test crate that includes this file by one looks beside it.
+#[path = "test_programs/over_ssh.rs"]
+mod over_ssh;
+pub use over_ssh::{
+    far_side_held, ssh_answering_on_go, ssh_holding_a_start, ssh_holding_its_logins,
+    ssh_silent_while,
+};
+
 /// A program's cap when the test sets none: five minutes.
 pub const CAP_SECS: u32 = 300;
 
@@ -238,6 +246,13 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
     ))
 }
 
+/// Makes `out.raw` once raw, prints `asks` once `go` exists, copies its input to `out`.
+pub fn asks_once_let_and_copies_to(go: &Path, asks: &str, out: &Path) -> String {
+    let (held, out) = (held_until(go), out.display());
+    let asks = format!("stty raw -echo; : > '{out}.raw'; {held}; printf '{asks}' || exit 1");
+    capped(&format!("{asks}; exec cat > '{out}'"))
+}
+
 /// A pane's command that waits for `go` to exist, runs what it says and reads
 /// its input until that ends: what it paints comes once its pane has its size.
 pub fn runs_once_written(go: &Path) -> String {
@@ -298,6 +313,31 @@ pub fn floods_until(stop: &Path, rounds: &Path) -> String {
 /// ends: a kill ends it, or its terminal's end.
 pub fn ignores_hangup() -> String {
     capped("trap '' HUP; while read l; do :; done")
+}
+
+/// A script that notes, in the directory it was run from, its pid at each start
+/// (`pid`), what it was started with (`args.PID`) and each line it reads
+/// (`heard.PID`), and ends on `exit`. With `stubborn` there it ignores the
+/// hangup and runs on until the directory goes. Run as `claude` it asks for
+/// paste marks, as claude does: a paste waits for that.
+pub fn notes_its_starts_and_lines() -> String {
+    // At a hangup the cap goes at once, or a second of it would be left of the
+    // program, its group its own for that.
+    const NOTES: &str =
+        "trap \"kill -KILL -$!; exit 129\" HUP; d=.; case $0 in (*/*) d=${0%/*};; esac
+[ -e \"$d/stubborn\" ] && trap '' HUP
+printf '%s\\n' \"$*\" > \"$d/args.$$\" || exit 1
+: > \"$d/heard.$$\"
+echo $$ >> \"$d/pid\" || exit 1
+e=$(printf '\\033') || exit 1
+case $0 in (*/claude) printf '\\033[?2004h' || exit 1;; esac
+while IFS= read -r l; do
+l=${l#\"${e}[201~\"}; l=${l#\"${e}[200~\"}
+printf '%s\\n' \"$l\" >> \"$d/heard.$$\" || exit 1
+[ \"$l\" = exit ] && { kill -KILL -$!; exit 0; }
+done
+while [ -e \"$d/stubborn\" ]; do sleep 0.2; done";
+    format!("set -m; {CAP_JOB} set +m; {NOTES}")
 }
 
 /// Ignores `SIGTERM` and waits for `go` to exist, then prints `bye` and
@@ -598,35 +638,14 @@ pub fn held_until(go: &Path) -> String {
     )
 }
 
-/// A program on a remote test host's `PATH` in place of a system one
-/// (`tests/common/ssh_host.rs`): capped, it runs `before`, a shell line given the
-/// program's input and output, touches `began`, waits for `go` as
-/// [`gated_jar`] does, and fails, as the step it stood in for.
-pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
+/// A capped stand-in's wait until `go` exists, giving up once `go`'s directory
+/// or the test process has gone.
+fn waits_for(go: &Path) -> String {
     format!(
-        "#!/bin/sh\n{CAP_JOB}\n{before}\n: > '{began}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexit 1\n",
-        began = began.display(),
+        "while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null",
         go = go.display(),
         dir = go.parent().expect("a directory").display(),
         test = std::process::id(),
-    )
-}
-
-/// An `ssh` that runs `ssh`, the first remote tab's start sent through it held
-/// until `go` exists, before anything of it goes; the directory `held` says
-/// that it holds one.
-pub fn ssh_holding_a_start(held: &Path, go: &Path, ssh: &Path) -> String {
-    format!(
-        "#!/bin/sh\ncase \"$*\" in *--detach*) if mkdir '{held}' 2>/dev/null; then\n\
-         {CAP_JOB}\n\
-         while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\n\
-         kill $! 2>/dev/null\n\
-         fi;; esac\nexec '{ssh}' \"$@\"\n",
-        held = held.display(),
-        go = go.display(),
-        dir = go.parent().expect("a directory").display(),
-        test = std::process::id(),
-        ssh = ssh.display(),
     )
 }
 
@@ -634,10 +653,20 @@ pub fn ssh_holding_a_start(held: &Path, go: &Path, ssh: &Path) -> String {
 /// exists, giving up once `go`'s directory or the test process has gone.
 pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
     format!(
-        "#!/bin/sh\n{began}{CAP_JOB}\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
+        "#!/bin/sh\n{began}{CAP_JOB}\n{waits}\nexec '{jar}' \"$@\"\n",
         began = began.map_or_default(|b| format!(": > '{}'\n", b.display())),
-        go = go.display(),
-        dir = go.parent().expect("a directory").display(),
+        waits = waits_for(go),
+        jar = jar.display(),
+    )
+}
+
+/// A `spyc-jar` that runs `jar` once `gate` has gone, stopping before a signal
+/// once the FIFO for it is beside `gate` (`SPYC_JAR_PAUSE`).
+pub fn jar_held_by(gate: &Path, jar: &Path) -> String {
+    format!(
+        "#!/bin/sh\n{CAP_JOB}\nwhile [ -e '{gate}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.01; done\nkill $! 2>/dev/null\nSPYC_JAR_PAUSE=signal-looked SPYC_JAR_PAUSE_DIR='{dir}' exec '{jar}' \"$@\"\n",
+        gate = gate.display(),
+        dir = gate.parent().expect("a directory").display(),
         test = std::process::id(),
         jar = jar.display(),
     )
@@ -655,20 +684,6 @@ pub fn jar_outliving_its_end(told: &Path, jar: &Path) -> String {
         dir = told.parent().expect("a directory").display(),
         test = std::process::id(),
         told = told.display(),
-    )
-}
-
-/// An `ssh` that runs `ssh`, and once it has sent a far start and the start has
-/// answered touches `began` and keeps the answer until `go` exists, giving up
-/// once `go`'s directory or the test process has gone.
-pub fn ssh_answering_on_go(began: &Path, go: &Path, ssh: &Path) -> String {
-    format!(
-        "#!/bin/sh\ncase \"$*\" in *--detach*) ;; *) exec '{ssh}' \"$@\";; esac\n{CAP_JOB}\n'{ssh}' \"$@\"; rc=$?\n: > '{began}'\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexit $rc\n",
-        ssh = ssh.display(),
-        began = began.display(),
-        go = go.display(),
-        dir = go.parent().expect("a directory").display(),
-        test = std::process::id(),
     )
 }
 
@@ -724,6 +739,31 @@ pub fn jar_stopping_its_spyc_once_saved(
     )
 }
 
+/// A `codex` that notes a conversation's start as it starts and makes its file
+/// under `day` at the first prompt, then adds each line it reads to it. The
+/// first to start in `dir` has the first of `ids`, any other the second; each
+/// adds its pid to `started` there.
+pub fn codex_noting_conversations(dir: &Path, day: &Path, ids: [&str; 2]) -> String {
+    format!(
+        r#"#!/bin/sh
+{CAP_JOB}
+at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+if mkdir '{dir}/one' 2>/dev/null; then id={one}; else id={two}; fi
+file='{day}'/rollout-2026-12-01T00-00-00-$id.jsonl
+echo $$ >> '{dir}/started' || exit 1
+while read -r said; do
+  [ -n "$said" ] || continue
+  [ -f "$file" ] || printf '{{"type":"session_meta","payload":{{"id":"%s","cwd":"%s","timestamp":"%s","source":"cli"}}}}\n' "$id" "$(pwd -P)" "$at" > "$file" || exit 1
+  printf '{{"type":"event_msg","payload":{{"type":"user_message","message":"%s"}}}}\n' "$said" >> "$file" || exit 1
+done
+"#,
+        dir = dir.display(),
+        day = day.display(),
+        one = ids[0],
+        two = ids[1],
+    )
+}
+
 /// The start of a `spyc` stand-in for an upgrade: asked its version, which
 /// `:upgrade` does before it goes to it, it answers with a newer one and
 /// ends, noting nothing: the run it notes is the upgrade's.
@@ -761,8 +801,15 @@ pub struct Program {
     pub ends: Ends,
 }
 
-/// One entry of the [`catalog`].
-fn p(name: &'static str, script: String, ends: Ends) -> Program {
+/// An entry of the [`catalog`] that ends soon after its terminal.
+fn term(name: &'static str, script: String) -> Program {
+    let ends = Ends::WithItsTerminal;
+    Program { name, script, ends }
+}
+
+/// One that ends once its test's directory goes.
+fn outlasts(name: &'static str, script: String) -> Program {
+    let ends = Ends::WithItsDirectory;
     Program { name, script, ends }
 }
 
@@ -770,137 +817,117 @@ fn p(name: &'static str, script: String, ends: Ends) -> Program {
 /// and `stop` never made), its script as `sh -c` runs it: a pane's command
 /// is a command line, `sh -c` and all, which `sh -c` runs too.
 pub fn catalog(dir: &Path) -> Vec<Program> {
-    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
     let mut all = vec![
-        p("echoes_lines", echoes_lines(), Term),
-        p("echoes_lines_quietly", echoes_lines_quietly(), Term),
-        p(
+        term("echoes_lines", echoes_lines()),
+        term("echoes_lines_quietly", echoes_lines_quietly()),
+        term(
             "echoes_lines_flooding_on_request",
             echoes_lines_flooding_on_request(),
-            Term,
         ),
-        p(
+        term(
             "prints_lines_then_echoes",
             prints_lines_then_echoes(1_000_000),
-            Term,
         ),
-        p("numbered_lines", numbered_lines(20_000), Term),
-        p(
+        term("numbered_lines", numbered_lines(20_000)),
+        outlasts(
             "prints_lines_held_halfway",
             prints_lines_held_halfway(2000, &go),
-            Dir,
         ),
-        p("echoes_lines_and_size", echoes_lines_and_size(), Term),
-        p("notes_each_size_in", notes_each_size_in(&file), Term),
-        p(
-            "draws_only_at_a_new_size",
-            draws_only_at_a_new_size(dir),
-            Term,
-        ),
-        p("counts_to", counts_to(3000), Term),
-        p("counts_flat_out", counts_flat_out(), Term),
-        p("counts_and_echoes", counts_and_echoes(), Term),
-        p("ticks_and_copies_to", ticks_and_copies_to(&file), Term),
-        p(
+        term("echoes_lines_and_size", echoes_lines_and_size()),
+        term("notes_each_size_in", notes_each_size_in(&file)),
+        term("draws_only_at_a_new_size", draws_only_at_a_new_size(dir)),
+        term("counts_to", counts_to(3000)),
+        term("counts_flat_out", counts_flat_out()),
+        term("counts_and_echoes", counts_and_echoes()),
+        term("ticks_and_copies_to", ticks_and_copies_to(&file)),
+        term(
             "says_lines_from_and_copies_to",
             says_lines_from_and_copies_to(&dir.join("said"), &file),
-            Term,
         ),
-        p(
+        term(
             "says_ready_and_lines_then_copies_to",
             says_ready_and_lines_then_copies_to(200, &file),
-            Term,
         ),
-        p("reads_slowly_to", reads_slowly_to(&file), Term),
-        p(
-            "reads_in_steps_to",
-            reads_in_steps_to(&file, 4096, "0.2"),
-            Term,
-        ),
-        p(
+        term("reads_slowly_to", reads_slowly_to(&file)),
+        term("reads_in_steps_to", reads_in_steps_to(&file, 4096, "0.2")),
+        term(
             "names_the_terminals_it_inherited",
             names_the_terminals_it_inherited(),
-            Term,
         ),
-        p("says_which_it_holds", says_which_it_holds([3, 4]), Term),
-        p("floods_until", floods_until(&stop, &file), Term),
-        p("floods_marked_lines", floods_marked_lines(), Term),
-        p("ignores_hangup", ignores_hangup(), Term),
-        p("outlives_its_terminal", outlives_its_terminal(dir), Dir),
-        p(
+        term("says_which_it_holds", says_which_it_holds([3, 4])),
+        term("floods_until", floods_until(&stop, &file)),
+        term("floods_marked_lines", floods_marked_lines()),
+        term("ignores_hangup", ignores_hangup()),
+        outlasts("outlives_its_terminal", outlives_its_terminal(dir)),
+        outlasts(
             "outlives_its_terminal_noting_pid",
             outlives_its_terminal_noting_pid(&file, dir),
-            Dir,
         ),
-        p(
+        outlasts(
             "outlives_its_terminal_with_a_family",
             outlives_its_terminal_with_a_family(dir),
-            Dir,
         ),
-        p(
+        outlasts(
             "calls_itself",
             calls_itself("\u{202e}kill -9 -1", &file, dir),
-            Dir,
         ),
-        p("ticks_until_told", ticks_until_told(), Term),
-        p("answers_pokes_at", answers_pokes_at(dir, &file), Term),
+        term("ticks_until_told", ticks_until_told()),
+        term("answers_pokes_at", answers_pokes_at(dir, &file)),
         // Typed into a shell, its line ends in the `\r` that enters it.
-        p(
+        term(
             "dots_until_interrupted",
             dots_until_interrupted(Path::new("sh"))
                 .trim_end()
                 .to_string(),
-            Term,
         ),
-        p(
-            "repaints_on_resize_after",
-            repaints_on_resize_after(&go),
-            Term,
-        ),
+        term("repaints_on_resize_after", repaints_on_resize_after(&go)),
     ];
-    all.push(p("held_until", held_until(&go), Dir));
+    all.push(outlasts("held_until", held_until(&go)));
     all.extend(waiting_for_go(dir));
     all.extend(asked_to_end(dir));
     all.extend(letting_go(dir));
     all.extend(leaving_a_job(dir));
     all.extend(jars(dir));
-    all.push(p(
-        "spyc_refusing_all_but_restore",
-        spyc_refusing_all_but_restore(&file),
-        Term,
-    ));
+    all.extend(standing_in(dir));
     all
+}
+
+/// The [`catalog`]'s stand-ins for `spyc` and codex.
+fn standing_in(dir: &Path) -> Vec<Program> {
+    let codex = codex_noting_conversations(dir, dir, ["one", "two"]);
+    let spyc = spyc_refusing_all_but_restore(&dir.join("file"));
+    vec![
+        term("codex_noting_conversations", codex),
+        term("spyc_refusing_all_but_restore", spyc),
+    ]
 }
 
 /// The [`catalog`]'s programs that hold off until `go` exists.
 fn waiting_for_go(dir: &Path) -> Vec<Program> {
-    use Ends::WithItsTerminal as Term;
     let go = dir.join("go");
     let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
+    let asks = asks_once_let_and_copies_to(&go, "asks", &dir.join("file"));
     vec![
-        p("marks_then_waits_for", marks_then_waits_for(&go), Term),
-        p("runs_once_written", runs_once_written(&go), Term),
-        p("waits_then_prints_and_copies_to", copies, Term),
-        p(
-            "drops_enter_until_ready",
-            drops_enter_until_ready(dir),
-            Term,
-        ),
+        term("marks_then_waits_for", marks_then_waits_for(&go)),
+        term("runs_once_written", runs_once_written(&go)),
+        term("waits_then_prints_and_copies_to", copies),
+        term("asks_once_let_and_copies_to", asks),
+        term("drops_enter_until_ready", drops_enter_until_ready(dir)),
     ]
 }
 
 /// The [`catalog`]'s programs that a test asks to end.
 fn asked_to_end(dir: &Path) -> Vec<Program> {
-    use Ends::WithItsTerminal as Term;
     let ignores = ignores_terminate_until(&dir.join("go"));
     let much = prints_much_when_asked_to_end(&dir.join("file"));
     let bye = prints_much_then_bye_on_hangup(3_000_000, &dir.join("go"));
     vec![
-        p("prints_much_then_bye_on_hangup", bye, Term),
-        p("ignores_terminate_until", ignores, Term),
-        p("prints_much_when_asked_to_end", much, Term),
-        p("leaves_a_job_printing", leaves_a_job_printing(dir), Term),
+        term("prints_much_then_bye_on_hangup", bye),
+        term("ignores_terminate_until", ignores),
+        term("prints_much_when_asked_to_end", much),
+        term("notes_its_starts_and_lines", notes_its_starts_and_lines()),
+        term("leaves_a_job_printing", leaves_a_job_printing(dir)),
     ]
 }
 
@@ -908,38 +935,23 @@ fn asked_to_end(dir: &Path) -> Vec<Program> {
 fn letting_go(dir: &Path) -> Vec<Program> {
     let open = drops_a_terminal_that_stays_open(dir, true);
     vec![
-        p(
-            "drops_its_terminal",
-            drops_its_terminal(dir, true),
-            Ends::WithItsDirectory,
-        ),
-        p(
-            "drops_a_terminal_that_stays_open",
-            open,
-            Ends::WithItsDirectory,
-        ),
+        outlasts("drops_its_terminal", drops_its_terminal(dir, true)),
+        outlasts("drops_a_terminal_that_stays_open", open),
     ]
 }
 
 /// The [`catalog`]'s programs that end and leave a job running, their
 /// paths under `dir` as the catalogue's.
 fn leaving_a_job(dir: &Path) -> Vec<Program> {
-    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
     vec![
-        p(
+        term(
             "leaves_a_job_on_its_terminal",
             leaves_a_job_on_its_terminal(),
-            Term,
         ),
-        p(
-            "leaves_a_job_in_its_group",
-            leaves_a_job_in_its_group(dir),
-            Dir,
-        ),
-        p(
+        outlasts("leaves_a_job_in_its_group", leaves_a_job_in_its_group(dir)),
+        outlasts(
             "writes_a_variable_leaving_a_job",
             writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &dir.join("file"), dir),
-            Dir,
         ),
     ]
 }
@@ -947,45 +959,40 @@ fn leaving_a_job(dir: &Path) -> Vec<Program> {
 /// The [`catalog`]'s stand-ins for `spyc-jar` and `ssh`, each running
 /// `/bin/true` as its own, their paths under `dir` as the catalogue's.
 fn jars(dir: &Path) -> Vec<Program> {
-    use Ends::WithItsDirectory as Dir;
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
     let jar = Path::new("/bin/true");
     vec![
-        p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
-        p(
+        outlasts("gated_jar", gated_jar(Some(&file), &go, jar)),
+        outlasts("jar_held_by", jar_held_by(&file, jar)),
+        outlasts(
             "far_side_held",
             far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),
-            Dir,
         ),
-        p(
-            "jar_outliving_its_end",
-            jar_outliving_its_end(&go, jar),
-            Dir,
-        ),
-        p(
+        outlasts("jar_outliving_its_end", jar_outliving_its_end(&go, jar)),
+        outlasts(
             "jar_starting_on_go",
             jar_starting_on_go(&file, &go, dir, jar),
-            Dir,
         ),
-        p(
+        outlasts(
             "jar_numbering_its_starts",
             jar_numbering_its_starts(&file, "true", jar),
-            Dir,
         ),
-        p(
+        outlasts(
             "jar_stopping_its_spyc_once_saved",
             jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar),
-            Dir,
         ),
-        p(
+        outlasts(
             "ssh_holding_a_start",
             ssh_holding_a_start(&dir.join("held"), &go, jar),
-            Dir,
         ),
-        p(
-            "ssh_answering_on_go",
-            ssh_answering_on_go(&file, &go, jar),
-            Dir,
+        outlasts(
+            "ssh_holding_its_logins",
+            ssh_holding_its_logins(&file, &go, jar),
+        ),
+        outlasts("ssh_answering_on_go", ssh_answering_on_go(&file, &go, jar)),
+        outlasts(
+            "ssh_silent_while",
+            ssh_silent_while(&file, &dir.join("asked"), jar),
         ),
     ]
 }

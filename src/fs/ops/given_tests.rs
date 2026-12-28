@@ -3,9 +3,12 @@
 //! it is made when that folder takes no other in it, lets nothing in it be removed or
 //! has a path with no room for more.
 
+use super::apart::meanwhile;
 use super::tests::{NEW, OLD, names, over_another};
 use super::*;
+use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt as _;
+use std::rc::Rc;
 use tempfile::tempdir;
 
 fn mode(path: &Path, mode: u32) {
@@ -93,6 +96,34 @@ fn a_file_goes_to_the_longest_path() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A file made beside its place never has the name it goes to, which would show half of
+/// it there. Every other name of a letter or a digit but `m` is taken, so that name is
+/// drawn half of the time.
+#[test]
+fn a_file_is_never_made_under_the_name_it_goes_to() {
+    let tmp = tempdir().unwrap();
+    let (from, _) = over_another(tmp.path());
+    let dest = deep(tmp.path(), LONGEST - 2);
+    for taken in ('0'..='9').chain('a'..='z').chain('A'..='Z') {
+        if !"nNmM".contains(taken) {
+            fs::write(dest.join(taken.to_string()), "").unwrap();
+        }
+    }
+    let had = names(&dest);
+    let at = dest.join("n");
+    for _ in 0..30 {
+        let seen = Rc::new(Cell::new(None));
+        meanwhile("copy.file-made", {
+            let (at, seen) = (at.clone(), Rc::clone(&seen));
+            move || seen.set(Some(at.exists()))
+        });
+        copy_tree(&from, &at).unwrap();
+        assert_eq!(seen.get(), Some(false), "it was made there");
+        fs::remove_file(&at).unwrap();
+        assert_eq!(names(&dest), had);
+    }
 }
 
 /// One that fails there leaves the old file, and nothing beside it.
@@ -409,6 +440,45 @@ mod on_a_mac {
                         failed.push(format!("{of}, {name}: {new:?}, not {plain:?}"));
                     }
                 }
+            }
+        }
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// The same of one in a folder that the copy makes, its flags too: as the system's
+    /// own copy has it there.
+    #[test]
+    fn a_file_in_a_new_folder_has_what_that_gives() {
+        const TO_BOTH: &[&[&str]] = &[
+            &[],
+            &["everyone allow read,file_inherit,directory_inherit"],
+            &["everyone deny delete,file_inherit,directory_inherit"],
+            &["everyone deny delete_child,file_inherit,directory_inherit"],
+        ];
+        let mut failed = Vec::new();
+        let flags = ["nouchg", "uchg", "hidden"];
+        for ((given, own), flag) in (TO_BOTH.iter())
+            .flat_map(|given| OWN.iter().map(move |own| (given, own)))
+            .flat_map(|both| flags.map(|flag| (both, flag)))
+        {
+            let tmp = tempdir().unwrap();
+            let _let_go = LetGo(tmp.path().to_path_buf());
+            let (from, dest) = over_another(tmp.path());
+            give(&from, own);
+            run("xattr", &["-w", "its.own", "the source's"], &from);
+            run("chflags", &[flag], &from);
+            give(&dest, given);
+            let done = copy_selection_to(&[from.parent().unwrap()], &dest);
+            let new = dest.join("from");
+            fs::copy(&from, new.join("plain")).unwrap();
+            let of = format!("{given:?} {own:?} {flag}");
+            if done.is_err() || names(&new) != ["a.txt", "plain"] {
+                failed.push(format!("{of}: {done:?}, {:?}", names(&new)));
+                continue;
+            }
+            let (it, plain) = (has(&new.join("a.txt")), has(&new.join("plain")));
+            if it != plain {
+                failed.push(format!("{of}: {it:?}, not {plain:?}"));
             }
         }
         assert!(failed.is_empty(), "{}", failed.join("\n"));

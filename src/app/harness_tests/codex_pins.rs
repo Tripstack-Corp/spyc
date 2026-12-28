@@ -2,7 +2,9 @@
 //! a stand-in, and the lines it would write are put in its files by the test.
 
 use super::jar_orphans::crash;
-use super::jar_start::{built_jar, end, eventually, jar_app, land, script, short_dir, tabs};
+use super::jar_start::{
+    built_jar, end, eventually, jar_app, jar_says, land, script, short_dir, tabs,
+};
 use super::restore_prompts::{saved_at, session_of};
 use super::*;
 use crate::app::codex_pin::HomeSnapshot;
@@ -12,12 +14,12 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const MINE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
-const BESIDE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fe";
+pub(super) const MINE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
+pub(super) const BESIDE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fe";
 const THIRD: &str = "019e8b21-9e7c-7553-a118-d1cdada725ff";
 
 /// A directory with a fake codex in it, and the home its files go to.
-struct Place {
+pub(super) struct Place {
     dir: PathBuf,
     home: PathBuf,
     codex: String,
@@ -33,7 +35,7 @@ fn in_a_place(test: impl FnOnce(&Place)) {
 
 /// Run `test` in a place of its own with a spyc that runs its tabs in jars,
 /// as often as it asks for one.
-fn in_jars(test: impl FnOnce(&Place, &dyn Fn() -> App)) {
+pub(super) fn in_jars(test: impl FnOnce(&Place, &dyn Fn() -> App)) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let spyc = || jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -54,7 +56,7 @@ impl Place {
     }
 
     /// A conversation codex keeps, begun at the time given.
-    fn conversation(&self, id: &str, started: &str) -> PathBuf {
+    pub(super) fn conversation(&self, id: &str, started: &str) -> PathBuf {
         let day = self.home.join("sessions/2026/12/01");
         std::fs::create_dir_all(&day).unwrap();
         let path = day.join(format!("rollout-2026-12-01T00-00-00-{id}.jsonl"));
@@ -91,7 +93,7 @@ impl Place {
     }
 
     /// Open a codex tab, the `count`th start, its home known.
-    fn open(&self, app: &mut App, count: usize) {
+    pub(super) fn open(&self, app: &mut App, count: usize) {
         assert!(app.open_pane_tab_in(&self.codex, &self.dir));
         self.starts(count);
         tabs(app).active_info_mut().codex_home = Some(self.home.clone());
@@ -108,16 +110,20 @@ impl Place {
 }
 
 /// Read codex's conversations as the loop does, a few times over.
-fn scan(app: &mut App) {
+pub(super) fn scan(app: &mut App) {
     for _ in 0..3 {
         app.kick_codex_session_scan();
-        app.runtime.codex_pin_pending.wait(Duration::from_secs(5));
+        // Waiting for none would use up the 30 s without output for which a
+        // tab's conversation is looked for.
+        if app.runtime.codexes.scanning {
+            app.runtime.codex_pin_pending.wait(Duration::from_secs(5));
+        }
         app.apply_codex_session_pins();
     }
 }
 
 /// A person going on in a conversation: codex appends to its file.
-fn goes_on(file: &Path) {
+pub(super) fn goes_on(file: &Path) {
     let mut file = std::fs::File::options().append(true).open(file).unwrap();
     let line = serde_json::json!({
         "type": "event_msg", "payload": {"type": "user_message", "message": "on"}
@@ -126,7 +132,7 @@ fn goes_on(file: &Path) {
 }
 
 /// codex notes whole seconds: let the next thing happen in another.
-fn another_second() {
+pub(super) fn another_second() {
     std::thread::sleep(Duration::from_millis(1_200));
 }
 
@@ -139,7 +145,7 @@ fn closes(app: &mut App) {
     app.apply_codex_session_pins();
 }
 
-fn ids(app: &mut App) -> Vec<Option<String>> {
+pub(super) fn ids(app: &mut App) -> Vec<Option<String>> {
     let tabs = tabs(app).tabs().iter();
     tabs.map(|tab| tab.info.codex_session_id.clone()).collect()
 }
@@ -353,7 +359,7 @@ fn a_tab_taken_back_before_its_first_prompt_is_given_what_it_goes_on_in() {
             let mut app = spyc();
             place.open(&mut app, 1);
             land(&mut app);
-            let at_start = jiff::Timestamp::now().to_string();
+            let at_start = at(program_started(&mut app));
             let saved = saved_at(&mut app, 0);
             assert_eq!(saved.agent_session_id, None, "premise: not known");
             crash(app);
@@ -377,6 +383,70 @@ fn a_tab_taken_back_before_its_first_prompt_is_given_what_it_goes_on_in() {
             end(&mut app);
         });
     }
+}
+
+/// Two tabs, one in its conversation and one that waits, as spyc is moved to
+/// another terminal or replaced: the waiting one's first prompt after that
+/// makes the file codex noted the start of as it started. It is that tab's.
+#[test]
+fn a_tab_moved_before_its_first_prompt_is_given_its_own_beside_a_known_one() {
+    in_jars(|place, spyc| {
+        let mut app = spyc();
+        place.open(&mut app, 1);
+        land(&mut app);
+        let first = program_started(&mut app);
+        let mine = place.conversation(MINE, &at(first));
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE)]), "premise");
+        eventually("a later second", || {
+            crate::sysinfo::epoch_secs() > first + 3
+        });
+        place.open(&mut app, 2);
+        land(&mut app);
+        let second = program_started(&mut app);
+        let saved = [saved_at(&mut app, 0), saved_at(&mut app, 1)];
+        let socket = saved[0].jar_socket.clone().unwrap();
+        tabs(&mut app).tabs()[0].pane.host.sever_jar();
+        crash(app);
+        eventually("the first jar hears its owner go", || {
+            jar_says(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+        });
+        another_second();
+
+        let mut app = spyc();
+        app.restore_session(&session_of(&saved));
+        land(&mut app);
+        for tab in 0..2 {
+            tabs(&mut app).switch_to(tab);
+            while !tabs(&mut app).active().adopted() {
+                land(&mut app);
+            }
+        }
+        another_second();
+        goes_on(&mine);
+        place.conversation(BESIDE, &at(second));
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE), Some(BESIDE)]));
+        for tab in 0..2 {
+            tabs(&mut app).switch_to(tab);
+            end(&mut app);
+        }
+    });
+}
+
+/// When the active tab's codex, opened here, notes that it started. Linux
+/// counts a program's start up to a second early, so before its tab's; codex
+/// reads the clock.
+pub(super) fn program_started(app: &mut App) -> u64 {
+    let program = tabs(app).active().host.jar_facts().program();
+    let started = program.expect("premise: its program is known").started;
+    started.max(tabs(app).active_info().agent_epoch_secs())
+}
+
+/// `secs` as codex notes a start.
+pub(super) fn at(secs: u64) -> String {
+    let secs = i64::try_from(secs).unwrap();
+    jiff::Timestamp::from_second(secs).unwrap().to_string()
 }
 
 /// A desk of tabs whose times and files the test sets, `0` being a while ago.
@@ -438,6 +508,7 @@ impl Desk<'_> {
             cwd: self.place.dir.to_string_lossy().into_owned(),
             started_secs,
             mtime_secs,
+            made_secs: None,
         }
     }
 
@@ -449,7 +520,10 @@ impl Desk<'_> {
             pane_ids: panes.map(|tab| tab.info.id.clone()).collect(),
             rollouts: self.files.clone(),
         };
-        self.app.runtime.codex_pin_pending.land(vec![snapshot]);
+        self.app
+            .runtime
+            .codex_pin_pending
+            .land(vec![snapshot].into());
         self.app.apply_codex_session_pins();
         ids(&mut self.app)
     }
@@ -461,7 +535,7 @@ impl Desk<'_> {
     }
 }
 
-fn known(ids: &[Option<&str>]) -> Vec<Option<String>> {
+pub(super) fn known(ids: &[Option<&str>]) -> Vec<Option<String>> {
     ids.iter().map(|id| id.map(str::to_owned)).collect()
 }
 

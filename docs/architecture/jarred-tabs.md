@@ -154,10 +154,12 @@ setting alike: nothing decides what a build does by its version
   nothing after the `CONT`, whoever sends them (`^z`, `:pause`, `:fg`). A take-back
   asks for the word on the thread that asks who turned the kitty flags on, so
   a busy jar holds up no tab, and `App::settle_stopped_programs` marks the
-  tab or task. A spyc killed between the word and the signal, somebody else's
-  `CONT` or an older spyc's, which clears no word, leaves a program that runs shown
-  as stopped: one `^z` mends it. The other order would show a stopped one
-  as running, which takes two, and would let typed keys go to it.
+  tab or task. A jar's `yes` is checked against the program's process group,
+  given 500 ms to stop: a spyc killed between the word and the signal, a
+  connection that ended there, somebody else's `CONT` or an older spyc's, which
+  clears no word, leaves a program that runs. With nothing to check by the word
+  stands. The other order would show a stopped one as running, which takes two
+  `^z`, and would let typed keys go to it.
 - **A `!` capture runs in a jar too** (S2c, `src/app/capture_starts.rs`),
   started off the loop as a tab's is: the capture opens on a stand-in host
   that prints nothing, and the jar's host takes its place when it lands, in
@@ -285,7 +287,12 @@ setting alike: nothing decides what a build does by its version
   its mark says, which such a save therefore never removes
   (`restart-read-with-marks`). So a restore looks for the program named, and
   where none is, nothing can tell what the start began, and it starts nothing
-  (`Earlier::of_saved`). A 3.0.0 spyc refuses both. Only a
+  (`Earlier::of_saved`). A 3.0.0 spyc refuses both. An older save of a tab a
+  later session started again, whose own program has ended, is read with the
+  program the later save names while that runs and the later spyc doesn't, since
+  that save took the start's mark (`started_since::follow_each_other`, #2571).
+  A tab `^a R` gave a new id has no such link once a save has taken its mark: an
+  older save of it in another file starts a second copy. Only a
   file written before the field, which leaves it out, restores a tab naming
   nothing as one that had no program.
   A start names only what it starts (#1792, the owner's option 1, after
@@ -575,9 +582,9 @@ worker makes a jar's `Spec`, which is what makes a launch wait on a jar, and
 `only_a_worker_asks_for_a_tabs_jar` holds every module outside `src/pane` to
 that.
 
-- **What's typed into a starting tab is dropped.** No program runs to read
-  it, and keys held back would reach a program that has since drawn a prompt
-  they weren't typed for.
+- **What's typed into a starting tab is held for its program**, and goes to
+  the pane that lands for that very start or to nobody
+  ([Tab states](tab-states.md#what-is-so-by-choice)).
 - **A tab that never started says why.** Its stand-in ends `[not started]`
   with the error on its screen, and `^a R` starts it again, unless the tab had
   a program whose end wasn't seen (`jar-never-twice`).
@@ -585,8 +592,12 @@ that.
   matched to its tab by id, and `^a R` gives the tab a new one, so the pane
   that lands for a tab no longer there is ended at once, its program with it.
 - **A restore's `/resume` waits for the pane.** Whether the program was taken
-  back is known only when the pane lands: one taken back, or left to another
-  spyc, gets none; one started afresh gets it once its banner settles.
+  back is known only when the pane lands: one another spyc left gets none; one
+  started afresh, or one this spyc had and took back, gets it once its banner
+  settles. An `:upgrade` in place waits for that too, from when the tab's earlier
+  program is known to have ended, its jar still going
+  (`Watch::waits_for_its_jar`, #2763). A Claude not known yet to start again is
+  named instead, with the `/resume` to type if it does.
 - **A tab whose jar ended its lease is taken back** (S2b, decision G). A spyc
   stopped past the jar's deadline finds its connection ended with the jar
   still holding the program; the tab stays `[detached]` on a stand-in while

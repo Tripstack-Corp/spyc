@@ -279,6 +279,7 @@ fn start_jar(
             .create(dir)?;
         socket_dir(dir)?;
     }
+    crate::pause::at("in-session");
     // Before the socket: a jar whose lock is taken is a jar from then on.
     crate::lock::take(&cfg.socket)?;
     // Taking the lock and leaving the starter's session come one right after

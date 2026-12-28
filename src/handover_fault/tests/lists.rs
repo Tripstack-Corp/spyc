@@ -199,6 +199,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/watch.rs",
+        "waits_for_its_jar",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "has_waited_for_its_jar",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
         "saw_exit",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
@@ -220,6 +232,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "keeps",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/tabs.rs",
+        "replace_at",
+        "sever_jar",
+        "severs only a connection whose lease has ended: its jar has let this spyc go already",
     ),
     (
         "src/pane/pty_host/reader.rs",
@@ -349,6 +367,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "colours a pager's lines, in memory",
     ),
     (
+        "src/app/pager_history.rs",
+        "settle_closed_views",
+        false,
+        "drops the text the closed views let go of: no file",
+    ),
+    (
         "src/app/pager_stream.rs",
         "spawn_pager_stream",
         false,
@@ -409,8 +433,8 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "the clipboard helper's output",
     ),
     (
-        "src/clipboard.rs",
-        "spawn_and_pipe",
+        "src/clipboard/helper.rs",
+        "start",
         false,
         "the clipboard helper's input",
     ),
@@ -555,8 +579,8 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
         "src/pane/closes.rs",
         "end_off_loop",
-        false,
-        "ends a closed tab's or capture's program, through its jar if it has one; a jar a handover let go is severed first, so it ends nothing of the session's",
+        true,
+        "ends a closed tab's or capture's program, through its jar if it has one; a jar a handover let go is severed first, so it ends nothing of the session's. The write is the start mark of a jar whose lease ended before the close, saying it is asked (`start_mark::asking`)",
     ),
     (
         "src/pane/closes.rs",
@@ -890,7 +914,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/graveyard.rs",
-        "cascade_entry_to_trash",
+        "unpack_to_trash",
         "a graveyard entry restored into a temporary directory and handed to the trash",
     ),
     (
@@ -1135,7 +1159,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "materialize_telling",
+        "extract",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -1220,6 +1244,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
     (
+        "src/archive/read/take_out.rs",
+        "make_folders",
+        "the folder a copy out of an archive makes its files in",
+    ),
+    (
         "src/fs/ops.rs",
         "remove_tree",
         "the file commander's copy, move, remove or chmod of the user's files",
@@ -1227,6 +1256,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/fs/ops.rs",
         "copy_tree_recursive",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "copy_folder",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
@@ -1265,6 +1299,31 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
+        "src/fs/ops/moved.rs",
+        "file",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/moved.rs",
+        "make_folder",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/moved.rs",
+        "folder",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/moved.rs",
+        "close",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/special.rs",
+        "make_pipe",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
         "src/fs/ops/apart.rs",
         "remove",
         "the folder a copy makes its files in, beside the user's",
@@ -1272,6 +1331,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/fs/ops/apart.rs",
         "for_a_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "given_back",
         "the folder a copy makes its files in, beside the user's",
     ),
     (
@@ -1587,7 +1651,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a unit test's temporary state root, made once per test process",
     ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
-    ("src/skill/mod.rs", "remove_from", "the agent skill's files"),
+    ("src/skill/mod.rs", "remove_in", "the agent skill's files"),
     (
         "src/state/event_log.rs",
         "append",

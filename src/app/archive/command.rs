@@ -4,10 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use super::kept::all_named;
-use super::{clean_effects, differs, display_name};
+use super::{clean_effects, differs, display_name, not_written};
 use crate::app::archive_ops::ArchiveOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
+use crate::archive::ArchiveMount;
 use crate::archive::given::Given;
+use crate::archive::read::print::Origin;
 use crate::mcp_cmd::UnwrittenArchive;
 use crate::ui::{display_width, status::truncate_middle};
 
@@ -52,10 +54,54 @@ impl App {
         }
     }
 
-    /// Whether an archive is mounted inside `archive`, saying which when one is:
-    /// it reads from a staged copy in `archive`'s tree, which unmounting
-    /// `archive`, or the re-read a write of it ends with, deletes.
+    /// Archives that must not be evicted: one a column is standing in, one
+    /// carrying changes the user hasn't written back, or one that an archive inside
+    /// it is being read from. `Mounts::insert` spares one that another open one is
+    /// inside.
+    pub(super) fn protected_archives(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for (_, dir) in self.column_dirs() {
+            if let Some((mount, _)) = self.state.mounts.resolve(&dir) {
+                out.push(mount.archive().to_path_buf());
+            }
+        }
+        out.extend(
+            self.state
+                .mounts
+                .iter()
+                .filter(|m| m.is_dirty())
+                .map(|m| m.archive().to_path_buf()),
+        );
+        // No mount is of an archive while it is read, and one inside another is read
+        // from that one's tree.
+        out.extend(
+            (self.state.mounts.iter())
+                .filter(|m| self.is_reading_in(&m.staging_root))
+                .map(|m| m.archive().to_path_buf()),
+        );
+        out
+    }
+
+    /// Whether an archive inside `archive` is being read, saying so when one is.
+    pub(super) fn refuse_while_read_inside(&mut self, archive: &Path) -> bool {
+        let mount = self.state.mounts.get(archive);
+        if !mount.is_some_and(|m| self.is_reading_in(&m.staging_root)) {
+            return false;
+        }
+        self.state.flash_error(format!(
+            "archive: one inside {} is being read — try again once it has opened",
+            display_name(archive)
+        ));
+        true
+    }
+
+    /// Whether an archive is mounted or being read inside `archive`, saying which
+    /// when one is: it reads from a staged copy in `archive`'s tree, which
+    /// unmounting `archive`, or the re-read a write of it ends with, deletes.
     fn refuse_mounted_inside(&mut self, archive: &Path) -> bool {
+        if self.refuse_while_read_inside(archive) {
+            return true;
+        }
         let Some(staging) = self
             .state
             .mounts
@@ -73,11 +119,27 @@ impl App {
         else {
             return false;
         };
+        // By its path: a rename in this one leaves it where no list shows it.
+        let at = child.strip_prefix(self.state.asked_dir());
         self.state.flash_error(format!(
-            "archive: unmount {} first — it lives inside this one",
-            display_name(&child)
+            "archive: unmount {} first — :cd {}, then :archive unmount",
+            display_name(&child),
+            at.unwrap_or(&child).display()
         ));
         true
+    }
+
+    /// Where a column goes as `archive` is unmounted: the folder it is in, or the
+    /// nearest above that is still there in an outer archive changed since.
+    fn folder_above(&self, archive: &Path) -> Option<PathBuf> {
+        let is_there = |at: &&Path| {
+            let inside = self.state.mounts.resolve(at);
+            inside.is_none_or(|(mount, inner)| {
+                inner.is_empty() || !mount.listing_for(&inner).entries.is_empty()
+            })
+        };
+        let mut above = archive.ancestors().skip(1);
+        above.find(is_there).map(Path::to_path_buf)
     }
 
     /// Throw away an archive's pending changes: the journal *and* the staged copies
@@ -222,7 +284,7 @@ impl App {
                     // The column may be out of it already, by another's doing.
                     let here = self.state.mounts.resolve(&self.state.cur().listing.dir);
                     let inside = here.is_some_and(|(m, _)| m.archive() == archive);
-                    if inside && let Some(parent) = archive.parent().map(Path::to_path_buf) {
+                    if inside && let Some(parent) = self.folder_above(&archive) {
                         self.state
                             .change_dir(&parent, Some(&archive), None, "chdir");
                     }
@@ -369,12 +431,36 @@ impl App {
             self.ask_to_write_first(archive, now, "changed again: ");
             return Vec::new();
         }
-        if let Some(parent) = archive.parent().map(Path::to_path_buf) {
+        if let Some(parent) = self.folder_above(archive) {
             self.state.change_dir(&parent, Some(archive), None, "chdir");
         }
         self.state
             .flash_info("archive: unmounted, changes discarded");
         self.unmount_archive(archive)
+    }
+
+    /// Each archive `mount` is inside, nearest first, for a write to find it where it
+    /// was read. One that isn't open, or that is to lose what `mount` is of, can't
+    /// take the write: the reason.
+    fn archives_around(&self, mount: &ArchiveMount) -> Result<Vec<Origin>, String> {
+        let mut around = Vec::new();
+        let mut inner = mount;
+        while inner.depth > 0 {
+            let source = inner.source();
+            let mut mounts = self.state.mounts.iter();
+            let outer = mounts.find(|m| source.starts_with(&m.staging_root));
+            let name = display_name(inner.archive());
+            let outer = outer.ok_or_else(|| format!("the archive {name} is in was closed"))?;
+            let rel = source.strip_prefix(&outer.staging_root).unwrap_or(source);
+            let entry = outer.placed_at(rel).map(|entry| entry.inner.as_str());
+            if entry.is_some_and(|entry| outer.journal.is_deleted(entry)) {
+                let outer = display_name(outer.archive());
+                return Err(format!("{name} is removed in {outer}, not written yet"));
+            }
+            around.push(Origin::of(&outer.index));
+            inner = outer;
+        }
+        Ok(around)
     }
 
     /// The write-back op for a mount, or `None` when there is nothing to write.
@@ -402,6 +488,7 @@ impl App {
         let prepared = {
             let mount = self.state.mounts.get(archive)?;
             let now = self.staged_now(mount);
+            let within = self.archives_around(mount);
             if !mount.is_dirty() && !differs(&mount.staged, &now) {
                 None
             } else if let Some(why) =
@@ -410,6 +497,8 @@ impl App {
                 // Each edit is refused when it's made; this catches an edit
                 // saved outside spyc, which nothing could refuse.
                 Some(Err(why))
+            } else if let Err(why) = &within {
+                Some(Err(not_written(archive, why)))
             } else {
                 let op = ArchiveOp::Write {
                     steps: crate::archive::plan_repack(
@@ -418,6 +507,7 @@ impl App {
                         &mount.staged,
                         &now,
                     ),
+                    within: within.unwrap_or_default(),
                     index: Box::new(mount.index.clone()),
                     staging_root: mount.staging_root.clone(),
                     opts: crate::archive::write::RepackOptions {

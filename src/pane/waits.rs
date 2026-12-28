@@ -10,6 +10,19 @@ use super::{PtyEvent, WorkerOpts};
 pub(super) const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 impl WorkerOpts {
+    /// The process group in front as `bytes`, parsed next, were read, for output
+    /// that may set a mode: from the jar, or asked of a PTY of spyc's own now.
+    pub(super) fn in_front_of(&self, bytes: &[u8]) -> Option<u32> {
+        if !bytes.contains(&0x1b) {
+            return None;
+        }
+        match (&self.snapshots, &self.front) {
+            (Some(jar), _) => jar.in_front(),
+            (None, Some(front)) => front.group(),
+            (None, None) => None,
+        }
+    }
+
     /// Wait for the next event, or until there is work no output brings: a
     /// snapshot due, or the end of an update `open` too long. With neither the
     /// wait has no end of its own, so a quiet tab wakes nothing (#2610); the

@@ -362,6 +362,9 @@ fn esc_space_in_the_command_prompt_lists_the_commands_run() {
                 "`Esc {key}` lists the `:` history, not the shell's"
             );
             assert_eq!((selected(app), editing(app)), (0, "sort mtime".into()));
+            assert!(title.is_some_and(|t| t.ends_with("Esc close")));
+            press(app, KeyCode::Char('q'));
+            assert!(popup_open(app), "q is the line editor's");
             press(app, KeyCode::Esc);
             assert!(!popup_open(app), "Esc closes it");
         }
@@ -527,4 +530,35 @@ fn r_in_a_prompt_takes_space_and_question_mark_as_text() {
             assert_eq!(prompt.buffer, format!("a{c}"), "r{c}");
         });
     }
+}
+
+/// `!?` lists what was run at `!` and `;` alone: `Enter` runs a line of it, so
+/// a place typed for `c` or `M`, or a name typed for another prompt, isn't
+/// kept there.
+#[test]
+fn the_shells_history_keeps_no_place_or_name_typed_elsewhere() {
+    use PromptKind as K;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir(&dir).unwrap();
+        for (kind, typed, kept) in [
+            (K::ShellCmdCaptured, "echo captured", true),
+            (K::ShellCmd, "echo in front", true),
+            (K::CopyTo, "copied-to", false),
+            (K::MoveTo, "moved-to", false),
+            (K::MakeDir, "made", false),
+            (K::PaneRenameTab, "renamed", false),
+            (K::WorktreeNewBranch, "a-branch", false),
+        ] {
+            // A new one each time: what a prompt opens takes the next keys.
+            let mut app = App::test_app(dir.clone());
+            app.state.mode = Mode::Prompting(Prompt::shell(kind, "> "));
+            type_str(&mut app, typed);
+            press(&mut app, KeyCode::Enter);
+            assert!(matches!(app.state.mode, Mode::Normal), "{typed} was sent");
+            let listed = app.state.history.entries().iter().any(|e| e == typed);
+            assert_eq!(listed, kept, "{typed} in the shell's history");
+        }
+    });
 }

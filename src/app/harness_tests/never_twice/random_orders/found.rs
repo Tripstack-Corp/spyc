@@ -1,0 +1,286 @@
+//! What the random orders found: each the shortest order that broke a promise.
+
+use crate::fork_lock::Fork as _;
+
+use super::moves::Move::{self, *};
+use super::shrink::{holds, play, played};
+use super::world::{Slot, World, wait};
+
+/// A line pasted at a claude waits until it asks for paste marks, and is read
+/// once, also as its tab is taken back or handed over.
+#[test]
+fn a_line_pasted_at_a_claude_is_read_once() {
+    holds(&[OpenClaude, Paste, Type]);
+    holds(&[OpenClaude, Lapse, Paste, Type]);
+    holds(&[OpenClaude, Paste, Upgrade, Paste]);
+}
+
+/// A tab closed after its jar let spyc go and before spyc saw it: its program
+/// runs on with nothing naming it, and the user is told only that the tab closed.
+#[test]
+fn a_tab_closed_as_its_lease_ends_ends_its_program() {
+    holds(&[Open, Lapse, Close]);
+    holds(&[Open, Lapse, CloseProject]);
+}
+
+/// A project closed while a tab of it was starting, then reopened: its save named
+/// no program, so the tab could never be started again, though its start had
+/// ended. It is opened again once what that start began is known.
+#[test]
+fn a_project_closed_as_its_tab_starts_reopens_with_the_tab_running() {
+    holds(&[Hold, Open, CloseProject, Reopen, Release, Reopen]);
+    holds(&[Hold, OpenClaude, CloseProject, Release, Reopen, Detach]);
+    holds(&[
+        Hold,
+        OpenClaude,
+        Close,
+        Release,
+        Hold,
+        OpenClaude,
+        Type,
+        CloseProject,
+        OpenClaude,
+        Reopen,
+        Release,
+        Reopen,
+    ]);
+}
+
+/// `^z` as a tab's jar has let spyc go and before spyc saw it: the signal is lost
+/// with the connection, and the tab taken back is shown stopped as its program
+/// runs.
+#[test]
+fn a_tab_stopped_as_its_lease_ends_is_shown_as_its_program_is() {
+    holds(&[Open, Lapse, CtrlZ]);
+}
+
+/// A tab made a task after its program ended and before spyc saw it: the parser
+/// has taken the end, so the task reads `Running` for good.
+#[test]
+fn a_tab_made_a_task_as_its_program_ends_is_a_task_that_ended() {
+    holds(&[Open, Exits, ToTask]);
+    holds(&[Open, Lapse, ToTask]);
+}
+
+/// A program that ends as its tab is taken back, an upgrade in place just then:
+/// the save has the tab as starting, and the next spyc starts it again.
+#[test]
+fn an_upgrade_as_a_tab_whose_program_has_ended_is_taken_back_starts_nothing() {
+    holds(&[OpenStubborn, Upgrade, Hold, Lapse, Killed, Type, Upgrade]);
+}
+
+/// A claude started again and made a task before its `/resume` was typed: brought
+/// back, it was never typed it, and nothing said so.
+#[test]
+fn a_claude_made_a_task_before_its_resume_is_typed_still_gets_it() {
+    holds(&[
+        OpenClaude,
+        Restart,
+        ToTask,
+        ToPane,
+        ResumeTyped,
+        NextProject,
+    ]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        ToTask,
+        Fg,
+        Bg,
+        ToPane,
+        ResumeTyped,
+        NextProject,
+    ]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        Lapse,
+        ToTask,
+        ToPane,
+        ResumeTyped,
+        NextProject,
+    ]);
+}
+
+/// A claude made a task and a tab again is still in the conversation spyc knew: it
+/// was started fresh by the next `^a R`.
+#[test]
+fn a_claude_that_was_a_task_restarts_in_its_conversation() {
+    holds(&[OpenClaude, Restart, ToTask, ToPane, Restart, ResumeTyped]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        ResumeTyped,
+        ToTask,
+        ToPane,
+        Restart,
+        ResumeTyped,
+    ]);
+}
+
+/// A handover types a task nothing, so it says what to type.
+#[test]
+fn a_handover_says_that_a_task_s_claude_is_still_to_be_resumed() {
+    holds(&[OpenClaude, Restart, ToTask, Upgrade, ToPane, NextProject]);
+    holds(&[
+        OpenClaude,
+        Restart,
+        ToTask,
+        Fg,
+        Upgrade,
+        ToPane,
+        NextProject,
+    ]);
+}
+
+/// A claude started again and waiting for its `/resume`, whose jar let spyc go:
+/// taken back, it was never typed it, and nothing said so.
+#[test]
+fn a_claude_whose_lease_ends_before_its_resume_is_typed_still_gets_it() {
+    holds(&[
+        OpenClaude,
+        Restart,
+        Lapse,
+        NextProject,
+        ResumeTyped,
+        NextProject,
+    ]);
+}
+
+/// A claude restarting as an upgrade in place is asked for: the upgrade waits
+/// until its `/resume` is typed, or the next spyc would find it running and
+/// type it none.
+#[test]
+fn an_upgrade_in_place_waits_for_the_resume_of_a_claude_that_restarts() {
+    holds(&[OpenClaude, Detach, Hold, Restart, Upgrade]);
+}
+
+/// The same for a claude started again as its closed project reopens: its save
+/// names the jar it had, which has gone.
+#[test]
+fn an_upgrade_in_place_waits_for_the_resume_of_a_reopened_claude() {
+    holds(&[OpenClaude, Detach, CloseProject, Hold, Reopen, Upgrade]);
+}
+
+/// An upgrade asked for before a reopened claude's start has looked whether its
+/// old jar has gone: what that start is can't be told yet, so the upgrade goes
+/// ahead and may leave claude outside its conversation.
+const BEFORE_IT_LOOKS: [Move; 7] = [
+    OpenClaude,
+    Detach,
+    LateStart,
+    CloseProject,
+    Hold,
+    Reopen,
+    Upgrade,
+];
+
+/// Then spyc says which tab, and what to type there.
+#[test]
+fn an_upgrade_before_a_reopened_claude_s_start_looks_says_what_to_type() {
+    let played = played(&BEFORE_IT_LOOKS);
+    let named = (played.said.iter()).filter(|s| s.contains("/resume"));
+    // Its label is the path it was run by, in the order's own directory.
+    let named: Vec<_> = named.filter_map(|s| s.split_once("/slot0/")).collect();
+    assert_eq!(named.len(), 1, "{:#?}", played.said);
+    let (tab, said) = named[0];
+    assert!(tab.starts_with("tab /"), "{tab}");
+    assert_eq!(
+        said,
+        "claude may start outside its conversation: if it does, type /resume \
+         c1a0de00-0000-4000-8000-000000000000 there"
+    );
+    assert!(played.broke.is_none(), "{:?}", played.broke);
+}
+
+/// What breaks once `befalls` has been done to that claude's slot.
+fn broke_after(befalls: impl FnOnce(&Slot)) -> String {
+    let mut befalls = Some(befalls);
+    let next = |world: &World, made: usize| {
+        if made < BEFORE_IT_LOOKS.len() {
+            return Some(BEFORE_IT_LOOKS[made]);
+        }
+        let slot = &world.slots[0];
+        befalls.take().map(|befalls| {
+            assert_eq!(slot.adrift, Some(slot.starts().len()), "premise");
+            befalls(slot);
+            NextProject
+        })
+    };
+    play(next).broke.map_or_default(|b| b.promise)
+}
+
+/// What is typed or pasted at a tab before its program can have it goes there in the
+/// end: a paste of lines at a tool that never asks for marks, and a line behind a
+/// `/resume` still to be typed, its jar taken back meanwhile.
+#[test]
+fn what_is_held_for_a_program_goes_to_it_in_the_end() {
+    holds(&[Hold, Open, Paste, Type, Release, Type]);
+    holds(&[OpenClaude, RestartStops, SpycKilled, Lapse, Type]);
+    holds(&[
+        OpenClaude,
+        RestartStops,
+        Hold,
+        SpycKilled,
+        Type,
+        Paste,
+        Release,
+    ]);
+}
+
+/// Such a claude is excused nothing else: not another's conversation, and not a
+/// second program beside it.
+#[test]
+fn a_claude_left_outside_its_conversation_may_be_nothing_worse() {
+    assert_eq!(broke_after(|_| {}), "", "premise: it is excused");
+    let other = broke_after(|slot| {
+        let heard = format!("heard.{}", slot.runs().unwrap());
+        let line = format!("/resume {}\n", Slot::conversation(1));
+        crate::fork_lock::append_file(slot.dir.join(heard), line).unwrap();
+    });
+    assert_eq!(other, "no other conversation");
+    let mut second = None;
+    let beside = broke_after(|slot| {
+        let started = slot.starts().len();
+        let child = std::process::Command::new(slot.dir.join("claude"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .fork_spawn();
+        second = Some(child.unwrap());
+        wait("the second program", || slot.starts().len() > started);
+    });
+    let mut second = second.expect("it was started");
+    let _ = second.kill();
+    second.wait().unwrap();
+    assert_eq!(beside, "one program");
+}
+
+/// A line typed at a tab still starting is held, so an upgrade asks about it; with
+/// a task in front, which has the keys, the answer goes once that is put back.
+#[test]
+fn an_upgrade_asks_about_a_line_a_starting_tab_holds_behind_a_task() {
+    holds(&[Open, ToTask, Upgrade, Hold, OpenStubborn, Type, Fg, Upgrade]);
+}
+
+/// A stopped program whose jar is killed: a hangup doesn't wake it on macOS, so
+/// it runs on there, and nothing starts beside it.
+#[test]
+fn a_stopped_program_whose_jar_is_killed_is_never_started_beside() {
+    holds(&[
+        Open,
+        CtrlZ,
+        JarKilled,
+        NextProject,
+        NextProject,
+        Restart,
+        Restart,
+    ]);
+    holds(&[
+        Open,
+        CtrlZ,
+        RestartJarDies,
+        NextProject,
+        NextProject,
+        Restart,
+    ]);
+}

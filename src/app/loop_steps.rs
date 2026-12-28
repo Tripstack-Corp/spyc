@@ -217,6 +217,11 @@ impl App {
             &mut ctx.scheduler,
             self.runtime.every_tab_set().map(|(_, tabs)| tabs),
         );
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        match tabs.filter_map(|e| e.pane.held_until()).min() {
+            Some(until) => ctx.scheduler.arm(Deadline::HeldInput, until),
+            None => ctx.scheduler.disarm(Deadline::HeldInput),
+        }
     }
 
     /// Post-recv MCP context-file write. Event-driven via `context_dirty`,

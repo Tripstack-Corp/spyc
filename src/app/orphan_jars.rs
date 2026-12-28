@@ -817,8 +817,8 @@ fn holder(pid: u32, answered: bool) -> String {
 /// wrapper.
 fn named(o: &Orphan) -> String {
     let told = [
-        spyc_jar::clean::shown_name(&o.label),
-        spyc_jar::clean::shown_name(&o.command),
+        crate::pane::tabs::shown_label(&o.label),
+        super::capture_starts::at_quit::shown(&o.command),
     ]
     .into_iter()
     .find(|text| !text.is_empty());
@@ -1211,6 +1211,14 @@ mod tests {
             "make\\ttest"
         );
         assert_eq!(described(&orphan("build", "make", "", "")), "build");
+        assert_eq!(
+            described(&orphan("! KEY=hunter2 make", "", "", "")),
+            "! KEY=… make"
+        );
+        assert_eq!(
+            described(&orphan("", "KEY=hunter2 make", "", "")),
+            "KEY=… make"
+        );
         assert_eq!(
             described(&orphan("build", "make", "alpha", "")),
             "build (in alpha)"

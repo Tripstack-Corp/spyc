@@ -7,12 +7,16 @@
 //! `listing` (index + journal → an `fs::Listing`), `given` (whose a staged copy
 //! another program has is), `read` — the half that touches the filesystem —
 //! and `write`, over `zip_parts` and `tar_parts`, which know a member by the
-//! bytes it is stored in.
+//! bytes it is stored in. `dates` and `gzip` read what programs make of those.
 
 pub mod budget;
 #[cfg(test)]
 mod carried_tests;
+mod dates;
+#[cfg(test)]
+mod everyday_tests;
 pub mod given;
+mod gzip;
 pub mod index;
 pub mod journal;
 pub mod listing;

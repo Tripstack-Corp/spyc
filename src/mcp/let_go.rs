@@ -454,6 +454,9 @@ mod tests {
     fn an_asker_that_left_is_seen_to_have() {
         let (mine, theirs) = UnixStream::pair().unwrap();
         assert!(!left(Some(&mine)));
+        // A program another test starts holds a copy of `theirs` until its
+        // `exec`, and a drop alone leaves that open (#2765).
+        theirs.shutdown(std::net::Shutdown::Both).unwrap();
         drop(theirs);
         assert!(left(Some(&mine)));
     }

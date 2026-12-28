@@ -4,6 +4,8 @@
 //! landing on that stand-in alone. Nothing of it runs on this machine,
 //! whatever fails.
 
+use std::sync::{Arc, Weak};
+
 use super::{
     A_LAPSED_TAB, App, END_WAIT, Earlier, Pane, PaneStart, ProjectId, Wake, jar, place_while,
     spawn_worker,
@@ -18,19 +20,14 @@ use crate::pane::jar::remote::{FarStart, FarTab, Why};
 pub(super) fn not_sent(stand_in: &Pane, pane: &Pane) -> Option<String> {
     let bytes = stand_in.undelivered_input();
     pane.host.note_lost_input(bytes);
-    (bytes > 0).then(|| {
-        format!(
-            "what you typed into this tab meanwhile ({}) wasn't sent to its program",
-            bytes_of(bytes)
-        )
-    })
+    (bytes > 0).then(|| super::typed::never_sent(bytes))
 }
 
 /// What the stand-in says while `why`'s start is under way.
 fn note(why: Why, host: &str) -> String {
     match why {
         Why::New => format!("Starting this tab on {host}…"),
-        Why::Restored | Why::TakenOver | Why::OnlyBack | Why::Stalled => {
+        Why::Restored | Why::TakenOver | Why::OnlyBack | Why::Back => {
             format!("Taking this tab's program back from its jar on {host}…")
         }
         Why::Again => format!("Ending this tab's program on {host}, then starting it there again…"),
@@ -95,27 +92,48 @@ fn run_far_tab(
     })
 }
 
+/// The starts under way on other hosts, each by its host's name: one is, until
+/// what it landed is dropped.
+#[derive(Default)]
+pub(in crate::app) struct FarStarts(Vec<Weak<str>>);
+
+impl FarStarts {
+    /// A start on `host` begins, and is under way until every clone of this
+    /// drops.
+    pub(in crate::app) fn begins(&mut self, host: &str) -> Arc<str> {
+        self.0.retain(|start| start.strong_count() > 0);
+        let start: Arc<str> = host.into();
+        self.0.push(Arc::downgrade(&start));
+        start
+    }
+
+    /// The host of each start under way.
+    pub(in crate::app) fn hosts(&self) -> Vec<Arc<str>> {
+        self.0.iter().filter_map(Weak::upgrade).collect()
+    }
+}
+
 fn may_be_lost(bytes: usize) -> String {
     let bytes = bytes_of(bytes);
     format!("{bytes} of input may not have reached the program")
 }
 
 impl App {
-    /// Take back each tab on another host whose jar let this spyc go while the
-    /// link there stood still. Whether any.
-    pub(super) fn retake_stalled_tabs(&mut self) -> bool {
-        let stalled: Vec<_> = (self.runtime.every_tab_set())
+    /// Take back each tab on another host whose connection there ended by itself
+    /// (`jar::remote::Why::Back`). Whether any.
+    pub(super) fn retake_lost_tabs(&mut self) -> bool {
+        let lost: Vec<_> = (self.runtime.every_tab_set())
             .flat_map(|(project, tabs)| tabs.tabs().iter().map(move |e| (project, e)))
-            .filter(|(_, e)| e.pane.lease_lapsed() && e.pane.host.let_go_in_a_stall())
+            .filter(|(_, e)| e.pane.lease_lapsed() && e.pane.host.link_lost())
             .map(|(project, e)| (project, e.info.id.clone()))
             .collect();
-        for (project, tab) in &stalled {
-            self.retake_stalled_tab(*project, tab);
+        for (project, tab) in &lost {
+            self.retake_lost_tab(*project, tab);
         }
-        !stalled.is_empty()
+        !lost.is_empty()
     }
 
-    fn retake_stalled_tab(&mut self, project: ProjectId, tab: &str) {
+    fn retake_lost_tab(&mut self, project: ProjectId, tab: &str) {
         let Some(entry) = self.tab_of(project, tab) else {
             return;
         };
@@ -126,11 +144,12 @@ impl App {
         entry.pane.host.sever_jar();
         let (size, marked) = (entry.pane.host.last_size, entry.pane.known_paste_mode());
         let command = entry.info.command.clone();
-        let Ok(stand_in) =
-            self.start_far_pane_in(project, &far, Why::Stalled, &command, size, marked)
+        let Ok(stand_in) = self.start_far_pane_in(project, &far, Why::Back, &command, size, marked)
         else {
             return;
         };
+        // A save made meanwhile says that the program runs.
+        stand_in.host.forget.takes_back_only();
         let Some(entry) = self.tab_of(project, tab) else {
             return;
         };
@@ -187,23 +206,31 @@ impl App {
             .runtime
             .pane_starts
             .sender_awaited(self.loop_waker(Wake::PaneStart));
+        let on = self.runtime.handover_state.far_starts.begins(&far.host);
+        // Before the tab's last start, whose place this one may take, lets the
+        // login go.
+        let login = crate::remote::ssh::hosts().wanting(&far.host);
         let (far, command) = (far.clone(), command.to_string());
         let (again, start_again) = (far.id.clone(), watch.clone());
+        let retake = matches!(why, Why::Back);
         let landed = move |tab: String, start: jar::Watch, pane| PaneStart {
             project,
             tab,
             start,
             pane,
-            retake: false,
+            retake,
             socket: None,
             process: None,
             kept: Earlier::None,
             // What it may leave on its host, the tab's close ends there.
             left: None,
+            _far: Some(on),
         };
+        let stopped = landed.clone();
         spawn_worker(
             results,
             move || {
+                let _login = login;
                 let pane = run_far_tab(&far, why, &command, size, &watch)
                     .and_then(|(thread, jar)| Pane::on_its_host(thread, jar, size, marked, wake));
                 if pane.is_ok() {
@@ -212,7 +239,7 @@ impl App {
                 landed(far.id.clone(), watch, pane)
             },
             move |panic| {
-                landed(
+                stopped(
                     again,
                     start_again,
                     Err(anyhow::anyhow!("the tab's start stopped: {panic}")),

@@ -27,6 +27,8 @@ pub enum Named {
     Gone,
     /// No usable home, and why.
     Bad(String),
+    /// It can't be read or parsed, so whose it is can't be told, and why.
+    Broken(String),
 }
 
 /// One file in the directory.
@@ -93,12 +95,12 @@ struct HomeOnly {
 fn named_in(path: &Path) -> Named {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) => return Named::Bad(format!("reading it: {e}")),
+        Err(e) => return Named::Broken(format!("reading it: {e}")),
     };
     let home = match toml::from_str::<HomeOnly>(&text) {
         Ok(HomeOnly { home: Some(home) }) => home,
         Ok(HomeOnly { home: None }) => return Named::Bad("it names no `home`".into()),
-        Err(e) => return Named::Bad(format!("parsing it: {e}")),
+        Err(e) => return Named::Broken(format!("parsing it: {e}")),
     };
     let expanded = match home.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
@@ -137,7 +139,7 @@ pub fn find(entries: &[Entry], anchor: &Path) -> (Option<ProjectFile>, Vec<Strin
         ));
     }
     for entry in entries {
-        if let Named::Bad(why) = &entry.named
+        if let Named::Bad(why) | Named::Broken(why) = &entry.named
             && own_name.as_deref() == Some(entry.stem().as_str())
         {
             warnings.push(format!("{}: {why}; skipped", entry.name()));
@@ -148,6 +150,28 @@ pub fn find(entries: &[Entry], anchor: &Path) -> (Option<ProjectFile>, Vec<Strin
         label: e.stem(),
     });
     (file, warnings)
+}
+
+/// What is wrong with the file at `path`, one of `entries`, when it is broken.
+pub fn broken(entries: &[Entry], path: &Path) -> Option<String> {
+    let entry = entries.iter().find(|e| e.path == path)?;
+    match &entry.named {
+        Named::Broken(why) => Some(format!("{}: {why}", entry.name())),
+        _ => None,
+    }
+}
+
+/// Whether the one of `entries` that names `home` has an `agent_hud` too, as
+/// far as it can be told: with none naming it, a broken one called `label` is
+/// the project's and may. `home` is taken as given, not looked up: its disk
+/// may not answer.
+pub fn may_name_agent_hud(entries: &[Entry], home: &Path, label: &str) -> bool {
+    let own = |e: &&Entry| matches!(&e.named, Named::Home(h) if h == home);
+    let broken = |e: &&Entry| matches!(e.named, Named::Broken(_)) && e.stem() == label;
+    let entry = entries.iter().find(own);
+    entry
+        .or_else(|| entries.iter().find(broken))
+        .is_some_and(|e| !matches!(super::agent_hud::named_in(&e.path), Ok(None)))
 }
 
 /// The user's file for the project anchored at `anchor`, in `dir`, made if
@@ -183,7 +207,7 @@ pub fn create(dir: &Path, anchor: &Path, label: &str) -> anyhow::Result<PathBuf>
             match named_in(&path) {
                 Named::Home(home) if home != canonical => continue,
                 Named::Gone => continue,
-                Named::Home(_) | Named::Bad(_) => return Ok(path),
+                Named::Home(_) | Named::Bad(_) | Named::Broken(_) => return Ok(path),
             }
         }
         let home = toml::Value::String(tilde(&canonical));
@@ -242,7 +266,9 @@ pub fn rename(dir: &Path, anchor: &Path, name: &str) -> anyhow::Result<PathBuf> 
             "projects/{name}.toml already names {}",
             crate::paths::display_tilde(&home)
         ),
-        Named::Gone | Named::Bad(_) => anyhow::anyhow!("projects/{name}.toml is already there"),
+        Named::Gone | Named::Bad(_) | Named::Broken(_) => {
+            anyhow::anyhow!("projects/{name}.toml is already there")
+        }
     };
     match naming.as_slice() {
         [] => {

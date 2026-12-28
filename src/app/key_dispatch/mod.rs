@@ -23,6 +23,8 @@ use super::route;
 use super::update::UiMsg;
 use super::{App, Effect, Mode, PaneInput, PaneTarget, View, sh_c};
 
+pub(super) use held_answer::HeldAnswer;
+
 /// What a key destined for the bottom pane should do, w.r.t. `^z` job control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PaneKeyAction {
@@ -96,6 +98,11 @@ impl App {
             // Stamp so any subsequent TX (pty write) logs its
             // latency against this event.
             crate::key_trace::note_rx_event();
+        }
+
+        if self.answer_still_held(key) {
+            crate::key_trace::log("  swallowed (the held answer)");
+            return Ok(Vec::new());
         }
 
         // Swallow a Press/Repeat of the chord-completing key when it
@@ -498,6 +505,9 @@ impl App {
             | route::InputSink::PaneScroll => Vec::new(),
             // ── content sinks ──
             route::InputSink::Prompt => {
+                if self.asks_to_connect() {
+                    return self.paste_at_the_consent(text);
+                }
                 // Splice into the active prompt buffer. Strip newlines (prompts
                 // are single-line).
                 if let Mode::Prompting(ref mut p) = self.state.mode {
@@ -706,6 +716,7 @@ impl App {
 
 mod below_floor;
 mod confirms;
+mod held_answer;
 mod prompts;
 
 #[cfg(test)]

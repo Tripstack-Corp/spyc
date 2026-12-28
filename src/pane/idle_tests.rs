@@ -24,6 +24,7 @@ fn worker(
         replies: None,
         snapshots,
         program: None,
+        front: None,
         waits: Arc::clone(&waits),
     };
     let guard = RxReturn {

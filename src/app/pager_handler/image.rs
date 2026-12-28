@@ -14,6 +14,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use crate::app::clipboard::SaidIn;
 use crate::app::image_ops::ImageOrigin;
 use crate::app::{App, Effect};
 
@@ -84,17 +85,8 @@ impl App {
         else {
             return;
         };
-        // Read the text out first: delivery borrows `self` (it needs the config
-        // and the SSH flag), so it can't run while `image_view` is borrowed
-        // mutably for the flash.
-        let outcome = self.deliver_clipboard(&text);
-        let Some(iv) = self.view.image_view.as_mut() else {
-            return;
-        };
-        iv.flash = Some(match outcome {
-            Ok(()) => format!("{label} copied to clipboard"),
-            Err(e) => format!("copy failed: {e}"),
-        });
+        let ok = format!("{label} copied to clipboard");
+        self.copy_and_say(text, ok, SaidIn::Image);
         // Footer-only — no full repaint (see `save_image_view`: avoids flashing
         // the inline image).
     }
@@ -102,11 +94,15 @@ impl App {
     /// `y` in the image overlay: copy the image itself to the system clipboard
     /// (image data, via `arboard`).
     fn yank_image_to_clipboard(&mut self) {
+        self.give_up_waiting_copies();
         let Some(iv) = self.view.image_view.as_mut() else {
             return;
         };
         iv.flash = Some(match crate::clipboard::copy_image(&iv.encoded) {
-            Ok(()) => "image copied to clipboard".to_string(),
+            Ok(()) => {
+                self.runtime.copies.turns.overtake();
+                "image copied to clipboard".to_string()
+            }
             Err(e) => format!("copy failed: {e:#}"),
         });
         // Footer-only — no full repaint (see `save_image_view`: avoids flashing

@@ -10,12 +10,18 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 mod above;
+mod below;
+mod fold_search;
 mod hidden;
+mod hits;
+mod outline_cost;
+mod panel;
 mod scroll_cost;
 mod selection;
 mod selection_render;
 mod shown_part;
 mod tabs;
+mod tall_line;
 
 fn plain_text(line: &Line<'_>) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()
@@ -477,39 +483,47 @@ fn title_header_prepended_when_include_true() {
 
 // ── backward search (`?`) and direction-aware n/N ─────────────
 
+fn hits_at(lines: &[usize]) -> super::hits::Hits {
+    let hit = |line: &usize| Hit {
+        line: *line,
+        bytes: (0, 0),
+    };
+    lines.iter().map(hit).collect()
+}
+
 #[test]
 fn select_match_forward_picks_first_at_or_after_anchor() {
-    let m = [5usize, 15, 25];
+    let m = hits_at(&[5, 15, 25]);
     // Anchor below the first match → the first match.
-    assert_eq!(PagerView::select_match(&m, 0, false), 0);
+    assert_eq!(m.nearest((0, 0), false), 0);
     // Anchor exactly on a match → that match (stays put).
-    assert_eq!(PagerView::select_match(&m, 15, false), 1);
+    assert_eq!(m.nearest((15, 0), false), 1);
     // Anchor between matches → the next one down.
-    assert_eq!(PagerView::select_match(&m, 16, false), 2);
+    assert_eq!(m.nearest((16, 0), false), 2);
     // Anchor past the last match → wraps to the first.
-    assert_eq!(PagerView::select_match(&m, 99, false), 0);
+    assert_eq!(m.nearest((99, 0), false), 0);
 }
 
 #[test]
 fn select_match_backward_picks_last_at_or_before_anchor() {
-    let m = [5usize, 15, 25];
+    let m = hits_at(&[5, 15, 25]);
     // Anchor past the last match → the last match.
-    assert_eq!(PagerView::select_match(&m, 99, true), 2);
+    assert_eq!(m.nearest((99, 0), true), 2);
     // Anchor exactly on a match → that match.
-    assert_eq!(PagerView::select_match(&m, 15, true), 1);
+    assert_eq!(m.nearest((15, 0), true), 1);
     // Anchor between matches → the previous one up.
-    assert_eq!(PagerView::select_match(&m, 14, true), 0);
+    assert_eq!(m.nearest((14, 0), true), 0);
     // Anchor above the first match → wraps to the last.
-    assert_eq!(PagerView::select_match(&m, 0, true), 2);
+    assert_eq!(m.nearest((0, 0), true), 2);
 }
 
 #[test]
 fn select_match_single_match_always_lands_on_it() {
-    let m = [7usize];
-    assert_eq!(PagerView::select_match(&m, 0, false), 0);
-    assert_eq!(PagerView::select_match(&m, 100, false), 0);
-    assert_eq!(PagerView::select_match(&m, 0, true), 0);
-    assert_eq!(PagerView::select_match(&m, 100, true), 0);
+    let m = hits_at(&[7]);
+    assert_eq!(m.nearest((0, 0), false), 0);
+    assert_eq!(m.nearest((100, 0), false), 0);
+    assert_eq!(m.nearest((0, 0), true), 0);
+    assert_eq!(m.nearest((100, 0), true), 0);
 }
 
 /// Matches at lines 5/15/25; a view scrolled into the middle.
@@ -899,19 +913,23 @@ const OUTLINE_VIEWPORT: u16 = 3;
 
 /// A rendered-markdown pager over `# One / ## Two / ### Three / ## Four`.
 fn outline_view() -> PagerView {
+    outline_of("# One\n\nalpha\n\n## Two\n\nbeta\n\n### Three\n\ngamma\n\n## Four\n\ndelta\n")
+}
+
+fn outline_of(src: &str) -> PagerView {
     let theme = crate::ui::theme::Theme::default();
-    let src = "# One\n\nalpha\n\n## Two\n\nbeta\n\n### Three\n\ngamma\n\n## Four\n\ndelta\n";
     let doc = crate::ui::markdown::render_doc(src, &theme, Some(60));
     let mut v = PagerView::new_styled("doc.md", doc.lines.clone());
     v.markdown_rendered = true;
     v.alt_lines = Some(Vec::new());
-    v.md_fold = Some(Box::new(outline::MarkdownFold {
-        lines: doc.lines,
-        headings: doc.headings,
-        mermaid_blocks: doc.mermaid_blocks,
-        folded: std::collections::BTreeSet::new(),
-        marker: Style::default(),
-    }));
+    v.md_fold = Some(Box::new(outline::MarkdownFold::new(
+        doc.lines,
+        doc.headings,
+        doc.mermaid_blocks,
+        Style::default(),
+        src.into(),
+        60,
+    )));
     v.last_viewport_h.set(OUTLINE_VIEWPORT);
     // `scroll_max` is wrap-aware, so a body width of 0 makes every line wrap
     // into nothing and pins the scroll ceiling at 0. Wide enough here that
@@ -1015,6 +1033,86 @@ fn fold_all_then_unfold_all_restores_the_document() {
     assert!(v.unfold_all(OUTLINE_VIEWPORT));
     assert_eq!(body_lines(&v), original, "zR is the exact inverse of zM");
     assert!(v.md_kept.iter().enumerate().all(|(i, &k)| i == k));
+}
+
+/// A page that all fits can't scroll its front matter away, so no heading is
+/// ever at or above the top. After `zM`, `za` opens the sections on screen one
+/// by one, then folds and opens the first.
+#[test]
+fn a_short_page_with_front_matter_opens_again_after_folding_all() {
+    const TALL: u16 = 40;
+    let mut v =
+        outline_of("---\nname: x\n---\n\n# One\n\nalpha\n\n## Two\n\nbeta\n\n## Three\n\ngamma\n");
+    v.last_viewport_h.set(TALL);
+    let original = body_lines(&v);
+    assert_eq!(v.scroll_max(TALL), 0, "it all fits: {original:?}");
+
+    assert!(v.fold_all(TALL));
+    for shown in ["alpha", "beta", "gamma"] {
+        assert!(!body_lines(&v).iter().any(|l| l == shown), "{shown}");
+        assert!(v.toggle_fold(TALL), "opening the section of {shown}");
+        let lines = body_lines(&v);
+        assert!(lines.iter().any(|l| l == shown), "{shown}: {lines:?}");
+    }
+    assert_eq!(body_lines(&v), original);
+
+    assert!(v.toggle_fold(TALL));
+    assert!(!body_lines(&v).iter().any(|l| l == "alpha"), "One folds");
+    assert!(v.toggle_fold(TALL));
+    assert_eq!(body_lines(&v), original, "and opens");
+}
+
+/// On such a page `za` takes the section gone to in the outline, not the first.
+#[test]
+fn on_a_page_that_all_fits_za_takes_the_section_gone_to() {
+    const TALL: u16 = 40;
+    let mut v = outline_of("---\nname: x\n---\n\n# One\n\nalpha\n\n## Two\n\nbeta\n");
+    v.last_viewport_h.set(TALL);
+    let original = body_lines(&v);
+    v.move_in_outline(1);
+    v.move_in_outline(1);
+    assert!(v.toggle_fold(TALL));
+    let lines = body_lines(&v);
+    assert!(lines.iter().any(|l| l == "alpha"), "One stays: {lines:?}");
+    assert!(!lines.iter().any(|l| l == "beta"), "Two folds: {lines:?}");
+    assert!(v.toggle_fold(TALL));
+    assert_eq!(body_lines(&v), original, "and opens");
+}
+
+/// With the front matter on top of a longer page, `za` takes a heading on
+/// screen, never one below it.
+#[test]
+fn front_matter_that_fills_the_screen_has_no_section_to_fold() {
+    let keys = "key: v\n".repeat(8);
+    let mut v = outline_of(&format!("---\n{keys}---\n\n# One\n\nalpha\n"));
+    let original = body_lines(&v);
+    assert!(!v.toggle_fold(OUTLINE_VIEWPORT), "no heading is on screen");
+    assert_eq!(body_lines(&v), original);
+}
+
+/// With the top line half scrolled off, its rows above the screen don't count:
+/// a heading that is on screen is one `za` takes.
+#[test]
+fn a_heading_under_a_half_scrolled_line_is_on_screen() {
+    // One rendered line, of six rows at ten columns.
+    let long = "word ".repeat(11);
+    let mut v = outline_of(&format!(
+        "{long}\n\n# One\n\nalpha\n\n{}",
+        "end\n\n".repeat(9)
+    ));
+    v.wrap = true;
+    v.last_body_w.set(10);
+    v.last_viewport_h.set(OUTLINE_VIEWPORT);
+    assert!(!v.toggle_fold(OUTLINE_VIEWPORT), "no heading is on screen");
+    // To its last row: that, a blank one and the heading are the screen.
+    while v.top_place().0 == 0 {
+        v.scroll_by(1, OUTLINE_VIEWPORT);
+    }
+    v.scroll_by(-1, OUTLINE_VIEWPORT);
+    let (line, byte) = v.top_place();
+    assert!(line == 0 && byte > 0, "half scrolled: {line}, {byte}");
+    assert!(v.toggle_fold(OUTLINE_VIEWPORT), "the heading is on screen");
+    assert!(!body_lines(&v).iter().any(|l| l == "alpha"), "One folds");
 }
 
 /// `[[` / `]]` move between headings and report the ends rather than wrapping —

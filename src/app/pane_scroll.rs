@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use super::pager_stream::{DrainOutcome, PagerStream, PagerStreamMount, RenderCtx};
 use super::{App, Effect, PaneTextKind, PaneTextSink, state};
-use crate::agent::TranscriptRender;
 use crate::state::transcript_parts::{MAX_LINES, TranscriptLook, TranscriptPart, newest_first};
 use crate::ui::pager::PagerView;
 
@@ -384,9 +383,8 @@ impl App {
             ScrollSource::Transcript => {
                 let spec = spec.expect("has_transcript implies a spec");
                 // Off-thread: resolve + read + parse + render the transcript on
-                // a worker — a 4MB tail-read + per-line JSON parse, far too
-                // heavy for the keypress path (and `resolve` itself scans +
-                // parses every session-index file). An empty / not-found result
+                // a worker, far too heavy for the keypress path (and `resolve`
+                // itself scans + parses every session-index file). An empty / not-found result
                 // flashes the miss and closes back to the pane. (The old
                 // synchronous terminal-on-miss fallthrough is retired: vestigial
                 // for inline agents, absent for a full-screen alt-screen agent.)
@@ -428,22 +426,14 @@ impl App {
                         let mut send = |part| {
                             let _ = tx.send(part);
                         };
-                        match render {
-                            TranscriptRender::Whole(render) => {
-                                let doc = render(&path, &theme, width, show_tool_calls, &tz);
-                                newest_first(doc).for_each(send);
-                            }
-                            TranscriptRender::InParts(render) => {
-                                let look = TranscriptLook {
-                                    theme: &theme,
-                                    width,
-                                    show_tool_calls,
-                                    tz: &tz,
-                                };
-                                let open = || view.strong_count() > 0;
-                                render(&path, &look, &open, &mut send);
-                            }
-                        }
+                        let look = TranscriptLook {
+                            theme: &theme,
+                            width,
+                            show_tool_calls,
+                            tz: &tz,
+                        };
+                        let open = || view.strong_count() > 0;
+                        render(&path, &look, &open, &mut send);
                     },
                     |id, rx| {
                         Box::new(TranscriptStream {
@@ -911,7 +901,7 @@ impl PagerStream for TranscriptStream {
                     // Re-arm park-at-bottom: the mount-time flag already fired on
                     // the empty pager (content arrives async), so without this the
                     // view stays at the top instead of the newest turn.
-                    view.pending_scroll_to_bottom.set(true);
+                    view.show_the_newest();
                     view.set_more_above(part.above != Some(0));
                 }
                 Err(TryRecvError::Empty) => return outcome,
@@ -1258,6 +1248,7 @@ mod transcript_yank_tests {
             full_width: true,
             tab_width: 8,
             intraline: crate::config::Intraline::default(),
+            dragging: false,
         };
         assert!(matches!(
             stream.drain(&mut view, &ctx),
@@ -1382,6 +1373,7 @@ mod transcript_layout_tests {
             full_width: true,
             tab_width: 4,
             intraline: crate::config::Intraline::default(),
+            dragging: false,
         };
         assert!(matches!(
             stream.drain(&mut view, &ctx),
@@ -1631,6 +1623,7 @@ mod transcript_parts_tests {
                 full_width: false,
                 tab_width: 4,
                 intraline: crate::config::Intraline::default(),
+                dragging: false,
             };
             stream.drain(view, &ctx)
         }

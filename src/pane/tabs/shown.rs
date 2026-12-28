@@ -113,11 +113,31 @@ impl TabInfo {
     }
 }
 
+/// What a `!` capture's title starts with, its command after it.
+pub const CAPTURED: &str = "! ";
+
+/// A `!` capture's or task's `title` as a message names it, and as the label
+/// of a tab made of it: a command by its program alone, as a tab's own label
+/// is, never its settings or arguments. A task made of a tab has that tab's
+/// label.
+pub fn task_name(title: &str) -> String {
+    title.strip_prefix(CAPTURED).map_or_else(
+        || title.to_string(),
+        |command| CAPTURED.to_string() + &crate::shell::assignments::program_name(command),
+    )
+}
+
 /// A tab's label as the tab bar, a question or a flash shows it (#1868):
 /// cleaned and cut there, never where it is set, since the label is data
 /// other code compares. One naming a path is cut at its front, so the
-/// program's name at its end still shows.
+/// program's name at its end still shows. A `!` command, a capture's label or
+/// one that a session an earlier spyc saved has, is cut at its end, whatever
+/// path it names, and shows no value of its settings.
 pub fn shown_label(label: &str) -> String {
+    if let Some(command) = label.strip_prefix(CAPTURED) {
+        let elided = CAPTURED.to_string() + &crate::shell::assignments::without_values(command);
+        return spyc_jar::clean::shown_name(&elided);
+    }
     if label.contains('/') {
         spyc_jar::clean::shown_path(label, spyc_jar::clean::NAME_AT_MOST)
     } else {
@@ -202,6 +222,35 @@ pub(super) fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A `!` command is known by how it begins, whatever path it names further
+    /// on.
+    #[test]
+    fn a_command_that_names_a_path_is_cut_at_its_end() {
+        let command = "! echo $$ $(pwd -P) >> /private/tmp/a-folder-of-a-test/starts; exec cat";
+        let shown = shown_label(command);
+        assert!(shown.starts_with("! echo $$ $(pwd -P) >> /"), "{shown}");
+        assert!(shown.ends_with(" more chars)"), "{shown}");
+        assert!(!shown.contains("exec cat"), "{shown}");
+    }
+
+    #[test]
+    fn a_long_command_shows_no_setting() {
+        let command = "! TOKEN=hunter2 make KEY=hunter2 -C /private/tmp/a-folder-of-a-test/src all";
+        let shown = shown_label(command);
+        assert!(shown.starts_with("! TOKEN=… make KEY=… -C /"), "{shown}");
+        assert!(shown.ends_with(" more chars)"), "{shown}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+    }
+
+    /// A program's path is known by its end.
+    #[test]
+    fn a_path_is_cut_at_its_front() {
+        let shown =
+            shown_label("/private/tmp/a-folder-of-a-test/with/another/one/in/it/bin/claude");
+        assert!(shown.starts_with("(+"), "{shown}");
+        assert!(shown.ends_with("/bin/claude"), "{shown}");
+    }
 
     /// A state is timed from when it began, not from each walk that sees it.
     /// A done's decay to idle keeps its time; a turn after that starts anew,

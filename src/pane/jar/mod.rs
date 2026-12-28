@@ -305,6 +305,8 @@ pub struct Jarred {
     /// The jar's socket, which a saved session records: `None` for a tab
     /// whose jar hasn't been started.
     pub socket: Option<PathBuf>,
+    /// Where its token is kept, for a jar of this machine this spyc owns.
+    pub tokens: Option<PathBuf>,
     /// Set when a running program was taken back rather than started.
     pub adoption: Option<Adoption>,
     /// The jar as a process, which a saved session records with `socket`.
@@ -366,15 +368,10 @@ fn as_screen(text: &str) -> String {
 const OWNER_MCP: &str = "owner_mcp";
 
 /// `JAR_PROTOCOL.md` R30a: the MCP socket of the spyc that owns the jar at
-/// `socket`, as the jar says; `None` while no spyc owns it, or when it
-/// doesn't answer. Asked as a lookup, which needs no token, of a socket of
-/// this user's in a directory that is this user's alone (#1404).
-pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
-    owner_mcp_answered(socket).ok().flatten()
-}
-
-/// [`owner_mcp`], or why the jar didn't answer, in which a proxy reads the
-/// client rule's verdict.
+/// `socket`, as the jar says; `None` while no spyc owns it, and an error with
+/// why when it doesn't answer, in which a proxy reads the client rule's
+/// verdict. Asked as a lookup, which needs no token, of a socket of this
+/// user's in a directory that is this user's alone (#1404).
 pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
     Ok(whose(socket)?.owner)
 }
@@ -513,10 +510,7 @@ impl Signals {
 
     /// What the jar refused of this connection since last asked.
     pub fn take_notes(&self) -> Vec<String> {
-        let kept = &mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut notes = std::mem::take(kept);
-        notes.extend((self.0.far.as_deref()).and_then(|h| self.0.undelivered.take_note(h)));
-        notes
+        std::mem::take(&mut self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Have `wake` called whenever the jar refuses something, so its note
@@ -754,7 +748,8 @@ pub fn spawn(
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
-    let jarred = marked.connects((place, &socket), left, forget, connects)?;
+    let mut jarred = marked.connects((place, &socket), left, forget, connects)?;
+    jarred.tokens = Some(place.tokens.clone());
     Ok(jarred.or_process(process))
 }
 
@@ -977,11 +972,13 @@ fn connect(
         closed_until: Mutex::new(None),
         #[cfg(test)]
         replay_note: fake::Reading::default(),
+        #[cfg(test)]
+        end_note: fake::Reading::default(),
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
         untaken: std::sync::atomic::AtomicBool::new(false),
         severed: std::sync::atomic::AtomicBool::new(false),
-        stalled: std::sync::atomic::AtomicBool::new(false),
+        lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),
@@ -1009,6 +1006,7 @@ fn connect(
         signals: Some(Signals(Arc::clone(&link))),
         snapshots: Some(SnapshotSink(link)),
         socket: Some(socket.to_path_buf()),
+        tokens: None,
         adoption: None,
         process: None,
         unreached: false,

@@ -80,8 +80,18 @@ fn is_a_quits(exit: &str) -> bool {
 }
 
 /// Wait for the jar at `socket`, its program ended and its exit read, to go.
-pub(super) fn gone(socket: &Path, watch: Option<&Watch>) -> anyhow::Result<()> {
+pub(super) fn gone(spec: &Spec, socket: &Path) -> anyhow::Result<()> {
+    let watch = spec.watch.as_ref();
+    starts_after_it(spec);
     wait_while(|| socket_state(socket) == SocketState::Live, watch)
+}
+
+/// A start that waits for the tab's old jar to go says that it starts the
+/// program again then: an upgrade in place waits for it (#2763).
+fn starts_after_it(spec: &Spec) {
+    if let Some(watch) = spec.watch.as_ref().filter(|_| !spec.only_back) {
+        watch.waits_for_its_jar();
+    }
 }
 
 /// Wait while the tab's last jar `is_there`.
@@ -139,6 +149,7 @@ fn had_ended(earlier: Earlier) -> bool {
 /// to go, or to be at `socket` again, when it can be asked.
 fn unreached_gone(spec: &Spec, socket: &Path, earlier: Earlier) -> anyhow::Result<()> {
     let watch = spec.watch.as_ref();
+    starts_after_it(spec);
     if let Some(watch) = watch {
         watch.say(if earlier.shown_ended().is_err() {
             "Its program has ended, and what it left still runs; waiting for its jar to go."
@@ -316,7 +327,7 @@ mod tests {
         let waits = || {
             let watch = spec.watch.as_ref();
             [
-                gone(&gone_from, watch),
+                gone(&spec, &gone_from),
                 unreached_gone(&spec, &gone_from, Earlier::Ended),
                 crate::pane::jar::ending::clear_for_start(
                     &spec.place,

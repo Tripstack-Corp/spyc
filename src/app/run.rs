@@ -518,7 +518,7 @@ impl App {
         // drop, but do it explicitly so the temp files don't linger if the
         // process exits without unwinding). Capture buffers are session-scoped.
         self.runtime.capture_spill_dir.take();
-        self.quit_begins();
+        self.ctrl_c_leaves_far();
         // A session let go to another spyc keeps its programs: theirs now.
         let ends_jars = !self.runtime.released;
         let far = if ends_jars {
@@ -609,7 +609,10 @@ impl App {
         });
         let tasks = (self.runtime.background_tasks.tasks.iter()).map(|t| {
             (
-                format!("task {}", spyc_jar::clean::shown_name(&t.title)),
+                format!(
+                    "task {}",
+                    crate::pane::tabs::shown_label(&crate::pane::tabs::task_name(&t.title))
+                ),
                 &t.host,
             )
         });
@@ -629,6 +632,7 @@ impl App {
     /// back as a background task. A start or a take-back still under way is
     /// left as it stands (#2556, `pane_starts::left`).
     pub fn end_loop(&mut self, result: &Result<()>) {
+        self.end_copies();
         let crash = match super::proc::ending(result) {
             Ending::Quit => return self.run_teardown(),
             Ending::ReaderPanicked => "the input reader panicked",

@@ -38,6 +38,8 @@ struct State {
     unseen: Vec<Unseen>,
     /// Since when spyc has been leaving.
     leaving: Option<Instant>,
+    /// What each closed tab on another host may run there, the last by its id.
+    far: Vec<FarTab>,
 }
 
 struct Ending {
@@ -76,6 +78,19 @@ struct Going {
 }
 
 impl Going {
+    /// End the program in the jar `left` names, which `what` names: whether
+    /// it has ended. One whose end isn't seen is named with its jar, and why.
+    fn end_left(&self, what: &str, left: &LeftJar) -> bool {
+        let leaving = || self.closes.0.lock().leaving;
+        left.end_its_program(CLOSE_GRACE, leaving)
+            .unwrap_or_else(|e| {
+                let jar = left.socket.display();
+                let unseen = format!("{what} (in its jar at {jar}: {e:#})");
+                self.closes.never_saw_end(unseen);
+                false
+            })
+    }
+
     fn end_far(&self, what: String, far: &FarTab) {
         if let Err(e) = end_there(far) {
             let why = e.why;
@@ -149,6 +164,25 @@ impl Closes {
         }
     }
 
+    /// [`Self::begin`] for the tab `what` on another host.
+    fn begin_far(&self, what: String, far: &FarTab) -> Going {
+        let mut state = self.0.lock();
+        state.far.retain(|f| f.id != far.id);
+        state.far.push(far.remembered());
+        drop(state);
+        self.begin(what, Some(&far.host))
+    }
+
+    /// The closed project of the tab `id`, on another host, is open again: it
+    /// isn't ended there any more. What the tab had there, once that has gone.
+    pub fn reopens_far(&self, id: &str) -> Option<FarTab> {
+        let mut state = self.0.lock();
+        let at = state.far.iter().position(|f| f.id == id)?;
+        let far = state.far.swap_remove(at);
+        drop(state);
+        far.reopens().then_some(far)
+    }
+
     /// End the program of `closed`, which `what` names, on a thread of its
     /// own, given `grace` to end once asked. With no thread to be had it is
     /// killed at once, as its host drops, and is one whose end wasn't seen.
@@ -158,11 +192,19 @@ impl Closes {
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {
             let mut host = closed.into_host();
-            if let Some(unseen) = end_program(what, &mut host, grace) {
-                going.closes.0.lock().unseen.push(unseen);
-            }
+            let named = with_pid(&what, host.process_id());
+            let unseen = end_program(what, &mut host, grace);
+            // A jar that let this spyc go before the loop saw it took no ask
+            // to end.
+            let refused = unseen.as_ref().is_some_and(|u| !u.unsent.is_empty());
+            let left = host.let_go_by(refused);
             // Its drop signals what still runs, so before the count goes.
             drop(host);
+            if let Some(left) = left {
+                going.end_left(&named, &left);
+            } else if let Some(unseen) = unseen {
+                going.closes.0.lock().unseen.push(unseen);
+            }
             drop(going);
         });
         if ending.is_err() {
@@ -183,7 +225,7 @@ impl Closes {
     /// its host, and named when that can't say it has, or with no thread to
     /// ask it on.
     pub fn end_far_off_loop(&self, grace: Duration, what: String, pane: Pane, far: FarTab) {
-        let going = self.begin(what.clone(), Some(&far.host));
+        let going = self.begin_far(what.clone(), &far);
         let (asked, host) = (what.clone(), far.host.clone());
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {
@@ -205,7 +247,7 @@ impl Closes {
 
     /// End what `far`, the tab `what`, may still run on its host.
     pub fn end_far(&self, what: String, far: FarTab) {
-        let going = self.begin(what.clone(), Some(&far.host));
+        let going = self.begin_far(what.clone(), &far);
         let (asked, host) = (what.clone(), far.host.clone());
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {
@@ -232,17 +274,9 @@ impl Closes {
         let (asked, jar) = (what.clone(), left.socket.clone());
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {
-            match left.end_its_program(CLOSE_GRACE, || going.closes.0.lock().leaving) {
+            if going.end_left(&what, &left) {
                 // Nobody may wait to hear it.
-                Ok(true) => {
-                    let _ = ended.send(());
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    let jar = left.socket.display();
-                    let unseen = format!("{what} (in its jar at {jar}: {e:#})");
-                    going.closes.never_saw_end(unseen);
-                }
+                let _ = ended.send(());
             }
             drop(going);
         });
@@ -265,16 +299,25 @@ impl Closes {
         state.going.iter().map(|e| e.what.clone()).collect()
     }
 
-    /// Whether any still ending runs on another host.
-    pub fn any_far(&self) -> bool {
-        self.0.lock().going.iter().any(|e| e.host.is_some())
+    /// The host of each still ending on another.
+    pub fn hosts(&self) -> Vec<String> {
+        let state = self.0.lock();
+        (state.going.iter())
+            .filter_map(|e| e.host.clone())
+            .collect()
     }
 
-    /// `what` on `host` isn't waited for: it is named with those whose end
-    /// wasn't seen.
+    /// `what` on `host` isn't waited for after a `^c`: it is named with those
+    /// whose end wasn't seen.
     pub fn leave_far(&self, what: &str, host: &str) {
+        self.never_reached(format!("{what} (not waited for after ^c)"), host);
+    }
+
+    /// `what` may run on `host`, which wasn't reached: it is named with those
+    /// whose end wasn't seen.
+    pub fn never_reached(&self, what: String, host: &str) {
         self.0.lock().unseen.push(Unseen {
-            what: format!("{what} (not waited for after ^c)"),
+            what,
             unsent: String::new(),
             unavailable: Some(host.to_string()),
         });
@@ -374,11 +417,28 @@ impl super::tabs::TabEntry {
             .then_some(far.host.as_str())
     }
 
-    /// [`Self::may_run_unseen_on`], when it is the link to that host that dropped.
+    /// The host its program may run on, that host out of reach: the tab waits
+    /// for it, or gave it up.
     pub(crate) fn out_of_reach_on(&mut self) -> Option<&str> {
-        let far = self.info.far.as_ref()?;
-        let dropped = self.pane.host.link_dropped() || far.jar().link_dropped();
-        self.may_run_unseen_on().filter(|_| dropped)
+        if self.pane.starting() {
+            let far = self.info.far.as_ref()?;
+            let jar = far.jar();
+            return (jar.away() && jar.may_run()).then_some(far.host.as_str());
+        }
+        let away = self.info.far.as_ref()?.jar().away();
+        self.may_run_unseen_on().filter(|_| away)
+    }
+
+    /// Whether it waits for a host out of reach, for its label to say.
+    pub(crate) fn host_away(&self) -> bool {
+        let far = self.info.far.as_ref();
+        self.pane.starting() && far.is_some_and(|far| far.jar().away())
+    }
+
+    /// Whether [`Self::host_away`] may have changed since last asked.
+    pub(crate) fn take_away_change(&self) -> bool {
+        let far = self.info.far.as_ref();
+        far.is_some_and(crate::pane::jar::remote::FarTab::take_away_change)
     }
 
     /// End the closed tab's program off the loop, named by its label.

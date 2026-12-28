@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use super::records::{Event, TaskOutcome, ToolCall};
 use super::{Compaction, Mode, Plan, Sample, Snapshot, Tool, ToolCount, ToolStatus, Usage};
 use crate::agent::metrics::{MAX_TOOLS, count_tool, replace};
+use crate::agent::turn_facts::CallState;
 
 /// How many message ids are remembered to deduplicate their records. A
 /// message's records are written together, so a short window is enough.
@@ -109,6 +110,8 @@ impl Reducer {
                     }
                 }
                 for (id, failed) in results {
+                    let turns = &mut self.snapshot.turns;
+                    turns.call_went_on(&id, CallState::Ended, at);
                     self.fold_result(&id, failed, at);
                 }
                 if let Some(task) = task {
@@ -133,6 +136,13 @@ impl Reducer {
                 }
             }
             Event::Compaction { at, compaction } => self.fold_compaction(at, compaction),
+            Event::TurnBegan { at, prompt } => self.snapshot.turns.began(prompt, at),
+            Event::TurnEnded { at } => self.snapshot.turns.ended(at),
+            Event::TurnInterrupted { at, prompt } => self.snapshot.turns.interrupted(prompt, at),
+            Event::CallStarted { at, id } => {
+                let turns = &mut self.snapshot.turns;
+                turns.call_went_on(&id, CallState::Started, at);
+            }
         }
     }
 
@@ -161,6 +171,10 @@ impl Reducer {
     }
 
     fn fold_call(&mut self, call: ToolCall, at: Timestamp) {
+        if let Some(name) = &call.name {
+            let (id, hash) = (call.id.clone(), call.hash.clone());
+            self.snapshot.turns.call_made(id, name, hash, at);
+        }
         if let Some(plan) = call.plan {
             replace(&mut self.snapshot.plan, at, plan);
         }

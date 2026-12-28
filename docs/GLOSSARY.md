@@ -5,7 +5,7 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 
 - **Activity dot**: the mark on a tab that says what its agent is doing. It tells
   working, needs you, done, failed, waiting and idle apart
-  ([the marks](features/pane.md#split-pane-with-multi-tab-pty)).
+  ([the marks](features/pane.md#activity-dots)).
 - **Agent**: a program that writes code with you, such as Claude Code, Codex,
   Antigravity (`agy`) or zot. It runs in a tab of the pane.
 - **Agent board**: the list of every agent in every open project, and why each needs
@@ -16,8 +16,8 @@ alphabetical order. Each entry is short: the page it links to has the rest.
   agent HUD ([details](config/agent-hud.md)).
 - **Archive**: a zip file or a tarball. `Enter` opens one as if it were a directory
   ([details](features/archives.md)).
-- **Attach**: connect your terminal to a spyc that you detached from, with
-  `spyc attach`.
+- **Attach**: connect your terminal, with `spyc attach`, to a spyc that you detached
+  from or whose window closed.
 - **Background task**: a `!` command that you sent to the background with `^Z`. spyc
   goes on keeping its output, and `:fg` brings it back. Often just "task"
   ([details](features/shell.md#background-tasks)).
