@@ -56,7 +56,25 @@ fn before_a_note(line: &str) -> &str {
     line.split(LOGGED_IN).next().unwrap_or_default()
 }
 
-/// The line of `said`, all an `ssh` said, that tells why it ended.
+/// `line` with each address in it as `(address)`: a reason is flashed and kept in
+/// the event log, where no host's address goes.
+fn without_addresses(line: &str) -> String {
+    let words = line.split(' ').map(|word| {
+        // `me@ADDRESS:`, `[ADDRESS]:22`.
+        let at = word.rsplit(['@', '[', '(']).next().unwrap_or_default();
+        let at = at.split([']', ')']).next().unwrap_or_default();
+        let at = at.trim_end_matches([':', '.', ',', ';']);
+        if parsed(at).is_some() {
+            word.replacen(at, "(address)", 1)
+        } else {
+            word.to_string()
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// The line of `said`, all an `ssh` said, that tells why it ended, without the
+/// address in it.
 ///
 /// Its last, but for a host reached through a jump host's `ssh` or a
 /// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
@@ -88,11 +106,11 @@ pub(super) fn why_ended(said: &str) -> String {
             continue;
         }
         if !closed(line) {
-            return line.to_string();
+            return without_addresses(line);
         }
         last = last.or(Some(line));
     }
-    last.unwrap_or_default().to_string()
+    without_addresses(last.unwrap_or_default())
 }
 
 #[cfg(test)]

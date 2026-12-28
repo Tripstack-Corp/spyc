@@ -1233,7 +1233,7 @@ mod tests {
         );
         let many = "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures";
         let said = why_ended(&format!("{many}\r\nDisconnected from 10.0.0.2 port 22\r\n"));
-        assert_eq!(said, many);
+        assert_eq!(said, many.replace("10.0.0.2", "(address)"));
         assert!(super::super::Failure::CantConnect(said).would_ask());
         assert_eq!(why_ended(""), "");
     }

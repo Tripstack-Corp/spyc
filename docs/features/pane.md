@@ -1147,7 +1147,8 @@ instead when it isn't found within 5 seconds, or when `ssh` goes through a proxy
 host, as such a name is looked up over there. The place is empty when there is no more to say
 than the host's name. In a narrow window the system is left out, and `…` shows where other
 words are cut. The state gets shorter, then a long address loses its middle. spyc asks only
-while the list is open, and doesn't save an address.
+while the list is open, and doesn't save an address. In the reason a connection failed it reads
+`(address)`.
 
 **Each project has its own list**, saved with the session. A host gets on it when you open
 a tab there from the project, or add it. `x` on a host that isn't on the list forgets it, if
