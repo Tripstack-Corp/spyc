@@ -190,6 +190,34 @@ fn ambiguous_command_names_advance_then_cycle() {
 
 /// `J` falls back to the directories it has visited when nothing on disk
 /// matches what was typed.
+/// After `:skill update replace` Tab gives the agents' names, though the
+/// folder has files that start as they do.
+#[test]
+fn the_agent_whose_skill_to_replace_completes() {
+    browsing(&["clippings.md", "agenda.md"], |app, _| {
+        for (typed, full) in [("cl", "claude"), ("co", "codex"), ("a", "agy")] {
+            open(
+                app,
+                PromptKind::Command,
+                false,
+                &format!("skill update replace {typed}"),
+            );
+            assert_eq!(
+                press_tab(app).trim_end(),
+                format!("skill update replace {full}")
+            );
+        }
+        open(app, PromptKind::Command, false, "skill update replace ");
+        let offered: Vec<String> = (0..4).map(|_| press_tab(app)).collect();
+        for name in ["claude", "codex", "agy"] {
+            let line = format!("skill update replace {name}");
+            assert!(offered.contains(&line), "{name}: {offered:?}");
+        }
+        open(app, PromptKind::Command, false, "skill update replace x");
+        assert_eq!(press_tab(app), "skill update replace x");
+    });
+}
+
 #[test]
 fn a_jump_with_no_path_match_completes_a_visited_directory() {
     browsing(&[], |app, dir| {

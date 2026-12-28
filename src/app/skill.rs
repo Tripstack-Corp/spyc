@@ -488,12 +488,103 @@ mod tests {
                 };
                 let whose = if edited { "EDITED" } else { "not spyc's" };
                 assert!(of_it(whose), "{lines:?}");
-                assert!(of_it("`:skill update replace`"), "{lines:?}");
+                assert!(of_it("`:skill update replace claude`"), "{lines:?}");
 
                 said_to(app, "update replace");
                 assert!(up_to_date(), "replace");
             });
         }
+    }
+
+    /// The user's own words in `skills`' `host` folder, where spyc's go.
+    fn write_own(skills: &std::path::Path, host: &str) -> std::path::PathBuf {
+        let dir = skills.join(host);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("my {host}")).unwrap();
+        dir
+    }
+
+    /// `replace` takes one copy of the user's: the only one, or that of the
+    /// agent it names. With more and none named it touches nothing and says
+    /// what to type.
+    #[test]
+    fn replace_takes_the_copy_it_was_told_to() {
+        with_skills(|app, skills| {
+            let (claude, agy) = (write_own(skills, "claude"), write_own(skills, "agy"));
+            let own = |dir: &std::path::Path| {
+                let words = std::fs::read_to_string(dir.join("SKILL.md")).unwrap();
+                words.starts_with("my ")
+            };
+            let said = said_to(app, "update replace");
+            assert!(own(&claude) && own(&agy), "{said}");
+            for whose in ["claude", "agy"] {
+                let way = format!("`:skill update replace {whose}`");
+                assert!(said.contains(&way), "{way}: {said}");
+            }
+
+            app.cmd_skill("update replace agy");
+            app.finish_skill_work("quit");
+            let said = app.flash_text().unwrap_or_default().to_string();
+            assert!(own(&claude) && !own(&agy), "{said}");
+            let folder = crate::paths::display_tilde(&agy);
+            assert!(
+                said.contains(&format!("replaced your copy in {folder}")),
+                "{said}"
+            );
+
+            app.cmd_skill("update replace");
+            app.finish_skill_work("quit");
+            let said = app.flash_text().unwrap_or_default().to_string();
+            assert!(!own(&claude), "the only one left: {said}");
+            let folder = crate::paths::display_tilde(&claude);
+            assert!(
+                said.contains(&format!("replaced your copy in {folder}")),
+                "{said}"
+            );
+
+            // None is the user's: nothing is said to be replaced.
+            let said = said_to(app, "update replace agy");
+            assert!(!said.contains("replaced"), "{said}");
+
+            write_own(skills, "claude");
+            let said = said_to(app, "update replace clod");
+            assert!(own(&claude), "{said}");
+            for whose in ["clod", "claude", "codex", "agy"] {
+                assert!(said.contains(whose), "{whose}: {said}");
+            }
+        });
+    }
+
+    /// What is replaced is in the graveyard first, whole, be the folder a link
+    /// or not; with no graveyard to take it, it stays.
+    #[test]
+    fn a_replaced_copy_is_in_the_graveyard() {
+        use crate::state::graveyard::Graveyard;
+        with_skills(|app, skills| {
+            let real = write_own(skills, "real");
+            std::fs::write(real.join("mine.md"), "a note").unwrap();
+            std::os::unix::fs::symlink(&real, skills.join("claude")).unwrap();
+            let graveyard = crate::state::state_root().unwrap().join("graveyard");
+            std::fs::create_dir_all(graveyard.parent().unwrap()).unwrap();
+            std::fs::write(&graveyard, "in its way").unwrap();
+            app.cmd_skill("update replace claude");
+            app.finish_skill_work("quit");
+            let words = || std::fs::read_to_string(real.join("SKILL.md")).unwrap();
+            assert_eq!(words(), "my real", "{:?}", app.flash_text());
+
+            std::fs::remove_file(&graveyard).unwrap();
+            app.cmd_skill("update replace claude");
+            app.finish_skill_work("quit");
+            assert_ne!(words(), "my real", "{:?}", app.flash_text());
+            let kept = Graveyard::load().entries;
+            assert_eq!(kept.len(), 1, "{:?}", app.flash_text());
+            let back = tempfile::tempdir().unwrap();
+            Graveyard::restore(&kept[0], back.path()).unwrap();
+            let kept = back.path().join(&kept[0].filename);
+            for (name, text) in [("SKILL.md", "my real"), ("mine.md", "a note")] {
+                assert_eq!(std::fs::read_to_string(kept.join(name)).unwrap(), text);
+            }
+        });
     }
 
     /// `:skill remove` takes the files spyc wrote. Notes the user keeps beside

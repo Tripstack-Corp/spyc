@@ -92,9 +92,9 @@ fn a_skill_of_the_users_own_is_kept_and_named() {
     std::fs::write(codex.join("references/git.md"), "my edit").unwrap();
 
     let again = install(&root, Some(&config));
-    for (dir, file, words, said) in [
-        (&own, "SKILL.md", "my own words", &said),
-        (&codex, "references/git.md", "my edit", &again),
+    for (agent, dir, file, words, said) in [
+        ("claude", &own, "SKILL.md", "my own words", &said),
+        ("codex", &codex, "references/git.md", "my edit", &again),
     ] {
         let kept = std::fs::read_to_string(dir.join(file)).unwrap();
         assert_eq!(kept, words, "{said}");
@@ -103,7 +103,8 @@ fn a_skill_of_the_users_own_is_kept_and_named() {
             .find(|line| line.contains(&dir.display().to_string()))
             .unwrap_or_else(|| panic!("{dir:?} isn't named: {said}"));
         assert!(
-            line.contains("leaves it as it is") && line.contains(":skill update replace"),
+            line.contains("leaves it as it is")
+                && line.contains(&format!("`:skill update replace {agent}`")),
             "{line}"
         );
     }
