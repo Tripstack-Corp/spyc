@@ -68,10 +68,16 @@ impl App {
     /// Start what this app starts from now on in stand-in jars in `jars`, as
     /// [`Self::test_app_in_jars`]'s does.
     pub(crate) fn take_stand_in_jars(&mut self, jars: &crate::pane::jar::test_dir::TestDir) {
+        self.jars_in_every_project();
+        self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
+    }
+
+    /// Have every open project start its tabs in jars: one opened since the
+    /// app was made has its folder's configuration, a test's with jars off.
+    pub(crate) fn jars_in_every_project(&mut self) {
         for project in &mut self.state.projects {
             project.config.pane.jars = true;
         }
-        self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
     }
 
     /// [`Self::open_landed_tab_in`] where `^a c` would open it.
@@ -115,6 +121,18 @@ impl App {
             patience.tick(|| format!("no pane has landed{}", stuck_start::pane_start_dump(self)));
         }
         assert!(self.apply_pane_starts());
+    }
+
+    /// Land every tab still starting: what a restore, a restart or an agent
+    /// opened with a hint starts.
+    pub(crate) fn land_starting_tabs(&mut self) {
+        while self
+            .runtime
+            .every_tab_set()
+            .any(|(_, set)| set.tabs().iter().any(|tab| tab.pane.starting()))
+        {
+            self.land_started_pane();
+        }
     }
 
     /// [`Self::start_capture`], its host landed when it is in a jar.

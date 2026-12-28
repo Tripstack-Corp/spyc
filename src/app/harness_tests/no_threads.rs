@@ -21,12 +21,12 @@ const NONE: &str = "no thread could be started for it";
 
 /// spyc in a folder with `a.txt`.
 fn with_app(test: impl FnOnce(&mut App, &Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = super::jar_start::short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap().join("work");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "one\n").unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.view.term_size = (100, 32);
         test(&mut app, &dir);
     });
@@ -141,8 +141,11 @@ const CASES: &[Case] = &[
         },
     ),
     (
-        "a tab",
-        |app, dir| assert!(!app.open_pane_tab_in("cat", dir), "a tab opens"),
+        "a tab outside a jar",
+        |app, dir| {
+            app.state.active_project_mut().config.pane.jars = false;
+            assert!(!app.open_pane_tab_in("cat", dir), "a tab opens");
+        },
         |_| {},
     ),
 ];
@@ -197,7 +200,7 @@ fn the_jump_prompt_stays_open() {
 fn a_recap_is_waited_for_no_longer() {
     with_app(|app, dir| {
         app.state.active_project_mut().pane.pane_height_pct = 50;
-        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.open_landed_tab_in("cat", dir));
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
         let (pane_id, started) = (tabs.active_info().id.clone(), tabs.active_info().spawn_at);
         app.state.flash = None;
@@ -223,7 +226,7 @@ fn a_recap_is_waited_for_no_longer() {
 #[test]
 fn an_agent_is_told_why_get_pane_info_failed() {
     with_app(|app, dir| {
-        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.open_landed_tab_in("cat", dir));
         let (reply, answer) = mpsc::channel();
         with_no_threads(|| app.answer_pane_info(PaneInfoScope::All, reply));
         match answer.try_recv() {
@@ -237,7 +240,7 @@ fn an_agent_is_told_why_get_pane_info_failed() {
 #[test]
 fn a_task_stays_a_task() {
     with_app(|app, _| {
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
         with_no_threads(|| app.promote_task_to_pane(None));
         assert!(

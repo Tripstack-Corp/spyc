@@ -13,12 +13,12 @@ use crate::reads_here::reads_of;
 use crate::state::picks::walks_of;
 
 fn in_a_folder(body: impl FnOnce(&mut App, &Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = super::jar_start::short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let dir = root.join("here");
     std::fs::create_dir(&dir).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         body(&mut app, &dir);
     });
 }
@@ -210,7 +210,7 @@ fn a_look_for_an_agent_reads_nothing_on_the_loop() {
         // A loop to wake: without one, looks are taken where they are due.
         let (wake, _woken) = std::sync::mpsc::channel();
         app.runtime.pane_wake_tx = Some(wake);
-        assert!(app.open_pane_tab_in("sh -ic 'tail -f /dev/null; :'", dir));
+        assert!(app.open_landed_tab_in("sh -ic 'tail -f /dev/null; :'", dir));
         let mut patience = crate::patience::Patience::new("the shell's job in front");
         let front = |app: &App| {
             let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
@@ -239,8 +239,8 @@ fn an_autosave_reads_nothing_on_the_loop() {
         let claude = dir.join("claude");
         std::fs::create_dir_all(claude.join("sessions")).unwrap();
         app.state.active_project_mut().pane.agent_hud.claude_home = Some(claude);
-        assert!(app.open_pane_tab_in("cat", dir));
-        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.open_landed_tab_in("cat", dir));
+        assert!(app.open_landed_tab_in("cat", dir));
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
         // A claude no hook has named, whose conversation is looked for; the
         // other tab is a shell's, saved where its shell is.
@@ -266,7 +266,7 @@ fn neither_a_pass_nor_an_autosave_goes_through_the_picks_on_the_loop() {
         for pick in &picks {
             app.state.cur_mut().picks.insert(pick);
         }
-        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.open_landed_tab_in("cat", dir));
         app.state.session_id = Some(1);
         let at: Instant = app.view.started_at;
         let mut ctx = RunCtx::for_test();

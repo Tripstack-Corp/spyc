@@ -63,7 +63,7 @@ fn pager(app: &mut App) -> &mut PagerView {
 fn program(app: &mut App, bytes: &str) {
     use crate::pane::engine::TerminalScreen as _;
     let dir = app.state.cur().listing.dir.clone();
-    app.open_pane_tab(&crate::test_programs::runs_once_written(&dir.join("go")));
+    app.open_landed_tab(&crate::test_programs::runs_once_written(&dir.join("go")));
     drawn(app);
     std::fs::write(
         dir.join("ready"),
@@ -484,8 +484,8 @@ fn board_row_on_a_hit(app: &mut App) -> Vec<Pair> {
 
 /// Two tabs: the label of the one not in view and of the one that is.
 fn two_tabs(app: &mut App) -> (At, At) {
-    app.open_pane_tab("cat");
-    app.open_pane_tab("cat");
+    app.open_landed_tab("cat");
+    app.open_landed_tab("cat");
     let row = at(app, "[2]").1;
     let labels: Vec<At> = all(app, "cat").into_iter().filter(|c| c.1 == row).collect();
     assert_eq!(labels.len(), 2, "premise: two labels");
@@ -595,8 +595,10 @@ fn settled(app: &mut App) -> Buffer {
 
 fn every_mark_shows_in(palette: Palette) {
     let mut hidden = Vec::new();
+    let jars = super::super::jar_start::short_dir();
     for (name, case) in CASES {
         listing(|app, _| {
+            app.take_stand_in_jars(&jars);
             palette.put_on(app);
             let pairs = case(app);
             let buf = settled(app);

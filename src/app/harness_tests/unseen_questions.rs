@@ -231,11 +231,11 @@ fn keys_typed_to_an_agent_before_its_question_is_drawn_are_the_agents() {
 /// comes once nothing is asked, and waits to be drawn as any does.
 #[test]
 fn the_offer_to_wire_an_agent_waits_until_no_question_stands() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         crate::wiring::with_env(super::shell_agents::wiring_env(&root), || {
-            let mut app = App::test_app(crate_dir());
+            let mut app = App::test_app_in_jars(crate_dir(), &tmp);
             app.view.mcp_running = true;
             let mut asked = None;
             let found = super::shell_agents::looked_as(&mut app, &root, |app| {

@@ -18,11 +18,11 @@ const SESSION: &str = "11111111-1111-4111-8111-111111111111";
 /// An app as a first start of this spyc has it, no `agent_hud` in any file,
 /// Claude Code wired and the pane at its usual share of a 120 by 40 window.
 fn with_defaults(test: impl FnOnce(&mut App, &Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
         crate::wiring::with_env(wiring_env(&dir), || {
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             as_at_first(&mut app);
             app.dispatch_command("hooks on claude");
             app.apply_wiring_outcomes();
@@ -68,6 +68,7 @@ fn look(app: &mut App) {
 
 fn open_claude(app: &mut App, dir: &Path) {
     assert!(app.open_pane_tab_as("cat", dir, Some(AgentKind::Claude)));
+    land(app);
 }
 
 fn report(app: &mut App, session: &str) {
@@ -92,7 +93,7 @@ fn an_agent_hears_no_size_as_its_session_starts_and_fills_the_strip() {
     with_defaults(|app, dir| {
         app.state.active_project_mut().pane.agent_hud.claude_home = Some(dir.to_owned());
         open_claude(app, dir);
-        assert!(app.open_pane_tab_in("cat", dir), "a tab with no strip");
+        assert!(app.open_landed_tab_in("cat", dir), "a tab with no strip");
         tabs(app).switch_to(0);
         frame(app);
         assert_eq!(strip(app).map(|s| s.height), Some(5), "full from the start");
@@ -105,6 +106,7 @@ fn an_agent_hears_no_size_as_its_session_starts_and_fills_the_strip() {
         check(app, "as it started");
         let id = tabs(app).active_info().id.clone();
         app.restart_claude_tab(&id);
+        land(app);
         check(app, "restarted for its hooks (`:hooks on!`)");
         report(app, SESSION);
         check(app, "its session reported");
@@ -122,6 +124,7 @@ fn an_agent_hears_no_size_as_its_session_starts_and_fills_the_strip() {
             check(app, "tabs switched");
         }
         app.restart_active_tab_now();
+        land(app);
         check(app, "^a R");
     });
 }
@@ -170,10 +173,10 @@ fn a_new_agents_strip_says_what_its_rows_will_hold() {
 /// there. A conversation found brings it once.
 #[test]
 fn an_agent_with_nothing_to_report_has_no_strip_until_it_has() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         as_at_first(&mut app);
         open_claude(&mut app, &dir);
         frame(&mut app);
@@ -197,6 +200,7 @@ fn a_shell_and_zot_have_no_strip() {
     with_defaults(|app, dir| {
         for hint in [None, Some(AgentKind::Zot)] {
             assert!(app.open_pane_tab_as("cat", dir, hint));
+            land(app);
             tabs(app).active_info_mut().status_hooks_at_spawn = true;
             assert_eq!(strip(app), None, "{hint:?}");
         }
@@ -388,7 +392,8 @@ fn a_mode_named_holds_in_every_project_open_and_opened_after() {
             assert!(said.contains("every project"), "{said}");
 
             app.open_project_now(&made(dir, "new"));
-            assert!(app.open_pane_tab_as("cat", dir, Some(AgentKind::Claude)));
+            app.jars_in_every_project();
+            open_claude(app, dir);
             assert_eq!(app.active_strip(), crate::ui::agent_hud::Strip::Asked(mode));
             let at = made(dir, "reopened");
             (saved.home, saved.start_dir) = (Some(at.clone()), at.clone());
@@ -560,14 +565,15 @@ fn saved(dir: &Path, command: &str, id: &str, socket: Option<&Path>) -> SavedTab
 /// `-r` starts a saved agent at the size it is drawn at, wired or not.
 #[test]
 fn a_restored_agent_starts_at_the_size_above_its_strip() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         as_at_first(&mut app);
         let tab = saved(&dir, "cat", "pane-1", None);
         let slot = super::super::pane_tabs::TabSlot::Append;
         assert!(app.spawn_pane_tab("cat", &dir, slot, None, Some(&tab), tab.agent_hint));
+        land(&mut app);
         frame(&mut app);
         assert_eq!(strip(&app).map(|s| s.height), Some(5));
         assert_eq!(told(&mut app, 0), []);

@@ -1073,13 +1073,13 @@ fn closing_a_running_tab_confirms_first() {
 #[test]
 fn an_answer_for_a_tab_that_has_gone_ends_no_other() {
     for asks in [App::close_active_tab, App::restart_active_tab] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("work");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = App::test_app(dir);
-            app.open_pane_tab("cat");
-            app.open_pane_tab("cat");
+            let mut app = App::test_app_in_jars(dir, &tmp);
+            app.open_landed_tab("cat");
+            app.open_landed_tab("cat");
             asks(&mut app);
             assert!(matches!(app.state.mode, Mode::Prompting(_)), "premise");
             app.drop_active_tab().expect("the tab it asked about");
@@ -2154,11 +2154,11 @@ fn a_new_tab_command_expands_percent_from_the_tabs_directory() {
 /// and none after that: nothing else of it is drawn.
 #[test]
 fn a_background_tab_s_output_draws_its_mark_once() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         for _ in 0..2 {
-            assert!(app.open_pane_tab_in("cat", tmp.path()));
+            assert!(app.open_landed_tab_in("cat", tmp.path()));
         }
         let mut frames = 0;
         for line in ["first", "second", "third"] {
