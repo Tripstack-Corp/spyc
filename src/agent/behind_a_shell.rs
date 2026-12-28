@@ -8,7 +8,8 @@
 //! as giving a prompt only where its words give a reason to ([`in_simple`]).
 
 use super::shell_words::{
-    Piece, count_read, matching, next_piece, piece_start, shell_pieces, unquoted,
+    Piece, count_read, expansion_end, loses_its_place, next_piece, piece_start, shell_pieces,
+    unquoted,
 };
 
 /// Words that run the command after them, options and values of their own
@@ -134,7 +135,11 @@ fn in_script(script: &str, mut within: Within) -> Sends {
             || (piped && words.is_empty() && ended_by.chars().all(|c| c == '('));
         sends
     });
-    let sends = sends.max().unwrap_or(Sends::Nothing);
+    let mut sends = sends.max().unwrap_or(Sends::Nothing);
+    // An agent may stand in what was read wrongly.
+    if (within.names || is_named_for_an_agent(script)) && loses_its_place(script) {
+        sends = sends.max(Sends::Unsure);
+    }
     // A shell may be what reads a here-document, or run the file it goes to.
     if only_shows_text(script, &pieces) {
         return sends;
@@ -166,12 +171,11 @@ fn names_an_agent(text: &str) -> bool {
     })
 }
 
-/// Whether a part of the name of `variable` is an agent's, or `agent`.
+/// Whether `variable` has an agent's name in it, or `agent`, in capitals or not.
 fn is_named_for_an_agent(variable: &str) -> bool {
-    variable.split('_').any(|part| {
-        part.eq_ignore_ascii_case("agent")
-            || (super::REGISTRY.iter()).any(|agent| part.eq_ignore_ascii_case(agent.binary()))
-    })
+    let variable = variable.to_ascii_lowercase();
+    let mut names = super::REGISTRY.iter().map(|agent| agent.binary());
+    variable.contains("agent") || names.any(|name| variable.contains(name))
 }
 
 /// `script` without its comments and the lines of its here-documents, whose
@@ -283,12 +287,12 @@ fn last_part(word: &str) -> (&str, bool) {
     let bytes = word.as_bytes();
     let (mut i, mut from, mut blank) = (0, 0, false);
     while let Some(&b) = bytes.get(i) {
-        match (b, bytes.get(i + 1)) {
-            (b'$', Some(b'(')) => i = matching(bytes, i + 2, Some(b'('), b')'),
-            (b'$', Some(b'{')) => i = matching(bytes, i + 2, Some(b'{'), b'}'),
-            (b'`', _) => i = matching(bytes, i + 1, None, b'`'),
-            (b'/', _) => from = i + 1,
-            _ => blank |= b.is_ascii_whitespace(),
+        if let Some(end) = expansion_end(word, i) {
+            i = end;
+        } else if b == b'/' {
+            from = i + 1;
+        } else {
+            blank |= b.is_ascii_whitespace();
         }
         i += 1;
     }

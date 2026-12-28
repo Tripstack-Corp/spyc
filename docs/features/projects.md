@@ -495,6 +495,9 @@ all such tabs of the project in view, also once you press `y`.
   a prompt from the option's value. It holds the tab and says so. It also holds one
   where it can't tell a resume flag from another option's value, such as
   `claude --new-option -c "fix it"`, even when it knows the conversation.
+- **When spyc can't tell where a `$(…)` ends,** it holds a tab whose command names an
+  agent. That is so when a here-document in it has no last line of its own, when it has
+  a `case` in it and for a `$((…))` over several lines.
 - **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
   `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
   same way, for Codex too. It can't take the prompt out of such a command.
@@ -502,7 +505,8 @@ all such tabs of the project in view, also once you press `y`.
   or `env $(cat .env) npm run dev`, the tab starts again like any other. spyc holds it only
   if something in the command makes it think of an agent:
   - the command names one anywhere, as in `env $(cat .env) claude "fix it"`
-  - the variable is named for one, or has `agent` in its name, as in `$MY_AGENT fix`
+  - the variable has an agent's name or `agent` in its own, as in `$MY_AGENT fix` or
+    `$myAgent fix`
   - the first thing the program is given has a space in it, as a prompt has:
     `$TOOL "fix it"`. Code after `-c` or `-e` doesn't count.
 

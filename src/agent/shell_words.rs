@@ -152,7 +152,7 @@ pub(super) fn next_piece(cmd: &str, start: usize) -> Option<(Piece, std::ops::Ra
             (Piece::Separator, end)
         }
     } else {
-        let end = shell_word_end(bytes, start);
+        let end = Reader::of(cmd).word(start);
         let descriptor = matches!(bytes.get(end), Some(b'<' | b'>'))
             && bytes[start..end].iter().all(u8::is_ascii_digit);
         if descriptor {
@@ -169,67 +169,196 @@ const fn is_shell_operator(b: u8) -> bool {
     matches!(b, b';' | b'|' | b'&' | b'<' | b'>' | b'(' | b')' | b'\n')
 }
 
-/// Where the shell word starting at `i` ends: at the first blank or operator
-/// outside quotes, an escape and a command substitution.
-fn shell_word_end(bytes: &[u8], mut i: usize) -> usize {
-    let mut quote = None;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            _ if quote == Some(b) => quote = None,
-            _ if quote == Some(b'\'') => {}
-            b'\\' => i += 1,
-            b'`' => i = matching(bytes, i + 1, None, b'`'),
-            // `$'…'`, where a backslash escapes a quote.
-            b'$' if quote.is_none() && bytes.get(i + 1) == Some(&b'\'') => {
+/// How deep substitutions in substitutions are read.
+const DEEPEST: u8 = 32;
+
+/// Finds where what a shell command line opens ends, going through it once.
+/// Each `usize` it is given or gives is a place in `bytes`; what has no end
+/// ends with them.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    /// How many substitutions it is in.
+    depth: u8,
+    /// Whether it found the end of each substitution where the shell does.
+    sure: bool,
+}
+
+impl<'a> Reader<'a> {
+    const fn of(text: &'a str) -> Self {
+        Self {
+            bytes: text.as_bytes(),
+            depth: 0,
+            sure: true,
+        }
+    }
+
+    /// Where the word starting at `i` ends: at the first blank or operator
+    /// outside quotes, an escape and a command substitution.
+    fn word(&mut self, mut i: usize) -> usize {
+        while let Some(&b) = self.bytes.get(i) {
+            if b == b'\\' {
                 i += 2;
-                while bytes.get(i).is_some_and(|b| *b != b'\'') {
-                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+            } else if let Some(end) = self.opened(i) {
+                i = end + 1;
+            } else if b.is_ascii_whitespace() || is_shell_operator(b) {
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        i.min(self.bytes.len())
+    }
+
+    /// Where the quotes or the command substitution that open at `i`, outside
+    /// quotes, close; `None` when none do.
+    fn opened(&mut self, i: usize) -> Option<usize> {
+        Some(match (self.bytes[i], self.bytes.get(i + 1)) {
+            (b'\'', _) => self.closing(i + 1, b'\'', false),
+            (b'"', _) => self.double_quote(i + 1),
+            (b'`', _) => self.closing(i + 1, b'`', true),
+            (b'$', Some(b'\'')) => self.closing(i + 2, b'\'', true),
+            (b'$', Some(b'(')) => self.substitution(i + 2),
+            _ => return None,
+        })
+    }
+
+    /// The first `close` from `i` on, and with `escapes` none after a
+    /// backslash.
+    fn closing(&self, mut i: usize, close: u8, escapes: bool) -> usize {
+        while let Some(&b) = self.bytes.get(i).filter(|b| **b != close) {
+            i += if escapes && b == b'\\' { 2 } else { 1 };
+        }
+        i.min(self.bytes.len())
+    }
+
+    /// The `"` that ends the text in double quotes from `i` on.
+    fn double_quote(&mut self, mut i: usize) -> usize {
+        while let Some(&b) = self.bytes.get(i).filter(|b| **b != b'"') {
+            let substitutes = b == b'`' || self.bytes[i..].starts_with(b"$(");
+            let end = substitutes.then(|| self.opened(i)).flatten();
+            i = end.unwrap_or(i) + if b == b'\\' { 2 } else { 1 };
+        }
+        i.min(self.bytes.len())
+    }
+
+    /// The `)` that ends the substitution whose text starts at `i`.
+    fn substitution(&mut self, i: usize) -> usize {
+        self.depth += 1;
+        let end = (self.depth <= DEEPEST).then(|| self.parenthesis(i));
+        self.depth -= 1;
+        end.flatten().unwrap_or_else(|| {
+            self.sure = false;
+            self.bytes.len()
+        })
+    }
+
+    /// The `)` that ends the script starting at `i`. Its comments and the
+    /// lines of its here-documents are text. `None` when it has no end, or a
+    /// here-document in it has none.
+    fn parenthesis(&mut self, mut i: usize) -> Option<usize> {
+        // `$((1 << 2))` has neither. Over several lines it may be a subshell.
+        let arithmetic = self.bytes.get(i) == Some(&b'(');
+        let mut open = 0_usize;
+        // The here-documents whose lines begin after this one: whether tabs may
+        // stand before the last line, and what that line is.
+        let mut begun: Vec<(bool, String)> = Vec::new();
+        // Whether a word may begin here.
+        let mut begins = true;
+        while let Some(&b) = self.bytes.get(i) {
+            let first = begins;
+            begins = b.is_ascii_whitespace() || is_shell_operator(b);
+            let rest = &self.bytes[i..];
+            match b {
+                b')' if open == 0 => {
+                    self.sure &= begun.is_empty();
+                    return Some(i);
+                }
+                b')' => open -= 1,
+                b'(' => open += 1,
+                b'\\' => {
+                    // The line goes on.
+                    begins = first && rest.get(1) == Some(&b'\n');
+                    i += 1;
+                }
+                b'\n' if arithmetic => self.sure = false,
+                b'\n' => {
+                    for (tabs, name) in begun.drain(..) {
+                        i = self.document_end(i, tabs, name.as_bytes())?;
+                    }
+                }
+                b'#' if first && !arithmetic => {
+                    i = self.closing(i, b'\n', false);
+                    continue;
+                }
+                b'<' if rest.starts_with(b"<<<") => i += 2,
+                b'<' if rest.starts_with(b"<<") && !arithmetic => {
+                    let tabs = rest.get(2) == Some(&b'-');
+                    let mut from = i + 2 + usize::from(tabs);
+                    while matches!(self.bytes.get(from), Some(b' ' | b'\t')) {
+                        from += 1;
+                    }
+                    i = self.word(from);
+                    let name = String::from_utf8_lossy(&self.bytes[from..i]);
+                    begun.push((tabs, unquoted(&name)));
+                    continue;
+                }
+                _ => {
+                    // A pattern's `)` in it closes nothing.
+                    let case = first && rest.starts_with(b"case");
+                    self.sure &= !(case && rest.get(4).is_some_and(u8::is_ascii_whitespace));
+                    i = self.opened(i).unwrap_or(i);
                 }
             }
-            b'$' if bytes.get(i + 1) == Some(&b'(') => {
-                i = matching(bytes, i + 2, Some(b'('), b')');
-            }
-            b'\'' | b'"' if quote.is_none() => quote = Some(b),
-            _ if quote.is_none() && (b.is_ascii_whitespace() || is_shell_operator(b)) => break,
-            _ => {}
+            i += 1;
         }
-        i += 1;
+        None
     }
-    i.min(bytes.len())
+
+    /// Where the here-document whose lines begin after the newline at `i`
+    /// ends: at the end of the first that is `name`, `tabs` before it or not.
+    fn document_end(&self, i: usize, tabs: bool, name: &[u8]) -> Option<usize> {
+        let mut at = i + 1;
+        let mut lines = self.bytes.get(at..)?.split(|b| *b == b'\n');
+        let end = lines.find_map(|line| {
+            let end = at + line.len();
+            at = end + 1;
+            let indent = line.iter().take_while(|b| tabs && **b == b'\t').count();
+            (&line[indent..] == name).then_some(end)
+        });
+        count_read(end.unwrap_or(self.bytes.len()) - i);
+        end
+    }
 }
 
-/// Where the `close` is that ends what was opened just before `i`, past any
-/// pair nested in it and, in a substitution, anything quoted or escaped; the
-/// end of `bytes` when nothing closes it.
-pub(super) fn matching(bytes: &[u8], mut i: usize, open: Option<u8>, close: u8) -> usize {
-    let mut depth = 1_usize;
-    while let Some(&b) = bytes.get(i) {
+/// Whether spyc can't tell where a substitution in `cmd` ends, so that what
+/// follows it may be read wrongly.
+pub(super) fn loses_its_place(cmd: &str) -> bool {
+    shell_pieces(cmd).into_iter().any(|(_, span)| {
+        count_read(span.len());
+        let mut reader = Reader::of(&cmd[span]);
+        reader.word(0);
+        !reader.sure
+    })
+}
+
+/// Where the `$(…)`, `${…}` or `` `…` `` that opens at `i` in `text` closes;
+/// `None` when none does.
+pub(super) fn expansion_end(text: &str, i: usize) -> Option<usize> {
+    let rest = &text.as_bytes()[i..];
+    if !rest.starts_with(b"${") {
+        let opens = rest.starts_with(b"$(") || rest.starts_with(b"`");
+        return opens.then(|| Reader::of(text).opened(i)).flatten();
+    }
+    let mut open = 0_usize;
+    let end = rest.iter().position(|b| {
         match b {
-            _ if b == close => depth -= 1,
-            _ if Some(b) == open => depth += 1,
-            b'\\' if open == Some(b'(') => i += 1,
-            b'\'' | b'"' if open == Some(b'(') => i = quote_end(bytes, i).unwrap_or(i),
+            b'{' => open += 1,
+            b'}' => open -= 1,
             _ => {}
         }
-        if depth == 0 {
-            return i;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-/// Where the quote that opens at `i` ends; `None` when it doesn't.
-fn quote_end(bytes: &[u8], i: usize) -> Option<usize> {
-    let mut at = i + 1;
-    while let Some(b) = bytes.get(at) {
-        if *b == bytes[i] {
-            return Some(at);
-        }
-        let escapes = *b == b'\\' && bytes[i] == b'"';
-        at += if escapes { 2 } else { 1 };
-    }
-    None
+        *b == b'}' && open == 0
+    });
+    Some(end.map_or(text.len(), |end| i + end))
 }
 
 /// Whether the shell may read the word `raw` as anything but one word, the

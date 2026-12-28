@@ -8,7 +8,7 @@
 //! reach back up into `app` for its own behaviour).
 
 use super::options::{AGY, Agent, Bundle, CLAUDE, FRESH_ZOT, Id, Takes, ZOT};
-use super::shell_words::{Piece, expands, shell_pieces, substitutes, unquoted};
+use super::shell_words::{Piece, expands, loses_its_place, shell_pieces, substitutes, unquoted};
 
 /// Whether `tab`'s command is a wrapper around its agent (#610): its
 /// `[[pane.tab]] agent` hint names an agent the command itself isn't.
@@ -340,7 +340,8 @@ struct Line<'a> {
     /// What else changes when they go.
     edits: Vec<Edit>,
     /// Whether spyc can't tell a resume flag in it from another option's
-    /// value, so what the line means without it isn't known.
+    /// value, or where a substitution in it ends, so what the line means
+    /// without the flag isn't known.
     unclear: bool,
     /// The words that are the agent's prompt, and a `--` or an option before
     /// them, each from the end of the word before it.
@@ -369,7 +370,7 @@ impl<'a> Line<'a> {
             agent,
             found: Vec::new(),
             edits: Vec::new(),
-            unclear: false,
+            unclear: loses_its_place(cmd),
             prompt: Vec::new(),
             gives: Gives::Nothing,
             to_a_session: false,

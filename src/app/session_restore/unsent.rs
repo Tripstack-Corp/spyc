@@ -110,8 +110,8 @@ const UNTOLD: &str = "spyc: this tab's agent wasn't started. Its command has an 
 /// What a tab says whose resume spyc can't tell in its command
 /// ([`crate::agent::resume::resume_is_unclear`]).
 const UNREAD: &str = "spyc: this tab's agent wasn't started. spyc can't tell the resume flag\n\
-                      in its command from another option's value, so it left the command\n\
-                      as it was.\n\n\
+                      in its command from another option's value, or where a $(…) in it ends,\n\
+                      so it left the command as it was.\n\n\
                       ^a R starts it as saved, which sends any prompt again.\n";
 
 /// What a tab says whose conversation is known, and whose prompt spyc can't
