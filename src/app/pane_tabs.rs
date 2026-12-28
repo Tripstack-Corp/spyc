@@ -711,7 +711,8 @@ impl App {
             return;
         }
         if let Some(question) = self.question_of_a_held_prompt() {
-            self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
+            let question = Prompt::simple(PromptKind::RestartPane, question);
+            self.ask_of_active_tab(question.answered_once_drawn());
             return;
         }
         self.restart_active_tab_now();

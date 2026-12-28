@@ -5,6 +5,7 @@
 use crate::app::App;
 use crate::app::runtime::Runtime;
 use crate::pane::TabInfo;
+use crate::state::scope_registry::ScopeClaim;
 
 pub struct WasTab {
     pane_id: String,
@@ -34,6 +35,17 @@ impl Runtime {
 }
 
 impl App {
+    /// The claims a save keeps: none of an agent that is a task by now. A
+    /// saved task doesn't say which tab it was, so after a restore no tab would
+    /// have them and nothing would end them.
+    pub(in crate::app) fn saved_claims(&self) -> Vec<ScopeClaim> {
+        let was_tabs = &self.runtime.background_tasks.was_tabs;
+        let of_a_task =
+            |claim: &ScopeClaim| (was_tabs.values()).any(|was| was.claim_owner == claim.owner);
+        let claims = self.state.scope_registry.iter();
+        claims.filter(|claim| !of_a_task(claim)).cloned().collect()
+    }
+
     /// Give `info`, the tab made of task `id`, the ids of the tab that was,
     /// but for one that is another tab's.
     pub(super) fn give_back_ids(&mut self, id: u32, info: &mut TabInfo) {

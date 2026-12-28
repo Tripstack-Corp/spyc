@@ -32,6 +32,30 @@ fn press(app: &mut App, code: KeyCode) {
     app.handle_key(key).unwrap();
 }
 
+/// `code`, read after a frame has shown the question that is up.
+fn answer(app: &mut App, code: KeyCode) {
+    app.note_frame_drawn(app.runtime.inputs_handled);
+    app.runtime.inputs_handled += 1;
+    press(app, code);
+}
+
+/// Those of `commands`, `CLAUDE` standing for the agent, that a restore starts
+/// again, with what the agent was then given.
+fn started_again(commands: &[&str]) -> Vec<String> {
+    let mut started = Vec::new();
+    for command in commands {
+        with_a_claude(|jars, dir, program| {
+            let command = command.replace("CLAUDE", program);
+            let mut app = restored(jars, dir, std::slice::from_ref(&command));
+            if !unstarted(&mut app, 0) {
+                let argv = agent_argv(dir, "claude");
+                started.push(format!("{command}: the agent with {argv:?}"));
+            }
+        });
+    }
+    started
+}
+
 fn behind(dir: &Path, program: &str) -> [String; 3] {
     [
         format!("sh -c '{program} \"fix the tests\"'"),
@@ -73,6 +97,88 @@ fn a_restore_sends_no_prompt_again_to_an_agent_behind_a_shell() {
     assert!(sent.is_empty(), "{sent:#?}");
 }
 
+#[test]
+fn a_shell_named_by_a_variable_is_a_shell() {
+    let started = started_again(&[
+        r#"${SHELL:-/bin/sh} -c 'CLAUDE "fix it"'"#,
+        r#""${SHELL:-/bin/sh}" -c 'CLAUDE "fix it"'"#,
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
+#[test]
+fn a_prompt_with_a_path_in_it_is_seen_in_the_script_eval_is_given() {
+    let started = started_again(&[
+        r#"sh -c 'eval "CLAUDE fix/it"'"#,
+        r#"sh -c 'eval "CLAUDE /init"'"#,
+        r#"sh -c 'eval "cd / &&" CLAUDE fix'"#,
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
+#[test]
+fn an_agent_in_the_words_given_to_a_script_is_seen() {
+    let started = started_again(&[
+        r#"sh -c '"$@"' _ CLAUDE "fix it""#,
+        r#"sh -c 'exec "$0" "$@"' CLAUDE "fix it""#,
+        r#"sh -c 'cd "$1"; shift; "$@"' _ / CLAUDE "fix it""#,
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
+#[test]
+fn an_apostrophe_in_a_comment_or_a_here_document_hides_no_command() {
+    let started = started_again(&[
+        "sh -c \"# don't wait\nCLAUDE fix\"",
+        "sh -c \"cat <<EOF\ndon't\nEOF\nCLAUDE fix\"",
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
+#[test]
+fn an_agent_is_seen_in_each_way_a_shell_line_starts_it() {
+    let started = started_again(&[
+        r#"env $NOTHING_SET CLAUDE "fix it""#,
+        "bash -c $'cd /\\nCLAUDE fix'",
+        r#"bash -c 'function f { CLAUDE "$1"; }; f fix'"#,
+        r#"sh -c 'x=$(echo ")"); CLAUDE "fix it"'"#,
+        r#"bash -c -o pipefail 'CLAUDE "fix it"'"#,
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
+#[test]
+fn an_apostrophe_in_a_substituted_here_document_sends_no_prompt_again() {
+    // Not `sh`, which is bash 3.2 on macOS and can't read this itself.
+    let started = started_again(&[
+        "zsh -c \"N=\\$(cat <<EOF\ndon't stop\nEOF\n)\nCLAUDE \\\"\\$N\\\" --allowedTools 'Edit'\"",
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
+/// The same for a command that begins with its agent.
+#[test]
+fn a_here_document_in_an_options_value_sends_no_prompt_again() {
+    with_a_claude(|jars, dir, program| {
+        let system = "\"$(cat <<'EOF'\nDon't stop\nEOF\n)\"";
+        let command = format!("{program} --append-system-prompt {system} 'fix it'");
+        // Not `sh`, which is bash 3.2 on macOS and can't read this itself.
+        crate::shell::with_test_shell("/bin/zsh", || {
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
+            app.restore_session(&session_of(&[agent_tab(dir, "claude", &command)]));
+            app.land_starting_tabs();
+            let held = unstarted(&mut app, 0);
+            assert!(held, "started again with {:?}", agent_argv(dir, "claude"));
+        });
+    });
+}
+
+#[test]
+fn an_options_value_with_a_blank_sends_no_prompt_again() {
+    let started = started_again(&[r#"bash -c 'exec -a "my claude" CLAUDE "fix it"'"#]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
 /// The same with no prompt starts, and so does what only names an agent.
 #[test]
 fn a_command_that_gives_an_agent_no_prompt_starts_again() {
@@ -87,6 +193,55 @@ fn a_command_that_gives_an_agent_no_prompt_starts_again() {
             assert!(!unstarted(&mut app, i), "{command}: held");
         }
     });
+}
+
+/// What only the shell can tell, in a line that names no agent, holds no tab.
+#[test]
+fn a_dev_server_behind_a_variable_starts_again() {
+    with_a_claude(|jars, dir, _| {
+        let npm = fake_agent(dir, "npm").display().to_string();
+        std::fs::write(dir.join("vars"), "PORT=3000\n").unwrap();
+        let vars = dir.join("vars").display().to_string();
+        let commands = [
+            format!("env $(cat {vars} | xargs) {npm} run dev"),
+            format!("env $NOTHING_SET {npm} run dev"),
+            format!("$(echo {npm}) run dev"),
+        ];
+        let mut app = restored(jars, dir, &commands);
+        let held: Vec<_> = (commands.iter().enumerate())
+            .filter(|(i, _)| unstarted(&mut app, *i))
+            .collect();
+        assert!(held.is_empty(), "{held:#?}");
+        assert_eq!(agent_argv(dir, "npm"), ["run", "dev"]);
+    });
+}
+
+/// Where spyc can't tell what a held tab's command starts, neither the tab nor
+/// `:start-held` calls it an agent.
+#[test]
+fn a_held_tab_whose_program_spyc_cant_tell_is_called_no_agent() {
+    for command in [
+        "$NOTHING_SET \"fix it\"",
+        "env $NOTHING_SET CLAUDE \"fix it\"",
+        "echo notes | xargs -0 grep claude",
+    ] {
+        with_a_claude(|jars, dir, program| {
+            let command = command.replace("CLAUDE", program);
+            let mut app = restored(jars, dir, std::slice::from_ref(&command));
+            assert!(unstarted(&mut app, 0), "premise: {command} is held");
+            super::super::jar_start::shows(&mut app, "can't tell what");
+            super::super::jar_start::shows(&mut app, "^a R starts it");
+            let screen = tabs(&mut app)
+                .active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents);
+            assert!(!screen.contains("agent"), "{command}: {screen}");
+            let _ = app.dispatch_command("start-held");
+            let Mode::Prompting(asked) = &app.state.mode else {
+                panic!("{command}: not asked");
+            };
+            assert!(!asked.prefix.contains("agent"), "{}", asked.prefix);
+        });
+    }
 }
 
 /// `^a R` on a tab held for its prompt asks before it sends that again:
@@ -105,16 +260,35 @@ fn a_restart_of_a_tab_held_for_its_prompt_asks_first() {
             app.restart_active_tab();
             let asked = asks_to_start(&app).unwrap_or_else(|| panic!("{command}: not asked"));
             assert!(asked.contains("prompt again"), "{asked}");
-            press(&mut app, KeyCode::Char('n'));
+            answer(&mut app, KeyCode::Char('n'));
             assert!(unstarted(&mut app, 0), "{command}: `n` started it");
             app.restart_active_tab();
-            press(&mut app, KeyCode::Char('y'));
+            answer(&mut app, KeyCode::Char('y'));
             app.land_starting_tabs();
             assert!(!unstarted(&mut app, 0), "{command}: `y` didn't start it");
             let argv = agent_argv(dir, "claude");
             assert!(argv.contains(&"fix the tests".to_owned()), "{argv:?}");
             std::fs::remove_file(dir.join("claude.argv")).ok();
         }
+    });
+}
+
+/// A `y` read before a frame showed the question is no answer to it.
+#[test]
+fn a_y_typed_ahead_of_the_question_starts_no_held_tab() {
+    with_a_claude(|jars, dir, program| {
+        let mut app = restored(jars, dir, &behind(dir, program)[..1]);
+        assert!(unstarted(&mut app, 0), "premise: it is held");
+        app.note_frame_drawn(app.runtime.inputs_handled);
+        app.restart_active_tab();
+        assert!(asks_to_start(&app).is_some(), "premise: it asks");
+        app.runtime.inputs_handled += 1;
+        press(&mut app, KeyCode::Char('y'));
+        assert!(unstarted(&mut app, 0), "the key typed ahead started it");
+        assert!(asks_to_start(&app).is_some(), "the question is still up");
+        answer(&mut app, KeyCode::Char('y'));
+        app.land_starting_tabs();
+        assert!(!unstarted(&mut app, 0), "`y` didn't start it");
     });
 }
 
@@ -142,9 +316,7 @@ fn start_held_starts_the_tabs_held_for_their_prompts() {
         assert!(tabs[0].row.contains("sends any prompt again"), "{tabs:?}");
         assert!(!tabs[0].row.contains("may still run"), "{tabs:?}");
         assert!(!asked.prefix.contains("copy"), "{}", asked.prefix);
-        app.note_frame_drawn(app.runtime.inputs_handled);
-        app.runtime.inputs_handled += 1;
-        press(&mut app, KeyCode::Char('y'));
+        answer(&mut app, KeyCode::Char('y'));
         app.land_starting_tabs();
         assert!(!unstarted(&mut app, 0), "{:?}", app.flash_text());
         let argv = agent_argv(dir, "claude");

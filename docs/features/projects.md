@@ -517,12 +517,31 @@ all such tabs of the project in view, also once you press `y`.
   a prompt from the option's value. It holds the tab and says so. It also holds one
   where it can't tell a resume flag from another option's value, such as
   `claude --new-option -c "fix it"`, even when it knows the conversation.
+- **When spyc can't tell where a `$(…)` ends,** it holds a tab whose command names an
+  agent. That is so when a here-document in it has no last line of its own, when it has
+  a `case` or a `)` within `${…}` in it and for a `$((…))` over several lines.
 - **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
   `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
-  same way, for Codex too. It can't take the prompt out of such a command. When a script or another
-  program starts the agent, as in `./fix.sh` or `make agent`, or a substitution does, as
-  in `echo "$(claude -p '…')"`, spyc doesn't see that. It starts the tab again and the
-  prompt is sent again.
+  same way, for Codex too. So it does for an agent in a group or a loop that is given a
+  file or a pipe, as in `sh -c '(cd api && claude) < notes'`. It can't take the prompt out of such a command.
+- **When only the shell knows the program,** as in `$PYTHON run.py`, `$(which node) app.js`
+  or `env $(cat .env) npm run dev`, the tab starts again like any other. spyc holds it only
+  if something in the command makes it think of an agent:
+  - the command names one anywhere, as in `env $(cat .env) claude "fix it"` or
+    `${TOOL:-claude} fix`
+  - the variable has an agent's name or `agent` in its own, as in `$MY_AGENT fix` or
+    `$myAgent fix`
+  - the first thing the program is given has a space in it, as a prompt has:
+    `$TOOL "fix it"`. Code after `-c`, `-e`, `-lc`, `-uc` or `-pe` doesn't count.
+
+  The tab then says that spyc can't tell what the command starts. An agent named with no
+  prompt, as in `env $(cat .env) claude`, starts. `$SHELL` is a shell, and `$EDITOR`,
+  `$VISUAL`, `$PAGER` and `$BROWSER` aren't agents.
+- **What spyc doesn't see:** an agent that a script in a file or another program starts, as
+  in `./fix.sh`, `make agent` or `ssh host 'claude "fix it"'`; one in a substitution, as in
+  `echo "$(claude -p '…')"`; one in text that a shell reads, as in
+  `echo 'claude "fix it"' | sh`; and one behind a variable with nothing to show it, as in
+  `$TOOL fix`. It starts such a tab again and the prompt is sent again.
 - **While the program still runs in its jar,** spyc takes the tab back as it is.
 - **A command of your own** that you told spyc is an agent is started again as you wrote
   it.

@@ -288,6 +288,52 @@ fn with_the_strip_off_a_number_answers_the_first_question_alone() {
     });
 }
 
+/// Without the strip, only a key that may have answered a question lets the main
+/// agent's next hook end it: one that moves in the list or on the screen, the
+/// mouse or a focus report doesn't.
+#[test]
+fn with_the_strip_off_a_key_that_answers_nothing_leaves_the_question() {
+    let key = |code| PaneInput::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let quiet = [
+        key(KeyCode::Down),
+        key(KeyCode::Up),
+        key(KeyCode::Left),
+        key(KeyCode::PageDown),
+        key(KeyCode::PageUp),
+        key(KeyCode::Home),
+        key(KeyCode::Tab),
+        PaneInput::Key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL)),
+        PaneInput::Bytes(b"\x1b[B".to_vec()),
+        PaneInput::Bytes(b"\x1b[<0;10;5M".to_vec()),
+        PaneInput::Bytes(b"\x1b[I".to_vec()),
+        PaneInput::Bytes(b"\x1b[O".to_vec()),
+    ];
+    on("approval", |desk| {
+        desk.app.cmd_agent_hud("off");
+        desk.hook(0, 0);
+        assert_eq!(asks(desk, "a1", INPUT), Blocked);
+        let mut ended = Vec::new();
+        for input in &quiet {
+            let tabs = desk.app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            crate::app::effect::clear_blocked_for_input(tabs.active_info_mut(), input, None);
+            if stops(desk, &["a1"]) != Blocked {
+                ended.push(format!("{input:?}"));
+                asks(desk, "a1", INPUT);
+            }
+        }
+        assert!(ended.is_empty(), "{ended:#?}");
+    });
+    for code in [digit('2'), digit('y'), KeyCode::BackTab] {
+        on("approval", |desk| {
+            desk.app.cmd_agent_hud("off");
+            desk.hook(0, 0);
+            assert_eq!(asks(desk, "a1", INPUT), Blocked);
+            assert_eq!(desk.press(code), Blocked, "{code:?} alone");
+            assert_eq!(stops(desk, &["a1"]), Waiting, "{code:?}");
+        });
+    }
+}
+
 /// A question whose hook has no hash is ended by a key alone, and not another
 /// agent's with it.
 #[test]
