@@ -20,7 +20,7 @@
 //!   whitespace-only default).
 //!
 //! Char mode tokenizes **grapheme clusters, not `char`s**. A highlight range is
-//! handed to `overlay_range_bg`, which splits spans at its bounds — a boundary
+//! handed to `overlay_ranges_bg`, which splits spans at its bounds — a boundary
 //! inside a cluster would paint half of `❤️` and leave the variation selector
 //! behind it unstyled. Clusters make that structurally impossible.
 
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn ranges_are_disjoint_ascending_and_on_char_boundaries() {
-        // `overlay_range_bg` requires char boundaries and counts each range's
+        // `overlay_ranges_bg` requires char boundaries and counts each range's
         // bytes once; overlapping or descending ranges would double-count.
         let cases = [
             ("ünïcödé(a, b)", "ünïcödé(x, b)"),
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn char_mode_tokenizes_grapheme_clusters_not_chars() {
-        // A range boundary inside a cluster would let `overlay_range_bg` paint
+        // A range boundary inside a cluster would let `overlay_ranges_bg` paint
         // the base char and leave its variation selector unstyled. Tokens are
         // clusters, so every boundary is a cluster boundary by construction.
         let heart = "\u{2764}\u{FE0F}"; // ❤️
