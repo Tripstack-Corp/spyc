@@ -720,6 +720,19 @@ fn a_shell_on_another_host_gets_its_lines_once_it_asks() {
     assert!(!tab.holds());
 }
 
+/// Lines pasted at a shell run there from the tab's own are for that one, known by
+/// its number: they go in once it asks.
+#[test]
+fn a_shell_run_from_another_on_its_host_gets_the_lines_pasted_at_it() {
+    let mut tab = Tab::far("bash");
+    tab.runs(JOB, "starting");
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.lines_held().is_some(), "sent at once");
+    tab.prints(&format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_none(), "not sent at its prompt");
+    assert_eq!(tab.sent(), format!("{MARKED}z"));
+}
+
 /// Marks that an editor there asked for, on or left on, let nothing into the
 /// shell it was run from, nor into what that runs next.
 #[test]
