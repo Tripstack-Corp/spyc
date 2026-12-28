@@ -239,6 +239,18 @@ impl PagerView {
         self.columns <= 1 && few && self.end_in(rows, true).place == (0, 0)
     }
 
+    /// Whether the view was scrolled as far down as it goes. A page that is all
+    /// in view is at its top.
+    pub(super) fn is_at_its_end(&self) -> bool {
+        let (top, rows) = (self.top_place(), self.height_or_a_guess());
+        // A line takes a row at least, so the text is measured near the end only.
+        let near = self.lines.len().saturating_sub(top.0) <= usize::from(rows);
+        self.columns <= 1
+            && near
+            && top != (0, 0)
+            && top >= self.end_in(rows, self.wants_marker_row()).place
+    }
+
     fn clamp_scroll(&mut self, viewport_height: u16) {
         if self.columns > 1 {
             self.scroll = self.scroll.min(self.scroll_max(viewport_height));

@@ -198,8 +198,8 @@ also knows:
 ### See the outline beside the text
 
 A markdown file with headings opens with a list of them at the right, and the section you are
-reading is marked. As you scroll, search or jump, the mark follows. A heading too long for the
-list goes on in the next row, a little further in.
+reading is marked. As you scroll, search or jump, the mark follows. At the end of the file it is
+on the last heading. A heading too long for the list goes on in the next row, a little further in.
 
 - **`O`** hides the list, and shows it again.
 - **`Tab`** moves the keyboard to the list, and back to the text. In the list, `j` and `k` go
@@ -224,8 +224,9 @@ click on it unfolds what hides it.
 
 In rendered Markdown, you can fold sections away as in vim:
 
-- **`za`** folds or unfolds the section you are reading. When the view starts above the first
-  heading, as with front matter, it takes the first folded section in view, or else the first.
+- **`za`** folds or unfolds the section you are reading, the one the list marks. When the view
+  starts above the first heading, as with front matter, it takes the first folded section in
+  view, or else the first.
 - **`zM`** folds everything, and **`zR`** unfolds it. In a page with one title at the top,
   `zM` leaves only that. `za` on it then lists the sections.
 - **`[[`** and **`]]`** go to the previous and the next heading.

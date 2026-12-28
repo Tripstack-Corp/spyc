@@ -135,10 +135,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     };
 
     let (content_area, panel_area) = view.part_for_the_outline(content_area);
-    if let Some(area) = panel_area {
-        panel::render(frame, area, view, theme);
-    }
-
     // Cache the viewport height the renderer is using *now* so the
     // tick-loop streaming-capture path can call scroll_to_bottom_auto
     // with a real number (instead of the v1.20-era hardcoded 40 that
@@ -155,6 +151,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
         render_multi_column(frame, content_area, view, theme, ncols, &chunks);
     } else {
         render_single_column(frame, content_area, view, theme);
+    }
+    // After the text, whose height and width say whether it is at its end.
+    if let Some(area) = panel_area {
+        panel::render(frame, area, view, theme);
     }
 
     if let Some(rect) = search_area

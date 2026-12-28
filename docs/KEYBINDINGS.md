@@ -326,7 +326,7 @@ In a formatted Markdown file (`m` changes to it from the source):
 
 | Key | Action |
 | --- | --- |
-| `za` | Fold or unfold the section you are reading: the nearest heading at or above the top of the view. With none there, as under front matter, the first folded section in view, or else the first one |
+| `za` | Fold or unfold the section you are reading: the one the outline marks, or with no outline beside the text the nearest heading at or above the top of the view. With none there, as under front matter, the first folded section in view, or else the first one |
 | `zM` | Fold every section |
 | `zR` | Unfold everything |
 | `[[` / `]]` | Previous / next heading |

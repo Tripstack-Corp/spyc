@@ -1,8 +1,8 @@
 //! The outline beside the text, as drawn.
 
 use super::*;
-use crate::ui::display_width;
 use crate::ui::pager::panel::{Look, NARROWEST, Spot, TEXT_KEEPS};
+use crate::ui::{display_width, hidden};
 
 const PAGE: &str = "# The guide\n\nWhat this is about, in one line.\n\n\
     ## Before you start\n\nHave these at hand.\n\n\
@@ -492,6 +492,107 @@ fn a_page_laid_out_again_and_again_stays() {
         assert!(view.lay_out_again(Some(side(width))));
     }
     assert_eq!(view.scroll, 15);
+}
+
+/// The text of the entry marked in a pager of that size, all its rows.
+fn marked(view: &PagerView, size: (u16, u16)) -> String {
+    let rows = listed(view, size);
+    let marked = rows.iter().filter(|row| row.marked);
+    let texts: Vec<&str> = marked.map(|row| row.text.trim()).collect();
+    texts.join(" ")
+}
+
+/// The last sections are too short to get to the top row. At the end of the
+/// file the last one is marked, by keys that scroll and in the first frame of
+/// another height too, and a row above the end what is on the top row again.
+#[test]
+fn at_the_end_the_last_heading_is_marked() {
+    let last = "A <U+202E>hidden<U+202C> mark";
+    for height in 6..18 {
+        let size = (120, height);
+        let mut view = page(120);
+        assert_eq!(marked(&view, size), "The guide", "{height}");
+        let rows = view.last_viewport_h.get();
+        view.scroll_to_bottom(rows);
+        assert_eq!(marked(&view, size), last, "{height}");
+        assert_eq!(view.position_indicator(rows), "Bot", "{height}");
+
+        view.scroll_by(-1, rows);
+        let on_top = view.section_at_the_top().unwrap();
+        let on_top = hidden::title(&headings(&view)[on_top].text);
+        assert_eq!(marked(&view, size), on_top, "{height}");
+        view.scroll_by(1, rows);
+        assert_eq!(marked(&view, size), last, "{height}, back at the end");
+    }
+    let mut view = page(120);
+    drawn(&view, (120, 10));
+    view.scroll_to_bottom(view.last_viewport_h.get());
+    view.scroll_by(-2, 8);
+    assert_ne!(marked(&view, (120, 10)), last, "premise");
+    assert_eq!(marked(&view, (120, 12)), last, "two rows more show the end");
+}
+
+/// A page that is all in view is at its top.
+#[test]
+fn a_page_all_in_view_marks_its_first_heading() {
+    let mut view = page(120);
+    assert_eq!(marked(&view, (120, 40)), "The guide");
+    view.scroll_to_bottom(view.last_viewport_h.get());
+    assert_eq!(marked(&view, (120, 40)), "The guide");
+}
+
+/// What is marked at the end is what the keys go on from.
+#[test]
+fn the_keys_go_on_from_the_heading_marked_at_the_end() {
+    let size = (120, 12);
+    let at_the_end = || {
+        let mut view = page(120);
+        drawn(&view, size);
+        view.scroll_to_bottom(view.last_viewport_h.get());
+        view
+    };
+    let before = "Caf\u{e9} \u{6f22}\u{5b57} and `code`";
+    let mut view = at_the_end();
+    view.move_in_outline(-1);
+    assert_eq!(marked(&view, size), before);
+
+    let mut view = at_the_end();
+    assert!(!view.goto_heading(true, 10), "none after the last");
+    assert!(view.goto_heading(false, 10));
+    assert_eq!(marked(&view, size), before);
+
+    let mut view = at_the_end();
+    assert!(view.toggle_fold(10));
+    let folded = &view.md_fold.as_ref().unwrap().folded;
+    assert_eq!(folded.iter().collect::<Vec<_>>(), [&5]);
+}
+
+/// The last heading, hidden in a fold: the fold is marked.
+#[test]
+fn at_the_end_a_fold_is_marked_for_the_headings_it_hides() {
+    let text = format!(
+        "{}# Last\n\ntext\n\n## In it\n\nmore\n",
+        "word\n\n".repeat(20)
+    );
+    let mut view = page_of(&text, 120);
+    drawn(&view, (120, 10));
+    let rows = view.last_viewport_h.get();
+    view.go_to_section(0);
+    assert!(view.toggle_fold(rows));
+    view.scroll_by(-5, rows);
+    view.scroll_to_bottom(rows);
+    assert_eq!(marked(&view, (120, 10)), "Last");
+}
+
+/// With no outline beside it, `za` folds the section at the top of the view.
+#[test]
+fn with_no_outline_the_end_is_read_from_the_top_row() {
+    let mut view = page(120);
+    view.outline.look.open = false;
+    drawn(&view, (120, 14));
+    view.scroll_to_bottom(view.last_viewport_h.get());
+    assert!(view.section_at_the_top() < Some(5), "premise");
+    assert_eq!(view.section_read(), view.section_at_the_top());
 }
 
 /// A file with lines put in above the heading last gone to marks the section
