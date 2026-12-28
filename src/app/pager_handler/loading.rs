@@ -24,6 +24,7 @@ use crate::ui::pager::PagerView;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::Look;
 use crate::ui::plain_line;
+use crate::ui::room::{Room, Stop};
 use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
 
@@ -120,6 +121,9 @@ pub enum Piece {
     /// The file is binary after all.
     Instead(Box<PagerView>),
     Side(Option<Box<OtherSide>>),
+    /// Its other side or its colours would take too much (`ui::room`): the
+    /// text without either, if some of it has colours already.
+    Plain(Option<Vec<Line<'static>>>),
     Colours {
         other: bool,
         from: usize,
@@ -367,7 +371,8 @@ fn cut_line(lines: usize, size: u64, theme: &Theme) -> Line<'static> {
 }
 
 /// Send the file's other side if it has one, then the colours of both, those
-/// of the one shown first before the other's.
+/// of the one shown first before the other's. A file that takes more than its
+/// share of the memory (`ui::room`) is plain text instead.
 fn lay_out(
     request: &Request,
     name: &str,
@@ -375,45 +380,70 @@ fn lay_out(
     colours: Option<Highlighter>,
     send: &mut dyn FnMut(Piece) -> bool,
 ) {
-    let laid_out = json_laid_out(&request.path, text).filter(|laid_out| laid_out != text);
-    let side = if let Some(laid_out) = &laid_out {
-        Some(OtherSide {
-            lines: plain_lines(laid_out),
-            mermaid_blocks: Vec::new(),
-            fold: None,
-        })
-    } else if crate::ui::markdown::is_markdown_path(&request.path) {
-        Some(markdown_side(
-            text,
-            &request.theme,
-            request.width,
-            request.outline,
-        ))
-    } else {
-        None
+    let mut room = Room::for_file(text.len());
+    let Ok((side, laid_out)) = other_side(request, text, &mut room) else {
+        send(Piece::Plain(None));
+        return;
     };
     if !send(Piece::Side(side.map(Box::new))) {
         return;
     }
     if let Some(laid_out) = laid_out
         && let Some(colours) = Highlighter::for_file(name, laid_out.lines().next())
-        && !colour(&laid_out, colours, true, send)
     {
-        return;
+        match colour(&laid_out, colours, true, &mut room, send) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(_) => {
+                send(Piece::Plain(None));
+                return;
+            }
+        }
     }
-    if let Some(colours) = colours {
-        colour(text, colours, false, send);
+    if let Some(colours) = colours
+        && colour(text, colours, false, &mut room, send).is_err()
+    {
+        // As `Lines` made them, whose `\r` stays in a file that has colours.
+        let line = |line: &str| plain_line(line.strip_suffix('\n').unwrap_or(line).to_owned());
+        let lines = text.split_inclusive('\n').map(line);
+        send(Piece::Plain(Some(lines.collect())));
     }
 }
 
-/// Send `text`'s lines in colour, a piece at a time. `false` once no one is
-/// there to take them.
+/// The file's other side if it has one, and its JSON laid out, in `room`.
+fn other_side(
+    request: &Request,
+    text: &str,
+    room: &mut Room,
+) -> Result<(Option<OtherSide>, Option<String>), Stop> {
+    let laid_out = json_laid_out(&request.path, text, room)?.filter(|laid_out| laid_out != text);
+    if let Some(laid_out) = laid_out {
+        // Its colours take the place of these lines, and spend what both do.
+        room.has_for_lines_of(&laid_out)?;
+        let side = OtherSide {
+            lines: plain_lines(&laid_out),
+            mermaid_blocks: Vec::new(),
+            fold: None,
+        };
+        return Ok((Some(side), Some(laid_out)));
+    }
+    if !crate::ui::markdown::is_markdown_path(&request.path) {
+        return Ok((None, None));
+    }
+    let (theme, width) = (&request.theme, request.width);
+    let side = markdown_side(text, theme, width, request.outline, room)?;
+    Ok((Some(side), None))
+}
+
+/// Send `text`'s lines in colour, a piece at a time, for as long as there is
+/// `room`. `false` once no one is there to take them.
 fn colour(
     text: &str,
     mut colours: Highlighter,
     other: bool,
+    room: &mut Room,
     send: &mut dyn FnMut(Piece) -> bool,
-) -> bool {
+) -> Result<bool, Stop> {
     let (most_lines, most_bytes) = COLOURED_AT_ONCE;
     let (mut rest, mut from) = (text, 0);
     while !rest.is_empty() {
@@ -426,15 +456,18 @@ fn colour(
             }
         }
         let Some(lines) = colours.lines(&rest[..end]) else {
-            return true;
+            return Ok(true);
         };
+        for line in &lines {
+            room.take_line(line)?;
+        }
         if !send(Piece::Colours { other, from, lines }) {
-            return false;
+            return Ok(false);
         }
         rest = &rest[end..];
         from += count;
     }
-    true
+    Ok(true)
 }
 
 /// Take `piece` into its `view`. Whether the screen may show it.
@@ -491,6 +524,7 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
         }
         Piece::Side(Some(side)) => view.add_other_side(*side),
         Piece::Side(None) => view.no_other_side(),
+        Piece::Plain(lines) => view.show_plain(lines),
         Piece::Colours { other, from, lines } => return view.colour(other, from, lines),
         Piece::Done => {
             view.loading = None;

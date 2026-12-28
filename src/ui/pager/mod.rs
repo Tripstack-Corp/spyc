@@ -472,6 +472,10 @@ pub struct PagerView {
 /// ([`PagerView::not_utf8`]).
 pub const NOT_UTF8: &str = " · not UTF-8";
 
+/// Said in the title of a file whose colours and layout would take too much
+/// (`ui::room`).
+pub const TOO_MUCH: &str = " \u{26a0} plain text: too much to lay out";
+
 /// Sentinel title used to identify the pager-help overlay so the
 /// `Esc` handler can dismiss just the help and pop back to the
 /// underlying pager that was active when `?` was pressed.

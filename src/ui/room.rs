@@ -29,7 +29,7 @@ pub enum Stop {
 }
 
 /// The room left to a view being built.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Room {
     left: usize,
     /// The view is wanted for as long as somebody holds this.
@@ -67,6 +67,19 @@ impl Room {
             Some(wanted) if wanted.strong_count() == 0 => Err(Stop::GivenUp),
             _ => Ok(()),
         }
+    }
+
+    /// Whether there is room for `bytes` more, none of them spent.
+    pub fn has_for(&self, bytes: usize) -> Result<(), Stop> {
+        self.wanted()?;
+        (bytes <= self.left).then_some(()).ok_or(Stop::Full)
+    }
+
+    /// Whether there is room for the lines of `text`, which take no less than
+    /// this once they are coloured.
+    pub fn has_for_lines_of(&self, text: &str) -> Result<(), Stop> {
+        let line = size_of::<Line<'_>>() + size_of::<Span<'_>>();
+        self.has_for(text.len() + text.lines().count() * line)
     }
 
     /// Spend `bytes`.
@@ -179,6 +192,18 @@ mod tests {
         assert!(rows.len() * size_of::<Line<'_>>() <= AT_LEAST);
         rows.push(Line::default());
         assert_eq!(rows.len(), pushed - 1, "none after the end");
+    }
+
+    #[test]
+    fn asking_for_room_spends_none() {
+        let room = Room::for_file(0);
+        for _ in 0..2 {
+            assert_eq!(room.has_for(AT_LEAST), Ok(()));
+        }
+        assert_eq!(room.has_for(AT_LEAST + 1), Err(Stop::Full));
+        assert_eq!(room.has_for_lines_of(&"\n".repeat(1000)), Ok(()));
+        let many = "\n".repeat(AT_LEAST / 20);
+        assert_eq!(room.has_for_lines_of(&many), Err(Stop::Full));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use ratatui::text::Line;
 use super::above::LOADING_ABOVE;
 use super::scroll_search::hits_in;
 use super::tall::Inside;
-use super::{DisplayOnly, PagerView, Search, VisualKind, VisualSelection};
+use super::{DisplayOnly, NOT_UTF8, PagerView, Search, TOO_MUCH, VisualKind, VisualSelection};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a view has yet to get.
@@ -261,6 +261,33 @@ impl PagerView {
             loading.side = false;
         }
         self.go_on_to_what_is_wanted();
+    }
+
+    /// Show the file's own text and no other side, as that or the colours would
+    /// take too much: the title says so. `lines` are the text without colours,
+    /// if it has some.
+    pub fn show_plain(&mut self, lines: Option<Vec<Line<'static>>>) {
+        if self.markdown_rendered {
+            self.toggle_markdown();
+            // What was selected isn't here.
+            self.cancel_visual();
+            self.cancel_placement();
+        }
+        self.alt_lines = None;
+        self.markdown_rendered = false;
+        self.saved_alt_scroll = None;
+        self.mermaid_blocks = Vec::new();
+        self.md_fold = None;
+        self.md_kept = Vec::new();
+        if let Some(lines) = lines {
+            self.lines = lines.into();
+        }
+        let name = self.title.strip_suffix(NOT_UTF8);
+        self.title = match name {
+            Some(name) => format!("{name}{TOO_MUCH}{NOT_UTF8}"),
+            None => format!("{}{TOO_MUCH}", self.title),
+        };
+        self.no_other_side();
     }
 
     /// Give the lines from `from` on, of the file's own text or its `other`

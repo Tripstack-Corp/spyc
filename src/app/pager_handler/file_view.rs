@@ -14,7 +14,7 @@ use crate::shell;
 use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::Look;
-use crate::ui::pager::{PagerView, TabStops, tabs_as_spaces};
+use crate::ui::pager::{PagerView, TOO_MUCH, TabStops, tabs_as_spaces};
 use crate::ui::plain_line;
 use crate::ui::room::{Room, Stop};
 use crate::ui::theme::Theme;
@@ -127,20 +127,27 @@ pub(super) fn plain_lines(text: &str) -> Vec<Line<'static>> {
 
 /// The JSON file `path` holding `text`, laid out; `None` for another file or
 /// one that isn't strict JSON.
-pub(super) fn json_laid_out(path: &Path, text: &str) -> Option<String> {
-    crate::ui::json::is_json_path(path)
-        .then(|| {
-            crate::ui::json::pretty_print(text, &mut Room::endless())
-                .ok()
-                .flatten()
-        })
-        .flatten()
+pub(super) fn json_laid_out(
+    path: &Path,
+    text: &str,
+    room: &mut Room,
+) -> Result<Option<String>, Stop> {
+    if !crate::ui::json::is_json_path(path) {
+        return Ok(None);
+    }
+    crate::ui::json::pretty_print(text, room)
 }
 
 /// The markdown `text` rendered for a pager `body_w` columns wide, so wide
 /// tables expand instead of wrapping into the 80-col prose budget, beside its
-/// `outline` if it has headings.
-pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16, outline: Look) -> OtherSide {
+/// `outline` if it has headings. It spends `room`.
+pub(super) fn markdown_side(
+    text: &str,
+    theme: &Theme,
+    body_w: u16,
+    outline: Look,
+    room: &mut Room,
+) -> Result<OtherSide, Stop> {
     // Subtract the projected line-number gutter so a wide table doesn't
     // overflow the right edge of the viewport. The gutter is
     // `ilog10(lines) + 2` cells wide (see `pager::render`), and the RENDERED
@@ -149,29 +156,42 @@ pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16, outline: Loo
     // buys ~1 digit of safety on the gutter.
     let source_line_count = text.lines().count().max(1);
     let gutter_w = u16::try_from(source_line_count.saturating_mul(4).ilog10()).unwrap_or(0) + 2;
-    let room = body_w.saturating_sub(2);
-    let width = room.saturating_sub(gutter_w);
-    let beside = outline.width(room).map(|panel| width.saturating_sub(panel));
+    let inside = body_w.saturating_sub(2);
+    let width = inside.saturating_sub(gutter_w);
+    let beside = outline
+        .width(inside)
+        .map(|panel| width.saturating_sub(panel));
     // A line that starts with `#` is most likely a heading, and most headings
     // are such a line. A wrong guess is laid out twice.
     let guess = beside.filter(|_| text.lines().any(|line| line.trim_start().starts_with('#')));
-    let side = markdown_laid_out(text, theme, guess.unwrap_or(width));
+    let whole_room = room.clone();
+    let side = markdown_laid_out(text, theme, guess.unwrap_or(width), room)?;
     let headings = side
         .fold
         .as_ref()
         .is_some_and(|fold| !fold.headings.is_empty());
     match beside.filter(|_| headings) {
-        should if should == guess => side,
-        should => markdown_laid_out(text, theme, should.unwrap_or(width)),
+        should if should == guess => Ok(side),
+        should => {
+            // The first one is dropped, and what it took with it.
+            drop(side);
+            *room = whole_room;
+            markdown_laid_out(text, theme, should.unwrap_or(width), room)
+        }
     }
 }
 
-/// The markdown `text` rendered `width` columns wide.
-pub(super) fn markdown_laid_out(text: &str, theme: &Theme, width: u16) -> OtherSide {
+/// The markdown `text` rendered `width` columns wide, in `room`.
+pub(super) fn markdown_laid_out(
+    text: &str,
+    theme: &Theme,
+    width: u16,
+    room: &mut Room,
+) -> Result<OtherSide, Stop> {
     // The renderer wraps and pads what it lays out, so its copy of the text has
     // spaces for tabs; the source beside it keeps them.
     let spaced = tabs_as_spaces(text, TAB_STOPS);
-    let doc = crate::ui::markdown::render_doc(&spaced, theme, Some(width.into()));
+    let doc = crate::ui::markdown::render_doc_in(&spaced, theme, Some(width.into()), room)?;
     let source = if doc.headings.is_empty() { "" } else { text };
     // The outline rides along with the rendered view: folding rebuilds `lines`
     // from this master copy rather than re-parsing, so it costs one clone here
@@ -186,11 +206,11 @@ pub(super) fn markdown_laid_out(text: &str, theme: &Theme, width: u16) -> OtherS
         source.into(),
         width,
     ));
-    OtherSide {
+    Ok(OtherSide {
         lines: doc.lines,
         mermaid_blocks: doc.mermaid_blocks,
         fold: Some(fold),
-    }
+    })
 }
 
 /// The view of a binary file called `name`: a hex dump via pretty-hex, styled
@@ -203,10 +223,6 @@ pub(super) fn hex_view(path: &Path, name: &str, theme: &Theme) -> Result<PagerVi
 /// Said in the title of a far file longer than what is read of it
 /// (`remote::files::MOST`).
 const FIRST_PART: &str = " \u{26a0} the first 5 MB";
-
-/// Said in the title of a file whose colours and layout would take too much
-/// (`ui::room`).
-const PLAIN: &str = " \u{26a0} plain text: too much to lay out";
 
 /// How a view is to look: `wrap` is the body's width, the centred overlay's
 /// when `None`.
@@ -312,7 +328,7 @@ fn view_of(
             Ok(view) => view,
             Err(Stop::GivenUp) => return Err("given up".into()),
             Err(Stop::Full) => {
-                PagerView::new_styled(format!("{name}{PLAIN}"), plain_lines(&file.text))
+                PagerView::new_styled(format!("{name}{TOO_MUCH}"), plain_lines(&file.text))
             }
         }
     };
@@ -530,6 +546,7 @@ mod tests {
     use crate::app::pager_handler::with_limits;
     use crate::app::{App, Effect};
     use crate::ui::pager::PagerView;
+    use crate::ui::room::Room;
 
     /// `bytes` in a file called `name`, and the pager's view of it.
     fn paged(name: &str, bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf, PagerView) {
@@ -884,9 +901,9 @@ mod tests {
         let (_dir, _path, view) = paged("page.md", page.as_bytes());
         assert_eq!(view.title, "page.md");
         let width = view.md_fold.as_ref().expect("it has headings").laid_for;
-        let laid_out = super::markdown_laid_out(&page, &theme, width);
+        let laid_out = super::markdown_laid_out(&page, &theme, width, &mut Room::endless());
         let alt = view.alt_lines.expect("it is laid out");
-        assert!(alt == laid_out.lines, "the page's rows");
+        assert!(alt == laid_out.unwrap().lines, "the page's rows");
         let source = highlight_to_lines("page.md", &page).expect("it has colours");
         assert!(view.lines.iter().eq(&source), "the page's source");
 
