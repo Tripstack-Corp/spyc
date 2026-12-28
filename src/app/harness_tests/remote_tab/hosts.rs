@@ -151,3 +151,69 @@ fn a_new_tab_connects_a_disconnected_host() {
         scene.close(&mut app);
     });
 }
+
+/// Go round the loop, the picker settled each time, until a line of it says
+/// `words`: that line.
+fn picker_says(app: &mut App, words: &str) -> String {
+    let mut patience = crate::patience::Patience::new(format!("the picker to say {words:?}"));
+    loop {
+        turn(app);
+        app.settle_remote_hosts(std::time::Instant::now(), &mut RunCtx::for_test());
+        let pager = app.view.project().pager.as_ref().expect("the picker");
+        let lines: Vec<String> = pager.lines.iter().map(ToString::to_string).collect();
+        if let Some(line) = lines.iter().find(|l| l.contains(words)) {
+            return line.clone();
+        }
+        patience.tick(|| format!("it says {lines:?}"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A program on a host that no tab here has is counted there, named by `Enter`,
+/// and opened by another: the same one, never a second. One a tab has isn't
+/// counted, and `Enter` goes to that tab.
+#[test]
+fn a_program_no_tab_has_is_opened_in_one() {
+    let Some(scene) = Scene::new("rt-more") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut first = scene.app();
+        let pid = scene.tab(&mut first);
+        first.settle_jar_info();
+        // Its spyc goes as a crash does, its connection to the host left up.
+        tabs(&mut first).active().host.sever_jar();
+        std::mem::forget(first);
+
+        let mut app = scene.app();
+        leader(&mut app, 'h');
+        let row = picker_says(&mut app, "1 more running");
+        assert!(row.contains("rt-more"), "{row}");
+        enter(&mut app);
+        let row = picker_says(&mut app, "no tab has it");
+        assert!(row.contains("rt-more"), "not named as its tab was: {row}");
+        assert!(app.runtime.project().pane_tabs.is_none(), "it was opened unasked");
+        enter(&mut app);
+        lands_jarred(&mut app);
+        assert_eq!(scene.start(1), pid);
+        type_into(&mut app, b"typed after\r");
+        shows(&mut app, "typed after");
+
+        leader(&mut app, 'h');
+        let row = picker_says(&mut app, "1 tab");
+        assert!(!row.contains("more running"), "{row}");
+        enter(&mut app);
+        picker_says(&mut app, "in a tab here");
+        enter(&mut app);
+        assert!(app.view.project().pager.is_none(), "the list stayed");
+        assert_eq!(tabs(&mut app).tabs().len(), 1, "a second tab has it");
+        scene.close(&mut app);
+    });
+}
+
+fn enter(app: &mut App) {
+    let fx = app
+        .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .expect("Enter");
+    run(app, fx);
+}
