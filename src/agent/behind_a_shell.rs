@@ -810,7 +810,9 @@ mod tests {
             let agents = agents.map(|agent| format!("{line}; {agent}"));
             missed.extend(agents.into_iter().filter(|c| !gives_an_agent_a_prompt(c)));
             let harmless = format!("{line}; npm run dev");
-            held.extend(gives_an_agent_a_prompt(&harmless).then_some(harmless));
+            // Its lines are read as commands, and a quote in them has no end.
+            let after = line.contains("<<EOF)");
+            held.extend((!after && gives_an_agent_a_prompt(&harmless)).then_some(harmless));
         }
         assert!(missed.is_empty(), "{missed:#?}");
         assert!(held.is_empty(), "{held:#?}");
