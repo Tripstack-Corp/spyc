@@ -587,6 +587,8 @@ impl App {
                 );
             }
         }
+        #[cfg(test)]
+        self.assert_rows_are_fresh();
     }
 }
 
@@ -677,9 +679,7 @@ mod render_tests {
 
     /// A paneless App with a fixed listing dir (keeps the status-bar path
     /// deterministic across machines — a real cwd would otherwise leak into
-    /// the snapshot) and seeded rows. Forces the render-side rows cache to
-    /// rebuild so the seeded rows actually paint (`seed_rows` sets `rows`
-    /// without bumping `list_generation`, which the cache is keyed on).
+    /// the snapshot) and seeded rows.
     /// A user past their first object's menu, so the status bar's `. menu`
     /// lesson (`mouse::hint_tests`) doesn't crowd what these frames are about.
     fn demo_app(names: &[&str]) -> App {
@@ -687,12 +687,6 @@ mod render_tests {
         app.state.learned.menu_seen = true;
         app.state.active_project_mut().left.listing.dir = PathBuf::from("/projects/demo");
         app.seed_rows(names);
-        app.view.project_mut().cached_rows_gen = app
-            .state
-            .active_project()
-            .left
-            .list_generation
-            .wrapping_sub(1);
         app
     }
 

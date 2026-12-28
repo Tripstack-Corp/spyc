@@ -80,6 +80,7 @@ impl GitFileStatus {
     }
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Row {
     pub display: String,
     pub kind: EntryKind,
