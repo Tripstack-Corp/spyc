@@ -45,6 +45,8 @@ struct Model<'a> {
     stolen: bool,
     /// The program the thief took.
     theirs: Option<i32>,
+    /// Whether a step since has asked this spyc to end it.
+    to_end: bool,
     may: usize,
     words: usize,
     /// Lines typed for the focused program, by start, that it is owed.
@@ -177,6 +179,7 @@ impl Model<'_> {
                 self.app.restart_active_tab();
                 self.answer();
                 self.may += 1;
+                self.to_end = true;
             }
             Lapse if live && self.thief.is_none() => {
                 if self.end_found() {
@@ -189,6 +192,7 @@ impl Model<'_> {
                 self.app.set_pane_focus(false);
                 self.app.close_project();
                 self.answer();
+                self.to_end = true;
                 assert!(!self.open(), "it didn't close: {:?}", self.app.flash_text());
             }
             Reopen if !open => {
@@ -217,6 +221,7 @@ impl Model<'_> {
                 let token = token_of(self.app, &socket);
                 let pid = tabs(self.app).active().host.process_id();
                 self.theirs = pid.and_then(|p| i32::try_from(p).ok());
+                self.to_end = false;
                 self.lapse();
                 eventually("the jar to have let it go", || owner_none(&socket));
                 self.thief = Some((OtherSpyc::owning(&socket, &token), socket));
@@ -234,9 +239,12 @@ impl Model<'_> {
                     eventually("the restart to end it", || !runs(theirs));
                 }
                 // Until then the jar refuses this spyc for one that has gone.
-                // This one may have it back at once.
+                // This one may have it back at once, or have ended its
+                // program there: that jar goes, and says no more.
+                let ended = self.theirs.filter(|_| self.to_end);
                 eventually("the jar to have seen it go", || {
-                    owner_none(&socket)
+                    ended.is_some_and(|p| !runs(p))
+                        || owner_none(&socket)
                         || jar_says(&socket, "owner_pid").is_some_and(|now| now != gone)
                 });
             }
@@ -490,6 +498,7 @@ fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
             thief: None,
             stolen: false,
             theirs: None,
+            to_end: false,
             may: 1,
             words: 0,
             typed: Vec::new(),
