@@ -250,9 +250,11 @@ fn with_a_long_table(test: impl FnOnce(&mut App)) {
     let rows = "7,\"last, first\"\n".repeat(LONG);
     let text = format!("id,name\n{rows}8,\"a \"\"b\"\"\"\n");
     opened("a.csv", &text, |app, _| {
+        let mut patience = crate::patience::Patience::new("the table to be in");
         while !app.runtime.project().file_loads.is_empty() {
-            app.drain_file_loads();
+            patience.tick(|| "the table is never all in".to_owned());
             std::thread::sleep(std::time::Duration::from_millis(1));
+            app.drain_file_loads();
         }
         assert_eq!(pager(app).line_count(), LONG + 1);
         test(app);
@@ -272,7 +274,7 @@ fn finish_searches(app: &mut App) {
         if !pager(app).is_searching_a_table() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        app.runtime.table_finds.wait_for_one();
     }
 }
 

@@ -138,9 +138,10 @@ fn a_long_search_goes_on_in_the_rows_that_come() {
                     .is_searching_a_table()
             };
             assert!(view(app) || query == "/name\n", "{query:?} after {before}");
+            app.settle_table_searches();
             while view(app) {
+                app.runtime.table_finds.wait_for_one();
                 app.settle_table_searches();
-                std::thread::sleep(std::time::Duration::from_millis(1));
             }
             assert_eq!(
                 cell(app),
