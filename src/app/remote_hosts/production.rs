@@ -16,13 +16,14 @@ impl App {
     /// Whether the user marked `host`. A project's own files may each name it: one
     /// that marks it is enough, so that a tab asks wherever the user goes.
     pub(in crate::app) fn is_production(&self, host: &str) -> bool {
-        let marked = |p: &crate::app::state::Project| p.config.remote.production.contains(host);
-        if self.state.open_projects().any(marked) {
-            return true;
-        }
-        let named = &self.state.active_project().config.remote.hosts;
         let added = self.runtime.pickers.hosts.added.get(host);
-        !named.contains_key(host) && added.is_some_and(|added| added.production)
+        self.is_marked_by_a_file(host) || added.is_some_and(|added| added.production)
+    }
+
+    /// Whether the user's own configuration, as an open project has it, marks `host`.
+    fn is_marked_by_a_file(&self, host: &str) -> bool {
+        let mut projects = self.state.open_projects();
+        projects.any(|p| p.config.remote.production.contains(host))
     }
 
     pub(in crate::app) fn is_on_production(&self, tab: &TabEntry) -> bool {
@@ -102,7 +103,7 @@ impl App {
         let mut hosts = std::collections::BTreeSet::new();
         for tab in sets.flat_map(PaneTabs::tabs) {
             if let Some(far) = &tab.info.far
-                && (is_cut(tab) || far.jar().may_run())
+                && (is_cut(tab) || (far.jar().may_run() && !tab.pane.host.saw_program_end()))
                 && self.is_production(&far.host)
             {
                 hosts.insert(shown(&far.host));
@@ -121,7 +122,9 @@ impl App {
         self.read_added_hosts();
         let on = on.unwrap_or_else(|| !self.is_production(name));
         let named = &self.state.active_project().config.remote.hosts;
-        if named.contains_key(name) {
+        let kept_here = self.runtime.pickers.hosts.added.contains_key(name);
+        // A mark kept in spyc's own file can be cleared whoever names the host now.
+        if self.is_marked_by_a_file(name) || (named.contains_key(name) && (on || !kept_here)) {
             self.state.flash_error(format!(
                 "remote: your own configuration names {said}: production = {on} under \
                  [remote.hosts.{said}] there says it"

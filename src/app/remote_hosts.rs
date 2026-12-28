@@ -188,6 +188,7 @@ impl App {
     /// `:remote remove <name>`: take a host off this project's list; one that
     /// isn't on it and was added in spyc is forgotten.
     fn remove_host(&mut self, name: &str) -> Vec<Effect> {
+        self.read_added_hosts();
         let said = shown(name);
         let on = self.tabs_by_host().remove(name).unwrap_or_default();
         let listed = &mut self.state.active_project_mut().remote_hosts;

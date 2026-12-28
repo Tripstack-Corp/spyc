@@ -418,7 +418,7 @@ impl App {
             let seen = in_view == Some(i);
             let sep = "─";
             let production = self.is_on_production(entry);
-            let mark = if production {
+            let mark = if tab_layout.get(i).is_some_and(|c| c.marked) {
                 super::super::mouse::tab_hit::PRODUCTION
             } else {
                 ""
@@ -486,7 +486,7 @@ impl App {
                 "tab {i} paints a different width than tab_layout budgeted"
             );
             spans.push(Span::styled(sep, styles.rule));
-            if production {
+            if !mark.is_empty() {
                 spans.push(Span::styled(mark, self.view.theme.production()));
             }
             // An agent tab's eye-pull comes from the coloured dot, so its

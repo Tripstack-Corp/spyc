@@ -559,6 +559,7 @@ impl App {
         if let Some(held) = self.held_in_view() {
             asks = format!("{asks} {held}");
         }
+        self.read_added_hosts();
         if let Some(ends) = self.production_in_view() {
             asks = format!("{asks} It {ends}.");
         }

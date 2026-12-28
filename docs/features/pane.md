@@ -1187,8 +1187,9 @@ production = true
 ```
 
 For a host you added in spyc, press `P` on it in `Space h`, or type
-`:remote production shop`. `P` again, or `:remote production shop off`, clears the mark. A
-host that your configuration names is marked only there. A repository's `.spycrc.toml` can
+`:remote production shop`. `P` again, or `:remote production shop off`, clears the mark. For
+a host that your configuration names, set the mark there. One you set in spyc stays until you
+clear it, even if your configuration names the host later. A repository's `.spycrc.toml` can
 neither set nor clear a mark.
 
 ```
@@ -1196,8 +1197,9 @@ neither set nor clear a mark.
 ```
 
 **You see it** in red, and as a word when there is no colour. Each tab on the host has `PROD`
-before its number, at any width. While such a tab is in front the pane's divider is red and
-names the host. The host's row in `Space h` says `production`.
+before its number. With too many tabs for the width, only the tab in front keeps it. While such
+a tab is in front the pane's divider is red and, where there is room, names the host. Lines that
+wait in the tab are said in place of that name. The host's row in `Space h` says `production`.
 
 **spyc asks once, naming the host,** before it:
 
