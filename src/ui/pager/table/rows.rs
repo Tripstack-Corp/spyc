@@ -40,6 +40,8 @@ fn has_extension(path: &Path, wanted: &str) -> bool {
 }
 
 fn reader(text: &str, separator: u8, quotes: bool) -> Reader<&[u8]> {
+    #[cfg(test)]
+    super::tests::work::reader();
     ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)

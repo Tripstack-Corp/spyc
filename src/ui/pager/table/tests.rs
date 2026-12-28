@@ -14,6 +14,18 @@ pub(super) mod work {
 
     thread_local! {
         static DONE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+        static READERS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn reader() {
+        READERS.set(READERS.get() + 1);
+    }
+
+    /// The readers `f` makes, each of which costs as much as many records.
+    pub fn readers_during(f: impl FnOnce()) -> usize {
+        READERS.set(0);
+        f();
+        READERS.get()
     }
 
     pub fn record() {
@@ -329,4 +341,22 @@ fn the_edge_names_the_key_for_the_text() {
         narrow.contains("row 1/1200 · col 1/2") && !narrow.contains("m: as"),
         "{narrow}"
     );
+}
+
+/// A search that has to look into every row makes no reader for each: that
+/// held the keys for seconds in a file of 20 MB.
+#[test]
+fn a_search_in_every_row_makes_few_readers() {
+    let mut view = view(&(many(3) + &"7,\"last, first\"\n".repeat(5000)));
+    for (query, found) in [
+        ("first\",", false),
+        ("7,", false),
+        ("\"", false),
+        ("T, F", true),
+    ] {
+        let readers = work::readers_during(|| {
+            assert_eq!(search(&mut view, query, false), found, "{query}");
+        });
+        assert!(readers < 10, "{query}: {readers} readers");
+    }
 }
