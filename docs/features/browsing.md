@@ -343,7 +343,8 @@ many earlier counts still wait on a disk that doesn't answer, it says
 `its files not counted`.
 
 What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:undo` and
-`:graveyard` bring it back.
+`:graveyard` bring it back. A read-only folder of yours goes too, and comes back read-only. What
+is in a folder you can't write to stays.
 
 ### See sizes and details
 
@@ -377,6 +378,11 @@ A new folder that `c` makes has the mode of the one you copied, less your umask,
 gives it: the copy of a folder that only you can list is yours alone, from the start. One out
 of an archive has the mode the archive gives it, and you can always write to it. A folder that
 was there keeps its own mode.
+
+You can copy a read-only folder again onto its copy, to bring that up to date with changed and
+new files. spyc opens the copy to you for that long and then gives its mode back, also when the
+`c` fails or you quit. If only the folder there is read-only and not the one you copy, it takes
+nothing.
 
 `c` replaces the old file once the new one is whole. A copy that fails, as on a full disk,
 leaves the old file as it was and no part of the new one.
