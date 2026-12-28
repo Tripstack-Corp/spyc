@@ -400,7 +400,7 @@ fn a_key_that_leaves_the_table_ends_its_search() {
 #[test]
 fn the_wheel_takes_the_reader_from_a_search() {
     with_a_long_table(|app| {
-        for (by, at) in [(50, (50, 0)), (0, (LONG, 1))] {
+        for (by, at) in [(0, (LONG, 1)), (50, (50, 0))] {
             press(app, "g0/\"\n");
             app.settle_table_searches();
             let view = app.view.project_mut().pager.as_mut().unwrap();
