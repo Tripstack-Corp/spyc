@@ -220,7 +220,7 @@ impl Inventory {
         let refused = refused.map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists => NotPut {
                 why: format!("{name} already exists"),
-                in_the_way: Some(dst.clone()),
+                in_the_way: Some(crate::fs::ops::as_listed(&dst, dest_dir)),
             },
             _ => failed_at(&name, &e, &dst).into(),
         })?;

@@ -6,19 +6,19 @@ use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The error of one that is refused so. As text it has the whole path; who knows the
 /// user's list says it with [`Self::shown_as`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InTheWay {
-    /// The place that is taken.
+    /// The place that is taken, by the names in the lists.
     pub at: PathBuf,
     verb: &'static str,
     /// It with the whole path.
     said: String,
     /// More of what is there, where that is why.
-    kind: &'static str,
+    pub kind: &'static str,
 }
 
 impl InTheWay {
@@ -36,19 +36,19 @@ impl InTheWay {
         let name = in_brief(src.file_name().unwrap_or_default());
         let at = brief(dst);
         Some(Self {
-            at: dst.to_path_buf(),
+            at: as_listed(dst, src),
             verb,
             said: format!("cannot {verb} '{name}': '{at}' is there already{kind}"),
             kind,
         })
     }
 
-    /// What is at `dst`, where `count` files were to go: no folder.
-    pub(super) fn of_several(count: usize, dst: &Path, verb: &'static str) -> Self {
+    /// What is at `dst`, where all of `sources` were to go: no folder.
+    pub(super) fn of_several(sources: &[&Path], dst: &Path, verb: &'static str) -> Self {
         Self {
-            at: dst.to_path_buf(),
+            at: as_listed(dst, sources.first().unwrap_or(&dst)),
             verb,
-            said: several_to(count, dst, verb),
+            said: several_to(sources.len(), dst, verb),
             kind: ", not a folder",
         }
     }
@@ -69,6 +69,26 @@ impl InTheWay {
         let hidden = hidden.map_or_else(|| " already".to_owned(), |how| format!(", {how}"));
         format!("not {did}: '{at}' is there{hidden}{}", self.kind)
     }
+}
+
+/// `at` by the names its folders list: where a disk ignores case, one may be typed in
+/// another. The folders it shares with `beside` stay as they are, and so does a link.
+pub fn as_listed(at: &Path, beside: &Path) -> PathBuf {
+    let both = at.components().zip(beside.components());
+    let shared = both.take_while(|(at, beside)| at == beside).count();
+    let mut listed = PathBuf::new();
+    for (n, part) in at.components().enumerate() {
+        listed.push(part);
+        let named = n >= shared && matches!(part, Component::Normal(_));
+        if !named || listed.is_symlink() {
+            continue;
+        }
+        let real = fs::canonicalize(&listed).ok();
+        if let Some(name) = real.as_deref().and_then(Path::file_name) {
+            listed.set_file_name(name);
+        }
+    }
+    listed
 }
 
 /// Why `count` files can't go to `dst`, which is no folder, or isn't there.

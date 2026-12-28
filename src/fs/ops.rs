@@ -24,7 +24,7 @@ mod special;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 pub use arrive::{new_file, unpack_new};
-pub use in_the_way::InTheWay;
+pub use in_the_way::{InTheWay, as_listed};
 pub use one_name::{Skipped, Why};
 pub use own_source::Copies;
 
@@ -717,7 +717,7 @@ fn dispatch_selection(
             reject_self_or_nested(only, dest, verb)?;
             InTheWay::of(only, dest, verb)
         }
-        several if dest_exists => Some(InTheWay::of_several(several.len(), dest, verb)),
+        several if dest_exists => Some(InTheWay::of_several(several, dest, verb)),
         several => {
             let why = in_the_way::several_to(several.len(), dest, verb);
             return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
