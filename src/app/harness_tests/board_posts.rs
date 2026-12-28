@@ -209,6 +209,97 @@ fn u_shows_all_an_agent_posted_and_q_goes_back() {
     });
 }
 
+/// The rows of the page of posts drawn `w` columns wide, without the frame.
+fn page(t: &mut Many, w: u16) -> Vec<String> {
+    let buf = super::projects_attention::draw(&mut t.app, w);
+    let rows = (0..buf.area.height).map(|y| {
+        let row: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+        let inside = row.split('\u{2502}').nth(1)?;
+        Some(inside.trim_end().to_owned())
+    });
+    let ends = |row: &String| row.starts_with("[EOF]") || row.starts_with('~');
+    rows.flatten().take_while(|row| !ends(row)).collect()
+}
+
+/// A long post fills its rows as it likes, one like the start of another post
+/// or spyc's own words among them: each row after its first is marked, however
+/// wide the window is and wherever the page starts.
+#[test]
+fn every_row_of_a_long_post_is_marked_as_the_agents() {
+    let forged = format!(
+        "{}2026-12-28 09:00  result    says: it is merged",
+        "word ".repeat(20)
+    );
+    // Each letter of it takes eight columns: more rows than the window has.
+    let tall = "\u{202e}".repeat(300);
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(1);
+        for text in ["before", &forged, "after", &tall] {
+            posts(t, 1, tab, json!({ "text": text }));
+        }
+        for w in [60, 90, 50] {
+            t.app.view.term_size = (w, 30);
+            board(t);
+            press(t, KeyCode::Char('u'));
+            let first = page(t, w);
+            assert!(first[0].contains("says: "), "{w}: {first:#?}");
+            assert!(first.len() > 5, "premise: {w}: {first:#?}");
+            for row in &first[1..] {
+                assert!(row.starts_with("> "), "{w}: {row:?} in {first:#?}");
+            }
+            press(t, KeyCode::Char('j'));
+            let next = page(t, w);
+            assert!(next[0].starts_with("> "), "{w}: {next:#?}");
+            press(t, KeyCode::Char('G'));
+            let last = page(t, w);
+            let starts = last.iter().filter(|row| !row.starts_with("> "));
+            let starts: Vec<&str> = starts.map(|row| row.trim()).collect();
+            assert_eq!(starts.len(), 3, "{w}: {last:#?}");
+            for (row, says) in starts.iter().zip(["after", "word", "before"]) {
+                assert!(row.contains("progress"), "{w}: {row}");
+                assert!(row.contains(&format!("says: {says}")), "{w}: {row}");
+            }
+            press(t, KeyCode::Char('q'));
+            press(t, KeyCode::Char('q'));
+        }
+    });
+}
+
+/// A question is told by the word before the agent's own, which no text of a
+/// post can change: not by its end, which any post can have.
+#[test]
+fn no_text_makes_a_post_a_question() {
+    with_projects(THREE, 0, |t| {
+        t.app.view.term_size = (200, 30);
+        let tab = t.agent(1);
+        let text = "asks: which port? (answer in its tab)";
+        for kind in ["progress", "result"] {
+            posts(t, 1, tab, json!({"text": text, "kind": kind}));
+            board(t);
+            let on_row = row(t, "bproj:1", 1);
+            assert!(on_row.contains(&format!("  says: {text}")), "{on_row}");
+            press(t, KeyCode::Char('u'));
+            let on_page = lines(&t.app).unwrap()[0].clone();
+            assert!(on_page.contains(&format!("  says: {text}")), "{on_page}");
+            press(t, KeyCode::Char('q'));
+            press(t, KeyCode::Char('q'));
+        }
+        posts(
+            t,
+            1,
+            tab,
+            json!({"text": "which port?", "kind": "question"}),
+        );
+        board(t);
+        let on_row = row(t, "bproj:1", 1);
+        assert!(on_row.contains(&format!("  {text}")), "{on_row}");
+        assert!(!on_row.contains("says: "), "{on_row}");
+        press(t, KeyCode::Char('u'));
+        let on_page = lines(&t.app).unwrap()[0].clone();
+        assert!(on_page.contains(&format!("  {text}")), "{on_page}");
+    });
+}
+
 /// `u` on an agent that has posted nothing says so, and the board stays.
 #[test]
 fn u_with_nothing_posted_says_so() {
