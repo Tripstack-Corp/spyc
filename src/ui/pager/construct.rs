@@ -40,6 +40,7 @@ impl PagerView {
             stream_id: None,
             columns: 1,
             source_path: None,
+            far: None,
             position_key: None,
             file: None,
             let_go: None,

@@ -9,7 +9,7 @@ use ratatui::text::Line;
 use super::above::LOADING_ABOVE;
 use super::scroll_search::hits_in;
 use super::tall::Inside;
-use super::{DisplayOnly, PagerView, Search, VisualKind, VisualSelection};
+use super::{DisplayOnly, NOT_UTF8, PagerView, Search, TOO_MUCH, VisualKind, VisualSelection};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a view has yet to get.
@@ -94,6 +94,18 @@ impl PagerView {
         self.loading = Some(Loading {
             id,
             more: true,
+            side,
+            wanted: None,
+            copy: None,
+        });
+    }
+
+    /// Mark a view that has all its text as the one load `id` gives its colours
+    /// and its other side. `side` says whether that is the one to show.
+    pub const fn start_laying_out(&mut self, id: u32, side: bool) {
+        self.loading = Some(Loading {
+            id,
+            more: false,
             side,
             wanted: None,
             copy: None,
@@ -249,9 +261,7 @@ impl PagerView {
             && self.jump_buf.is_none()
             && matches!(self.search, Search::Off);
         if untouched {
-            self.toggle_markdown();
-            // The source wasn't visited: `m` goes to the same part of it.
-            self.saved_alt_scroll = None;
+            self.open_on_its_other_side();
             if let Some(wanted) = wanted {
                 self.want(wanted.to, wanted.asked);
             }
@@ -261,12 +271,46 @@ impl PagerView {
         self.go_on_to_what_is_wanted();
     }
 
+    /// Show the other side from the start.
+    pub fn open_on_its_other_side(&mut self) {
+        self.toggle_markdown();
+        // The source wasn't visited: `m` goes to the same part of it.
+        self.saved_alt_scroll = None;
+    }
+
     /// The other side isn't coming.
     pub fn no_other_side(&mut self) {
         if let Some(loading) = &mut self.loading {
             loading.side = false;
         }
         self.go_on_to_what_is_wanted();
+    }
+
+    /// Show the file's own text and no other side, as that or the colours would
+    /// take too much: the title says so. `lines` are the text without colours,
+    /// if it has some.
+    pub fn show_plain(&mut self, lines: Option<Vec<Line<'static>>>) {
+        if self.markdown_rendered {
+            self.toggle_markdown();
+            // What was selected isn't here.
+            self.cancel_visual();
+            self.cancel_placement();
+        }
+        self.alt_lines = None;
+        self.markdown_rendered = false;
+        self.saved_alt_scroll = None;
+        self.mermaid_blocks = Vec::new();
+        self.md_fold = None;
+        self.md_kept = Vec::new();
+        if let Some(lines) = lines {
+            self.lines = lines.into();
+        }
+        let name = self.title.strip_suffix(NOT_UTF8);
+        self.title = match name {
+            Some(name) => format!("{name}{TOO_MUCH}{NOT_UTF8}"),
+            None => format!("{}{TOO_MUCH}", self.title),
+        };
+        self.no_other_side();
     }
 
     /// Give the lines from `from` on, of the file's own text or its `other`

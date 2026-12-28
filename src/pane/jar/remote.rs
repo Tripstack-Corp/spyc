@@ -43,6 +43,7 @@ use crate::state::sessions::{SavedProgramState, SavedRemote};
 mod back;
 mod doubt;
 mod end;
+pub mod folder;
 mod forwards;
 mod mark;
 mod pace;

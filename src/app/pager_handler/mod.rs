@@ -62,10 +62,12 @@ mod pickers;
 mod pointer;
 mod table;
 
-pub(super) use file_view::{build_pager_view, build_pager_view_on, side_to_read_again};
-pub(super) use loading::FileLoad;
+pub(super) use file_view::{
+    FarLook, build_far_view, build_pager_view, build_pager_view_on, side_to_read_again,
+};
 #[cfg(test)]
 pub(super) use loading::with_limits;
+pub(super) use loading::{FileLoad, ToLayOut};
 pub(super) use outline::{LaidOut, OutlineByHand};
 pub(super) use pager_action::{PagerAction, pager_menu};
 pub(super) use table::TableFound;
@@ -186,6 +188,9 @@ impl App {
         if let Some(r) = self.refuse_editing_read_only_member(key) {
             return r;
         }
+        if self.refused_for_a_far_file(key) {
+            return Vec::new();
+        }
         self.handle_pager_motion(key, viewport)
     }
 
@@ -220,6 +225,23 @@ impl App {
         let why = self.staged_edit_refusal(&source)?;
         self.state.flash_error(why);
         Some(Vec::new())
+    }
+
+    /// `v` or `p` on a pager showing another host's file: said why not. An
+    /// editor would open a copy, and what is saved there reach no host.
+    fn refused_for_a_far_file(&mut self, key: KeyEvent) -> bool {
+        let opens = matches!(key.code, KeyCode::Char('v' | 'p'))
+            && !key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(view) = active_pager_mut!(self).filter(|_| opens) else {
+            return false;
+        };
+        let Some(pager::OnHost { host, .. }) = &view.far else {
+            return false;
+        };
+        view.flash = Some(format!(
+            "this file is on {host}, where spyc only reads it: `s` saves this text here"
+        ));
+        true
     }
 
     /// The pager's content viewport height (body rows). Prefers the

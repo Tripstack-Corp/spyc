@@ -117,6 +117,18 @@ pub(super) fn compose(template: &str, src: &Sources<'_>) -> Result<PromptText, C
 }
 
 impl PromptText {
+    /// Every path it types by the name `named` gives it.
+    fn renamed(
+        self,
+        named: impl Fn(Vec<PanePath>) -> Result<Vec<PanePath>, String>,
+    ) -> Result<Self, String> {
+        let pieces = self.0.into_iter().map(|piece| match piece {
+            Piece::Paths(paths) => named(paths).map(Piece::Paths),
+            text @ Piece::Text(_) => Ok(text),
+        });
+        pieces.collect::<Result<_, _>>().map(Self)
+    }
+
     /// The text to type into a pane whose cwd is `cwd`.
     pub fn render(&self, cwd: Option<&Path>) -> String {
         let mut out = String::new();
@@ -170,7 +182,9 @@ impl App {
                 dir: self.state.asked_dir(),
             },
         );
-        match composed {
+        let named = (composed.map_err(|e| e.to_string()))
+            .and_then(|text| text.renamed(|paths| self.as_the_tab_has(paths)));
+        match named {
             Ok(text) => {
                 self.set_pane_focus(true);
                 vec![Effect::SendToPane {
@@ -180,8 +194,8 @@ impl App {
                     err_prefix: Some("prompt failed"),
                 }]
             }
-            Err(e) => {
-                self.state.flash_error(e.to_string());
+            Err(why) => {
+                self.state.flash_error(why);
                 Vec::new()
             }
         }

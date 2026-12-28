@@ -103,6 +103,9 @@ pub(super) struct PendingScopeWait {
 pub(super) struct Latest {
     /// The newest `J` default request; an answer to any other is stale.
     pub(super) jump_default: u64,
+    /// Held while the newest `J` default is wanted of another host: letting it
+    /// go ends the look there.
+    pub(super) jump_wanted: Option<std::sync::Arc<()>>,
     /// The switcher opened last; rows read for any other are stale.
     pub(super) closed_rows: u64,
 }

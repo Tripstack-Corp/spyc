@@ -14,6 +14,7 @@ mod table;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Weak};
 
 use ratatui::text::Line;
 
@@ -27,6 +28,7 @@ use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::Look;
 use crate::ui::pager::table::rows::{Rows, is_table_path};
 use crate::ui::plain_line;
+use crate::ui::room::{Room, Stop};
 use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
 
@@ -142,6 +144,9 @@ pub enum Piece {
     /// The file is binary after all.
     Instead(Box<PagerView>),
     Side(Option<Box<OtherSide>>),
+    /// Its other side or its colours would take too much (`ui::room`): the
+    /// text without either, if some of it has colours already.
+    Plain(Option<Vec<Line<'static>>>),
     Colours {
         other: bool,
         from: usize,
@@ -157,6 +162,60 @@ pub enum Piece {
 pub struct FileLoad {
     id: u32,
     pieces: Receiver<Piece>,
+    /// The worker lays a file out only while somebody holds this.
+    _wanted: Arc<()>,
+}
+
+/// The text a view shows, whose colours and other side are still to come.
+pub(in crate::app) struct ToLayOut {
+    /// By the name the file has where it is.
+    request: Request,
+    text: String,
+}
+
+impl ToLayOut {
+    /// A view of `text`, all that is read of the file `request` names, without
+    /// its colours, and what is left to do for it.
+    pub(super) fn plain(request: Request, text: String) -> (PagerView, Self) {
+        let name = name_of(&request.path);
+        // As `Lines` makes them, whose `\r` stays in a file that has colours.
+        let lines = if Highlighter::for_file(&name, text.lines().next()).is_some() {
+            uncoloured_lines(&text)
+        } else {
+            plain_lines(&text)
+        };
+        let mut view = PagerView::new_styled(name, lines);
+        view.tab_stops = Some(TAB_STOPS);
+        (view, Self { request, text })
+    }
+
+    /// Whether it is done as fast as the text is shown.
+    pub(super) const fn is_small(&self) -> bool {
+        self.text.len() as u64 <= READ_BEHIND
+    }
+
+    /// Do it on this thread, into the `view` it is of.
+    pub(super) fn finish(&self, view: &mut PagerView, wanted: &Weak<()>) {
+        view.start_laying_out(0, self.request.other_side);
+        self.send(wanted, &mut |piece| {
+            take_in(view, piece);
+            true
+        });
+        view.loading = None;
+    }
+
+    fn send(&self, wanted: &Weak<()>, send: &mut dyn FnMut(Piece) -> bool) {
+        let name = name_of(&self.request.path);
+        let colours = Highlighter::for_file(&name, self.text.lines().next());
+        let room = Room::for_file(self.text.len()).while_held(wanted);
+        lay_out(&self.request, &name, &self.text, colours, room, send);
+    }
+}
+
+/// `text`'s lines without colours, as those with them are: a `\r` stays.
+fn uncoloured_lines(text: &str) -> Vec<Line<'static>> {
+    let line = |line: &str| plain_line(line.strip_suffix('\n').unwrap_or(line).to_owned());
+    text.split_inclusive('\n').map(line).collect()
 }
 
 /// Whether the file at `path` has another side that is the one to open on.
@@ -190,7 +249,8 @@ pub(super) fn empty_view(path: &Path, id: u32, other_side: bool) -> PagerView {
 /// The view of a large file, read on this thread.
 pub(super) fn load_whole(request: &Request) -> Result<PagerView, String> {
     let mut view = empty_view(&request.path, 0, request.other_side);
-    let taken = load(request, NEXT, &mut |piece| {
+    let wanted = Arc::new(());
+    let taken = load(request, NEXT, &Arc::downgrade(&wanted), &mut |piece| {
         take_in(&mut view, piece);
         true
     });
@@ -292,6 +352,7 @@ impl Lines {
 pub(super) fn load(
     request: &Request,
     part: usize,
+    wanted: &Weak<()>,
     send: &mut dyn FnMut(Piece) -> bool,
 ) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("read {}: {e}", request.path.display());
@@ -382,7 +443,10 @@ pub(super) fn load(
         return Ok(());
     }
     match lines.whole.filter(|_| !cut) {
-        Some(text) => lay_out(request, &name, &text, colours, send),
+        Some(text) => {
+            let room = Room::for_file(text.len()).while_held(wanted);
+            lay_out(request, &name, &text, colours, room, send);
+        }
         None => {
             send(Piece::Side(None));
         }
@@ -403,53 +467,81 @@ fn cut_line(count: usize, what: &str, size: u64, theme: &Theme) -> Line<'static>
 }
 
 /// Send the file's other side if it has one, then the colours of both, those
-/// of the one shown first before the other's.
+/// of the one shown first before the other's. A file that takes more than its
+/// share of the memory (`ui::room`) is plain text instead, and of one nobody
+/// wants any more nothing comes.
 fn lay_out(
     request: &Request,
     name: &str,
     text: &str,
     colours: Option<Highlighter>,
+    mut room: Room,
     send: &mut dyn FnMut(Piece) -> bool,
 ) {
-    let laid_out = json_laid_out(&request.path, text).filter(|laid_out| laid_out != text);
-    let side = if let Some(laid_out) = &laid_out {
-        Some(OtherSide {
-            lines: plain_lines(laid_out),
-            mermaid_blocks: Vec::new(),
-            fold: None,
-        })
-    } else if crate::ui::markdown::is_markdown_path(&request.path) {
-        Some(markdown_side(
-            text,
-            &request.theme,
-            request.width,
-            request.outline,
-        ))
-    } else {
-        None
+    let (side, laid_out) = match other_side(request, text, &mut room) {
+        Ok(sides) => sides,
+        Err(Stop::GivenUp) => return,
+        Err(Stop::Full) => {
+            send(Piece::Plain(None));
+            return;
+        }
     };
     if !send(Piece::Side(side.map(Box::new))) {
         return;
     }
     if let Some(laid_out) = laid_out
         && let Some(colours) = Highlighter::for_file(name, laid_out.lines().next())
-        && !colour(&laid_out, colours, true, send)
     {
-        return;
+        match colour(&laid_out, colours, true, &mut room, send) {
+            Ok(true) => {}
+            Ok(false) | Err(Stop::GivenUp) => return,
+            Err(Stop::Full) => {
+                send(Piece::Plain(None));
+                return;
+            }
+        }
     }
-    if let Some(colours) = colours {
-        colour(text, colours, false, send);
+    if let Some(colours) = colours
+        && colour(text, colours, false, &mut room, send) == Err(Stop::Full)
+    {
+        send(Piece::Plain(Some(uncoloured_lines(text))));
     }
 }
 
-/// Send `text`'s lines in colour, a piece at a time. `false` once no one is
-/// there to take them.
+/// The file's other side if it has one, and its JSON laid out, in `room`.
+fn other_side(
+    request: &Request,
+    text: &str,
+    room: &mut Room,
+) -> Result<(Option<OtherSide>, Option<String>), Stop> {
+    let laid_out = json_laid_out(&request.path, text, room)?.filter(|laid_out| laid_out != text);
+    if let Some(laid_out) = laid_out {
+        // Its colours take the place of these lines, and spend what both do.
+        room.has_for_lines_of(&laid_out)?;
+        let side = OtherSide {
+            lines: plain_lines(&laid_out),
+            mermaid_blocks: Vec::new(),
+            fold: None,
+        };
+        return Ok((Some(side), Some(laid_out)));
+    }
+    if !crate::ui::markdown::is_markdown_path(&request.path) {
+        return Ok((None, None));
+    }
+    let (theme, width) = (&request.theme, request.width);
+    let side = markdown_side(text, theme, width, request.outline, room)?;
+    Ok((Some(side), None))
+}
+
+/// Send `text`'s lines in colour, a piece at a time, for as long as there is
+/// `room`. `false` once no one is there to take them.
 fn colour(
     text: &str,
     mut colours: Highlighter,
     other: bool,
+    room: &mut Room,
     send: &mut dyn FnMut(Piece) -> bool,
-) -> bool {
+) -> Result<bool, Stop> {
     let (most_lines, most_bytes) = COLOURED_AT_ONCE;
     let (mut rest, mut from) = (text, 0);
     while !rest.is_empty() {
@@ -462,15 +554,18 @@ fn colour(
             }
         }
         let Some(lines) = colours.lines(&rest[..end]) else {
-            return true;
+            return Ok(true);
         };
+        for line in &lines {
+            room.take_line(line)?;
+        }
         if !send(Piece::Colours { other, from, lines }) {
-            return false;
+            return Ok(false);
         }
         rest = &rest[end..];
         from += count;
     }
-    true
+    Ok(true)
 }
 
 /// Take `piece` into its `view`. Whether the screen may show it.
@@ -536,6 +631,7 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
         }
         Piece::Side(Some(side)) => view.add_other_side(*side),
         Piece::Side(None) => view.no_other_side(),
+        Piece::Plain(lines) => view.show_plain(lines),
         Piece::Colours { other, from, lines } => return view.colour(other, from, lines),
         Piece::Done => {
             view.loading = None;
@@ -567,8 +663,6 @@ impl App {
         other_side: bool,
         again: bool,
     ) -> PagerView {
-        let id = self.runtime.next_stream_id;
-        self.runtime.next_stream_id = id.wrapping_add(1);
         let request = Request {
             path: path.to_path_buf(),
             theme: self.view.theme.clone(),
@@ -578,33 +672,58 @@ impl App {
             outline: self.outline_look(),
             limits: Limits::current(),
         };
+        let id = self.start_load(move |wanted, to_view| {
+            if again
+                && to_view
+                    .send(Piece::Found(look_again(&request.path)?))
+                    .is_err()
+            {
+                return Ok(());
+            }
+            load(&request, NEXT, wanted, &mut |piece| {
+                to_view.send(piece).is_ok()
+            })
+        });
+        empty_view(path, id, other_side)
+    }
+
+    /// Have a worker do what is `left` for `view`, wherever it is then shown.
+    pub(in crate::app) fn lay_out_behind(&mut self, view: &mut PagerView, left: ToLayOut) {
+        let other_side = left.request.other_side;
+        let id = self.start_load(move |wanted, to_view| {
+            left.send(wanted, &mut |piece| to_view.send(piece).is_ok());
+            Ok(())
+        });
+        view.start_laying_out(id, other_side);
+    }
+
+    /// Start a worker that sends the pieces of a view: the load's id.
+    fn start_load(
+        &mut self,
+        work: impl FnOnce(&Weak<()>, &WakingSender<Piece>) -> Result<(), String> + Send + 'static,
+    ) -> u32 {
+        let id = self.runtime.next_stream_id;
+        self.runtime.next_stream_id = id.wrapping_add(1);
         let (tx, pieces) = std::sync::mpsc::channel();
         let sender = || WakingSender::new(tx.clone(), self.make_pager_stream_wake());
         let (to_view, at_the_end) = (sender(), sender());
         let cooking = self.start_cooking();
+        let wanted = Arc::new(());
+        let still_wanted = Arc::downgrade(&wanted);
         crate::app::landing::spawn_worker(
             at_the_end,
             move || {
                 let _cooking = cooking;
-                let read = || {
-                    if again
-                        && to_view
-                            .send(Piece::Found(look_again(&request.path)?))
-                            .is_err()
-                    {
-                        return Ok(());
-                    }
-                    load(&request, NEXT, &mut |piece| to_view.send(piece).is_ok())
-                };
-                read().map_or_else(Piece::Failed, |()| Piece::Done)
+                work(&still_wanted, &to_view).map_or_else(Piece::Failed, |()| Piece::Done)
             },
             |message| Piece::Failed(format!("the read stopped: {message}")),
         );
-        self.runtime
-            .project_mut()
-            .file_loads
-            .push(FileLoad { id, pieces });
-        empty_view(path, id, other_side)
+        self.runtime.project_mut().file_loads.push(FileLoad {
+            id,
+            pieces,
+            _wanted: wanted,
+        });
+        id
     }
 
     /// Take what the project's loads have sent into their views. A load whose
@@ -704,7 +823,8 @@ mod tests {
             take_in(&mut view, piece);
             true
         };
-        load(&request, part, send).unwrap();
+        let wanted = Arc::new(());
+        load(&request, part, &Arc::downgrade(&wanted), send).unwrap();
         view
     }
 

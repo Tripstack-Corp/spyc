@@ -24,6 +24,7 @@ use pulldown_cmark::{HeadingLevel, Options, Parser};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
+use crate::ui::room::{Room, Rows, Stop};
 use crate::ui::theme::Theme;
 
 /// A ` ```mermaid ` fenced block discovered while rendering markdown.
@@ -88,6 +89,17 @@ pub fn render(source: &str, theme: &Theme, table_width_hint: Option<usize>) -> V
 /// the rendered-line range each occupies). The pager uses this so it can map a
 /// cursor position to a diagram (the `o`-to-open hook + the inline image).
 pub fn render_doc(source: &str, theme: &Theme, table_width_hint: Option<usize>) -> MarkdownDoc {
+    // An endless room has no end to stop at.
+    render_doc_in(source, theme, table_width_hint, &mut Room::endless()).unwrap_or_default()
+}
+
+/// [`render_doc`] in `room`, for a file of anyone's making.
+pub fn render_doc_in(
+    source: &str,
+    theme: &Theme,
+    table_width_hint: Option<usize>,
+    room: &mut Room,
+) -> Result<MarkdownDoc, Stop> {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
@@ -104,9 +116,10 @@ pub fn render_doc(source: &str, theme: &Theme, table_width_hint: Option<usize>) 
     opts.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     let prepared = force_hard_breaks_before_keyed_lines(source);
     let parser = Parser::new_ext(&prepared, opts);
-    let mut r = Renderer::new(theme, table_width_hint);
+    let mut r = Renderer::new(theme, table_width_hint, room);
     for event in parser {
         r.handle(event);
+        r.lines.stopped()?;
     }
     r.finish_doc()
 }
@@ -179,7 +192,7 @@ impl StyleMods {
 
 struct Renderer<'t> {
     theme: &'t Theme,
-    lines: Vec<Line<'static>>,
+    lines: Rows<'t>,
     current: Vec<Span<'static>>,
     /// Active emphasis modifiers (reference-counted so nested spans, like
     /// `**bold**` inside a bold heading, restore correctly on close).
