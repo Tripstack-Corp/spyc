@@ -173,24 +173,31 @@ fn incremental_ansi_lines_trims_head_at_cap_and_syncs_delta() {
 /// Past the cap, wherever it falls in a colour, the lines shown are the last
 /// ones of the whole output, with no fewer than its last bytes parsed alone
 /// give. The start kept makes them the whole again.
+///
+/// A line that is over twice as long as what is shown while it has no end is
+/// cut, by design and only when no start is kept: the test below has that.
 #[test]
 fn trimmed_at_the_cap_it_shows_the_last_lines_in_their_colours() {
     let output = b"\x1b[31mred\nred still\r\n\x1b[1;44mbold on blue\nand here\n\x1b[0mplain\nand\x1b[32m green\nlast";
     let whole = buffer_to_lines(output);
+    let longest = output.split(|&b| b == b'\n').map(<[u8]>::len).max();
+    let none_is_cut_from = longest.unwrap().div_ceil(2);
     for shows in 1..=output.len() {
         for size in [1, 3, 8, output.len()] {
-            let view = trimmed_view(output, size, shows, Output::default());
-            let shown = Vec::from(view.lines.clone());
-            assert_eq!(shown, whole[whole.len() - shown.len()..], "{shows} {size}");
-            let alone = buffer_to_lines(&output[output.len() - shows..]);
-            assert!(shown.len() >= alone.len(), "{shows} {size}");
-            // Its first line may start in the middle of an escape.
-            let but_first = alone.len().saturating_sub(1);
-            for (line, alone) in shown.iter().rev().zip(alone.iter().rev()).take(but_first) {
-                assert_eq!(text(line), text(alone), "{shows} {size}");
+            if shows >= none_is_cut_from {
+                let view = trimmed_view(output, size, shows, Output::default());
+                let shown = Vec::from(view.lines.clone());
+                assert_eq!(shown, whole[whole.len() - shown.len()..], "{shows} {size}");
+                let alone = buffer_to_lines(&output[output.len() - shows..]);
+                assert!(shown.len() >= alone.len(), "{shows} {size}");
+                // Its first line may start in the middle of an escape.
+                let but_first = alone.len().saturating_sub(1);
+                for (line, alone) in shown.iter().rev().zip(alone.iter().rev()).take(but_first) {
+                    assert_eq!(text(line), text(alone), "{shows} {size}");
+                }
             }
 
-            let mut view = trimmed_view(output, size, shows, Output::kept_up_to(MIB));
+            let mut view = trimmed_view(output, size, shows, Output::kept_up_to(MIB, MIB));
             let trimmed = view.lines.len() < whole.len();
             let start = view.finish_output();
             assert_eq!(start == StartShown::Above, trimmed, "{shows} {size}");
@@ -208,6 +215,59 @@ fn a_line_with_no_end_past_the_cap_keeps_its_last_text() {
     assert!((14..=80).contains(&shown.len()), "{}", shown.len());
     assert!(text(&buffer_to_lines(output.as_bytes())[0]).ends_with(&shown));
     assert_eq!(view.lines.len(), 1);
+}
+
+/// An escape with no end costs what has come too, and not itself again at each
+/// piece: 1 MB of one, then its end.
+#[test]
+fn an_escape_with_no_end_is_read_once() {
+    for (start, more, end) in [
+        ("\x1b[", "1;", "31mred"),
+        ("\x1b", " ", "Btext"),
+        ("\x1b]0;", "title ", "\x1b\\text"),
+    ] {
+        let output = start.to_owned() + &more.repeat(MIB / more.len()) + end;
+        let mut lines = Vec::new();
+        let parsed = ansi_bytes_parsed_during(|| {
+            lines = as_it_comes(output.as_bytes().chunks(8 * 1024));
+        });
+        assert_eq!(lines, buffer_to_lines(output.as_bytes()), "{start:?}");
+        assert!(parsed <= output.len() * 3, "{start:?}: {parsed}");
+    }
+}
+
+/// A task that prints an escape with no end holds no more of it than of text.
+#[test]
+fn an_escape_with_no_end_past_the_cap_is_let_go_of() {
+    let output = "\x1b[".to_owned() + &"1;".repeat(MIB);
+    let view = trimmed_view(output.as_bytes(), 1024, 4096, Output::default());
+    assert!(view.held() < 64 * 1024, "{}", view.held());
+}
+
+/// Lines are kept up to a number too, since a short one takes far more memory
+/// than its bytes.
+#[test]
+fn no_more_lines_are_kept_than_the_limit() {
+    let output = b"y\n".repeat(1_000);
+    let mut view = trimmed_view(&output, 20, 40, Output::kept_up_to(MIB, 100));
+    assert_eq!(view.finish_output(), StartShown::InsteadOfTheEnd);
+    let lines = view.lines.len();
+    assert!((100..=200).contains(&lines), "{lines}");
+    assert!(view.lines.iter().all(|line| text(line) == "y"));
+}
+
+/// A command that prints nothing has one empty line above its end, as its
+/// output parsed whole has.
+#[test]
+fn a_capture_that_prints_nothing_shows_an_empty_line() {
+    with_app(|app| {
+        app.start_landed_capture("true", "true", "true");
+        until(app, "the capture to end", |app| {
+            app.runtime.pending_capture.is_none()
+        });
+        let shown: Vec<String> = pager(app).lines.iter().map(text).collect();
+        assert_eq!(shown, ["", "[EOF \u{2014} exit 0]"]);
+    });
 }
 
 /// A line with no end, 1 MB of it, costs what has come and not the line again

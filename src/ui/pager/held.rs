@@ -58,7 +58,8 @@ impl PagerView {
         };
         let kept = heap(self.md_kept.capacity() * size_of::<usize>());
         let start = self.output.as_ref().map_or(0, |output| {
-            of_lines(output.start_kept().len(), output.start_kept().iter())
+            let lines = output.start_kept();
+            of_lines(lines.len(), lines.iter()) + heap(output.escape_held())
         });
         let table = self.table.as_ref().map_or(0, |table| table.held());
         let text = shown + start + other + folds;

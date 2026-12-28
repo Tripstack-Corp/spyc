@@ -13,7 +13,7 @@ use crate::pane::output_tail::OutputTail;
 use crate::pane::pty_host::{ProgramEnd, PtyHost, Verdict};
 use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
-use crate::ui::pager::{Output, PagerView};
+use crate::ui::pager::PagerView;
 
 use super::session_restore::resumes;
 use super::{App, Effect, PendingCapture, SigOk, state};
@@ -202,7 +202,7 @@ impl App {
                 let mut view =
                     PagerView::new_plain(format!("\u{23f3} {title} — running... (0s)"), Vec::new());
                 view.streaming = true;
-                view.output = Some(Output::kept_up_to(super::streaming::CAPTURE_KEPT_MAX));
+                view.output = Some(super::streaming::capture_output());
                 let pager = self.set_capture_pager(view);
                 self.runtime.pending_capture = Some(PendingCapture {
                     host,

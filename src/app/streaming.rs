@@ -12,7 +12,7 @@ use super::jarred_tasks::{ended_words, say_let_go};
 use super::{App, TaskStatus, eof_marker_line};
 use crate::pane::TabEntry;
 use crate::pane::pty_host::ExitOutcome;
-use crate::ui::pager::{PagerView, StartShown};
+use crate::ui::pager::{Output, PagerView, StartShown};
 
 /// A child-exit event, finalized by [`App::apply_exit_event`].
 ///
@@ -37,7 +37,17 @@ enum ExitEvent {
 /// on: far above any normal command (a full `git log` is ~1.5 MiB) — purely so
 /// a runaway `!yes` can't fill the memory. It is the HEAD that is kept, so for
 /// newest-first output like `git log` it's the newest commits that stay.
-pub(super) const CAPTURE_KEPT_MAX: usize = 64 * 1_048_576;
+const CAPTURE_KEPT_MAX: usize = 64 * 1_048_576;
+
+/// How many of its lines: one of a single letter takes some hundred bytes of
+/// memory once it is read, so 64 MiB of `yes` would take gigabytes. Output
+/// whose lines average 17 bytes or more meets the other limit first.
+const CAPTURE_LINES_MAX: usize = 4_000_000;
+
+/// What a capture's pager reads its output with.
+pub(super) fn capture_output() -> Output {
+    Output::kept_up_to(CAPTURE_KEPT_MAX, CAPTURE_LINES_MAX)
+}
 
 /// No more of its capture's output comes to `view`: put the start of it in
 /// place, or say what is missing.
@@ -798,7 +808,7 @@ mod drain_tests {
             app.start_landed_capture("printf 'HEAD\nTAIL\n'", "big", "big");
             let view = app.view.project_mut().pager.as_mut().unwrap();
             // `HEAD` and a tty's line end.
-            view.output = Some(Output::kept_up_to(6));
+            view.output = Some(Output::kept_up_to(6, usize::MAX));
             drain_capture_to_exit(app);
             assert_eq!(
                 pager_rows(app),

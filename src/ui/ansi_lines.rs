@@ -98,6 +98,11 @@ impl IncrementalAnsiLines {
         }
     }
 
+    /// The memory of what is held for the rest of an escape or a character.
+    pub const fn held_bytes(&self) -> usize {
+        self.held.capacity()
+    }
+
     fn end_line(&mut self, lines: &mut VecDeque<Line<'static>>) {
         if self.open {
             self.finish(lines);

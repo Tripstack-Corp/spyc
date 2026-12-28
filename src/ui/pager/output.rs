@@ -67,7 +67,7 @@ impl Default for Output {
 
 impl Output {
     /// Output whose lines are all kept, those of its first `limit` bytes.
-    pub fn kept_up_to(limit: usize) -> Self {
+    pub fn kept_up_to(limit: usize, _most: usize) -> Self {
         Self {
             start: Start::Kept {
                 lines: Vec::new(),
@@ -90,6 +90,11 @@ impl Output {
             Start::Dropped => &[],
             Start::Kept { lines, .. } | Start::Full(lines) => lines,
         }
+    }
+
+    /// The memory of an escape whose end is still to come.
+    pub(super) const fn escape_held(&self) -> usize {
+        self.parser.held_bytes()
     }
 
     fn push(&mut self, bytes: &[u8], lines: &mut VecDeque<Line<'static>>) {
