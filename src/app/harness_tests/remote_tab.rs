@@ -24,6 +24,7 @@ use ssh_host::{Setup, SshHost};
 mod back;
 mod copies;
 mod dropped;
+mod files;
 mod lost_start;
 mod moved_on;
 mod no_record;
