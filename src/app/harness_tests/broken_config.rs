@@ -418,6 +418,103 @@ fn a_file_of_its_own_made_broken_as_spyc_runs_ends_what_the_repo_turned_off() {
     });
 }
 
+const NO_QUESTION: &str = "[delete]\nconfirm = false\n";
+const NOT_TOML: &str = "[delete]\nconfirm = True\n";
+
+/// Whether a delete asks first in each open project, in switcher order.
+fn asks(app: &App) -> Vec<bool> {
+    let projects = app.state.open_projects();
+    projects.map(|p| p.config.delete.confirm).collect()
+}
+
+/// Whether a delete asks first in `x` before and after the user's `~/.spycrc.toml`, the
+/// repo's file and the user's own for it change, each from its first text to its second.
+fn asks_as_files_change(home: [&str; 2], repo: [&str; 2], own: [Option<&str>; 2]) -> [bool; 2] {
+    let mut said = [false; 2];
+    with_three(|t| {
+        with_config(t, |t, config| {
+            for nth in 0..2 {
+                let x = t.x_home.clone();
+                std::fs::write(x.join(".spycrc.toml"), repo[nth]).unwrap();
+                if let Some(own) = own[nth] {
+                    project_file(config, "work", &x, own);
+                }
+                home_says(t, home[nth]);
+                said[nth] = asks(&t.app)[0];
+            }
+        });
+    });
+    said
+}
+
+/// What a repo turned off is on again once a file of the user's own can't be loaded, and so
+/// is what the user turned off once the file that did it can't.
+#[test]
+fn a_file_of_the_users_that_breaks_turns_the_question_on_again() {
+    let (no, bad) = (NO_QUESTION, NOT_TOML);
+    let no_mode = "[pane]\nagent_hud = \"of\"\n[delete]\nconfirm = true\n";
+    let cases = [
+        ("the home file", ["", bad], [no, no], [None, None]),
+        ("and the repo's gone", ["", bad], [no, ""], [None, None]),
+        ("its own", ["", ""], ["", ""], [Some(no), Some(bad)]),
+        (
+            "no mode there is",
+            ["", ""],
+            [no, no],
+            [None, Some(no_mode)],
+        ),
+        ("both", [no, bad], ["", ""], [None, Some(bad)]),
+    ];
+    let mut wrong = Vec::new();
+    for (why, home, repo, own) in cases {
+        let said = asks_as_files_change(home, repo, own);
+        if said != [false, true] {
+            wrong.push((why, said));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The controls: one who turned it off in a file that still reads isn't asked, nor is one
+/// whose home file alone is broken where no repo turned it off.
+#[test]
+fn what_the_user_turned_off_stays_off_beside_a_broken_file() {
+    let (no, bad) = (NO_QUESTION, NOT_TOML);
+    let cases = [
+        ("the home file", [no, no], ["", ""], [None, Some(bad)]),
+        ("and the repo's", [no, no], [no, no], [None, Some(bad)]),
+        ("its own", ["", bad], ["", ""], [Some(no), Some(no)]),
+        ("its own and the repo's", ["", bad], [no, no], [Some(no); 2]),
+        ("the broken one", [no, bad], ["", ""], [None, None]),
+    ];
+    for (why, home, repo, own) in cases {
+        assert_eq!(asks_as_files_change(home, repo, own), [false; 2], "{why}");
+    }
+}
+
+/// Out of view too. The line says so in 80 columns, and the mended file counts.
+#[test]
+fn a_project_out_of_view_asks_again_until_its_file_is_mended() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let y = t.y_home.clone();
+            std::fs::write(y.join(".spycrc.toml"), NO_QUESTION).unwrap();
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, false], "premise");
+            project_file(config, "why", &y, NOT_TOML);
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, true]);
+            let line = problem(&mut t.app);
+            let shown: String = line.chars().take(80).collect();
+            assert!(shown.contains("deletes ask"), "{shown:?} of {line:?}");
+            assert!(shown.contains("projects/why.toml"), "{shown:?} of {line:?}");
+            project_file(config, "why", &y, "");
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, false], "mended");
+        });
+    });
+}
+
 /// The control: beside a file that may be anyone's, a reload turns the question on and says
 /// so each time, and `:project config` and `:project name` make a file of the project's own.
 #[test]

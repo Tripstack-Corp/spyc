@@ -604,11 +604,15 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a"), "a").unwrap();
         set_mode(&closed, 0o555);
-        let (archived, said) =
-            crate::state::with_state_root(&tmp.path().join("state"), || remove(&folder));
+        let ((archived, said), kept) =
+            crate::state::with_state_root(&tmp.path().join("state"), || {
+                (remove(&folder), Graveyard::load().entries.len())
+            });
         set_mode(&closed, 0o755);
         assert_eq!(archived, 0);
         assert!(folder.join("a").exists(), "{said:?}");
+        assert_eq!(kept, 0, "a copy of what is still there");
+        assert!(said[0].contains("NOT removed"), "{said:?}");
     }
 
     /// What is removed goes to the graveyard first, and would go with a folder that

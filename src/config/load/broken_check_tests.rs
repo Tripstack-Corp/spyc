@@ -141,6 +141,77 @@ fn a_projects_folder_that_cant_be_listed_leaves_the_question_on() {
     assert!(!repo_wins(&loaded), "{:?}", loaded.unwrap().warnings);
 }
 
+/// The home after it on the line may be the one that is meant.
+#[test]
+fn a_home_with_more_after_it_on_the_line_is_no_home() {
+    let at = At::new();
+    let (repo, other) = (at.text("repo"), at.text("other"));
+    for more in [format!("home = \"{repo}\""), "app".into(), "] # x".into()] {
+        let text = format!("home = \"{other}\" {more}\n[delete]\nconfirm = true\n");
+        at.write("mine.toml", &text);
+        assert!(!repo_wins(&at.load()), "{more:?}");
+    }
+}
+
+/// The folder itself, or one above it, is a link to dotfiles that aren't there now. With no
+/// link there is no such folder, and nothing to say.
+#[test]
+fn a_projects_folder_behind_a_link_that_leads_nowhere_leaves_the_question_on() {
+    let at = At::new();
+    let repo = at.base.join("repo");
+    let load = |dir: &Path| {
+        let files = project_file::scan_dir(dir);
+        with_home_root(&at.base.join("home"), || {
+            Config::load_for_project(&repo, &repo, &files)
+        })
+    };
+    let link = at.base.join("link");
+    std::os::unix::fs::symlink(at.base.join("dotfiles"), &link).unwrap();
+    for dir in [link.clone(), link.join("projects")] {
+        assert!(!repo_wins(&load(&dir)), "{}", dir.display());
+    }
+    let none = load(&at.base.join("none/projects")).unwrap();
+    assert!(!none.delete.confirm);
+    assert_eq!(none.warnings, Vec::<String>::new());
+}
+
+/// So is what one says whose `home` is no absolute path. Under another name neither counts.
+#[test]
+fn a_file_with_no_usable_home_counts_only_by_its_name() {
+    let at = At::new();
+    for home in ["", "home = \"src/repo\"\n"] {
+        let text = format!("{home}[delete]\nconfirm = true\n");
+        at.write("repo.toml", &text);
+        let cfg = at.load().unwrap();
+        assert!(cfg.delete.confirm, "{home:?}: {:?}", cfg.warnings);
+        std::fs::remove_file(at.base.join("projects/repo.toml")).unwrap();
+        at.write("mine.toml", &text);
+        let cfg = at.load().unwrap();
+        assert!(!cfg.delete.confirm, "{home:?}");
+        assert_eq!(cfg.warnings, Vec::<String>::new(), "{home:?}");
+        std::fs::remove_file(at.base.join("projects/mine.toml")).unwrap();
+    }
+}
+
+/// So does the line of a file that is skipped, with the reason after it.
+#[test]
+fn the_line_of_a_skipped_file_says_what_it_does_in_80_columns() {
+    let at = At::new();
+    let whole = format!("home = \"{}\"\n", at.text("repo"));
+    at.write("work.toml", &whole);
+    for (text, why) in [
+        ("[pager]\n".to_string(), "it names no `home`"),
+        (format!("{whole}{BROKEN}"), "parsing it: line 3: "),
+    ] {
+        at.write("repo.toml", &text);
+        let line = format!("config: {}", at.load().unwrap().warnings.join("; "));
+        let shown: String = line.chars().take(80).collect();
+        assert!(shown.contains("projects/repo.toml"), "{shown}");
+        assert!(shown.contains("confirm"), "{shown:?} of {line:?}");
+        assert!(line.contains(why), "{line}");
+    }
+}
+
 /// TOML, with the project's name and no `home`: what it says of the question is lost.
 #[test]
 fn a_file_with_the_projects_name_and_a_misspelt_home_leaves_the_question_on() {
