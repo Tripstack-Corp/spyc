@@ -381,3 +381,160 @@ fn a_map_opens_the_file_here_and_types_the_path_there() {
         scene.close(&mut app);
     });
 }
+
+/// Give the host's login shell start-up files that hold `line`; empty, take
+/// them away.
+fn start_up_files(scene: &Scene, line: &str) {
+    for name in [".zshenv", ".bashrc"] {
+        let at = scene.ssh.remote_dir().join(name);
+        if line.is_empty() {
+            std::fs::remove_file(at).unwrap();
+        } else {
+            std::fs::write(at, format!("{line}\n")).unwrap();
+        }
+    }
+}
+
+/// Presses a key that acts on a path.
+type Press<'a> = &'a dyn Fn(&mut App);
+
+/// A start-up file there that reads a line or two of its input takes none of
+/// the paths asked about, and one that reads it all has nothing opened, for
+/// each key: no file is ever shown under another's name.
+#[test]
+fn a_start_up_file_that_reads_its_input_never_has_one_file_shown_as_another() {
+    let Some(scene) = Scene::new("rf-reads") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        for name in ["a", "b"] {
+            std::fs::write(src.join(format!("{name}.rs")), format!("I am {name}\n")).unwrap();
+        }
+        prints(&mut app, "b.rs:1");
+        prints(&mut app, "a.rs:1");
+        let keys: [(&str, Press<'_>); 3] = [
+            ("gf", &|app| gf(app, true)),
+            ("^a u", &|app| picked(app, "a.rs")),
+            ("J", &|app| jump(app, "rf-reads:~/src/a.rs")),
+        ];
+        let mut wrong = Vec::new();
+        for (line, opens) in [
+            ("read x", true),
+            ("read x; read y", true),
+            ("cat > /dev/null", false),
+        ] {
+            start_up_files(scene, line);
+            for (key, press) in keys {
+                press(&mut app);
+                let shown = app.view.project().pager.is_some().then(|| paged(&app));
+                let right = match &shown {
+                    Some((title, _, text)) => {
+                        opens && title.ends_with("/src/a.rs") && text == "I am a\n"
+                    }
+                    None => !opens && said(&app).contains("start-up file"),
+                };
+                if !right {
+                    wrong.push(format!("{line:?}, {key}: {shown:?}, {:?}", said(&app)));
+                }
+            }
+        }
+        start_up_files(scene, "");
+        scene.close(&mut app);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}
+
+/// `gf` opens an older file when the newest can't be read there, and says so;
+/// a folder it passes by, as in a shell's prompt, it doesn't mention.
+#[test]
+fn gf_says_which_newer_file_it_couldnt_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let Some(scene) = Scene::new("rf-newer") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        std::fs::write(src.join("old.rs"), "old\n").unwrap();
+        prints(&mut app, "old.rs:1");
+        prints(&mut app, &format!("me@box {}/ %", src.display()));
+        gf(&mut app, true);
+        let quiet = |app: &App| {
+            let pager = app.view.project().pager.as_ref();
+            pager.and_then(|p| p.flash.clone()).unwrap_or_default()
+        };
+        assert_eq!(paged(&app).2, "old\n");
+        assert_eq!(quiet(&app), "", "nothing newer was a file");
+
+        std::fs::write(src.join("new.rs"), "new\n").unwrap();
+        let shut = std::fs::Permissions::from_mode(0o0);
+        std::fs::set_permissions(src.join("new.rs"), shut).unwrap();
+        prints(&mut app, "new.rs:1");
+        prints(&mut app, &format!("you@box {}/ %", src.display()));
+        for open_at_line in [false, true] {
+            gf(&mut app, open_at_line);
+            assert_eq!(paged(&app).2, "old\n");
+            let newer = format!("rf-newer:{}/new.rs", src.display());
+            let why = quiet(&app);
+            assert!(
+                why.contains(&newer) && why.contains("can't be read"),
+                "{why:?}"
+            );
+        }
+
+        // The older one opened is this machine's, by the host's `map`.
+        let here = scene.dir.path().canonicalize().unwrap().join("here");
+        std::fs::create_dir(&here).unwrap();
+        std::fs::write(here.join("old.rs"), "here\n").unwrap();
+        let map = PathMap::new(vec![(src.display().to_string(), here)]);
+        (app.state.active_project_mut().config.remote.maps).insert("rf-newer".into(), map);
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "here\n");
+        let said = format!("{}{}", said(&app), quiet(&app));
+        assert!(
+            said.contains("new.rs") && said.contains("can't be read"),
+            "{said:?}"
+        );
+        scene.close(&mut app);
+    });
+}
+
+/// `Esc` once the file has come ends the building of its view too.
+#[test]
+fn esc_ends_the_building_of_the_view() {
+    let Some(scene) = Scene::new("rf-build") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        // Far longer to lay out than the pause below.
+        let text = "Some *words* of `a page`, and [a link](https://example.com).\n\n";
+        std::fs::write(src.join("page.md"), text.repeat(3 << 14)).unwrap();
+        let sent = scene.ssh.remote_dir().join("sent");
+        far_head(scene, &format!("cat; echo sent > '{}'", sent.display()));
+        fresh(&mut app);
+        app.jump_to_pane_path("page.md");
+        eventually("the file to be sent", || sent.exists());
+        // For the answer to be read: it can't be seen from here.
+        std::thread::sleep(Duration::from_millis(400));
+        let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.held_for_folder(&esc), "{}", said(&app));
+        let mut ended = Vec::new();
+        eventually("the worker to end", || {
+            ended = app.runtime.file_results.drain();
+            !ended.is_empty()
+        });
+        let why = ended.iter().find_map(|(_, outcome)| match outcome {
+            FileOutcome::FolderOpened { read, .. } => read.as_ref().err().cloned(),
+            _ => None,
+        });
+        assert_eq!(why.as_deref(), Some("given up"), "it was built to its end");
+        scene.close(&mut app);
+    });
+}

@@ -629,6 +629,100 @@ mod tests {
         }
     }
 
+    /// What the rows of `view` take: their text and the spans that hold it.
+    fn held(view: &PagerView) -> usize {
+        let span = |s: &ratatui::text::Span<'_>| s.content.len() + size_of_val(s);
+        let line = |l: &ratatui::text::Line<'_>| l.spans.iter().map(span).sum::<usize>();
+        let alt = view.alt_lines.iter().flatten().map(line).sum::<usize>();
+        view.lines.iter().map(line).sum::<usize>() + alt
+    }
+
+    /// Files made to grow as they are laid out, each of about so many bytes.
+    #[allow(clippy::type_complexity)]
+    const HOSTILE: [(&str, fn(usize) -> String); 2] = [
+        ("list.md", |size| {
+            let mut text = "- ".repeat(size / 20);
+            text.push_str(&"a ".repeat((size - text.len()) / 2));
+            text
+        }),
+        ("deep.json", |size| {
+            let deep = format!("{}{}", "[".repeat(120), "]".repeat(120));
+            let rows = vec![deep; size / 241];
+            format!("[{}]\n", rows.join(","))
+        }),
+    ];
+
+    /// A file that would fill the memory once laid out is shown as plain text,
+    /// all of it, and its title says so.
+    #[test]
+    fn a_file_that_grows_too_much_as_it_is_laid_out_is_shown_as_plain_text() {
+        let mut wrong = Vec::new();
+        for (name, make) in HOSTILE {
+            let mut grew = Vec::new();
+            for size in [50_000, 100_000, 200_000] {
+                let text = make(size);
+                let (_dir, path, view) = paged(name, text.as_bytes());
+                grew.push(held(&view) / text.len());
+                assert_eq!(view.source_path, Some(path));
+                // With its indent held, the list isn't too much.
+                if name != "list.md" && !view.title.contains("plain text") {
+                    wrong.push(format!("{name}, {size} bytes: {}", view.title));
+                }
+                if view.title.contains("plain text") {
+                    assert!(view.save_content() == text, "{name}: not its own text");
+                }
+            }
+            if grew[2] > 2 * grew[0].max(1) || grew[2] > 100 {
+                wrong.push(format!("{name}: {grew:?} times the file"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `size` bytes at least of a `package-lock.json`.
+    fn package_lock(size: usize) -> String {
+        use std::fmt::Write as _;
+        let mut text =
+            String::from("{\n  \"name\": \"app\",\n  \"lockfileVersion\": 3,\n  \"packages\": {\n");
+        for n in 0.. {
+            let _ = write!(
+                text,
+                "    \"node_modules/package-{n}\": {{\n      \"version\": \"4.{n}.1\",\n      \
+                 \"resolved\": \"https://registry.npmjs.org/package-{n}/-/package-{n}-4.{n}.1.tgz\",\n      \
+                 \"integrity\": \"sha512-{n:086}==\",\n      \"dev\": true,\n      \"dependencies\": {{\n        \
+                 \"tslib\": \"^2.{n}.0\"\n      }},\n      \"engines\": {{\n        \"node\": \">=14\"\n      }}\n    }}"
+            );
+            if text.len() >= size {
+                break;
+            }
+            text.push_str(",\n");
+        }
+        text.push_str("\n  }\n}\n");
+        text
+    }
+
+    /// Ordinary files, this repository's largest pages and a lock file as it
+    /// is written and on one line, are laid out as ever.
+    #[test]
+    fn ordinary_files_are_laid_out() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lock = package_lock(300_000);
+        let value: serde_json::Value = serde_json::from_str(&lock).expect("premise: JSON");
+        let mut files = vec![
+            ("package-lock.json", lock),
+            ("minified.json", value.to_string()),
+        ];
+        for page in ["README.md", "ARCHITECTURE.md", "docs/features/pane.md"] {
+            files.push(("page.md", std::fs::read_to_string(repo.join(page)).unwrap()));
+        }
+        for (name, text) in files {
+            let (_dir, _path, view) = paged(name, text.as_bytes());
+            assert_eq!(view.title, name);
+            let laid_out = view.alt_lines.is_some() || name == "package-lock.json";
+            assert!(laid_out, "{name}");
+        }
+    }
+
     /// What the last of `keys` asks for, pressed in a pager on the file `path`.
     fn pressed(path: &std::path::Path, keys: &str) -> Vec<Effect> {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
