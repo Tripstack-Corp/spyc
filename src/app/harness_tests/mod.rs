@@ -591,6 +591,7 @@ mod mcp;
 mod mcp_answers;
 mod mcp_bind;
 mod move_names;
+mod names_in_sight;
 mod never_twice;
 mod no_colour;
 mod no_threads;

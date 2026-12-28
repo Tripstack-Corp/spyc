@@ -897,6 +897,9 @@ mod moving_tests;
 #[cfg(target_os = "macos")]
 #[cfg(test)]
 mod new_folder_tests;
+#[cfg(target_os = "macos")]
+#[cfg(test)]
+mod new_form_tests;
 #[cfg(test)]
 mod one_name_tests;
 #[cfg(test)]
