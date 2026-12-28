@@ -831,11 +831,16 @@ impl Reached<'_> {
         let (place, size) = (&self.start.place, self.start.size);
         let host = Some(self.start.tab.host.as_str());
         let jarred = if own {
-            let Msg::Welcome { base, .. } = welcome else {
+            let Msg::Welcome {
+                base,
+                child_pid: pid,
+                ..
+            } = welcome
+            else {
                 anyhow::bail!("expected a welcome, got {welcome:?}");
             };
             let from = super::Resume {
-                pid: 0,
+                pid,
                 replay: base,
                 offsets: super::offsets::Offsets::new(base),
                 gate: super::ReplayGate::open(),
@@ -953,13 +958,6 @@ impl Reached<'_> {
             ask(ForwardRequest::Forward)?;
         }
         Ok(())
-    }
-}
-
-impl super::Signals {
-    /// Whether this jar is on another host.
-    pub fn runs_far(&self) -> bool {
-        self.0.far.is_some()
     }
 }
 

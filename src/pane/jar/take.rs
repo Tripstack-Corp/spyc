@@ -836,7 +836,7 @@ pub(super) fn take(
     };
     let replay = from.max(base);
     let resume = Resume {
-        pid: if far.is_some() { 0 } else { child_pid },
+        pid: child_pid,
         replay,
         offsets,
         gate: ReplayGate::until(head),

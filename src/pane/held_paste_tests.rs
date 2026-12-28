@@ -10,7 +10,7 @@ use spyc_jar::proto::Msg;
 
 use super::engine::Engine as _;
 use super::held_paste::{GONE, STARTS};
-use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at};
+use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at, host_in_far_jar};
 use super::{Pane, PaneEngine};
 
 /// The tab's shell, and two groups it runs.
@@ -43,6 +43,22 @@ impl Tab {
     fn taken_back(command: &str, replayed: usize) -> Self {
         started();
         let (jar, host) = host_in_fake_jar_at(SHELL, replayed as u64);
+        Self::around(jar, host, command, replayed)
+    }
+
+    /// One on another host, none of whose groups is one here.
+    fn far(command: &str) -> Self {
+        GONE.with(|gone| gone.borrow_mut().extend([SHELL, JOB, LATER]));
+        let (jar, host) = host_in_far_jar(SHELL);
+        Self::around(jar, host, command, 0)
+    }
+
+    fn around(
+        jar: FakeJar,
+        host: super::pty_host::PtyHost,
+        command: &str,
+        replayed: usize,
+    ) -> Self {
         let mut pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
         pane.guard_pastes(command);
         if replayed == 0 {
@@ -685,4 +701,48 @@ fn early_lines_behind_a_command_wait_for_the_prompt_after_it() {
     assert!(tab.pane.lines_held().is_some(), "sent to the command");
     tab.runs(SHELL, &format!("{ON}zsh% "));
     assert_eq!(tab.sent(), format!("cat\r{MARKED}z"));
+}
+
+/// On another host a group goes by its number there, and nothing is asked of
+/// this machine's process of that number: lines wait for the shell, and go to it
+/// marked once it asks.
+#[test]
+fn a_shell_on_another_host_gets_its_lines_once_it_asks() {
+    let mut tab = Tab::far("bash");
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.lines_held().is_some(), "sent at once");
+    tab.prints(&format!("{ON}bash$ "));
+    assert!(tab.pane.lines_held().is_none(), "not sent at its prompt");
+    assert_eq!(tab.sent(), format!("{MARKED}z"));
+    // Its own marks are off for what it runs, which gets its lines as they are.
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    assert!(!tab.holds());
+}
+
+/// Marks that an editor there asked for, on or left on, let nothing into the
+/// shell it was run from, nor into what that runs next.
+#[test]
+fn an_editors_marks_on_another_host_arent_its_shells() {
+    for left_on in [true, false] {
+        let mut tab = Tab::far("bash");
+        tab.runs(JOB, &format!("{ON}editing"));
+        assert!(!tab.holds(), "the editor asked");
+        if !left_on {
+            tab.prints(OFF);
+        }
+        tab.runs(SHELL, "bash$ ");
+        assert!(tab.holds(), "to the shell, left on: {left_on}");
+        tab.runs(LATER, "reading");
+        assert!(tab.holds(), "to what it runs, left on: {left_on}");
+    }
+}
+
+/// Lines pasted at the shell there stay for it while an editor is in front.
+#[test]
+fn lines_for_a_shell_on_another_host_never_go_to_what_it_runs() {
+    let mut tab = Tab::far("bash");
+    tab.pane.send_paste(LINES).unwrap();
+    tab.runs(JOB, &format!("{ON}editing"));
+    assert!(tab.pane.lines_held().is_some(), "sent to the editor");
 }

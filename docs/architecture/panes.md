@@ -356,8 +356,10 @@ was read. The marks are on for that group alone: a lost `ssh` or a killed editor
 leaves them on for a shell that would run marked lines too. A group that runs
 under one that asked is let in with it; once a group is back in front, what was
 above it is forgotten, its asking too, and so is a group that has gone. The
-group is read as output comes, never on a timer. A shell's line typed before it
-ever asked counts against its asking, so that a job behind a bash that never
+group is read as output comes, never on a timer. In a tab on another
+host the group goes by its number there and is never looked up here, so one that
+is no longer in front counts as gone, its asking with it. A shell's line typed
+before it ever asked counts against its asking, so that a job behind a bash that never
 asks doesn't answer for it. An asking seen only once it is over lets in what its group runs, not
 the group, until something is sent to that group with the marks on: a wrong hold
 costs a chord, a wrong send runs commands.

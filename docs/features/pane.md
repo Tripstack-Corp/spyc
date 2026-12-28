@@ -145,9 +145,9 @@ A click on either in the message does the same. Nothing else answers for you:
 
 **What spyc holds** for such a shell is any paste with a line end in it, even one line,
 since the shell would run it at once. A paste with no line end goes at once. spyc does the same in an
-`ssh` tab and an agent's, and behind `sudo`, `env`, `docker exec` and the like. A program
-that isn't a shell, such as `cat`, gets its paste at once. So does one that spyc doesn't
-know as a shell.
+`ssh` tab and an agent's, in a [tab on a remote host](#tabs-on-a-remote-host), and behind
+`sudo`, `env`, `docker exec` and the like. A program that isn't a shell, such as `cat`,
+gets its paste at once. So does one that spyc doesn't know as a shell.
 
 **A long line** (1,000 bytes on macOS, 4,000 on Linux) is held as well while the shell
 reads its startup files, though it has no line end. The terminal would cut it there and

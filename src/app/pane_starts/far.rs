@@ -231,8 +231,10 @@ impl App {
             results,
             move || {
                 let _login = login;
-                let pane = run_far_tab(&far, why, &command, size, &watch)
-                    .and_then(|(thread, jar)| Pane::on_its_host(thread, jar, size, marked, wake));
+                let pane =
+                    run_far_tab(&far, why, &command, size, &watch).and_then(|(thread, jar)| {
+                        Pane::on_its_host(thread, jar, &command, size, marked, wake)
+                    });
                 if pane.is_ok() {
                     crate::pause::at("tab.jar-started");
                 }
