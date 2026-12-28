@@ -556,7 +556,7 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
 | `:hooks` | How each agent is connected to spyc: `on` / `on!` / `off` / `ask` `[agent]`. Alone, list your answers |
 | `:hints` | When you choose a menu row, a message names its key, until you have used that key three times. This lists the keys it no longer names. `reset` brings them back. `off` hides all key hints for this run, and `on` undoes that |
 | `:startup-tabs` | Where the tabs at launch come from. `forget` asks again about a repo's list |
-| `:skill` | The guide for agents: `status` / `update` / `update replace` (yours too) / `remove` / `ask` |
+| `:skill` | The guide for agents: `status` / `update` / `update replace [agent]` (your own copy too) / `remove` / `ask` |
 | `:lua` | Scripts: `status` / `on` / `off` / `reload` |
 | `:stderr` | spyc's own error log for this run. The status bar's `⚠N` counts the lines you haven't seen, and a click on it opens this |
 | `:events` / `:log` | The last 5,000 messages of this session, newest last, with their time, project and tab. It leaves out progress and hints. Kept across crashes, `^d` and `:upgrade` |

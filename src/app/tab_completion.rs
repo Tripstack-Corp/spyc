@@ -169,6 +169,14 @@ pub(super) fn locate(
     (dir, typed)
 }
 
+/// The agent's name at the end of a `:skill update replace` line, as far as it
+/// is typed, and the line before it.
+fn agent_to_replace(line: &str) -> Option<(&str, &str)> {
+    let (before, typed) = split_word(line, true);
+    let words: Vec<&str> = before.split_whitespace().collect();
+    matches!(words[..], ["skill", "update" | "install", "replace"]).then_some((before, typed))
+}
+
 /// Completions no directory lists: `../` for a typed `..`, and `~/` for a word
 /// that is just `~`.
 pub(super) fn implied_names(word: &str, typed: &str) -> Vec<String> {
@@ -253,6 +261,12 @@ impl App {
         // a file starting with "pa" in cwd, almost never useful here).
         if is_command && !buffer.contains(char::is_whitespace) {
             self.tab_complete_spyc_command(&buffer);
+            return;
+        }
+        if is_command && let Some((before, typed)) = agent_to_replace(&buffer) {
+            let agents = crate::skill::Host::ALL.map(crate::skill::Host::label);
+            let named = agents.iter().filter(|name| name.starts_with(typed));
+            self.offer_words(before, typed, named.map(ToString::to_string).collect(), "");
             return;
         }
 
@@ -377,55 +391,36 @@ impl App {
                 matches.push(name.clone());
             }
         }
-        if matches.is_empty() {
-            return;
-        }
+        self.offer_words("", prefix, matches, " ");
+    }
+
+    /// Complete `typed`, the prompt's last word, to one of `matches`, with the
+    /// text `before` it. A single match goes in with `after` behind it; several
+    /// fill in what they share, if that is more than was typed, and further
+    /// Tabs rotate through them.
+    fn offer_words(&mut self, before: &str, typed: &str, mut matches: Vec<String>, after: &str) {
         matches.sort_unstable();
         matches.dedup();
-
-        if matches.len() == 1 {
-            let buffer = format!("{} ", matches[0]);
-            let Mode::Prompting(ref mut prompt) = self.state.mode else {
+        let common = match &matches[..] {
+            [] => return,
+            [only] => {
+                self.set_prompt_text(format!("{before}{only}{after}"));
+                self.view.tab_state = None;
                 return;
-            };
-            if let Some(ed) = prompt.editor.as_mut() {
-                ed.set_content(&buffer);
             }
-            prompt.buffer = buffer;
-            self.view.tab_state = None;
-            return;
-        }
-
-        let common = common_prefix(&matches);
-        if common.len() > prefix.len() {
-            // Filled some chars but more matches remain — stage cycle
-            // state so a follow-up Tab on the same buffer can rotate.
-            self.state.flash_info(cycle_hint(&matches));
-            let Mode::Prompting(ref mut prompt) = self.state.mode else {
-                return;
-            };
-            if let Some(ed) = prompt.editor.as_mut() {
-                ed.set_content(&common);
-            }
-            prompt.buffer = common;
-            self.view.tab_state = Some(TabState {
-                original_buf: prompt.buffer.clone(),
-                buf_prefix: String::new(),
-                word_base: String::new(),
-                matches,
-                cycle_index: 0,
-            });
-            return;
-        }
-
-        // No textual progress — leave the buffer alone, show all
-        // matches, and stage cycle state. The cycle path on the next
-        // Tab will compare `original_buf == buffer` (true since we
-        // didn't change the buffer) and rotate.
+            several => common_prefix(several),
+        };
         self.state.flash_info(cycle_hint(&matches));
+        // With nothing more in common the prompt stays as it is. The next Tab
+        // finds it as `original_buf` has it, and rotates.
+        let mut original_buf = format!("{before}{typed}");
+        if common.len() > typed.len() {
+            original_buf = format!("{before}{common}");
+            self.set_prompt_text(original_buf.clone());
+        }
         self.view.tab_state = Some(TabState {
-            original_buf: prefix.to_string(),
-            buf_prefix: String::new(),
+            original_buf,
+            buf_prefix: before.to_string(),
             word_base: String::new(),
             matches,
             cycle_index: 0,

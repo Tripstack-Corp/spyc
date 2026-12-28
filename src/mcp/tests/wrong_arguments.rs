@@ -45,7 +45,7 @@ fn an_argument_of_the_wrong_type_is_refused_by_name() {
             "create_worktree",
             json!({"branch": "x", "open": "true"}),
             "open",
-            "true or false",
+            "true or false. Write `open: true` or `open: false`, with no quotes",
         ),
         ("git_status", json!({"root": ["/tmp"]}), "root", "a string"),
         (
@@ -67,24 +67,29 @@ fn an_argument_of_the_wrong_type_is_refused_by_name() {
             "a whole number, 0 or more",
         ),
         (
-            "git_diff",
-            json!({"paths": "src"}),
-            "paths",
+            "pick_files",
+            json!({"patterns": "src"}),
+            "patterns",
+            "a list of strings",
+        ),
+        (
+            "pick_files",
+            json!({"patterns": ["src", 5]}),
+            "patterns",
             "a list of strings",
         ),
         (
             "git_diff",
-            json!({"paths": ["src", 5]}),
-            "paths",
-            "a list of strings",
+            json!({"cached": 1}),
+            "cached",
+            "true or false. Write `cached: true` or `cached: false`, with no quotes",
         ),
-        ("git_diff", json!({"cached": 1}), "cached", "true or false"),
         ("set_filter", json!({"pattern": 5}), "pattern", "a string"),
         (
             "get_pane_info",
             json!({"all": "yes"}),
             "all",
-            "true or false",
+            "true or false. Write `all: true` or `all: false`, with no quotes",
         ),
         (
             "wait_for_scope_clear",
@@ -96,6 +101,10 @@ fn an_argument_of_the_wrong_type_is_refused_by_name() {
         let said = refused(tool, &args);
         assert_eq!(said, format!("{tool}: `{name}` must be {wants}"), "{args}");
     }
+    assert_eq!(
+        refused("git_diff", &json!({"paths": ["src", 5]})),
+        "git_diff: `paths` is a list of paths. Write it as `[\"src\", \"a.txt\"]`"
+    );
 }
 
 /// `null` is an argument left out, as `set_filter`'s to clear the filter is.

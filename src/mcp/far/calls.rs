@@ -16,6 +16,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::super::answer::handed_back;
+use super::super::arguments::checked;
 use super::super::deadline::{REPLY_BUDGETS_META, published_budgets, reply_budget, scope_wait_ms};
 use super::super::framing::{
     send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
@@ -85,7 +86,7 @@ pub(super) fn answer(w: &mut impl Write, message: &str, door: &Arc<Inside>) -> i
         "tools/list" => send_result(w, &id, listed_tools()),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            match answer_call(name, &handed_back(&params["arguments"]), door) {
+            match answer_call(name, handed_back(&params["arguments"]), door) {
                 Ok(Answer::Said(text, _until_sent)) => send_tool_result(w, &id, &text),
                 Ok(Answer::File(text, _until_sent)) => send_file_bytes(w, &id, &text),
                 Err(why) => send_tool_error(w, &id, &why),
@@ -117,10 +118,13 @@ enum Answer {
     File(String, Option<Arc<Reading>>),
 }
 
-fn answer_call(name: &str, args: &Value, door: &Arc<Inside>) -> Result<Answer, String> {
+fn answer_call(name: &str, args: Value, door: &Arc<Inside>) -> Result<Answer, String> {
     if !LISTED.contains(&name) {
         return Err(refused(name));
     }
+    // A hook there comes by the same door and may be a later spyc's, so its
+    // arguments' names aren't looked at.
+    let args = &checked(name, args, false)?;
     let _ = door.to_loop.send(McpRequest {
         command: McpCommand::ToolCalled {
             name: name.to_string(),

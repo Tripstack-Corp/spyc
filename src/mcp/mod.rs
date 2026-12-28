@@ -442,12 +442,14 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 mod answer;
+mod arguments;
 mod behind;
 mod config;
 mod deadline;
 pub mod far;
 mod follow;
 mod framing;
+pub mod git_reads;
 mod hooks;
 mod let_go;
 mod moved;

@@ -3,8 +3,8 @@
 
 use serde_json::Value;
 
-use super::super::deadline::scope_wait_ms;
-use super::{Caller, ask, whole_number};
+use super::super::{arguments, deadline::scope_wait_ms};
+use super::{Caller, ask};
 use crate::mcp_cmd::{McpCommand, McpRequest};
 
 /// `create_worktree`'s arguments, carrying the connection's own pane and cwd,
@@ -73,10 +73,7 @@ pub(super) fn register_scope_command(
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
+    let paths = scope_paths("register_scope", args)?;
     let intent = args["intent"].as_str().unwrap_or("").to_string();
     if !matches!(intent.as_str(), "editing" | "merging") {
         return Err("intent must be 'editing' or 'merging'".into());
@@ -99,10 +96,7 @@ pub(super) fn wait_for_scope_clear_command(
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
+    let paths = scope_paths("wait_for_scope_clear", args)?;
     let (pane_id, pane) = call_target("wait_for_scope_clear", args, caller, tx)?;
     Ok(McpCommand::WaitForScopeClear {
         pane_id,
@@ -112,13 +106,13 @@ pub(super) fn wait_for_scope_clear_command(
     })
 }
 
-/// The strings in `value`, a JSON array; none when it isn't one.
-fn strings(value: &Value) -> Vec<String> {
-    value.as_array().map_or_default(|a| {
-        a.iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect()
-    })
+/// The `paths` a scope `tool` needs: a list, or one alone as a string.
+fn scope_paths(tool: &str, args: &Value) -> Result<Vec<String>, String> {
+    let paths = arguments::paths(tool, &args["paths"])?;
+    if paths.iter().all(String::is_empty) {
+        return Err("missing required parameter: paths".into());
+    }
+    Ok(paths)
 }
 
 /// The tab a targeting call (`report_status`, the scope tools) acts for, as
@@ -168,18 +162,12 @@ fn named_target(args: &Value) -> Result<(Option<&str>, Option<usize>), String> {
     let pane = match &args["pane"] {
         Value::Null => None,
         given => Some(
-            tab_number(given)
+            arguments::tab_number(given)
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or("`pane` must be a tab's number, a whole number such as 1, or left out")?,
         ),
     };
     Ok((pane_id, pane))
-}
-
-/// `value` as a tab's number, a [`whole_number`]. A float too great to be one
-/// is none, not the greatest there is.
-pub(super) fn tab_number(value: &Value) -> Option<u64> {
-    whole_number(value).filter(|n| value.is_u64() || u32::try_from(*n).is_ok())
 }
 
 /// The number (`[N]`) `caller`'s own tab has now, as the loop reads it.

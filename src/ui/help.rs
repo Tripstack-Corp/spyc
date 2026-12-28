@@ -374,7 +374,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":skill",
-                "agent skill (claude, codex and agy skills dirs): status | update [replace] | remove | ask",
+                "agent skill (claude, codex and agy skills dirs): status | update [replace [AGENT]] | remove | ask",
             ),
             (
                 "^a +  ^a -",

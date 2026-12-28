@@ -30,6 +30,47 @@ pub fn gitdir(repo_root: &Path) -> Option<PathBuf> {
     Some(repo.git_dir().to_path_buf())
 }
 
+/// The folder the worktree `dir` is in starts at, links followed, or the
+/// repository itself for a bare one. `None` where `dir` is in no repository,
+/// and an error for one gix can't open.
+pub fn top_of(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    match gix::discover(&dir) {
+        Ok(repo) => Ok(Some(
+            repo.workdir().unwrap_or_else(|| repo.git_dir()).into(),
+        )),
+        Err(e) if dir.ancestors().any(|at| at.join(".git").exists()) => Err(format!(
+            "the git repository {} is in: {}",
+            dir.display(),
+            crate::git::error_chain(&e)
+        )),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Whether the index or `HEAD` of the repository at `top` has a file at `path`
+/// (by `top`, forward-slash) or under it. One that can't be read may.
+pub fn is_tracked(top: &Path, path: &str) -> bool {
+    let Ok(repo) = gix::open(top) else {
+        return true;
+    };
+    let in_index = repo
+        .index_or_load_from_head_or_empty()
+        .map_or(true, |index| {
+            index.prefixed_entries(path.into()).is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    let rest = &entry.path(&index)[path.len()..];
+                    rest.is_empty() || rest.starts_with(b"/")
+                })
+            })
+        });
+    let in_head = || {
+        repo.head_tree()
+            .is_ok_and(|tree| !matches!(tree.lookup_entry_by_path(path), Ok(None)))
+    };
+    in_index || in_head()
+}
+
 /// The git directory every worktree of the repository at `repo_root` shares,
 /// links followed: the same path from each of them.
 pub fn common_dir(repo_root: &Path) -> Option<PathBuf> {

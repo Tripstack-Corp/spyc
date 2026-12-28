@@ -22,6 +22,7 @@ mod attribution;
 mod coexistence;
 mod control;
 mod discovery;
+mod git_below_top;
 mod git_diff_base;
 mod git_roots;
 mod handed_back;
@@ -33,6 +34,7 @@ mod private_state;
 mod search_lines;
 mod slow_replies;
 mod status_events;
+mod unknown_arguments;
 mod wrong_arguments;
 
 fn make_request(id: u64, method: &str, params: Value) -> String {

@@ -601,21 +601,16 @@ const fn change_label(c: crate::ui::list_view::GitChange) -> &'static str {
     }
 }
 
-/// `git_status`: the focused worktree's working-tree status as a JSON array,
-/// one object per changed path — `{path, staged, unstaged, untracked}` (staged
-/// / unstaged are the change kind or null). Socket-thread, pure git on the
-/// search root; `[]` when clean, and the reason when it can't be read.
-pub(super) fn git_status_reply(root: &Path) -> Result<String, String> {
-    let entries = crate::git::status::repo_status_result(root).map_err(|e| format!("{e:#}"))?;
+/// `git_status`: the working-tree status of the repository at `top` as a JSON
+/// array, one object per changed path — `{path, staged, unstaged, untracked}`
+/// (staged / unstaged are the change kind or null); `[]` when clean.
+pub(super) fn status_json(top: &Path) -> Result<String, String> {
+    let entries = crate::git::status::repo_status_result(top)
+        .map_err(|e| format!("the status of {}: {e:#}", top.display()))?;
     Ok(Value::Array(status_rows(&entries)).to_string())
 }
 
-/// [`git_status_reply`] for a Lua script, `[]` when it can't be read too.
-pub fn git_status_json(root: &Path) -> String {
-    git_status_reply(root).unwrap_or_else(|_| "[]".to_string())
-}
-
-/// The rows of [`git_status_reply`].
+/// The rows of [`status_json`].
 pub(super) fn status_rows(entries: &[crate::git::status::StatusEntry]) -> Vec<Value> {
     entries
         .iter()
@@ -630,15 +625,14 @@ pub(super) fn status_rows(entries: &[crate::git::status::StatusEntry]) -> Vec<Va
         .collect()
 }
 
-/// `git_log`: the most recent `limit` commits reachable from `root`'s HEAD,
-/// newest first — `{short_id, author, time, subject}` per entry. Socket-thread,
-/// pure git; `[]` outside a repo / unborn HEAD. `root` is the effective root
-/// (focused column, or the agent's explicit `root` override).
-pub fn git_log_json(root: &Path, limit: usize) -> String {
-    commits_json(&crate::git::log::recent(root, limit))
+/// `git_log`: the most recent `limit` commits reachable from the HEAD of the
+/// repository at `top`, newest first — `{short_id, author, time, subject}` per
+/// entry; `[]` on an unborn HEAD.
+pub(super) fn log_json(top: &Path, limit: usize) -> String {
+    commits_json(&crate::git::log::recent(top, limit))
 }
 
-/// [`git_log_json`]'s answer of `commits`.
+/// [`log_json`]'s answer of `commits`.
 pub(super) fn commits_json(commits: &[crate::git::model::CommitMeta]) -> String {
     let arr: Vec<Value> = commits
         .iter()
@@ -666,19 +660,17 @@ pub(super) enum DiffMode {
     Unstaged,
 }
 
-/// `git_diff`: unified-diff text for `root`'s changes at the requested
+/// `git_diff`: the changes of the repository at `top` at the requested
 /// [`DiffMode`]. `paths` (repo-relative, forward-slash) optionally restricts the
 /// result; empty means everything. In-process gix via the `diff_model` builders
-/// (no `git` subprocess — the production guard forbids it). Returns `""` when
-/// there's nothing to show or `root` isn't a repo. A capped result ends with a
-/// truncation note.
-pub(super) fn git_diff_text(root: &Path, mode: DiffMode, paths: &[String]) -> String {
-    let model = match mode {
-        DiffMode::Cached => crate::git::diff_model::diff_cached(root, paths),
-        DiffMode::Unstaged => crate::git::diff_model::diff_index_to_worktree(root, paths),
-        DiffMode::HeadToWorktree => crate::git::diff_model::diff_head_to_worktree(root, paths),
-    };
-    model.as_ref().map_or_default(diff_model_to_unified)
+/// (no `git` subprocess — the production guard forbids it). `None` for a
+/// repository that can't be read.
+pub(super) fn diff_at(top: &Path, mode: DiffMode, paths: &[String]) -> Option<DiffModel> {
+    match mode {
+        DiffMode::Cached => crate::git::diff_model::diff_cached(top, paths),
+        DiffMode::Unstaged => crate::git::diff_model::diff_index_to_worktree(top, paths),
+        DiffMode::HeadToWorktree => crate::git::diff_model::diff_head_to_worktree(top, paths),
+    }
 }
 
 /// What `git_diff` is asked to compare.
@@ -717,20 +709,6 @@ pub(super) fn scope_of(args: &Value) -> Result<(DiffScope, Vec<String>), String>
     }
     let base = Some(base.trim()).filter(|b| !b.is_empty());
     Ok((DiffScope::SinceBase(base.map(str::to_string)), paths))
-}
-
-/// `git_diff`'s reply to `args`: the unified diff at the scope they name, or
-/// why there is none. `base` diffs the branch since it left that base through
-/// [`crate::git::diff_model::diff_since_base`], `gm`'s builder.
-pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String> {
-    match scope_of(args)? {
-        (DiffScope::Between(mode), paths) => Ok(git_diff_text(root, mode, &paths)),
-        (DiffScope::SinceBase(base), paths) => {
-            crate::git::diff_model::diff_since_base(root, base.as_deref(), &paths)
-                .map(|diff| diff_model_to_unified(&diff.model))
-                .map_err(|e| format!("git_diff: {e:#}"))
-        }
-    }
 }
 
 /// Serialize a [`DiffModel`] to `git diff`-style unified text: a `diff --git`
@@ -874,6 +852,10 @@ mod tests {
     use super::*;
     use crate::git::test_support::run_git;
 
+    fn diff_text(top: &Path, mode: DiffMode, paths: &[String]) -> String {
+        diff_model_to_unified(&diff_at(top, mode, paths).unwrap())
+    }
+
     /// A line's end is part of it, as in git: a file whose only change is its
     /// line endings, or the newline at its end, is listed with the lines git
     /// lists, and a last line with no newline is followed by git's own words.
@@ -923,14 +905,11 @@ mod tests {
             lines.collect::<String>()
         };
         let unstaged = git(&["diff"]);
-        assert_eq!(git_diff_text(&root, DiffMode::Unstaged, &[]), unstaged);
-        assert_eq!(
-            git_diff_text(&root, DiffMode::HeadToWorktree, &[]),
-            unstaged
-        );
+        assert_eq!(diff_text(&root, DiffMode::Unstaged, &[]), unstaged);
+        assert_eq!(diff_text(&root, DiffMode::HeadToWorktree, &[]), unstaged);
         run_git(&root, &["add", "."]);
         assert_eq!(
-            git_diff_text(&root, DiffMode::Cached, &[]),
+            diff_text(&root, DiffMode::Cached, &[]),
             git(&["diff", "--cached"])
         );
     }
@@ -1367,7 +1346,8 @@ mod tests {
         )
         .unwrap();
 
-        let status: Value = serde_json::from_str(&git_status_json(&search_root(&ctx))).unwrap();
+        let status: Value =
+            serde_json::from_str(&status_json(&search_root(&ctx)).unwrap()).unwrap();
         let arr = status.as_array().expect("status array");
         let a = arr
             .iter()
@@ -1380,7 +1360,7 @@ mod tests {
             .expect("new.txt entry");
         assert_eq!(n["untracked"], json!(true));
 
-        let log: Value = serde_json::from_str(&git_log_json(&search_root(&ctx), 10)).unwrap();
+        let log: Value = serde_json::from_str(&log_json(&search_root(&ctx), 10)).unwrap();
         let log = log.as_array().expect("log array");
         assert_eq!(log.len(), 1, "one commit");
         assert_eq!(log[0]["subject"], json!("first"));
@@ -1542,7 +1522,7 @@ mod tests {
     }
 
     #[test]
-    fn git_diff_text_shows_worktree_and_staged_changes() {
+    fn git_diff_shows_worktree_and_staged_changes() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
         std::fs::create_dir(&repo).unwrap();
@@ -1554,7 +1534,7 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "one\nTWO\nthree\n").unwrap();
         std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
 
-        let diff = git_diff_text(&repo, DiffMode::HeadToWorktree, &[]);
+        let diff = diff_text(&repo, DiffMode::HeadToWorktree, &[]);
         assert!(
             diff.contains("diff --git a/a.txt b/a.txt"),
             "header:\n{diff}"
@@ -1568,7 +1548,7 @@ mod tests {
         );
 
         // `paths` restricts the diff.
-        let only_a = git_diff_text(&repo, DiffMode::HeadToWorktree, &["a.txt".to_string()]);
+        let only_a = diff_text(&repo, DiffMode::HeadToWorktree, &["a.txt".to_string()]);
         assert!(
             only_a.contains("a.txt") && !only_a.contains("new.txt"),
             "path filter:\n{only_a}"
@@ -1576,12 +1556,12 @@ mod tests {
 
         // Cached is the staged-vs-HEAD view: nothing staged yet → empty.
         assert_eq!(
-            git_diff_text(&repo, DiffMode::Cached, &[]),
+            diff_text(&repo, DiffMode::Cached, &[]),
             "",
             "nothing staged"
         );
         run_git(&repo, &["add", "a.txt"]);
-        let staged = git_diff_text(&repo, DiffMode::Cached, &[]);
+        let staged = diff_text(&repo, DiffMode::Cached, &[]);
         assert!(
             staged.contains("a.txt") && staged.contains("+TWO"),
             "staged view:\n{staged}"
@@ -1590,7 +1570,7 @@ mod tests {
         // Unstaged (index↔worktree) after staging a.txt: it now matches the
         // index, so plain `git diff` shows nothing for it — only the still-
         // untracked new.txt remains.
-        let unstaged = git_diff_text(&repo, DiffMode::Unstaged, &[]);
+        let unstaged = diff_text(&repo, DiffMode::Unstaged, &[]);
         assert!(
             !unstaged.contains("a.txt") && unstaged.contains("new.txt"),
             "unstaged view should drop the now-staged a.txt:\n{unstaged}"

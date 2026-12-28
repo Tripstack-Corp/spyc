@@ -268,6 +268,19 @@ they look in `PROJECT_HOME`, or else in the column's directory. They leave out w
   - with `base:"main"`, everything the branch changed since it left `main`, committed or not
     (`gm` and `:diff`)
 
+`paths` are files or folders, not patterns such as `*.rs`. Each is a whole path, or goes by
+`root`, or by the worktree's top if there is no `root`. A path that names nothing or is
+outside the repository is refused. So is one in a submodule or in another worktree inside this
+one, such as `.claude/worktrees/x`, and the refusal says which `root` to use.
+
+An empty diff means that there is no change it can show. It says nothing of:
+
+- ignored files
+- a new link to a folder, or what is behind a link
+- what a submodule hasn't committed
+- another worktree inside a folder you name
+- on a Mac, a name written in other capitals than Git has
+
 ### Work in another worktree
 
 `get_file_content`, `search_paths`, `search_content`, `git_status`, `git_log` and `git_diff`
@@ -277,8 +290,10 @@ absolute path as **`root`**, as `create_worktree` and `list_worktrees` return it
 directory is in no repository, they say so.
 
 A call with a value of the wrong type, such as `limit: "5"` or `open: "true"`, is refused, and
-the refusal names it. So is a call whose `arguments` are a string or a list. A whole number
-can be written `5` or `5.0`, and is 0 or more.
+the refusal names it. So is a call whose `arguments` are a string or a list, and one with an
+argument that the tool doesn't have: the refusal lists those it has, the closest first. A
+whole number can be written `5` or `5.0`, and is 0 or more. `git_diff` and the scope tools take
+one path alone as a string too, but not a list written as text.
 
 ### Text that spyc didn't write
 
@@ -343,18 +358,27 @@ pulse so that you see it.
 say so. `:skill` then opens a page that names its directory and what you can do:
 
 - Move it away, then install spyc's.
-- Type `:skill update replace`. It replaces every such copy, for all three agents, and what
-  you wrote in those files is lost.
+- Type `:skill update replace claude`, or `codex` or `agy`. It puts spyc's skill in the place
+  of that agent's copy. `Tab` completes the name. Without a name it replaces your copy if you
+  have only one. If you have more, it does nothing and asks you whose.
+
+Your copy goes to the [graveyard](browsing.md#graveyard--soft-delete-recovery) first, the
+whole folder as it was, and `:graveyard` lists it. If it can't go there, it stays where it is.
 
 A yes to the question at the start replaces your edits only if the question warned you of
-them. Then it does so for every agent that has the skill. spyc never replaces or removes
-notes of yours in other files there.
+them. Then it does so for every agent that has the skill, and those copies go to the
+graveyard too. spyc never replaces or removes notes of yours in other files there.
+
+**If the `references` folder in your copy is a link**, as a dotfiles manager can make it, spyc
+replaces nothing and names the link. The graveyard would keep the link and not the files it
+leads to. Move the link away and try again. The whole `spyc` folder can be a link.
 
 | Command | What it does |
 |---|---|
 | `:skill` or `:skill status` | Shows the installed version, and whether it is behind, edited or not spyc's |
 | `:skill update` | Installs it now, or updates a copy you haven't edited, for all three agents. It also forgets that you said no |
-| `:skill update replace` | Does the same, and replaces the copies you wrote or edited |
+| `:skill update replace` | Does the same, and replaces the copy you wrote or edited, if there is only one |
+| `:skill update replace AGENT` | Replaces the copy you wrote or edited for that agent, and leaves the others |
 | `:skill remove` | Deletes spyc's files from the three directories above, without asking. A directory goes only once it is empty |
 | `:skill ask` | Forgets that you said no, so the next launch asks again |
 

@@ -72,7 +72,7 @@ pub(super) fn scope_wait_ms(args: &Value) -> u64 {
     } else {
         MAX_SCOPE_WAIT_MS
     };
-    super::protocol::whole_number(asked)
+    super::arguments::whole_number(asked)
         .unwrap_or(DEFAULT_SCOPE_WAIT_MS)
         .min(ceiling)
 }

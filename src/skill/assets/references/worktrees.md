@@ -114,7 +114,7 @@ register_scope(paths, intent="editing"|"merging", pr?, note?)
   → {claim_id, conflicting_merges}
 list_scopes()
 wait_for_scope_clear(paths, timeout_ms?)   # blocks
-release_scope(claim_id)
+release_scope(id)                          # the `claim_id` you got
 ```
 
 - Declare **before** touching or merging files. The returned

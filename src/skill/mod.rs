@@ -22,6 +22,10 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use anyhow::Context as _;
+
+use crate::state::graveyard::Graveyard;
+
 /// Directory name under each host's `skills/` directory, and the skill's `name:` field.
 pub const SKILL_NAME: &str = "spyc";
 
@@ -127,6 +131,16 @@ pub enum Host {
 }
 
 impl Host {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Agy];
+
+    /// The host [`Self::label`] names, in any letter case.
+    #[must_use]
+    pub fn named(label: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|host| host.label().eq_ignore_ascii_case(label))
+    }
+
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -206,7 +220,7 @@ pub fn hosts() -> Vec<(Host, PathBuf)> {
             (Host::Agy, root.join("agy")),
         ];
     }
-    [Host::Claude, Host::Codex, Host::Agy]
+    Host::ALL
         .into_iter()
         .filter_map(|h| host_dir(h).map(|d| (h, d)))
         .collect()
@@ -233,7 +247,6 @@ pub fn copy_left(default: Option<&Path>, targets: &[(Host, PathBuf)]) -> Option<
     if matches!(status_in(default), Status::NotInstalled | Status::NotOurs) {
         return None;
     }
-    let real = |dir: &Path| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let at = real(default);
     if targets.iter().any(|(_, dir)| real(dir) == at) {
         return None;
@@ -247,6 +260,11 @@ pub fn copy_left(default: Option<&Path>, targets: &[(Host, PathBuf)]) -> Option<
         "another copy stays in {}, which spyc leaves alone as CLAUDE_CONFIG_DIR {why}",
         default.display()
     ))
+}
+
+/// `dir`, links followed as far as it is there.
+fn real(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 /// `CLAUDE_CONFIG_DIR`, when it is one [`host_dir`] can't take.
@@ -356,9 +374,10 @@ impl Kept {
             Self::Edited => "has your edits",
         };
         format!(
-            "{}: the skill in {} {why}, so spyc leaves it as it is. Move it away, or replace it with `:skill update replace` in spyc",
+            "{}: the skill in {} {why}, so spyc leaves it as it is. Move it away, or replace it with `:skill update replace {}` in spyc",
             host.label(),
-            dir.display()
+            dir.display(),
+            host.label()
         )
     }
 }
@@ -420,14 +439,28 @@ pub fn install_in(dir: &Path) -> std::io::Result<()> {
     )
 }
 
+/// The first folder on the way from `dir` to one of its files `rels` that is a
+/// link. Written through, the file would be outside the copy, where the
+/// graveyard doesn't reach: an archive of `dir` keeps the link alone.
+fn linked_folder<'a>(dir: &Path, rels: impl IntoIterator<Item = &'a str>) -> Option<PathBuf> {
+    rels.into_iter().find_map(|rel| {
+        let mut at = dir.to_path_buf();
+        Path::new(rel).parent()?.components().find_map(|folder| {
+            at.push(folder);
+            at.is_symlink().then(|| at.clone())
+        })
+    })
+}
+
 /// Which copies [`install_to`] writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Install {
     /// Every host's but those to keep ([`Kept`]): `--install-skill` and
     /// `:skill update`.
     All,
-    /// Every host's, whatever is there: `:skill update replace`.
-    Replacing,
+    /// `:skill update replace`: with a host, its own alone, whatever is there.
+    /// With none, every host's, if no more than one is to keep; else no one's.
+    Replacing(Option<Host>),
     /// That of each host that has spyc's, so that accepting the startup offer
     /// never adopts one the user never installed for. Edits are replaced if
     /// the offer said so.
@@ -441,35 +474,104 @@ pub struct Outcome {
     pub done: Vec<(Host, PathBuf)>,
     /// Those left as they were.
     pub kept: Vec<(Host, PathBuf, Kept)>,
+    /// The folders of those written over the user's words, which are in the
+    /// graveyard.
+    pub replaced: Vec<PathBuf>,
     /// Whether files that aren't spyc's stay in a folder it was removed from.
     pub notes: bool,
 }
 
-/// Write the skill to each of `targets` that `which` takes.
-pub fn install_to(targets: Vec<(Host, PathBuf)>, which: Install) -> anyhow::Result<Outcome> {
+impl Install {
+    /// Whether it writes to the folder `dir`, given that it is to keep nothing.
+    fn takes(self, dir: &Path) -> bool {
+        !matches!(self, Self::Installed { .. })
+            || !matches!(status_in(dir), Status::NotInstalled | Status::NotOurs)
+    }
+
+    /// Whether it replaces what is to keep.
+    const fn replaces(self) -> bool {
+        match self {
+            Self::All => false,
+            Self::Replacing(_) => true,
+            Self::Installed { over_edits } => over_edits,
+        }
+    }
+}
+
+/// Write the skill to each of `targets` that `which` takes. A copy to keep that
+/// it replaces goes to the graveyard first, and stays if that fails. If one has
+/// a [`linked_folder`], nothing is written anywhere: spyc neither writes over
+/// what a link leads to nor takes the link away.
+pub fn install_to(mut targets: Vec<(Host, PathBuf)>, which: Install) -> anyhow::Result<Outcome> {
     if targets.is_empty() {
         anyhow::bail!("cannot resolve $HOME — no place to install the skill");
     }
     let mut outcome = Outcome::default();
-    for (host, dir) in targets {
-        let replaces = match which {
-            Install::All => false,
-            Install::Replacing => true,
-            Install::Installed { over_edits } => {
-                if matches!(status_in(&dir), Status::NotInstalled | Status::NotOurs) {
-                    continue;
-                }
-                over_edits
+    match which {
+        Install::Replacing(Some(whose)) => {
+            targets.retain(|(host, _)| *host == whose);
+            if targets.is_empty() {
+                anyhow::bail!("there is no folder for {}'s skill", whose.label());
             }
-        };
-        if let Some(why) = Kept::of(&dir).filter(|_| !replaces) {
-            outcome.kept.push((host, dir, why));
+        }
+        Install::Replacing(None) => {
+            let kept: Vec<_> = (targets.iter())
+                .filter_map(|(host, dir)| Some((*host, dir.clone(), Kept::of(dir)?)))
+                .collect();
+            // Two agents may read one folder.
+            let copies: std::collections::BTreeSet<_> =
+                kept.iter().map(|(_, dir, _)| real(dir)).collect();
+            if copies.len() > 1 {
+                outcome.kept = kept;
+                return Ok(outcome);
+            }
+        }
+        Install::All | Install::Installed { .. } => {}
+    }
+    if which.replaces() {
+        let replaced = (targets.iter())
+            .filter(|(_, dir)| which.takes(dir) && Kept::of(dir).is_some())
+            .find_map(|(_, dir)| linked_folder(dir, ASSETS.iter().map(|asset| asset.rel)));
+        if let Some(link) = replaced {
+            anyhow::bail!(
+                "{} is a link: move it away first; nothing changed",
+                crate::paths::display_tilde(&link)
+            );
+        }
+    }
+    for (host, dir) in targets {
+        if !which.takes(&dir) {
             continue;
         }
-        install_in(&dir)?;
+        if let Some(why) = Kept::of(&dir) {
+            if !which.replaces() {
+                outcome.kept.push((host, dir, why));
+                continue;
+            }
+            bury(&dir).with_context(|| {
+                format!(
+                    "the graveyard didn't take your copy in {}, so it stays",
+                    dir.display()
+                )
+            })?;
+            install_in(&dir)
+                .with_context(|| format!("{}; `:graveyard` has your copy", dir.display()))?;
+            outcome.replaced.push(dir.clone());
+        } else {
+            install_in(&dir).with_context(|| dir.display().to_string())?;
+        }
         outcome.done.push((host, dir));
     }
     Ok(outcome)
+}
+
+/// Put the folder `dir`, or the one it is a link to, in the graveyard whole.
+fn bury(dir: &Path) -> std::io::Result<()> {
+    let dir = std::fs::canonicalize(dir)?;
+    if Graveyard::is_in(&dir) {
+        return Err(std::io::Error::other("the graveyard itself is in it"));
+    }
+    Graveyard::write_entry(&dir).map(drop)
 }
 
 /// Remove spyc's skill from each of `targets` but those to keep ([`Kept`]).
@@ -592,6 +694,27 @@ mod tests {
             }
             assert_eq!(super::Kept::of(tmp.path()), Some(super::Kept::Edited));
         }
+    }
+
+    /// The outermost link on the way to a file, however far down it is, and
+    /// none that no file is reached through.
+    #[test]
+    fn a_link_on_the_way_to_a_file_is_found_at_any_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, out) = (tmp.path().join("copy"), tmp.path().join("out"));
+        std::fs::create_dir_all(dir.join("one/two")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let link = |at: &str| std::os::unix::fs::symlink(&out, dir.join(at)).unwrap();
+        let found = || super::linked_folder(&dir, ["top.md", "one/two/three/a.md"]);
+        link("top.md");
+        link("one/other");
+        link("one/two/a.md");
+        assert_eq!(found(), None);
+        link("one/two/three");
+        assert_eq!(found(), Some(dir.join("one/two/three")));
+        std::fs::rename(dir.join("one"), out.join("one")).unwrap();
+        std::os::unix::fs::symlink(out.join("one"), dir.join("one")).unwrap();
+        assert_eq!(found(), Some(dir.join("one")));
     }
 
     /// Where the skill's folder is a link, as one into a user's dotfiles,
