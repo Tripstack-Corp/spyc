@@ -377,3 +377,47 @@ impl App {
         paths.into_iter().map(there).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Once a tab printed `lines`, `/srv/old.rs` among them, and its program's
+    /// folder can't be told: the path that is said to be passed by when that
+    /// file opens.
+    fn passed_by(lines: &[&str]) -> Option<String> {
+        let app = App::test_app(std::env::temp_dir());
+        let lines = lines.iter().map(ToString::to_string).collect();
+        let (seek, _wanted) = app.far_seek_on("host".into(), no_folder(), Sought::Newest(lines));
+        let named = seek.named_there("/home/me").unwrap();
+        let old = |at: &PathRef| at.path == Path::new("/srv/old.rs");
+        let opened = named.refs.iter().position(old).expect("it is looked for");
+        let skipped = named.unplaced.filter(|(_, newer)| *newer <= opened);
+        skipped.map(|(raw, _)| raw)
+    }
+
+    fn no_folder() -> FarFolder {
+        FarFolder::OfProgram {
+            socket: "/run/user/1/gone.sock".into(),
+            host: "host".into(),
+            dirs: Some(vec!["/nowhere".into()]),
+        }
+    }
+
+    /// The end of a row and the start of the next are tried as one path, in
+    /// case it was wrapped there. That one was never printed as such, so it
+    /// isn't said to be passed by.
+    #[test]
+    fn only_a_path_that_was_printed_is_said_to_be_passed_by() {
+        for (lines, passed) in [
+            (&["cat word", "/srv/old.rs:1"][..], None),
+            (&["cat caf\u{fffd}.txt", "/srv/old.rs:1"], None),
+            (&["new.rs", "/srv/old.rs:1"], None),
+            (&["/srv/old.rs:1", "new.rs"], Some("new.rs")),
+            (&["/srv/old.rs:1", "/a\u{202e}.rs"], Some("/a\u{202e}.rs")),
+            (&["/srv/old.rs:1", "caf\u{fffd}", "new.rs"], Some("new.rs")),
+        ] {
+            assert_eq!(passed_by(lines).as_deref(), passed, "{lines:?}");
+        }
+    }
+}

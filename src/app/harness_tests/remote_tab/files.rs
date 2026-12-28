@@ -579,3 +579,48 @@ fn esc_ends_the_building_of_the_view() {
         scene.close(&mut app);
     });
 }
+
+/// `gf` past a path that can't be shown, and so isn't asked for, says so as
+/// `^a u` on it does: beside the older one it opens, or alone.
+#[test]
+fn gf_says_which_newer_path_it_wouldnt_ask_for() {
+    let Some(scene) = Scene::new("rf-unshown") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        std::fs::write(src.join("old.rs"), "old\n").unwrap();
+        std::fs::write(src.join("new.rs"), "new\n").unwrap();
+        prints(&mut app, "caf\u{fffd}.rs:1");
+        gf(&mut app, true);
+        assert_nothing_opened(&app, "holds characters that don't show");
+        picked(&mut app, "caf\u{fffd}.rs");
+        assert_nothing_opened(&app, "holds characters that don't show");
+
+        let quiet = |app: &App| {
+            let pager = app.view.project().pager.as_ref();
+            pager.and_then(|p| p.flash.clone()).unwrap_or_default()
+        };
+        prints(&mut app, "old.rs:1");
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "old\n");
+        assert_eq!(quiet(&app), "", "nothing newer was printed");
+
+        prints(&mut app, "caf\u{fffd}.rs:2");
+        for open_at_line in [false, true] {
+            gf(&mut app, open_at_line);
+            assert_eq!(paged(&app).2, "old\n");
+            let why = quiet(&app);
+            assert!(
+                why.contains("an older path") && why.contains("characters that don't show"),
+                "{why:?}"
+            );
+        }
+        prints(&mut app, "new.rs:1");
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "new\n");
+        assert_eq!(quiet(&app), "", "the newest opened");
+        scene.close(&mut app);
+    });
+}
