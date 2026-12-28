@@ -187,7 +187,8 @@ impl Inventory {
 
     /// Put a cached item to a destination directory. Copies the cached
     /// content with the original filename, which is there once all of it is. The error
-    /// starts with that name. The puts of one operation share `apart`.
+    /// starts with that name, or with the one its folder lists for it. The puts of one
+    /// operation share `apart`.
     pub fn put_item(&self, id: &str, dest_dir: &Path, apart: &mut Apart) -> Result<Put, NotPut> {
         let item = self
             .items
@@ -218,10 +219,14 @@ impl Inventory {
             Ok(give_mode(&to, mode).err().filter(|_| !has_it()))
         });
         let refused = refused.map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => NotPut {
-                why: format!("{name} already exists"),
-                in_the_way: Some(crate::fs::ops::as_listed(&dst, dest_dir)),
-            },
+            std::io::ErrorKind::AlreadyExists => {
+                let at = crate::fs::ops::as_listed(&dst, dest_dir);
+                let listed = at.file_name().unwrap_or_default().to_string_lossy();
+                NotPut {
+                    why: format!("{} already exists", shown(&listed)),
+                    in_the_way: Some(at),
+                }
+            }
             _ => failed_at(&name, &e, &dst).into(),
         })?;
         let refused = refused.map(|e| Refused {
