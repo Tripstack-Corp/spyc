@@ -10,13 +10,21 @@ use crate::pane::tabs::{PendingResumeSend, TabInfo, resume_still_unsubmitted};
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// What a background task keeps of the agent's tab it was: its conversation,
-/// where that is kept, and the `/resume` still to be typed.
+/// What a background task keeps of the tab it was: its id, its agent's
+/// conversation, and the `/resume` still to be typed.
 pub struct Kept {
+    /// What its program knows as `SPYC_PANE_ID` for its whole life: an agent's
+    /// reports and posts name its tab by it.
+    pane: String,
+    conversation: Option<Conversation>,
+    send: Option<PendingResumeSend>,
+}
+
+/// An agent's conversation, and where that is kept.
+struct Conversation {
     sid: String,
     cwd: PathBuf,
     claude_home: Option<PathBuf>,
-    send: Option<PendingResumeSend>,
 }
 
 impl Kept {
@@ -37,9 +45,12 @@ impl Kept {
 
     /// Give it to the tab `info`, made of that task.
     pub fn give(self, info: &mut TabInfo) {
-        info.live_session_id = Some(self.sid);
-        info.cwd = self.cwd;
-        info.claude_home = self.claude_home;
+        info.id = self.pane;
+        if let Some(conversation) = self.conversation {
+            info.live_session_id = Some(conversation.sid);
+            info.cwd = conversation.cwd;
+            info.claude_home = conversation.claude_home;
+        }
         info.pending_resume_send = self.send.map(again);
     }
 }
@@ -88,18 +99,22 @@ pub(in crate::app) fn settle(
 
 /// What the task that the tab `info`, shown by `pane`, becomes keeps of it: no
 /// line to type that Claude has taken.
-pub(in crate::app) fn kept(info: &mut TabInfo, pane: &Pane) -> Option<Kept> {
+pub(in crate::app) fn kept(info: &mut TabInfo, pane: &Pane) -> Kept {
     let send = info.pending_resume_send.take().filter(|send| {
         !matches!(send, PendingResumeSend::Verify { sid, .. }
             if !resume_still_unsubmitted(&pane.recent_lines(RESTORE_RESUME_VERIFY_TAIL), sid))
     });
     let sid = send.as_ref().map(|send| send.sid().to_string());
-    Some(Kept {
-        sid: sid.or_else(|| info.live_session_id.take())?,
-        cwd: info.cwd.clone(),
-        claude_home: info.claude_home.clone(),
+    let sid = sid.or_else(|| info.live_session_id.take());
+    Kept {
+        pane: info.id.clone(),
+        conversation: sid.map(|sid| Conversation {
+            sid,
+            cwd: info.cwd.clone(),
+            claude_home: info.claude_home.clone(),
+        }),
         send,
-    })
+    }
 }
 
 /// That nothing types `send` into `what` any more, and what to do.

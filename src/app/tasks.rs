@@ -94,8 +94,8 @@ pub const TASK_BUFFER_CAP: usize = 1_048_576;
 pub struct BackgroundTasks {
     pub tasks: Vec<BackgroundTask>,
     next_id: u32,
-    /// By a task's id, the conversation of the agent's tab it was, for the tab
-    /// it is again.
+    /// By a task's id, what it keeps of the tab it was, for the tab it is
+    /// again.
     pub resumes: std::collections::BTreeMap<u32, resumes::Kept>,
 }
 
@@ -608,7 +608,7 @@ impl App {
         } else {
             Vec::new()
         };
-        let resume = resumes::kept(&mut info, &pane);
+        let kept = resumes::kept(&mut info, &pane);
         // Stop the parser worker and reclaim the byte receiver so
         // the background task's drain still sees raw bytes.
         let host = pane.take_host();
@@ -654,13 +654,12 @@ impl App {
         self.runtime.background_tasks.tasks.push(task);
         self.view.needs_full_repaint = true;
         let shown = crate::pane::tabs::shown_label(&label);
-        let waits = if resume.as_ref().is_some_and(resumes::Kept::waits) {
+        let waits = if kept.waits() {
             "; a tab again, it gets its /resume"
         } else {
             ""
         };
-        let resumes = &mut self.runtime.background_tasks.resumes;
-        resumes.extend(resume.map(|kept| (id, kept)));
+        self.runtime.background_tasks.resumes.insert(id, kept);
         self.state.flash_info(format!(
             "tab '{shown}' → task #{id} (:fg or :task-to-pane to bring back){waits}"
         ));

@@ -372,7 +372,8 @@ still paused, and says so.
   the same process. The task starts with no output, since what was on the screen isn't
   carried over. A tab you suspended with `^Z` becomes a paused task. A tab that has exited
   is closed instead. One marked `[exited ?]`, whose program may still run, is closed after a
-  question, as with `^a x`. If a Claude hasn't been given its `/resume` yet
+  question, as with `^a x`. Made a tab again, it is still the tab its agent knows: the
+  agent's reports and posts reach it. If a Claude hasn't been given its `/resume` yet
   ([Projects](projects.md)), spyc types nothing into the task, and gives it the `/resume`
   once it is a tab again.
 

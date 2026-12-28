@@ -390,7 +390,10 @@ fn a_tab_made_a_task_and_back_is_still_its_agents() {
             let report = move |c: &mut Conn| {
                 c.initialize(Some(&pane));
                 let args = json!({"status": "blocked"});
-                c.call("tools/call", json!({"name": "report_status", "arguments": args}))
+                c.call(
+                    "tools/call",
+                    json!({"name": "report_status", "arguments": args}),
+                )
             };
             let reported = wire(&mut t.app, report).0;
             assert_ne!(reported["result"]["isError"], json!(true), "{reported}");
