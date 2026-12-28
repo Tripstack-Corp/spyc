@@ -355,6 +355,9 @@ fn a_program_another_session_waits_for_is_asked_of_it() {
         });
         manifest.projects[0].tabs = vec![serde_json::from_value(tab).unwrap()];
         crate::state::sessions::save_session(&manifest).expect("its save");
+        // What the list goes by, for its row to say so.
+        let theirs = t.app.other_sessions().far_jars_on("gpu");
+        assert!(theirs.contains(&left.jar.socket), "{theirs:?}");
 
         picker(t);
         let heard = &mut t.app.runtime.pickers.hosts.programs;
@@ -363,8 +366,8 @@ fn a_program_another_session_waits_for_is_asked_of_it() {
         press(t, KeyCode::Enter);
         let tabs = t.app.runtime.project().pane_tabs.as_ref();
         assert!(tabs.is_none(), "it was taken from under that session");
-        let mut events = t.app.state.events.iter();
-        let asked = events.any(|e| e.text.contains("attaching BRISK_OTTER"));
+        let events = t.app.state.events.take_pending();
+        let asked = events.iter().any(|e| e.text.contains("attaching BRISK_OTTER"));
         assert!(asked, "it wasn't asked: {:?}", t.app.flash_text());
     });
 }

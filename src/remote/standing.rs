@@ -207,7 +207,7 @@ mod tests {
         let program = dir.join("ssh");
         let script = format!(
             "#!/bin/sh\ncase \"$*\" in *' -V'|*'-O '*) exit 0;; esac\n\
-             c=\"${{*#*ControlPath=}}\"; c=\"${{c%% *}}\"\necho \"$c\" >> {} || exit 1\n{body}\n",
+             c=\"$*\"; c=\"${{c#*ControlPath=}}\"; c=\"${{c%% *}}\"\necho \"$c\" >> {} || exit 1\n{body}\n",
             dir.join("masters").display()
         );
         crate::fork_lock::write_program(&program, script).unwrap();
