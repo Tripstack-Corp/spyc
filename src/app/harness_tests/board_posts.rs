@@ -12,12 +12,13 @@ use super::agent_board::{THREE, board, highlight, highlighted, lines, press, set
 use super::many_agents::{Many, with_projects};
 use super::*;
 use crate::mcp::test_support::Conn;
+use crate::mcp_cmd::McpCommand;
 use crate::pane::{AgentActivity, TabInfo};
 
 const TOOL: &str = "post_to_board";
 
 /// Serve what `client` asks over one connection as the loop does. Returns
-/// whether any of it asked for a frame, too.
+/// whether a post asked for a frame, too.
 fn wire<T: Send>(app: &mut App, client: impl FnOnce(&mut Conn) -> T + Send) -> (T, bool) {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut conn = Conn::open(app.view.project().context_path.clone(), tx);
@@ -27,8 +28,7 @@ fn wire<T: Send>(app: &mut App, client: impl FnOnce(&mut Conn) -> T + Send) -> (
         let client = s.spawn(move || client(&mut conn));
         while !client.is_finished() {
             if let Ok(req) = rx.recv_timeout(Duration::from_millis(5)) {
-                // A connection's start is the event log's to tell.
-                let posts = !req.command.is_notice();
+                let posts = matches!(req.command, McpCommand::PostToBoard { .. });
                 ctx.mcp_pending.push(req);
                 draws |= app.drain_mcp_pending(&mut ctx) && posts;
             }
@@ -337,10 +337,19 @@ fn posts_stay_with_a_restarted_tab() {
             };
         });
         t.app.restart_active_tab_now();
+        t.app.state.active_project_mut().focus = state::Focus::FileList;
         assert_ne!(pane_id(t, 0, tab), before, "premise: a new id");
         board(t);
         let row = row(t, "aproj:1", 1);
         assert!(row.contains("says: half way"), "{row}");
+        press(t, KeyCode::Char('q'));
+        // Closed, its posts go: nothing is left under the id it had.
+        let now = pane_id(t, 0, tab);
+        assert!(t.app.state.board_posts.newest(&now).is_some(), "premise");
+        t.app.close_active_tab_now();
+        let at = t.at(2);
+        t.app.settle_agent_activity(at, &mut RunCtx::for_test());
+        assert_eq!(t.app.state.board_posts.newest(&now), None);
     });
 }
 

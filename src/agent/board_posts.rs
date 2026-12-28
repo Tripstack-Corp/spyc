@@ -40,7 +40,7 @@ impl Kind {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() != name)
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 }
 
@@ -59,7 +59,23 @@ pub struct Post {
 /// around it. `Err` says what `text` has to be.
 pub fn line(raw: &str) -> Result<String, String> {
     let text = raw.trim();
-    Ok(text.to_owned())
+    if text.is_empty() {
+        return Err(format!(
+            "`text` is missing: one line, {TEXT_CHARS} characters at most"
+        ));
+    }
+    if text.contains([
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ]) {
+        return Err("`text` must be one line".to_owned());
+    }
+    let long = text.chars().count();
+    if long > TEXT_CHARS {
+        return Err(format!(
+            "`text` is {long} characters long, and {TEXT_CHARS} is the most"
+        ));
+    }
+    Ok(spyc_jar::clean::shown(text, usize::MAX))
 }
 
 /// One tab's posts.
@@ -82,37 +98,59 @@ impl Posts {
     /// seconds the tab has to wait before it may post again.
     pub fn add(&mut self, tab: &str, post: Post, now: Instant) -> Result<(), u64> {
         let tab = self.tabs.entry(tab.to_owned()).or_default();
+        let age = |at: &Instant| now.saturating_duration_since(*at);
+        while tab.lately.front().is_some_and(|at| age(at) >= MINUTE) {
+            tab.lately.pop_front();
+        }
+        if tab.lately.len() >= A_MINUTE
+            && let Some(oldest) = tab.lately.front()
+        {
+            let left = MINUTE.saturating_sub(age(oldest));
+            return Err(left.as_millis().div_ceil(1_000) as u64);
+        }
         tab.lately.push_back(now);
+        if tab.posts.len() >= KEPT {
+            tab.posts.pop_front();
+        }
         tab.posts.push_back(post);
         Ok(())
     }
 
     /// The latest post of the agent in `tab`.
     pub fn newest(&self, tab: &str) -> Option<&Post> {
-        self.tabs.get(tab)?.posts.front()
+        self.tabs.get(tab)?.posts.back()
     }
 
     /// Every post kept for `tab`, the latest first.
     pub fn newest_first(&self, tab: &str) -> impl Iterator<Item = &Post> {
         let posts = self.tabs.get(tab).into_iter();
-        posts.flat_map(|tab| tab.posts.iter())
+        posts.flat_map(|tab| tab.posts.iter().rev())
     }
 
     /// Forget the posts of every tab but those `open`.
     pub fn keep_only(&mut self, open: &HashSet<String>) {
-        let _ = open;
+        self.tabs.retain(|tab, _| open.contains(tab));
     }
 
     /// The tab `from` goes on under the id `to`, as one restarted in its place
     /// does.
     pub fn renamed(&mut self, from: &str, to: &str) {
-        let _ = (from, to);
+        if from != to
+            && let Some(tab) = self.tabs.remove(from)
+        {
+            self.tabs.insert(to.to_owned(), tab);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A time to count from.
+    fn start() -> Instant {
+        crate::pane::TabInfo::new("claude", "/tmp").spawn_at
+    }
 
     fn post(text: &str) -> Post {
         Post {
@@ -128,7 +166,7 @@ mod tests {
 
     #[test]
     fn the_latest_post_is_read_first() {
-        let (mut posts, now) = (Posts::default(), Instant::now());
+        let (mut posts, now) = (Posts::default(), start());
         for text in ["one", "two", "three"] {
             posts.add("a", post(text), now).unwrap();
         }
@@ -142,7 +180,7 @@ mod tests {
     /// Past the bound the oldest go, and the bound is each tab's own.
     #[test]
     fn two_hundred_posts_are_kept_for_a_tab() {
-        let (mut posts, start) = (Posts::default(), Instant::now());
+        let (mut posts, start) = (Posts::default(), start());
         for n in 0..205u64 {
             let at = start + Duration::from_secs(n * 10);
             posts.add("a", post(&n.to_string()), at).unwrap();
@@ -160,7 +198,7 @@ mod tests {
     /// counted.
     #[test]
     fn the_eleventh_post_in_a_minute_waits() {
-        let (mut posts, start) = (Posts::default(), Instant::now());
+        let (mut posts, start) = (Posts::default(), start());
         let at = |ms| start + Duration::from_millis(ms);
         for n in 0..10 {
             posts.add("a", post("x"), at(n * 1_000)).unwrap();
@@ -180,20 +218,20 @@ mod tests {
 
     #[test]
     fn posts_go_with_their_tab_and_follow_its_id() {
-        let (mut posts, now) = (Posts::default(), Instant::now());
+        let (mut posts, now) = (Posts::default(), start());
         for _ in 0..10 {
             posts.add("a", post("a"), now).unwrap();
         }
         posts.add("b", post("b"), now).unwrap();
         posts.renamed("a", "a2");
-        assert!(texts(&posts, "a").is_empty());
+        assert_eq!(texts(&posts, "a"), [""; 0]);
         assert_eq!(texts(&posts, "a2").len(), 10);
         assert_eq!(posts.add("a2", post("a"), now), Err(60), "and its limit");
         posts.renamed("b", "b");
         posts.renamed("nobody", "b");
         assert_eq!(texts(&posts, "b"), ["b"]);
         posts.keep_only(&HashSet::from(["b".to_owned()]));
-        assert!(texts(&posts, "a2").is_empty());
+        assert_eq!(texts(&posts, "a2"), [""; 0]);
         assert_eq!(texts(&posts, "b"), ["b"]);
     }
 

@@ -62,6 +62,10 @@ which keeps your dot honest through long silent thinking. `blocked` is *latched*
 it stays until the user presses Enter into your pane or you send a newer report,
 so it cannot be washed away by output.
 
+Call `post_to_board` with one line of `text` as you start a piece of work, have a
+result (`kind` `result`) or are stuck (`question`), not at every step: the user
+reads it later on their agent board.
+
 ## Working in another worktree
 
 Every read tool takes an optional `root` (an absolute path) to target a worktree

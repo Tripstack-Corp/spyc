@@ -14,10 +14,7 @@ mod control;
 mod git_reads;
 mod pane_info;
 mod worktree_claims;
-use commands::{
-    create_worktree_command, register_scope_command, report_status_command,
-    wait_for_scope_clear_command,
-};
+use commands::{create_worktree_command, own_tab_command};
 pub use control::held_at_most;
 pub(super) use control::{
     LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, archives,
@@ -741,15 +738,19 @@ fn handle_tools_call(
         | "register_scope"
         | "list_scopes"
         | "release_scope"
-        | "wait_for_scope_clear" => {
+        | "wait_for_scope_clear"
+        | "post_to_board" => {
             let Some(tx) = cmd_tx else {
                 return send_tool_error(w, id, caller.not_run_here());
             };
             let command = match name {
-                "report_status" => match report_status_command(args, caller, tx) {
-                    Ok(cmd) => cmd,
-                    Err(message) => return send_tool_error(w, id, &message),
-                },
+                "report_status" | "register_scope" | "wait_for_scope_clear" | "post_to_board" => {
+                    match own_tab_command(name, args, caller, tx) {
+                        Some(Ok(cmd)) => cmd,
+                        Some(Err(message)) => return send_tool_error(w, id, &message),
+                        None => unreachable!("own_tab_command serves these four"),
+                    }
+                }
                 "navigate_to" => {
                     let path = args["path"].as_str().unwrap_or("").to_string();
                     if path.is_empty() {
@@ -798,10 +799,6 @@ fn handle_tools_call(
                     }
                     McpCommand::OpenWorktree { path }
                 }
-                "register_scope" => match register_scope_command(args, caller, tx) {
-                    Ok(cmd) => cmd,
-                    Err(message) => return send_tool_error(w, id, &message),
-                },
                 "list_scopes" => McpCommand::ListScopes,
                 "release_scope" => {
                     let Some(claim_id) = args["id"].as_u64() else {
@@ -809,10 +806,6 @@ fn handle_tools_call(
                     };
                     McpCommand::ReleaseScope { id: claim_id }
                 }
-                "wait_for_scope_clear" => match wait_for_scope_clear_command(args, caller, tx) {
-                    Ok(cmd) => cmd,
-                    Err(message) => return send_tool_error(w, id, &message),
-                },
                 _ => unreachable!(),
             };
 

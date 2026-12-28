@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 use super::super::landing::{Landing, spawn_worker};
 use super::super::state::find_repo_root;
 use super::super::{App, Wake};
-use super::listed;
 use crate::ui::agent_board::Checkout;
 
 /// The least time between two looks at one agent.
@@ -160,7 +159,7 @@ impl App {
             };
             for entry in tabs.tabs() {
                 let info = &entry.info;
-                if entry.pane.is_closed() || !listed(info) {
+                if entry.pane.is_closed() || !self.on_board(info) {
                     continue;
                 }
                 open.insert(info.id.clone());

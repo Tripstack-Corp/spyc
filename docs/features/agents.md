@@ -157,8 +157,14 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
   from the output. A report lapses after a while unless the agent repeats it. But `blocked`
   stays until you answer, or a newer report replaces it.
 
-An agent can report its status, claim files and wait for others' claims only in the name of
-its own tab. A call that names another tab is refused. So is one for a tab that has closed,
+- **`post_to_board(text, [kind])`** posts one line of 300 characters at most for you to read
+  on the [agent board](projects.md#what-an-agent-says): what the agent is starting, a
+  `result`, or a `question`. It doesn't touch the dot and notifies nobody. Other agents
+  don't see it. A tab can post 10 times a minute. After that, the refusal says how long to
+  wait. spyc keeps the posts in memory only, so none is there after you quit or detach.
+
+An agent can report its status, post, claim files and wait for others' claims only in the
+name of its own tab. A call that names another tab is refused. So is one for a tab that has closed,
 one whose `pane` is no tab's number, or one from an agent with no tab. It never lands on the tab you are in. How reports, hooks and
 interrupts combine: [`docs/AGENT_ORCHESTRATION.md`](../AGENT_ORCHESTRATION.md).
 

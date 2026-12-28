@@ -138,6 +138,7 @@ You're expected to run inside spyc's pane. Prefer spyc's tools over shell equiva
 
 - **Ground yourself** with `get_spyc_context`: from an agent pane it adds `pane` (your tab's cwd, worktree root and branch, which the user's view need not match) and `project`.
 - **Report status** as your turn changes: `report_status` `working`, `blocked` when you need the user, `done`, or `waiting` with a `note` when background work will wake you.
+- **Post to the user** at a start, result or if stuck: `post_to_board`.
 - **Search and git in-process**: `search_paths`, `search_content`, `search_picks`, `search_inventory`; `git_status`, `git_log`, `git_diff`. Each read tool takes `root` to target another worktree.
 - **Worktrees, never `git worktree`**: `list_worktrees` (`merged` is the safe-to-remove signal), `create_worktree` (branches off the **local** `main`: pull it first), `open_worktree`, `claim_worktree` / `release_worktree`, `remove_worktree` / `clean_worktree` (archive to the graveyard, refuse a claimed tree). They act on your project, never the directory the user is browsing.
 - **Coordinate merges**: `register_scope` before touching files, `list_scopes`, `wait_for_scope_clear` before merging overlapping ones, `release_scope` when done.
@@ -151,4 +152,4 @@ The developer runs Claude Code in spyc's lower pane, where most bugs and feature
 
 ## Working directory continuity
 
-Each Bash call starts afresh in your *launch* cwd, so a `cd` doesn't persist and `make` or `cargo` runs in the wrong place. Use `cd /foo && cmd` or absolute paths (`make -C <worktree> test`), and when a command fails oddly, run `pwd && ls` first.
+Each Bash call starts in your *launch* cwd: a `cd` doesn't persist. Use `cd /foo && cmd` or absolute paths (`make -C <worktree> test`), and if one fails oddly, run `pwd && ls` first.

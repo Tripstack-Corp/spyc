@@ -408,6 +408,9 @@ pub struct AppState {
     /// Pure question correlation keyed by ephemeral pane id; never persisted.
     pub codex_recovery:
         std::collections::HashMap<String, crate::agent::codex_recovery::CodexRecovery>,
+    /// What each tab's agent has posted for the agent board, by pane id; never
+    /// persisted.
+    pub board_posts: crate::agent::board_posts::Posts,
     pub user_host: String,
     pub pending_new_tab_cmd: Option<String>,
     pub pending_worktrees: Option<Vec<PathBuf>>,
@@ -953,6 +956,7 @@ impl AppState {
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),
+            board_posts: crate::agent::board_posts::Posts::default(),
             user_host: "test@host".to_string(),
             pending_new_tab_cmd: None,
             pending_worktrees: None,
