@@ -402,6 +402,21 @@ fn one_file_onto_one_that_is_there_is_refused_in_words_of_one_file() {
     }
 }
 
+/// On one disk, where the system refuses the rename: whose name is taken is said, and not
+/// the system's number for it.
+#[test]
+fn a_move_onto_a_folder_with_something_in_it_says_which() {
+    let tmp = tempdir().unwrap();
+    let [from, to] = ["d", "to"].map(|name| tmp.path().join(name));
+    for (at, name) in [(&from, "a"), (&to.join("d"), "b")] {
+        fs::create_dir_all(at).unwrap();
+        fs::write(at.join(name), name).unwrap();
+    }
+    let why = move_selection_to(&[&from], &to).unwrap_err().to_string();
+    assert!(why.starts_with("cannot move 'd': '"), "{why}");
+    assert!(why.ends_with("to/d' is there already, not empty"), "{why}");
+}
+
 /// Both names are in it, however deep the folders are, with room for `error: `.
 #[test]
 fn the_message_about_two_that_are_one_fits_the_line() {

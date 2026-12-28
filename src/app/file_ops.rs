@@ -19,12 +19,15 @@ use crate::ui::pager::PagerView;
 
 mod asks;
 pub mod copying;
+mod in_sight;
+mod moved;
 mod skips;
 pub mod still;
 
 use asks::Count;
 pub(in crate::app) use asks::{Allowed, Asks, Replacing, with_yes, without_yes};
 use copying::{copied, copies_to, run_copy_in};
+use moved::Moves;
 pub use skips::Skips;
 
 /// Where an opened file's pager view should be installed — carried from the
@@ -188,6 +191,7 @@ pub enum FileOutcome {
     Moved {
         count: usize,
         dest: PathBuf,
+        moved: Moves,
         skips: Skips,
         result: Result<(), String>,
     },
@@ -199,6 +203,8 @@ pub enum FileOutcome {
         is_move: bool,
         /// The sources that are there whole.
         arrived: Vec<PathBuf>,
+        /// Those of them that were moved.
+        moved: Moves,
         skips: Skips,
         result: Result<(), String>,
     },
@@ -540,7 +546,8 @@ impl App {
         self.settle_copies_in();
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
-            let outcome = self.for_its_opening(outcome);
+            let mut outcome = self.for_its_opening(outcome);
+            self.picks_follow(&outcome.take_moved());
             if origin == self.state.active {
                 self.apply_one_file_outcome(outcome, &mut effects);
             } else {
@@ -617,17 +624,13 @@ impl App {
             FileOutcome::Copied {
                 count,
                 dest,
+                skips,
                 result,
                 ..
             } => {
-                match result {
-                    Ok(()) => {
-                        let dest = self.shown_dest(&dest);
-                        self.state
-                            .flash_info(format!("copied {count} item(s) to {}", dest.display()));
-                    }
-                    Err(e) => self.state.flash_error(format!("error: {e:#}")),
-                }
+                let dest = self.shown_dest(&dest);
+                let done = format!("copied {count} item(s) to {}", dest.display());
+                self.flash_brought(result, &skips, done);
                 // A copy-in lands in staging, which is where an addition's row
                 // gets its size — before the listing is rebuilt, not after.
                 self.record_staged_additions();
@@ -637,28 +640,23 @@ impl App {
             FileOutcome::Moved {
                 count,
                 dest,
+                skips,
                 result,
                 ..
             } => {
-                match result {
-                    Ok(()) => self
-                        .state
-                        .flash_info(format!("moved {count} item(s) to {}", dest.display())),
-                    Err(e) => self.state.flash_error(format!("error: {e:#}")),
-                }
+                let done = format!("moved {count} item(s) to {}", dest.display());
+                self.flash_brought(result, &skips, done);
                 self.state.refresh_listing();
             }
             FileOutcome::RenamedEach {
                 count,
                 is_move,
+                skips,
                 result,
                 ..
             } => {
                 let verb = if is_move { "renamed" } else { "copied" };
-                match result {
-                    Ok(()) => self.state.flash_info(format!("{verb} {count} item(s)")),
-                    Err(e) => self.state.flash_error(format!("error: {e:#}")),
-                }
+                self.flash_brought(result, &skips, format!("{verb} {count} item(s)"));
                 // Files copied into an archive come this way too, when one goes
                 // over a member whose copy isn't at its name.
                 self.record_staged_additions();

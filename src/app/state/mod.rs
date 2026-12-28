@@ -44,6 +44,7 @@ pub use git_cache::WatchReach;
 pub use git_cache::{GitCache, GitState, GitStatusCache, GitWorkerRequest, GitWorkerResult};
 pub use git_look::{GitLook, GitLooks};
 mod listing;
+mod moved;
 mod navigation;
 mod pending_images;
 pub use pending_images::{MAX_PENDING_IMAGES_PER_TAB, PendingImage};

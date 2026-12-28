@@ -2,6 +2,7 @@
 //! names none. An error of spyc's own does already, and stays as it is.
 
 use super::brief;
+use super::in_the_way::or_what_is;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -42,6 +43,7 @@ pub(super) fn copying(e: io::Error, src: &Path, dst: &Path) -> io::Error {
 
 /// `e`, of renaming `src` to `dst`.
 pub(super) fn moving(e: io::Error, src: &Path, dst: &Path) -> io::Error {
+    let e = or_what_is(e, src, dst, "move");
     let at = match e.kind() {
         // Either may be locked, or another user's in a folder like `/tmp`.
         ErrorKind::PermissionDenied if takes_names(dst) => {

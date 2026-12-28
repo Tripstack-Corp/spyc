@@ -477,6 +477,7 @@ fn a_copy_that_fails_after_its_project_closed_says_so() {
             FileOutcome::Moved {
                 count: 1,
                 dest: dest(),
+                moved: Vec::new(),
                 skips: Skips::default(),
                 result: full(),
             },
@@ -484,6 +485,7 @@ fn a_copy_that_fails_after_its_project_closed_says_so() {
                 count: 1,
                 is_move: true,
                 arrived: Vec::new(),
+                moved: Vec::new(),
                 skips: Skips::default(),
                 result: full(),
             },

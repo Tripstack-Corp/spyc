@@ -35,6 +35,7 @@ fn rebuild_rows_synthesizes_struck_ghost_for_deleted_file() {
         kind: EntryKind::File,
         size: 0,
         mtime: SystemTime::UNIX_EPOCH,
+        id: None,
     };
     let mut s = test_state();
     s.active_project_mut().left.view = crate::app::View::Dir;
@@ -97,6 +98,7 @@ fn refreshed_listing_keeps_the_columns_sort_order() {
         kind: EntryKind::File,
         size: 0,
         mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(mtime_secs),
+        id: None,
     };
     // Name order is a/b/c; mtime order (newest first) is its exact reverse, so
     // the two can't be confused for one another.
@@ -149,6 +151,7 @@ fn listing_of(names: &[&str]) -> crate::fs::Listing {
             kind: EntryKind::File,
             size: 0,
             mtime: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+            id: None,
         })
         .collect();
     let mut listing = crate::fs::Listing {
@@ -220,6 +223,7 @@ fn rebuild_rows_does_not_ghost_a_deleted_file_still_on_disk() {
         kind: EntryKind::File,
         size: 1,
         mtime: SystemTime::UNIX_EPOCH,
+        id: None,
     }];
     s.active_project_mut().left.git.files.insert(
         "staged.txt".to_string(),
@@ -252,6 +256,7 @@ fn pending_ghost_holds_a_just_removed_row_struck_through() {
         kind: EntryKind::File,
         size: 0,
         mtime: SystemTime::UNIX_EPOCH,
+        id: None,
     };
     let mut s = test_state();
     s.active_project_mut().left.view = crate::app::View::Dir;
@@ -309,6 +314,7 @@ fn pending_ghost_for_a_file_still_on_disk_keeps_its_real_row() {
         kind: EntryKind::File,
         size: 1,
         mtime: SystemTime::UNIX_EPOCH,
+        id: None,
     }];
     s.active_project_mut()
         .left
@@ -642,6 +648,7 @@ fn selection_pane_paths_marks_only_real_directories() {
         kind,
         size: 0,
         mtime: SystemTime::UNIX_EPOCH,
+        id: None,
     };
     let mut s = test_state();
     s.active_project_mut().left.listing.entries = vec![
