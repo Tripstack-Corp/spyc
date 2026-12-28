@@ -211,7 +211,8 @@ rather than create a new modal type.
   an entry, under `Claimed by:` or `Claimed inside by:`. A line for each
   agent has the key that goes to its tab, its name and, dim, the rest. A rule
   parts them from the rows. The heading and the rule can't be chosen, and no
-  line wraps: a name is cut first, then the ages go, then the intents. The
+  line wraps: a name is cut first, with `…`, then the ages go, then the
+  intents. The
   pop-up of a click on a claim mark is a menu of these lines alone, so it has
   `j` and `k` for `↓` and `↑`.
 - **Menu hint** — once a row fires by a click or `Enter`, the prompt row

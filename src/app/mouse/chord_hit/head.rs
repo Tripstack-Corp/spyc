@@ -7,8 +7,7 @@
 //! No line wraps. In a narrow box the agents' names are cut first, down to
 //! [`NAME_LEAST`] columns, then the times go, then what each agent does.
 
-use crate::ui::status::truncate_middle;
-use crate::ui::{display_truncate, display_width};
+use crate::ui::{display_truncate, display_truncate_tail, display_width};
 
 /// The columns before a line's key, and between its parts.
 const INDENT: usize = 4;
@@ -153,6 +152,27 @@ fn some_paths(paths: &[String], n: usize) -> String {
     }
 }
 
+/// Says that what stood here is cut.
+const CUT: &str = "…";
+
+/// `text` in `room` columns, its end cut.
+fn cut_end(text: &str, room: usize) -> String {
+    if display_width(text) <= room || room == 0 {
+        return display_truncate(text, room).to_owned();
+    }
+    format!("{}{CUT}", display_truncate(text, room - 1))
+}
+
+/// `path` in `room` columns, cut before its end, which names the file.
+fn cut_path(path: &str, room: usize) -> String {
+    if display_width(path) <= room || room == 0 {
+        return display_truncate(path, room).to_owned();
+    }
+    let start = display_truncate(path, (room - 1) / 3);
+    let end = display_truncate_tail(path, room - 1 - display_width(start));
+    format!("{start}{CUT}{end}")
+}
+
 /// `paths` in `room` columns: as many as fit, at least one, that one cut.
 fn fit_paths(paths: &[String], room: usize) -> String {
     let fits = (1..=PATHS_NAMED).rev().map(|n| some_paths(paths, n));
@@ -161,7 +181,7 @@ fn fit_paths(paths: &[String], room: usize) -> String {
         let after = some_paths(paths, 1).split_off(paths.first().map_or(0, String::len));
         let first = paths.first().map_or("", String::as_str);
         let left = room.saturating_sub(display_width(&after));
-        display_truncate(&format!("{}{after}", truncate_middle(first, left)), room).to_owned()
+        cut_end(&format!("{}{after}", cut_path(first, left)), room)
     })
 }
 
@@ -185,7 +205,7 @@ pub fn lay_out(head: &[HeadLine], keys: &[&str], width: usize) -> Vec<HeadRow> {
                 let indent = lead - if key_w == 0 { 0 } else { key_w + AFTER_KEY };
                 let before = " ".repeat(indent + key_w - display_width(key));
                 let gap = " ".repeat(lead - indent - key_w);
-                let name = truncate_middle(name, name_w);
+                let name = cut_end(name, name_w);
                 let pad = " ".repeat(name_w - display_width(&name) + AFTER_NAME);
                 vec![
                     (Part::Key, format!("{before}{key}{gap}")),
@@ -284,13 +304,13 @@ mod tests {
         assert_eq!(
             at(47)[1..],
             [
-                "    ^a 1  a_l...n_name   editing · 2 weeks ago",
+                "    ^a 1  a_long_camp…   editing · 2 weeks ago",
                 "          claude         merging · 3 min ago",
             ]
         );
         assert_eq!(at(46)[1], "    ^a 1  a_long_campaign_name   editing");
         assert_eq!(at(32)[1], "    ^a 1  a_long_campaign_name");
-        assert_eq!(at(18)[1], "    ^a 1  a...ame");
+        assert_eq!(at(18)[1], "    ^a 1  a_long…");
         for w in 0..80 {
             for row in lay_out(&head, &keys, w) {
                 let drawn: usize = row.parts.iter().map(|(_, t)| display_width(t)).sum();
@@ -309,7 +329,7 @@ mod tests {
         assert_eq!(fit_paths(&paths, 30), "a.rs, deep/b.rs and 3 more");
         assert_eq!(fit_paths(&paths, 20), "a.rs and 4 more");
         assert_eq!(fit_paths(&paths[1..2], 9), "deep/b.rs");
-        assert_eq!(fit_paths(&paths[1..2], 7), "d....rs");
+        assert_eq!(fit_paths(&paths[1..2], 7), "de…b.rs");
         for room in 0..40 {
             assert!(display_width(&fit_paths(&paths, room)) <= room);
         }
