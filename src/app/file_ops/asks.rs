@@ -431,6 +431,17 @@ impl App {
         Some(with_yes(Effect::FileOp(op), Some(may)))
     }
 
+    /// [`Self::land_asks`], in `origin`, which the user isn't in: what goes on starts there.
+    pub(super) fn land_asks_elsewhere(&mut self, origin: ProjectId, asks: Asks) {
+        self.land_in(origin, |app| {
+            let goes_on = app.land_asks(asks);
+            let goes_on = goes_on.and_then(|effect| app.screen_archive_effect(effect));
+            if let Some(Effect::FileOp(op)) = goes_on {
+                app.spawn_file_op(op);
+            }
+        });
+    }
+
     /// `asks`, of the project it lands in, waits for its turn. What it is of is picked
     /// again: nothing was done with it.
     fn hold_question(&mut self, asks: Asks) {

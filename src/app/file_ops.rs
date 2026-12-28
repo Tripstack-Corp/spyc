@@ -596,15 +596,7 @@ impl App {
                     });
                 }
             }
-            FileOutcome::Asks(asks) => {
-                self.land_in(origin, |app| {
-                    let goes_on = app.land_asks(*asks);
-                    let goes_on = goes_on.and_then(|effect| app.screen_archive_effect(effect));
-                    if let Some(Effect::FileOp(op)) = goes_on {
-                        app.spawn_file_op(op);
-                    }
-                });
-            }
+            FileOutcome::Asks(asks) => self.land_asks_elsewhere(origin, *asks),
             other => {
                 self.land_in(origin, |app| {
                     let mut effects = Vec::new();
