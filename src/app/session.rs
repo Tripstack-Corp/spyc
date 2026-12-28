@@ -938,8 +938,10 @@ mod tests {
             entry.info.codex_home = None;
             let saved = app.build_manifest().anchored_at(crate_root());
             let id = entry_id(&app).to_owned();
-            let restored = parse(&serde_json::to_string(&saved).unwrap());
+            let mut restored = parse(&serde_json::to_string(&saved).unwrap());
             assert!(restored.projects[0].tabs[0].codex_home_unresolved);
+            // The record of a program in no jar: one in a live jar is taken back.
+            restored.projects[0].tabs[0].jar_socket = None;
             app.restore_session(&restored);
             assert_eq!(entry_id(&app), id, "a refused restore keeps the live pane");
             assert!(
