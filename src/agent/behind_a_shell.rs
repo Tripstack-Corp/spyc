@@ -53,6 +53,8 @@ const NAME_NO_AGENT: &[&str] = &["BROWSER", "EDITOR", "PAGER", "VISUAL"];
 const SHOW_TEXT: &[&str] = &[
     "cat", "echo", "grep", "head", "less", "more", "printf", "sort", "tail", "true", "wc",
 ];
+/// Options whose value is code, with a shell, Python and Node.
+const TAKE_CODE: &[&str] = &["-c", "-e", "-lc", "-uc", "-pe"];
 /// How far `sh -c` in `sh -c` is read. Past it a script may do anything.
 const DEEPEST: u8 = 8;
 
@@ -65,6 +67,17 @@ enum Sends {
     Unsure,
     /// A prompt, or a job it runs once, to an agent it names.
     Prompt,
+}
+
+impl Sends {
+    /// The same where what sends it is only `guessed` to be a program.
+    fn told(self, guessed: bool) -> Self {
+        if guessed && self == Self::Prompt {
+            Self::Unsure
+        } else {
+            self
+        }
+    }
 }
 
 /// Where a script stands.
@@ -330,27 +343,27 @@ fn in_simple(
         (*piece == Piece::Word && !named).then(|| (span.start, unquoted(&script[span.clone()])))
     });
     // The option before the word, whose value the word may be.
-    let mut option = None;
+    let mut option: Option<String> = None;
+    // Whether `command` and options of its own are what was read last.
+    let mut of_command = false;
     // Whether a word that expands came where the program goes, and one of them
     // is a variable; whether anything is given to it.
     let (mut unknown, mut variables, mut given) = (false, false, false);
     // Whether a word read past may have been the program, so that what comes
     // after may be no program.
     let mut guessed = false;
-    let told = |sends: Sends, guessed: bool| match sends {
-        Sends::Prompt if guessed => Sends::Unsure,
-        _ => sends,
-    };
     while let Some((start, word)) = words.next() {
         given |= unknown;
-        if crate::shell::assignments::is_assignment(&word) {
+        // One with quotes in its quotes has them still: `"$(cat "my env")"`.
+        if crate::shell::assignments::is_assignment(word.trim_start_matches('"')) {
             continue;
         }
         let (name, blank) = last_part(&word);
+        let name = name.trim_start_matches('"');
         let expands = !blank && name.starts_with(['$', '`']);
         let named_by = expands.then(|| variable(name)).flatten();
         if SHELLS.contains(&name) || named_by == Some("SHELL") {
-            return told(in_shell(words.map(|(_, word)| word), within), guessed);
+            return in_shell(words.map(|(_, word)| word), within).told(guessed);
         }
         if expands {
             match named_by {
@@ -364,7 +377,7 @@ fn in_simple(
         }
         if name == "eval" {
             let script: Vec<String> = words.map(|(_, word)| word).collect();
-            return told(in_script(&script.join(" "), within.deeper()), guessed);
+            return in_script(&script.join(" "), within.deeper()).told(guessed);
         }
         // `function fix { claude "$1"; }`
         if name == "function" {
@@ -374,18 +387,34 @@ fn in_simple(
         let before = option.take();
         if blank {
             // `$PYTHON -c 'import app'` is given code.
-            if unknown && !matches!(before.as_deref(), Some("-c" | "-e")) {
+            let code = (before.as_deref()).is_some_and(|option| TAKE_CODE.contains(&option));
+            if unknown && !code {
                 return Sends::Unsure;
             }
             // A script in a word, or a program's path.
             let sends = in_script(&word, within.deeper());
             if sends != Sends::Nothing {
-                return told(sends, guessed);
+                return sends.told(guessed);
             }
         }
         if name.contains(char::is_whitespace) {
+            // `sudo -p "Password: " claude fix`. What follows code is given to
+            // it, and it may start an agent it is given.
+            if before.is_none() || unknown {
+                break;
+            }
+            guessed = true;
+            continue;
+        }
+        // `command -v claude codex` says where they are.
+        if of_command && word.starts_with('-') && word.ends_with(['v', 'V']) {
             break;
         }
+        of_command = if word.starts_with('-') {
+            of_command
+        } else {
+            before.is_none() && word == "command"
+        };
         // It gives its command words that nothing here says.
         within.fed |= name == "xargs";
         // Quoted, so one word to `detect` too.
@@ -393,7 +422,7 @@ fn in_simple(
         if agent.kind() != crate::state::sessions::AgentKind::Other {
             let gives = within.fed || agent.gives_a_prompt(&script[start..end]);
             let sends = if gives { Sends::Prompt } else { Sends::Nothing };
-            return told(sends, guessed);
+            return sends.told(guessed);
         }
         // `timeout 60`: no program's name begins with a digit.
         let runs_the_rest =
@@ -407,8 +436,11 @@ fn in_simple(
             guessed = true;
         }
     }
+    let reads = pieces
+        .iter()
+        .any(|(piece, span)| *piece == Piece::Redirect && script[span.clone()].contains('<'));
     // Alone, a substitution is a script, as `eval "$(ssh-agent)"` has.
-    let alone = !(variables || given || within.fed);
+    let alone = !(variables || given || reads || within.fed);
     if unknown && within.names && !alone {
         Sends::Unsure
     } else {
@@ -831,6 +863,7 @@ mod tests {
             r#"sudo -p "Password: " claude "fix it""#,
             r#"script -q "my log" claude "fix it""#,
             r#"env "$(cat "my env")" claude "fix it""#,
+            r#"env "TOKEN=$(op read "op://my vault/x")" claude "fix it""#,
         ]
         .into_iter()
         .filter(|command| !gives_an_agent_a_prompt(command))

@@ -508,7 +508,7 @@ all such tabs of the project in view, also once you press `y`.
   - the variable has an agent's name or `agent` in its own, as in `$MY_AGENT fix` or
     `$myAgent fix`
   - the first thing the program is given has a space in it, as a prompt has:
-    `$TOOL "fix it"`. Code after `-c` or `-e` doesn't count.
+    `$TOOL "fix it"`. Code after `-c`, `-e`, `-lc`, `-uc` or `-pe` doesn't count.
 
   The tab then says that spyc can't tell what the command starts. An agent named with no
   prompt, as in `env $(cat .env) claude`, starts. `$SHELL` is a shell, and `$EDITOR`,
