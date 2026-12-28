@@ -111,7 +111,8 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
                 };
                 match done {
                     Ok(()) => archived += 1,
-                    Err(said) => failures.push(said),
+                    // On one row, whatever the names in it hold.
+                    Err(said) => failures.push(spyc_jar::clean::shown(&said, usize::MAX)),
                 }
             }
             GraveyardOutcome::Archived { archived, failures }
