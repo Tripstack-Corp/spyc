@@ -21,6 +21,7 @@ use super::super::deadline::{REPLY_BUDGETS_META, published_budgets, reply_budget
 use super::super::framing::{
     send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
 };
+use super::super::tool_schemas;
 use super::super::{PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION};
 use super::reads::{self, Read};
 use super::{Inside, LOOP_WAIT, Reading};
@@ -101,11 +102,16 @@ pub(super) fn answer(w: &mut impl Write, message: &str, door: &Arc<Inside>) -> i
     }
 }
 
-/// The listed tools of the catalogue.
+/// The listed tools of the catalogue, their text without what a door doesn't do.
 fn listed_tools() -> Value {
-    let mut all = super::super::tool_schemas::tools();
+    let mut all = tool_schemas::tools();
     if let Some(tools) = all["tools"].as_array_mut() {
         tools.retain(|tool| tool["name"].as_str().is_some_and(|n| LISTED.contains(&n)));
+        for tool in tools {
+            if let Some(says) = tool["description"].as_str() {
+                tool["description"] = says.replace(tool_schemas::READ_ON, "").into();
+            }
+        }
     }
     all
 }

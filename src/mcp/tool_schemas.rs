@@ -37,6 +37,18 @@ macro_rules! line_preview {
     };
 }
 
+/// What `wait_for_scope_clear`'s description says of its connection, which is
+/// read on as the call waits (#817).
+macro_rules! read_on {
+    () => {
+        " Your other calls are answered while it waits, and cancelling it ends it."
+    };
+}
+
+/// [`read_on`], which a remote tab's door leaves out: it reads nothing more
+/// until the call is answered (`super::far`).
+pub(super) const READ_ON: &str = read_on!();
+
 /// The `tools/list` result.
 pub fn tools() -> Value {
     json!({
@@ -115,7 +127,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "wait_for_scope_clear",
-                "description": concat!("Block until no OTHER agent's `merging` scope claim overlaps `paths` (or `timeout_ms` elapses) — the coordination verb for the merge train. Register your merge (register_scope intent='merging'), then wait_for_scope_clear on the same paths: you resume once whoever's mid-merge on overlapping files releases, so concurrent agents serialize instead of colliding + rebasing. Returns {outcome: 'cleared'|'timed_out', conflicts:[...]}. Your OWN claims never block you. Always bounded by a timeout (default 5m, hard cap 10m). Your other calls are answered while it waits, and cancelling it ends it.", others_text!()),
+                "description": concat!("Block until no OTHER agent's `merging` scope claim overlaps `paths` (or `timeout_ms` elapses) — the coordination verb for the merge train. Register your merge (register_scope intent='merging'), then wait_for_scope_clear on the same paths: you resume once whoever's mid-merge on overlapping files releases, so concurrent agents serialize instead of colliding + rebasing. Returns {outcome: 'cleared'|'timed_out', conflicts:[...]}. Your OWN claims never block you. Always bounded by a timeout (default 5m, hard cap 10m).", read_on!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
