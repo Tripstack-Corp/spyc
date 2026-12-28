@@ -323,6 +323,68 @@ fn a_host_that_cant_say_holds_up_no_other() {
     });
 }
 
+/// A program that waits for its tab in another session that runs, its host
+/// disconnected there, say, has no owner now and is still that session's: `Enter`
+/// asks that spyc for it, as for one it holds.
+#[test]
+fn a_program_another_session_waits_for_is_asked_of_it() {
+    let dir = crate::pane::jar::test_dir::TestDir::new("rhs");
+    let base = dir.path().join("spyc");
+    let place = crate::pane::jar::Place {
+        binary: crate::pane::jar::warmed(super::jar_start::built_jar()),
+        dirs: vec![base.clone(), base.join("s")],
+        tokens: dir.path().join("tokens"),
+        hold: crate::pane::jar::place::HOLD,
+        repaint_hold: std::time::Duration::from_secs(2),
+    };
+    let argv = vec!["sleep".into(), "300".into()];
+    let size = (24, 80);
+    let socket =
+        crate::pane::jar::session::start(Some(place), "BRISK_OTTER", argv, dir.path(), size)
+            .expect("a session's jar");
+    with_hosts(&["gpu"], |t| {
+        t.app.runtime.sessions_dir = Some(socket.parent().unwrap().to_path_buf());
+        let left = found("left", None, true);
+        let mut manifest = t.app.build_manifest();
+        manifest.name = "BRISK_OTTER".into();
+        manifest.projects.truncate(1);
+        let tab = serde_json::json!({
+            "command": "cat", "label": "left", "cwd": "~", "copy_of": "gpu",
+            "agent_kind": "other",
+            "remote": {"host": "gpu", "instance": "1", "socket": left.jar.socket},
+        });
+        manifest.projects[0].tabs = vec![serde_json::from_value(tab).unwrap()];
+        crate::state::sessions::save_session(&manifest).expect("its save");
+
+        picker(t);
+        let heard = &mut t.app.runtime.pickers.hosts.programs;
+        heard.hear("gpu", Ok(vec![left]));
+        press(t, KeyCode::Enter);
+        press(t, KeyCode::Enter);
+        let tabs = t.app.runtime.project().pane_tabs.as_ref();
+        assert!(tabs.is_none(), "it was taken from under that session");
+        let mut events = t.app.state.events.iter();
+        let asked = events.any(|e| e.text.contains("attaching BRISK_OTTER"));
+        assert!(asked, "it wasn't asked: {:?}", t.app.flash_text());
+    });
+}
+
+/// `x` on a host that both the user's file and spyc's name forgets spyc's, and
+/// says that the host stays.
+#[test]
+fn a_host_named_twice_stays_by_the_users_own_file() {
+    with_hosts(&[], |t| {
+        says(t, "remote add box added.example");
+        let named = &mut t.app.state.active_project_mut().config.remote.hosts;
+        named.insert("box".into(), "mine.example".into());
+        says(t, "remote remove box");
+        let said = says(t, "remote remove box");
+        assert!(said.contains("your own configuration"), "{said}");
+        assert!(crate::state::remote_hosts::load().is_empty());
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["box"]);
+    });
+}
+
 /// The frame at `width`, as text.
 fn frame(t: &mut Many, width: u16) -> String {
     t.app.view.term_size = (width, 30);

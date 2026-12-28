@@ -190,4 +190,96 @@ mod tests {
         hosts.end_cut_off("a");
         assert_ne!(hosts.standing("a"), Some(Standing::CutOff));
     }
+
+    /// An `ssh` in `dir` whose master runs `body`, `$c` being its control socket:
+    /// it knows every option, and says that any master answers.
+    fn ssh(dir: &std::path::Path, body: &str) -> super::super::Ssh {
+        let program = dir.join("ssh");
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *' -V'|*'-O '*) exit 0;; esac\n\
+             c=\"${{*#*ControlPath=}}\"; c=\"${{c%% *}}\"\necho \"$c\" >> {} || exit 1\n{body}\n",
+            dir.join("masters").display()
+        );
+        crate::fork_lock::write_program(&program, script).unwrap();
+        super::super::Ssh {
+            program,
+            args: Vec::new(),
+            env: Vec::new(),
+            control_dir: dir.join("ctl"),
+            alive: super::super::Alive::default(),
+        }
+    }
+
+    /// The control socket of each master `ssh` has started.
+    fn masters(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let said = std::fs::read_to_string(dir.join("masters")).unwrap_or_default();
+        said.lines().map(Into::into).collect()
+    }
+
+    /// Whether host `name` has a connection that isn't being ended.
+    fn runs(hosts: &Hosts, name: &str) -> bool {
+        let masters = hosts.masters.lock().unwrap();
+        masters.get(name).is_some_and(|m| m.alive())
+    }
+
+    /// `D` then `c` at once: the old connection takes its time to end, and its
+    /// end leaves the new one's socket, which has the same path.
+    #[test]
+    fn a_connection_made_as_the_last_one_ends_keeps_its_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        // It ignores the signal that asks it to end, as an `ssh` that hangs does.
+        let ssh = ssh(
+            dir.path(),
+            "trap '' TERM; : > \"$c\" || exit 1; exec sleep 60",
+        );
+        let hosts = Hosts::default();
+        assert_eq!(hosts.master(&ssh, "a", "x").map(|_| ()), Ok(()));
+        hosts.cut_off("a");
+        std::thread::scope(|threads| {
+            let ends = threads.spawn(|| hosts.end_cut_off("a"));
+            let mut patience = crate::patience::Patience::new("the disconnect to begin");
+            while runs(&hosts, "a") {
+                patience.tick(|| "the old connection still counts".into());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            hosts.ask_for("a");
+            assert_eq!(hosts.master(&ssh, "a", "x").map(|_| ()), Ok(()));
+            ends.join().unwrap();
+        });
+        let started = masters(dir.path());
+        assert_eq!(started.len(), 2, "{started:?}");
+        assert_eq!(started[0], started[1], "premise: they share a path");
+        assert!(started[1].exists(), "the new connection's socket went");
+        assert!(runs(&hosts, "a"), "the new connection was ended");
+    }
+
+    /// `c`, `D` and `c` again while the first connect logs in: that connect, which
+    /// the disconnect cut short, goes on for the second `c`.
+    #[test]
+    fn a_connect_cut_short_is_made_again_once_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let once = dir.path().join("once");
+        let body = format!(
+            "mkdir {} 2>/dev/null && exec sleep 60\necho refused >&2; exit 1",
+            once.display()
+        );
+        let ssh = ssh(dir.path(), &body);
+        let hosts = Hosts::default();
+        let none = |_| Err(Failure::Other("no build is wanted".into()));
+        std::thread::scope(|threads| {
+            let connects =
+                threads.spawn(|| super::super::connect(&hosts, &ssh, "a", "x", &none).map(|_| ()));
+            let mut patience = crate::patience::Patience::new("the first connect to log in");
+            while !once.exists() {
+                patience.tick(|| "no master".into());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            hosts.cut_off("a");
+            hosts.ask_for("a");
+            hosts.end("a");
+            let went = connects.join().unwrap();
+            assert_eq!(went, Err(Failure::CantConnect("refused".into())));
+        });
+        assert_eq!(masters(dir.path()).len(), 2);
+    }
 }

@@ -388,4 +388,23 @@ mod tests {
         assert_eq!(Board::default().step(0, true), None);
         assert_eq!(drawn(&Board::default(), 80), [NONE]);
     }
+
+    /// Where a row has no room for all it says of the tabs, the programs there or a
+    /// reason, it shows that something is left out.
+    #[test]
+    fn a_row_too_narrow_for_its_words_says_so() {
+        let lost = Row {
+            system: "linux-x86_64".into(),
+            tabs: 2,
+            elsewhere: vec![("web".into(), 1)],
+            ..row("buildbox-east", true, State::Lost(Some(30)))
+        };
+        let refused = State::Failed("can't connect: Connection refused by its host".into());
+        let lines = drawn(&Board::new(vec![lost, row("old", true, refused)]), 52);
+        assert!(lines[1].contains("30 s, "), "{lines:?}");
+        for line in &lines[1..] {
+            assert!(line.contains('…'), "{lines:?}");
+            assert!(display_width(line) <= 52, "{lines:?}");
+        }
+    }
 }

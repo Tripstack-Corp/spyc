@@ -152,4 +152,16 @@ mod tests {
         assert_eq!(programs.step(0, true), None);
         assert!(programs.row_at(0).is_none());
     }
+
+    /// A reason with no room for all of it shows that it was cut, and so does a
+    /// directory.
+    #[test]
+    fn what_is_cut_says_so() {
+        let said = "buildbox can't tell what runs there: no answer within 15 s";
+        let programs = Programs::new("buildbox".into(), Vec::new(), said.into());
+        assert!(drawn(&programs, 52)[0].contains('…'));
+        let rows = vec![row("a", "claude@gpu", "no tab has it", true)];
+        let programs = Programs::new("gpu".into(), rows, String::new());
+        assert!(drawn(&programs, 38)[0].contains('…'));
+    }
 }

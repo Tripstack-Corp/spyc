@@ -105,4 +105,29 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), b"not json");
         });
     }
+
+    /// Two spycs that add hosts at the same moment both keep theirs, and one that
+    /// forgets a host meanwhile takes away that one alone.
+    #[test]
+    fn hosts_added_at_once_are_all_kept() {
+        const EACH: usize = 40;
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(dir.path(), || {
+            add("old", "old").unwrap();
+            let adds = |spyc: &'static str| {
+                std::thread::spawn(crate::state::on_this_root(move || {
+                    for n in 0..EACH {
+                        add(&format!("{spyc}{n}"), "x").unwrap();
+                    }
+                }))
+            };
+            let both = [adds("a"), adds("b")];
+            assert!(forget("old").unwrap());
+            for spyc in both {
+                spyc.join().unwrap();
+            }
+            let kept = load();
+            assert_eq!(kept.len(), 2 * EACH, "{kept:?}");
+        });
+    }
 }

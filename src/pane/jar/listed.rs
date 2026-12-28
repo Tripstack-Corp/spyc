@@ -188,4 +188,27 @@ mod tests {
         let (_, host) = take::own_spyc().split_once('@').unwrap();
         assert_eq!(by(&format!("1#2@{host}")).has(), Has::Another(Some(1)));
     }
+
+    /// A host that names a jar twice is not one to go by, and an instance no jar
+    /// has is none.
+    #[test]
+    fn a_jar_is_listed_once_by_an_instance_a_jar_could_have() {
+        let line = |instance: &str| {
+            let jar = Listed {
+                socket: "/run/x/0123456789abcdef.sock".into(),
+                instance: instance.into(),
+                ..Listed::default()
+            };
+            serde_json::to_string(&jar).unwrap()
+        };
+        assert!(read(&format!("{0}\n{0}\nend 2\n", line("1f"))).is_err());
+        let instance = |said: &str| {
+            let mut jars = read(&format!("{}\nend 1\n", line(said))).unwrap();
+            jars.remove(0).instance
+        };
+        assert_eq!(instance("00000000deadbeef"), "00000000deadbeef");
+        for odd in ["\u{1b}[2J", "deadbeef\n", &"f".repeat(4096)] {
+            assert_eq!(instance(odd), "", "{odd:?}");
+        }
+    }
 }
