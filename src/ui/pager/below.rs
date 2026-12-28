@@ -243,9 +243,7 @@ impl PagerView {
             && self.jump_buf.is_none()
             && matches!(self.search, Search::Off);
         if untouched {
-            self.toggle_markdown();
-            // The source wasn't visited: `m` goes to the same part of it.
-            self.saved_alt_scroll = None;
+            self.open_on_its_other_side();
             if let Some(wanted) = wanted {
                 self.want(wanted.to, wanted.asked);
             }
@@ -253,6 +251,13 @@ impl PagerView {
             self.flash = Some("the laid-out view is in: press m".to_owned());
         }
         self.go_on_to_what_is_wanted();
+    }
+
+    /// Show the other side from the start.
+    pub fn open_on_its_other_side(&mut self) {
+        self.toggle_markdown();
+        // The source wasn't visited: `m` goes to the same part of it.
+        self.saved_alt_scroll = None;
     }
 
     /// The other side isn't coming.

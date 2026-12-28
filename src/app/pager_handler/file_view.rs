@@ -224,22 +224,6 @@ pub(super) fn hex_view(path: &Path, name: &str, theme: &Theme) -> Result<PagerVi
 /// (`remote::files::MOST`).
 const FIRST_PART: &str = " \u{26a0} the first 5 MB";
 
-/// How a view is to look: `wrap` is the body's width, the centred overlay's
-/// when `None`.
-#[derive(Clone, Copy)]
-struct FarLay<'a> {
-    theme: &'a crate::ui::theme::Theme,
-    rendered: bool,
-    wrap: Option<u16>,
-}
-
-/// What a view is built from.
-enum Body {
-    Text(FileText),
-    /// A binary file's hex dump.
-    Hex(Vec<Line<'static>>),
-}
-
 fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
@@ -263,16 +247,16 @@ pub(in crate::app) fn build_far_view(
     } else {
         Err(bytes)
     };
-    let body = match text {
-        Ok(text) => Body::Text(text),
-        Err(bytes) => Body::Hex(crate::ui::hex::hex_lines(&bytes, more, &look.theme)),
+    let mut view = match text {
+        Ok(file) => {
+            let room = Room::for_file(file.text.len()).while_held(wanted);
+            view_of(&file, named, look, room)?
+        }
+        Err(bytes) => {
+            let lines = crate::ui::hex::hex_lines(&bytes, more, &look.theme);
+            PagerView::new_styled(format!("{} [hex]", name_of(named)), lines)
+        }
     };
-    let near = FarLay {
-        theme: &look.theme,
-        rendered: look.rendered,
-        wrap: Some(look.wrap),
-    };
-    let mut view = view_of(body, named, near, Some(wanted)).map_err(anyhow::Error::msg)?;
     let mut title = format!("{host}:{}", named.display());
     // What the builder adds: a hex dump, text that isn't UTF-8 or is plain.
     title.push_str(view.title.strip_prefix(&name_of(named)).unwrap_or_default());
@@ -308,31 +292,20 @@ pub(in crate::app) struct FarLook {
     pub wrap: u16,
 }
 
-/// The view of `body`, the file `named`, laid out in a room that is a share of
-/// its size (`ui::room`) and for as long as somebody holds `wanted`. One that
-/// takes more is shown as plain text, all of it, and its title says so.
+/// The view of `file`, the one `named`, laid out in `room`. One that takes more
+/// is shown as plain text, all of it, and its title says so.
 fn view_of(
-    body: Body,
+    file: &FileText,
     named: &Path,
-    look: FarLay<'_>,
-    wanted: Option<&Weak<()>>,
-) -> Result<PagerView, String> {
+    look: &FarLook,
+    mut room: Room,
+) -> anyhow::Result<PagerView> {
     let name = name_of(named);
-    let file = match body {
-        Body::Text(file) => file,
-        Body::Hex(lines) => return Ok(PagerView::new_styled(format!("{name} [hex]"), lines)),
-    };
-    let mut view = {
-        let mut room = Room::for_file(file.text.len());
-        if let Some(wanted) = wanted {
-            room = room.while_held(wanted);
-        }
-        match laid_out(&name, named, &file.text, look, &mut room) {
-            Ok(view) => view,
-            Err(Stop::GivenUp) => return Err("given up".into()),
-            Err(Stop::Full) => {
-                PagerView::new_styled(format!("{name}{TOO_MUCH}"), plain_lines(&file.text))
-            }
+    let mut view = match laid_out(&name, named, &file.text, look, &mut room) {
+        Ok(view) => view,
+        Err(Stop::GivenUp) => anyhow::bail!("given up"),
+        Err(Stop::Full) => {
+            PagerView::new_styled(format!("{name}{TOO_MUCH}"), plain_lines(&file.text))
         }
     };
     view.tab_stops = Some(TAB_STOPS);
@@ -349,123 +322,32 @@ fn laid_out(
     name: &str,
     named: &Path,
     text: &str,
-    look: FarLay<'_>,
+    look: &FarLook,
     room: &mut Room,
 ) -> Result<PagerView, Stop> {
-    // JSON pretty-print: try parse + canonical re-emit. On a
-    // successful parse with output differing from the raw
-    // bytes, `lines` holds the pretty version and `alt_lines`
-    // holds the raw (`m` toggles). Re-uses the alt-view
-    // machinery currently named for markdown (`alt_lines`,
-    // `markdown_rendered`) — the name stays markdown-specific even
-    // though JSON pretty-print also rides it.
-    let pretty = if crate::ui::json::is_json_path(named) {
-        crate::ui::json::pretty_print(text, room)?
-    } else {
-        None
-    };
-    // Source-side lines: syntect-highlighted if available.
     let coloured = |text: &str, room: &mut Room| -> Result<Vec<Line<'static>>, Stop> {
         let lines = crate::ui::syntax::highlight_in(name, text, room)?;
         Ok(lines.unwrap_or_else(|| plain_lines(text)))
     };
-    let source_lines = coloured(text, room)?;
-    if let Some(pretty) = pretty.filter(|pretty| pretty != text) {
-        // Pretty differs from raw: build a styled view of the
-        // pretty bytes, stash the (already-highlighted) raw
-        // lines as alt for the `m` toggle.
-        let mut v = PagerView::new_styled(name, coloured(&pretty, room)?);
-        v.alt_lines = Some(source_lines);
-        // `markdown_rendered = true` semantically means
-        // "the processed/alt-form is in `lines`". Same
-        // interpretation for JSON: pretty is "rendered".
-        v.markdown_rendered = true;
-        return Ok(v);
+    let pretty = json_laid_out(named, text, room)?.filter(|pretty| pretty != text);
+    let mut view = PagerView::new_styled(name, coloured(text, room)?);
+    if let Some(pretty) = pretty {
+        view.add_other_side(OtherSide {
+            lines: coloured(&pretty, room)?,
+            mermaid_blocks: Vec::new(),
+            fold: None,
+        });
+        view.open_on_its_other_side();
+    } else if crate::ui::markdown::is_markdown_path(named) {
+        // The outline is asked for as the view is drawn, as for a file here.
+        let outline = Look::default();
+        let side = markdown_side(text, &look.theme, look.wrap, outline, room)?;
+        view.add_other_side(side);
+        if look.rendered {
+            view.open_on_its_other_side();
+        }
     }
-    if crate::ui::markdown::is_markdown_path(named) {
-        return markdown_view(name, text, source_lines, look, room);
-    }
-    Ok(PagerView::new_styled(name, source_lines))
-}
-
-/// The view of `text`, Markdown whose own lines are `source_lines`.
-fn markdown_view(
-    name: &str,
-    text: &str,
-    source_lines: Vec<Line<'static>>,
-    look: FarLay<'_>,
-    room: &mut Room,
-) -> Result<PagerView, Stop> {
-    // Pre-compute both views; `m` toggles. Yank/save
-    // always hit the source via `source_text()`. Which
-    // view shows first is configurable via
-    // `[markdown] open_as_rendered`. Skipped for
-    // truncated files since markdown rendering of half a
-    // doc looks weird (broken refs, half-closed code
-    // fences).
-    // Hint the markdown renderer at the actual pager body
-    // width so wide tables expand instead of wrapping into
-    // the 80-col prose budget. Centred overlay pager
-    // claims 90% of the terminal minus block borders;
-    // matches the `pager_inner_area` math.
-    //
-    // Subtract the projected line-number gutter so a wide
-    // table doesn't overflow the right edge of the
-    // viewport. The gutter is `ilog10(lines) + 2` cells
-    // wide (see `pager::render`); we don't yet know the
-    // RENDERED line count (it can exceed the source's
-    // because of soft-break-as-hard-break + table
-    // expansion), so use 4× the source count as a
-    // conservative estimate, which buys ~1 digit of
-    // safety on the gutter.
-    // A caller-supplied `wrap` (the right-split column) wins;
-    // otherwise wrap to the centred overlay body width. The
-    // terminal-size query is lazy so the off-thread reload path
-    // (which always supplies a width) never touches the tty.
-    let body_w = look.wrap.unwrap_or_else(|| {
-        let (term_w, _) = crossterm::terminal::size().unwrap_or((80, 24));
-        crate::ui::pager::centered_body_width(term_w)
-    }) as usize;
-    let source_line_count = text.lines().count().max(1);
-    let gutter_w = (source_line_count.saturating_mul(4)).max(1).ilog10() as usize + 2;
-    let pager_w = body_w.saturating_sub(2 + gutter_w);
-    // The renderer wraps and pads what it lays out, so its copy of the
-    // text has spaces for tabs; the source beside it keeps them.
-    let spaced = tabs_as_spaces(text, TAB_STOPS);
-    let crate::ui::markdown::MarkdownDoc {
-        lines: rendered,
-        mermaid_blocks,
-        headings,
-    } = crate::ui::markdown::render_doc_in(&spaced, look.theme, Some(pager_w), room)?;
-    // The outline rides along with the rendered view: folding rebuilds
-    // `lines` from this master copy rather than re-parsing, so it costs
-    // one clone here and nothing per keystroke.
-    let fold = Box::new(crate::ui::pager::outline::MarkdownFold::new(
-        rendered.clone(),
-        headings,
-        mermaid_blocks.clone(),
-        ratatui::style::Style::default()
-            .fg(look.theme.status_suffix)
-            .add_modifier(ratatui::style::Modifier::DIM),
-        text.into(),
-        u16::try_from(pager_w).unwrap_or(u16::MAX),
-    ));
-    let (shown, other) = if look.rendered {
-        (rendered, source_lines)
-    } else {
-        // Source first: `lines` holds source, `alt_lines`
-        // holds the rendered view, `markdown_rendered`
-        // is false. `m` swap is symmetric. The mermaid block
-        // ranges index the rendered view, so `visible_mermaid_block`
-        // ignores them until the user toggles to rendered.
-        (source_lines, rendered)
-    };
-    let mut v = PagerView::new_styled(name, shown);
-    v.alt_lines = Some(other);
-    v.markdown_rendered = look.rendered;
-    v.mermaid_blocks = mermaid_blocks;
-    v.md_fold = Some(fold);
-    Ok(v)
+    Ok(view)
 }
 
 #[cfg(test)]
