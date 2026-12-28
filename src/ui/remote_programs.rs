@@ -8,8 +8,9 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::ui::project_chips::cut;
+use crate::ui::remote_hosts::cut_end;
 use crate::ui::theme::Theme;
-use crate::ui::{display_pad_right, display_truncate, display_width};
+use crate::ui::{display_pad_right, display_width};
 
 /// One program.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +66,7 @@ impl Programs {
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
         if self.rows.is_empty() {
             return vec![Line::from(Span::styled(
-                display_truncate(&self.said, room).to_string(),
+                cut_end(&self.said, room),
                 Style::default().fg(theme.prompt_prefix),
             ))];
         }
@@ -87,7 +88,7 @@ impl Programs {
                 }
             }
             let left = room.saturating_sub(display_width(&text));
-            text.push_str(display_truncate(&row.cwd, left));
+            text.push_str(&cut(&row.cwd, left));
             let style = if row.opens {
                 Style::default()
             } else {

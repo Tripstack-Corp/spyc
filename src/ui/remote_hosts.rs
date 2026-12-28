@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 
 use crate::ui::project_chips::cut;
 use crate::ui::theme::Theme;
-use crate::ui::{display_pad_right, display_width};
+use crate::ui::{display_pad_right, display_truncate, display_width};
 
 /// What a list with no host in it says.
 pub const NONE: &str = "No remote hosts yet: a adds one";
@@ -84,6 +84,16 @@ pub struct Row {
     pub more: More,
 }
 
+/// `text` in at most `columns`, its end given up for an ellipsis when it doesn't
+/// fit: a sentence says most at its start.
+pub(super) fn cut_end(text: &str, columns: usize) -> String {
+    if display_width(text) <= columns {
+        return text.to_owned();
+    }
+    let room = columns.checked_sub(1);
+    room.map_or_default(|room| format!("{}\u{2026}", display_truncate(text, room)))
+}
+
 fn tabs(n: usize) -> String {
     format!("{n} tab{}", if n == 1 { "" } else { "s" })
 }
@@ -130,24 +140,26 @@ impl Row {
             }
         }
         let left = room.saturating_sub(display_width(&text));
-        text.push_str(crate::ui::display_truncate(&self.last_words(), left));
+        text.push_str(&cut_end(&self.last_words(), left));
         text
     }
 
-    /// Its line where the columns don't fit, the name `width` wide. What has no
-    /// room is left out whole, but for a reason.
+    /// Its line where the columns don't fit, the name `width` wide. The system is
+    /// left out where it has no room; anything else shows where it was cut.
     fn run_on(&self, width: usize, room: usize) -> String {
         let name = display_pad_right(&cut(&self.host, width), width);
         let mut text = format!("  {name}  {}", self.state.words());
-        let failed = matches!(self.state, State::Failed(_));
-        for word in [self.tabs_words(), self.last_words(), self.system.clone()] {
-            let word = format!(", {word}");
-            let left = room.saturating_sub(display_width(&text));
-            if word.len() > 2 && (failed || display_width(&word) <= left) {
-                text.push_str(crate::ui::display_truncate(&word, left));
+        for words in [self.tabs_words(), self.last_words()] {
+            if !words.is_empty() {
+                text.push_str(", ");
+                text.push_str(&words);
             }
         }
-        text
+        let whole = format!("{text}, {}", self.system);
+        if !self.system.is_empty() && display_width(&whole) <= room {
+            return whole;
+        }
+        cut_end(&text, room)
     }
 
     /// Every tab on it, in any project.
@@ -346,7 +358,7 @@ mod tests {
                 "  buildbox  connected, 2 tabs, 1 more running",
                 "  gpu       not connected",
                 "Other hosts",
-                "  old       failed, can't connect: Connection refuse",
+                "  old       failed, can't connect: Connection refus…",
                 "  staging   lost, trying again in 8 s, 1 tab in web",
             ]
         );
