@@ -94,7 +94,7 @@ spyc.
 - **A file too much to lay out** is shown as plain text, all of it, and its title
   says `plain text: too much to lay out`. Some files grow many times over once they
   are coloured or laid out, such as thousands of nested lists or brackets. Ordinary
-  ones, large ones included, are far from it.
+  ones, large ones included, aren't among them.
 - **Markdown outline folding** — in a rendered view, `za` folds or unfolds the
   section you're reading, `zM` collapses everything and `zR` expands it again;
   `[[` / `]]` jump between headings. vim's own fold keys, so the muscle memory

@@ -14,7 +14,7 @@ use std::sync::Weak;
 use ratatui::text::{Line, Span};
 
 /// What a view may take for each byte of its file.
-const FOR_EACH_BYTE: usize = 100;
+const FOR_EACH_BYTE: usize = 200;
 
 /// What the view of any file may take, however small.
 const AT_LEAST: usize = 1024 * 1024;
