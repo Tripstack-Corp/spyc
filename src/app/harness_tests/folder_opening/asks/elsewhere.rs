@@ -39,7 +39,7 @@ fn a_key_left_out_shows_that_the_question_is_open() {
 
 /// The question is up, `ahead` typed before it came, and a frame has shown it. The user
 /// types on at once, or has read it (`late`).
-fn up_with(on: &mut Loop, ahead: &str, late: bool) {
+pub(super) fn up_with(on: &mut Loop, ahead: &str, late: bool) {
     two_of_one_name(on);
     let here = on.here.clone();
     assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
@@ -89,7 +89,8 @@ fn a_key_that_opens_a_prompt_is_a_no_and_opens_it() {
     }
 }
 
-/// `^a j` goes to the pane, whichever of its keys the question came before, and says no.
+/// `^a j` goes to the pane and says no. If the question came between its keys and was read,
+/// the `j` is an answer and no more.
 #[test]
 fn a_chord_that_goes_to_the_pane_is_a_no_and_goes_there() {
     for (ahead, late) in [("", false), ("", true), ("^a", false), ("^a", true)] {
@@ -103,7 +104,8 @@ fn a_chord_that_goes_to_the_pane_is_a_no_and_goes_there() {
             }
             on.keys("j");
             assert_eq!(question(on), None, "{how}");
-            assert!(on.app.state.pane_focused(), "{how}: not in the pane");
+            let goes = ahead.is_empty() || !late;
+            assert_eq!(on.app.state.pane_focused(), goes, "{how}");
         });
     }
 }

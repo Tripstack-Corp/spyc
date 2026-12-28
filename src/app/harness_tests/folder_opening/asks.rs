@@ -8,6 +8,7 @@ use crate::app::file_ops::FileOutcome;
 use std::sync::atomic::Ordering;
 
 mod elsewhere;
+mod once_read;
 
 /// The files and links under `at`, each with what it holds and its inode, sorted.
 fn all_in(at: &Path) -> Vec<(PathBuf, String, u64)> {
