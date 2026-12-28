@@ -446,7 +446,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/fs/finder.rs",
-        "find_paths",
+        "find_paths_in",
         false,
         "walks the tree to find paths: it reads, and writes nothing",
     ),
@@ -458,7 +458,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/fs/grep.rs",
-        "search_to_vec",
+        "search_to_vec_in",
         false,
         "searches file contents: it reads, and writes nothing",
     ),
