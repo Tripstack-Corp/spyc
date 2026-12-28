@@ -117,7 +117,8 @@ which project the file is for:
 - **spyc can't tell:** your `~/.spycrc.toml` and the repo's file apply, but the
   repo can't turn off the question before a delete (`[delete] confirm = false`).
   A `config:` message names the broken file. If spyc can't list the `projects`
-  folder at all, it says the same of `projects/*.toml`.
+  folder at all, it says the same of `projects/*.toml`. So it does of a
+  `~/.spycrc.toml` that it can't get at, such as a link that leads nowhere.
 
 If a second file is for this project and has no such mistake, spyc uses that one.
 The repo still can't turn off the question until you mend the broken file.
@@ -130,6 +131,9 @@ When a file of yours breaks while spyc is running, spyc asks before a delete aga
 If the question was off until then, a `config error` message says `deletes ask again`. If
 you turned it off yourself, in `~/.spycrc.toml` or in this project's file, it stays off as
 long as spyc can read that file. Once you mend the broken file, spyc goes by your files as before.
+
+While spyc is running, this project's file also counts as broken if you edit it so that its
+`home` is missing, isn't an absolute path or isn't there. To stop using the file, delete it.
 
 `:project config` opens the broken file. `:project name` refuses until you mend it.
 

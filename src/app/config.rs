@@ -429,8 +429,9 @@ impl App {
 }
 
 /// `project`'s config as the files have it now, `files` the user's own for
-/// projects. The one its config came from, broken since, can't say whose it is:
-/// it is still this project's, and fails the read, unless another names it.
+/// projects. The one its config came from, broken since or with no usable `home`,
+/// can't say whose it is: it is still this project's, and fails the read, unless
+/// another names it.
 ///
 /// The project rc is read from its **start dir**, not the directory the user
 /// has browsed into (`listing.dir`): otherwise `^R` while sitting in a hostile
@@ -442,12 +443,12 @@ fn read_config(
     project: &super::state::Project,
     files: &[crate::config::project_file::Entry],
 ) -> Result<Config, Unread> {
-    use crate::config::project_file::{broken, find};
+    use crate::config::project_file::{find, lost};
     let inputs = project.config_inputs();
     let moved = project.config_key.as_ref().is_some_and(|k| *k != inputs);
     let (start_dir, anchor) = inputs;
     let own = project.config.project.as_ref().filter(|_| !moved);
-    let read = match own.and_then(|own| broken(files, &own.path)) {
+    let read = match own.and_then(|own| lost(files, &own.path, &anchor)) {
         Some(why) if find(files, &anchor).0.is_none() => Err(anyhow::anyhow!("{why}")),
         _ => Config::load_for_project(&start_dir, &anchor, files),
     };

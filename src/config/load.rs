@@ -59,6 +59,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
         )
 }
 
+fn read(path: &Path) -> anyhow::Result<String> {
+    std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))
+}
+
 /// Where a project's config is looked for besides its own directory. The loop
 /// says, and a worker reads.
 #[derive(Debug)]
@@ -137,16 +141,18 @@ impl Config {
         }
         let file = found.file;
         let user = home.map(|h| h.join(".spycrc.toml"));
-        // One that can't be read is said as it is loaded.
-        let own = file
+        // Read once, before the repo's: one that has gone since it was listed fails the load,
+        // and what is mistyped is of the text that counts.
+        let own = file.map(|f| read(&f.path).map(|text| (f, text)));
+        let own = own.transpose()?;
+        let mistyped = own
             .as_ref()
-            .and_then(|f| std::fs::read_to_string(&f.path).ok());
-        let mistyped = own.map_or_default(|text| lenient::left_out_of(&text));
+            .map_or_default(|(_, text)| lenient::left_out_of(text));
         let repo = start_dir.join(".spycrc.toml");
         let mut cfg = Self::load_layered_but(user.as_deref(), &repo, &mistyped, found.in_doubt)?;
         cfg.warnings.extend(found.warnings);
-        if let Some(file) = file {
-            cfg.load_file(&file.path, Trust::Trusted, true, &[])?;
+        if let Some((file, text)) = own {
+            cfg.load_text(&text, &file.path, Trust::Trusted, true, &[])?;
             cfg.project = Some(file);
         }
         Ok(cfg)
@@ -196,7 +202,8 @@ impl Config {
         let wrong = found.file.is_some_and(|own| !loads(&own.path));
         // The one this config came from may no longer say whose it is.
         let kept = self.project.as_ref();
-        let kept = kept.is_some_and(|own| super::project_file::broken(files, &own.path).is_some());
+        let lost = |path: &Path| super::project_file::lost(files, path, anchor).is_some();
+        let kept = kept.is_some_and(|own| lost(&own.path));
         users.delete.confirm && (self.delete.off_by_repo || found.in_doubt || wrong || kept)
     }
 
@@ -222,17 +229,25 @@ impl Config {
     }
 
     /// [`Self::load_layered`], without the settings of the repo's file at the paths `but`.
-    /// `in_doubt`, that file can't turn the question before a delete off either.
+    /// `in_doubt`, that file can't turn the question before a delete off either, nor can it
+    /// where `user` is out of reach.
     fn load_layered_but(
         user: Option<&Path>,
         project: &Path,
         but: &[Vec<String>],
-        in_doubt: bool,
+        mut in_doubt: bool,
     ) -> anyhow::Result<Self> {
+        use super::project_file::{KEPT_ON, out_of_reach};
         let mut cfg = Self::default();
         if let Some(u) = user {
             cfg.load_one(u, Trust::Trusted)?;
             cfg.pane.agent_hud_home = cfg.pane.agent_hud;
+            if let Some(why) = out_of_reach(u) {
+                in_doubt = true;
+                let at = crate::paths::display_tilde(u);
+                let said = format!("{at} is skipped: {KEPT_ON}: reading it: {why}");
+                cfg.warnings.push(said);
+            }
         }
         let asks = cfg.delete.confirm;
         if !user.is_some_and(|u| same_file(u, project)) {
@@ -295,14 +310,24 @@ impl Config {
         if !path.is_file() {
             return Ok(());
         }
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+        self.load_text(&read(path)?, path, trust, names_home, but)
+    }
+
+    /// [`Self::load_file`], for the one at `path` whose text is `text`.
+    fn load_text(
+        &mut self,
+        text: &str,
+        path: &Path,
+        trust: Trust,
+        names_home: bool,
+        but: &[Vec<String>],
+    ) -> anyhow::Result<()> {
         let Parsed {
             mut file,
             bindings,
             unknown,
             mistakes,
-        } = lenient::parse(&text, but)
+        } = lenient::parse(text, but)
             .map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
         if trust == Trust::Trusted
             && let Some(wrong) = mistakes.iter().find(|m| m.at == "pane.agent_hud")

@@ -13,7 +13,9 @@
 //! `home` in it can still be read and is this one, or can't and the file has the name of
 //! the project's folder. One that names another home is that project's. Any other may be
 //! this project's. So may one whose link leads nowhere, any in a directory that can't be
-//! listed, and one that is TOML with the name of the project's folder and no usable `home`.
+//! listed or whose files can't be looked at, and one that is TOML with the name of the
+//! project's folder and no usable `home`. As spyc runs, the one that a project's config came
+//! from is still that project's once its `home` is none ([`lost`]).
 
 use std::path::{Path, PathBuf};
 
@@ -93,7 +95,10 @@ pub fn scan_dir(dir: &Path) -> Vec<Entry> {
             }];
         }
     };
-    paths.retain(|p| p.extension().is_some_and(|x| x == "toml") && is_file_or_was(p));
+    paths.retain(|p| {
+        let is_toml = p.extension().is_some_and(|x| x == "toml");
+        is_toml && (p.is_file() || out_of_reach(p).is_some())
+    });
     paths.sort();
     paths
         .into_iter()
@@ -116,9 +121,11 @@ fn leads_nowhere(path: &Path) -> bool {
     path.ancestors().any(|at| at.is_symlink() && !at.exists())
 }
 
-/// Whether `path` is a file, or a link that may have led to one.
-fn is_file_or_was(path: &Path) -> bool {
-    path.is_file() || path.is_symlink() && !path.exists()
+/// Why it can't be told what is at `path`, though something may be: a link on the way leads
+/// nowhere, or a folder on it is closed. `None` where nothing is.
+pub(super) fn out_of_reach(path: &Path) -> Option<std::io::Error> {
+    let why = std::fs::metadata(path).err()?;
+    (why.kind() != std::io::ErrorKind::NotFound || leads_nowhere(path)).then_some(why)
 }
 
 /// Just the `home` key: the rest of the file is read by the load proper.
@@ -245,7 +252,7 @@ fn whose(entry: &Entry, home: Option<&Path>, anchor: &Path, own_name: Option<&st
 
 /// What a file in doubt changes. It stands before the reason, which a row of 80 columns
 /// may have no room for.
-const KEPT_ON: &str = "a repo can't turn off `[delete] confirm`";
+pub(super) const KEPT_ON: &str = "a repo can't turn off `[delete] confirm`";
 
 /// The file in `entries` that names `anchor`, and what this project's load
 /// should warn about. Of several naming it, the first by name applies.
@@ -313,13 +320,17 @@ pub fn look(entries: &[Entry], anchor: &Path) -> Found {
     }
 }
 
-/// What is wrong with the file at `path`, one of `entries`, when it is broken.
-pub fn broken(entries: &[Entry], path: &Path) -> Option<String> {
+/// What is wrong with the file at `path`, one of `entries`, which was the own one of the
+/// project at `anchor`, when it can't say any more whose it is: it is broken, or its `home`
+/// is none, or isn't there while the project is.
+pub fn lost(entries: &[Entry], path: &Path, anchor: &Path) -> Option<String> {
     let entry = entries.iter().find(|e| e.path == path)?;
-    match &entry.named {
-        Named::Broken { why, .. } => Some(format!("{}: {why}", entry.name())),
-        _ => None,
-    }
+    let why = match &entry.named {
+        Named::Broken { why, .. } | Named::Bad(why) => why.as_str(),
+        Named::Gone if anchor.exists() => "its `home` isn't there",
+        Named::Gone | Named::Home(_) => return None,
+    };
+    Some(format!("{}: {why}", entry.name()))
 }
 
 /// Whether the one of `entries` that names `home` has an `agent_hud` too, as
