@@ -693,17 +693,17 @@ fn remove_inner_with(
     // SAFETY: refuse a dirty worktree (uncommitted or untracked changes),
     // matching `git worktree remove` — unless the caller forces (safe-remove,
     // which archived the dirt first). An empty status Vec is clean.
-    if !force_dirty {
-        match crate::git::status::repo_status(path) {
-            Some(entries) if !entries.is_empty() => {
-                return Err(std::io::Error::other(
-                    "worktree contains modified or untracked files, use --force to delete it",
-                ));
-            }
-            // `None` = couldn't open it as a repo; fall through to removal (the
-            // gitfile resolved an admin dir, so it is a worktree — a status
-            // failure shouldn't strand the user with an un-removable worktree).
-            _ => {}
+    // One that can't be opened as a repository goes: the gitfile resolved an
+    // admin dir, so it is a worktree, and the user isn't stranded with it. A
+    // look that began and didn't end may have missed a change.
+    if !force_dirty && let Ok(repo) = crate::git::reach::Opened::own(path) {
+        let changed = crate::git::status::status_of(&repo).map_err(|e| {
+            std::io::Error::other(format!("can't tell whether the worktree is clean: {e:#}"))
+        })?;
+        if !changed.is_empty() {
+            return Err(std::io::Error::other(
+                "worktree contains modified or untracked files, use --force to delete it",
+            ));
         }
     }
 
