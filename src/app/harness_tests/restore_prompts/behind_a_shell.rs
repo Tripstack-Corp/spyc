@@ -1,6 +1,6 @@
-//! An agent given its prompt behind `cd x &&` or `sh -c` (#2787): the command
-//! doesn't begin with it, and a restore sends its prompt again no more than
-//! it does one's whose command does.
+//! An agent given its prompt behind `sh -c`, a pipe or `cd x &&` (#2787): the
+//! command doesn't begin with it, and a restore sends its prompt again no more
+//! than it does one's whose command does.
 
 use super::*;
 use crate::app::{Mode, PromptKind};
@@ -31,9 +31,9 @@ fn press(app: &mut App, code: KeyCode) {
 
 fn behind(dir: &Path, program: &str) -> [String; 3] {
     [
-        format!("cd {} && {program} \"fix the tests\"", dir.display()),
         format!("sh -c '{program} \"fix the tests\"'"),
         format!("echo fix the tests | {program} -p"),
+        format!("cd {} && {program} \"fix the tests\"", dir.display()),
     ]
 }
 
@@ -47,21 +47,27 @@ fn asks_to_start(app: &App) -> Option<String> {
 
 #[test]
 fn a_restore_sends_no_prompt_again_to_an_agent_behind_a_shell() {
-    with_a_claude(|dir, program| {
-        for command in behind(dir, program) {
+    let mut sent = Vec::new();
+    for n in 0..3 {
+        with_a_claude(|dir, program| {
+            let command = behind(dir, program)[n].clone();
             let mut app = restored(dir, std::slice::from_ref(&command));
-            assert!(
-                unstarted(&mut app, 0),
-                "{command}: started with {:?}",
-                agent_argv(dir, "claude")
-            );
+            if !unstarted(&mut app, 0) {
+                // A pane's shell `exec`s the first program, here `cd`, so
+                // nothing after `&&` runs.
+                let ran = !command.starts_with("cd ");
+                let argv = ran.then(|| agent_argv(dir, "claude"));
+                sent.push(format!("{command}: started, the agent with {argv:?}"));
+                return;
+            }
             super::super::jar_start::shows(&mut app, "wasn't started");
             let again = saved_at(&mut app, 0);
             assert_eq!(again.command, command);
             let app = &mut restored(dir, &[again.command]);
             assert!(unstarted(app, 0), "{command}: held again");
-        }
-    });
+        });
+    }
+    assert!(sent.is_empty(), "{sent:#?}");
 }
 
 /// The same with no prompt starts, and so does what only names an agent.
@@ -85,9 +91,8 @@ fn a_command_that_gives_an_agent_no_prompt_starts_again() {
 #[test]
 fn a_restart_of_a_tab_held_for_its_prompt_asks_first() {
     with_a_claude(|dir, program| {
-        let mut commands = behind(dir, program).to_vec();
-        commands.truncate(1);
-        commands.push(format!("{program} \"fix the tests\""));
+        let [behind_sh, ..] = behind(dir, program);
+        let commands = [behind_sh, format!("{program} \"fix the tests\"")];
         for (i, command) in commands.iter().enumerate() {
             let mut saved = agent_tab(dir, ["other", "claude"][i], command);
             saved.cwd = dir.to_path_buf();

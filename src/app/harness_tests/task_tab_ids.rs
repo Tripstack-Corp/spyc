@@ -72,7 +72,7 @@ fn a_tab_that_was_a_task_for_a_while_gets_its_agents_reports_and_claims() {
         assert!(message.contains("\"pane\":true"), "{message}");
         // Closed, it holds no claim, as any tab.
         app.close_active_tab_now();
-        assert!(app.state.scope_registry.is_empty());
+        assert_eq!(app.state.scope_registry.len(), 0);
     });
 }
 
@@ -139,6 +139,6 @@ fn the_claims_of_an_agent_that_ends_as_a_task_end_too() {
             app.drain_background_tasks();
             app.runtime.background_tasks.running_count() == 0
         });
-        assert!(app.state.scope_registry.is_empty());
+        assert_eq!(app.state.scope_registry.len(), 0);
     });
 }
