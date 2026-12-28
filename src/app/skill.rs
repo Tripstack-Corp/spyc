@@ -434,7 +434,7 @@ mod tests {
                 written("the edited file, written again");
                 assert_eq!(
                     app.flash_text(),
-                    Some("spyc skill updated for claude + agy (`:skill` to manage)")
+                    Some("spyc skill updated for claude + agy; `:graveyard` has your old copy")
                 );
             });
         });
@@ -673,6 +673,121 @@ mod tests {
                 left == "my git notes" || buried,
                 "the user's words are gone, and it said: {said}"
             );
+        });
+    }
+
+    /// A `y` to the startup offer that names edits, and the message it left.
+    fn yes_over_edits(app: &mut App) -> String {
+        app.state.flash = None;
+        app.state.mode = Mode::Prompting(Prompt::simple(
+            PromptKind::SkillUpdate {
+                fingerprint: "f".into(),
+                overwrites_edits: true,
+            },
+            "Update it?".to_string(),
+        ));
+        let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        let _ = app.handle_key(y).unwrap();
+        app.finish_skill_work("quit");
+        app.flash_text().unwrap_or_default().to_string()
+    }
+
+    /// All there is under `dir`, no link followed: a file's text, where a link
+    /// leads, and nothing for a folder.
+    fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, String> {
+        let mut all = std::collections::BTreeMap::new();
+        let mut folders = vec![dir.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let at = entry.unwrap().path();
+                let holds = if at.is_symlink() {
+                    std::fs::read_link(&at).unwrap().display().to_string()
+                } else if at.is_dir() {
+                    folders.push(at.clone());
+                    String::new()
+                } else {
+                    std::fs::read_to_string(&at).unwrap()
+                };
+                all.insert(at, holds);
+            }
+        }
+        all
+    }
+
+    /// Where a folder spyc writes in is a link, neither form of `replace` nor
+    /// the `y` that names edits changes anything, the other agents' copies
+    /// included, and each names the link. The graveyard would hold the link
+    /// alone, not what it leads to.
+    #[test]
+    fn a_linked_folder_in_the_copy_is_named_and_nothing_is_changed() {
+        use crate::state::graveyard::Graveyard;
+        type Do = fn(&mut App) -> String;
+        let ways: [(&str, Do); 3] = [
+            ("replace agy", |app| done_by(app, "update replace agy")),
+            ("replace", |app| done_by(app, "update replace")),
+            ("y", yes_over_edits),
+        ];
+        // To a folder beside the copy, to nothing, back into the copy, to itself.
+        for to in ["../dotfiles", "../nowhere", ".", "references"] {
+            for whole_is_a_link in [false, true] {
+                for (way, ask) in ways {
+                    with_skills(|app, skills| {
+                        done_by(app, "update");
+                        // The copy written before it has something to be done too.
+                        std::fs::remove_file(skills.join("claude/SKILL.md")).unwrap();
+                        let mut dir = skills.join("agy");
+                        if whole_is_a_link {
+                            let real = skills.join("real");
+                            std::fs::rename(&dir, &real).unwrap();
+                            std::os::unix::fs::symlink(&real, &dir).unwrap();
+                            dir = real;
+                        }
+                        let dotfiles = skills.join("dotfiles");
+                        std::fs::create_dir_all(&dotfiles).unwrap();
+                        std::fs::write(dotfiles.join("git.md"), "my git notes").unwrap();
+                        std::fs::write(dir.join("SKILL.md"), "my words").unwrap();
+                        std::fs::remove_dir_all(dir.join("references")).unwrap();
+                        std::os::unix::fs::symlink(to, dir.join("references")).unwrap();
+
+                        let before = tree(skills);
+                        let said = ask(app);
+                        let case = format!("{way}, a link to {to}, {whole_is_a_link}: {said}");
+                        assert_eq!(tree(skills), before, "{case}");
+                        assert!(said.contains("agy/references is a link"), "{case}");
+                        assert!(Graveyard::load().entries.is_empty(), "{case}");
+                    });
+                }
+            }
+        }
+    }
+
+    /// A link in a folder of the copy that spyc writes nothing through, two
+    /// levels down, stops no `replace`, and what it leads to stays.
+    #[test]
+    fn a_linked_folder_spyc_writes_nothing_in_stays() {
+        with_skills(|app, skills| {
+            let dir = write_own(skills, "claude");
+            let dotfiles = write_own(skills, "dotfiles");
+            std::fs::create_dir_all(dir.join("references")).unwrap();
+            let link = dir.join("references/mine");
+            std::os::unix::fs::symlink(&dotfiles, &link).unwrap();
+            let before = tree(&dotfiles);
+            let said = done_by(app, "update replace claude");
+            assert!(said.contains("replaced your copy"), "{said}");
+            assert_eq!(std::fs::read_link(&link).unwrap(), dotfiles);
+            assert_eq!(tree(&dotfiles), before);
+        });
+    }
+
+    /// An agent's name is taken in any letter case.
+    #[test]
+    fn replace_takes_an_agents_name_in_any_case() {
+        with_skills(|app, skills| {
+            for name in ["Claude", "CLAUDE"] {
+                write_own(skills, "claude");
+                let said = done_by(app, &format!("update replace {name}"));
+                assert!(said.contains("replaced your copy"), "{name}: {said}");
+            }
         });
     }
 
