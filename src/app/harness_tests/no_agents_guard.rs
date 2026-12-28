@@ -26,14 +26,18 @@ struct Ran {
 fn run(case: &str) -> Ran {
     let dir = tempfile::tempdir().expect("a directory");
     let reached = dir.path().join("reached");
-    let users = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/no-agents/users");
-    let mut path = vec![users];
-    path.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(std::path::PathBuf::from));
-    let mut command = std::process::Command::new(std::env::current_exe().expect("this binary"));
+    // Without what this test's process tells its own programs, so the case's
+    // process keeps a record of its own, as one `cargo` starts does.
+    let mut command = std::process::Command::new("/usr/bin/env");
     command
+        .args(["-u", "SPYC_TEST_AGENT_RECORD", "-u", "SPYC_TEST_NAME"])
+        .arg(std::env::current_exe().expect("this binary"))
         .args(["--exact", "--ignored", "--nocapture"])
-        .arg(format!("{}::{case}", module_path!().split_once("::").expect("a path").1))
-        .env("PATH", std::env::join_paths(path).expect("a PATH"))
+        .arg(format!(
+            "{}::{case}",
+            module_path!().split_once("::").expect("a path").1
+        ))
+        .env("PATH", users_path())
         .env(CASE, "1")
         .env(REACHED, &reached);
     let out = crate::test_jars::in_this_slot(&mut command)
@@ -44,7 +48,10 @@ fn run(case: &str) -> Ran {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(said.contains("running 1 test"), "premise: the case ran: {said}");
+    assert!(
+        said.contains("running 1 test"),
+        "premise: the case ran: {said}"
+    );
     Ran {
         passed: out.status.success(),
         said,
@@ -54,7 +61,7 @@ fn run(case: &str) -> Ran {
 
 /// An app whose tab runs `command` in a stand-in jar, waited for until the
 /// program has ended.
-fn a_tab_runs(command: &str) {
+fn a_tab_runs(command: &str, first: impl FnOnce(&mut App)) {
     if std::env::var_os(CASE).is_none() {
         return;
     }
@@ -62,7 +69,12 @@ fn a_tab_runs(command: &str) {
     let dir = std::fs::canonicalize(jars.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
         let mut app = App::test_app_in_jars(dir.clone(), &jars);
-        assert!(app.open_landed_tab_in(command, &dir), "{:?}", app.flash_text());
+        first(&mut app);
+        assert!(
+            app.open_landed_tab_in(command, &dir),
+            "{:?}",
+            app.flash_text()
+        );
         crate::patience::until(
             "the tab's program to end",
             std::time::Duration::from_millis(20),
@@ -75,20 +87,24 @@ fn a_tab_runs(command: &str) {
     });
 }
 
-#[test]
-#[ignore = "a case of a_tab_that_runs_claude_fails_its_test_by_name"]
-fn case_claude() {
-    a_tab_runs("claude --resume");
+/// The user's folder on [`run`]'s `PATH`, and a `PATH` that starts with it.
+fn users() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/no-agents/users")
 }
 
-/// A harness tab that runs `claude` with no stand-in of its own.
-#[test]
-fn a_tab_that_runs_claude_fails_its_test_by_name() {
-    let ran = run("case_claude");
+fn users_path() -> String {
+    format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", users().display())
+}
+
+/// `case`, a test that starts `claude --resume`, fails by name, at once, and
+/// the user's `claude` never runs.
+fn fails_by_name(case: &str) {
+    let ran = run(case);
     assert_eq!(ran.reached, None, "the user's claude ran: {}", ran.said);
     assert!(!ran.passed, "the test passed: {}", ran.said);
+    let named = format!("no_agents_guard::{case} started claude --resume");
     assert!(
-        ran.said.contains("no_agents_guard::case_claude started claude --resume"),
+        ran.said.contains(&named),
         "the test and the agent aren't named: {}",
         ran.said
     );
@@ -97,4 +113,136 @@ fn a_tab_that_runs_claude_fails_its_test_by_name() {
         "it failed by a time limit: {}",
         ran.said
     );
+}
+
+#[test]
+#[ignore = "a case of a_tab_that_runs_claude_fails_its_test_by_name"]
+fn case_claude() {
+    a_tab_runs("claude --resume", |_| ());
+}
+
+/// A harness tab that runs `claude` with no stand-in of its own.
+#[test]
+fn a_tab_that_runs_claude_fails_its_test_by_name() {
+    fails_by_name("case_claude");
+}
+
+#[test]
+#[ignore = "a case of a_project_with_the_users_path_finds_no_agent"]
+fn case_projects_path() {
+    a_tab_runs("claude --resume", |app| {
+        app.dispatch_command(&format!("setenv PATH={}", users_path()));
+    });
+}
+
+/// The same in a project that sets the user's own `PATH`.
+#[test]
+fn a_project_with_the_users_path_finds_no_agent() {
+    fails_by_name("case_projects_path");
+}
+
+#[test]
+#[ignore = "a case of a_login_shell_finds_no_agent"]
+fn case_login_shell() {
+    a_tab_runs("zsh -l -i -c 'claude --resume; true'", |_| ());
+}
+
+/// The same behind a login shell, whose system start-up files put folders of
+/// their own first on `PATH` (macOS's `path_helper`).
+#[test]
+fn a_login_shell_finds_no_agent() {
+    if !crate::fork_lock::tool("zsh").is_absolute() {
+        eprintln!("not run: no zsh here");
+        return;
+    }
+    fails_by_name("case_login_shell");
+}
+
+#[test]
+#[ignore = "a case of an_agent_no_wait_sees_fails_the_run"]
+fn case_no_wait() {
+    if std::env::var_os(CASE).is_none() {
+        return;
+    }
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .env_clear()
+        .env(crate::test_jars::LIFELINE, "")
+        .env("PATH", users_path())
+        .args(["-c", "claude --resume"]);
+    assert!(!command.fork_status().expect("run sh").success());
+}
+
+/// A program a test starts itself, its environment cleared and the user's
+/// `PATH` given, in a test that ends without another wait.
+#[test]
+fn an_agent_no_wait_sees_fails_the_run() {
+    fails_by_name("case_no_wait");
+}
+
+/// A stand-in a test made is found before the refusing one, and that one before
+/// a folder of the user's; a `PATH` of a test's folders alone gets none.
+#[test]
+fn a_tests_own_stand_in_comes_first() {
+    use crate::fork_lock::no_agents::{folder, guarded};
+    let own = tempfile::tempdir().expect("a directory");
+    let (own, ours) = (own.path().display().to_string(), folder());
+    let ours = ours.display();
+    let with = |path: &str| guarded(path.as_ref()).into_string().expect("a PATH");
+    let users = users_path();
+    assert_eq!(
+        with(&format!("{own}:{users}")),
+        format!("{own}:{ours}:{users}")
+    );
+    assert_eq!(
+        with(&format!("{own}:{ours}:{users}")),
+        format!("{own}:{ours}:{users}")
+    );
+    assert_eq!(with(&own), own);
+}
+
+/// Each agent spyc hosts has a refusing one.
+#[test]
+fn every_agent_spyc_hosts_is_refused() {
+    let agents: Vec<_> = crate::agent::REGISTRY
+        .iter()
+        .map(|agent| agent.binary())
+        .collect();
+    assert!(agents.len() >= 4, "premise: the agents: {agents:?}");
+    for agent in agents {
+        let refusing = crate::fork_lock::tool(agent);
+        assert_eq!(
+            refusing,
+            crate::fork_lock::no_agents::folder().join(agent),
+            "a test finds another {agent}: add it to tests/no-agents/bin"
+        );
+        assert!(refusing.is_file(), "{agent}");
+    }
+}
+
+/// A test crate without `fork_lock` has no refusing agents, so it may start
+/// nothing, itself or through spyc.
+#[test]
+fn a_test_crate_without_the_lock_starts_nothing() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut with = 0;
+    for entry in std::fs::read_dir(tests).expect("tests/").flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a test crate");
+        if text.contains("fork_lock.rs") {
+            with += 1;
+            continue;
+        }
+        for start in ["Command", "CARGO_BIN_EXE", "portable_pty", "spawn("] {
+            assert!(
+                !text.contains(start),
+                "{} has `{start}` and doesn't include src/fork_lock.rs",
+                path.display()
+            );
+        }
+    }
+    assert!(with > 10, "premise: the test crates are read: {with}");
 }

@@ -1080,9 +1080,11 @@ fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
             !read_zdotdir.exists(),
             "a program the copy started read the ZDOTDIR the project saved"
         );
+        // Every program of this process has the tests' own `ZDOTDIR`.
+        let ours = crate::fork_lock::no_agents::zsh_files();
         assert_eq!(
             std::fs::read_to_string(&seen).expect("read what the agent saw"),
-            "||\n",
+            format!("|{}|\n", ours.display()),
             "the copy's agent got a variable the project saved where it ran"
         );
     });

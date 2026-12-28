@@ -52,6 +52,11 @@
     reason = "each test crate that includes this file uses only part of it"
 )]
 
+// By its path, as a test crate that includes this file by one looks beside it.
+#[cfg(test)]
+#[path = "no_agents.rs"]
+pub mod no_agents;
+
 #[cfg(test)]
 use std::io;
 #[cfg(test)]
@@ -229,8 +234,9 @@ pub fn pty_command(program: impl AsRef<std::ffi::OsStr>) -> portable_pty::Comman
 #[cfg(test)]
 pub fn spawn_on(
     slave: &dyn portable_pty::SlavePty,
-    command: portable_pty::CommandBuilder,
+    mut command: portable_pty::CommandBuilder,
 ) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    no_agents::told_on_a_terminal(&mut command);
     let _one = lookups();
     forking(|| slave.spawn_command(command))
 }
@@ -254,12 +260,14 @@ pub trait Fork {
 #[cfg(test)]
 impl Fork for std::process::Command {
     fn fork_spawn(&mut self) -> io::Result<std::process::Child> {
+        no_agents::told(self);
         forking(|| self.spawn())
     }
 
     /// Only the start holds the lock: std's `status` is a `spawn` and a
     /// wait, with the same streams.
     fn fork_status(&mut self) -> io::Result<std::process::ExitStatus> {
+        no_agents::told(self);
         forking(|| self.spawn())?.wait()
     }
 
@@ -272,6 +280,7 @@ impl Fork for std::process::Command {
         self.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        no_agents::told(self);
         forking(|| self.spawn())?.wait_with_output()
     }
 }

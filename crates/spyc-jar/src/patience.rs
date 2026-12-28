@@ -18,6 +18,7 @@ mod sampler;
 
 pub use sampler::install_hang_sampler;
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// How long a wait for a state goes on before the test is taken for hung: a
@@ -27,6 +28,16 @@ pub const HANG_GUARD: Duration = Duration::from_secs(120);
 
 /// How often a wait that goes on says so, on standard error.
 pub const SAY_EVERY: Duration = Duration::from_secs(10);
+
+/// What each wait calls every time round it.
+static EACH_TICK: OnceLock<fn()> = OnceLock::new();
+
+/// Have every wait in this process call `look` each time round it, before it
+/// looks at the clock: `look` panics to fail the test that waits. Only the
+/// first given is kept.
+pub fn on_each_tick(look: fn()) {
+    let _ = EACH_TICK.set(look);
+}
 
 /// One wait for a state: [`Patience::tick`] once each time round it.
 pub struct Patience {
@@ -56,6 +67,9 @@ impl Patience {
     /// Once each time round the wait. `seen` says what has been seen so far,
     /// for the hang guard's message; it is called only then.
     pub fn tick(&mut self, seen: impl FnOnce() -> String) {
+        if let Some(look) = EACH_TICK.get() {
+            look();
+        }
         let waited = self.since.elapsed();
         // A guard of a test's own is that test's subject, not a hang.
         if waited >= self.guard && self.guard != HANG_GUARD {

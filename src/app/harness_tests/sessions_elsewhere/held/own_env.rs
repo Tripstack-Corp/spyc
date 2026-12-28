@@ -81,7 +81,9 @@ pub(super) fn ran_a_line(app: &mut App, idx: usize) {
 /// files after it: Ubuntu's `/etc/zsh/zshrc` runs `compinit`, which asks
 /// what to do when others can write a directory on its `fpath`, and takes
 /// the first key of the line a test types. A `HOME` or `ZDOTDIR` from
-/// elsewhere is left as it came.
+/// elsewhere is left as it came. The `ZDOTDIR` each test process has
+/// (`no_agents`) counts as none: with it, a `HOME` from elsewhere would never
+/// be read, and no test would see one.
 pub(super) fn this_machines(here: &Path, name: &str, real: &str) -> PathBuf {
     let own = std::env::var("HOME").unwrap_or_default();
     let zdotdir = here.join("own-zdotdir");
@@ -91,8 +93,9 @@ pub(super) fn this_machines(here: &Path, name: &str, real: &str) -> PathBuf {
     prog(
         &shell,
         &format!(
-            "if [ -z \"${{ZDOTDIR+x}}\" ] && [ \"$HOME\" = '{own}' ]; then ZDOTDIR='{}'; export ZDOTDIR; fi\nexec {real}{norc} \"$@\"",
-            zdotdir.display()
+            "[ \"${{ZDOTDIR-}}\" != '{tests}' ] || unset ZDOTDIR\nif [ -z \"${{ZDOTDIR+x}}\" ] && [ \"$HOME\" = '{own}' ]; then ZDOTDIR='{}'; export ZDOTDIR; fi\nexec {real}{norc} \"$@\"",
+            zdotdir.display(),
+            tests = crate::fork_lock::no_agents::zsh_files().display()
         ),
     );
     shell

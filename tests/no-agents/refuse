@@ -1,0 +1,10 @@
+#!/bin/sh
+# Every agent, as a test finds it on PATH (`src/no_agents.rs`): it starts
+# nothing, writes who started it to the test process's record, and fails.
+agent=${0##*/}
+echo "$agent: no test starts an agent but a stand-in of its own (src/no_agents.rs)" >&2
+if [ -n "${SPYC_TEST_AGENT_RECORD:-}" ]; then
+  line=$(printf '%s\t%s %s, in %s' "${SPYC_TEST_NAME:-}" "$agent" "$*" "$PWD" | /usr/bin/tr '\n' ' ')
+  printf '%s\n' "$line" >> "$SPYC_TEST_AGENT_RECORD"
+fi
+exit 97
