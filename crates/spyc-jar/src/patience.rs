@@ -29,7 +29,7 @@ pub const HANG_GUARD: Duration = Duration::from_secs(120);
 /// How often a wait that goes on says so, on standard error.
 pub const SAY_EVERY: Duration = Duration::from_secs(10);
 
-/// What each wait calls every time round it.
+/// What each wait calls every time round it, and [`until`] as it ends.
 static EACH_TICK: OnceLock<fn()> = OnceLock::new();
 
 /// Have every wait in this process call `look` each time round it, before it
@@ -37,6 +37,12 @@ static EACH_TICK: OnceLock<fn()> = OnceLock::new();
 /// first given is kept.
 pub fn on_each_tick(look: fn()) {
     let _ = EACH_TICK.set(look);
+}
+
+fn look() {
+    if let Some(look) = EACH_TICK.get() {
+        look();
+    }
 }
 
 /// One wait for a state: [`Patience::tick`] once each time round it.
@@ -67,9 +73,7 @@ impl Patience {
     /// Once each time round the wait. `seen` says what has been seen so far,
     /// for the hang guard's message; it is called only then.
     pub fn tick(&mut self, seen: impl FnOnce() -> String) {
-        if let Some(look) = EACH_TICK.get() {
-            look();
-        }
+        look();
         let waited = self.since.elapsed();
         // A guard of a test's own is that test's subject, not a hang.
         if waited >= self.guard && self.guard != HANG_GUARD {
@@ -107,4 +111,6 @@ pub fn until_seen(
         patience.tick(&seen);
         std::thread::sleep(every);
     }
+    // What ended the wait can be what the look is for.
+    look();
 }
