@@ -741,8 +741,8 @@ The first `^d` asks (`[y/N]`) when it would lose something. Once spyc is in its 
 it loses none of this and doesn't ask.
 
 - **An archive has pending changes.** Answer no, and `:archive write` keeps them.
-- **A copy, a move or other work on files is still running.** It would be cut short.
-  Answer no, and detach once it is done.
+- **A copy, a move or other work on files is still running, or a Lua script is.** It would
+  be cut short. Answer no, and detach once it is done.
 - **A program hasn't read all of a long paste.** spyc names the tab. After a yes, the
   program has up to 40 seconds to read the rest. spyc leaves one that reads nothing
   after 2 seconds, and may leave a slow one, such as a shell that runs the commands you
@@ -1120,10 +1120,10 @@ background tasks and a running `!` command.
   any other key stays.
 
 While something would end, they warn you, and say that `^d` detaches and keeps
-everything running when it would. They also warn you while a copy, a move or other work
-on files is running, since it would be cut short, and while an editor is open. If an
-archive has pending changes, the warning names those instead of the open editor and the
-running programs.
+everything running when it would. They also warn you while a copy, a move, other work on
+files or a Lua script is running, since it would be cut short, and while an editor is
+open. If an archive has pending changes, the warning names those instead of the open
+editor and the running programs.
 
 spyc asks each program to end, and kills it if it hasn't after a moment. It does the
 same for a program that is still starting or being taken back, and says so on the
@@ -1139,8 +1139,8 @@ If there are several, it asks which, and lists those open in another terminal to
 - It lists the tabs and tasks that will end, and the archives whose pending changes will
   be lost, then asks. Only a yes ends the session. An archive that changed after the
   question is kept ([Archives](archives.md)).
-- **It doesn't warn you about a copy, a move or other work on files that is still
-  running,** which it cuts short, or about an open editor.
+- **It doesn't warn you about a copy, a move, other work on files or a Lua script that is
+  still running,** which it cuts short, or about an open editor.
 - With `-y` it doesn't ask, and says afterwards which changes it dropped. With several
   sessions, give the name too, or it still asks which.
 - It refuses inside spyc, in a pane or in a shell that spyc started. Use a terminal

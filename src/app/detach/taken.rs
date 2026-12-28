@@ -62,7 +62,7 @@ impl App {
         }
         (self.cant_be_taken_now())
             .or_else(|| self.unwritten_by_name())
-            .or_else(|| self.files_cut_short())
+            .or_else(|| self.work_cut_short())
             .or_else(|| self.unread_or_unsaid())
     }
 

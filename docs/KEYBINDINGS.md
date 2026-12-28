@@ -506,6 +506,7 @@ short:
 - lines that spyc holds for a shell (`^a >`);
 - an open editor;
 - a copy or other work on files;
+- a Lua script;
 - changes to an archive that aren't written.
 
 If `^d` would keep them running, the question says so.

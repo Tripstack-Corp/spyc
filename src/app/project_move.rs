@@ -788,7 +788,7 @@ impl App {
         // No one need be at this spyc's terminal to answer a question.
         (self.closed_start_goes())
             .or_else(|| self.unwritten_archives())
-            .or_else(|| self.files_cut_short())
+            .or_else(|| self.work_cut_short())
             .or_else(|| self.unread_in_jars())
     }
 }
