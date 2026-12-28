@@ -90,8 +90,9 @@ fn shown(app: &App) -> Vec<Line<'static>> {
     pager(app).lines.iter().cloned().collect()
 }
 
-fn width(full: bool) -> usize {
-    let (cols, _) = crossterm::terminal::size().unwrap_or((80, 24));
+/// The body of a view in the window the app was last told of.
+fn width(app: &App, full: bool) -> usize {
+    let (cols, _) = app.view.term_size;
     let cols = if full {
         cols
     } else {
@@ -174,7 +175,7 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
             &highlight_diff(model),
             &theme,
             layout,
-            width(full),
+            width(app, full),
             opts,
         )
     };
@@ -193,18 +194,30 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
     }
 }
 
+/// The windows the random keys run in: the one at first, one a key makes and
+/// one each round ends in. Side-by-side rows differ in each.
+const WINDOWS: [u16; 3] = [80, 100, 120];
+
 /// Random keys while pieces land: the rows are at all times one layout's, whole
-/// and in order, and in the end they are what laying out at once gives.
+/// and in order, and in the end they are what laying out at once for the last
+/// window gives.
 #[test]
 fn check_view_3_random_keys_leave_the_view_whole() {
     with_repo(|app, root| {
         let kinds = [What::Diff, What::Show, What::Blame];
         let mut texts = std::collections::HashMap::new();
-        for (k, what) in kinds.into_iter().enumerate() {
-            for (split, full) in [(true, true), (true, false), (false, true), (false, false)] {
-                let rows = plain(&whole(app, root, what, split, full));
-                texts.insert((k, split, full), rows);
+        for cols in WINDOWS.into_iter().rev() {
+            app.view.term_size = (cols, 30);
+            for (k, what) in kinds.into_iter().enumerate() {
+                for (split, full) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let rows = plain(&whole(app, root, what, split, full));
+                    texts.insert((k, split, full, cols), rows);
+                }
             }
+        }
+        for full in [true, false] {
+            let [a, b, c] = WINDOWS.map(|cols| &texts[&(0, true, full, cols)]);
+            assert!(a != b && b != c && a != c, "premise: a width tells");
         }
         let (mut steps, mut views) = (0, 0);
         for seed in 1..=60u64 {
@@ -241,7 +254,7 @@ fn check_view_3_random_keys_leave_the_view_whole() {
                             app.handle_key(key(c)).unwrap();
                         }
                     }
-                    'R' => app.handle_resize(90, 30),
+                    'R' => app.handle_resize(WINDOWS[1], 30),
                     // A theme change: the next layout takes it up.
                     'T' => app.view.theme = app.view.theme.toggled(),
                     // And another `[diff] intraline`.
@@ -270,11 +283,11 @@ fn check_view_3_random_keys_leave_the_view_whole() {
             if app.view.theme.mono {
                 app.view.theme = app.view.theme.toggled();
             }
-            app.handle_resize(91, 30);
+            app.handle_resize(WINDOWS[2], 30);
             finish(app);
             let now = shown(app);
             assert!(
-                plain(&now) == texts[&(k, split, full)],
+                plain(&now) == texts[&(k, split, full, WINDOWS[2])],
                 "seed {seed}: the text"
             );
             let want = whole(app, root, kinds[k], split, full);
