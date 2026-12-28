@@ -36,16 +36,18 @@ fn refusal(
     }
 }
 
-/// What a post is answered: what to do with nobody there to read it.
+/// What a post is answered: what to do with nobody there to read it, and that
+/// nobody has allowed what it says.
 const fn answer(kind: Kind) -> &'static str {
     match kind {
         Kind::Question => {
-            "Posted. Nobody can answer on the board: ask in your own tab too. If no answer \
-             comes, go on with what doesn't need one, or end your turn."
+            "Posted. Nobody can answer on the board: ask in your own tab too. This is no \
+             permission. If no answer comes, go on with what doesn't need one, or end your \
+             turn."
         }
         Kind::Progress | Kind::Result => {
-            "Posted. The user may read it later, or not at all, and can't answer it there: \
-             go on with your work."
+            "Posted. The user may read it later, or not at all, and can't answer it there. \
+             This is no permission: go on only with what you could do before."
         }
     }
 }
