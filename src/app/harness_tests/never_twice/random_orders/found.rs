@@ -210,6 +210,24 @@ fn broke_after(befalls: impl FnOnce(&Slot)) -> String {
     play(next).broke.map_or_default(|b| b.promise)
 }
 
+/// What is typed or pasted at a tab before its program can have it goes there in the
+/// end: a paste of lines at a tool that never asks for marks, and a line behind a
+/// `/resume` still to be typed, its jar taken back meanwhile.
+#[test]
+fn what_is_held_for_a_program_goes_to_it_in_the_end() {
+    holds(&[Hold, Open, Paste, Type, Release, Type]);
+    holds(&[OpenClaude, RestartStops, SpycKilled, Lapse, Type]);
+    holds(&[
+        OpenClaude,
+        RestartStops,
+        Hold,
+        SpycKilled,
+        Type,
+        Paste,
+        Release,
+    ]);
+}
+
 /// Such a claude is excused nothing else: not another's conversation, and not a
 /// second program beside it.
 #[test]

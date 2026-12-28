@@ -272,6 +272,14 @@ impl Pane {
         }
     }
 
+    /// The wait for a program to say how it wants what was typed early is over.
+    #[cfg(test)]
+    pub(crate) fn early_wait_ends(&mut self) {
+        if !self.resuming() {
+            self.early = None;
+        }
+    }
+
     /// Whether what is held waits for the tab's `/resume`.
     pub(super) fn resuming(&self) -> bool {
         self.early.is_some_and(|(_, early)| early.resuming)

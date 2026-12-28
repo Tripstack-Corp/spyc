@@ -140,6 +140,9 @@ pub(super) struct World {
     pub same: Option<Roll>,
     /// What a move typed that is none of the lines is on its way.
     pub other_input: bool,
+    /// The slots that spyc typed some of a `/resume` at since the last look, ahead of
+    /// what their tabs held.
+    resumed: Vec<usize>,
     /// The notices of lost input spyc has said since the last move began.
     pub losses: Vec<String>,
     /// One of them that was about nothing on its way.
@@ -201,6 +204,37 @@ fn pass(app: &mut App, held: bool) {
     app.snapshot_pane_routing();
     app.settle_jar_info();
     app.settle_stopped_programs();
+}
+
+/// Time enough passes in `app` for each landed tab that holds what was typed: spyc
+/// types a claude's `/resume` ahead of it, and waits no more for a tool, which never says
+/// how it wants its input. The slots that had some of a `/resume`.
+fn time_passes(app: &mut App, slots: &[Slot]) -> Vec<usize> {
+    let (mut resumed, mut due) = (Vec::new(), None);
+    for (_, tabs) in app.runtime.every_tab_set_mut() {
+        for e in tabs.tabs_mut() {
+            let Some(slot) = entry_slot(e) else { continue };
+            if e.pane.starting() || e.pane.is_closed() || !e.pane.holds_input() {
+                continue;
+            }
+            match &e.info.pending_resume_send {
+                Some(
+                    PendingResumeSend::Text { after, .. }
+                    | PendingResumeSend::Enter { after, .. }
+                    | PendingResumeSend::Verify { after, .. },
+                ) => {
+                    resumed.push(slot);
+                    due = due.max(Some(*after));
+                }
+                None if slots[slot].kind != Kind::Claude => e.pane.early_wait_ends(),
+                None => {}
+            }
+        }
+    }
+    if let Some(due) = due {
+        app.send_pending_resumes(due);
+    }
+    resumed
 }
 
 /// What `app` has yet to see, or to hear of a program or a jar.
@@ -315,6 +349,7 @@ impl World {
             closed: None,
             same: None,
             other_input: false,
+            resumed: Vec::new(),
             losses: Vec::new(),
             false_loss: None,
             slept_on: 0,
@@ -483,6 +518,15 @@ impl World {
             patience.tick(|| waits);
             std::thread::sleep(LOOK);
         }
+        let mut resumed = std::mem::take(&mut self.resumed);
+        resumed.sort_unstable();
+        resumed.dedup();
+        for n in resumed {
+            self.other_input = true;
+            if self.slots[n].runs().is_some() {
+                self.fence(n);
+            }
+        }
         self.claudes_say_where_they_are();
     }
 
@@ -491,6 +535,7 @@ impl World {
         let (mut waits, mut said) = (None, Vec::new());
         for app in self.app.iter_mut().chain(&mut self.other) {
             pass(app, self.held);
+            self.resumed.extend(time_passes(app, &self.slots));
             said.extend(
                 (app.flash_text())
                     .filter(|said| said.contains("may not have reached the program"))
