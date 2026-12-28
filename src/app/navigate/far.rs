@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 
 use super::{After, Bases, Seek, Want};
 use crate::app::pager_handler::{FarLook, build_far_view};
@@ -69,9 +69,25 @@ enum Skip {
 }
 
 impl Skipped {
+    fn shown(&self) -> String {
+        spyc_jar::clean::shown_path(&self.raw, spyc_jar::client::SHOWN_AT_MOST)
+    }
+
+    /// Said when nothing opens.
+    fn alone(&self, host: &str) -> String {
+        match self.cause {
+            Skip::NoFolder => format!(
+                "spyc can't tell which folder on {host} {} starts from. A path from `/` or `~/` \
+                 can be read",
+                self.shown()
+            ),
+            Skip::Unshown => unshown(host),
+        }
+    }
+
     /// Said of the older path that opens on `host` or by its map.
     fn passed_by(&self, host: &str) -> String {
-        let raw = spyc_jar::clean::shown_path(&self.raw, spyc_jar::client::SHOWN_AT_MOST);
+        let raw = self.shown();
         match self.cause {
             Skip::NoFolder => format!(
                 "this is an older path: spyc can't tell which folder on {host} {raw} starts from"
@@ -187,24 +203,45 @@ impl FarSeek {
         if let Some(path) = shut_path {
             bail!("{host}:{path} can't be read by your user there");
         }
-        if let Some(folder) = refs.iter().find_map(here) {
+        let folder_here = (refs.iter().enumerate()).find_map(|(i, at)| Some((i, here(at)?)));
+        if let Some((at, folder)) = folder_here {
+            let passed = passed_before(at);
             let to = Leads::Here(folder);
-            return Ok(Led { to, passed: None });
+            return Ok(Led { to, passed });
         }
-        let (at, what) = match answer {
-            Answer::Folder(at) => (at, "is a folder: on another host spyc opens only files"),
-            Answer::Other(at) => (
+        Err(self.nothing_opens(&refs, skipped.as_ref(), &answer))
+    }
+
+    /// Why none of `refs` opens, with `answer` what is at the first there.
+    fn nothing_opens(
+        &self,
+        refs: &[PathRef],
+        skipped: Option<&Skipped>,
+        answer: &Answer,
+    ) -> anyhow::Error {
+        let host = &self.host;
+        let found = match *answer {
+            Answer::Folder(at) => Some((at, "is a folder: on another host spyc opens only files")),
+            Answer::Other(at) => Some((
                 at,
                 "is a device, a pipe or a socket, so spyc doesn't read it",
-            ),
-            Answer::BrokenLink(at) => (at, "is a link that leads nowhere"),
-            Answer::Unreadable(at) => (at, "can't be read by your user there"),
-            Answer::File { .. } | Answer::Nothing => match (&self.sought, refs.last()) {
-                (Sought::This(_), Some(at)) => bail!("{host}:{} isn't there", at.path.display()),
-                _ => bail!("no path this tab printed is on {host}"),
-            },
+            )),
+            Answer::BrokenLink(at) => Some((at, "is a link that leads nowhere")),
+            Answer::Unreadable(at) => Some((at, "can't be read by your user there")),
+            Answer::File { .. } | Answer::Nothing => None,
         };
-        bail!("{host}:{} {what}", newer[at].path.display())
+        // What it passed by may be the file, unless something newer is there.
+        let before = found.map_or(refs.len(), |(at, _)| at);
+        if let Some(skipped) = skipped.filter(|skipped| skipped.newer <= before) {
+            return anyhow!(skipped.alone(host));
+        }
+        match (found, &self.sought, refs.last()) {
+            (Some((at, what)), ..) => anyhow!("{host}:{} {what}", refs[at].path.display()),
+            (None, Sought::This(_), Some(at)) => {
+                anyhow!("{host}:{} isn't there", at.path.display())
+            }
+            _ => anyhow!("no path this tab printed is on {host}"),
+        }
     }
 
     /// The paths there that were printed or typed.
