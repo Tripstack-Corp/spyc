@@ -5,7 +5,6 @@
 mod in_between;
 
 use std::collections::HashSet;
-use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 
@@ -597,7 +596,7 @@ fn a_drag_and_a_double_click_work_from_the_mark() {
         // A pop-up is centred, so this row is under it.
         t.app.view.term_size = (60, 9);
         let at = mark_of(t, "src/");
-        let now = Instant::now();
+        let now = t.at(0);
         click_at(&mut t.app, at, now);
         assert!(!popup(t).is_empty(), "premise: the first opens it");
         let effects = click_at(&mut t.app, at, now);
