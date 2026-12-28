@@ -273,6 +273,39 @@ fn a_key_typed_into_a_dropped_tab_is_said_not_to_go() {
     });
 }
 
+/// The link drops before a tab's program has had what was typed as it started:
+/// said and asked about, and nothing goes on waking the loop for it.
+#[test]
+fn what_a_started_tab_holds_as_its_link_drops_is_said() {
+    let Some(scene) = Scene::new("rt-drop-early") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let program = format!(
+            "echo \"$$ $HOME $PWD\" >> {}; exec cat",
+            scene.noted().display()
+        );
+        let effects = app.dispatch_command(&format!("tab @{} {program}", scene.name));
+        assert!(effects.is_empty(), "{effects:?}");
+        // Lines wait until the program asks for marks, which `cat` never does.
+        crate::app::harness_tests::jar_paste::paste(&mut app, "a\nb\nc");
+        land(&mut app);
+        assert!(tabs(&mut app).active().holds_input(), "premise: it waits");
+        scene.ssh.drop_link();
+        says_dropped(&mut app);
+        says(&mut app, "(5 bytes) wasn't sent");
+        assert_eq!(tabs(&mut app).active().held_until(), None, "a wake");
+        asked_about(&mut app);
+        let (manifest, _) = saved(&mut app);
+        std::mem::forget(app);
+        let mut next = scene.app();
+        next.restore_session(&manifest);
+        lands_jarred(&mut next);
+        scene.close(&mut next);
+    });
+}
+
 /// A second stall that cuts short the hello of the look, then of the
 /// take-back: the jar's answer to that is no refusal of this spyc, and the tab
 /// comes back by itself.

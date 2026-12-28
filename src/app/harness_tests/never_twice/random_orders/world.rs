@@ -42,8 +42,8 @@ pub(super) struct Typed {
     pub owed: Owed,
     /// How many starts there had been.
     pub start: usize,
-    /// Sent to its jar, and spyc has yet to know that it got there: what a notice
-    /// of lost input may be about.
+    /// Held for its program or sent to its jar, and spyc has yet to know that it
+    /// got there: what a notice of lost input may be about.
     pub on_its_way: bool,
 }
 

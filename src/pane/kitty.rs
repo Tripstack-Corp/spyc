@@ -87,7 +87,7 @@ impl Pane {
                 Err(TryRecvError::Disconnected) => {
                     self.kitty_owner_named = Some(Answer(None));
                     self.kitty_owner_asked = None;
-                    if !self.held_input.0.is_empty() {
+                    if !self.held_input.held.is_empty() {
                         self.kitty_note = Some(
                             "its jar didn't say in time who turned the kitty keyboard flags on; \
                              what was typed meanwhile went by the program in front"
