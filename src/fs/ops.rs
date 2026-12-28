@@ -18,6 +18,7 @@ mod kept;
 mod moved;
 mod named;
 mod one_name;
+mod opened;
 mod own_source;
 mod replaces;
 mod special;
@@ -52,13 +53,40 @@ pub const MAX_PAGER_LINES: usize = 1_000_000;
 
 /// Remove a path, whether it is a regular file, a symlink, or a directory
 /// tree. Symlinks are never followed — we remove the link, not its target.
+///
+/// A read-only folder goes too, as the copy of one is, unless the folder it is in lets
+/// nothing go. When something in it can't go, it keeps the folder's mode, and the rest may
+/// be gone: ask [`too_deep_to_remove`] and [`kept_where_it_is`] first.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
     let md = fs::symlink_metadata(path)?;
-    if md.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+    if !md.is_dir() {
+        return fs::remove_file(path);
     }
+    match fs::remove_dir_all(path) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied && named::takes_names(path) => {
+            opened::remove_closed(path)
+        }
+        done => done,
+    }
+}
+
+/// Whether `path` is a folder with more read-only ones in it, one in another, than spyc
+/// opens at once, so that [`remove_tree`] would leave a part of it.
+pub fn too_deep_to_remove(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|md| md.is_dir()) && opened::is_too_deep(path)
+}
+
+/// Why the folder `path` can't go from the one it is in, which lets this user change no name
+/// in it, so that [`remove_tree`] would only empty it. `None` for what is no folder.
+pub fn kept_where_it_is(path: &Path) -> Option<io::Error> {
+    use rustix::fs::Access;
+    fs::symlink_metadata(path)
+        .ok()
+        .filter(fs::Metadata::is_dir)?;
+    let around = path.parent().filter(|at| !at.as_os_str().is_empty());
+    let around = around.unwrap_or(Path::new("."));
+    let asked = rustix::fs::access(around, Access::WRITE_OK | Access::EXEC_OK);
+    asked.err().map(io::Error::from)
 }
 
 /// Recursively copy `src` to `dst`. Symlinks are re-created as symlinks
@@ -167,6 +195,9 @@ fn copy_tree_recursive(
 /// Copy the folder `src`, which is as `md` says, to `dst`. One that is there stays as it
 /// is, and takes what `src` holds. A new one has the mode of `src` less the umask, as
 /// `cp -R` gives it, and is open to no more than that while its files come in.
+///
+/// One that is there and closed to its owner as `src` is, an earlier copy of it, is open to
+/// them for as long as this one takes ([`opened`]).
 fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -> io::Result<()> {
     copies.sources.not_a_folder(dst)?;
     let new = match moved::make_folder(md, dst) {
@@ -174,7 +205,14 @@ fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -
         Err(_) if dst.is_dir() => false,
         Err(e) => return Err(e).at(dst),
     };
+    let again = !new && !copies.sources.moves();
+    let opened = again.then(|| opened::for_a_second_copy(md, dst)).flatten();
     let brought = copy_entries(src, dst, new, copies);
+    if opened.is_some() {
+        // What spyc made the files in can't go from it once it is closed.
+        copies.apart.folder_goes();
+    }
+    drop(opened);
     if new && copies.sources.moves() {
         // What spyc made the files in goes first, as that changes the folder's time.
         copies.apart.folder_goes();
@@ -813,6 +851,8 @@ mod moving_tests;
 mod new_folder_tests;
 #[cfg(test)]
 mod one_name_tests;
+#[cfg(test)]
+mod opened_tests;
 #[cfg(test)]
 mod other_name_tests;
 #[cfg(test)]

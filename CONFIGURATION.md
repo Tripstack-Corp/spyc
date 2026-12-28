@@ -87,13 +87,21 @@ only once you approve that list. The rest of a repo's file counts, such as its c
   rest of the file applies. A `config:` message names the file and mostly the line too, such as
   `~/.spycrc.toml:12: keymap line skipped`. With more than three mistakes, it counts the others.
   Only a colour spyc can't read is skipped without a word.
+- **A value of the wrong type in your own file for a project** doesn't put the repo's in force. If
+  you write `confirm = "true"` there and the repo says `confirm = false`, neither counts, and spyc
+  goes by `~/.spycrc.toml` or else by its default. The repo's does count if you mistype the name of
+  a setting, and so do its startup tabs, once you approve them, if yours have a mistake.
+- **A section written as a list**, such as `pane = ["claude", "bash"]`, costs you that section, and
+  the message names the file and the line.
 - **A mistake in your startup tabs** costs you all the tabs in that file, so that `^a 2` never goes
   to another tab than you meant. The file's other settings apply.
 - **A file that isn't TOML** is no use to spyc at all: a quote or a `]` is missing, say, or one
   setting is there twice.
   - In a repo's file, you get a `config:` warning, and your own settings apply without it.
   - In your own file, spyc starts with its defaults and says `config error`. If it was already
-    running, it keeps the settings it had.
+    running, it keeps the settings it had, but may ask before a delete again. For when it does,
+    and when it can't tell which project a file is for, see
+    [If your own file is broken](docs/config/projects.md#if-your-own-file-is-broken).
 - **An `agent_hud` that is no mode**, in a file of your own, counts as such a file. The strip would
   otherwise show if you mistyped `off`.
 

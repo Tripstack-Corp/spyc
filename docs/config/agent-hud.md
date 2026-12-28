@@ -43,7 +43,9 @@ a file changes nothing: each project keeps the mode it had and one you open
 meanwhile takes the same. What you say with `:agent hud` meanwhile holds once the mistake
 is mended, even if the mended file names another mode. If `~/.spycrc.toml` itself
 has no mistake, an edit of its `agent_hud` after you said it still counts. A
-project you closed and open again follows such an edit, as the open ones do.
+project whose own file has the mistake follows that edit once you mend its file,
+unless that file names a mode. A project you closed and open again follows such an
+edit, as the open ones do.
 
 Compact uses two rows below the child, under a dim rule: the activity row and
 the usage row. Full adds the tools row and the mode row, for four. Every agent

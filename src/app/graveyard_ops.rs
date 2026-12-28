@@ -112,23 +112,14 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             let mut archived = 0usize;
             let mut failures = Vec::new();
             for p in &paths {
-                if Graveyard::is_in(p) {
-                    failures.push(format!(
-                        "{}: spyc's own graveyard is in it — NOT removed",
-                        p.display()
-                    ));
-                    continue;
-                }
-                match Graveyard::write_entry(p) {
-                    Ok(_entry) => match crate::fs::ops::remove_tree(p) {
-                        Ok(()) => archived += 1,
-                        Err(e) => failures
-                            .push(format!("{}: archived but unlink failed: {e}", p.display())),
-                    },
-                    Err(e) => failures.push(format!(
-                        "{}: graveyard archive failed: {e} — file NOT removed",
-                        p.display()
-                    )),
+                let done = match left_alone(p) {
+                    Some(why) => Err(format!("{}: {why} — NOT removed", p.display())),
+                    None => bury(p),
+                };
+                match done {
+                    Ok(()) => archived += 1,
+                    // On one row, whatever the names in it hold.
+                    Err(said) => failures.push(spyc_jar::clean::shown(&said, usize::MAX)),
                 }
             }
             GraveyardOutcome::Archived { archived, failures }
@@ -173,6 +164,44 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             let (trashed, errors) = Graveyard::cascade_until_under(cap);
             GraveyardOutcome::Cascaded { trashed, errors }
         }
+    }
+}
+
+/// Why `path` isn't to be removed at all, as far as that can be told before.
+fn left_alone(path: &std::path::Path) -> Option<String> {
+    use crate::fs::ops::{kept_where_it_is, too_deep_to_remove};
+    if Graveyard::is_in(path) {
+        return Some("spyc's own graveyard is in it".into());
+    }
+    if let Some(why) = kept_where_it_is(path) {
+        return Some(format!("it can't go from the folder it is in: {why}"));
+    }
+    too_deep_to_remove(path).then(|| "too many read-only folders, one in another".into())
+}
+
+/// Put `path` in the graveyard and remove it, or what is said when either fails.
+fn bury(path: &std::path::Path) -> Result<(), String> {
+    Graveyard::write_entry(path).map_err(|e| {
+        let at = path.display();
+        format!("{at}: graveyard archive failed: {e} — file NOT removed")
+    })?;
+    crate::fs::ops::remove_tree(path).map_err(|e| half_done(path, &e))
+}
+
+/// What is said of `path`, which is in the graveyard whole, and which `why` kept from being
+/// removed whole.
+fn half_done(path: &std::path::Path, why: &std::io::Error) -> String {
+    let at = path.display();
+    if std::fs::symlink_metadata(path).is_ok_and(|md| md.is_dir()) {
+        format!(
+            "not all of the folder could be removed: all of it is in the graveyard, and what \
+             is left is still in {at}: {why}"
+        )
+    } else {
+        format!(
+            "the file could not be removed: a copy is in the graveyard, and it is still at \
+             {at}: {why}"
+        )
     }
 }
 
@@ -446,6 +475,250 @@ mod tests {
             // The entry is dropped from the graveyard on a successful restore.
             assert!(Graveyard::load().entries.is_empty());
         });
+    }
+
+    /// `R` on a read-only folder, a copy of one say, and its undo.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_is_removed_and_comes_back_read_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempdir().unwrap();
+        let folder = tmp.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a"), "a").unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(0o555);
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let out = run_graveyard_op(GraveyardOp::Archive {
+                paths: vec![folder.clone()],
+            });
+            let there = folder.exists();
+            if there {
+                set(0o755);
+            }
+            let GraveyardOutcome::Archived { archived, failures } = out else {
+                panic!("expected Archived");
+            };
+            assert_eq!((archived, there), (1, false), "{failures:?}");
+            let entry = Graveyard::load().entries.remove(0);
+            Graveyard::restore(&entry, tmp.path()).unwrap();
+        });
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+        set(0o755);
+        assert_eq!(mode & 0o777, 0o555);
+    }
+
+    #[cfg(unix)]
+    fn set_mode(at: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// `R` on `path`: how many went, and what is said of the others.
+    #[cfg(unix)]
+    fn remove(path: &std::path::Path) -> (usize, Vec<String>) {
+        let paths = vec![path.to_path_buf()];
+        match run_graveyard_op(GraveyardOp::Archive { paths }) {
+            GraveyardOutcome::Archived { archived, failures } => (archived, failures),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// In a folder that lets nothing go any more once it was asked, a folder is emptied and
+    /// stays, and a file stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_removal_that_stops_half_way_says_what_is_where() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let (folder, file) = (closed.join("folder"), closed.join("file"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for at in [&folder.join("a"), &file] {
+            std::fs::write(at, "a").unwrap();
+        }
+        set_mode(&closed, 0o555);
+        let (done, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
+            let done = [&folder, &file].map(|at| super::bury(at));
+            (done, Graveyard::load().entries.len())
+        });
+        set_mode(&closed, 0o755);
+        assert_eq!(kept, 2);
+        assert!(folder.exists() && file.exists());
+        let starts = [
+            "not all of the folder could be removed: all of it is in the graveyard, and what \
+             is left is still in ",
+            "the file could not be removed: a copy is in the graveyard, and it is still at ",
+        ];
+        for (done, (at, starts)) in done.iter().zip([&folder, &file].iter().zip(starts)) {
+            let said = done.as_ref().unwrap_err();
+            assert!(said.starts_with(starts), "{said}");
+            assert!(said.contains(&at.display().to_string()), "{said}");
+            assert!(!said.contains('\n'), "{said}");
+        }
+    }
+
+    /// Read-only folders one in another, each with a file, in one that isn't. More than can
+    /// be open at once are left as they are, with all beside them.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_tree_too_deep_to_remove_loses_nothing() {
+        for (depth, goes) in [(90, true), (140, false)] {
+            let tmp = tempdir().unwrap();
+            let folder = tmp.path().join("folder");
+            let mut each = vec![folder.clone()];
+            for nth in 1..depth {
+                each.push(each[nth - 1].join("d"));
+            }
+            let open = folder.join("open");
+            std::fs::create_dir_all(&each[depth - 1]).unwrap();
+            std::fs::create_dir(&open).unwrap();
+            let mut files = vec![open.join("f")];
+            files.extend(each.iter().map(|at| at.join("f")));
+            for file in &files {
+                std::fs::write(file, "f").unwrap();
+            }
+            for at in each[1..].iter().rev() {
+                set_mode(at, 0o555);
+            }
+            let ((archived, said), kept) =
+                crate::state::with_state_root(&tmp.path().join("state"), || {
+                    (remove(&folder), Graveyard::load().entries.len())
+                });
+            let left = files.iter().filter(|file| file.exists()).count();
+            for at in each.iter().filter(|at| at.exists()) {
+                set_mode(at, 0o755);
+            }
+            if goes {
+                assert_eq!((archived, left, kept), (1, 0, 1), "{said:?}");
+            } else {
+                assert_eq!((archived, left, kept), (0, files.len(), 0), "{said:?}");
+                assert!(said[0].contains("NOT removed"), "{said:?}");
+            }
+        }
+    }
+
+    /// 128 closed folders one in another, as many as there are places. Each is held by more
+    /// than one handle, so what may be open at once in this process decides too.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_tree_just_deep_enough_goes_whole_or_not_at_all() {
+        let tmp = tempdir().unwrap();
+        let folder = tmp.path().join("folder");
+        let mut each = vec![folder.clone()];
+        for nth in 1..=128 {
+            each.push(each[nth - 1].join("d"));
+        }
+        std::fs::create_dir_all(&each[128]).unwrap();
+        std::fs::create_dir(folder.join("open")).unwrap();
+        let mut files = vec![folder.join("open/f")];
+        files.extend(each.iter().map(|at| at.join("f")));
+        for file in &files {
+            std::fs::write(file, "f").unwrap();
+        }
+        for at in each[1..].iter().rev() {
+            set_mode(at, 0o555);
+        }
+        let (archived, said) =
+            crate::state::with_state_root(&tmp.path().join("state"), || remove(&folder));
+        let left = files.iter().filter(|file| file.exists()).count();
+        for at in each.iter().filter(|at| at.exists()) {
+            set_mode(at, 0o755);
+        }
+        let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile).current;
+        let all = files.len();
+        let whole = (archived, left) == (1, 0) || (archived, left) == (0, all);
+        assert!(whole, "{left} of {all} left, limit {limit:?}: {said:?}");
+        if limit.is_none_or(|limit| limit > 1024) {
+            assert_eq!(archived, 1, "{said:?}");
+        }
+    }
+
+    /// The folder it is in lets nothing go, which can be told before: nothing in it goes.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cant_go_from_where_it_is_keeps_what_it_holds() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let folder = closed.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a"), "a").unwrap();
+        set_mode(&closed, 0o555);
+        let ((archived, said), kept) =
+            crate::state::with_state_root(&tmp.path().join("state"), || {
+                (remove(&folder), Graveyard::load().entries.len())
+            });
+        set_mode(&closed, 0o755);
+        assert_eq!(archived, 0);
+        assert!(folder.join("a").exists(), "{said:?}");
+        assert_eq!(kept, 0, "a copy of what is still there");
+        assert!(said[0].contains("NOT removed"), "{said:?}");
+    }
+
+    /// What is left is said on one row, whatever the name has in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_break_in_a_name_is_none_in_what_is_said() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let [folder, file] = ["fol\nder", "fi\nle"].map(|name| closed.join(name));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, "f").unwrap();
+        set_mode(&closed, 0o555);
+        let said = crate::state::with_state_root(&tmp.path().join("state"), || {
+            [&folder, &file].map(|at| remove(at).1.concat())
+        });
+        set_mode(&closed, 0o755);
+        for said in said {
+            assert_ne!(said, "");
+            assert!(!said.contains(char::is_control), "{said:?}");
+        }
+    }
+
+    /// Ten picks, links that lead nowhere among them, where the fourth can't go: the other
+    /// nine are in the graveyard and gone, and the fourth is where it was and nowhere else.
+    #[cfg(unix)]
+    #[test]
+    fn the_one_of_ten_that_cant_go_is_the_one_that_is_said() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let mut paths = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"]
+            .map(|name| tmp.path().join(name));
+        paths[3] = closed.join("p3");
+        for (nth, path) in paths.iter().enumerate() {
+            match nth % 3 {
+                0 => {
+                    std::fs::create_dir_all(path.join("in")).unwrap();
+                    std::fs::write(path.join("in/f"), "f").unwrap();
+                }
+                1 => std::fs::write(path, "f").unwrap(),
+                _ => std::os::unix::fs::symlink("nowhere", path).unwrap(),
+            }
+        }
+        set_mode(&closed, 0o555);
+        let (out, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
+            let paths = paths.to_vec();
+            let out = run_graveyard_op(GraveyardOp::Archive { paths });
+            (out, Graveyard::load().entries)
+        });
+        set_mode(&closed, 0o755);
+        let GraveyardOutcome::Archived { archived, failures } = out else {
+            panic!("expected Archived");
+        };
+        let mut kept: Vec<_> = kept.into_iter().map(|entry| entry.filename).collect();
+        kept.sort();
+        let gone = ["p0", "p1", "p2", "p4", "p5", "p6", "p7", "p8", "p9"];
+        assert_eq!(archived, 9);
+        assert_eq!(kept, gone);
+        let there = paths.iter().filter(|at| at.symlink_metadata().is_ok());
+        assert_eq!(there.collect::<Vec<_>>(), [&paths[3]]);
+        assert!(paths[3].join("in/f").exists());
+        let [said] = &failures[..] else {
+            panic!("{failures:?}");
+        };
+        assert!(said.contains("closed/p3"), "{said}");
+        assert!(said.contains("NOT removed"), "{said}");
     }
 
     /// What is removed goes to the graveyard first, and would go with a folder that

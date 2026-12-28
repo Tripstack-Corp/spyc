@@ -79,7 +79,7 @@ fn failed_between(e: io::Error, at: Option<&Path>, src: &Path, dst: &Path) -> io
 }
 
 /// Whether the folder that `at` is in may be written to.
-fn takes_names(at: &Path) -> bool {
+pub(super) fn takes_names(at: &Path) -> bool {
     let folder = at.parent().filter(|at| !at.as_os_str().is_empty());
     let folder = folder.unwrap_or(Path::new("."));
     rustix::fs::access(folder, rustix::fs::Access::WRITE_OK).is_ok()

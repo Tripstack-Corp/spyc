@@ -34,7 +34,7 @@
 //! Nor is there one for a file that the system makes whole at its place in one step
 //! ([`super::clone_new`]).
 
-use super::kept;
+use super::{kept, opened};
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File};
@@ -602,6 +602,11 @@ static GOING: [AtomicPtr<Going>; 32] = [const { AtomicPtr::new(std::ptr::null_mu
 /// handler until it runs its program.
 static OURS: AtomicU32 = AtomicU32::new(0);
 
+/// This process is the one with something in [`GOING`], or in [`opened`]'s places.
+pub(super) fn has_places() {
+    OURS.store(std::process::id(), Ordering::SeqCst);
+}
+
 struct Going {
     /// The file being copied, whichever name it has.
     files: [Option<CString>; 2],
@@ -642,7 +647,7 @@ impl Place {
     }
 
     fn take(files: [Option<CString>; 2], folder: Option<GoingFolder>) -> Self {
-        OURS.store(std::process::id(), Ordering::SeqCst);
+        has_places();
         let null = std::ptr::null_mut();
         let going = Box::into_raw(Box::new(Going {
             files,
@@ -774,7 +779,14 @@ pub enum Left {
     Folders,
 }
 
-/// [`take_away_running`] without the wait: what is left.
+/// How often [`take_away_now`] found a folder that can't go yet.
+static LOOKS: AtomicU32 = AtomicU32::new(0);
+/// After so many, a millisecond apart, the opened folders are closed all the same: well
+/// within the second that spyc waits at most as it ends.
+const LOOKS_AT_MOST: u32 = 300;
+
+/// [`take_away_running`] without the wait: what is left. With the folders gone it closes
+/// those that were opened for a copy or a removal ([`opened`]).
 ///
 /// `terminal`'s signal handler calls this (SPYC-TRAP `signal-teardown-precomputed`), so
 /// it allocates nothing, frees nothing and takes no lock.
@@ -795,6 +807,11 @@ pub fn take_away_now() -> Left {
         } else if going.take_away() {
             left = Left::Folders;
         }
+    }
+    // Nothing goes from a closed folder, so these are last, but for a folder that doesn't go.
+    let waited = left == Left::Folders && LOOKS.fetch_add(1, Ordering::SeqCst) >= LOOKS_AT_MOST;
+    if (left != Left::Folders || waited) && opened::close_now() {
+        left = Left::Folders;
     }
     left
 }

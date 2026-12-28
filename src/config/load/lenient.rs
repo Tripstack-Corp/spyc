@@ -2,7 +2,7 @@
 //! the mistake, which is named by its line.
 //!
 //! That is a setting, an entry of a list (whole: a scan pattern without its `regex` means
-//! nothing) or a `keymap` line. Two mistakes cost more, as the rest wouldn't be clear:
+//! nothing), a `keymap` line, or a section that is written as a list. Two mistakes cost more, as the rest wouldn't be clear:
 //!
 //! - One in the startup tabs costs them all: without one tab, `^a 2` is another's.
 //! - A text that isn't TOML has no settings to tell apart, so the file fails.
@@ -14,7 +14,7 @@ use toml::de::{DeTable, DeValue, Error};
 use toml::{Spanned, Table, Value};
 
 use super::super::{FileConfig, dsl};
-use super::key_path;
+use super::{WHY_AT_MOST, key_path};
 use crate::keymap::user::UserBinding;
 
 /// A file's tables, with what was wrong in it left out.
@@ -36,13 +36,15 @@ pub(super) struct Mistake {
     pub(super) line: usize,
     /// `pager.tab_width`, `scan.patterns[1]`.
     pub(super) at: String,
+    /// The path of the setting or section, unless only an entry of its list is left out.
+    pub(super) whole: Option<Vec<String>>,
     pub(super) why: String,
 }
 
 impl Mistake {
     /// Why, made safe to show: it quotes the file.
     pub(super) fn why(&self) -> String {
-        spyc_jar::clean::shown(&self.why, 160)
+        spyc_jar::clean::shown(&self.why, WHY_AT_MOST)
     }
 
     /// It as a warning says it.
@@ -56,13 +58,41 @@ impl Mistake {
     }
 }
 
-/// `text`'s settings. An error is its not being TOML.
-pub(super) fn parse(text: &str) -> Result<Parsed, Error> {
+/// The paths in `text` of the settings and sections that are left out of it whole, but for
+/// those that add to another file's rather than take its place.
+pub(super) fn left_out_of(text: &str) -> Vec<Vec<String>> {
+    let mistakes = parse(text, &[]).map_or_default(|parsed| parsed.mistakes);
+    let whole = mistakes.into_iter().filter_map(|mistake| mistake.whole);
+    whole.filter(|path| !adds_up(path)).collect()
+}
+
+/// Whether what is at `path` is a list that each file adds to, or the startup tabs: a repo's
+/// open only once they are approved.
+fn adds_up(path: &[String]) -> bool {
+    matches!(path[0].as_str(), "keymap" | "ignore_masks" | "scan") || are_startup_tabs(path)
+}
+
+/// `text`'s settings, without those at the paths `but`. An error is its not being TOML.
+pub(super) fn parse(text: &str, but: &[Vec<String>]) -> Result<Parsed, Error> {
     let mut mistakes = Vec::new();
     let keymap = LazyCell::new(|| keymap_lines(text));
-    let (mut file, unknown) = match whole(toml::Deserializer::parse(text)?) {
-        Ok(all) => all,
-        Err(_) => whole(Value::Table(without_mistakes(text, &mut mistakes)?))?,
+    let mut doc = DeTable::parse(text)?;
+    for path in but {
+        drop_from_doc(doc.get_mut(), path);
+    }
+    let all = if has_a_listed_section(doc.get_ref()) {
+        None
+    } else {
+        whole(toml::Deserializer::from(doc)).ok()
+    };
+    let (mut file, unknown) = if let Some(all) = all {
+        all
+    } else {
+        let mut kept = without_mistakes(text, &mut mistakes)?;
+        for path in but {
+            drop_from(&mut kept, path);
+        }
+        whole(Value::Table(kept))?
     };
     let mut bindings = Vec::new();
     for (nth, line) in std::mem::take(&mut file.keymap).iter().enumerate() {
@@ -71,6 +101,7 @@ pub(super) fn parse(text: &str) -> Result<Parsed, Error> {
             Err(why) => mistakes.push(Mistake {
                 line: keymap.get(nth).copied().unwrap_or(0),
                 at: format!("keymap[{nth}]"),
+                whole: None,
                 why,
             }),
         }
@@ -108,9 +139,42 @@ fn without_mistakes(text: &str, mistakes: &mut Vec<Mistake>) -> Result<Table, Er
     mistakes.extend(left_out.into_iter().map(|(path, nth, why)| {
         let at = nth.map_or_else(|| path.join("."), |n| format!("{}[{n}]", path.join(".")));
         let line = line_of(&lines, doc.get_ref(), &path, nth);
-        Mistake { line, at, why }
+        let whole = nth.is_none().then_some(path);
+        Mistake {
+            line,
+            at,
+            whole,
+            why,
+        }
     }));
     Ok(kept)
+}
+
+/// Take what is at `path` out of `table`, if it is there.
+fn drop_from(table: &mut Table, path: &[String]) {
+    match path {
+        [] => {}
+        [key] => drop(table.remove(key)),
+        [key, rest @ ..] => {
+            if let Some(Value::Table(within)) = table.get_mut(key) {
+                drop_from(within, rest);
+            }
+        }
+    }
+}
+
+/// [`drop_from`] a text's own tables, which hold a number that [`Table`] can't.
+fn drop_from_doc(table: &mut DeTable<'_>, path: &[String]) {
+    match path {
+        [] => {}
+        [key] => drop(table.remove(key.as_str())),
+        [key, rest @ ..] => {
+            let within = table.get_mut(key.as_str()).map(Spanned::get_mut);
+            if let Some(DeValue::Table(within)) = within {
+                drop_from_doc(within, rest);
+            }
+        }
+    }
 }
 
 /// The path of a key, and which of its list's entries, if one of them is meant.
@@ -123,6 +187,10 @@ fn sound(path: &[String], table: Table, left_out: &mut Vec<LeftOut>) -> Table {
     for (key, value) in table {
         let mut at = path.to_vec();
         at.push(key.clone());
+        if value.is_array() && is_section(&at) {
+            left_out.push((at, None, "it is a section, not a list".into()));
+            continue;
+        }
         let why = match reads(&at, value.clone()) {
             Ok(()) => {
                 kept.insert(key, value);
@@ -152,6 +220,20 @@ fn sound(path: &[String], table: Table, left_out: &mut Vec<LeftOut>) -> Table {
 
 fn list_of(entry: Option<Value>) -> Value {
     Value::Array(entry.into_iter().collect())
+}
+
+/// Whether a section of `doc` is written as a list. That can be read all the same, its
+/// entries as the section's first settings, which nobody means.
+fn has_a_listed_section(doc: &DeTable<'_>) -> bool {
+    doc.iter().any(|(name, value)| {
+        matches!(value.get_ref(), DeValue::Array(_)) && is_section(&[name.get_ref().to_string()])
+    })
+}
+
+/// Whether what is at `path` is a table of settings. A key this spyc doesn't know can be
+/// anything, so that is none.
+fn is_section(path: &[String]) -> bool {
+    reads(path, Value::Table(Table::new())).is_ok() && reads(path, Value::Boolean(true)).is_err()
 }
 
 fn are_startup_tabs(path: &[String]) -> bool {
