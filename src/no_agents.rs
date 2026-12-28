@@ -30,7 +30,6 @@ use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 
 /// The variable that names `tests/no-agents`, set by `scripts/test-runner.sh`.
 const OURS: &str = "SPYC_TEST_NO_AGENTS";
@@ -157,40 +156,22 @@ pub fn vars(path: Option<&OsStr>) -> Vec<(&'static str, OsString)> {
         .collect()
 }
 
-/// How many of the record's lines have failed a test.
-static SAID: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-
-/// The record's lines that have failed no test: each its place, the test that
-/// started the agent, and what was started.
-fn unsaid(said: &[usize]) -> Vec<(usize, String, String)> {
-    let Some(text) = std::env::var_os(RECORD).and_then(|at| std::fs::read(at).ok()) else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&text)
-        .lines()
-        .enumerate()
-        .filter(|(at, _)| !said.contains(at))
-        .filter_map(|(at, line)| {
-            let (test, agent) = line.split_once('\t')?;
-            Some((at, test.to_owned(), agent.to_owned()))
-        })
-        .collect()
-}
-
-/// Fail this thread's test if an agent was started by it.
+/// Fail this thread's test if an agent was started by it. One that is failing
+/// already is left to: its waits as it unwinds look too.
 fn fail_if_this_test_started_one() {
-    let Some(name) = name() else { return };
-    let mut said = SAID
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some((at, test, agent)) = unsaid(&said).into_iter().find(|(_, test, _)| *test == name)
-    else {
+    if std::thread::panicking() {
+        return;
+    }
+    let (Some(name), Some(record)) = (name(), std::env::var_os(RECORD)) else {
         return;
     };
-    said.push(at);
-    drop(said);
-    panic!(
-        "{test} started {agent}: a test starts no agent but a stand-in of its own, in a folder it \
-         made (src/no_agents.rs)"
-    );
+    let text = std::fs::read(record).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let mut started = text.lines().filter_map(|line| line.split_once('\t'));
+    if let Some((test, agent)) = started.find(|(test, _)| *test == name) {
+        panic!(
+            "{test} started {agent}: a test starts no agent but a stand-in of its own, in a \
+             folder it made (src/no_agents.rs)"
+        );
+    }
 }
