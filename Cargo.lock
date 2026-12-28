@@ -4370,6 +4370,7 @@ dependencies = [
  "notify",
  "notify-rust",
  "nucleo-matcher",
+ "objc2-foundation",
  "open",
  "percent-encoding",
  "portable-pty",
