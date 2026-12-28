@@ -86,12 +86,6 @@ app::mouse::confirm_click_tests::a_click_on_the_menus_close_row_asks_about_a_pro
 
 # They save or restore a tab, whose record names its jar: a stand-in is taken
 # back by nobody, so each is to be read first.
-app::harness_tests::attach_asks::a_second_project_a_save_didnt_name_yet_comes_as_a_project
-app::harness_tests::attach_asks::a_session_in_a_live_terminal_is_asked_about_and_a_yes_brings_its_projects
-app::harness_tests::attach_asks::a_session_no_live_terminal_has_is_taken_unasked
-app::harness_tests::attach_asks::a_yes_holds_once_the_terminal_has_gone
-app::harness_tests::attach_asks::attach_tab_asks_and_a_yes_brings_its_tabs
-app::harness_tests::attach_asks::the_question_waits_for_an_open_prompt_and_for_its_frame
 app::harness_tests::sessions_elsewhere::a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command
 app::harness_tests::sessions_elsewhere::a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command
 app::harness_tests::sessions_elsewhere::a_restart_starts_the_program_a_copy_left_unstarted
@@ -207,7 +201,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 186;
+const STILL_OUTSIDE: usize = 180;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {

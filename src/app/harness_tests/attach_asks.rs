@@ -15,6 +15,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use spyc_jar::proto::{self, Msg};
 
 use super::super::project_move::cmd_attach;
+use super::jar_start::short_dir;
 use super::*;
 use crate::fork_lock::Fork as _;
 use crate::state::sessions::{Manifest, load_manifests, save_session_durably};
@@ -165,52 +166,56 @@ fn let_go(mut conn: UnixStream, state: &Path, session: &Manifest) {
 /// A spyc with one project open, and `SAGE` run by another, holding a project
 /// for each of `tabs` with so many tabs, attached in a terminal that runs.
 fn beside_sage(tabs: &[usize], test: impl FnOnce(&mut App, &Sage, &mut Manifest)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state, run) = (base.join("state"), base.join("run"));
     let (sessions, tokens) = (run.join("s"), state.join("jar-tokens"));
-    let here = base.join("here");
-    for dir in [&here, &sessions, &tokens] {
+    let (here, home) = (base.join("here"), base.join("home"));
+    for dir in [&here, &home, &sessions, &tokens] {
         std::fs::create_dir_all(dir).unwrap();
     }
     for private in [&state, &run, &sessions, &tokens] {
         std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    crate::state::with_state_root(&state, || {
-        let mut app = App::test_app(here.clone());
-        let home = app.state.active;
-        app.ready_test_project(home, &here);
-        let spyc = Program::start();
-        let mut saved = saved_sage(&mut app, &base, tabs);
-        saved.pid = Some(spyc.pid());
-        save_session_durably(&saved).unwrap();
-        let token = tokens.join("SAGE");
-        std::fs::write(&token, "a-token").unwrap();
-        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // A project brought here takes its settings from there.
+    std::fs::write(home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    crate::config::with_home_root(&home, || {
+        crate::state::with_state_root(&state, || {
+            let mut app = App::test_app_in_jars(here.clone(), &tmp);
+            let home = app.state.active;
+            app.ready_test_project(home, &here);
+            let spyc = Program::start();
+            let mut saved = saved_sage(&mut app, &base, tabs);
+            saved.pid = Some(spyc.pid());
+            save_session_durably(&saved).unwrap();
+            let token = tokens.join("SAGE");
+            std::fs::write(&token, "a-token").unwrap();
+            std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-        let (root, mcp) = (
-            state.clone(),
-            state.join(format!("mcp-{}.sock", spyc.pid())),
-        );
-        let jar = sessions.join("SAGE.sock");
-        let mut sage = Sage {
-            says: Arc::default(),
-            spyc,
-            asked: Arc::default(),
-            stop: Arc::default(),
-            sockets: [jar.clone(), mcp.clone()],
-            served: Vec::new(),
-        };
-        sage.attached_by(std::process::id());
-        let says = Arc::clone(&sage.says);
-        sage.serve(&jar, move |conn| describe(conn, &says));
-        let (asked, session) = (Arc::clone(&sage.asked), saved.clone());
-        sage.serve(&mcp, move |conn| {
-            asked.fetch_add(1, SeqCst);
-            let_go(conn, &root, &session);
+            let (root, mcp) = (
+                state.clone(),
+                state.join(format!("mcp-{}.sock", spyc.pid())),
+            );
+            let jar = sessions.join("SAGE.sock");
+            let mut sage = Sage {
+                says: Arc::default(),
+                spyc,
+                asked: Arc::default(),
+                stop: Arc::default(),
+                sockets: [jar.clone(), mcp.clone()],
+                served: Vec::new(),
+            };
+            sage.attached_by(std::process::id());
+            let says = Arc::clone(&sage.says);
+            sage.serve(&jar, move |conn| describe(conn, &says));
+            let (asked, session) = (Arc::clone(&sage.asked), saved.clone());
+            sage.serve(&mcp, move |conn| {
+                asked.fetch_add(1, SeqCst);
+                let_go(conn, &root, &session);
+            });
+            app.runtime.sessions_dir = Some(sessions.clone());
+            test(&mut app, &sage, &mut saved);
         });
-        app.runtime.sessions_dir = Some(sessions.clone());
-        test(&mut app, &sage, &mut saved);
     });
 }
 
@@ -237,12 +242,14 @@ fn cat_in(dir: &Path) -> crate::state::sessions::SavedTab {
     serde_json::from_value(tab).unwrap()
 }
 
-/// What the loop does once `:attach`'s worker has landed: whether it asks.
+/// What the loop does once `:attach`'s worker has landed, the tabs it brought
+/// started: whether it asks.
 fn landed(app: &mut App) -> Option<String> {
     crate::patience::until("the look to land", Duration::from_millis(20), || {
         app.apply_attach_releases()
     });
     app.offer_take_session();
+    app.land_starting_tabs();
     question(app)
 }
 
