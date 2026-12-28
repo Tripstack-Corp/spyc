@@ -105,9 +105,6 @@ app::harness_tests::autosave_worker::a_quit_saves_over_an_autosave_the_disk_stil
 app::harness_tests::autosave_worker::a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it
 app::harness_tests::autosave_worker::a_tab_closed_while_an_autosave_reads_is_left_out_of_the_next
 app::harness_tests::claude_home::a_restored_claude_tab_resumes_from_the_home_it_was_saved_with
-app::harness_tests::codex_pins::a_tab_back_in_its_conversation_is_never_given_the_next_tabs
-app::harness_tests::codex_pins::a_tab_left_alone_is_never_given_the_next_tabs
-app::harness_tests::codex_pins::a_tab_opened_by_hand_and_gone_back_is_saved_with_its_conversation
 app::harness_tests::hostile_label::a_restore_brings_the_label_back_as_given
 app::harness_tests::manifest_v2::a_background_projects_tab_is_worth_saving
 app::harness_tests::manifest_v2::a_conversation_another_running_spyc_holds_starts_fresh
@@ -291,7 +288,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 270;
+const STILL_OUTSIDE: usize = 267;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
