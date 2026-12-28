@@ -27,6 +27,7 @@ pub mod given_up;
 pub mod own_session;
 pub mod programs;
 pub mod ssh;
+pub mod ssh_names;
 mod standing;
 pub mod target;
 mod tools_dir;

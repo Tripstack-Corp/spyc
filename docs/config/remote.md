@@ -32,7 +32,8 @@ startup tabs ignored, each with a warning.
 You can also add a host without a config file: press `a` in [`Space
 h`](../features/pane.md#your-hosts-space-h), or type
 `:remote add staging me@staging.example`. The second word is what `ssh` is given, held to
-the same rules as an alias here.
+the same rules as an alias here. `Tab` completes it from
+[your ssh configuration](../features/pane.md#names-from-your-ssh-configuration).
 
 spyc keeps these hosts in a file of its own, `~/.local/state/spyc/remote_hosts.json`, for
 every session and project. It never writes your `.spycrc.toml`. If both name a host,

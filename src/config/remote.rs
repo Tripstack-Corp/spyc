@@ -1,5 +1,5 @@
 //! `[remote]`: the remote hosts spyc may connect to (#2182). Each is a name
-//! spyc shows and an ssh alias it hands to `ssh` as given; spyc reads no ssh
+//! spyc shows and an ssh alias it hands to `ssh` as given; spyc goes by no ssh
 //! configuration or key of its own. Only the user's own config files may name
 //! one: a project's `.spycrc.toml` would otherwise send spyc's build to a
 //! host the repository chose, or choose which files here an agent there reads

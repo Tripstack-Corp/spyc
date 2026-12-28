@@ -81,7 +81,7 @@ impl App {
                 &self.state.mode,
                 Mode::Prompting(p) if p.kind.wants_path_completion()
             ) {
-                self.tab_complete_path();
+                return self.tab_completes();
             }
             return Vec::new();
         }
@@ -200,7 +200,7 @@ impl App {
                 Mode::Prompting(p) if p.kind.wants_path_completion()
             );
             if wants_path {
-                self.tab_complete_path();
+                return self.tab_completes();
             }
             return Vec::new();
         }

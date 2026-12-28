@@ -87,8 +87,11 @@ socket path spyc gives it has each `%` doubled: a runtime directory holding one
 It expands `${VAR}` there too and has no way to escape one, so a runtime
 directory holding `${` is refused before any `ssh` runs (#2305).
 
-spyc never reads ssh's configuration: the alias goes to `ssh` as written. What
-the user's configuration may not decide, spyc's own options do:
+The alias goes to `ssh` as written, and spyc goes by nothing in ssh's
+configuration. It reads that for one thing, the names `Tab` offers as a host is
+added (`remote::ssh_names`): on a worker, plain files only, up to a limit of size,
+depth and number, and nothing leaves it but the names. What the user's
+configuration may not decide, spyc's own options do:
 
 - **A helper never logs in.** Every helper runs through the master with `-S`
   and `ProxyCommand=false`: with the master gone a helper fails, and spyc

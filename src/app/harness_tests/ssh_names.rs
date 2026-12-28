@@ -1,5 +1,5 @@
 //! `Tab` on `:remote add <host>` offers the names in the user's ssh
-//! configuration (`app::ssh_names`). The home is the test's.
+//! configuration (`app::remote_hosts::ssh_names`). The home is the test's.
 
 use std::path::Path;
 
@@ -19,32 +19,32 @@ fn with_ssh(files: &[(&str, &str)], test: impl FnOnce(&mut Many, &Path)) {
     });
 }
 
-/// `typed` after `a`'s own `:remote add `, then `Tab` once the names are in:
-/// the line.
+/// `typed` after `a`'s own `:remote add `, then `Tab`: the line once the names
+/// are in.
 fn completed(t: &mut Many, typed: &str) -> String {
     t.app.clear_pager();
     t.app.state.mode = Mode::Normal;
+    // The line before is gone, and what was read for it.
+    let now = std::time::Instant::now();
+    t.app.settle_remote_hosts(now, &mut RunCtx::for_test());
     leader(&mut t.app, 'h');
     let mut fx = t.app.handle_key(key('a')).unwrap();
     for c in typed.chars() {
         fx.extend(t.app.handle_key(key(c)).unwrap());
     }
     super::jar_orphans::run(&mut t.app, fx);
-    let ended = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    loop {
+    // Whether or not they are read by now, they aren't in till the loop takes them.
+    let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+    let fx = t.app.handle_key(tab).unwrap();
+    super::jar_orphans::run(&mut t.app, fx);
+    super::jar_start::eventually("the names to be in", || {
         t.app.apply_remote_ends();
-        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
-        let fx = t.app.handle_key(tab).unwrap();
-        super::jar_orphans::run(&mut t.app, fx);
-        let Mode::Prompting(prompt) = &t.app.state.mode else {
-            panic!("Tab closed the prompt");
-        };
-        let line = prompt.buffer.clone();
-        if line != format!("remote add {typed}") || std::time::Instant::now() > ended {
-            return line;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+        !t.app.names_awaited()
+    });
+    let Mode::Prompting(prompt) = &t.app.state.mode else {
+        panic!("Tab closed the prompt");
+    };
+    prompt.buffer.clone()
 }
 
 /// The names of the file and of what it includes, patterns left out.
@@ -75,5 +75,42 @@ fn a_configuration_that_cant_be_read_gives_no_names() {
         std::fs::create_dir_all(ssh.join("config")).unwrap();
         assert_eq!(completed(t, "b bu"), "remote add b bu");
         assert_eq!(t.app.flash_text(), None);
+    });
+}
+
+/// A line typed by hand has its names read at the first `Tab`, which is done
+/// once they are in, if the line is still the one it was pressed on.
+#[test]
+fn a_line_typed_by_hand_is_completed_once_the_names_are_in() {
+    with_ssh(&[("config", "Host buildbox\n")], |t, _| {
+        for typed_on in [false, true] {
+            t.app.state.mode = Mode::Normal;
+            let now = std::time::Instant::now();
+            t.app.settle_remote_hosts(now, &mut RunCtx::for_test());
+            t.app.handle_key(key(':')).unwrap();
+            for c in "remote add b bu".chars() {
+                t.app.handle_key(key(c)).unwrap();
+            }
+            let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+            let fx = t.app.handle_key(tab).unwrap();
+            assert!(t.app.names_awaited(), "nobody reads them");
+            super::jar_orphans::run(&mut t.app, fx);
+            if typed_on {
+                t.app.handle_key(key('z')).unwrap();
+            }
+            super::jar_start::eventually("the names to be in", || {
+                t.app.apply_remote_ends();
+                !t.app.names_awaited()
+            });
+            let Mode::Prompting(prompt) = &t.app.state.mode else {
+                panic!("the prompt closed");
+            };
+            let line = if typed_on {
+                "remote add b buz"
+            } else {
+                "remote add b buildbox"
+            };
+            assert_eq!(prompt.buffer, line);
+        }
     });
 }

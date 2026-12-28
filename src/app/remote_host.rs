@@ -27,6 +27,9 @@ pub enum Work {
     Connect(RemoteConnect),
     /// End the connection of the host of this name (`app::remote_hosts`).
     Disconnect(String),
+    /// Read the names in the ssh configuration of the user with this home
+    /// directory.
+    SshNames(std::path::PathBuf),
 }
 
 /// What a connect's worker lands: the host's name and how it went.
@@ -68,6 +71,7 @@ impl App {
         match work {
             Work::Connect(op) => self.spawn_remote_connect(op),
             Work::Disconnect(name) => self.spawn_remote_disconnect(name),
+            Work::SshNames(home) => self.spawn_ssh_names(home),
         }
     }
 

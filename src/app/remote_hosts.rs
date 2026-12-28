@@ -20,6 +20,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 mod production;
 pub(super) mod programs;
+mod ssh_names;
 
 use super::landing::{Landing, spawn_worker};
 use super::remote_host::Work;
@@ -55,6 +56,8 @@ pub(super) struct Known {
     pub(super) programs: programs::Heard,
     /// `a` opened the command line, so the host it adds is shown in the picker.
     adding: bool,
+    /// What `Tab` completes the added host's alias with.
+    names: ssh_names::Names,
 }
 
 /// `:remote`.
@@ -330,10 +333,11 @@ impl App {
         );
     }
 
-    /// Pre-recv drain: flash each host whose connection has ended.
+    /// Pre-recv drain: flash each host whose connection has ended, and take the names
+    /// read for a host being added.
     pub(super) fn apply_remote_ends(&mut self) -> bool {
         let landed = self.runtime.pickers.hosts.ended.drain();
-        let any = !landed.is_empty();
+        let any = self.apply_ssh_names() | !landed.is_empty();
         for (name, trouble) in landed {
             let name = shown(&name);
             match trouble {
@@ -524,6 +528,7 @@ impl App {
         // The command line `a` opened is gone.
         if !matches!(self.state.mode, Mode::Prompting(_)) {
             self.runtime.pickers.hosts.adding = false;
+            self.forget_ssh_names();
         }
         self.settle_remote_programs();
         let (changed, next) = self.refresh_hosts(now);
@@ -668,10 +673,7 @@ impl App {
         }
         let host = board.row_at(cursor).map(|row| row.host.clone());
         let fx = match (key.code, host) {
-            (KeyCode::Char('a'), _) => {
-                self.asks_for_a_host();
-                Vec::new()
-            }
+            (KeyCode::Char('a'), _) => self.asks_for_a_host(),
             (KeyCode::Enter, Some(host)) => {
                 self.show_programs_on(&host);
                 Vec::new()
@@ -699,7 +701,7 @@ impl App {
     /// `a`: the command that adds a host, for its name and what `ssh` is given. A
     /// pager in view keeps the keys from a command line, so the picker closes, and
     /// is back once the host is added.
-    fn asks_for_a_host(&mut self) {
+    fn asks_for_a_host(&mut self) -> Vec<Effect> {
         const ADD: &str = "remote add ";
         self.leaves_the_picker();
         self.runtime.pickers.hosts.adding = true;
@@ -709,6 +711,7 @@ impl App {
             editor.set_content(ADD);
         }
         self.state.mode = Mode::Prompting(prompt);
+        self.asks_ssh_names()
     }
 }
 
