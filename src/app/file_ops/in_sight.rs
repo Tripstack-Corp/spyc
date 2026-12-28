@@ -33,9 +33,22 @@ fn plain(path: &Path) -> PathBuf {
 }
 
 impl App {
+    /// Flash `done`, what a copy or a move did, or why it failed.
+    pub(super) fn flash_brought(
+        &mut self,
+        result: Result<(), String>,
+        skips: &Skips,
+        done: String,
+    ) {
+        match result {
+            Ok(()) => self.state.flash_info(done),
+            Err(e) => self.flash_refused(&e, skips),
+        }
+    }
+
     /// Flash `e`, why a copy or a move failed. The event log has the whole path where the
     /// flash cuts it.
-    pub(super) fn flash_refused(&mut self, e: &str, skips: &Skips) {
+    fn flash_refused(&mut self, e: &str, skips: &Skips) {
         let e = match &skips.in_the_way {
             Some(it) => {
                 let hidden = self.how_hidden(&it.at);

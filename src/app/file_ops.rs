@@ -628,14 +628,9 @@ impl App {
                 result,
                 ..
             } => {
-                match result {
-                    Ok(()) => {
-                        let dest = self.shown_dest(&dest);
-                        self.state
-                            .flash_info(format!("copied {count} item(s) to {}", dest.display()));
-                    }
-                    Err(e) => self.flash_refused(&e, &skips),
-                }
+                let dest = self.shown_dest(&dest);
+                let done = format!("copied {count} item(s) to {}", dest.display());
+                self.flash_brought(result, &skips, done);
                 // A copy-in lands in staging, which is where an addition's row
                 // gets its size — before the listing is rebuilt, not after.
                 self.record_staged_additions();
@@ -649,12 +644,8 @@ impl App {
                 result,
                 ..
             } => {
-                match result {
-                    Ok(()) => self
-                        .state
-                        .flash_info(format!("moved {count} item(s) to {}", dest.display())),
-                    Err(e) => self.flash_refused(&e, &skips),
-                }
+                let done = format!("moved {count} item(s) to {}", dest.display());
+                self.flash_brought(result, &skips, done);
                 self.state.refresh_listing();
             }
             FileOutcome::RenamedEach {
@@ -665,10 +656,7 @@ impl App {
                 ..
             } => {
                 let verb = if is_move { "renamed" } else { "copied" };
-                match result {
-                    Ok(()) => self.state.flash_info(format!("{verb} {count} item(s)")),
-                    Err(e) => self.flash_refused(&e, &skips),
-                }
+                self.flash_brought(result, &skips, format!("{verb} {count} item(s)"));
                 // Files copied into an archive come this way too, when one goes
                 // over a member whose copy isn't at its name.
                 self.record_staged_additions();
