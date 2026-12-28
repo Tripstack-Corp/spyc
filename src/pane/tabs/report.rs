@@ -152,6 +152,16 @@ impl super::TabInfo {
         self.behind.as_ref().or(self.reported.as_ref())
     }
 
+    /// The report that one of `activity` comes after: a question's is the live
+    /// one, and any other the main agent's own.
+    pub fn met_by(&self, activity: AgentActivity) -> Option<&ReportedStatus> {
+        if activity == AgentActivity::Blocked {
+            self.reported.as_ref()
+        } else {
+            self.own_report()
+        }
+    }
+
     pub const fn own_report_mut(&mut self) -> Option<&mut ReportedStatus> {
         match &mut self.behind {
             Some(behind) => Some(behind),
@@ -159,10 +169,9 @@ impl super::TabInfo {
         }
     }
 
-    /// Whether the live report is red for a question that the main agent's next
-    /// report leaves.
+    /// Whether the dot is red for a subagent's question, among others perhaps.
     pub fn waits_on_a_subagent(&self) -> bool {
-        self.is_blocked() && !self.questions.none_open()
+        self.is_blocked() && self.questions.a_subagent_waits()
     }
 
     /// Make `report`, which isn't `blocked`, the live one, or, while a
@@ -194,7 +203,8 @@ impl super::TabInfo {
     /// The main agent's report, from the hook's `event` if a hook sent it, says
     /// that none of its own questions waits
     /// ([`Questions::main_went_on`](crate::agent::turn_facts::Questions::main_went_on)).
-    pub fn main_agent_went_on(&mut self, event: Option<&StatusHookEvent>) {
+    /// `followed`: whether the tab's session is.
+    pub fn main_agent_went_on(&mut self, event: Option<&StatusHookEvent>, followed: bool) {
         // A `Stop` with no list at all can't name one that runs on.
         let listless =
             |e: &&StatusHookEvent| e.hook_event_name == "Stop" && e.background_tasks.is_none();
@@ -202,7 +212,7 @@ impl super::TabInfo {
             Some(_) => Some(&[][..]),
             None => event.and_then(StatusHookEvent::helpers),
         };
-        self.questions.main_went_on(running);
+        self.questions.main_went_on(running, followed);
         let still_red = !self.questions.none_open();
         if self.is_blocked() && (still_red || self.behind.is_some()) {
             self.after_a_question();

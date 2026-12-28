@@ -161,7 +161,13 @@ fn held_tab(idx: usize, info: &TabInfo) -> Option<HeldTab> {
         || "sends any prompt again".to_owned(),
         |by| {
             let host = spyc_jar::clean::shown_name(far.unwrap_or(by));
-            format!("may still run on {host}")
+            let sends = crate::agent::resume::command_gives_a_prompt(&info.command);
+            let prompt = if sends {
+                "; sends any prompt again"
+            } else {
+                ""
+            };
+            format!("may still run on {host}{prompt}")
         },
     );
     let command = crate::shell::assignments::without_values(&info.command);

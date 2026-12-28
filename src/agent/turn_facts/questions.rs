@@ -47,7 +47,7 @@ pub struct Questions {
 /// One agent's, oldest first.
 #[derive(Clone, Debug, Default)]
 struct Asked {
-    asked: Vec<Question>,
+    list: Vec<Question>,
     read: Read,
     /// The subagent was seen running since it asked.
     ran: bool,
@@ -89,58 +89,62 @@ impl Questions {
     fn open(&self) -> impl Iterator<Item = &Question> {
         std::iter::once(&self.main)
             .chain(self.subagents.values())
-            .flat_map(|asked| &asked.asked)
+            .flat_map(|asked| &asked.list)
             .filter(|question| !question.settled)
     }
 
     /// Every open one is over.
     pub fn settle(&mut self) {
         for asked in self.all() {
-            for question in &mut asked.asked {
+            for question in &mut asked.list {
                 question.settled = true;
             }
         }
     }
 
-    /// Something was typed that settles nothing by itself: a number, say.
+    /// Something was typed that settles nothing by itself, a number, say: it
+    /// may have answered the first question that nothing was typed at yet.
     pub fn typed(&mut self) {
-        for asked in self.all() {
-            for question in &mut asked.asked {
-                question.typed_at = true;
-            }
+        let open = self.all().flat_map(|asked| &mut asked.list);
+        let first = open
+            .filter(|q| !q.settled && !q.typed_at)
+            .min_by_key(|q| q.n);
+        if let Some(question) = first {
+            question.typed_at = true;
         }
     }
 
-    /// Enter, Esc or `^c` ended the question in front, the first asked. With
-    /// it go those no file will end: each that names no call, and, of an agent
-    /// whose file isn't followed, each that something was typed at, which may
-    /// have been its answer. A main agent's question that is dismissed
-    /// (`interrupts`) ends its turn, and so every other of its own.
-    pub fn settle_front(&mut self, interrupts: bool) {
-        let over = |asked: &Asked, q: &Question| {
-            q.call.is_none() || (asked.read == Read::Not && q.typed_at)
-        };
-        let mut front = None;
-        for asked in self.all() {
-            for at in 0..asked.asked.len() {
-                if !asked.asked[at].settled && over(asked, &asked.asked[at]) {
-                    asked.asked[at].settled = true;
-                } else if !asked.asked[at].settled {
-                    let n = asked.asked[at].n;
-                    front = Some(front.map_or(n, |front: u64| front.min(n)));
-                }
-            }
-        }
-        let first = (self.all().flat_map(|asked| &mut asked.asked)).find(|q| Some(q.n) == front);
-        if let Some(question) = first {
-            question.settled = true;
-        }
-        let mains = self.main.asked.iter().any(|q| Some(q.n) == front);
-        if interrupts && mains {
-            for question in &mut self.main.asked {
+    /// Enter, Esc or `^c` ended the question in front, the first asked, and
+    /// with one that names no call the others of its agent that don't, which
+    /// may be the same. First go those that something typed may have answered,
+    /// where no file says so. A main agent's question that is dismissed
+    /// (`interrupts`) ends its turn, and so every other of its own: whether
+    /// that is so.
+    pub fn settle_front(&mut self, interrupts: bool) -> bool {
+        for asked in self.all().filter(|asked| asked.read == Read::Not) {
+            for question in asked.list.iter_mut().filter(|q| q.typed_at) {
                 question.settled = true;
             }
         }
+        let Some((n, no_call)) = (self.open())
+            .min_by_key(|q| q.n)
+            .map(|q| (q.n, q.call.is_none()))
+        else {
+            return false;
+        };
+        let dismissed = interrupts && self.main.list.iter().any(|q| q.n == n);
+        let own = |asked: &&mut Asked| asked.list.iter().any(|q| q.n == n);
+        for question in self.all().filter(own).flat_map(|asked| &mut asked.list) {
+            question.settled |=
+                question.n == n || dismissed || (no_call && question.call.is_none());
+        }
+        dismissed
+    }
+
+    /// Whether a subagent's is open.
+    pub fn a_subagent_waits(&self) -> bool {
+        let mut asked = self.subagents.values().flat_map(|asked| &asked.list);
+        asked.any(|question| !question.settled)
     }
 
     /// Whether none is open.
@@ -157,7 +161,7 @@ impl Questions {
     pub fn has(&self, agent: Option<&str>, call: Option<&CallHash>) -> bool {
         let asked = agent.map_or(Some(&self.main), |agent| self.subagents.get(agent));
         let same = |q: &Question| call.is_some() && !q.settled && q.call.as_ref() == call;
-        asked.is_some_and(|asked| asked.asked.iter().any(same))
+        asked.is_some_and(|asked| asked.list.iter().any(same))
     }
 
     /// One more, while `read` is what has been read of the session.
@@ -195,50 +199,50 @@ impl Questions {
             match subagent.ended {
                 None => asked.ran = true,
                 Some(end) if asked.ran => {
-                    if asked.asked.iter().any(|question| !question.settled) {
+                    if asked.list.iter().any(|question| !question.settled) {
                         over = Some(end);
                     }
-                    asked.asked.clear();
+                    asked.list.clear();
                 }
                 Some(_) => {}
             }
             last = last.max(over);
         }
-        self.subagents.retain(|_, asked| !asked.asked.is_empty());
+        self.subagents.retain(|_, asked| !asked.list.is_empty());
         last
     }
 
     /// The main agent's turn began, went on or ended, so none of its own waits.
     /// Nor does one of a subagent that isn't in `running`, those its `Stop`
     /// lists. The others wait on, but for those a number may have answered and
-    /// no file will say so.
-    pub fn main_went_on(&mut self, running: Option<&[String]>) {
+    /// no file will say so: none does while the session isn't `followed`.
+    pub fn main_went_on(&mut self, running: Option<&[String]>, followed: bool) {
         self.main = Asked::default();
         self.subagents.retain(|agent, asked| {
             if running.is_some_and(|ids| !ids.contains(agent)) {
                 return false;
             }
-            let followed = asked.read != Read::Not;
+            let followed = followed && asked.read != Read::Not;
             let waits = |q: &Question| !q.typed_at || (followed && q.call.is_some());
-            asked.asked.retain(waits);
-            !asked.asked.is_empty()
+            asked.list.retain(waits);
+            !asked.list.is_empty()
         });
     }
 }
 
 impl Asked {
     fn ask(&mut self, question: Question, facts: Option<&TurnFacts>) {
-        self.asked.push(question);
+        self.list.push(question);
         match facts {
             Some(facts) if self.goes_on(facts) => {
-                if let Some(question) = self.asked.last_mut() {
+                if let Some(question) = self.list.last_mut() {
                     question.set_others(facts);
                 }
             }
             Some(facts) => self.start_over(facts),
             None => {
                 self.read = Read::Not;
-                self.asked.retain(|question| !question.settled);
+                self.list.retain(|question| !question.settled);
             }
         }
     }
@@ -256,18 +260,18 @@ impl Asked {
             };
             let waiting = facts.same_as(hash).filter(|c| !c.is_answered()).count();
             let same = |question: &Question| question.call.as_ref() == Some(hash);
-            if self.asked.iter().filter(|q| same(q)).count() <= waiting {
+            if self.list.iter().filter(|q| same(q)).count() <= waiting {
                 continue;
             }
             let own = |q: &Question| same(q) && !q.others.contains(&call.id);
             // The oldest, so one that is settled comes before any open one.
-            let Some(n) = self.asked.iter().position(own) else {
+            let Some(n) = self.list.iter().position(own) else {
                 continue;
             };
-            if !self.asked.remove(n).settled {
+            if !self.list.remove(n).settled {
                 last = Some(call.at);
             }
-            for question in self.asked.iter_mut().filter(|q| same(q)) {
+            for question in self.list.iter_mut().filter(|q| same(q)) {
                 question.others.push(call.id.clone());
             }
         }
@@ -286,8 +290,8 @@ impl Asked {
 
     /// What had started by now may be older than any of the questions.
     fn start_over(&mut self, facts: &TurnFacts) {
-        self.asked.retain(|question| !question.settled);
-        for question in &mut self.asked {
+        self.list.retain(|question| !question.settled);
+        for question in &mut self.list {
             question.set_others(facts);
         }
         self.read = Read::To(facts.last_call());

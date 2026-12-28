@@ -137,12 +137,14 @@ compared. What can't be placed leaves the dot as it was. It can still be wrong:
 
 - **Red while the agent works:** until the file's line is read, which for a
   subagent's call may be its result alone; after the answer to a question tied to
-  no call; at a second question, answered by its number with the strip off.
+  no call; until the next `Stop`, for a question of a subagent that ended with an
+  interrupted turn and whose files don't say so.
 - **Not red while the agent waits:** a call of an agent's own that needed no
   approval does what the one it asks about does, and its lines are read after the
   question was asked and before those of that call. The main agent's does the
   same as a subagent's whose hook doesn't name it. Enter typed into a question's
-  text, before its last answer.
+  text, before its last answer. With the strip off, a number typed into the first
+  question's text, then Enter, ends the second's too.
 - **Done while a queued turn works:** until the file's line is read.
 - **Working after the end:** a queued turn whose `Stop` hook didn't run, until the
   file's own end of the turn; and a resumed conversation whose last turn was cut
@@ -172,9 +174,9 @@ subagent's ends with the first of these:
 - **Enter**, **Esc** or **`^c`**, when it is in front: the first asked. **Esc** or
   **`^c`** at a question of the main agent's own ends its turn, and so all of its
   own
-- the main agent's next hook, or the next of those three keys, when something was
-  typed into the tab since it was asked and no file is there to say whether that
-  answered it
+- the main agent's next hook, or the next of those three keys, when a key that may
+  have answered it was pressed and no file is followed that would say so. A key
+  counts for the first question that none has yet
 - the program ends
 
 So a question answered where spyc sees neither a key nor the file, by the mouse

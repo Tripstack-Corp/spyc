@@ -498,8 +498,9 @@ all such tabs of the project in view, also once you press `y`.
 - **When the command doesn't begin with the agent,** as in `cd api && claude "fix it"` or
   `sh -c '…'`, spyc finds the agent in the command line and holds the tab the same way,
   for Codex too. It can't take the prompt out of such a command. When a script or another
-  program starts the agent, as in `./fix.sh` or `make agent`, spyc doesn't see that. It
-  starts the tab again and the prompt is sent again.
+  program starts the agent, as in `./fix.sh` or `make agent`, or a substitution does, as
+  in `echo "$(claude -p '…')"`, spyc doesn't see that. It starts the tab again and the
+  prompt is sent again.
 - **While the program still runs in its jar,** spyc takes the tab back as it is.
 - **A command of your own** that you told spyc is an agent is started again as you wrote
   it.

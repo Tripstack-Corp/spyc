@@ -72,7 +72,7 @@ impl TabInfo {
     ) {
         let blocked = report.status == AgentActivity::Blocked;
         if !blocked {
-            self.main_agent_went_on(event);
+            self.main_agent_went_on(event, read.is_some());
         }
         let done = report.status == AgentActivity::Done;
         let same_finish = self.later.done_early && done;

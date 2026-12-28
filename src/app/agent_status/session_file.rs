@@ -71,11 +71,11 @@ fn hear(info: &mut TabInfo, read: Followed<'_>, wall: Timestamp) {
     };
     let own = info.own_report();
     if let Some(said) = own.and_then(|own| read.main.say(own, answered, named)) {
-        apply(info, said, wall);
+        apply(info, said, read, wall);
     }
 }
 
-fn apply(info: &mut TabInfo, said: Said, wall: Timestamp) {
+fn apply(info: &mut TabInfo, said: Said, read: Followed<'_>, wall: Timestamp) {
     let activity = said.activity;
     // A question asked once the turn was over, spyc knowing no wait: what runs
     // now has no end the hooks report, so output decides, as after Enter.
@@ -98,5 +98,5 @@ fn apply(info: &mut TabInfo, said: Said, wall: Timestamp) {
     report.file_lag = Some(std::time::Duration::from_millis(
         lag.try_into().unwrap_or(0),
     ));
-    info.land_report(report, None, None);
+    info.land_report(report, None, Some(read));
 }

@@ -1,6 +1,7 @@
 //! An agent a command starts though it doesn't begin with one: `cd x && claude
 //! "fix it"`, `sh -c '…'`, `cat notes | claude -p`. Only what the command line
-//! says is read. An agent that a script or another program starts isn't seen.
+//! says is read. An agent that a script, a substitution or another program starts
+//! isn't seen.
 
 use super::resume::{Piece, shell_pieces, unquoted};
 
@@ -84,9 +85,9 @@ fn in_simple(
         let named = std::mem::replace(&mut file, *piece == Piece::Redirect);
         (*piece == Piece::Word && !named).then(|| (span.start, unquoted(&script[span.clone()])))
     });
-    // After a word that runs the rest, the program is somewhere behind its
-    // options and their values.
-    let mut behind = false;
+    // Whether the word may be the value of an option of the word that runs the
+    // rest.
+    let mut value = false;
     while let Some((start, word)) = words.next() {
         if crate::shell::assignments::is_assignment(&word) {
             continue;
@@ -100,13 +101,18 @@ fn in_simple(
         if agent.kind() != crate::state::sessions::AgentKind::Other {
             return fed || agent.gives_a_prompt(&script[start..end]);
         }
-        behind |= RUN_THE_REST.contains(&name);
-        if !behind {
-            return false;
-        }
         // `eval 'claude "fix it"'`: a script in a word.
-        if word.contains(char::is_whitespace) && in_script(&word, fed, depth + 1) {
-            return true;
+        if word.contains(char::is_whitespace) {
+            return in_script(&word, fed, depth + 1);
+        }
+        // `timeout 60`: no program's name begins with a digit.
+        let of_the_runner = std::mem::take(&mut value)
+            || RUN_THE_REST.contains(&name)
+            || word.starts_with(|c: char| c.is_ascii_digit());
+        if word.starts_with('-') {
+            value = true;
+        } else if !of_the_runner {
+            return false;
         }
     }
     false
@@ -172,6 +178,9 @@ mod tests {
             "vim claude",
             "git commit -m 'claude fix it'",
             "make agent",
+            "exec vim claude notes.md",
+            "time grep claude notes.md",
+            "nice -n 10 make claude",
             "cat notes > claude",
             "true || claude",
             "sh claude.sh",
