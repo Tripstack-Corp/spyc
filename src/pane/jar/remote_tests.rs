@@ -122,6 +122,19 @@ fn what_a_remote_tab_runs_is_ended_once() {
     assert!(never.close().is_none(), "a tab that started nothing");
 }
 
+/// A tab whose program proves to be another spyc's ends nothing of it as it
+/// closes, however that spyc's link is by then; a restart the user asks for is its
+/// own again.
+#[test]
+fn a_tab_ends_no_program_another_spyc_has() {
+    let tab = named();
+    assert!(tab.ends_its_own(), "premise");
+    tab.is_anothers();
+    assert!(!tab.ends_its_own());
+    assert!(tab.close().is_none(), "its close ends that program");
+    assert!(tab.pass_on().ends_its_own(), "the restarted one");
+}
+
 /// A start is kept on disk before it is sent, so a spyc that dies before its
 /// next save still asks after that jar and not the one before.
 #[test]
