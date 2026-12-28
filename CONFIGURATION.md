@@ -16,13 +16,12 @@ spyc --print-config > ~/.spycrc.toml
 (`> ~/spycrc-template.toml`) and copy what you want from it.
 
 The file lists nearly every option with a note, each turned off with a `#`. To change one, take
-the `#` away and edit the value. Two things to watch:
+the `#` away and edit the value. If the `[section]` line above it has a `#` too, such as
+`# [prompts]`, take that away as well. Leave `keymap` where it is, above the first `[section]`:
+lower down it does nothing.
 
-- If the `[section]` line above it has a `#` too, such as `# [prompts]`, take that away as well.
-- Move `keymap` to the top of the file, above the first `[section]`. Lower down it does
-  nothing.
-
-A few settings have no line there. This page has those too.
+Two settings have no line there: a startup tab's [`host`](docs/config/remote.md), and the `home` of
+a [file for one project](#settings-for-one-project).
 
 You don't have to restart: spyc reads a file again when you save it. `^R` (Ctrl and `r`) reads
 them all at once, and `init.lua` too. A few settings wait until they are next needed:
@@ -389,8 +388,7 @@ wheel scrolls and which way.
 ## Colours — `[colors]`
 
 A colour is a hex value (`"#aabbcc"`) or a name (`"red"`). These are some of the settings, with
-their defaults. `spyc --print-config` lists more, but most colours it shows are examples, not the
-defaults:
+their defaults. `spyc --print-config` lists them all:
 
 ```toml
 [colors]
