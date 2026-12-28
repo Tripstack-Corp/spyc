@@ -247,9 +247,8 @@ impl Model<'_> {
     /// till then the tab still looks as it did, and nothing in it is wrong.
     fn cut_unseen(&mut self) -> bool {
         // A reader whose host has gone may end and find nothing.
-        let unseen = |cut: &Arc<AtomicBool>| {
-            !cut.load(Ordering::Acquire) && Arc::strong_count(cut) > 1
-        };
+        let unseen =
+            |cut: &Arc<AtomicBool>| !cut.load(Ordering::Acquire) && Arc::strong_count(cut) > 1;
         if self.cut.as_ref().is_some_and(unseen) {
             return true;
         }
