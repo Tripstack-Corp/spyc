@@ -19,14 +19,22 @@ mod moved;
 mod named;
 mod one_name;
 mod own_source;
+mod replaces;
 mod special;
 
+#[cfg(target_os = "macos")]
+pub use apart::remove_tree as remove_unpacked;
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
+#[cfg(test)]
+pub use arrive::copy_over;
+#[cfg(any(not(target_os = "macos"), test))]
+pub use arrive::move_or_copy_new;
 #[cfg(not(target_os = "macos"))]
 pub use arrive::unpack_for;
 pub use arrive::{new_file, unpack_new};
 pub use one_name::{Skipped, Why};
 pub use own_source::Copies;
+pub use replaces::{Look, May, Stopped, lands_at};
 
 use super::atomic;
 use apart::There;
@@ -152,7 +160,7 @@ fn copy_tree_recursive(
     }
     let was = moves.then_some(&md);
     copies.brings_within((src, &md), dst, |copies| {
-        copy_file(src, dst, (free, was), &mut copies.apart)
+        copy_file(src, dst, (free, was), copies)
     })
 }
 
@@ -240,14 +248,14 @@ fn copy_file(
     src: &Path,
     dst: &Path,
     (free, was): (bool, Option<&fs::Metadata>),
-    apart: &mut Apart,
+    copies: &mut Copies,
 ) -> io::Result<()> {
     let at = if free {
         dst.to_path_buf()
     } else {
         led_to(dst).at(dst)?
     };
-    let place = apart.named(src, &at).to_path_buf();
+    let place = copies.apart.named(src, &at).to_path_buf();
     let old = match (!free).then(|| fs::metadata(&at)).transpose() {
         Ok(old) => old,
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -268,12 +276,18 @@ fn copy_file(
             io::Error::new(e.kind(), why)
         })?;
     }
-    let (made, there) = apart.file_for(&at, Some(src))?;
+    let its_own = old.is_some() && copies.came_with_its_file(src, dst);
+    if let Some(old) = old.as_ref().filter(|_| !its_own)
+        && copies.may_not(src, &at, old)
+    {
+        return Ok(());
+    }
+    let (made, there) = copies.apart.file_for(&at, Some(src))?;
     let copied = copy_bytes(src, &made, &there).map_err(|e| named::copying(e, src, &place));
     if copied.is_ok() {
         crate::pause::at_once_made("copy.made");
     }
-    let mut kept = kept::let_go(&made, apart.had());
+    let mut kept = kept::let_go(&made, copies.apart.had());
     if copied.is_ok() && (old.is_some() || matches!(there, There::Empty(_))) {
         let old = old.as_ref().map(|_| at.as_path());
         kept = kept::as_if_written_into(old, src, &made, kept);
@@ -286,12 +300,19 @@ fn copy_file(
                 moved::file(src, was, &made, replaces);
             }
         })
-        .and_then(|()| take_its_place(&made, &at))
+        .and_then(|()| {
+            if its_own {
+                return take_its_place(&made, &at).map(|()| true);
+            }
+            copies.put((src, &made), &at, replaces, take_its_place)
+        })
         .at(&place);
-    apart.done(&made, copied.is_ok());
-    copied?;
+    copies.apart.done(&made, matches!(copied, Ok(true)));
+    if !copied? {
+        return Ok(());
+    }
     atomic::did(atomic::Step::Renamed);
-    if let Some(kept) = kept.filter(|_| !apart.unlocked) {
+    if let Some(kept) = kept.filter(|_| !copies.apart.unlocked) {
         kept.give_back();
     }
     Ok(())
@@ -406,11 +427,29 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
     reject_self_or_nested(src, dst, "move")?;
-    copies.brings(src, dst, |copies| match fs::rename(src, dst) {
+    copies.brings(src, dst, |copies| match rename_to(src, dst, copies) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => move_by_copying(src, dst, copies),
         Err(e) => Err(named::moving(e, src, dst)),
     })
+}
+
+/// Rename `src` to `dst`, over no file but one that may be replaced: it is skipped then.
+fn rename_to(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    let is_dir = |at| fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
+    // One of the two a folder: the system refuses it, but for an empty one there. Of two
+    // links with one text nothing is lost.
+    let there = fs::symlink_metadata(dst).is_ok();
+    if there && (is_dir(src) || is_dir(dst) || two_links_alike(src, dst)) {
+        return fs::rename(src, dst);
+    }
+    // There a file is written through a link, as by a copy.
+    if there && copies.may.is_some() && own_source::on_two_disks(src, dst) {
+        return Err(io::ErrorKind::CrossesDevices.into());
+    }
+    copies
+        .put((src, src), dst, there, |src, dst| fs::rename(src, dst))
+        .map(drop)
 }
 
 /// Move `src` to `dst` on another disk. What can't be copied, or was skipped, keeps all of

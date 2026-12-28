@@ -69,6 +69,9 @@ impl App {
     /// A key as it arrives: what is done once for each, then what it does
     /// ([`Self::dispatch_key`]). One held for a folder arrives only here.
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        self.view
+            .last_keys
+            .note(key.code, std::time::Instant::now());
         // A mouse text selection is a transient, pointer-made thing: the next
         // keyboard action retires it, the way a terminal's own selection clears when
         // you type. Both of these hold POSITIONS (list row indices, pane screen
@@ -141,6 +144,10 @@ impl App {
         self.state.flash = None;
         // Per-turn; the pager sink re-arms it (#166 flash relocation).
         self.view.input_went_to_pager = false;
+
+        if self.stops_a_look(key) {
+            return Ok(Vec::new());
+        }
 
         // ^C is intentionally a no-op at the spyc-normal level (we
         // don't quit on Ctrl+C, that footgun's too easy with one
@@ -511,8 +518,11 @@ impl App {
                     return self.paste_at_the_consent(text);
                 }
                 // Splice into the active prompt buffer. Strip newlines (prompts
-                // are single-line).
-                if let Mode::Prompting(ref mut p) = self.state.mode {
+                // are single-line). A question one key answers has none to show it
+                // in, and a paste is no answer.
+                if let Mode::Prompting(ref mut p) = self.state.mode
+                    && !Self::answers_on_one_key(&p.kind)
+                {
                     let clean = text.replace(['\n', '\r'], " ");
                     if let Some(ed) = p.editor.as_mut() {
                         // Editor (`!` / `;` / `:`): splice at the cursor, then

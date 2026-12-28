@@ -180,6 +180,18 @@ impl BoundAction {
             Self::PatternPick(_) | Self::ToggleMaskFixed(_) => false,
         }
     }
+
+    /// Whether it may take something of the user's away ([`Action::throws_away`]). What a
+    /// command or a script does isn't known, so each may.
+    pub const fn may_throw_away(&self) -> bool {
+        match self {
+            Self::Plain(action) => action.throws_away(),
+            Self::UnixCmd(_) | Self::Command(_) | Self::Lua(_) => true,
+            Self::PatternPick(_) | Self::Jump(_) | Self::ToggleMaskFixed(_) | Self::Prompt(_) => {
+                false
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

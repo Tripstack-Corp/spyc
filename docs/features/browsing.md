@@ -385,13 +385,46 @@ them, and `za` the directory at the top of the view.
 
 ### When a file of the same name is there
 
-**`c` and `M` don't ask before they replace a file.** Copied or moved into a directory, a
-file replaces one of the same name there. If you type the path of a file that exists, spyc
-refuses instead: `'b.txt' is there already`.
+**`c` and `M` ask before they replace a file.** They ask once for all you picked, before they
+write anything: `copy to ~/lib/notes? 12 files there would be replaced [y/N]`. One file is
+named. `y` replaces them. Any other key leaves everything as it was, and picks again what you
+had picked, unless you have picked others since. If you type the path of a file that exists,
+spyc refuses instead: `'b.txt' is there already`.
 
-A folder copied to where there is one of its name goes into that one. It replaces each file
-that both have, without asking, and leaves the others. `M` on the same disk refuses, unless
-the folder there is empty: `Directory not empty`.
+A folder copied to where there is one of its name goes into that one, and leaves what only
+that one has. Where no file would be replaced, spyc doesn't ask. A file counts when it would
+be written again, though its text is the same. `M` on the same disk refuses to put a folder
+where one is, unless that is empty: `Directory not empty`.
+
+**While spyc counts,** in a large folder or on a slow disk, the prompt row says
+`counting (Esc stops it)`. `Esc` or `^c` in the list stops it, with nothing copied.
+
+**The question waits** while you type in the pane, a pager or another prompt, or are in
+another project. Nothing is copied until you answer.
+
+**A `y` counts once you have typed nothing for half a second,** as a key typed sooner may be
+meant for the list. After a `y` the pause is a little longer, as a `y` may be held down.
+
+- **Before that,** a `y`, `Enter` or a key that moves the cursor (`h` `j` `k` `l`, the arrows,
+  `PgUp`, `PgDn`, `g`, `G`, `^f`, `^b`, `^u`) answers nothing. The question then says
+  `still open: pause, then y`. Any other key is a no at once, and does its own work in the list
+  too. The second key of a chord, as the `j` of `^a j`, does what the two do together. But a key
+  that would remove, purge, empty or move something, set a mark, close a tab or a column or run
+  a command of your own is only a no. spyc says `nothing copied`, and you type it again if you
+  meant it.
+- **After that,** a no does nothing more, whatever the key does in the list, the inventory or
+  the graveyard. Only a key that begins something longer goes on with it: `:`, `/`, `=`, `!`,
+  `;`, `c`, `M`, `J`, `F`, `T`, `+` and `O` open their prompts, `^d` detaches, and a count or the
+  first key of any chord, as of `^a j`, `gg`, `'a` or `dd`, begins it. So `dd` asks whether to
+  remove your picks, which are back, or the row under the cursor.
+- `n` and `Esc` alone and `^c` are never more than a no. A paste is no answer.
+- spyc counts the half second from when it sends the question to your terminal. Where the
+  terminal is slow to show it, as over a slow link, a `y` that you typed before you saw the
+  question can be a yes.
+
+**Your `y` is for the files as they were when spyc looked.** One that came or changed since is
+left as it is, and what was to go there is skipped: `1 not copied: src/a.txt (one came there
+since spyc looked)`. The next `c` asks about it.
 
 A new folder that `c` makes has the mode of the one you copied, less your umask, as `cp -R`
 gives it: the copy of a folder that only you can list is yours alone, from the start. One out
@@ -433,8 +466,8 @@ lists them all.
 
 - **A file that is there under another such name is never replaced.** `case` doesn't replace
   `Case`, also when you make the same `M` again. Give it another name there.
-- With two files of exactly the same name, a second `M` of the one that was skipped replaces
-  the first.
+- With two files of exactly the same name, a second `M` of the one that was skipped asks
+  whether to replace the first.
 - HFS+ writes accents its own way. spyc still knows a file that you copy there twice.
 - In a folder that you may write to but not list, such as a drop box, spyc can't tell under
   which name a file is there. It brings what is new and skips a file whose place is taken:
@@ -521,13 +554,24 @@ In the graveyard view:
 - **`p`** restores the entry under the cursor into the current directory.
 - **`P`** restores it where it was. If something is there already, spyc says so and
   restores nothing. Then use `p`.
-- **`dd`** or **`x`** moves the entry to the system trash, without asking.
+- **`dd`** or **`x`** moves the entry to the system trash, without asking. It stays in the
+  list until the trash has it, and you can go on working meanwhile.
 - **`Z`** moves all of them there, after a `y`.
 - **`Esc`** closes the view.
 
 When spyc starts and the graveyard is over 500 MB, the oldest entries go to the system
 trash until it is under that. spyc says how many. They are uncompressed there, so you can
 look through them in Finder or your file manager.
+
+On macOS, spyc asks Finder to move them. If Finder refuses, as when your terminal has no
+permission to control it, spyc moves them itself. Finder may then have no "Put Back" for
+them. If neither works, the entry stays in the graveyard and spyc shows Finder's reason.
+If Finder doesn't answer, after about two minutes spyc says so and keeps the entry. Finder
+may still have moved it, so look in the trash before you try again.
+
+spyc doesn't ask Finder about a folder that is closed to writing, or when your temporary
+folder is on a disk with no trash, where Finder could delete at once. It moves those itself,
+or keeps the entry.
 
 On Linux, that is the trash in your home folder: `Trash` in `$XDG_DATA_HOME`, or else in
 `~/.local/share`. If it is in memory only (a tmpfs), a restart would empty it. So spyc moves

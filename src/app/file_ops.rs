@@ -17,9 +17,13 @@ use crate::fs::listing::Listing;
 use crate::state::inventory::Inventory;
 use crate::ui::pager::PagerView;
 
+mod asks;
 pub mod copying;
 mod skips;
+pub mod still;
 
+use asks::Count;
+pub(in crate::app) use asks::{Allowed, Asks, Replacing, with_yes, without_yes};
 use copying::{copied, copies_to, run_copy_in};
 pub use skips::Skips;
 
@@ -60,6 +64,8 @@ pub enum FileOp {
     },
     /// A `Copy` or a copying `RenameEach` with sources in an archive.
     CopyOut(Box<CopyOut>),
+    /// One of those above, which may replace the files the user said yes to.
+    Allowed(Box<Allowed>),
     PipeContent {
         use_inventory: bool,
         inventory_ids: Vec<String>,
@@ -145,6 +151,7 @@ impl FileOp {
                 Some(pairs.iter().map(|(from, _)| from.as_path()).collect())
             }
             Self::CopyOut(copy) => copy.op().reads(),
+            Self::Allowed(yes) => yes.op.reads(),
             _ => None,
         }
     }
@@ -247,6 +254,10 @@ pub enum FileOutcome {
     FoundGone(Look),
     /// A copy or a move that failed, and the picks it was of.
     OfPicks { failed: Box<Self>, picks: WorkedOn },
+    /// A copy or a move that would replace files: it waits for the user's yes.
+    Asks(Box<Asks>),
+    /// One the user stopped before it began.
+    NotBegun,
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
@@ -259,6 +270,7 @@ impl FileOutcome {
         match self {
             Self::FoundGone(look) => look.found_nothing(),
             Self::Relisted { read, .. } => read.is_none(),
+            Self::NotBegun => true,
             _ => false,
         }
     }
@@ -266,6 +278,10 @@ impl FileOutcome {
     /// With `picks`, what of them is still to do, if it is a copy or move that
     /// failed. Asks the disk which are left.
     fn of(self, picks: Option<WorkedOn>) -> Self {
+        if let Self::Asks(mut asks) = self {
+            asks.picks = picks;
+            return Self::Asks(asks);
+        }
         let (failed, arrived) = match &self {
             Self::Copied {
                 result, arrived, ..
@@ -374,12 +390,11 @@ fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
     match op {
-        FileOp::Copy { paths, dest } => copying::copy(&paths, dest, &[]).with_skips_said(),
-        FileOp::CopyOut(copy) => copy.copy_it_out(),
-        FileOp::Move { paths, dest } => copying::move_all(&paths, dest).with_skips_said(),
-        FileOp::RenameEach { pairs, is_move } => {
-            copying::rename_each(&pairs, is_move, &[]).with_skips_said()
-        }
+        FileOp::Copy { .. }
+        | FileOp::CopyOut(_)
+        | FileOp::Move { .. }
+        | FileOp::RenameEach { .. }
+        | FileOp::Allowed(_) => asks::run(op, &Count::default()),
         FileOp::GitRestore {
             repo_root,
             rela_path,
@@ -582,6 +597,7 @@ impl App {
                     });
                 }
             }
+            FileOutcome::Asks(asks) => self.land_asks_elsewhere(origin, *asks),
             other => {
                 self.land_in(origin, |app| {
                     let mut effects = Vec::new();
@@ -693,6 +709,8 @@ impl App {
                 self.apply_one_file_outcome(*failed, effects);
                 self.pick_again(&picks);
             }
+            FileOutcome::Asks(asks) => effects.extend(self.land_asks(*asks)),
+            FileOutcome::NotBegun => {}
             FileOutcome::Stopped(message) => self
                 .state
                 .flash_error(format!("a file operation stopped unexpectedly: {message}")),
@@ -845,6 +863,7 @@ impl App {
                 Some(format!("the {} of {} files", work(*is_move), pairs.len()))
             }
             FileOp::CopyOut(copy) => self.named_file_op(copy.op()),
+            FileOp::Allowed(yes) => self.named_file_op(&yes.op),
             FileOp::GitRestore { rela_path, .. } => {
                 let name = spyc_jar::clean::shown_path(rela_path, 40);
                 Some(format!("the restore of {name}"))
@@ -888,6 +907,7 @@ impl App {
                 failed(format!("the restore of {name}"), result)
             }
             FileOutcome::OfPicks { failed, .. } => self.named_failure(failed),
+            FileOutcome::Asks(asks) => Some(self.why_not_begun(asks)),
             FileOutcome::Stopped(message) => {
                 Some(format!("a file operation stopped unexpectedly: {message}"))
             }
@@ -949,10 +969,16 @@ impl App {
         };
         let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
         let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
+        let comes_back = self.look_comes_back(&op);
+        let count = Count::new(cooking, comes_back);
+        if copy_in.is_none() {
+            self.follow_look(&op, &count, picks.as_ref());
+        }
+        let held = count.held();
         let work = move || {
-            let _cooking = cooking;
             let outcome = match copy_in {
                 Some(copy_in) => run_copy_in(&op, &copy_in),
+                None if op.reads().is_some() => asks::run(op, &held.0),
                 None => run_file_op(op),
             };
             (origin, outcome.of(picks))
@@ -971,7 +997,7 @@ mod own_source_tests;
 #[cfg(test)]
 mod tests {
     use super::super::state::Side;
-    use super::{App, Effect, FileOp, FileOutcome, PagerDest, run_file_op};
+    use super::{App, Effect, FileOp, FileOutcome, PagerDest, asks, run_file_op};
     use crate::ui::pager::PagerView;
     use crate::ui::theme::Theme;
     use std::path::PathBuf;
@@ -1166,7 +1192,8 @@ mod tests {
             }
             std::os::unix::fs::symlink("one.bak", dest.join("two.bak")).unwrap();
             let to = names.map(|name| dest.join(format!("{name}.bak")));
-            let out = run_file_op(FileOp::RenameEach {
+            // A move takes the place of a link itself, which it asks about.
+            let out = asks::run_agreed(FileOp::RenameEach {
                 pairs: from.iter().cloned().zip(to.iter().cloned()).collect(),
                 is_move,
             });

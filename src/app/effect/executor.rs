@@ -405,17 +405,10 @@ impl App {
     }
 
     fn save_pager_output(&mut self, content: String) {
-        let stamp = crate::sysinfo::format_now().replace([' ', ':'], "_");
-        let stamp = stamp.trim_end_matches("_UTC");
-        let filename = format!("spyc_output_{stamp}.txt");
-        let msg = match std::env::current_dir() {
-            Ok(dir) => {
-                let path = dir.join(&filename);
-                match std::fs::write(&path, &content) {
-                    Ok(()) => format!("saved: {}", path.display()),
-                    Err(e) => format!("save failed: {e}"),
-                }
-            }
+        let saved = std::env::current_dir()
+            .and_then(|dir| crate::fs::saved::save_new(&dir, "spyc_output", &content));
+        let msg = match saved {
+            Ok(path) => format!("saved: {}", path.display()),
             Err(e) => format!("save failed: {e}"),
         };
         self.set_active_pager_flash(msg);

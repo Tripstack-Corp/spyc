@@ -66,8 +66,8 @@ Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches
 
 | Key | Action |
 |-----|--------|
-| `c` | Copy the selection; asks where |
-| `M` | Move or rename the selection; asks where |
+| `c` | Copy the selection; asks where, and again before it replaces files |
+| `M` | Move or rename the selection; asks where, and again before it replaces files |
 | `R` / `dd` | Remove the selection to the graveyard; asks first |
 | `Ndd` | Remove `N` entries from the cursor down, picked or not: `4dd`. Asks first |
 | `+` | Make a directory; asks its name |
@@ -81,6 +81,12 @@ Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches
 
 When `c` or `M` asks where, `%` is each file's own name and `%%` a plain `%`. So `M`, then
 `%.bak`, adds `.bak` to each name. `[delete] confirm = false` stops the question of `R` and `dd`.
+
+The question before files are replaced takes a `y` only once you have typed nothing for half a
+second. Until then `Enter` and the keys that move the cursor answer nothing. Any other key is a
+no at once, and then does what it does in the list, unless it would remove or move something.
+After the half second a no does nothing more, but `^d`, a count, the first key of any chord, such as
+`^a`, `g` or `d`, and the keys that open a prompt, such as `:` and `!`, go on as in the list.
 
 ## Picks & inventory
 

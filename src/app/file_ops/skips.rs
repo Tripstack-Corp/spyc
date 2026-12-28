@@ -42,7 +42,7 @@ impl Skips {
     pub(in crate::app) fn named(mut self, named: impl Fn(&Path) -> PathBuf) -> Self {
         for skipped in &mut self.taken {
             skipped.at = named(&skipped.at);
-            if let Why::TakenBy(taken_by) = &mut skipped.cause {
+            if let Why::TakenBy(taken_by) = &mut skipped.because {
                 *taken_by = named(taken_by);
             }
         }
@@ -164,11 +164,12 @@ impl FileOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fs::ops::May;
 
     fn taken(n: usize) -> Skips {
         let one = |n| Skipped {
             at: PathBuf::from(format!("/from/F{n}")),
-            cause: Why::TakenBy(PathBuf::from(format!("/from/f{n}"))),
+            because: Why::TakenBy(PathBuf::from(format!("/from/f{n}"))),
         };
         Skips {
             taken: (0..n).map(one).collect(),
@@ -203,7 +204,7 @@ mod tests {
                 own_at.send(own).map_err(std::io::Error::other)
             }
         });
-        let done = super::super::copying::copy(&[from], dest, &[]);
+        let done = super::super::copying::copy(&[from], dest, &[], May::default());
         let own = theirs.recv().unwrap();
         let lines = done.skipped_in_full();
         let named = format!("not removed: {}: ", own.display());

@@ -389,20 +389,6 @@ impl super::App {
         Vec::new()
     }
 
-    /// A click on a confirm prompt's answer: the key it stands for, typed, so
-    /// the prompt takes it as it takes the key.
-    fn answer_by_click(&mut self, code: crossterm::event::KeyCode) -> Vec<Effect> {
-        let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
-        // No key is down: neither an earlier answer's nor the one this stands for.
-        self.view.held_answer = None;
-        let effects = self.handle_key(key);
-        self.view.held_answer = None;
-        effects.unwrap_or_else(|e| {
-            self.state.flash_error(format!("{e:#}"));
-            Vec::new()
-        })
-    }
-
     /// Whether the pointer is on the background tasks' indicator, as drawn.
     fn tasks_indicator_under(&self, ev: MouseEvent) -> bool {
         self.view.tasks_indicator.borrow().is_some_and(|t| {
