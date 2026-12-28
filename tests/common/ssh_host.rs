@@ -968,12 +968,16 @@ fn helper_paths(sshd: &Path) -> String {
 /// `sshd_config` and `ssh_config` under `root`, for `sshd`'s `port`, with
 /// `helpers` (`helper_paths`) and what `far` says. The far side takes
 /// `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` from a client that sends them
-/// (`SendEnv`).
+/// (`SendEnv`). It has the instrumented build's `LLVM_PROFILE_FILE` too:
+/// without it the far programs leave their `default_*.profraw` in the
+/// folder they start in, which is spyc's own there.
 fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
     let FarSide { home, env, .. } = far;
     let forwards = if far.forwards { "yes" } else { "no" };
     let client_port = far.relay.unwrap_or(port);
     let at = |name: &str| root.join(name).display().to_string();
+    let profile = std::env::var("LLVM_PROFILE_FILE")
+        .map_or_else(|_| String::new(), |f| format!(" \"LLVM_PROFILE_FILE={f}\""));
     let sshd = format!(
         "ListenAddress 127.0.0.1\n\
          Port {port}\n\
@@ -989,7 +993,7 @@ fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
          StreamLocalBindUnlink yes\n\
          PermitUserRC no\n\
          AcceptEnv XDG_STATE_HOME XDG_RUNTIME_DIR\n\
-         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{env}\n\
+         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{env}{profile}\n\
          LogLevel VERBOSE\n\
          {helpers}",
         host_key = at("host_key"),
