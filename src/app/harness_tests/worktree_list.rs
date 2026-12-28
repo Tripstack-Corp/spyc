@@ -25,15 +25,15 @@ fn aged(path: &Path, secs: u64) {
 }
 
 /// A repository and its linked worktrees, each on the branch of its name.
-struct Trees {
+pub(super) struct Trees {
     base: PathBuf,
-    repo: PathBuf,
+    pub(super) repo: PathBuf,
     /// Dropped last, once each held walk has been let go.
     _tmp: tempfile::TempDir,
 }
 
 /// A `.gitignore` no read of which ends before the test lets it go.
-struct Silent {
+pub(super) struct Silent {
     fifo: PathBuf,
     /// How many seconds old the tree's newest file is.
     files: u64,
@@ -56,12 +56,18 @@ impl Silent {
     }
 
     /// Wait for a walk to come to it.
-    fn until_reached(&self) -> std::fs::File {
+    pub(super) fn until_reached(&self) -> std::fs::File {
+        self.until_reached_as(|| ())
+    }
+
+    /// [`Self::until_reached`], with `pass` run between the looks.
+    pub(super) fn until_reached_as(&self, mut pass: impl FnMut()) -> std::fs::File {
         let mut held = None;
         crate::patience::until(
             "a walk to come to the silent tree",
             Duration::from_millis(5),
             || {
+                pass();
                 held = self.reached();
                 held.is_some()
             },
@@ -91,7 +97,7 @@ impl Drop for Silent {
 }
 
 impl Trees {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let repo = base.join("repo");
@@ -107,13 +113,13 @@ impl Trees {
         }
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.base.join("trees").join(name)
     }
 
     /// A worktree `name` whose git records were written `records` seconds ago
     /// and whose newest file `files` seconds ago.
-    fn add(&self, name: &str, records: u64, files: u64) {
+    pub(super) fn add(&self, name: &str, records: u64, files: u64) {
         let path = self.path(name);
         run_git(
             &self.repo,
@@ -132,7 +138,7 @@ impl Trees {
 
     /// Have the disk under `name`, whose newest file is `files` seconds old,
     /// stop answering.
-    fn silence(&self, name: &str, files: u64) -> Silent {
+    pub(super) fn silence(&self, name: &str, files: u64) -> Silent {
         let fifo = self.path(name).join(".gitignore");
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
@@ -153,7 +159,7 @@ impl Trees {
 }
 
 /// The list's rows, as drawn; none while it isn't open.
-fn rows(app: &App) -> Vec<String> {
+pub(super) fn rows(app: &App) -> Vec<String> {
     rows_in(app, app.state.active)
 }
 
@@ -166,7 +172,7 @@ fn rows_in(app: &App, project: state::ProjectId) -> Vec<String> {
 }
 
 /// The branch each of `rows` shows, from the top.
-fn branches(rows: &[String]) -> Vec<&str> {
+pub(super) fn branches(rows: &[String]) -> Vec<&str> {
     rows.iter()
         .map(|row| row.split_whitespace().nth(1).unwrap())
         .collect()
@@ -179,7 +185,7 @@ fn row_of(app: &App, name: &str) -> String {
     rows[at.unwrap_or_else(|| panic!("no {name} in {rows:#?}"))].clone()
 }
 
-fn is_dated(row: &str) -> bool {
+pub(super) fn is_dated(row: &str) -> bool {
     row.contains(" ago ")
 }
 
@@ -196,6 +202,16 @@ fn land(app: &mut App, what: &str, mut done: impl FnMut(&App) -> bool) {
         app.apply_worktree_rows();
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Press `W l` and land its list once every time is in, no clock looked at.
+fn open_whole(app: &mut App) {
+    app.worktree_list();
+    land(app, "the list", |app| !rows(app).is_empty());
+}
+
+fn title(app: &App) -> &str {
+    &app.view.project().pager.as_ref().expect("the list").title
 }
 
 /// Press `W l` and land its list, however long its trees take.
@@ -278,13 +294,59 @@ fn many_silent_trees_hold_a_few_threads_and_no_other_tree() {
     });
 }
 
-/// Untouched, the list settles into the order of its times once they are in,
-/// with the cursor on the tree it was on.
-#[test]
-fn an_untouched_list_settles_and_its_cursor_stays_on_its_tree() {
+/// A tree whose records are newer than any other's and one whose files are, so
+/// that the order the records give is not the true one.
+fn two_that_change_places() -> Trees {
     let trees = Trees::new();
     trees.add("by-its-records", 7_200, 90_000);
     trees.add("by-its-files", 90_000, 3_700);
+    trees
+}
+
+/// Once drawn no row moves by itself: a number read off the list opens the
+/// worktree it was read for, with no key pressed, one, or the wheel turned.
+#[test]
+fn no_row_moves_once_drawn_whatever_lands() {
+    for touch in ["nothing", "a key", "the wheel"] {
+        let trees = two_that_change_places();
+        let silent = trees.silence("by-its-files", 3_700);
+        trees.driven(|app| {
+            open_list(app);
+            let held = silent.until_reached();
+            let before = rows(app);
+            assert_eq!(
+                branches(&before),
+                ["main", "by-its-records", "by-its-files"]
+            );
+            match touch {
+                "a key" => type_keys(app, "j"),
+                "the wheel" => app.scroll_pager_in_slot(app.active_pager_slot(), 1),
+                _ => {}
+            }
+            silent.answer(held);
+            land(app, "every time", |app| {
+                rows(app).iter().all(|r| is_dated(r))
+            });
+            for _ in 0..200 {
+                app.apply_worktree_rows();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(branches(&rows(app)), branches(&before), "after {touch}");
+            type_keys(app, "2\n");
+            assert_eq!(
+                app.state.cur().listing.dir,
+                trees.path("by-its-records"),
+                "after {touch}"
+            );
+        });
+    }
+}
+
+/// With another order true than the one drawn the title says which key sorts
+/// the list, and it does, the cursor staying on its tree.
+#[test]
+fn a_key_sorts_the_list_and_the_cursor_goes_with_its_tree() {
+    let trees = two_that_change_places();
     let silent = trees.silence("by-its-files", 3_700);
     trees.driven(|app| {
         app.state
@@ -292,18 +354,138 @@ fn an_untouched_list_settles_and_its_cursor_stays_on_its_tree() {
             .unwrap();
         open_list(app);
         let held = silent.until_reached();
-        assert_eq!(
-            branches(&rows(app)),
-            ["main", "by-its-records", "by-its-files"],
-            "the order the records give"
-        );
+        assert!(!title(app).contains("s to sort"), "{}", title(app));
         assert!(cursor_row(app).contains("← current"));
         silent.answer(held);
-        land(app, "the true order", |app| {
-            branches(&rows(app)) == ["main", "by-its-files", "by-its-records"]
+        land(app, "the title to say so", |app| {
+            title(app).contains("s to sort")
         });
+        assert_eq!(
+            branches(&rows(app)),
+            ["main", "by-its-records", "by-its-files"]
+        );
+        type_keys(app, "s");
+        assert_eq!(
+            branches(&rows(app)),
+            ["main", "by-its-files", "by-its-records"]
+        );
         assert!(cursor_row(app).contains("← current"), "{}", cursor_row(app));
         assert!(rows(app)[2].contains("[3]"), "{:#?}", rows(app));
+        assert!(!title(app).contains("s to sort"), "{}", title(app));
+        type_keys(app, "2\n");
+        assert_eq!(app.state.cur().listing.dir, trees.path("by-its-files"));
+    });
+}
+
+/// The list waits a moment for its times: when all are in by then, it is first
+/// drawn whole and in the true order.
+#[test]
+fn with_every_time_in_the_list_is_first_drawn_in_the_true_order() {
+    let trees = two_that_change_places();
+    trees.driven(|app| {
+        open_whole(app);
+        let rows = rows(app);
+        assert!(rows.iter().all(|row| is_dated(row)), "{rows:#?}");
+        assert_eq!(branches(&rows), ["main", "by-its-files", "by-its-records"]);
+        assert!(!title(app).contains("s to sort"), "{}", title(app));
+    });
+}
+
+/// The next `W l` begins in the order the last one found, though it shows no
+/// time before the walk has said so again.
+#[test]
+fn the_next_list_opens_in_the_order_last_known() {
+    let trees = two_that_change_places();
+    trees.driven(|app| {
+        open_list(app);
+        land(app, "every time", |app| {
+            rows(app).iter().all(|r| is_dated(r))
+        });
+        type_keys(app, "q");
+        let silent = trees.silence("by-its-files", 3_700);
+        open_list(app);
+        let _held = silent.until_reached();
+        assert_eq!(
+            branches(&rows(app)),
+            ["main", "by-its-files", "by-its-records"]
+        );
+        let row = row_of(app, "by-its-files");
+        assert!(row.contains('…') && !is_dated(&row), "{row}");
+    });
+}
+
+/// A time that lands moves no column, however old the tree.
+#[test]
+fn the_time_of_a_very_old_tree_moves_no_column() {
+    let trees = Trees::new();
+    let old = 20_000 * 86_400;
+    trees.add("old", old, old);
+    let silent = trees.silence("old", old);
+    trees.driven(|app| {
+        open_list(app);
+        let held = silent.until_reached();
+        let path = |app: &App| {
+            let row = row_of(app, "old");
+            row[..row.find("/trees/").unwrap()].chars().count()
+        };
+        let before = path(app);
+        silent.answer(held);
+        land(app, "its time", |app| is_dated(&row_of(app, "old")));
+        assert_eq!(path(app), before, "{:#?}", rows(app));
+    });
+}
+
+/// Two records of git's for one folder, as a tree removed by hand leaves once
+/// another is moved to its place and `git worktree repair` run there: each has
+/// a row, and each row its time.
+#[test]
+fn two_records_of_one_folder_are_both_dated() {
+    let trees = Trees::new();
+    trees.add("one", 7_200, 7_200);
+    trees.add("two", 7_200, 7_200);
+    std::fs::remove_dir_all(trees.path("one")).unwrap();
+    std::fs::rename(trees.path("two"), trees.path("one")).unwrap();
+    run_git(&trees.path("one"), &["worktree", "repair"]);
+    trees.driven(|app| {
+        open_list(app);
+        assert_eq!(rows(app).len(), 3, "{:#?}", rows(app));
+        land(app, "every row's time", |app| {
+            rows(app).iter().all(|row| is_dated(row))
+        });
+    });
+}
+
+/// A silent disk holds as many threads as one repository may have, and the
+/// worktrees of another are dated all the same.
+#[test]
+fn a_silent_disk_holds_back_no_other_repository() {
+    let (here, there) = (Trees::new(), Trees::new());
+    let silent: Vec<Silent> = (0..20)
+        .map(|i| {
+            let name = format!("t{i:02}");
+            here.add(&name, 7_200, 7_200);
+            here.silence(&name, 7_200)
+        })
+        .collect();
+    there.add("healthy", 7_200, 7_200);
+    here.driven(|app| {
+        let first = app.state.active;
+        app.ready_test_project(first, &here.repo);
+        let second = app.add_test_project(&there.repo);
+        open_list(app);
+        let mut held: Vec<Option<std::fs::File>> = silent.iter().map(|_| None).collect();
+        land(app, "every thread of the first to be held", |_| {
+            for (tree, held) in silent.iter().zip(&mut held) {
+                *held = held.take().or_else(|| tree.reached());
+            }
+            held.iter().flatten().count() == crate::git::dating::MOST
+        });
+        app.switch_project(second);
+        open_list(app);
+        land(app, "the other repository's times", |app| {
+            rows(app).iter().all(|row| is_dated(row))
+        });
+        assert_eq!(branches(&rows(app)), ["main", "healthy"]);
     });
 }
 

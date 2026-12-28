@@ -1224,6 +1224,52 @@ mod tests {
         }
     }
 
+    /// The branch `list` shows for the worktree in `far`, a linked one.
+    fn far_branch(repo: &Path) -> String {
+        let far = std::fs::canonicalize(repo.join("../far")).unwrap();
+        let all = super::list(repo).unwrap();
+        let is_far = |w: &super::Worktree| std::fs::canonicalize(&w.path).is_ok_and(|p| p == far);
+        all.into_iter().find(is_far).unwrap().branch
+    }
+
+    /// A branch that points at another is that other one, to git too, whether
+    /// or not it has a commit.
+    #[test]
+    fn list_names_the_branch_an_alias_points_at() {
+        let (_tmp, repo) = init_repo();
+        run_git(&repo, &["worktree", "add", "../far", "-b", "far"]);
+        run_git(&repo, &["branch", "real/one"]);
+        for (at, target) in [
+            ("refs/heads/middle", "refs/heads/real/one"),
+            ("refs/heads/alias", "refs/heads/middle"),
+            ("refs/heads/early", "refs/heads/unborn"),
+        ] {
+            run_git(&repo, &["symbolic-ref", at, target]);
+        }
+        let far = repo.join("../far");
+        for (head, branch) in [("alias", "real/one"), ("early", "unborn"), ("far", "far")] {
+            run_git(
+                &far,
+                &["symbolic-ref", "HEAD", &format!("refs/heads/{head}")],
+            );
+            let porcelain = run_git(&repo, &["worktree", "list", "--porcelain"]);
+            let line = format!("branch refs/heads/{branch}\n");
+            assert!(porcelain.contains(&line), "premise: {porcelain}");
+            assert_eq!(far_branch(&repo), branch);
+        }
+    }
+
+    /// With reftable `HEAD` is a stub that names no branch, the same in every
+    /// worktree. gix can't read the real one.
+    #[test]
+    fn list_never_shows_reftables_stub_as_a_branch() {
+        let (_tmp, repo) = init_repo();
+        run_git(&repo, &["worktree", "add", "../far", "-b", "far"]);
+        let head = repo.join(".git/worktrees/far/HEAD");
+        std::fs::write(head, "ref: refs/heads/.invalid\n").unwrap();
+        assert_eq!(far_branch(&repo), "(detached)");
+    }
+
     #[test]
     fn list_orders_main_first_then_linked() {
         let (_tmp, main) = init_repo();
