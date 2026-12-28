@@ -527,3 +527,40 @@ fn a_large_file_left_loading_in_x_is_whole_on_return() {
         });
     }
 }
+
+/// The inventory is every project's. What was taken while `y` was out of view
+/// is marked in its list, and is in its view of the inventory, as soon as it
+/// is drawn: the read of its folder may be long in coming.
+#[test]
+fn what_was_taken_in_x_shows_in_the_first_frame_of_y() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    for (in_the_inventory, shown) in [(false, "+ one.txt"), (true, "one.txt  ←")] {
+        with_two(|t| {
+            let app = &mut t.app;
+            app.view.term_size = (100, 24);
+            let file = t.y_home.join("one.txt");
+            std::fs::write(&file, "").unwrap();
+            app.as_project(t.y, |app| {
+                app.state.refresh_listing();
+                if in_the_inventory {
+                    app.state.toggle_inventory_view();
+                }
+            });
+            let first_frame = |app: &mut App| {
+                app.switch_project(t.y);
+                let frame = super::clicks::drawn(app);
+                let cells = frame.content().iter().map(ratatui::buffer::Cell::symbol);
+                cells.collect::<String>()
+            };
+            let before = first_frame(app);
+            assert!(!before.contains(shown), "premise: {before}");
+            app.switch_project(t.x);
+            app.file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+                sources: vec![YankSource::plain(file)],
+            }));
+            app.apply_inventory_outcomes();
+            let after = first_frame(app);
+            assert!(after.contains(shown), "{after}");
+        });
+    }
+}
