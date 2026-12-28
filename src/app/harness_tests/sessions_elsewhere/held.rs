@@ -517,6 +517,14 @@ fn a_copy_holds_every_command_spyc_didnt_build_and_starts_what_it_did() {
     });
 }
 
+/// Have the project, and a restore of it, find a [`fake_agent`] as `claude`,
+/// never the user's own.
+fn claude_is_a_stand_in(app: &mut App, dir: &std::path::Path) {
+    let exe = fake_agent(dir, "claude");
+    let bin = exe.parent().expect("a program has a directory").display();
+    app.dispatch_command(&format!("setenv -p PATH={bin}:/usr/bin:/bin"));
+}
+
 /// Each tab's mark of a command spyc built, in the record at `path`.
 fn built_marks(path: &std::path::Path) -> Vec<bool> {
     let json: serde_json::Value =
@@ -540,6 +548,7 @@ fn only_a_command_spyc_built_is_saved_as_built() {
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let mut app = App::test_app(dir.clone());
+        claude_is_a_stand_in(&mut app, &dir);
         app.apply(&Action::ResumePane).expect("apply ok");
         assert_eq!(agent_argv(&dir, "claude"), ["--resume"], "not the stand-in");
         assert!(app.open_pane_tab_in("cat", &dir), "the typed tab opens");
@@ -1553,6 +1562,7 @@ fn a_fork_and_a_hooks_restart_keep_the_mark_they_had() {
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let mut app = App::test_app(dir.clone());
+        claude_is_a_stand_in(&mut app, &dir);
         app.apply(&Action::ResumePane).expect("apply ok");
         assert_eq!(agent_argv(&dir, "claude"), ["--resume"], "not the stand-in");
         assert!(app.open_pane_tab_in("cat", &dir), "the typed tab opens");
