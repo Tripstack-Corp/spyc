@@ -23,6 +23,7 @@ mod place;
 mod render;
 mod scroll_search;
 mod selection;
+pub mod table;
 mod tabs;
 mod tall;
 
