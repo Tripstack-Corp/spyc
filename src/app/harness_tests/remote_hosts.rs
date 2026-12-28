@@ -367,7 +367,9 @@ fn a_program_another_session_waits_for_is_asked_of_it() {
         let tabs = t.app.runtime.project().pane_tabs.as_ref();
         assert!(tabs.is_none(), "it was taken from under that session");
         let events = t.app.state.events.take_pending();
-        let asked = events.iter().any(|e| e.text.contains("attaching BRISK_OTTER"));
+        let asked = events
+            .iter()
+            .any(|e| e.text.contains("attaching BRISK_OTTER"));
         assert!(asked, "it wasn't asked: {:?}", t.app.flash_text());
     });
 }
