@@ -243,6 +243,10 @@ fn whose(entry: &Entry, home: Option<&Path>, anchor: &Path, own_name: Option<&st
     }
 }
 
+/// What a file in doubt changes. It stands before the reason, which a row of 80 columns
+/// may have no room for.
+const KEPT_ON: &str = "a repo can't turn off `[delete] confirm`";
+
 /// The file in `entries` that names `anchor`, and what this project's load
 /// should warn about. Of several naming it, the first by name applies.
 pub fn find(entries: &[Entry], anchor: &Path) -> (Option<ProjectFile>, Vec<String>) {
@@ -277,7 +281,7 @@ pub fn look(entries: &[Entry], anchor: &Path) -> Found {
             // Its `home` may be mistyped, and what else it says is lost.
             Named::Bad(why) if own_name.as_deref() == Some(entry.stem().as_str()) => {
                 in_doubt = true;
-                warnings.push(format!("{name}: {why}; skipped"));
+                warnings.push(format!("{name} is skipped: {KEPT_ON}: {why}"));
             }
             Named::Broken { why, home } => {
                 let whose = whose(entry, home.as_deref(), &anchor, own_name.as_deref());
@@ -286,11 +290,10 @@ pub fn look(entries: &[Entry], anchor: &Path) -> Found {
                     Whose::This => {
                         broken
                             .get_or_insert_with(|| (entry.path.clone(), format!("{name}: {why}")));
-                        warnings.push(format!("{name}: {why}; skipped"));
+                        warnings.push(format!("{name} is skipped: {KEPT_ON}: {why}"));
                     }
                     Whose::Unknown => warnings.push(format!(
-                        "{name}: {why}; it may be this project's, so a repo's file can't turn \
-                         off `[delete] confirm`"
+                        "{name} is broken: {KEPT_ON}, as it may be this project's: {why}"
                     )),
                     Whose::Another => {}
                 }
@@ -553,7 +556,8 @@ mod tests {
         assert_eq!(file, None);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(
-            warnings[0].starts_with("projects/app.toml: parsing it:"),
+            warnings[0].starts_with("projects/app.toml is skipped: ")
+                && warnings[0].contains(": parsing it: line 1: "),
             "{warnings:?}"
         );
         assert!(matches!(entries[2].named, Named::Bad(ref w) if w.contains("no `home`")));
