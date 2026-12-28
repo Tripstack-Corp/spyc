@@ -513,10 +513,7 @@ fn drops_at_random(names: [&'static str; 2], seed: u64) {
                                 scene.ssh.connections() > 0
                             });
                         }
-                        if scene.ssh.connections() > 0 {
-                            scene.ssh.drop_link();
-                            drops += 1;
-                        }
+                        drops += u32::from(scene.ssh.drop_any_link());
                     }
                     1 | 2 => {
                         for _ in 0..dice.roll(30) {

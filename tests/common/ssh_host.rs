@@ -689,15 +689,21 @@ impl SshHost {
     /// Fault point: kill the far side of every connection, as a link that
     /// drops does, and leave each master to find out.
     pub fn drop_link(&self) {
-        let far = self.stop_far_end();
         assert!(
-            !far.is_empty(),
+            self.drop_any_link(),
             "premise: the connection has a far side: {}",
             self.said()
         );
+    }
+
+    /// [`Self::drop_link`] where a connection may not be up, or may end by
+    /// itself: whether there was one.
+    pub fn drop_any_link(&self) -> bool {
+        let far = self.stop_far_end();
         for &pid in &far {
             signal(pid, rustix::process::Signal::KILL);
         }
+        !far.is_empty()
     }
 
     /// Fault point: [`Self::drop_link`], and wait for the master to see it.
