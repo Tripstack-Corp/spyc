@@ -1,6 +1,8 @@
-//! The names in the user's ssh configuration, to complete an alias with
-//! (`app::remote_hosts::ssh_names`): the `Host` entries of `~/.ssh/config` and
-//! of the files it includes, those of several hosts (`*`, `?`, `!`) left out.
+//! The names in the user's ssh configuration, to complete an alias with.
+//!
+//! They are for `app::remote_hosts::ssh_names`: the `Host` entries of
+//! `~/.ssh/config` and of the files it includes, those of several hosts (`*`,
+//! `?`, `!`) left out.
 //!
 //! Everything else in those files is passed over, and nothing of them is
 //! returned but the names. No file is written. One that can't be read, isn't a
@@ -222,6 +224,6 @@ mod tests {
             .fork_status()
             .unwrap();
         assert!(made.success());
-        assert!(read(home.path()).is_empty());
+        assert_eq!(read(home.path()), [""; 0]);
     }
 }

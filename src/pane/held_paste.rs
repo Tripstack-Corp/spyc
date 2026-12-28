@@ -275,7 +275,7 @@ impl Pane {
         let far = self.host.runs_far();
         let runs = |group| {
             if far {
-                [program, front].contains(&Some(group))
+                program == Some(group) || front == Some(group)
             } else {
                 group_runs(group)
             }

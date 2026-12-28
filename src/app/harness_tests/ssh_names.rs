@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::claude_home::tick;
 use super::many_agents::{Many, with_projects};
 use super::projects_open::leader;
 use super::*;
@@ -25,8 +26,7 @@ fn completed(t: &mut Many, typed: &str) -> String {
     t.app.clear_pager();
     t.app.state.mode = Mode::Normal;
     // The line before is gone, and what was read for it.
-    let now = std::time::Instant::now();
-    t.app.settle_remote_hosts(now, &mut RunCtx::for_test());
+    tick(&mut t.app, &mut RunCtx::for_test());
     leader(&mut t.app, 'h');
     let mut fx = t.app.handle_key(key('a')).unwrap();
     for c in typed.chars() {
@@ -85,8 +85,7 @@ fn a_line_typed_by_hand_is_completed_once_the_names_are_in() {
     with_ssh(&[("config", "Host buildbox\n")], |t, _| {
         for typed_on in [false, true] {
             t.app.state.mode = Mode::Normal;
-            let now = std::time::Instant::now();
-            t.app.settle_remote_hosts(now, &mut RunCtx::for_test());
+            tick(&mut t.app, &mut RunCtx::for_test());
             t.app.handle_key(key(':')).unwrap();
             for c in "remote add b bu".chars() {
                 t.app.handle_key(key(c)).unwrap();
