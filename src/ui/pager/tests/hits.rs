@@ -100,6 +100,40 @@ fn a_list_of_hits_is_the_plain_list_of_them() {
     }
 }
 
+/// A search finds the lines whose lowercase, taken whole as the query's is,
+/// holds the query's: a last sigma's is `ς` in both.
+#[test]
+fn a_search_lowercases_a_line_as_it_does_the_query() {
+    use super::super::scroll_search::hits_in;
+    let texts = [
+        "ΟΔΟΣ",
+        "ΟΔΟΣ ΑΘΗΝΑΣ",
+        "οδος",
+        "οδοσ",
+        "Σ",
+        "aΣ b",
+        "ΑΣΑ",
+        "İstanbul",
+        "ISTANBUL",
+        "\u{212a}elvin",
+        "KELVIN k",
+        "STRASSE",
+        "Straße ẞ",
+        "日本語 Fn",
+        "FN main()",
+        "",
+        " ",
+    ];
+    let lines: Vec<Line<'static>> = texts.iter().map(|text| Line::from(*text)).collect();
+    let rule = PagerView::new_plain("a", Vec::<String>::new()).tab_rule();
+    for query in texts {
+        let found: Vec<usize> = hits_in(&lines, query, rule).iter().map(|h| h.line).collect();
+        let holds = |text: &&str| text.to_lowercase().contains(&query.to_lowercase());
+        let want: Vec<usize> = (0..texts.len()).filter(|i| holds(&texts[*i])).collect();
+        assert_eq!(found, want, "{query:?}");
+    }
+}
+
 /// `n` to a hit whose line has been replaced by a shorter one since, as while a
 /// git view's new layout lands.
 #[test]
