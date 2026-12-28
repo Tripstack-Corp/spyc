@@ -165,13 +165,13 @@ impl Read<'_> {
             root.strip_prefix(top).unwrap_or(&root).to_path_buf()
         };
         let by_top = |there: &str| {
-            let mut below = from.clone();
-            if Path::new(there).is_absolute() {
+            let below = if Path::new(there).is_absolute() {
                 let (within, here) = self.map.holding(there)?;
                 let real = std::fs::canonicalize(within).ok()?;
                 let here = real.join(here.strip_prefix(within).ok()?);
-                below = here.strip_prefix(top).ok()?.to_path_buf();
+                here.strip_prefix(top).ok()?.to_path_buf()
             } else {
+                let mut below = from.clone();
                 for part in Path::new(there).components() {
                     match part {
                         Component::ParentDir if !below.pop() => return None,
@@ -179,7 +179,8 @@ impl Read<'_> {
                         _ => {}
                     }
                 }
-            }
+                below
+            };
             let below = below.to_str()?;
             Some(if below.is_empty() { "." } else { below }.to_string())
         };
