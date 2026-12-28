@@ -104,15 +104,6 @@ app::harness_tests::autosave::a_save_that_keeps_failing_is_tried_ever_more_rarel
 app::harness_tests::autosave_worker::a_quit_saves_over_an_autosave_the_disk_still_holds
 app::harness_tests::autosave_worker::a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it
 app::harness_tests::autosave_worker::a_tab_closed_while_an_autosave_reads_is_left_out_of_the_next
-app::harness_tests::projects_reopen::a_closed_project_is_listed_and_its_number_reopens_it
-app::harness_tests::projects_reopen::a_closed_project_is_saved_with_the_session
-app::harness_tests::projects_reopen::a_project_an_earlier_spyc_had_open_is_listed_and_reopens
-app::harness_tests::projects_reopen::a_project_closed_twice_is_kept_once
-app::harness_tests::projects_reopen::a_reopened_idless_codex_where_a_codex_here_runs_starts_fresh
-app::harness_tests::projects_reopen::a_reopened_project_is_no_longer_kept_as_closed
-app::harness_tests::projects_reopen::a_reopened_tab_whose_conversation_a_tab_here_is_in_starts_fresh
-app::harness_tests::projects_reopen::a_reopened_tab_whose_conversation_another_spyc_is_in_starts_fresh
-app::harness_tests::projects_reopen::reopened_tabs_whose_conversations_arent_known_start_fresh
 app::harness_tests::saved_in_time::a_closed_terminal_gives_up_a_save_that_never_lands
 app::harness_tests::saved_in_time::a_closed_terminal_waits_for_the_autosave_in_flight
 app::harness_tests::saved_in_time::a_new_name_alone_is_saved
@@ -232,7 +223,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 211;
+const STILL_OUTSIDE: usize = 202;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
