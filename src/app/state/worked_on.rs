@@ -34,6 +34,12 @@ impl WorkedOn {
         self
     }
 
+    /// The same, for one that begins after all.
+    pub const fn begun_anew(mut self) -> Self {
+        self.since = None;
+        self
+    }
+
     pub const fn side(&self) -> Side {
         self.side
     }

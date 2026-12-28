@@ -135,6 +135,10 @@ impl App {
         // Per-turn; the pager sink re-arms it (#166 flash relocation).
         self.view.input_went_to_pager = false;
 
+        if self.stops_a_look(key) {
+            return Ok(Vec::new());
+        }
+
         // ^C is intentionally a no-op at the spyc-normal level (we
         // don't quit on Ctrl+C, that footgun's too easy with one
         // stray chord). Flash a hint so the user isn't left

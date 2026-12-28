@@ -1,6 +1,7 @@
 //! A spyc that ends, or is killed, while its `c` runs: what is left where the copy
 //! was going.
 
+use super::copied_in::copy_asks::agree_to_replace;
 use super::read_back::{SPYC, a_frame_shows, pauses, wait_shown};
 use super::*;
 use rustix::process::Signal;
@@ -50,12 +51,13 @@ fn copying(dirs: &Dirs) -> (Attached, spyc_jar::pause::Gate) {
     (spyc, held)
 }
 
-/// `c` of `big.txt` typed in `spyc`, held at [`POINT`] in `pauses`.
+/// `c` of `big.txt` typed in `spyc` and agreed to, held at [`POINT`] in `pauses`.
 fn copies(dirs: &Dirs, spyc: &Attached, pauses: &Path) -> spyc_jar::pause::Gate {
     // Folders are listed first.
     spyc.type_keys(b"j");
     eventually("on the file", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"cdest\r");
+    agree_to_replace(spyc);
     held_at(pauses.join(POINT))
 }
 
@@ -194,6 +196,7 @@ fn the_next_copy_there_takes_what_a_killed_spyc_left() {
     spyc.type_keys(b"j");
     eventually("on the file", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"cdest\r");
+    agree_to_replace(&spyc);
     wait_shown(&spyc, "the copy is done", "copied 1 item");
     assert_eq!(names(&dest), ["big.txt"]);
     assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);

@@ -117,8 +117,10 @@ rather than create a new modal type.
   **Use this** for non-blocking notifications; reach for an overlay
   only when the user needs to read more than one line or interact.
 - **Confirm** — typed-letter inline confirmation embedded in the
-  prompt (`y`/`n`). Used by destructive operations (`R` remove,
-  worktree delete) and interrupt-on-quit. Do not introduce a
+  prompt (`y`/`n`). Used by destructive operations (`R` remove, a copy
+  or a move that would replace files, worktree delete) and
+  interrupt-on-quit. One question covers the whole operation, before it
+  writes anything: where, then the one file or how many. Do not introduce a
   separate dialog box — extend confirm. A confirm that comes up
   unasked, while the user may be typing, and ends programs (the jars
   no spyc owns) takes `Y`, shift-y, which no word typed by accident

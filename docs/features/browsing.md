@@ -304,8 +304,21 @@ Picks feed into file operations and shell commands, where they become
 
 ## File operations
 
-- **c** copy selection to a destination. A file already there under the same
-  name is replaced only once the new one is whole: a copy that fails, as on a
+- **c** copy selection to a destination. Where files of the same names are there
+  already, `c` and `M` ask before they write anything, once for all you picked:
+  `copy to ~/lib/notes? 12 files there would be replaced [y/N]`. One file is named. `y`
+  replaces them, and any other key leaves everything as it was, with what you had picked
+  still picked. A folder that is there is joined: what only it has stays, and where no
+  file would be replaced nothing is asked. A file counts when it would be written again,
+  though its text is the same. To count takes a while in a large folder or on a slow disk.
+  The prompt row then says `counting (Esc stops it)`, and `Esc` or `^c` in the list stops
+  it with nothing copied. The question waits while you type in the pane, a pager or
+  another prompt, or are in another project, and nothing is copied until you answer. A key
+  you typed before it was drawn is no answer, and to leave spyc is a no. Your `y` is for
+  the files as they were when spyc looked: one that came or changed since is left as it
+  is, and what was to go there is skipped, `1 not copied: src/a.txt (one came there since
+  spyc looked)`. The next `c` asks about it.
+  A file is replaced only once the new one is whole: a copy that fails, as on a
   full disk, leaves the old file as it was and no part of the new one. A link
   there stays a link, and the file it leads to is replaced. A link you copy is made
   again as a link, and replaces nothing: one there with the same text stays, as when a
@@ -324,7 +337,7 @@ Picks feed into file operations and shell commands, where they become
   disk that changes the names it is given, as HFS+ does an accent, still knows a file
   you copy twice, but has both ways to write an accent for the same name. Two files of
   exactly one name out of two folders are no such case: a second `M` of the one skipped
-  replaces the first.
+  asks whether to replace the first.
   In a folder you may write to but not list, as a drop box is, spyc can't tell under which
   name a file is there. It brings what is new, and skips one whose place is taken: `one is
   there, in a folder you can't list`.

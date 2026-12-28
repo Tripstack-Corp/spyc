@@ -29,7 +29,7 @@ fn fifo(archive: &Path, name: &str) -> PathBuf {
 fn fails(app: &mut App, archive: &Path, paths: Vec<PathBuf>, meanwhile: impl FnOnce(&mut App)) {
     let dest = archive.to_path_buf();
     let op = Effect::FileOp(FileOp::Copy { paths, dest });
-    let Some(Effect::FileOp(op)) = app.screen_archive_effect(op) else {
+    let Some(Effect::FileOp(op)) = screened(app, op) else {
         panic!("not copied: {:?}", app.flash_text());
     };
     let (work, _) = app.file_work(op);
@@ -153,7 +153,7 @@ fn a_link_that_went_over_a_member_is_pending() {
                 paths: vec![folder.join(name)],
                 dest: archive.to_path_buf(),
             };
-            let op = app.screen_archive_effect(Effect::FileOp(op));
+            let op = screened(app, Effect::FileOp(op));
             let Some(Effect::FileOp(op)) = op else {
                 panic!("not copied: {:?}", app.flash_text());
             };
@@ -208,7 +208,7 @@ fn started_of(app: &mut App, archive: &Path, from: PathBuf) -> (CopyIn, [(PathBu
         paths: vec![from.clone()],
         dest: archive.to_path_buf(),
     });
-    assert!(app.screen_archive_effect(op).is_some(), "copied");
+    assert!(screened(app, op).is_some(), "copied");
     let name = from.file_name().unwrap();
     let mount = app.state.mounts.get(archive).unwrap();
     let at = mount.bytes_at(&archive.join(name)).expect("pending");
@@ -275,7 +275,7 @@ fn a_copy_no_thread_could_be_had_for_leaves_nothing_pending() {
             paths: vec![from.clone()],
             dest: archive.to_path_buf(),
         });
-        let Some(Effect::FileOp(op)) = app.screen_archive_effect(op) else {
+        let Some(Effect::FileOp(op)) = screened(app, op) else {
             panic!("not copied: {:?}", app.flash_text());
         };
         crate::app::landing::tests::with_no_threads(|| app.spawn_file_op(op));

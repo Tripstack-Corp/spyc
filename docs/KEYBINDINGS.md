@@ -53,8 +53,8 @@ first open a menu.
 
 | Key | Action |
 |-----|--------|
-| `c` | Copy selection to a destination (prompt) |
-| `M` | Move / rename selection (prompt) |
+| `c` | Copy selection to a destination (prompt); asks before it replaces files |
+| `M` | Move / rename selection (prompt); asks before it replaces files |
 | `+` | Make a new directory (prompt) |
 | `O` | Create a new file in `$EDITOR` (prompt) |
 | `L` | Long listing — wide aligned table (name, mode, size, mtime, …); on a single directory, the tree of sizes beneath it |

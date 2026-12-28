@@ -160,7 +160,9 @@ saved, however many members the archive has.
 
 ### Changes spyc refuses
 
-As on disk, `c` over a file of the same name replaces it. spyc refuses:
+As on disk, `c` over a file of the same name asks first, once for all you picked, and
+`y` replaces it. Nothing is pending until then. A `c` out of an archive asks in the same
+way before it replaces a file on disk. spyc refuses:
 
 - `c` over a directory or a link
 - `c` of two files with the same name, picked in different folders

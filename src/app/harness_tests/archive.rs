@@ -103,12 +103,13 @@ fn row_names(app: &App) -> Vec<String> {
 }
 
 /// Run whatever the screen produced, then whatever the drain produced, until the
-/// effects settle — the loop's behaviour, minus the threads.
+/// effects settle — the loop's behaviour, minus the threads. A question whether a copy
+/// may replace what is there is answered `y`: `folder_opening/asks.rs` is of those.
 /// The hop limit is a runaway guard, not a budget — reaching it means the chain
 /// grew past what this driver models, and every assertion after the call would
 /// then run against half-applied state and fail somewhere unrelated. Say so here
 /// instead.
-const SETTLE_HOPS: usize = 4;
+const SETTLE_HOPS: usize = 5;
 
 fn settle(app: &mut App, effects: Vec<Effect>) {
     let mut queue = effects;
@@ -130,9 +131,8 @@ fn settle(app: &mut App, effects: Vec<Effect>) {
                     app.file_inventory_outcome(crate::app::inventory_ops::run_inventory_op(op));
                 }
                 Effect::FileOp(op) => {
-                    let outcome = crate::app::file_ops::run_file_op(op);
-                    let origin = app.state.active;
-                    app.runtime.file_results.land((origin, outcome));
+                    let (work, _) = app.file_work(op);
+                    app.runtime.file_results.land(work());
                 }
                 Effect::Graveyard(op) => {
                     app.file_graveyard_outcome(crate::app::graveyard_ops::run_graveyard_op(op));
@@ -155,6 +155,7 @@ fn settle(app: &mut App, effects: Vec<Effect>) {
         app.apply_inventory_outcomes();
         let (_, file_fx) = app.apply_file_outcomes();
         next.extend(file_fx);
+        next.extend(app.say_yes_to_replacing());
         queue = next;
     }
     assert!(
@@ -163,6 +164,15 @@ fn settle(app: &mut App, effects: Vec<Effect>) {
          longer than this driver models — raise SETTLE_HOPS deliberately rather \
          than letting the caller assert against half-applied state."
     );
+}
+
+/// `effect` past the screen, with a yes to what it would replace.
+fn screened(app: &mut App, effect: Effect) -> Option<Effect> {
+    let went = app.screen_archive_effect(effect);
+    went.or_else(|| {
+        let agreed = app.say_yes_to_replacing().pop()?;
+        app.screen_archive_effect(agreed)
+    })
 }
 
 /// Read an archive's member names back off disk.

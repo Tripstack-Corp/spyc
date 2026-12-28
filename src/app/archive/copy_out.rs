@@ -14,9 +14,11 @@ use super::sibling_of;
 use crate::app::file_ops::copying::run_copy;
 use crate::app::file_ops::{FileOp, FileOutcome, Skips, run_file_op};
 use crate::app::{App, Effect};
+use crate::archive::index::ArchiveEntryKind;
 use crate::archive::read::print::Origin;
 use crate::archive::read::take_out::take_out;
-use crate::archive::taking::{Taking, is_in, taking};
+use crate::archive::taking::{Taking, What, is_in, taking};
+use crate::fs::ops::{Look, May, Stopped, lands_at};
 use crate::state::private;
 
 #[derive(Debug)]
@@ -44,6 +46,27 @@ struct Row {
     /// How many files and links it has.
     files: usize,
     taking: Taking,
+}
+
+impl Row {
+    /// Look at what its files replace, copied to `dst`. A link is made only where nothing is.
+    fn look(&self, dst: &Path, look: &mut Look) -> Result<(), Stopped> {
+        for piece in &self.taking.pieces {
+            let is_file = match &piece.what {
+                What::Folder => false,
+                What::Stored { entry, .. } => entry.kind == ArchiveEntryKind::File,
+                What::BroughtIn(_) => true,
+            };
+            let within = piece.at.strip_prefix(&self.shown);
+            let within = within.unwrap_or(&piece.at).trim_start_matches('/');
+            if is_file && within.is_empty() {
+                look.file(dst)?;
+            } else if is_file {
+                look.file(&dst.join(within))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The folder the files are made in, gone when this drops.
@@ -101,8 +124,32 @@ impl CopyOut {
         &self.op
     }
 
-    /// Run it (BLOCKING), on the file-op worker.
-    pub fn copy_it_out(self) -> FileOutcome {
+    /// Look at what it would replace, with nothing made yet.
+    pub fn look(&self, look: &mut Look) -> Result<(), Stopped> {
+        if !has_a_place(&self.op) {
+            return Ok(());
+        }
+        let each: Vec<(&PathBuf, &PathBuf)> = match &self.op {
+            FileOp::Copy { paths, dest } => paths.iter().map(|path| (path, dest)).collect(),
+            FileOp::RenameEach { pairs, .. } => pairs.iter().map(|(path, at)| (path, at)).collect(),
+            _ => Vec::new(),
+        };
+        let rows = self.from.iter().flat_map(|from| &from.rows);
+        for (source, dest) in each {
+            let Some(row) = rows.clone().find(|row| row.source == *source) else {
+                look.at(source, dest, false)?;
+                continue;
+            };
+            let Some(dst) = lands_at(source, dest) else {
+                continue;
+            };
+            look.within(&dst, |look| row.look(&dst, look))?;
+        }
+        Ok(())
+    }
+
+    /// Run it (BLOCKING), on the file-op worker. It replaces no file but those of `may`.
+    pub fn copy_it_out(self, may: May) -> FileOutcome {
         let Self { op, mut from } = self;
         if !has_a_place(&op) {
             // Which says why, as for files on disk.
@@ -117,7 +164,7 @@ impl CopyOut {
         let rows: Vec<&Row> = from.iter().flat_map(|from| &from.rows).collect();
         // They come from the archives too, which a link there may lead to.
         let archives: Vec<&Path> = from.iter().map(|from| from.archive.as_path()).collect();
-        let mut outcome = run_copy(of_what_was_made(op, &made, &rows), &archives);
+        let mut outcome = run_copy(of_what_was_made(op, &made, &rows), &archives, may);
         if let FileOutcome::Copied {
             result,
             arrived,

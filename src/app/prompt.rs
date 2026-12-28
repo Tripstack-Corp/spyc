@@ -188,6 +188,9 @@ pub enum PromptKind {
     /// running, or a tab one that may (`unseen_ends`): closing the project ends them. Single-key: `y`/`Y` closes the
     /// project named, anything else keeps it.
     CloseProject(state::ProjectId),
+    /// A copy or a move, in this project, that would replace files (`file_ops/asks.rs`).
+    /// Only `y`/`Y` replaces them.
+    ReplaceConfirm(state::ProjectId, Box<super::file_ops::Asks>),
     /// Large file-pipe confirmation: only an unmodified `y`/`Y` queues it.
     PipeConfirm {
         payload: Vec<u8>,

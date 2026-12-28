@@ -7,7 +7,11 @@ use super::archives::{archives, files_named};
 use super::read_back::{SPYC, a_frame_shows, pauses, wait_shown};
 use super::read_back_saves::{ZIP, in_zip, listed, put};
 use super::*;
+use copy_asks::agree_to_replace;
 use rustix::process::Signal;
+
+#[path = "copy_asks.rs"]
+pub mod copy_asks;
 
 const POINT: &str = "copy.begun";
 const TEXT: &str = "all of the file\n";
@@ -180,6 +184,9 @@ fn a_copy_that_fails_brings_nothing(members: &[&str], by_c: bool) {
         spyc.type_keys(b"k");
         eventually("on the file outside", || dirs.context_shows("big.txt"));
         spyc.type_keys(format!("c{ZIP}\r").as_bytes());
+        if was.is_some() {
+            agree_to_replace(&spyc);
+        }
     } else {
         spyc.type_keys(b"p");
     }
@@ -247,6 +254,7 @@ fn a_copy_that_fails_part_way_keeps_the_file_it_was_to_replace() {
     spyc.type_keys(b"j");
     eventually("on the file", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"cdest\r");
+    agree_to_replace(&spyc);
     eventually("the copy fails", || {
         a_frame_shows(&spyc.text(), 0, "File too large")
     });
@@ -373,6 +381,7 @@ fn a_file_copied_in_over_one_still_being_put_in_stays_when_the_put_fails() {
     spyc.type_keys(b"k");
     eventually("on the file outside", || dirs.context_shows("big.txt"));
     spyc.type_keys(format!("c{ZIP}\r").as_bytes());
+    agree_to_replace(&spyc);
     let shows = |what: &str| a_frame_shows(&spyc.text(), 0, what);
     eventually("the copy is done", || shows("copied 1 item"));
     drop(held);

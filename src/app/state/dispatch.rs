@@ -364,6 +364,7 @@ impl AppState {
             | PromptKind::LeaveConfirm(_)
             | PromptKind::CloseProject(_)
             | PromptKind::PipeConfirm { .. }
+            | PromptKind::ReplaceConfirm(..)
             | PromptKind::RestoreElsewhere(..)
             | PromptKind::RestartPane
             | PromptKind::LuaRunaway

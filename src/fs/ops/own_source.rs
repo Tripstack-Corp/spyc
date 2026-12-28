@@ -12,6 +12,7 @@ use super::apart::{self, Apart};
 use super::moved::Closes;
 use super::named::Named as _;
 use super::one_name::{Empty, Listed, Skipped, Why};
+use super::replaces::May;
 use super::special::{self, LeftOut};
 use super::{led_to, reject_self_or_nested};
 use std::cell::OnceCell;
@@ -55,6 +56,8 @@ pub struct Copies {
     pub(super) kept: Vec<PathBuf>,
     /// The folders that a move is to close at its end.
     pub(super) closes: Vec<Closes>,
+    /// The files it may replace; `None` for a copy of spyc's own, which may any.
+    pub(super) may: Option<May>,
 }
 
 impl Copies {
@@ -77,6 +80,7 @@ impl Copies {
             skipped: Vec::new(),
             kept: Vec::new(),
             closes: Vec::new(),
+            may: None,
         }
     }
 
@@ -101,7 +105,7 @@ impl Copies {
     }
 }
 
-fn on_two_disks(src: &Path, dst: &Path) -> bool {
+pub(super) fn on_two_disks(src: &Path, dst: &Path) -> bool {
     let to = dst.parent().and_then(|folder| fs::metadata(folder).ok());
     let from = fs::symlink_metadata(src).ok();
     from.zip(to)
@@ -119,9 +123,9 @@ pub(super) struct Sources {
 }
 
 /// A file's time and length.
-type Was = ((i64, i64), u64);
+pub(super) type Was = ((i64, i64), u64);
 
-fn as_it_is(there: &Metadata) -> Was {
+pub(super) fn as_it_is(there: &Metadata) -> Was {
     ((there.mtime(), there.mtime_nsec()), there.len())
 }
 

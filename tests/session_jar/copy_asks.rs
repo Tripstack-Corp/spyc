@@ -1,8 +1,8 @@
 //! #2771: the real program asks before a copy or a move replaces a file, once for the
 //! whole of it, and a way out with the question up is a no.
 
-use super::read_back::{SPYC, a_frame_shows, wait_shown};
-use super::*;
+use crate::read_back::{SPYC, a_frame_shows, wait_shown};
+use crate::*;
 
 const ASKS: &str = "2 files there would be replaced";
 

@@ -107,7 +107,8 @@ impl App {
         // focus of *now* — see `apply_clipboard_pastes`.
         // A clipboard write that landed (woke us via
         // `Message::Wake(Wake::ClipboardCopy)`). Only failures have anything to say.
-        if self.apply_clipboard_writes() {
+        // And what a copy or a move would replace, asked once the list has the keys.
+        if self.apply_clipboard_writes() | self.offer_to_replace() {
             ctx.draw.mark(3);
         }
 

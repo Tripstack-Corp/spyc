@@ -1,0 +1,517 @@
+//! The question before a copy or a move replaces a file: one for the whole of it, with
+//! nothing written yet (#2771).
+//!
+//! Its worker looks first at what would be replaced ([`crate::fs::ops::Look`]). Where
+//! nothing is, it goes straight on. Otherwise it ends there, and the loop asks. A yes
+//! starts the copy again, now [`Allowed`] those files as they were: one that came or
+//! changed since is skipped. A copy into an archive writes no file of the user's, and
+//! what it replaces is known on the loop, so that one is asked about before it starts.
+//!
+//! The question comes up only where the list has the keys, in the project it was asked
+//! in. Until then it waits, and nothing is copied. None of it is saved: a question that
+//! is open or waits as spyc ends is a no.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::{FileOp, FileOutcome, copying, run_file_op};
+use crate::app::archive_route::PendingChange;
+use crate::app::cooking::CookingGuard;
+use crate::app::route::{InputKind, InputSink, route_input};
+use crate::app::state::ProjectId;
+use crate::app::state::worked_on::WorkedOn;
+use crate::app::{App, Effect, Mode, Prompt, PromptKind};
+use crate::fs::ops::{Copies, Look, May, Stopped};
+
+/// A copy or a move, and the files the user said it may replace.
+#[derive(Debug)]
+pub struct Allowed {
+    pub(super) op: FileOp,
+    may: May,
+}
+
+/// A copy or a move that isn't begun, as it would replace files.
+#[derive(Debug)]
+pub struct Asks {
+    /// As the user asked for it.
+    op: FileOp,
+    may: May,
+    pub(super) picks: Option<WorkedOn>,
+}
+
+/// How far a worker's look has come. The loop and the worker each move it on once, and
+/// the first does: a look that is stopped never goes on to the copy.
+#[derive(Debug, Default, Clone)]
+pub struct Count {
+    phase: Arc<AtomicU8>,
+    /// Let go as it is stopped, though its worker waits on a disk that doesn't answer.
+    cooking: Arc<Mutex<Option<CookingGuard>>>,
+}
+
+const LOOKING: u8 = 0;
+const DONE: u8 = 1;
+const STOPPED: u8 = 2;
+
+impl Count {
+    pub(super) fn new(cooking: Option<CookingGuard>) -> Self {
+        Self {
+            phase: Arc::default(),
+            cooking: Arc::new(Mutex::new(cooking)),
+        }
+    }
+
+    fn is(&self, phase: u8) -> bool {
+        self.phase.load(Ordering::Acquire) == phase
+    }
+
+    fn moves_to(&self, phase: u8) -> bool {
+        (self.phase)
+            .compare_exchange(LOOKING, phase, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    fn let_go(&self) {
+        let mut cooking = self.cooking.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(cooking.take());
+    }
+
+    fn stop(&self) -> bool {
+        let stopped = self.moves_to(STOPPED);
+        if stopped {
+            self.let_go();
+        }
+        stopped
+    }
+
+    /// The worker's end of it: whatever becomes of that, it no longer looks or cooks.
+    pub(super) fn held(&self) -> Held {
+        Held(self.clone())
+    }
+}
+
+/// See [`Count::held`].
+pub struct Held(pub(super) Count);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.moves_to(DONE);
+        self.0.let_go();
+    }
+}
+
+/// The looks under way, and the questions that wait to be asked, oldest first.
+#[derive(Default)]
+pub struct Replacing {
+    looks: Vec<Looking>,
+    waiting: VecDeque<(ProjectId, Asks)>,
+}
+
+struct Looking {
+    project: ProjectId,
+    count: Count,
+    /// The copy or the move, in words.
+    what: String,
+    is_move: bool,
+    picks: Option<WorkedOn>,
+}
+
+impl FileOp {
+    /// Whether it brings the user's files somewhere, and moves them.
+    fn brings(&self) -> Option<bool> {
+        match self {
+            Self::Copy { .. } | Self::CopyOut(_) => Some(false),
+            Self::Move { .. } => Some(true),
+            Self::RenameEach { is_move, .. } => Some(*is_move),
+            Self::Allowed(yes) => yes.op.brings(),
+            _ => None,
+        }
+    }
+
+    /// The copy or the move as the user asked for it, again.
+    pub(in crate::app) fn as_asked(&self) -> Option<Self> {
+        match self {
+            Self::Copy { paths, dest } => Some(Self::Copy {
+                paths: paths.clone(),
+                dest: dest.clone(),
+            }),
+            Self::Move { paths, dest } => Some(Self::Move {
+                paths: paths.clone(),
+                dest: dest.clone(),
+            }),
+            Self::RenameEach { pairs, is_move } => Some(Self::RenameEach {
+                pairs: pairs.clone(),
+                is_move: *is_move,
+            }),
+            Self::CopyOut(copy) => copy.op().as_asked(),
+            Self::Allowed(yes) => yes.op.as_asked(),
+            _ => None,
+        }
+    }
+}
+
+/// `effect` without the user's yes, and what that was for.
+pub(in crate::app) fn without_yes(effect: Effect) -> (Effect, Option<May>) {
+    match effect {
+        Effect::FileOp(FileOp::Allowed(yes)) => (Effect::FileOp(yes.op), Some(yes.may)),
+        effect => (effect, None),
+    }
+}
+
+/// `effect` with the user's yes for `may`.
+pub(in crate::app) fn with_yes(effect: Effect, may: Option<May>) -> Effect {
+    match (effect, may) {
+        (Effect::FileOp(op), Some(may)) if op.brings().is_some() => {
+            Effect::FileOp(FileOp::Allowed(Box::new(Allowed { op, may })))
+        }
+        (effect, _) => effect,
+    }
+}
+
+/// Run `op`, a copy or a move, up to the question if it would replace files the user
+/// hasn't said yes to. Not begun once `count` was stopped.
+pub(super) fn run(op: FileOp, count: &Count) -> FileOutcome {
+    let (op, may) = match op {
+        FileOp::Allowed(yes) => (yes.op, yes.may),
+        op => {
+            let found = replaced_by(&op, count);
+            let Some(may) = found.ok().filter(|_| count.moves_to(DONE)) else {
+                return FileOutcome::NotBegun;
+            };
+            // One that is refused says why, and has nothing to ask.
+            if !may.is_empty()
+                && begins(&op)
+                && let Some(op) = op.as_asked()
+            {
+                let picks = None;
+                return FileOutcome::Asks(Box::new(Asks { op, may, picks }));
+            }
+            (op, May::default())
+        }
+    };
+    match op {
+        FileOp::Copy { paths, dest } => copying::copy(&paths, dest, &[], may),
+        FileOp::Move { paths, dest } => copying::move_all(&paths, dest, may),
+        FileOp::RenameEach { pairs, is_move } => copying::rename_each(&pairs, is_move, &[], may),
+        FileOp::CopyOut(copy) => return copy.copy_it_out(may),
+        op => return run_file_op(op),
+    }
+    .with_skips_said()
+}
+
+/// The files `op` would replace.
+fn replaced_by(op: &FileOp, count: &Count) -> Result<May, Stopped> {
+    let goes_on = || count.is(LOOKING);
+    let mut look = Look::new(&goes_on);
+    match op {
+        FileOp::Copy { paths, dest } => {
+            for path in paths {
+                look.at(path, dest, false)?;
+            }
+        }
+        FileOp::Move { paths, dest } => {
+            for path in paths {
+                look.at(path, dest, true)?;
+            }
+        }
+        FileOp::RenameEach { pairs, is_move } => {
+            for (path, dest) in pairs {
+                look.at(path, dest, *is_move)?;
+            }
+        }
+        FileOp::CopyOut(copy) => copy.look(&mut look)?,
+        _ => {}
+    }
+    Ok(look.found())
+}
+
+/// Whether `op` isn't refused before it writes, as one onto its own source is.
+fn begins(op: &FileOp) -> bool {
+    let (pairs, verb): (Vec<(&Path, &Path)>, _) = match op {
+        FileOp::Copy { paths, dest } => (paths.iter().map(|at| (&**at, &**dest)).collect(), "copy"),
+        FileOp::Move { paths, dest } => (paths.iter().map(|at| (&**at, &**dest)).collect(), "move"),
+        FileOp::RenameEach { pairs, is_move } => (
+            pairs.iter().map(|(at, dest)| (&**at, &**dest)).collect(),
+            if *is_move { "move" } else { "copy" },
+        ),
+        _ => return true,
+    };
+    Copies::begin(&pairs, &[], verb).is_ok()
+}
+
+const fn verb(is_move: bool) -> &'static str {
+    if is_move { "move" } else { "copy" }
+}
+
+impl App {
+    /// Follow the look `op` starts with, if it does, so that the user sees it and can
+    /// stop it.
+    pub(super) fn follow_look(&mut self, op: &FileOp, count: &Count, picks: Option<&WorkedOn>) {
+        let looks = &mut self.runtime.cooking.replacing.looks;
+        looks.retain(|look| look.count.is(LOOKING));
+        if matches!(op, FileOp::Allowed(_)) {
+            return;
+        }
+        if let (Some(is_move), Some(what)) = (op.brings(), self.named_file_op(op)) {
+            self.runtime.cooking.replacing.looks.push(Looking {
+                project: self.state.active,
+                count: count.clone(),
+                what,
+                is_move,
+                picks: picks.cloned(),
+            });
+        }
+    }
+
+    /// The prompt row's line for a look that takes long, or for a question that waits.
+    /// How to stop it comes first, where a long path can't push it off.
+    pub(in crate::app) fn replacing_notice(&self) -> Option<String> {
+        let Replacing { looks, waiting } = &self.runtime.cooking.replacing;
+        let mut looks = looks.iter().rev();
+        let look = looks.find(|look| look.project == self.state.active && look.count.is(LOOKING));
+        if let Some(look) = look.filter(|_| self.view.cooking_frame.is_some()) {
+            return Some(format!(
+                "counting (Esc stops it): what {} would replace",
+                look.what
+            ));
+        }
+        let (_, asks) = (waiting.iter()).find(|(project, _)| *project == self.state.active)?;
+        let what = self.named_file_op(&asks.op)?;
+        Some(format!("{what} waits to ask: it would replace files"))
+    }
+
+    /// Whether a key typed now is the list's, and starts something new there.
+    fn list_has_the_keys(&self) -> bool {
+        let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        let sink = route_input(self.route_snapshot(), InputKind::Key(key));
+        matches!(self.state.mode, Mode::Normal)
+            && matches!(sink, InputSink::Resolver)
+            && !self.state.resolver.is_pending()
+            && self.state.cur().opening.is_none()
+    }
+
+    /// `Esc` or `^c` stops the last look started in this project: nothing is copied.
+    /// Whether `key` did.
+    pub(in crate::app) fn stops_a_look(&mut self, key: KeyEvent) -> bool {
+        let stops = match key.code {
+            KeyCode::Esc => key.modifiers.is_empty(),
+            KeyCode::Char('c') => key.modifiers == KeyModifiers::CONTROL,
+            _ => false,
+        };
+        if !stops || self.runtime.cooking.replacing.looks.is_empty() || !self.list_has_the_keys() {
+            return false;
+        }
+        let active = self.state.active;
+        let looks = &mut self.runtime.cooking.replacing.looks;
+        let stopped = |look: &Looking| look.project == active && look.count.stop();
+        let Some(n) = looks.iter().rposition(stopped) else {
+            return false;
+        };
+        let look = looks.remove(n);
+        if let Some(picks) = &look.picks {
+            self.pick_again(picks);
+        }
+        let done = if look.is_move { "moved" } else { "copied" };
+        self.state.flash_info(format!("stopped: nothing {done}"));
+        true
+    }
+
+    /// `asks`, of the project it lands in, waits for its turn. What it is of is picked
+    /// again: nothing was done with it.
+    pub(super) fn hold_question(&mut self, asks: Asks) {
+        if let Some(picks) = &asks.picks {
+            self.pick_again(picks);
+        }
+        if (self.state.in_background || !self.list_has_the_keys())
+            && let Some(what) = self.named_file_op(&asks.op)
+        {
+            self.state
+                .flash_info(format!("{what} waits to ask: it would replace files"));
+        }
+        let waiting = &mut self.runtime.cooking.replacing.waiting;
+        waiting.push_back((self.state.active, asks));
+    }
+
+    /// Ask the first question that waits in this project, where the list has the keys.
+    /// Whether it asked.
+    pub(in crate::app) fn offer_to_replace(&mut self) -> bool {
+        if self.runtime.cooking.replacing.waiting.is_empty() {
+            return false;
+        }
+        let waiting = std::mem::take(&mut self.runtime.cooking.replacing.waiting);
+        for (project, asks) in waiting {
+            if self.state.has_project(project) {
+                let waiting = &mut self.runtime.cooking.replacing.waiting;
+                waiting.push_back((project, asks));
+                continue;
+            }
+            let why = self.why_not_begun(&asks);
+            self.land_closed(project, |app| app.state.flash_error(why));
+        }
+        if self.state.in_background || !self.list_has_the_keys() {
+            return false;
+        }
+        let active = self.state.active;
+        let waiting = &mut self.runtime.cooking.replacing.waiting;
+        let n = waiting.iter().position(|(project, _)| *project == active);
+        let Some((_, asks)) = n.and_then(|n| waiting.remove(n)) else {
+            return false;
+        };
+        let text = self.replace_question(&asks);
+        let kind = PromptKind::ReplaceConfirm(active, Box::new(asks));
+        self.state.mode = Mode::Prompting(Prompt::simple(kind, text).answered_once_drawn());
+        true
+    }
+
+    /// What is said of one whose project closed before it could ask.
+    pub(super) fn why_not_begun(&self, asks: &Asks) -> String {
+        let what = self.named_file_op(&asks.op).unwrap_or_default();
+        format!("{what} wasn't begun: it would replace files, and its project closed")
+    }
+
+    /// The question: where to, and the one file or how many.
+    fn replace_question(&self, asks: &Asks) -> String {
+        let Asks { op, may, .. } = asks;
+        let verb = verb(op.brings().unwrap_or_default());
+        let only = may.only();
+        let (count, place) = match op {
+            FileOp::Copy { paths, dest } | FileOp::Move { paths, dest } => {
+                let folder = may.one_folder().filter(|_| paths.len() == 1);
+                (paths.len(), Some(folder.unwrap_or(dest)))
+            }
+            FileOp::RenameEach { pairs, .. } => (pairs.len(), only.and_then(Path::parent)),
+            _ => (0, None),
+        };
+        let what = match (only, place) {
+            (Some(at), Some(place)) => {
+                let at = at.strip_prefix(place).unwrap_or(at);
+                spyc_jar::clean::shown_path(&at.to_string_lossy(), 40)
+            }
+            _ => format!("{} files", may.count()),
+        };
+        place.map_or_else(
+            || format!("{verb} {count} items? {what} would be replaced [y/N] "),
+            |place| {
+                let place = self.named_dest(place);
+                format!("{verb} to {place}? {what} there would be replaced [y/N] ")
+            },
+        )
+    }
+
+    /// The answer: `y` replaces them, anything else leaves everything as it is.
+    pub(in crate::app) fn handle_replace_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let prev = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        let Mode::Prompting(Prompt {
+            kind: PromptKind::ReplaceConfirm(project, asks),
+            ..
+        }) = prev
+        else {
+            return Vec::new();
+        };
+        let Asks { op, may, picks } = *asks;
+        if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
+            let is_move = op.brings().unwrap_or_default();
+            let done = if is_move { "moved" } else { "copied" };
+            self.state.flash_info(format!("nothing {done}"));
+            return Vec::new();
+        }
+        // The user is in another project now: it asks again in its own.
+        if project != self.state.active {
+            let waiting = &mut self.runtime.cooking.replacing.waiting;
+            waiting.push_front((project, Asks { op, may, picks }));
+            return Vec::new();
+        }
+        if let (Some(reads), Some(picks)) = (op.reads(), picks) {
+            let work = &mut self.state.folders.work;
+            work.take(&reads);
+            work.expect(&reads, picks.begun_anew());
+        }
+        vec![with_yes(Effect::FileOp(op), Some(may))]
+    }
+
+    /// Ask before `changes`, of the copy `op` into an archive, replace what is there,
+    /// unless they are all in `may`, the user's yes. Whether it asks.
+    pub(in crate::app) fn asks_of_members(
+        &mut self,
+        op: Option<FileOp>,
+        may: Option<&May>,
+        changes: &[PendingChange],
+    ) -> bool {
+        let replaced = self.members_replaced(changes);
+        if replaced.is_empty() || may.is_some_and(|may| may.covers(&replaced)) {
+            return false;
+        }
+        let Some(op) = op else {
+            return false;
+        };
+        let picks = self.state.folders.screened.take();
+        let may = replaced;
+        self.hold_question(Asks { op, may, picks });
+        true
+    }
+
+    /// The members, and the files brought in before, that `changes` replace.
+    fn members_replaced(&self, changes: &[PendingChange]) -> May {
+        let mut may = May::default();
+        for change in changes {
+            let (PendingChange::Replace { archive, inner }
+            | PendingChange::Add { archive, inner, .. }) = change
+            else {
+                continue;
+            };
+            let Some(mount) = self.state.mounts.get(archive) else {
+                continue;
+            };
+            let brought_in = mount.journal.is_addition(inner);
+            if matches!(change, PendingChange::Add { .. }) && !brought_in {
+                continue;
+            }
+            let at = mount.index.mount_path(inner);
+            // One brought in or changed is as its file in the staging tree is.
+            let staged = (brought_in || mount.journal.is_replaced(inner)).then_some(&at);
+            let staged = staged.and_then(|at| mount.bytes_at(at));
+            let (time, len) = staged.and_then(time_and_length).unwrap_or_else(|| {
+                let stored = mount.index.get(inner);
+                ((0, 0), stored.map_or(0, |entry| entry.size))
+            });
+            may.add(at, time, len);
+        }
+        may
+    }
+}
+
+/// Run `op`, and with a yes if it asks.
+#[cfg(test)]
+pub(super) fn run_agreed(op: FileOp) -> FileOutcome {
+    match run_file_op(op) {
+        FileOutcome::Asks(asks) => {
+            let Asks { op, may, .. } = *asks;
+            run_file_op(FileOp::Allowed(Box::new(Allowed { op, may })))
+        }
+        done => done,
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// The questions that wait, answered `y`: what to run. For a test of what comes after.
+    pub(in crate::app) fn say_yes_to_replacing(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        while let Some((project, asks)) = self.runtime.cooking.replacing.waiting.pop_front() {
+            let kind = PromptKind::ReplaceConfirm(project, Box::new(asks));
+            self.state.mode = Mode::Prompting(Prompt::simple(kind, ""));
+            let yes = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+            effects.extend(self.handle_replace_confirm_key(yes));
+        }
+        effects
+    }
+}
+
+fn time_and_length(at: PathBuf) -> Option<((i64, i64), u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let there = std::fs::metadata(at).ok()?;
+    Some(((there.mtime(), there.mtime_nsec()), there.len()))
+}

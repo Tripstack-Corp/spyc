@@ -270,6 +270,7 @@ impl App {
         let arming = self.state.resolver.pending_display();
         arming
             .or_else(|| self.folder_notice())
+            .or_else(|| self.replacing_notice())
             .map(PromptRow::Waiting)
     }
 

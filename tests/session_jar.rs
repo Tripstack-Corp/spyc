@@ -2945,8 +2945,6 @@ mod archives;
 mod came_back;
 #[path = "session_jar/copied_in.rs"]
 mod copied_in;
-#[path = "session_jar/copy_asks.rs"]
-mod copy_asks;
 #[path = "session_jar/copy_cut_short.rs"]
 mod copy_cut_short;
 #[path = "session_jar/given_back.rs"]

@@ -79,6 +79,7 @@ impl App {
             PromptKind::OrphanJars => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard { .. } => Self::handle_orphan_jars_discard_key,
             PromptKind::PipeConfirm { .. } => Self::handle_pipe_confirm_key,
+            PromptKind::ReplaceConfirm(..) => Self::handle_replace_confirm_key,
             PromptKind::RestoreElsewhere(..) => Self::handle_restore_elsewhere_key,
             PromptKind::PatternPick
             | PromptKind::ShellCmd

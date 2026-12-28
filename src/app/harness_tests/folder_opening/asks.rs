@@ -3,6 +3,7 @@
 
 use super::super::archive::mount_inline;
 use super::*;
+use crate::app::file_ops::FileOutcome;
 
 /// The files and links under `at`, each with what it holds and its inode, sorted.
 fn all_in(at: &Path) -> Vec<(PathBuf, String, u64)> {
@@ -402,8 +403,142 @@ fn a_question_waits_for_the_prompt_that_is_open() {
         });
         on.pass();
         assert_eq!(question(on).as_deref(), Some(":"));
+        // The first is the line editor's.
+        on.press(KeyCode::Esc);
+        assert_eq!(question(on).as_deref(), Some(":"));
         on.press(KeyCode::Esc);
         on.app.state.flash = None;
         assert_asks(asked(on).as_deref(), &["2 files there"]);
+    });
+}
+
+/// The count runs on a worker, and shows once it is slow. `Esc` or `^c` ends it at once,
+/// though the disk doesn't answer, and what it finds later changes nothing.
+#[test]
+fn a_slow_count_shows_and_is_stopped() {
+    for ctrl in [false, true] {
+        with_loop(|on| {
+            let to = two_of_one_name(on);
+            on.keys("t");
+            let before = all_in(&to);
+            let slow = ReadWatch::holding(&on.here.join("notes"));
+            let reads = crate::reads_here::reads_of(|| on.keys("c../to\n"));
+            assert_eq!(reads, 0, "it was counted on the loop");
+            slow.until_held();
+            assert!(!drawn(&mut on.app).contains("counting"), "at once");
+            on.app.view.cooking_frame = Some(0);
+            assert!(drawn(&mut on.app).contains("counting (Esc stops it)"));
+            on.app.view.cooking_frame = None;
+
+            if ctrl {
+                on.ctrl('c');
+            } else {
+                on.press(KeyCode::Esc);
+            }
+            assert_eq!(on.said(), "stopped: nothing copied");
+            assert_eq!(on.app.files_cut_short(), None, "it cooks no more");
+            let picks: Vec<_> = on.app.state.cur().picks.iter().cloned().collect();
+            assert_eq!(picks, [on.here.join("notes")]);
+
+            slow.let_go();
+            let results = &mut on.app.runtime.file_results;
+            crate::patience::until("the worker's end", Duration::from_millis(1), || {
+                results.any(|(_, outcome)| matches!(outcome, FileOutcome::NotBegun))
+            });
+            on.pass();
+            assert_eq!(question(on), None);
+            assert_eq!(all_in(&to), before);
+        });
+    }
+}
+
+/// `Esc` typed in the pane or at a prompt is theirs, and the count goes on.
+#[test]
+fn an_esc_that_is_a_prompts_stops_no_count() {
+    with_loop(|on| {
+        two_of_one_name(on);
+        let slow = ReadWatch::holding(&on.here.join("notes"));
+        on.keys("c../to\n");
+        slow.until_held();
+        on.keys(":");
+        on.press(KeyCode::Esc);
+        on.press(KeyCode::Esc);
+        assert_eq!(question(on), None);
+        slow.let_go();
+        assert_asks(asked(on).as_deref(), &["2 files there"]);
+    });
+}
+
+/// A question that waits as its project closes is said, and nothing is copied.
+#[test]
+fn a_question_of_a_project_that_closes_is_a_no() {
+    with_loop(|on| {
+        let to = two_of_one_name(on);
+        let before = all_in(&to);
+        let home = on.app.state.active;
+        let elsewhere = on.app.add_test_project(&on.other());
+        on.keys("c../to\n");
+        on.app.switch_project(elsewhere);
+        on.app.state.flash = None;
+        assert_eq!(asked(on), None);
+        on.app.remove_test_project(home);
+        on.app.state.flash = None;
+        let said = said(on);
+        assert!(said.contains("wasn't begun"), "{said:?}");
+        assert_eq!(all_in(&to), before);
+    });
+}
+
+/// Two copies that would each replace files ask one after the other.
+#[test]
+fn each_copy_has_a_question_of_its_own() {
+    with_loop(|on| {
+        let to = two_of_one_name(on);
+        write(&to.join("z.txt"), "old z");
+        on.keys("c../to\n");
+        let z = on.here.join("z.txt");
+        on.on(&z);
+        // The first may ask between the keys, which would then answer it.
+        let copy = crate::app::file_ops::FileOp::Copy {
+            paths: vec![z],
+            dest: to.clone(),
+        };
+        on.run(vec![Effect::FileOp(copy)]);
+        let mut asks = Vec::new();
+        for _ in 0..2 {
+            asks.extend(asked(on));
+            answer(on, KeyCode::Char('y'));
+            on.app.state.flash = None;
+        }
+        assert_eq!(asks.len(), 2, "{asks:?}");
+        for what in ["2 files there", "z.txt there"] {
+            assert!(asks.iter().any(|asks| asks.contains(what)), "{asks:?}");
+        }
+        crate::patience::until("both", Duration::from_millis(2), || {
+            on.pass();
+            read(to.join("z.txt")) == "text\n" && read(to.join("notes/a.txt")) == "new a"
+        });
+    });
+}
+
+/// The file at a member's place in the archive is another by the time of the yes.
+#[test]
+fn a_yes_for_a_member_isnt_one_for_another_since() {
+    with_loop(|on| {
+        let zip = open_zip(on);
+        let here = on.here.clone();
+        on.app.state.chdir(&here).unwrap();
+        write(&here.join("README.md"), "mine\n");
+        on.app.state.refresh_listing();
+        on.on(&here.join("README.md"));
+        on.keys("cpkg.zip\n");
+        asked(on);
+        let mount = on.app.state.mounts.get_mut(&zip).unwrap();
+        mount.journal.replace("README.md".to_owned());
+        let staged = mount.staging_root.join("README.md");
+        write(&staged, "theirs\n");
+        answer(on, KeyCode::Char('y'));
+        assert_asks(asked(on).as_deref(), &["README.md there would be replaced"]);
+        assert_eq!(read(&staged), "theirs\n");
     });
 }

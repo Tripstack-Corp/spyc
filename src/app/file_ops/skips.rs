@@ -164,6 +164,7 @@ impl FileOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fs::ops::May;
 
     fn taken(n: usize) -> Skips {
         let one = |n| Skipped {
@@ -203,7 +204,7 @@ mod tests {
                 own_at.send(own).map_err(std::io::Error::other)
             }
         });
-        let done = super::super::copying::copy(&[from], dest, &[]);
+        let done = super::super::copying::copy(&[from], dest, &[], May::default());
         let own = theirs.recv().unwrap();
         let lines = done.skipped_in_full();
         let named = format!("not removed: {}: ", own.display());
