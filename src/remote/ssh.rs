@@ -939,7 +939,7 @@ impl Hosts {
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if masters.get(name).is_some_and(|m| Arc::ptr_eq(m, master)) {
             masters.remove(name);
-            drop(masters);
+            // Under `masters`' lock, or it could be the next master's.
             self.readied
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

@@ -1145,8 +1145,9 @@ connection goes to. For any other it is the one `ssh` would connect to, and it m
 moment after the list opens: spyc asks `ssh -G`, then looks a name up. You see the name
 instead when it isn't found within 5 seconds, or when `ssh` goes through a proxy or a jump
 host, as such a name is looked up over there. The place is empty when there is no more to say
-than the host's name. In a narrow window the system and the counts are left out before the
-address is cut. spyc asks only while the list is open, and doesn't save an address.
+than the host's name. In a narrow window the system is left out, and `…` shows where other
+words are cut. The state gets shorter, then a long address loses its middle. spyc asks only
+while the list is open, and doesn't save an address.
 
 **Each project has its own list**, saved with the session. A host gets on it when you open
 a tab there from the project, or add it. `x` on a host that isn't on the list forgets it, if
@@ -1355,7 +1356,8 @@ there:
   they pass by a newer relative path whose folder can't be told, or one with characters that
   don't show, such as a name that isn't UTF-8.
 - **`J`** offers the tab's newest path as `buildbox:/srv/app/src/a.rs:12`. You can type one too,
-  for any host in `[remote.hosts]` that spyc is connected to: `buildbox:/etc/hosts`,
+  for [any of your hosts](#your-hosts-space-h) that spyc is connected to, even one with no tab:
+  `buildbox:/etc/hosts`,
   `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home
   there when the tab isn't on that host). A path with no host is this machine's.
 - **With a [`map`](../config/remote.md#files-you-open-from-a-host-map)** that names a file here
@@ -1373,7 +1375,8 @@ come, and gets its colours or its laid-out view behind, as
 that and not opened, and so is a path that isn't there. If a start-up file of your login
 shell there (`.zshenv`, `.bashrc`) reads all of its input, it takes what spyc asks too: spyc
 then says so and opens nothing. A path with characters that don't show isn't asked for.
-While the tab has no link to its host these keys say so, and work again once it is back.
+While spyc has no connection to the host these keys say so, and work again once it is back. After
+`D` in `Space h` that is when you connect the host again.
 
 Other keys at a remote tab:
 

@@ -154,13 +154,10 @@ pub fn add(name: &str, alias: &str) -> anyhow::Result<()> {
 
 /// Mark `name` as a production host, or clear the mark. Whether it is there.
 pub fn mark(name: &str, production: bool) -> anyhow::Result<bool> {
-    let mut added = read()?;
-    let Some(host) = added.get_mut(name) else {
-        return Ok(false);
-    };
-    host.production = production;
-    write(&added)?;
-    Ok(true)
+    changing(|added| {
+        let host = added.get_mut(name);
+        host.map(|host| host.production = production).is_some()
+    })
 }
 
 /// Forget `name`. Whether it was there.

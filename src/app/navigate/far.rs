@@ -158,9 +158,12 @@ impl FarSeek {
     fn look_for(&self, ask: Ask) -> Result<Led> {
         let host = &self.host;
         let Some((link, ready)) = ssh::hosts().connected(host) else {
+            if ssh::hosts().is_cut_off(host) {
+                bail!("you disconnected {host}: :remote connect {host} first, to read its files");
+            }
             bail!(
                 "spyc has no link to {host} now, so its files can't be read: try again once a tab \
-                 there has one"
+                 there has one, or after :remote connect {host}"
             );
         };
         let Named { refs, skipped } = self.named_there(&ready.home)?;
@@ -437,18 +440,18 @@ impl App {
         true
     }
 
-    /// `target` typed at `J` as a path on a host of the configuration's,
-    /// `<host>:<path>`: a relative one from the active tab's program's folder
-    /// when the tab is on that host, else from the home there.
+    /// `target` typed at `J` as a path on a host spyc knows, `<host>:<path>`: a
+    /// relative one from the active tab's program's folder when the tab is on
+    /// that host, else from the home there.
     pub(super) fn far_jump(&self, target: &str) -> Option<Want> {
         let (host, path) = target.split_once(':')?;
-        let hosts = &self.state.active_project().config.remote.hosts;
-        if path.is_empty() || !hosts.contains_key(host) {
-            return None;
-        }
         let folder = (self.active_far_folder())
             .filter(|(active, _)| active == host)
-            .map_or_else(|| FarFolder::Home, |(_, folder)| folder);
+            .map(|(_, folder)| folder);
+        if path.is_empty() || (folder.is_none() && self.alias_of(host).is_none()) {
+            return None;
+        }
+        let folder = folder.unwrap_or(FarFolder::Home);
         let seek = self.far_seek_on(host.to_string(), folder, Sought::This(path.to_string()));
         Some(Self::far_want(seek, After::Stay, "jump"))
     }

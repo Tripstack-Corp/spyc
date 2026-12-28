@@ -371,7 +371,7 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 | `:exec` | Run the program under the cursor and show its output in the pager |
 | `:setenv [-p] NAME=VALUE` / `:unsetenv NAME` | Set an environment variable for this project, or take one back. `-p` keeps it, as plain text, so not for a secret |
 | `:remote connect <host>` | Connect to a remote host, and put this spyc there if it isn't. A message says how it went |
-| `:remote disconnect <host>` | End the connection. The tabs there stay and their programs run on. Asks first when there are any |
+| `:remote disconnect <host>` | End the connection. The tabs there stay and their programs run on. Asks first when there are any, or when it is a production host |
 | `:remote add <host> [ssh alias]` / `:remote remove <host>` | Put a host on this project's list, or take it off. With an alias, a host your configuration doesn't name; `Tab` completes the alias from your ssh configuration |
 | `:remote production <host> [off]` | Mark a host you added as a [production host](features/pane.md#production-hosts), or clear the mark |
 | `:remote list` | This project's remote hosts and the others, as `Space h` shows them |
