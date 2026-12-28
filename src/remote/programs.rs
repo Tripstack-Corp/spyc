@@ -98,7 +98,7 @@ mod tests {
             said.unwrap_err()
         };
         let long = Duration::from_secs(600);
-        let said = ends("exec sleep 600", Duration::from_millis(1500));
+        let said = ends("exec sleep 600", Duration::from_secs(3));
         assert!(said.contains("no answer within"), "{said}");
         let said = ends("exec yes xxxxxxxxxxxxxxxx", long);
         assert!(said.contains("too long"), "{said}");
