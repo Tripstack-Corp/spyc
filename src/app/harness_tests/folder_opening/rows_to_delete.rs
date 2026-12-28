@@ -126,7 +126,7 @@ fn no_row_stays_marked_under_another_question() {
 #[test]
 fn an_entry_that_stays_is_not_marked() {
     use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
-    for view in [View::Inventory, View::Graveyard] {
+    for view in [View::Graveyard, View::Inventory] {
         with_loop(|on| {
             let (here, file) = (on.here.clone(), on.here.join("z.txt"));
             on.app
@@ -210,18 +210,18 @@ fn a_row_of_a_like_name_is_not_marked() {
 /// Any key answers, `^d` too.
 #[test]
 fn no_row_stays_marked_after_any_answer() {
-    let answers: [(&str, fn(&mut Loop)); 5] = [
-        ("y", |on| on.keys("y")),
-        ("q", |on| on.keys("q")),
-        ("Enter", |on| on.keys("\n")),
-        ("Esc", |on| on.press(KeyCode::Esc)),
-        ("^d", |on| on.ctrl('d')),
-    ];
-    for (key, answer) in answers {
+    let keys = [
+        ('y', KeyModifiers::NONE),
+        ('q', KeyModifiers::NONE),
+        ('d', KeyModifiers::CONTROL),
+    ]
+    .map(|(c, with)| KeyEvent::new(KeyCode::Char(c), with));
+    let named = [KeyCode::Enter, KeyCode::Esc].map(KeyEvent::from);
+    for key in keys.into_iter().chain(named) {
         with_loop(|on| {
             assert_eq!(typed(on, "2dd"), ["sub/", "z.txt"], "premise");
-            answer(on);
-            assert_eq!(warned(on), [""; 0], "{key}");
+            on.send(Event::Key(key));
+            assert_eq!(warned(on), [""; 0], "{key:?}");
         });
     }
 }

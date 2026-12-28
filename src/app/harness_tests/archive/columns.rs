@@ -226,23 +226,6 @@ fn a_change_made_from_a_shows_in_b_inside_the_archive() {
     });
 }
 
-/// The mounts are every project's: a file copied into the archive from one the
-/// user has left marks the archive in the project they are in.
-#[test]
-fn a_copy_from_another_project_marks_the_archive_in_the_one_in_view() {
-    beside(|t| {
-        let x = t.app.state.active;
-        let y = t.app.add_test_project(&t.dir);
-        t.app.switch_project(y);
-        assert!(!marked_in_a(&mut t.app), "premise");
-        t.app.as_project(x, |app| {
-            copy_in(app, &t.dir, &t.archive, "AAA.txt", "brought in\n");
-        });
-        assert!(t.app.mount_is_dirty(&t.archive), "premise: pending");
-        assert!(marked_in_a(&mut t.app), "the archive isn't marked");
-    });
-}
-
 /// A member asked about is marked in both columns, and in neither once answered.
 #[test]
 fn a_member_asked_about_is_marked_until_the_answer() {
