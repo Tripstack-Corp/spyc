@@ -70,6 +70,8 @@ impl App {
         let jars = self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen;
         let env = self.state.active_project().env.pairs();
         if !jars {
+            #[cfg(test)]
+            super::harness_tests::jarless_guard::check();
             return Ok((spawn_capture(cmd, dir, None, &env, false)?, None));
         }
         let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
