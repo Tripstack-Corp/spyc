@@ -303,6 +303,10 @@ impl<'a> Reader<'a> {
                     continue;
                 }
                 _ => {
+                    // `${x%)}`: the `)` ends nothing, and is read as if it did.
+                    let name = rest.strip_prefix(b"${").unwrap_or_default();
+                    let mut name = name.iter().take_while(|b| !matches!(b, b'}' | b'$' | b'`'));
+                    self.sure &= !name.any(|b| *b == b')');
                     // A pattern's `)` in it closes nothing.
                     let case = first && rest.starts_with(b"case");
                     self.sure &= !(case && rest.get(4).is_some_and(u8::is_ascii_whitespace));

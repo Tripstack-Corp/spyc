@@ -497,7 +497,7 @@ all such tabs of the project in view, also once you press `y`.
   `claude --new-option -c "fix it"`, even when it knows the conversation.
 - **When spyc can't tell where a `$(…)` ends,** it holds a tab whose command names an
   agent. That is so when a here-document in it has no last line of its own, when it has
-  a `case` in it and for a `$((…))` over several lines.
+  a `case` or a `)` within `${…}` in it and for a `$((…))` over several lines.
 - **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
   `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
   same way, for Codex too. It can't take the prompt out of such a command.
