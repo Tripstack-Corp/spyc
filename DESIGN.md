@@ -212,9 +212,8 @@ rather than create a new modal type.
   agent has the key that goes to its tab, its name and, dim, the rest. A rule
   parts them from the rows. The heading and the rule can't be chosen, and no
   line wraps: a name is cut first, with `…`, then the ages go, then the
-  intents. The
-  pop-up of a click on a claim mark is a menu of these lines alone, so it has
-  `j` and `k` for `↓` and `↑`.
+  intents. The pop-up of a click on a claim mark is a menu of these lines
+  alone, so it has `j` and `k` for `↓` and `↑`.
 - **Menu hint** — once a row fires by a click or `Enter`, the prompt row
   names its key (`^a n  next pane tab`), in front of the action's own
   message when it has one; a row that opens the `:` line names nothing, as
