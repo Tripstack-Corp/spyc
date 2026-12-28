@@ -6,7 +6,7 @@
 //! A program named by a variable may be an agent, so a command that starts one
 //! counts as giving a prompt, but for `$SHELL`, `$EDITOR` and the like.
 
-use super::shell_words::{Piece, matching, shell_pieces, unquoted};
+use super::shell_words::{Piece, count_read, matching, shell_pieces, unquoted};
 
 /// Words that run the command after them, options and values of their own
 /// between.
@@ -154,6 +154,7 @@ fn document_to<'a>(text: &'a str, tabs: bool, name: &str) -> Option<(&'a str, &'
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let next = at + line.len();
+        count_read(line.len());
         let line = line.trim_end_matches('\n');
         let line = if tabs {
             line.trim_start_matches('\t')
@@ -364,7 +365,6 @@ mod tests {
             "$SHELL -lc 'claude fix'",
             "exec ${SHELL:-/bin/sh} -c 'claude fix'",
             "sh -c '$AGENT fix'",
-            "sh -c \"$SCRIPT\"",
             "cd api && $(which claude) fix",
             "eval 'claude /init'",
             "eval 'claude fix/it'",
@@ -458,6 +458,146 @@ mod tests {
         .filter(|command| super::command_gives_a_prompt(command))
         .collect();
         assert!(held.is_empty(), "{held:#?}");
+    }
+
+    /// A word that expands may be the program or come before it.
+    #[test]
+    fn an_agent_a_word_that_expands_may_start_is_held() {
+        let missed: Vec<_> = [
+            r#"env $(cat .env | xargs) claude "fix it""#,
+            r#"sudo $OPTS claude "fix it""#,
+            "timeout $T claude fix",
+            r#"sudo $OPTS sh -c 'claude "fix it"'"#,
+            "$RUN claude fix",
+            "$RUN start claude fix",
+            r#"$TOOL "fix it""#,
+            r#"$TOOL --print "fix it""#,
+            "$MY_CLAUDE fix",
+            "${AGENT:-x} fix",
+            "exec $agent",
+            "TOOL=claude; $TOOL fix",
+            "for t in claude codex; do $t fix; done",
+            "`which codex` fix",
+            "$(command -v agy) --mode plan fix",
+        ]
+        .into_iter()
+        .filter(|command| !gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn a_word_that_expands_in_a_line_that_names_no_agent_holds_nothing() {
+        let held: Vec<_> = [
+            "env $(cat .env | xargs) npm run dev",
+            "env $(cat .env) npm run dev",
+            "env $(grep -v '^#' .env | xargs) python app.py",
+            "sudo $OPTS docker compose up",
+            "timeout $T make",
+            "timeout $T sh -c 'cd api && make dev'",
+            "$PYTHON run.py",
+            "$PYTHON -m http.server 8000",
+            "$PYTHON -c 'import app; app.run()'",
+            "$(which python3) app.py",
+            "`which node` server.js",
+            "$(cd ~/.claude/api && npm bin) start",
+            "sh -c \"$SCRIPT\"",
+            "$TOOLAGENTS run",
+            "tail -f log | $FILTER",
+            "perl <<'EOF'\n$x = 1;\nprint $x;\nEOF",
+            // An agent, given nothing.
+            "env $(cat .env | xargs) claude",
+            "sudo $OPTS claude --model opus",
+        ]
+        .into_iter()
+        .filter(|command| gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(held.is_empty(), "{held:#?}");
+    }
+
+    #[test]
+    fn a_script_in_dollar_quotes_is_read() {
+        for command in [
+            r"bash -c $'cd api\nclaude fix'",
+            r"bash -c $'claude \'fix it\''",
+            r"bash -c $'\x63laude fix'",
+            r"$'claude' fix",
+        ] {
+            assert!(gives_an_agent_a_prompt(command), "{command}");
+        }
+        for command in [
+            r"bash -c $'npm run dev\n'",
+            r"bash -c $'cd api\nnpm run dev'",
+            r"bash -c $'claude'",
+        ] {
+            assert!(!gives_an_agent_a_prompt(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_function_a_quoted_parenthesis_and_a_late_script_hide_no_agent() {
+        let missed: Vec<_> = [
+            r#"bash -c 'function f { claude "$1"; }; f fix'"#,
+            r#"sh -c 'x=$(echo ")"); claude "fix it"'"#,
+            r#"sh -c 'x=$(echo "\")"); claude "fix it"'"#,
+            r#"bash -c -o pipefail 'claude "fix it"'"#,
+            r#"bash -ceuo pipefail 'claude "fix it"'"#,
+            r#"gtimeout 9 claude "fix it""#,
+            r#"arch -arm64 claude "fix it""#,
+            "fish --command='claude fix'",
+        ]
+        .into_iter()
+        .filter(|command| !gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    /// Twice the text takes about twice the reading: the square of it takes
+    /// four times.
+    #[test]
+    fn a_long_command_is_read_a_fixed_number_of_times() {
+        use crate::agent::shell_words::READ;
+        let read = |script: &str| {
+            READ.set(0);
+            assert!(!super::command_gives_a_prompt(script), "premise");
+            READ.get()
+        };
+        let shapes: [(&str, fn(usize) -> String); 6] = [
+            ("comments", |n| "# x\n".repeat(n)),
+            ("commands with comments", |n| "make x # don't\n".repeat(n)),
+            ("here-documents", |n| "cat <<A\nx\nA\n".repeat(n)),
+            ("here-documents with tabs", |n| {
+                "cat <<-A\n\tx\n\tA\n".repeat(n)
+            }),
+            ("here-documents with no end", |n| "cat <<A\n".repeat(n)),
+            ("here-documents with no end, each its own", |n| {
+                (0..n).map(|i| format!("cat <<A{i:05}\n")).collect()
+            }),
+        ];
+        let mut squared = Vec::new();
+        for (what, shape) in shapes {
+            let (once, twice) = (read(&shape(300)), read(&shape(600)));
+            assert!(once >= shape(300).len(), "{what}: {once} isn't counted");
+            if twice > once * 5 / 2 {
+                squared.push(format!("{what}: {once}, then {twice}"));
+            }
+        }
+        assert!(squared.is_empty(), "{squared:#?}");
+    }
+
+    /// Every cut of odd text is read to its end.
+    #[test]
+    fn no_cut_of_odd_text_panics() {
+        let odd = "sh -c 'é \\é $'\\é\\x' ${é} $1é \"$@\" `é` $(é \") <<-é\n\té\0\né # é' 日 '本\n#é\n<<'é'\né\n${";
+        let cuts = || (0..=odd.len()).filter(|at| odd.is_char_boundary(*at));
+        for from in cuts() {
+            for to in cuts().filter(|to| *to >= from) {
+                let cut = &odd[from..to];
+                let _ = super::command_gives_a_prompt(cut);
+                let _ = super::command_gives_a_prompt(&format!("sh -c $'{cut}' é 日"));
+                let _ = super::command_gives_a_prompt(&format!("eval \"{cut}\""));
+            }
+        }
     }
 
     /// Shells in shells end: past what is read, it may give one.

@@ -21,9 +21,25 @@ pub(super) enum Piece {
     Separator,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many bytes of command lines this thread has read, a byte read
+    /// twice counted twice.
+    pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count `bytes` more as read, for the tests.
+pub(super) fn count_read(bytes: usize) {
+    #[cfg(test)]
+    READ.set(READ.get() + bytes);
+    #[cfg(not(test))]
+    let _ = bytes;
+}
+
 /// `cmd`'s words and operators, in order, by their bytes in it. Every split is
 /// at an ASCII byte, so each range is a slice of `cmd`.
 pub(super) fn shell_pieces(cmd: &str) -> Vec<(Piece, std::ops::Range<usize>)> {
+    count_read(cmd.len());
     let bytes = cmd.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

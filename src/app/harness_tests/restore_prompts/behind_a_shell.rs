@@ -132,6 +132,18 @@ fn an_apostrophe_in_a_comment_or_a_here_document_hides_no_command() {
     assert!(started.is_empty(), "{started:#?}");
 }
 
+#[test]
+fn an_agent_is_seen_in_each_way_a_shell_line_starts_it() {
+    let started = started_again(&[
+        r#"env $NOTHING_SET CLAUDE "fix it""#,
+        "bash -c $'cd /\\nCLAUDE fix'",
+        r#"bash -c 'function f { CLAUDE "$1"; }; f fix'"#,
+        r#"sh -c 'x=$(echo ")"); CLAUDE "fix it"'"#,
+        r#"bash -c -o pipefail 'CLAUDE "fix it"'"#,
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
 /// The same with no prompt starts, and so does what only names an agent.
 #[test]
 fn a_command_that_gives_an_agent_no_prompt_starts_again() {
@@ -146,6 +158,55 @@ fn a_command_that_gives_an_agent_no_prompt_starts_again() {
             assert!(!unstarted(&mut app, i), "{command}: held");
         }
     });
+}
+
+/// What only the shell can tell, in a line that names no agent, holds no tab.
+#[test]
+fn a_dev_server_behind_a_variable_starts_again() {
+    with_a_claude(|dir, _| {
+        let npm = fake_agent(dir, "npm").display().to_string();
+        std::fs::write(dir.join("vars"), "PORT=3000\n").unwrap();
+        let vars = dir.join("vars").display().to_string();
+        let commands = [
+            format!("env $(cat {vars} | xargs) {npm} run dev"),
+            format!("env $NOTHING_SET {npm} run dev"),
+            format!("$(echo {npm}) run dev"),
+        ];
+        let mut app = restored(dir, &commands);
+        let held: Vec<_> = (commands.iter().enumerate())
+            .filter(|(i, _)| unstarted(&mut app, *i))
+            .collect();
+        assert!(held.is_empty(), "{held:#?}");
+        assert_eq!(agent_argv(dir, "npm"), ["run", "dev"]);
+    });
+}
+
+/// Where spyc can't tell what a held tab's command starts, neither the tab nor
+/// `:start-held` calls it an agent.
+#[test]
+fn a_held_tab_whose_program_spyc_cant_tell_is_called_no_agent() {
+    for command in [
+        "$NOTHING_SET \"fix it\"",
+        "env $NOTHING_SET CLAUDE \"fix it\"",
+        "echo notes | xargs -0 grep claude",
+    ] {
+        with_a_claude(|dir, program| {
+            let command = command.replace("CLAUDE", program);
+            let mut app = restored(dir, std::slice::from_ref(&command));
+            assert!(unstarted(&mut app, 0), "premise: {command} is held");
+            super::super::jar_start::shows(&mut app, "can't tell what");
+            super::super::jar_start::shows(&mut app, "^a R starts it");
+            let screen = tabs(&mut app)
+                .active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents);
+            assert!(!screen.contains("agent"), "{command}: {screen}");
+            let _ = app.dispatch_command("start-held");
+            let Mode::Prompting(asked) = &app.state.mode else {
+                panic!("{command}: not asked");
+            };
+            assert!(!asked.prefix.contains("agent"), "{}", asked.prefix);
+        });
+    }
 }
 
 /// `^a R` on a tab held for its prompt asks before it sends that again:

@@ -69,6 +69,35 @@ fn a_restore_sends_a_remote_agent_no_prompt_again() {
     });
 }
 
+/// Held where spyc can't tell what the command starts, the tab says that, and
+/// calls it no agent.
+#[test]
+fn a_remote_tab_whose_program_spyc_cant_tell_says_so() {
+    let Some(scene) = Scene::new("rt-prompt-what") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let agent = fake_claude(scene);
+        let command = format!("env $NOTHING_SET {} 'fix it'", agent.display());
+        app.dispatch_command(&format!("tab @{} {command}", scene.name));
+        lands_jarred(&mut app);
+        scene.start(1);
+        let (as_it_ran, _) = saved(&mut app);
+        app.run_teardown();
+        drop(app);
+        let mut app = scene.app();
+        app.restore_session(&as_it_ran);
+        eventually("the tab to say why it is held", || {
+            app.apply_pane_starts();
+            shown(&mut app).contains("can't tell what")
+        });
+        let said = shown(&mut app);
+        assert!(!said.contains("agent"), "{said}");
+        assert_eq!(scene.starts().len(), 1, "sent again");
+    });
+}
+
 /// While its program runs there, the tab is taken back, prompt or none.
 #[test]
 fn a_remote_agent_given_a_prompt_is_taken_back_while_it_runs() {

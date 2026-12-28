@@ -1278,6 +1278,7 @@ mod claude_resume_tests {
             (r#"claude --name -r "fix it""#, "claude --name -r"),
             ("claude --ide -- -r what", "claude --ide"),
             (r#"claude "$(cat todo.md)""#, "claude"),
+            (r"claude $'don\'t\nstop'", "claude"),
             (
                 "cd x && claude hi 2>err.log; exec zsh",
                 "cd x && claude 2>err.log; exec zsh",
