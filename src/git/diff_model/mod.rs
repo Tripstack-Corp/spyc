@@ -389,6 +389,46 @@ mod tests {
         (tmp, root)
     }
 
+    /// A link shows its target's name, as `git diff` has it, and never the lines
+    /// of the file it leads to; one in a directory's place leaves what was in
+    /// that directory deleted.
+    #[test]
+    fn a_diff_follows_no_link() {
+        use std::os::unix::fs::symlink;
+        let (_tmp, root) = empty_repo();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("key"), "secret\n").unwrap();
+        std::fs::create_dir(root.join("conf")).unwrap();
+        std::fs::write(root.join("conf/key"), "ours\n").unwrap();
+        std::fs::write(root.join("was"), "text\n").unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "c1"]);
+        std::fs::remove_dir_all(root.join("conf")).unwrap();
+        std::fs::remove_file(root.join("was")).unwrap();
+        symlink(outside.path(), root.join("conf")).unwrap();
+        for link in ["new", "was"] {
+            symlink(outside.path().join("key"), root.join(link)).unwrap();
+        }
+        symlink("nowhere", root.join("dangling")).unwrap();
+
+        let target = outside.path().join("key").display().to_string();
+        for model in [
+            diff_head_to_worktree(&root, &[]).unwrap(),
+            diff_index_to_worktree(&root, &[]).unwrap(),
+        ] {
+            let added = |path: &str| {
+                let lines = text_hunks(&model, path).iter().flat_map(|h| &h.lines);
+                let added = lines.filter(|l| l.origin == LineOrigin::Add);
+                added.map(|l| l.text.clone()).collect::<Vec<_>>()
+            };
+            assert_eq!(added("new"), [target.as_str()]);
+            assert_eq!(added("was"), [target.as_str()]);
+            assert_eq!(added("dangling"), ["nowhere"]);
+            assert_eq!(added("conf/key"), [""; 0]);
+            assert!(!format!("{model:?}").contains("secret"), "{model:?}");
+        }
+    }
+
     /// Pull the single text file matching `path` out of a model, asserting it's
     /// present and textual; returns its hunks.
     fn text_hunks<'a>(

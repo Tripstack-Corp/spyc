@@ -7,8 +7,8 @@
 //! per-path plan ([`collect_worktree_plan`]) with rename detection.
 
 use super::blob::{
-    blob_similarity, diff_kind_from_cache, path_selected, set_blob, tree_blob_at,
-    worktree_similarity,
+    beyond_a_link, blob_similarity, diff_kind_from_cache, path_selected, set_blob, tree_blob_at,
+    worktree_kind, worktree_similarity,
 };
 use crate::git::model::{DiffKind, FileDiff, FileStatus, lang_hint_for};
 use std::collections::BTreeSet;
@@ -254,6 +254,9 @@ pub fn build_worktree_rename(
     use gix::object::tree::EntryKind;
 
     let old = tree_blob_at(old_tree, source);
+    if beyond_a_link(repo.workdir()?, dest) {
+        return deleted_file(repo, source, old?);
+    }
     if let Some(commit) = commit_of(old) {
         return match submodule_in_worktree(repo, dest, commit) {
             Some(new) => Some(moved_submodule((source, commit), (dest, new), copy)),
@@ -264,7 +267,8 @@ pub fn build_worktree_rename(
     let null = gix::ObjectId::null(repo.object_hash());
 
     // Similarity is computed against the actual worktree content of `dest`.
-    let similarity = worktree_similarity(repo, old_id, &repo.workdir()?.join(dest));
+    let here = repo.workdir()?.join(dest);
+    let similarity = worktree_similarity(repo, old_id, &here);
     let status = if copy {
         FileStatus::Copied { similarity }
     } else {
@@ -283,7 +287,7 @@ pub fn build_worktree_rename(
         rc,
         repo,
         null,
-        EntryKind::Blob,
+        worktree_kind(&here).unwrap_or(EntryKind::Blob),
         BStr::new(dest.as_bytes()),
         true,
     );
@@ -299,14 +303,14 @@ pub fn build_worktree_rename(
 
 /// Build a `FileDiff` for a working-tree (`gd`, `gm`) path: old side is the
 /// old tree's blob (if any), new side is the worktree file (read via the
-/// worktree root in `rc`). `None` if there's nothing to diff. The status is `Added` (no old
-/// blob), `Deleted` (no worktree file), or `Modified`.
+/// worktree root in `rc`), of the kind `here`, `None` for none. `None` if there's nothing to
+/// diff. The status is `Added` (no old blob), `Deleted` (no worktree file), or `Modified`.
 pub fn build_worktree_file(
     rc: &mut gix::diff::blob::Platform,
     repo: &gix::Repository,
     path: &str,
     old_blob: Option<gix::ObjectId>,
-    worktree_present: bool,
+    here: Option<gix::object::tree::EntryKind>,
 ) -> Option<FileDiff> {
     use gix::bstr::BStr;
     use gix::object::tree::EntryKind;
@@ -314,7 +318,7 @@ pub fn build_worktree_file(
     let rela = BStr::new(path.as_bytes());
     let null = gix::ObjectId::null(repo.object_hash());
 
-    let (status, old_path, new_path) = match (&old_blob, worktree_present) {
+    let (status, old_path, new_path) = match (&old_blob, here.is_some()) {
         (None, true) => (FileStatus::Added, None, Some(path.to_string())),
         (Some(_), false) => (FileStatus::Deleted, Some(path.to_string()), None),
         (Some(_), true) => (
@@ -333,7 +337,9 @@ pub fn build_worktree_file(
     // deletion by the pipeline, which is what we want).
     let old_id = old_blob.unwrap_or(null);
     set_blob(rc, repo, old_id, EntryKind::Blob, rela, false);
-    set_blob(rc, repo, null, EntryKind::Blob, rela, true);
+    // SPYC-TRAP(worktree-diff-follows-no-link): as a link it is read as its
+    // target's name; as a blob, the file it leads to would be, wherever that is.
+    set_blob(rc, repo, null, here.unwrap_or(EntryKind::Blob), rela, true);
 
     Some(FileDiff {
         old_path,
@@ -341,6 +347,22 @@ pub fn build_worktree_file(
         status,
         kind: diff_kind_from_cache(rc),
         lang_hint: lang_hint_for(path),
+    })
+}
+
+/// The `FileDiff` of `path`, `old` in its old tree and gone from the working
+/// tree, which isn't looked at.
+fn deleted_file(
+    repo: &gix::Repository,
+    path: &str,
+    (id, kind): (gix::ObjectId, gix::object::tree::EntryKind),
+) -> Option<FileDiff> {
+    use gix::diff::blob::pipeline::{Mode, WorktreeRoots};
+    let path = path.to_string();
+    let gone = OwnedIndexChange::Deletion { path, id, kind };
+    build_index_submodule(&gone).or_else(|| {
+        let mut rc = (repo.diff_resource_cache(Mode::ToGit, WorktreeRoots::default())).ok()?;
+        Some(build_index_change_file(&mut rc, repo, &gone))
     })
 }
 
@@ -487,21 +509,26 @@ pub fn build_worktree_path(
 ) -> Option<FileDiff> {
     use gix::object::tree::EntryKind;
 
+    let workdir = repo.workdir()?;
+    if beyond_a_link(workdir, path) {
+        return deleted_file(repo, path, old?);
+    }
     let old_commit = commit_of(old);
-    if repo.workdir()?.join(path).is_file() {
+    let here = worktree_kind(&workdir.join(path));
+    if here.is_some() {
         if old_commit.is_none() {
-            return build_worktree_file(rc, repo, path, old.map(|(id, _)| id), true);
+            return build_worktree_file(rc, repo, path, old.map(|(id, _)| id), here);
         }
         // A file in a submodule's place: its lines are all new, and the
         // submodule's commit is no blob to compare them with.
-        let mut file = build_worktree_file(rc, repo, path, None, true)?;
+        let mut file = build_worktree_file(rc, repo, path, None, here)?;
         file.old_path = Some(path.to_string());
         file.status = FileStatus::TypeChange;
         return Some(file);
     }
     let staged = commit_of(staged);
     if old_commit.is_none() && staged.is_none() {
-        return build_worktree_file(rc, repo, path, old.map(|(id, _)| id), false);
+        return build_worktree_file(rc, repo, path, old.map(|(id, _)| id), None);
     }
     let new = staged.and_then(|staged| submodule_in_worktree(repo, path, staged));
     submodule_file(path, old, new.map(|id| (id, EntryKind::Commit)))
@@ -535,21 +562,6 @@ pub fn unchanged_from_old(
             false
         }
     }
-}
-
-/// The tree entry kind the working-tree file at `path` would be committed as:
-/// a symlink, an executable or a plain blob.
-fn worktree_kind(path: &std::path::Path) -> Option<gix::object::tree::EntryKind> {
-    use gix::object::tree::EntryKind;
-    use std::os::unix::fs::PermissionsExt;
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    Some(if meta.file_type().is_symlink() {
-        EntryKind::Link
-    } else if meta.permissions().mode() & 0o111 != 0 {
-        EntryKind::BlobExecutable
-    } else {
-        EntryKind::Blob
-    })
 }
 
 /// An owned copy of one `tree_index` (staged) change, decoupled from the

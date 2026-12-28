@@ -270,8 +270,13 @@ pub fn worktree_similarity(repo: &gix::Repository, old: gix::ObjectId, new_file:
     let Ok(old_obj) = repo.find_object(old) else {
         return 0;
     };
-    let Ok(new_bytes) = std::fs::read(new_file) else {
-        return 0;
+    // A link's content is its target's name.
+    let new_bytes = match std::fs::read_link(new_file) {
+        Ok(target) => target.into_os_string().into_encoded_bytes(),
+        Err(_) => match std::fs::read(new_file) {
+            Ok(bytes) => bytes,
+            Err(_) => return 0,
+        },
     };
     let input = gix::diff::blob::InternedInput::new(old_obj.data.as_slice(), new_bytes.as_slice());
     similarity_from_input(&input)
@@ -289,6 +294,38 @@ fn similarity_from_input(input: &gix::diff::blob::InternedInput<&[u8]>) -> u8 {
     let changed = diff.count_removals().max(diff.count_additions());
     let ratio = 1.0 - (f64::from(changed) / f64::from(total));
     (ratio.clamp(0.0, 1.0) * 100.0).round() as u8
+}
+
+/// The tree entry kind what the working tree has at `path` would be committed
+/// as: a symlink, an executable or a plain blob. `None` for nothing there, a
+/// directory or a special file.
+pub fn worktree_kind(path: &Path) -> Option<gix::object::tree::EntryKind> {
+    use gix::object::tree::EntryKind;
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.is_symlink() {
+        Some(EntryKind::Link)
+    } else if !meta.is_file() {
+        None
+    } else if meta.permissions().mode() & 0o111 != 0 {
+        Some(EntryKind::BlobExecutable)
+    } else {
+        Some(EntryKind::Blob)
+    }
+}
+
+/// Whether a directory on the way to `path` in `workdir` is a link: what lies
+/// beyond it isn't the repository's, so the working tree has nothing at `path`.
+pub fn beyond_a_link(workdir: &Path, path: &str) -> bool {
+    let mut at = workdir.to_path_buf();
+    let mut dirs = Path::new(path)
+        .parent()
+        .into_iter()
+        .flat_map(Path::components);
+    dirs.any(|dir| {
+        at.push(dir);
+        at.is_symlink()
+    })
 }
 
 /// Look up a blob's `(ObjectId, EntryKind)` at a repo-relative path in a tree,
