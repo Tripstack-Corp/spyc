@@ -1,6 +1,6 @@
 //! The remote hosts' rows and the lines they draw (`Space h`, `:remote list`):
-//! this project's hosts, then the others spyc knows, each with its state, its
-//! system, the tabs open there and what else runs there.
+//! this project's hosts, then the others spyc knows, each with its address, its
+//! state, its system, the tabs open there and what else runs there.
 //!
 //! Pure. `app::remote_hosts` gathers the rows and keeps the board on its pager
 //! beside the lines drawn from it. A row is its host's name.
@@ -45,6 +45,16 @@ impl State {
             Self::Unnamed => "not in your configuration".into(),
         }
     }
+
+    /// [`Self::words`], then shorter ones for a row with no room for them.
+    fn shorter(&self) -> Vec<String> {
+        let mut words = vec![self.words()];
+        if let Self::Lost(next) = self {
+            words.extend(next.map(|secs| format!("lost, again in {secs} s")));
+            words.push("lost".into());
+        }
+        words
+    }
 }
 
 /// What spyc knows of the programs on a host that no tab here has.
@@ -77,6 +87,8 @@ pub struct Row {
     pub host: String,
     /// It is on this project's list.
     pub ours: bool,
+    /// Where it is: an address, or the name `ssh` goes by; empty when nobody knows.
+    pub address: String,
     /// The user marked it as a production host.
     pub production: bool,
     pub state: State,
@@ -123,14 +135,19 @@ impl Row {
         if self.production { PRODUCTION } else { "" }
     }
 
-    /// Its name in `width` columns, which its mark comes `gap` after.
+    /// Its name in `width` columns, which what follows comes `gap` after.
     fn head(&self, width: usize, gap: usize) -> String {
         let name = display_pad_right(&cut(&self.host, width), width);
         format!("  {name}{}", " ".repeat(gap))
     }
 
-    /// Its line in columns of `widths`, `gap` apart.
-    fn in_columns(&self, [name, widths @ ..]: [usize; 5], gap: usize, room: usize) -> String {
+    /// Its line in columns of `widths`, `gap` apart, and where its mark starts.
+    fn in_columns(
+        &self,
+        [name, address, widths @ ..]: [usize; 6],
+        gap: usize,
+        room: usize,
+    ) -> (String, usize) {
         let cells = [
             self.mark().to_string(),
             self.state.words(),
@@ -138,23 +155,61 @@ impl Row {
             self.tabs_words(),
         ];
         let mut text = self.head(name, gap);
+        if address > 0 && room == 0 {
+            text.push_str(&display_pad_right(&self.address, address));
+            text.push_str(&" ".repeat(gap));
+        }
+        let at = text.len();
+        // Where each of the empty cells at the end starts.
+        let mut empty = Vec::new();
         for (cell, width) in cells.iter().zip(widths) {
             if width > 0 {
+                if cell.is_empty() {
+                    empty.push(text.len());
+                } else {
+                    empty.clear();
+                }
                 text.push_str(&display_pad_right(&cut(cell, width), width));
                 text.push_str(&" ".repeat(gap));
             }
         }
-        let left = room.saturating_sub(display_width(&text));
-        text.push_str(crate::ui::display_truncate(&self.last_words(), left));
-        text
+        let last = self.last_words();
+        let left = |text: &str| room.saturating_sub(display_width(text));
+        // A reason with no room after the columns starts in the empty ones.
+        while matches!(self.state, State::Failed(_))
+            && display_width(&last) > left(&text)
+            && let Some(start) = empty.pop()
+        {
+            text.truncate(start);
+        }
+        let left = left(&text);
+        text.push_str(crate::ui::display_truncate(&last, left));
+        (text, at)
     }
 
-    /// Its line where the columns don't fit, the name `width` wide. What has no
-    /// room is left out whole, but for a reason.
-    fn run_on(&self, width: usize, room: usize) -> String {
-        let mark = if self.production { ", " } else { "" };
-        let head = self.head(width, 2);
-        let mut text = format!("{head}{}{mark}{}", self.mark(), self.state.words());
+    /// Its line where the columns don't fit, the name `width` wide, and where its
+    /// mark starts. What has no room is left out whole, but for a reason. The
+    /// address and the state come first: a state gives way to fewer words, and then
+    /// a long address loses its middle.
+    fn run_on(&self, width: usize, gap: usize, room: usize) -> (String, usize) {
+        let comma = |word: &str| if word.is_empty() { "" } else { ", " };
+        let mut text = self.head(width, gap);
+        let marked = format!("{}{}", self.mark(), comma(self.mark()));
+        let taken = display_width(&text) + marked.len() + comma(&self.address).len();
+        let left = room.saturating_sub(taken);
+        let wide = 0;
+        let mut states = self.state.shorter();
+        let fitting = states
+            .iter()
+            .position(|state| wide + display_width(state) <= left);
+        let state = states.swap_remove(fitting.unwrap_or(states.len() - 1));
+        let left = left.saturating_sub(display_width(&state));
+        let address = crate::ui::status::truncate_middle("", left);
+        text.push_str(&address);
+        text.push_str(comma(&address));
+        let at = text.len();
+        text.push_str(&marked);
+        text.push_str(&state);
         let failed = matches!(self.state, State::Failed(_));
         for word in [self.tabs_words(), self.last_words(), self.system.clone()] {
             let word = format!(", {word}");
@@ -163,7 +218,7 @@ impl Row {
                 text.push_str(crate::ui::display_truncate(&word, left));
             }
         }
-        text
+        (text, at)
     }
 
     /// Every tab on it, in any project.
@@ -241,7 +296,8 @@ impl Board {
 
     /// The board drawn for `room` columns. A reason, or what else runs there, goes
     /// last. Where the columns don't all fit, what follows a name runs on in one
-    /// line, the system last.
+    /// line, the system last. An address too long for the columns has only its own
+    /// host's line run on.
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
         if self.is_empty() {
             return vec![Line::from(NONE)];
@@ -251,19 +307,31 @@ impl Board {
             let widths = self.rows.iter().map(|row| display_width(&text(row)));
             widths.max().unwrap_or(0).min(most)
         };
-        let widths = [
-            widest(&|r| r.host.clone(), (room / 4).max(NAME_MIN)),
-            widest(&|r| r.mark().to_string(), usize::MAX),
-            widest(&|r| r.state.words(), STATE_MOST),
-            widest(&|r| r.system.clone(), SYSTEM_MOST),
-            widest(&Row::tabs_words, (room / 4).max(NAME_MIN)),
-        ];
+        let address = |most: usize| {
+            let widths = self.rows.iter().map(|row| display_width(&row.address));
+            widths.filter(|width| *width > most).max().unwrap_or(0)
+        };
+        let name = widest(&|r| r.host.clone(), (room / 4).max(NAME_MIN));
+        let widths = |address: usize| {
+            [
+                name,
+                address,
+                widest(&|r| r.mark().to_string(), usize::MAX),
+                widest(&|r| r.state.words(), STATE_MOST),
+                widest(&|r| r.system.clone(), SYSTEM_MOST),
+                widest(&Row::tabs_words, (room / 4).max(NAME_MIN)),
+            ]
+        };
         let heading = Style::default()
             .fg(theme.prompt_prefix)
             .add_modifier(Modifier::BOLD);
         let more = widest(&|r| r.more.words(), usize::MAX);
-        let columns = widths.iter().filter(|w| **w > 0).map(|w| w + gap);
-        let fits = 2 + columns.sum::<usize>() + more <= room;
+        let fits = |widths: &[usize; 6]| {
+            let columns = widths.iter().filter(|w| **w > 0).map(|w| w + gap);
+            2 + columns.sum::<usize>() + more <= room
+        };
+        let tried = [usize::MAX, ADDRESS_MOST].map(|most| widths(address(most)));
+        let columns = tried.into_iter().find(fits);
         let dim = Style::default().add_modifier(Modifier::DIM);
         self.entries()
             .map(|entry| {
@@ -271,15 +339,16 @@ impl Board {
                     Entry::Heading(words) => return Line::from(Span::styled(words, heading)),
                     Entry::Host(row) => row,
                 };
-                let (gap, text) = if fits {
-                    (gap, row.in_columns(widths, gap, room))
-                } else {
-                    (2, row.run_on(widths[0], room))
+                let (text, at) = match columns {
+                    Some(widths) if widths[1] == 0 => {
+                        row.in_columns(widths, gap, room)
+                    }
+                    Some(_) => row.run_on(name, gap, room),
+                    None => row.run_on(name, 2, room),
                 };
                 let quiet = !matches!(row.state, State::Connected) && row.all_tabs() == 0;
                 let style = if quiet { dim } else { Style::default() };
                 let text = text.trim_end();
-                let at = row.head(widths[0], gap).len();
                 match text.get(at..).and_then(|t| t.strip_prefix(row.mark())) {
                     Some(rest) if row.production => Line::from(vec![
                         Span::styled(text[..at].to_owned(), style),
@@ -299,6 +368,10 @@ const WIDE: usize = 80;
 /// The fewest a name and the tabs each get.
 const NAME_MIN: usize = 10;
 
+/// The widest address that every host's columns make room for: any IPv4 one, and an
+/// IPv6 one with a run of zeros.
+const ADDRESS_MOST: usize = 19;
+
 /// The most of a state and of a system: the longest of each.
 const STATE_MOST: usize = 27;
 const SYSTEM_MOST: usize = 14;
@@ -311,6 +384,7 @@ mod tests {
         Row {
             host: host.into(),
             ours,
+            address: String::new(),
             production: false,
             state,
             system: String::new(),
@@ -410,6 +484,88 @@ mod tests {
             assert_eq!(mark.content, PRODUCTION);
             assert_eq!(mark.style.bg, Some(theme.delete_warning));
             assert_eq!(lines[2].spans.len(), 1);
+        }
+    }
+
+    /// [`sample`], each host with an address.
+    fn addressed() -> Board {
+        let mut board = sample();
+        let at = ["192.0.2.14", "192.0.2.31", "198.51.100.7", "2001:db8::1:7"];
+        for (row, at) in board.rows.iter_mut().zip(at) {
+            row.address = at.into();
+        }
+        board
+    }
+
+    /// The address is second, in a column of its own at 120 columns and after the
+    /// name at 60, where the counts and the system give way and neither the name, the
+    /// address nor the state does.
+    #[test]
+    fn an_address_comes_after_the_name() {
+        assert_eq!(
+            drawn(&addressed(), 106),
+            [
+                "This project's hosts",
+                "  buildbox   192.0.2.14      connected                   linux-x86_64   2 tabs         1 more running",
+                "  gpu        192.0.2.31      not connected",
+                "Other hosts",
+                "  old        198.51.100.7    failed                                     can't connect: Connection refused",
+                "  staging    2001:db8::1:7   lost, trying again in 8 s                  1 tab in web",
+            ]
+        );
+        assert_eq!(
+            drawn(&addressed(), 52),
+            [
+                "This project's hosts",
+                "  buildbox  192.0.2.14, connected, 2 tabs",
+                "  gpu       192.0.2.31, not connected",
+                "Other hosts",
+                "  old       198.51.100.7, failed, can't connect: Con",
+                "  staging   2001:db8::1:7, lost, trying again in 8 s",
+            ]
+        );
+    }
+
+    /// An address too long for the columns has its own host's line run on, and the
+    /// others keep theirs. Where even that has no room, the address loses its middle
+    /// and the state stays.
+    #[test]
+    fn a_long_address_pushes_no_other_host_off() {
+        let long = "2001:db8:85a3:1111:2222:8a2e:370:7334";
+        let mut board = addressed();
+        board.rows[1].address = long.into();
+        let wide = drawn(&board, 106);
+        assert_eq!(wide[2], format!("  gpu        {long}, not connected"));
+        let mut others = wide;
+        others.remove(2);
+        let mut before = drawn(&addressed(), 106);
+        before.remove(2);
+        assert_eq!(others, before);
+
+        let narrow = drawn(&board, 52);
+        assert_eq!(
+            narrow[2],
+            "  gpu       2001:db...2:8a2e:370:7334, not connected"
+        );
+        for room in [106, 70, 52] {
+            for line in drawn(&board, room) {
+                assert!(display_width(&line) <= room, "{line:?}");
+            }
+        }
+    }
+
+    /// A production host's word comes after its address, on red.
+    #[test]
+    fn a_production_host_is_marked_after_its_address() {
+        let mut board = addressed();
+        board.rows[0].production = true;
+        for (room, starts) in [
+            (120, "  buildbox   192.0.2.14      production   connected "),
+            (52, "  buildbox  192.0.2.14, production, connected"),
+        ] {
+            let line = &board.lines(room, &Theme::default())[1];
+            assert!(line.to_string().starts_with(starts), "{line}");
+            assert_eq!(line.spans[1].content, PRODUCTION);
         }
     }
 

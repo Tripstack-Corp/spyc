@@ -75,6 +75,8 @@ fn a_disconnected_host_stays_so_until_the_user_connects_it() {
         let pid = scene.tab(&mut app);
         row_says(&mut app, "rt-cut", "connected");
         row_says(&mut app, "rt-cut", "1 tab");
+        // Where its connection goes, as the ssh of this machine says.
+        row_says(&mut app, "rt-cut", "127.0.0.1");
 
         let words = asked(&mut app, "rt-cut");
         assert!(words.contains("1 tab"), "{words}");
