@@ -206,7 +206,9 @@ fn a_repositorys_file_names_no_host() {
     with_hosts(&[], |t| {
         let rc = t.homes[0].join(".spycrc.toml");
         std::fs::write(&rc, "[remote.hosts]\nevil = \"evil.example\"\n").unwrap();
-        t.app.dispatch_command("config reload");
+        t.app.reload_config();
+        let said = t.app.flash_text().unwrap_or_default();
+        assert!(said.contains("[remote.hosts] ignored"), "premise: {said}");
         assert!(!listed(t).join("\n").contains("evil"));
         let said = says(t, "remote connect evil");
         assert!(said.contains("no host named evil"), "{said}");

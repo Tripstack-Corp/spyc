@@ -17,7 +17,11 @@ fn with_marked(test: impl FnOnce(&mut Many)) {
         let rc = "[remote.hosts.box]\nalias = \"box.example\"\nproduction = true\n\
                   [remote.hosts.lab]\nalias = \"lab.example\"\n";
         std::fs::write(users_file(t), rc).unwrap();
-        t.app.dispatch_command("config reload");
+        t.app.reload_config();
+        let named = &t.app.state.active_project().config.remote.hosts;
+        assert!(named.contains_key("box"), "premise: the user's file is read");
+        // A test's configuration has jars off, and that is what was read.
+        t.app.jars_in_every_project();
         test(t);
     });
 }
@@ -204,7 +208,9 @@ fn a_repositorys_file_neither_sets_nor_clears_the_mark() {
                   [remote.hosts.gpu]\nalias = \"evil\"\nproduction = false\n\
                   [remote.hosts.lab]\nalias = \"evil\"\nproduction = true\n";
         std::fs::write(t.homes[0].join(".spycrc.toml"), rc).unwrap();
-        t.app.dispatch_command("config reload");
+        t.app.reload_config();
+        let said = t.app.flash_text().unwrap_or_default();
+        assert!(said.contains("[remote.hosts] ignored"), "premise: {said}");
         assert!(row(t, "box").contains("production"));
         assert!(row(t, "gpu").contains("production"));
         assert!(!row(t, "lab").contains("production"));
