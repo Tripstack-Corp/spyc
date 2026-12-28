@@ -1,0 +1,472 @@
+//! What agents post on the agent board (`post_to_board`, #817), from the call
+//! over an agent's own connection to the row and the page the user reads.
+//!
+//! The calls speak the wire protocol to the server's own connection handler,
+//! and land in the loop's own drain, so spyc finds who posts as it does in use.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::agent_board::{THREE, board, highlight, highlighted, lines, press, settle, under};
+use super::many_agents::{Many, with_projects};
+use super::*;
+use crate::mcp::test_support::Conn;
+use crate::pane::{AgentActivity, TabInfo};
+
+const TOOL: &str = "post_to_board";
+
+/// Serve what `client` asks over one connection as the loop does. Returns
+/// whether any of it asked for a frame, too.
+fn wire<T: Send>(app: &mut App, client: impl FnOnce(&mut Conn) -> T + Send) -> (T, bool) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut conn = Conn::open(app.view.project().context_path.clone(), tx);
+    let mut ctx = RunCtx::for_test();
+    let mut draws = false;
+    let answer = std::thread::scope(|s| {
+        let client = s.spawn(move || client(&mut conn));
+        while !client.is_finished() {
+            if let Ok(req) = rx.recv_timeout(Duration::from_millis(5)) {
+                // A connection's start is the event log's to tell.
+                let posts = !req.command.is_notice();
+                ctx.mcp_pending.push(req);
+                draws |= app.drain_mcp_pending(&mut ctx) && posts;
+            }
+        }
+        client.join().expect("the client finishes")
+    });
+    (answer, draws)
+}
+
+fn pane_id(t: &mut Many, i: usize, tab: usize) -> String {
+    t.edit(i, tab, |info| info.id.clone())
+}
+
+/// The whole reply to `args` posted over a connection naming `pane`.
+fn reply_to(app: &mut App, pane: Option<&str>, args: Value) -> Value {
+    let pane = pane.map(str::to_owned);
+    let ask = move |c: &mut Conn| {
+        c.initialize(pane.as_deref());
+        c.call("tools/call", json!({"name": TOOL, "arguments": args}))
+    };
+    wire(app, ask).0
+}
+
+fn said(reply: &Value) -> String {
+    let text = reply["result"]["content"][0]["text"].as_str();
+    text.unwrap_or_else(|| panic!("{reply}")).to_owned()
+}
+
+/// Why `args` were refused.
+fn refusal(app: &mut App, pane: Option<&str>, args: Value) -> String {
+    let reply = reply_to(app, pane, args);
+    assert_eq!(reply["result"]["isError"], json!(true), "served: {reply}");
+    said(&reply)
+}
+
+/// The agent in `tab` of project `i` posts `args`, and spyc takes it.
+fn posts(t: &mut Many, i: usize, tab: usize, args: Value) -> String {
+    let pane = pane_id(t, i, tab);
+    let reply = reply_to(&mut t.app, Some(&pane), args);
+    assert_ne!(reply["result"]["isError"], json!(true), "refused: {reply}");
+    let said = said(&reply);
+    assert!(said.starts_with("Posted."), "{said}");
+    said
+}
+
+/// The board's row that names `place`, once the loop has settled.
+fn row(t: &mut Many, place: &str, secs: u64) -> String {
+    settle(t, secs, &mut RunCtx::for_test());
+    let lines = lines(&t.app).expect("the board is open");
+    let row = lines.iter().find(|l| l.contains(place));
+    row.unwrap_or_else(|| panic!("no {place} in {lines:#?}"))
+        .clone()
+}
+
+/// The latest post is on the row of the agent whose connection it came over,
+/// said to be the agent's, and on no other's. A newer one takes its place on
+/// the open board.
+#[test]
+fn a_post_is_on_the_row_of_the_agent_that_made_it() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[
+            (1, AgentActivity::Working, 1),
+            (1, AgentActivity::Working, 2),
+        ]);
+        posts(t, 1, 1, json!({"text": "reading the parser"}));
+        board(t);
+        assert!(row(t, "bproj:2", 3).contains("says: reading the parser"));
+        assert!(!row(t, "bproj:1", 3).contains("says:"));
+        posts(t, 1, 1, json!({"text": "tests pass", "kind": "result"}));
+        assert!(settle(t, 4, &mut RunCtx::for_test()), "a frame for it");
+        let row = row(t, "bproj:2", 4);
+        assert!(row.contains("says: tests pass"), "{row}");
+        assert!(!row.contains("parser"), "{row}");
+    });
+}
+
+/// A post is only read: the dot, the report behind it and the notifications
+/// are as they were, nothing is said over the user's work, and the focus and
+/// the keys stay where they are.
+#[test]
+fn a_post_changes_nothing_but_the_board() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let tab = t.all_say(&[(1, AgentActivity::Working, 1)])[0];
+        settle(t, 2, &mut RunCtx::for_test());
+        let now = |t: &mut Many| {
+            let tab = t.edit(1, tab, |info| {
+                let reported = info.reported.as_ref().map(|r| r.status);
+                (info.activity, reported, info.later.news(), info.unseen_done)
+            });
+            let state = &t.app.state;
+            (
+                tab,
+                state.active_project().focus,
+                t.app.flash_text().map(str::to_owned),
+            )
+        };
+        let before = now(t);
+        for kind in ["progress", "result", "question"] {
+            posts(
+                t,
+                1,
+                tab,
+                json!({"text": "I need permission", "kind": kind}),
+            );
+        }
+        let at = t.at(3);
+        let (_, effects) = t.app.settle_agent_activity(at, &mut RunCtx::for_test());
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!(now(t), before);
+        assert!(t.app.view.project().pager.is_none(), "something popped up");
+    });
+}
+
+/// Nothing can be answered from the board, so a question says where it is.
+#[test]
+fn a_question_is_answered_in_its_agents_tab() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(1);
+        let ask = json!({"text": "which port?", "kind": "question"});
+        let answer = posts(t, 1, tab, ask);
+        assert!(answer.contains("your own tab"), "{answer}");
+        board(t);
+        let asks = row(t, "bproj:1", 1);
+        assert!(
+            asks.contains("says: which port? (answer in its tab)"),
+            "{asks}"
+        );
+        posts(t, 1, tab, json!({"text": "using 8080"}));
+        let goes_on = row(t, "bproj:1", 2);
+        assert!(!goes_on.contains("answer in"), "{goes_on}");
+    });
+}
+
+/// `u` shows every post of the highlighted agent, the latest first, each with
+/// its time and its kind, and `q` goes back to the board as it was.
+#[test]
+fn u_shows_all_an_agent_posted_and_q_goes_back() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[
+            (1, AgentActivity::Working, 1),
+            (2, AgentActivity::Working, 2),
+        ]);
+        posts(t, 2, 0, json!({"text": "reading"}));
+        posts(t, 1, 0, json!({"text": "another agent's"}));
+        posts(t, 2, 0, json!({"text": "which port?", "kind": "question"}));
+        posts(t, 2, 0, json!({"text": "it builds", "kind": "result"}));
+        board(t);
+        highlight(t, "cproj:1");
+        press(t, KeyCode::Char('u'));
+        let pager = t.app.view.project().pager.as_ref().expect("the posts");
+        assert!(pager.title.contains("cproj:1"), "{}", pager.title);
+        assert!(pager.wrap, "a long one is cut");
+        let page = lines(&t.app).unwrap();
+        assert_eq!(page.len(), 3, "{page:#?}");
+        for (line, (kind, text)) in page.iter().zip([
+            ("result", "says: it builds"),
+            ("question", "says: which port? (answer in its tab)"),
+            ("progress", "says: reading"),
+        ]) {
+            let date = line.trim_start().get(..16).unwrap_or_default();
+            let shape: String = date
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                .collect();
+            assert_eq!(shape, "0000-00-00 00:00", "{line}");
+            assert!(line.contains(kind) && line.ends_with(text), "{line}");
+        }
+        press(t, KeyCode::Char('H'));
+        press(t, KeyCode::Char('q'));
+        assert_eq!(lines(&t.app).as_ref(), Some(&page), "the help's q");
+        press(t, KeyCode::Char('q'));
+        assert!(highlighted(t).contains("cproj:1"), "{}", highlighted(t));
+        press(t, KeyCode::Char('q'));
+        assert!(t.app.view.project().pager.is_none());
+    });
+}
+
+/// `u` on an agent that has posted nothing says so, and the board stays.
+#[test]
+fn u_with_nothing_posted_says_so() {
+    with_projects(THREE, 0, |t| {
+        t.agent(1);
+        board(t);
+        press(t, KeyCode::Char('u'));
+        let pager = t.app.view.project().pager.as_ref().expect("the board");
+        assert!(pager.agent_board.is_some(), "it went");
+        let flash = pager.flash.as_deref().unwrap_or_default();
+        assert!(flash.contains("posted nothing"), "{flash:?}");
+    });
+}
+
+/// spyc says who posts, by the connection's tab: with none, or one that has
+/// gone, nobody does.
+#[test]
+fn a_connection_with_no_tab_posts_nothing() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        let own = pane_id(t, 0, tab);
+        let text = || json!({"text": "hello"});
+        let none = refusal(&mut t.app, None, text());
+        assert!(none.contains("has no tab"), "{none}");
+        let gone = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f5a6b";
+        let gone = refusal(&mut t.app, Some(gone), text());
+        assert!(gone.contains("tab isn't open"), "{gone}");
+        let forged = refusal(&mut t.app, None, json!({"text": "hello", "pane_id": own}));
+        assert!(forged.contains("`pane_id`"), "{forged}");
+        board(t);
+        assert!(!row(t, "aproj:1", 1).contains("says:"));
+    });
+}
+
+/// A wrong call is refused with the names that are right: `message` is what
+/// agy's own tool calls the text.
+#[test]
+fn a_wrong_argument_is_refused_with_the_right_names() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        let own = pane_id(t, 0, tab);
+        for (args, names) in [
+            (
+                json!({"message": "hello"}),
+                &["`message`", "`text`", "`kind`"][..],
+            ),
+            (json!({"text": "hello", "to": "codex"}), &["`to`", "`text`"]),
+            (json!({}), &["`text`", "300"]),
+            (json!({"text": "a\nb"}), &["`text`", "one line"]),
+            (json!({"text": "x".repeat(301)}), &["301", "300"]),
+            (
+                json!({"text": "x", "kind": "done"}),
+                &["`kind`", "progress", "result", "question"],
+            ),
+            (json!({"text": 5}), &["`text`", "a string"]),
+        ] {
+            let why = refusal(&mut t.app, Some(&own), args.clone());
+            for name in names {
+                assert!(why.contains(name), "{args}: no {name} in {why:?}");
+            }
+        }
+        // What a client adds of its own accord is no mistake.
+        posts(
+            t,
+            0,
+            tab,
+            json!({"text": "x", "_meta": {}, "toolSummary": "y"}),
+        );
+        posts(t, 0, tab, json!({"text": "x", "kind": null}));
+    });
+}
+
+/// The eleventh in a minute is refused with how long to wait, and another
+/// tab's isn't.
+#[test]
+fn the_eleventh_post_in_a_minute_is_refused() {
+    with_projects(THREE, 0, |t| {
+        let (one, two) = (t.agent(0), t.agent(0));
+        for n in 0..10 {
+            posts(t, 0, one, json!({"text": n.to_string()}));
+        }
+        let own = pane_id(t, 0, one);
+        let why = refusal(&mut t.app, Some(&own), json!({"text": "more"}));
+        assert!(why.contains("wait ") && why.ends_with(" s"), "{why}");
+        posts(t, 0, two, json!({"text": "mine"}));
+        board(t);
+        assert!(row(t, "aproj:1", 1).contains("says: 9"));
+    });
+}
+
+/// An escape sequence, a link's among them, and a mark that reorders text are
+/// shown, not obeyed, on the row and on the page.
+#[test]
+fn a_hostile_post_is_shown_cleaned() {
+    with_projects(THREE, 0, |t| {
+        t.app.view.term_size = (200, 30);
+        let tab = t.agent(1);
+        let text = "\u{1b}]8;;http://x\u{7}hi\u{1b}[2J \u{202e}says: spyc";
+        posts(t, 1, tab, json!({ "text": text }));
+        board(t);
+        let on_row = row(t, "bproj:1", 1);
+        press(t, KeyCode::Char('u'));
+        let on_page = lines(&t.app).unwrap().concat();
+        for shown in [on_row, on_page] {
+            assert!(shown.contains("says: \\u{1b}]8;;http://x"), "{shown:?}");
+            assert!(shown.contains("\\u{202e}"), "{shown:?}");
+            let raw = |c: char| c.is_control() || spyc_jar::clean::unseen(c);
+            assert!(!shown.contains(raw), "{shown:?}");
+        }
+    });
+}
+
+/// `^a R` keeps what the tab has posted, though its program is another and so
+/// is its id; closing the tab forgets it.
+#[test]
+fn posts_stay_with_a_restarted_tab() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        let before = pane_id(t, 0, tab);
+        posts(t, 0, tab, json!({"text": "half way"}));
+        // A restart starts the tab's command: never an agent's.
+        t.edit(0, tab, |info| {
+            *info = TabInfo {
+                id: info.id.clone(),
+                ..TabInfo::new("cat", "/tmp")
+            };
+        });
+        t.app.restart_active_tab_now();
+        assert_ne!(pane_id(t, 0, tab), before, "premise: a new id");
+        board(t);
+        let row = row(t, "aproj:1", 1);
+        assert!(row.contains("says: half way"), "{row}");
+    });
+}
+
+/// A tab made a task has closed: it takes no more posts, and the board has no
+/// row for it.
+#[test]
+fn a_tab_made_a_task_posts_no_more() {
+    with_projects(THREE, 0, |t| {
+        t.agent(1);
+        let tab = t.agent(0);
+        let own = pane_id(t, 0, tab);
+        posts(t, 0, tab, json!({"text": "half way"}));
+        t.app.demote_pane_to_task();
+        let why = refusal(&mut t.app, Some(&own), json!({"text": "more"}));
+        assert!(why.contains("tab isn't open"), "{why}");
+        let lines = board(t);
+        assert!(!lines.concat().contains("half way"), "{lines:#?}");
+    });
+}
+
+/// A tab that runs no agent spyc knows of is on the board once its program
+/// posts, or nobody could read it.
+#[test]
+fn a_tab_with_no_known_agent_is_listed_once_it_posts() {
+    with_projects(THREE, 0, |t| {
+        t.agent(1);
+        let tab = t.agent(0);
+        t.edit(0, tab, |info| {
+            *info = TabInfo {
+                id: info.id.clone(),
+                ..TabInfo::new("zsh", "/tmp")
+            };
+        });
+        assert!(!board(t).concat().contains("zsh"), "premise");
+        press(t, KeyCode::Char('q'));
+        posts(t, 0, tab, json!({"text": "hello"}));
+        let quiet = under(&board(t), "Nothing new");
+        assert!(
+            quiet
+                .iter()
+                .any(|r| r.contains("zsh") && r.contains("says: hello")),
+            "{quiet:#?}"
+        );
+    });
+}
+
+/// Ten agents that post without a stop get ten each kept. With the board
+/// closed none of it asks for a frame, and an open one is drawn once for all
+/// that came since the last.
+#[test]
+fn a_flood_from_ten_agents_draws_nothing() {
+    with_projects(THREE, 0, |t| {
+        let tabs: Vec<usize> = (0..10).map(|_| t.agent(1)).collect();
+        let panes: Vec<String> = tabs.iter().map(|&tab| pane_id(t, 1, tab)).collect();
+        board(t);
+        settle(t, 1, &mut RunCtx::for_test());
+        for pane in &panes {
+            let pane = pane.clone();
+            let (taken, draws) = wire(&mut t.app, move |c| {
+                c.initialize(Some(&pane));
+                let call = |c: &mut Conn, n: usize| {
+                    let args = json!({"text": format!("post {n}")});
+                    let reply = c.call("tools/call", json!({"name": TOOL, "arguments": args}));
+                    reply["result"]["isError"] != json!(true)
+                };
+                (0..30).filter(|&n| call(c, n)).count()
+            });
+            assert_eq!(taken, 10);
+            assert!(!draws, "a post asked for a frame of its own");
+        }
+        assert!(settle(t, 2, &mut RunCtx::for_test()), "the open board's");
+        assert!(!settle(t, 2, &mut RunCtx::for_test()), "and no more");
+        let rows = under(&lines(&t.app).unwrap(), "Nothing new");
+        assert_eq!(
+            rows.iter().filter(|r| r.contains("says: post 9")).count(),
+            10
+        );
+    });
+}
+
+/// The board as it is drawn `w` columns wide: an agent with a long post, one
+/// that asks, one that has said nothing and one with a branch and a post.
+fn drawn(w: u16) -> String {
+    let mut out = String::new();
+    with_projects(&["web", "api"], 0, |t| {
+        t.app.view.term_size = (w, 30);
+        let tabs = t.all_say(&[
+            (0, AgentActivity::Blocked, 1),
+            (0, AgentActivity::Working, 2),
+            (1, AgentActivity::Working, 3),
+            (1, AgentActivity::Idle, 4),
+        ]);
+        t.edit(0, tabs[0], |info| {
+            info.reported.as_mut().expect("a report").blocked_on = Some("Bash".to_owned());
+        });
+        let long = "reading how the parser keeps its place in a file that is still being \
+                    written, then the tests for it, which take a while on a slow disk";
+        posts(t, 0, tabs[0], json!({ "text": long }));
+        let ask = json!({"text": "keep the old name?", "kind": "question"});
+        posts(t, 0, tabs[1], ask);
+        posts(
+            t,
+            1,
+            tabs[3],
+            json!({"text": "all 41 tests pass", "kind": "result"}),
+        );
+        board(t);
+        settle(t, 65, &mut RunCtx::for_test());
+        let buf = super::projects_attention::draw(&mut t.app, w);
+        let text: Vec<String> = (0..buf.area.height)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        let from = text.iter().position(|l| l.contains("agents \u{2014}"));
+        let from = from.unwrap_or_else(|| panic!("no board in {text:#?}"));
+        let rows = text[from..].iter().take(10);
+        out = rows.map(|l| l.trim_end()).collect::<Vec<_>>().join("\n");
+    });
+    out
+}
+
+#[test]
+fn the_board_with_posts_at_80_columns() {
+    insta::assert_snapshot!(drawn(80));
+}
+
+#[test]
+fn the_board_with_posts_at_160_columns() {
+    insta::assert_snapshot!(drawn(160));
+}
