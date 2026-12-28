@@ -141,9 +141,11 @@ const fn effective_layout(layout: DiffLayout, width: usize) -> DiffLayout {
 /// The pager's true text-body width for a git-view, matching the render path:
 /// the full terminal width when `full_width`, else the centred overlay's body
 /// (90% − borders, via [`pager::centered_body_width`]). Sizing the side-by-side
-/// columns to anything wider makes every row wrap.
-fn git_view_body_width(full_width: bool) -> usize {
-    let (cols, _) = crossterm::terminal::size().unwrap_or((80, 24));
+/// columns to anything wider makes every row wrap. Uses the cached terminal
+/// width from `ViewState::term_size` (falling back to 80 columns when unset,
+/// e.g. headless tests) rather than issuing an ioctl per layout.
+const fn git_view_body_width(full_width: bool, term_cols: u16) -> usize {
+    let cols = if term_cols == 0 { 80 } else { term_cols };
     let w = if full_width {
         cols
     } else {
@@ -222,7 +224,7 @@ impl GitViewStream {
     /// match the render path (depends on `full_width`), else the fixed-width
     /// side-by-side rows wrap into stray tinted bars.
     fn lay_out(&mut self, view: &PagerView, ctx: &RenderCtx) {
-        let width = git_view_body_width(ctx.full_width);
+        let width = git_view_body_width(ctx.full_width, ctx.term_cols);
         let look = colouring::look(&self.view.content, self.layout, width, ctx);
         if look != self.look {
             self.look = look;
@@ -331,7 +333,8 @@ impl App {
         let cooking = self.start_cooking();
         // SideBySide is the product default for diff/show.
         let layout = DiffLayout::SideBySide;
-        let (width, ctx) = (git_view_body_width(false), self.render_ctx(false));
+        let ctx = self.render_ctx(false);
+        let width = git_view_body_width(false, ctx.term_cols);
         let thread = crate::threads::refusable(std::thread::Builder::new());
         let started = thread.spawn(move || {
             let look = |content: &GitViewContent| colouring::look(content, layout, width, &ctx);
@@ -459,7 +462,7 @@ impl App {
             .as_ref()
             .is_some_and(|p| p.full_width);
         let ctx = self.render_ctx(full_width);
-        let width = git_view_body_width(full_width);
+        let width = git_view_body_width(full_width, ctx.term_cols);
         let look = colouring::look(&view.content, pending.layout, width, &ctx);
         if let Some(pager) = self.view.project_mut().pager.as_mut() {
             colouring::show_laid(pager, &mut laid);
@@ -802,12 +805,16 @@ mod tests {
         let mut ctx = RenderCtx {
             theme: crate::ui::theme::Theme::default(),
             full_width: false,
+            term_cols: 80,
             tab_width: 4,
             intraline: crate::config::Intraline::default(),
             dragging: false,
         };
         let view = Arc::new(rust_files(2, 300));
-        let (layout, width) = (DiffLayout::SideBySide, git_view_body_width(false));
+        let (layout, width) = (
+            DiffLayout::SideBySide,
+            git_view_body_width(false, ctx.term_cols),
+        );
         let mut stream = GitViewStream {
             id: 1,
             layout,
@@ -966,7 +973,7 @@ mod tests {
                 rows.map(|row| crate::ui::display_width(&row)).collect()
             };
             let both = |width: usize| (width - 3) / 2 * 2 + 3;
-            let width = git_view_body_width(false);
+            let width = git_view_body_width(false, app.view.term_size.0);
             assert_ne!(both(width), both(60), "premise: another width");
             mount_laid_at(app, vec![rust_file("f.rs", 30)], 60);
             assert!(split_rows(app).iter().all(|w| *w == both(60)));
@@ -996,7 +1003,11 @@ mod tests {
                     line.origin = LineOrigin::Remove;
                 }
             }
-            mount_laid_at(app, vec![file], git_view_body_width(false));
+            mount_laid_at(
+                app,
+                vec![file],
+                git_view_body_width(false, app.view.term_size.0),
+            );
             settle(app);
             let split = pager(app).lines.len();
             app.dispatch_pager_command(PagerStreamCmd::ToggleLayout);

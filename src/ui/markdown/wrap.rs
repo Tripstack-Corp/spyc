@@ -78,8 +78,37 @@ pub(super) fn wrap_spans_to_width(
     if plain.is_empty() {
         return vec![Vec::new()];
     }
-    word_wrap_ranges(&plain, max_w)
-        .into_iter()
-        .map(|(s, e)| slice_spans(spans, s, e))
-        .collect()
+    let ranges = word_wrap_ranges(&plain, max_w);
+    let mut rows = Vec::with_capacity(ranges.len());
+    let mut span_idx = 0usize;
+    let mut span_start = 0usize;
+    for (start, end) in ranges {
+        while span_idx < spans.len() && span_start + spans[span_idx].content.len() <= start {
+            span_start += spans[span_idx].content.len();
+            span_idx += 1;
+        }
+        let mut row = Vec::new();
+        let mut idx = span_idx;
+        let mut pos = span_start;
+        while idx < spans.len() {
+            let span = &spans[idx];
+            let span_end = pos + span.content.len();
+            if pos >= end {
+                break;
+            }
+            let lo = floor_char_boundary(&span.content, start.saturating_sub(pos));
+            let hi = floor_char_boundary(&span.content, (end - pos).min(span.content.len()));
+            if hi > lo {
+                row.push(Span::styled(span.content[lo..hi].to_string(), span.style));
+            }
+            if span_end <= end {
+                pos = span_end;
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        rows.push(row);
+    }
+    rows
 }

@@ -143,8 +143,9 @@ impl App {
             elapsed: &format!("{:.1}s", elapsed.as_secs_f64()),
         };
         let theme = self.view.theme.clone();
+        let term_cols = self.view.term_size.0;
         if let Some(view) = self.view.project_mut().pager.as_mut() {
-            let width = git_view_body_width(view.full_width);
+            let width = git_view_body_width(view.full_width, term_cols);
             let height = match view.last_viewport_h.get() {
                 0 => fallback_body_height(),
                 h => usize::from(h),
