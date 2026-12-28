@@ -343,7 +343,7 @@ fn a_handed_over_program_that_ended_isnt_started_again() {
 /// or restarting it leaves the original's program alone.
 #[test]
 fn a_copys_remote_tab_names_no_jar_of_the_originals() {
-    let Some(scene) = Scene::new("rt-copy") else {
+    let Some(scene) = Scene::new("rt-copied") else {
         return;
     };
     scene.run(|scene| {
@@ -356,7 +356,7 @@ fn a_copys_remote_tab_names_no_jar_of_the_originals() {
         let remote = held.remote.expect("a remote tab");
         assert_eq!(
             (remote.host.as_str(), remote.socket.as_str()),
-            ("rt-copy", "")
+            ("rt-copied", "")
         );
         assert!(!tabs(&mut copy).active().starting(), "a copy started it");
         copy.close_active_tab_now();

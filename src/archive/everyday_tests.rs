@@ -587,7 +587,7 @@ fn a_zip_cut_short_is_said_to_be() {
     let e = super::write::repack(&indexed.index, &[], tmp.path(), &opts).unwrap_err();
     let why = format!("{e:#}");
     assert!(
-        why.starts_with("another program changed it on disk"),
+        why.ends_with("(another program changed it on disk since spyc opened it)"),
         "{why}"
     );
 }
