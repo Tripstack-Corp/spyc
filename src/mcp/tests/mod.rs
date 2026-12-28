@@ -22,6 +22,7 @@ mod attribution;
 mod coexistence;
 mod control;
 mod discovery;
+mod git_below_top;
 mod git_diff_base;
 mod handed_back;
 mod held_calls;

@@ -12,7 +12,7 @@ use crate::git::test_support::{branch_repo, stale_main_repo};
 
 /// A context file whose focused column is an empty directory beside `repo`,
 /// so only an explicit `root` reaches the repo.
-fn context_beside(tmp: &Path) -> PathBuf {
+pub(super) fn context_beside(tmp: &Path) -> PathBuf {
     let focused = tmp.join("focused");
     std::fs::create_dir_all(&focused).unwrap();
     let ctx = context::SpycContext {
