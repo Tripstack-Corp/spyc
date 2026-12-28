@@ -63,12 +63,12 @@ mod pointer;
 mod table;
 
 pub(super) use file_view::{build_pager_view, build_pager_view_beside, build_pager_view_on};
-pub(super) use table::is_table_as_text;
 pub(super) use loading::FileLoad;
 #[cfg(test)]
 pub(super) use loading::with_limits;
 pub(super) use outline::{LaidOut, OutlineByHand};
 pub(super) use pager_action::{PagerAction, pager_menu};
+pub(super) use table::is_table_as_text;
 
 /// Which pager slot currently owns input. Decided once by
 /// [`App::active_pager_slot`]; [`App::active_pager_ref`] and the
