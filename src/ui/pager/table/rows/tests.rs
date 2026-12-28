@@ -202,3 +202,26 @@ fn what_is_a_number() {
         assert_eq!(is_number(field), number, "{field:?}");
     }
 }
+
+/// Only the file's first row has a byte-order mark that isn't its own: files
+/// joined together have more, and those are text.
+#[test]
+fn a_later_rows_byte_order_mark_is_part_of_it() {
+    let text = "\u{feff}a,b\n\u{feff}1,2\n\u{feff}\"x\",3\n\u{feff}4,\"5\n";
+    let wanted = [
+        vec!["a", "b"],
+        vec!["\u{feff}1", "2"],
+        vec!["\u{feff}\"x\"", "3"],
+        vec!["\u{feff}4", "\"5"],
+    ];
+    for size in 1..=text.len() {
+        let parts = split(text, b',', size);
+        assert_eq!(records(&parts, b','), wanted, "in parts of {size}");
+        for rows in &parts {
+            let mut fields = rows.many_fields(b',');
+            for i in 0..rows.len() {
+                assert_eq!(fields(i), rows.fields(i, b','), "in parts of {size}");
+            }
+        }
+    }
+}

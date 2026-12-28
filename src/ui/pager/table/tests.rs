@@ -58,6 +58,23 @@ fn view(text: &str) -> PagerView {
     view
 }
 
+/// [`view`] of a file read `part` bytes at a time.
+fn view_in_parts(text: &str, part: usize) -> PagerView {
+    let mut view = PagerView::new_styled("a.csv", Vec::new());
+    let mut splitter = Splitter::new(b',');
+    let (mut parts, mut rest) = (Vec::new(), text);
+    while !rest.is_empty() {
+        let (next, after) = rest.split_at(rest.ceil_char_boundary(part.min(rest.len())));
+        parts.extend(splitter.feed(next));
+        rest = after;
+    }
+    parts.extend(splitter.finish());
+    for rows in parts {
+        view.append_rows(b',', rows);
+    }
+    view
+}
+
 fn table(view: &mut PagerView) -> &mut Table {
     view.table.as_mut().expect("a table")
 }
@@ -358,5 +375,48 @@ fn a_search_in_every_row_makes_few_readers() {
             assert_eq!(search(&mut view, query, false), found, "{query}");
         });
         assert!(readers < 10, "{query}: {readers} readers");
+    }
+}
+
+/// A quoted field so long that its quote was taken for one that nothing closes:
+/// its lines are rows, which the title says, and the rows after it are right.
+/// One not that long is whole, and nothing is said.
+#[test]
+fn a_very_long_quoted_field_is_whole_or_the_table_says_so() {
+    for (lines, whole) in [(700_000, true), (2_500_000, false)] {
+        let inside = "x,y\n".repeat(lines);
+        let text = format!("a,b\n1,\"{inside}\"\n2,z\n3,w\n");
+        let mut view = view_in_parts(&text, 1 << 20);
+        assert_eq!(view.title.contains("open quote"), !whole, "{lines} lines");
+        let said = view.flash.clone().unwrap_or_default();
+        assert_eq!(said.contains("from row 1 on"), !whole, "{said}");
+        assert_eq!(table(&mut view).rows() == 3, whole);
+        table(&mut view).go_to(0, 1);
+        let field = table(&mut view).field();
+        assert_eq!(field, if whole { inside } else { "\"x".to_owned() });
+        table(&mut view).go_to_last_row();
+        assert_eq!(table(&mut view).row_as_written(), "3,w");
+        table(&mut view).move_rows(-1);
+        assert_eq!(table(&mut view).row_as_written(), "2,z");
+    }
+}
+
+/// After too many quotes that nothing closes, the lines are read without any,
+/// so a comma in quotes parts two cells. The title says from which row on.
+#[test]
+fn many_open_quotes_part_later_cells_and_the_table_says_so() {
+    for (open, cells) in [(16, vec!["9", "a, b"]), (17, vec!["9", "\"a", " b\""])] {
+        let text = "id,note\n".to_owned() + &"1,\"inch\n".repeat(open) + "9,\"a, b\"\n";
+        let mut view = view(&text);
+        table(&mut view).go_to_last_row();
+        let fields = table(&mut view).fields(open + 1);
+        assert_eq!(
+            fields.iter().collect::<Vec<_>>(),
+            cells,
+            "{open} open quotes"
+        );
+        assert_eq!(view.title.contains("open quote"), open > 16);
+        let said = view.flash.clone().unwrap_or_default();
+        assert_eq!(said.contains("from row 17 on"), open > 16, "{said}");
     }
 }

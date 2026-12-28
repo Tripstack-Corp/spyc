@@ -312,6 +312,65 @@ mod tests {
         assert!(v.flash.is_some(), "error surfaced in the preview footer");
     }
 
+    /// An app in a folder of its own.
+    fn in_a_folder(test: impl FnOnce(&mut App, &std::path::Path)) {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            test(&mut App::test_app(tmp.path().to_path_buf()), tmp.path());
+        });
+    }
+
+    /// The preview's file saved with `text` in it, and the reload landed.
+    fn saved(app: &mut App, path: &std::path::Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+        app.kick_preview_reload();
+        app.runtime.preview_results.wait_for_one();
+        assert!(app.apply_preview_reloads());
+    }
+
+    fn preview(app: &mut App) -> &mut PagerView {
+        app.view.project_mut().right_pager.as_mut().unwrap()
+    }
+
+    /// A save leaves the side of the file, its source or the formatted one,
+    /// that the reader turned to with `m`.
+    #[test]
+    fn a_preview_stays_on_its_side_when_its_file_is_saved() {
+        for (name, text, more) in [
+            ("a.md", "# A\n\ntwo *words*\n", "\nmore\n"),
+            ("a.json", "{\"a\":[1,2]}", "\n"),
+        ] {
+            for (rendered, turned) in [(true, false), (true, true), (false, false), (false, true)] {
+                in_a_folder(|app, dir| {
+                    let path = dir.join(name);
+                    std::fs::write(&path, text).unwrap();
+                    let config = &mut app.state.active_project_mut().config;
+                    config.markdown.open_as_rendered = rendered;
+                    assert!(app.load_right_preview(&path));
+                    assert!(!turned || preview(app).toggle_markdown());
+                    let side = preview(app).markdown_rendered;
+                    saved(app, &path, &format!("{text}{more}"));
+                    let case = format!("{name}, rendered {rendered}, turned {turned}");
+                    assert_eq!(preview(app).markdown_rendered, side, "{case}");
+                });
+            }
+        }
+    }
+
+    /// A JSON file that had no other side is laid out once a save makes it
+    /// whole: no one had turned it to its text.
+    #[test]
+    fn a_json_preview_is_laid_out_once_it_can_be() {
+        in_a_folder(|app, dir| {
+            let path = dir.join("a.json");
+            std::fs::write(&path, "{\"a\":[1,").unwrap();
+            assert!(app.load_right_preview(&path));
+            assert!(!preview(app).markdown_rendered);
+            saved(app, &path, "{\"a\":[1,2]}");
+            assert!(preview(app).markdown_rendered);
+        });
+    }
+
     /// Nothing landed → no redraw, no panic.
     #[test]
     fn apply_noop_when_slot_empty() {

@@ -228,3 +228,22 @@ fn a_preview_turned_to_text_stays_text_when_its_file_changes() {
         assert_eq!(view.line_count(), 7);
     });
 }
+
+/// The keys for what only the text has say so, and where that is.
+#[test]
+fn a_key_for_the_text_alone_says_where_the_text_is() {
+    opened("a.csv", TEXT, |app, _| {
+        for (key, why) in [
+            ("V", "no lines to select"),
+            ("w", "whitespace"),
+            ("W", "wrap"),
+        ] {
+            press(app, key);
+            let said = pager(app).flash.clone().unwrap_or_default();
+            assert!(
+                said.contains(why) && said.contains("m shows"),
+                "{key}: {said}"
+            );
+        }
+    });
+}
