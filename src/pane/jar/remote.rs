@@ -515,10 +515,7 @@ impl FarStart<'_> {
                 let why = doubt::ended_meanwhile(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
-            Why::OnlyBack => {
-                let why = held_for_its_prompt(self.command);
-                Some(super::ended(why, Lost::Unstarted, self.size))
-            }
+            Why::OnlyBack => Some(doubt::held(self.command, self.size)),
             _ => None,
         }
     }

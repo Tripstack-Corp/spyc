@@ -58,13 +58,11 @@ fn dollar_quoted(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String
             'u' => numbered(chars, 0, (16, 4)),
             'U' => numbered(chars, 0, (16, 8)),
             '\\' | '\'' | '"' | '?' => escaped,
-            _ => match escaped.to_digit(8) {
-                Some(digit) => numbered(chars, digit, (8, 2)),
-                None => {
-                    text.push('\\');
-                    escaped
-                }
-            },
+            '0'..='7' => numbered(chars, u32::from(escaped) - u32::from('0'), (8, 2)),
+            _ => {
+                text.push('\\');
+                escaped
+            }
         };
         text.push(read);
     }
@@ -106,13 +104,15 @@ thread_local! {
     pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Count `bytes` more as read, for the tests.
+/// Count `bytes` more as read.
+#[cfg(test)]
 pub(super) fn count_read(bytes: usize) {
-    #[cfg(test)]
     READ.set(READ.get() + bytes);
-    #[cfg(not(test))]
-    let _ = bytes;
 }
+
+/// Only the tests count.
+#[cfg(not(test))]
+pub(super) const fn count_read(_: usize) {}
 
 /// `cmd`'s words and operators, in order, by their bytes in it. Every split is
 /// at an ASCII byte, so each range is a slice of `cmd`.

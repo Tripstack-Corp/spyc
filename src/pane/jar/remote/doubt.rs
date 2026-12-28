@@ -94,6 +94,12 @@ pub fn held_for_its_prompt(command: &str) -> &'static str {
     }
 }
 
+/// The stand-in of size `size` that says [`held_for_its_prompt`].
+pub(super) fn held(command: &str, size: (u16, u16)) -> crate::pane::jar::Jarred {
+    let why = held_for_its_prompt(command);
+    crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size)
+}
+
 /// What a tab says, here or on another host, that is held since its command may
 /// give a prompt to a program spyc doesn't know
 /// ([`crate::agent::behind_a_shell::cant_tell_what_it_starts`]).

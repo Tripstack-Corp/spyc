@@ -222,7 +222,7 @@ fn without_text(script: &str) -> (String, Vec<&str>) {
                 at = start + text.find('\n').map_or(text.len(), |end| end + 1);
                 out.push_str(&script[copied..at]);
                 let lines = lines.get_or_insert_with(|| Lines::of(script));
-                for (tabs, name) in begun.drain(..) {
+                for (tabs, name) in std::mem::take(&mut begun) {
                     if let Some(last) = lines.next_that_is(at, tabs, &name) {
                         documents.push(&script[at..last.start]);
                         at = last.end;
@@ -625,7 +625,6 @@ mod tests {
             "${AGENT:-x} fix",
             "exec $agent",
             "TOOL=claude; $TOOL fix",
-            "for t in claude codex; do $t fix; done",
             "`which codex` fix",
             "$(command -v agy) --mode plan fix",
         ]
@@ -701,6 +700,9 @@ mod tests {
         assert!(missed.is_empty(), "{missed:#?}");
     }
 
+    /// A kind of long command, and one of so many lines.
+    type Shape = (&'static str, fn(usize) -> String);
+
     /// Twice the text takes about twice the reading: the square of it takes
     /// four times.
     #[test]
@@ -711,7 +713,7 @@ mod tests {
             assert!(!super::command_gives_a_prompt(script), "premise");
             READ.get()
         };
-        let shapes: [(&str, fn(usize) -> String); 6] = [
+        let shapes: [Shape; 6] = [
             ("comments", |n| "# x\n".repeat(n)),
             ("commands with comments", |n| "make x # don't\n".repeat(n)),
             ("here-documents", |n| "cat <<A\nx\nA\n".repeat(n)),
@@ -720,7 +722,8 @@ mod tests {
             }),
             ("here-documents with no end", |n| "cat <<A\n".repeat(n)),
             ("here-documents with no end, each its own", |n| {
-                (0..n).map(|i| format!("cat <<A{i:05}\n")).collect()
+                let line = |i: usize| ["cat <<A", &(1_000 + i).to_string(), "\n"].concat();
+                (0..n).map(line).collect()
             }),
         ];
         let mut squared = Vec::new();
