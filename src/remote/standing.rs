@@ -6,6 +6,7 @@
 //! for one ([`Hosts::ask_for`]).
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError, TryLockError};
 use std::time::Instant;
 
@@ -46,11 +47,11 @@ impl Hosts {
     pub fn standing(&self, name: &str) -> Option<Standing> {
         let master = free(self.masters.try_lock())?.get(name).cloned();
         let alive = match &master {
-            Some(master) => {
+            Some(master) if !master.leaving.load(Ordering::SeqCst) => {
                 let process = free(master.process.try_lock())?;
                 process.as_ref().is_some_and(Leader::alive)
             }
-            None => false,
+            _ => false,
         };
         let away = self.away.look(name);
         if away.cut_off {
@@ -79,16 +80,25 @@ impl Hosts {
     /// End the connection of host `name`, unless the user has asked for it again
     /// since [`Self::cut_off`]. It may wait for `ssh` to end.
     pub fn end_cut_off(&self, name: &str) {
-        let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+        let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.is_cut_off(name) {
             return;
         }
-        let master = masters.remove(name);
-        self.readied().remove(name);
-        drop(masters);
-        if let Some(master) = master {
-            master.end_by_pid();
+        let master = masters.get(name).cloned();
+        if let Some(master) = &master {
+            master.leaving.store(true, Ordering::SeqCst);
         }
+        drop(masters);
+        // It stays registered until it has ended: the host's next master has the
+        // same socket, which this one's end removes, so it waits for that end.
+        if let Some(master) = master {
+            self.forget_master(name, &master);
+        }
+    }
+
+    /// How many times the user has disconnected host `name`.
+    pub(super) fn cuts(&self, name: &str) -> u64 {
+        self.away.look(name).cuts
     }
 
     /// Whether the user has disconnected host `name`.

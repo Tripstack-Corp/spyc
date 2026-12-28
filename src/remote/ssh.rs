@@ -364,6 +364,8 @@ pub struct Master {
     /// What every `ssh` through it takes too ([`Ssh::foreground_option`]).
     foreground: &'static [&'static str],
     pub(super) process: Mutex<Option<Leader>>,
+    /// The user's disconnect is ending it (`super::standing`).
+    pub(super) leaving: AtomicBool,
     said: Mutex<File>,
     /// When its login is given up.
     until: Instant,
@@ -421,6 +423,7 @@ impl Master {
             control,
             foreground,
             process: Mutex::new(Some(place.lead(child))),
+            leaving: AtomicBool::new(false),
             said: Mutex::new(said),
             until: Instant::now() + MASTER_WAIT,
             looks: Mutex::new(()),
@@ -530,13 +533,16 @@ impl Master {
         }
     }
 
-    /// Whether the master's process still runs.
+    /// Whether the master's process still runs, and isn't being ended.
     pub fn alive(&self) -> bool {
-        self.process
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(Leader::alive)
+        let leaving = self.leaving.load(Ordering::SeqCst);
+        !leaving
+            && self
+                .process
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(Leader::alive)
     }
 
     /// Why the master no longer runs: spyc ended it, or what its `ssh` said

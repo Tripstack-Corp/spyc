@@ -300,7 +300,11 @@ A host the user disconnects is marked so before its connection ends (`Hosts::cut
 `src/remote/standing.rs`), and `Hosts::master`, the one place a connection starts, refuses
 it under the lock that ends the old one. So a tab's wait, a close and an agent's read are
 all refused, and only what the user asks for (`Hosts::ask_for`) takes the mark off. The
-picker's look at a host waits for no lock and asks no host.
+old connection stays registered until its `ssh` has ended (`Master::leaving`): the host's
+next one listens on the same socket path, which that end removes, so it waits. A connect
+that a disconnect cut short, the user having asked for the host again since, is made
+again by the same worker (`bootstrap::connect`). The picker's look at a host waits for no
+lock and asks no host.
 
 What else runs on a host is its own `spyc --jars-json`, run from the checked store entry
 (`remote::programs`) through the connection that is there. The picker asks each connected

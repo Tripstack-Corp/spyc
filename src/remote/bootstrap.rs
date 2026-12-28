@@ -119,12 +119,19 @@ pub fn connect(
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
 ) -> Result<Ready, Failure> {
     let mut noted = Connecting::new(hosts, name);
-    let went = connect_noted(hosts, ssh, name, alias, sources);
-    // Whatever a disconnect cut short says no more of the host.
-    let went = if hosts.is_cut_off(name) {
-        Err(Failure::CutOff)
-    } else {
-        went
+    let went = loop {
+        let cuts = hosts.cuts(name);
+        let went = connect_noted(hosts, ssh, name, alias, sources);
+        // Whatever a disconnect cut short says no more of the host.
+        if hosts.is_cut_off(name) {
+            break Err(Failure::CutOff);
+        }
+        // The user has asked for the host again since that disconnect, and was told
+        // that this connect is under way.
+        let cut_short = hosts.cuts(name) != cuts || matches!(went, Err(Failure::CutOff));
+        if went.is_ok() || !cut_short {
+            break went;
+        }
     };
     noted.failed = went.as_ref().err().cloned();
     went

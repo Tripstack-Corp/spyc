@@ -57,6 +57,8 @@ struct Host {
     made: Option<Instant>,
     /// The user disconnected it: no try is made.
     cut_off: bool,
+    /// How many times they have.
+    cuts: u64,
     /// How many connects of it run, whoever asked for them.
     connects: usize,
     /// How the last connect of it to end failed, until the next begins.
@@ -66,6 +68,7 @@ struct Host {
 /// What [`Away::look`] sees of a host.
 pub(super) struct Look {
     pub(super) cut_off: bool,
+    pub(super) cuts: u64,
     pub(super) connecting: bool,
     pub(super) next: Option<Instant>,
     pub(super) failed: Option<Failure>,
@@ -83,6 +86,7 @@ impl Host {
             asks: false,
             made: None,
             cut_off: false,
+            cuts: 0,
             connects: 0,
             last: None,
         }
@@ -199,6 +203,7 @@ impl Away {
         let host = state.hosts.get(name);
         let look = Look {
             cut_off: host.is_some_and(|h| h.cut_off),
+            cuts: host.map_or(0, |h| h.cuts),
             connecting: host.is_some_and(|h| h.trying || h.connects > 0),
             next: host.and_then(|h| h.next),
             failed: host.and_then(|h| h.last.clone()),
@@ -213,6 +218,7 @@ impl Away {
             host.start_over();
             (host.cut_off, host.asks, host.last) = (true, false, None);
             host.failures += 1;
+            host.cuts += 1;
         });
     }
 
