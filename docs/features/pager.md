@@ -88,6 +88,9 @@ and the next row.
   `m` goes to the last line it has.
 - **A file with one column only** isn't a table. It opens as text, and spyc says so.
 - **A quote that nothing closes** shows as it is, and the next line is a row of its own.
+  A cell in quotes that is longer than 4 MB can be taken for one, and after 16 of them spyc reads
+  no quotes in the lines that follow. Cells may then be split wrongly. The title says `open quote`,
+  and a message says from which row on.
 - **To select lines,** press `m` first. `V`, `^v` and the mouse select in the text only, and
   only the text has `w` and `W`, for whitespace and long lines.
 

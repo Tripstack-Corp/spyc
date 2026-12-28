@@ -200,6 +200,9 @@ pub struct Rows {
     starts: Vec<u32>,
     /// The ones read without quotes, as one has a quote that nothing closes.
     unquoted: Vec<u32>,
+    /// The first one from which on quotes may have been read wrongly: the end
+    /// of a long field had not come, or too many quotes were open.
+    pub unsure: Option<usize>,
     /// The line of the file the text starts on, from 0.
     first_line: usize,
     pub columns: Vec<Column>,
@@ -386,6 +389,9 @@ impl Splitter {
     /// each has the rest read again. Where the records go on.
     fn without_quotes(&mut self, at: usize, last: bool, rows: &mut Rows) -> usize {
         self.open_quotes += 1;
+        if !last || self.open_quotes > OPEN_QUOTES {
+            rows.unsure.get_or_insert(rows.starts.len());
+        }
         let start = at + leading_line_ends(&self.open[at..]);
         let text = &self.open[start..];
         let end = if self.open_quotes <= OPEN_QUOTES {

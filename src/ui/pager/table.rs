@@ -29,6 +29,10 @@ use super::PagerView;
 /// How far from its place a record is looked for once its file has changed.
 const LOOKED_THROUGH: usize = 10_000;
 
+/// What the title says once a quote was found that nothing seems to close and
+/// the cells from there on may be wrong.
+const OPEN_QUOTE: &str = " \u{26a0} open quote";
+
 /// The records are counted from the header, which is record 0, and the rows
 /// from the one below it.
 pub struct Table {
@@ -305,7 +309,14 @@ impl PagerView {
             .table
             .get_or_insert_with(|| Box::new(Table::new(separator)));
         let first_new = table.rows();
+        let unsure = rows.unsure.map(|record| (table.records + record).max(1));
         table.append(rows);
+        if let Some(row) = unsure.filter(|_| !self.title.ends_with(OPEN_QUOTE)) {
+            self.title.push_str(OPEN_QUOTE);
+            self.flash.get_or_insert_with(|| {
+                format!("a quote is not closed: from row {row} on, cells may be split wrongly")
+            });
+        }
         self.go_on_in_the_table(first_new);
     }
 
