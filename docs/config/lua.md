@@ -93,7 +93,8 @@ The script waits for each answer it reads. The git calls and searches cover the
 root of the worktree the focused column is in, and searches leave out what
 `.gitignore` names. `spyc.read` isn't limited to them: it takes any path. A
 relative path starts at the current directory. A call that fails raises a Lua
-error. One that finds nothing gives an empty table.
+error. One that finds nothing gives an empty table, as `spyc.git_status()` and
+`spyc.git_log()` do in a folder with no git repository around it.
 
 ## Which files a script acts on
 

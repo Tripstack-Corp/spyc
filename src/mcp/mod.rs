@@ -447,6 +447,7 @@ mod config;
 mod deadline;
 mod follow;
 mod framing;
+pub mod git_reads;
 mod hooks;
 mod let_go;
 mod moved;

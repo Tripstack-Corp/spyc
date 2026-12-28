@@ -374,7 +374,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_status",
-                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean. Pass `root` to inspect a different worktree you're working in.", others_text!()),
+                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean; a `root` in no git repository is an error. Every `path` is by the repository's top. Pass `root` to inspect a different worktree you're working in; a folder below a worktree's top answers for all of it.", others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -387,7 +387,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_log",
-                "description": concat!("Recent commit history of the focused column's worktree (HEAD, newest first), in-process. Returns a JSON array: {short_id, author, time, subject} per commit. Use it to orient on what's landed without shelling out to `git log`. Pass `root` for a different worktree you're working in.", others_text!()),
+                "description": concat!("Recent commit history of the focused column's worktree (HEAD, newest first), in-process. Returns a JSON array: {short_id, author, time, subject} per commit. Use it to orient on what's landed without shelling out to `git log`. Pass `root` for a different worktree you're working in; a folder below a worktree's top answers for all of it.", others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -401,7 +401,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_diff",
-                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty string when there's nothing to show). Pass `root` for a different worktree, and `paths` to restrict to specific files/subtrees.", patch_bytes!()),
+                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty string when nothing changed; a call that can't be answered is an error that says why). Pass `root` for a different worktree: a folder below its top answers for all of it, and `paths` then go by that folder. Pass `paths` to restrict to specific files/subtrees. The headers' names are by the repository's top, whatever `root` is.", patch_bytes!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -420,7 +420,7 @@ pub fn tools() -> Value {
                         "paths": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "Optional repo-relative paths (forward-slash) to restrict the diff to. Empty/omitted = the whole worktree."
+                            "description": "Optional files or folders (forward-slash) to restrict the diff to, each absolute or relative to `root` (with no `root`, to the worktree's top); `.` is that folder and `..` the one above it. Not patterns: `*.rs` is refused, as is a path outside the repository or one that names nothing. Empty/omitted = the whole worktree, also from a `root` below its top."
                         },
                         "root": {
                             "type": "string",

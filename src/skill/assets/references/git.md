@@ -33,7 +33,12 @@ commits local `main` hasn't pulled. It can't be combined with `cached` or
 `unstaged`.
 
 Narrow with `paths` when you care about specific files; it's cheaper and the
-output is easier to reason about than filtering a full diff yourself.
+output is easier to reason about than filtering a full diff yourself. Each path
+is absolute, or relative to the `root` you pass (to the worktree's top without
+one). They aren't patterns, and one that names nothing is an error.
+
+`root` can be any folder of a worktree: all three tools answer for the whole
+worktree, with names by its top. An empty answer means that nothing changed.
 
 ## When to shell out anyway
 

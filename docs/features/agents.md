@@ -230,8 +230,11 @@ a pane is never stranded.
   stage-then-keep-editing checkpoint), or `base:"main"` for everything
   the branch changed since it left `main`, committed or not (`gm`'s and
   `:diff`'s view, with the same base rule); `paths` restricts to
-  specific files/subtrees, and `.` is the whole worktree. The read for reviewing your own changes
-  before committing.
+  specific files or folders. Each is absolute or relative to `root`, or to the
+  worktree's top with no `root`; `.` is that folder. A path outside the
+  repository, one that names nothing and a pattern such as `*.rs` are refused,
+  so an empty answer means that nothing changed. The read for reviewing your
+  own changes before committing.
 
 **Working in another worktree (`root`):** every read/search/git tool
 above (`get_file_content`, `search_paths`, `search_content`,
@@ -239,7 +242,10 @@ above (`get_file_content`, `search_paths`, `search_content`,
 absolute path) to target a *different* worktree than the user's
 focused column — pass the path returned by `create_worktree` /
 `list_worktrees`. Without it the tools follow the focused column (so
-an agent editing in a sibling worktree should pass `root`).
+an agent editing in a sibling worktree should pass `root`). For the three
+git tools a `root` below a worktree's top means that whole worktree, and
+the names in the answer go by its top. A `root` in no git repository is an
+error.
 
 Flash messages (`[mcp] navigated to src/`) tell the user when an
 agent changes the workspace. The `gf`/`gF` keys complete the loop:

@@ -24,12 +24,12 @@ use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, 
 use super::framing::{
     send_as_is, send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
 };
+use super::git_reads;
 use super::let_go::{self, DETACH_METHOD};
 use super::readers::{
-    claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
-    grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
-    read_cwd_from_context, read_file_content, read_inventory_from_context, read_member_content,
-    read_picks_from_context, release_worktree_result,
+    claim_worktree_result, effective_root, grep_matches_to_json, is_in_mount, list_worktrees_json,
+    read_context_or_empty, read_cwd_from_context, read_file_content, read_inventory_from_context,
+    read_member_content, read_picks_from_context, release_worktree_result,
 };
 use super::{
     CONTEXT_URI, PROTOCOL_VERSION, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION, mcp_log,
@@ -513,27 +513,7 @@ fn handle_tools_call(
     let name = params["name"].as_str().unwrap_or("");
     let args = &super::answer::handed_back(&params["arguments"]);
 
-    // Telemetry: tell the live spyc which tool was called so the `A` overlay
-    // can tally per-tool usage. Fire-and-forget (dummy reply) and only when a
-    // command channel exists (i.e. served by a running TUI, not the read-only
-    // stdio fallback) — read tools serve on the socket thread and would
-    // otherwise be invisible to the main-loop counters.
-    if let Some(tx) = cmd_tx
-        && !name.is_empty()
-    {
-        let (reply_tx, _) = std::sync::mpsc::channel();
-        let _ = tx.send(McpRequest {
-            command: McpCommand::ToolCalled {
-                name: name.to_string(),
-                conn: caller.conn,
-            },
-            reply: reply_tx,
-            project: None,
-            pane_id: None,
-            conn: None,
-        });
-    }
-
+    note_called(name, cmd_tx, caller);
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
         "get_file_content" => {
@@ -685,8 +665,9 @@ fn handle_tools_call(
                 Ok(r) => r,
                 Err(e) => return send_tool_error(w, id, &e),
             };
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_status_json(&root)) {
-                Ok(text) => send_tool_result(w, id, &text),
+            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_reads::git_status(&root)) {
+                Ok(Ok(text)) => send_tool_result(w, id, &text),
+                Ok(Err(e)) => send_tool_error(w, id, &e),
                 Err(msg) => send_tool_error(w, id, &format!("git_status timed out: {msg}")),
             }
         }
@@ -696,8 +677,9 @@ fn handle_tools_call(
                 Ok(r) => r,
                 Err(e) => return send_tool_error(w, id, &e),
             };
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_log_json(&root, limit)) {
-                Ok(text) => send_tool_result(w, id, &text),
+            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_reads::git_log(&root, limit)) {
+                Ok(Ok(text)) => send_tool_result(w, id, &text),
+                Ok(Err(e)) => send_tool_error(w, id, &e),
                 Err(msg) => send_tool_error(w, id, &format!("git_log timed out: {msg}")),
             }
         }
@@ -707,7 +689,7 @@ fn handle_tools_call(
                 Err(e) => return send_tool_error(w, id, &e),
             };
             let args = args.clone();
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_diff_reply(&root, &args)) {
+            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_reads::git_diff(&root, &args)) {
                 Ok(Ok(text)) => send_file_bytes(w, id, &text),
                 Ok(Err(e)) => send_tool_error(w, id, &e),
                 Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
@@ -839,6 +821,28 @@ fn handle_tools_call(
         }
         _ => send_tool_error(w, id, &format!("unknown tool: {name}")),
     }
+}
+
+/// Tell the live spyc which tool was called, so the `A` overlay can tally
+/// per-tool usage. Fire-and-forget (dummy reply) and only when a command channel
+/// exists (i.e. served by a running TUI, not the read-only stdio fallback): read
+/// tools serve on the socket thread and would otherwise be invisible to the
+/// main-loop counters.
+fn note_called(name: &str, cmd_tx: Option<&std::sync::mpsc::Sender<McpRequest>>, caller: &Caller) {
+    let Some(tx) = cmd_tx.filter(|_| !name.is_empty()) else {
+        return;
+    };
+    let (reply_tx, _) = std::sync::mpsc::channel();
+    let _ = tx.send(McpRequest {
+        command: McpCommand::ToolCalled {
+            name: name.to_string(),
+            conn: caller.conn,
+        },
+        reply: reply_tx,
+        project: None,
+        pane_id: None,
+        conn: None,
+    });
 }
 
 /// `get_spyc_context`: the caller's project's context file, plus what the loop

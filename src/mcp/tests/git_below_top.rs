@@ -86,17 +86,26 @@ fn a_root_below_the_top_is_that_repository() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, ctx) = changed_repo(tmp.path());
     std::os::unix::fs::symlink(repo.join("sub"), repo.join("link")).unwrap();
+    // A status lists its files in no fixed order.
+    let answer = |tool, args: &Value| {
+        call(&ctx, tool, args).map(|text| {
+            serde_json::from_str::<Vec<Value>>(&text).map_or(text, |mut rows| {
+                rows.sort_by_key(|row| (tool == "git_status").then(|| row["path"].to_string()));
+                json!(rows).to_string()
+            })
+        })
+    };
     let mut faults = Vec::new();
     let mut calls: Vec<(&str, Value)> = scopes().map(|scope| ("git_diff", scope)).to_vec();
     calls.extend([("git_status", json!({})), ("git_log", json!({}))]);
     for (tool, args) in calls {
-        let at_top = call(&ctx, tool, &with(&args, &json!({"root": repo})));
+        let at_top = answer(tool, &with(&args, &json!({"root": repo})));
         assert!(
             at_top.as_ref().is_ok_and(|text| text.len() > 2),
             "premise: {tool} {args}: {at_top:?}"
         );
         for below in ["sub", "sub/deep", "link"] {
-            let said = call(&ctx, tool, &with(&args, &json!({"root": repo.join(below)})));
+            let said = answer(tool, &with(&args, &json!({"root": repo.join(below)})));
             if said != at_top {
                 faults.push(format!("{tool} {args} from {below}: {said:?}"));
             }

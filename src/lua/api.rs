@@ -158,7 +158,7 @@ pub fn install(lua: &Lua, bridge: &SharedBridge, fnreg: &SharedFnRegistry) -> ml
         "git_status",
         lua.create_function(move |lua, ()| {
             let root = read_root(&b)?;
-            json_str_to_lua(lua, &crate::mcp::readers::git_status_json(&root))
+            rows_to_lua(lua, crate::mcp::git_reads::lua_git_status(&root))
         })?,
     )?;
 
@@ -171,7 +171,7 @@ pub fn install(lua: &Lua, bridge: &SharedBridge, fnreg: &SharedFnRegistry) -> ml
                 .and_then(|t| t.get::<Option<usize>>("limit").ok().flatten())
                 .unwrap_or(GIT_LOG_LIMIT);
             let root = read_root(&b)?;
-            json_str_to_lua(lua, &crate::mcp::readers::git_log_json(&root, limit))
+            rows_to_lua(lua, crate::mcp::git_reads::lua_git_log(&root, limit))
         })?,
     )?;
 
@@ -341,7 +341,7 @@ fn resolve_read_path(bridge: &SharedBridge, path: &str) -> mlua::Result<PathBuf>
 }
 
 /// Parse a reader's JSON string and convert it to a Lua value. The readers
-/// (`git_status_json`, `git_log_json`, `list_worktrees_json_at`) already emit
+/// (`lua_git_status`, `lua_git_log`, `list_worktrees_json_at`) already emit
 /// JSON, so each read fn is just `reader(root) -> String -> here`. A parse
 /// failure raises (it means a reader returned malformed JSON — a bug, not a
 /// user error).
@@ -349,6 +349,11 @@ fn json_str_to_lua(lua: &Lua, json: &str) -> mlua::Result<Value> {
     let v: JsonValue = serde_json::from_str(json)
         .map_err(|e| mlua::Error::runtime(format!("spyc: reader returned bad JSON: {e}")))?;
     json_to_lua(lua, &v)
+}
+
+/// [`json_str_to_lua`] for a reader that can fail, raising why.
+fn rows_to_lua(lua: &Lua, rows: Result<String, String>) -> mlua::Result<Value> {
+    json_str_to_lua(lua, &rows.map_err(mlua::Error::runtime)?)
 }
 
 /// Convert a `serde_json::Value` to an `mlua::Value`: object → table keyed by
