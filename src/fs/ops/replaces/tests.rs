@@ -149,3 +149,69 @@ fn what_comes_or_changes_while_a_file_is_copied_stays() {
         assert_eq!(left, 1, "the copy's own folder stays");
     }
 }
+
+/// Two folders of one name out of two others: the second is skipped with all it holds.
+#[test]
+fn a_folder_that_is_skipped_whole_counts_nothing() {
+    let (_work, src, dest) = both(&["a"], &["d/a", "d/b", "D2/x"]);
+    let second = src.parent().unwrap().join("second/d");
+    fs::create_dir_all(&second).unwrap();
+    fs::write(second.join("b"), "").unwrap();
+    let mut look = Look::new(&|| true);
+    look.at(&src, &dest, false).unwrap();
+    look.at(&second, &dest, false).unwrap();
+    assert_eq!(look.found().only(), Some(&*dest.join("d/a")));
+
+    let other_case = src.with_file_name("d2");
+    fs::create_dir(&other_case).unwrap();
+    fs::write(other_case.join("x"), "").unwrap();
+    assert!(found(&other_case, &dest, false).is_empty());
+}
+
+/// Nothing is lost with it, and nothing is asked.
+#[test]
+fn a_link_moves_onto_one_that_is_the_same() {
+    for to in ["same", "nowhere"] {
+        let (_work, src, dest) = both(&["same"], &[]);
+        let link = src.join("link");
+        let to = src.join(to);
+        for at in [&link, &dest.join("link")] {
+            symlink(&to, at).unwrap();
+        }
+        assert!(found(&link, &dest, true).is_empty());
+        assert_eq!(bring(&link, &dest, May::default(), "move"), []);
+        assert!(!link.is_symlink());
+        assert_eq!(fs::read_link(dest.join("link")).unwrap(), to);
+    }
+}
+
+/// Another file of the same time and length was put there since.
+#[test]
+fn a_yes_is_for_the_file_itself() {
+    let (_work, src, dest) = both(&["f"], &["f"]);
+    let (file, at) = (src.join("f"), dest.join("f"));
+    let may = found(&file, &dest, false);
+    let time = fs::metadata(&at).unwrap().modified().unwrap();
+    let other = dest.join("other");
+    fs::write(&other, "ot").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    fs::rename(&other, &at).unwrap();
+    assert_eq!(bring(&file, &dest, may, "copy")[0].why, Why::Changed);
+    assert_eq!(text(at), "ot");
+}
+
+/// Where macOS keeps attributes in a file beside it, that one stays with the file.
+#[test]
+fn what_is_beside_a_file_that_stays_stays_too() {
+    let (_work, src, dest) = both(&["._f", "f"], &["d/._f", "d/f"]);
+    let may = found(&src, &dest, false);
+    assert_eq!(may.count(), 1);
+    fs::write(dest.join("d/f"), "changed since").unwrap();
+    assert_eq!(bring(&src, &dest, may, "copy").len(), 2);
+    assert_eq!(text(dest.join("d/._f")), "to");
+}
