@@ -122,9 +122,9 @@ fn answer_call(name: &str, args: Value, door: &Arc<Inside>) -> Result<Answer, St
     if !LISTED.contains(&name) {
         return Err(refused(name));
     }
-    // A hook there comes by the same door and may be a later spyc's, so its
-    // arguments' names aren't looked at.
-    let args = &checked(name, args, false)?;
+    // A hook there comes by the same door and may be a later spyc's, so the
+    // names in a report aren't looked at.
+    let args = &checked(name, args, name != "report_status")?;
     let _ = door.to_loop.send(McpRequest {
         command: McpCommand::ToolCalled {
             name: name.to_string(),
