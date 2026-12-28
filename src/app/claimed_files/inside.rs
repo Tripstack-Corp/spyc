@@ -283,75 +283,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Covers, add_new, covers, real};
+    use super::super::{covers, real};
     use super::*;
     use crate::git::test_support::run_git;
-
-    /// Everyone `who`, which is [`who_on`] for one row, has on it.
-    fn everyone<'a>(
-        held: &[Held<'a>],
-        who: impl Fn(&[Held<'a>]) -> Option<Who<'a>>,
-    ) -> Vec<&'a str> {
-        let mut agents: Vec<&'a str> = Vec::new();
-        for &(owner, _) in held {
-            if !agents.contains(&owner) {
-                agents.push(owner);
-            }
-        }
-        match who(held) {
-            None => return Vec::new(),
-            Some(Who::One(one)) => agents.retain(|agent| *agent == one),
-            Some(Who::Several) => agents.retain(|agent| {
-                let others = |&(owner, covers): &Held<'a>| {
-                    let owner = if owner == *agent { owner } else { "" };
-                    (owner, covers)
-                };
-                let told: Vec<Held<'a>> = held.iter().map(others).collect();
-                !matches!(who(&told), None | Some(Who::One("")))
-            }),
-        }
-        agents
-    }
-
-    /// What [`Row::all_on`] says, asked of one agent after another, with each
-    /// named path matched against each of its claims.
-    fn one_by_one(row: &Row<'_>, agents: &[&str], named: &[Named<'_>]) -> Vec<Agent> {
-        let spots = row.spots();
-        let held = |n: usize| &row.held.iter().find(|(at, _)| *at == n).unwrap().1;
-        let of = |agent: &str| {
-            let is_own = |n: usize| held(n).0 == agent;
-            let on_all = row.on_it.contains(agent);
-            let (mut claims, mut items) = (Vec::new(), Vec::new());
-            for it in named {
-                let own = row.held.iter().filter(|(n, _)| is_own(*n));
-                let on = own.filter(|(n, (_, covers))| {
-                    let names = it.by.iter().any(|(by, _)| by == n);
-                    names || !on_all && covers.all.iter().any(|cover| cover.has(&it.place))
-                });
-                let on: Vec<usize> = on.map(|(n, _)| *n).collect();
-                if on.is_empty() {
-                    continue;
-                }
-                claims.extend(on);
-                let by = it.by.iter().find(|(n, _)| is_own(*n));
-                let real = by.map_or(it.place.real.as_path(), |(_, real)| *real);
-                let mut below = spots
-                    .iter()
-                    .filter_map(|at| real.strip_prefix(&at.real).ok());
-                items.push(Item {
-                    path: below.next().unwrap_or(real).to_path_buf(),
-                    is_folder: it.by.iter().any(|(n, at)| {
-                        let folders = &held(*n).1.folders;
-                        folders.iter().any(|folder| folder == at)
-                    }),
-                });
-            }
-            claims.sort_unstable();
-            claims.dedup();
-            (!items.is_empty()).then_some(Agent { claims, items })
-        };
-        agents.iter().filter_map(|agent| of(agent)).collect()
-    }
 
     /// Two repositories, one with a worktree in it and one beside it, a plain
     /// folder, and links between them.
@@ -385,30 +319,10 @@ mod tests {
         vec![main, other, plain, own, feat]
     }
 
-    fn rows(dir: &Path) -> Vec<RowData> {
-        let entries = std::fs::read_dir(dir).unwrap();
-        let mut paths: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
-        paths.sort();
-        let row = |path: PathBuf| RowData {
-            display: String::new(),
-            kind: if path.is_symlink() {
-                EntryKind::Symlink
-            } else if path.is_dir() {
-                EntryKind::Dir
-            } else {
-                EntryKind::File
-            },
-            path,
-            deleted: false,
-            entry_id: None,
-        };
-        paths.into_iter().map(row).collect()
-    }
-
-    /// Seven hundred made-up sets of claims, with each row of each folder: one
-    /// pass over them says what asking each agent of each path does.
+    /// Of every path and glob, those said to be on a place are those that have
+    /// it, whichever places were asked for before.
     #[test]
-    fn one_pass_says_what_asking_each_agent_does() {
+    fn what_is_on_a_place_is_what_has_it() {
         let tmp = tempfile::tempdir().unwrap();
         let at = std::fs::canonicalize(tmp.path()).unwrap();
         let homes = tree(&at);
@@ -449,105 +363,47 @@ mod tests {
             "trees/own/src/*.rs",
             "l*",
         ];
-        let mut pool: Vec<Covers> = Vec::new();
+        let mut all: Vec<Cover> = Vec::new();
         for home in &homes {
             for cwd in [home.clone(), home.join("src")] {
-                pool.extend(paths.map(|path| covers(&[path.to_owned()], &cwd)));
-            }
-            // By its whole path, from another project.
-            for path in ["src/a.rs", "src", "src/*.rs", "**/c.rs"] {
-                let whole = home.join(path).to_str().unwrap().to_owned();
-                pool.push(covers(&[whole], &homes[2]));
-            }
-        }
-        let place = |path: &Path| Place::read(real(path));
-        let mut lists = Vec::new();
-        for dir in homes
-            .iter()
-            .flat_map(|home| [home.clone(), home.join("src")])
-        {
-            lists.push(dir);
-        }
-        lists.extend([homes[0].join("trees"), homes[0].join("link"), at]);
-        let lists: Vec<(Place, Vec<RowData>, HashMap<PathBuf, Place>)> = lists
-            .iter()
-            .map(|dir| {
-                let rows = rows(dir);
-                let leads = |row: &&RowData| {
-                    row.kind == EntryKind::Symlink || row.path.join(".git").exists()
-                };
-                let led = rows.iter().filter(leads);
-                let led = led.map(|row| (row.path.clone(), place(&row.path)));
-                let led = led.collect();
-                (place(dir), rows, led)
-            })
-            .collect();
-        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut any = |n: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            usize::try_from(seed >> 33).unwrap() % n
-        };
-        let (mut several, mut wide, mut folders, mut whole) = (0, 0, 0, 0);
-        for set in 0..700 {
-            let agents = 1 + any(5);
-            let made: Vec<(&str, Covers)> = (0..1 + any(14))
-                .map(|_| {
-                    let mut all = Covers::default();
-                    for _ in 0..1 + any(4) {
-                        let one = pool[any(pool.len())].clone();
-                        add_new(&mut all.all, one.all);
-                        add_new(&mut all.named, one.named);
-                        all.folders.extend(one.folders);
-                    }
-                    (["a", "b", "c", "d", "e"][any(agents)], all)
-                })
-                .collect();
-            // Some of them aren't live.
-            let held = (0..).zip(&made).filter(|_| any(8) > 0);
-            let held: Vec<(usize, Held<'_>)> = held.map(|(n, (a, c))| (n, (*a, c))).collect();
-            for (dir, rows, elsewhere) in &lists {
-                for row in rows.iter().filter(|row| row.kind != EntryKind::File) {
-                    let at = elsewhere.get(&row.path).cloned();
-                    let at =
-                        at.unwrap_or_else(|| dir.join(Path::new(row.path.file_name().unwrap())));
-                    let is_on = |(_, (_, covers)): &&(usize, Held<'_>)| {
-                        covers.all.iter().any(|cover| cover.has(&at))
-                    };
-                    let row = Row {
-                        dir,
-                        row,
-                        elsewhere,
-                        on_it: held.iter().filter(is_on).map(|(_, (a, _))| *a).collect(),
-                        held: held.clone(),
-                    };
-                    let told: Vec<Held<'_>> = held.iter().map(|(_, held)| *held).collect();
-                    let owners = everyone(&told, |held| {
-                        let on = who_on(held, dir, elsewhere, std::slice::from_ref(row.row));
-                        on.first().copied().flatten()
-                    });
-                    let named = named(&row.held, &row.spots());
-                    let want = one_by_one(&row, &owners, &named);
-                    assert_eq!(
-                        row.agents(),
-                        want,
-                        "set {set}, {}: {held:?}",
-                        row.row.path.display()
-                    );
-                    several += usize::from(want.len() > 1);
-                    whole += usize::from(!want.is_empty() && !row.on_it.is_empty());
-                    let items = || want.iter().flat_map(|agent| &agent.items);
-                    folders += usize::from(items().any(|item| item.is_folder));
-                    let by: Vec<usize> =
-                        named.iter().flat_map(|it| &it.by).map(|by| by.0).collect();
-                    let mut claims = want.iter().flat_map(|agent| &agent.claims);
-                    wide += usize::from(claims.any(|n| !by.contains(n)));
-                }
+                all.extend(
+                    paths
+                        .map(|path| covers(&[path.to_owned()], &cwd))
+                        .into_iter()
+                        .flat_map(|it| it.all),
+                );
             }
         }
-        println!("{several} rows of several agents, {wide} with a glob's or a folder's");
-        println!("{folders} with a folder, {whole} claimed themselves");
-        assert!(several.min(wide).min(folders).min(whole) > 1000, "premise");
+        let every: Vec<&Cover> = all.iter().collect();
+        let mut covering = Covering::new(&every);
+        let mut places = vec![Place::read(at)];
+        for home in &homes {
+            let home = Place::read(real(home));
+            let names = [
+                "src",
+                "src/a.rs",
+                "src/new.rs",
+                "src/deep",
+                "src/deep/c.rs",
+                "top.md",
+                "link",
+                "trees",
+                "trees/own",
+            ];
+            places.extend(names.map(|name| home.join(Path::new(name))));
+            places.extend(names.map(|name| Place::read(real(&home.real.join(name)))));
+            places.push(home);
+        }
+        let mut hits = 0;
+        for place in &places {
+            let mut on = Vec::new();
+            covering.on(place, |cover| on.push(cover));
+            on.sort_unstable();
+            on.dedup();
+            let has: Vec<usize> = (0..all.len()).filter(|n| all[*n].has(place)).collect();
+            assert_eq!(on, has, "{place:?}");
+            hits += has.len();
+        }
+        assert!(hits > 1000, "premise: {hits}");
     }
 }
