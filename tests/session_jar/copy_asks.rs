@@ -57,7 +57,7 @@ fn a_copy_asks_before_it_replaces() {
     eventually("the copy is done", || {
         looks += 1;
         let done = a_frame_shows(&spyc.text(), from, "copied 1 item");
-        if !done && looks & 31 == 0 {
+        if !done && looks.is_multiple_of(32) {
             spyc.type_keys(b"y");
         }
         done
