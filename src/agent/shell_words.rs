@@ -4,10 +4,88 @@
 /// `raw`, a shell word, as the program reads it: without its quotes. One
 /// holding an expansion `shlex` can't read is left as written.
 pub(super) fn unquoted(raw: &str) -> String {
-    match shlex::split(raw).as_deref() {
+    let plain = if raw.contains("$'") {
+        without_dollar_quotes(raw)
+    } else {
+        raw.to_owned()
+    };
+    match shlex::split(&plain).as_deref() {
         Some([word]) => word.clone(),
         _ => raw.to_string(),
     }
+}
+
+/// `raw` with each `$'…'`, which `shlex` doesn't know, in single quotes.
+fn without_dollar_quotes(raw: &str) -> String {
+    let (mut out, mut quote) = (String::new(), None);
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '$' && quote.is_none() && chars.next_if_eq(&'\'').is_some() {
+            let text = dollar_quoted(&mut chars).replace('\'', r"'\''");
+            out.extend(["'", text.as_str(), "'"]);
+            continue;
+        }
+        out.push(c);
+        match c {
+            '\\' if quote != Some('\'') => out.extend(chars.next()),
+            '\'' | '"' if quote.is_none() => quote = Some(c),
+            _ if quote == Some(c) => quote = None,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What the `$'…'` that `chars` are in says, up to its end.
+fn dollar_quoted(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut text = String::new();
+    while let Some(c) = chars.next().filter(|c| *c != '\'') {
+        if c != '\\' {
+            text.push(c);
+            continue;
+        }
+        let Some(escaped) = chars.next() else { break };
+        let read = match escaped {
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            'a' => '\x07',
+            'b' => '\x08',
+            'e' | 'E' => '\x1b',
+            'f' => '\x0c',
+            'v' => '\x0b',
+            'x' => numbered(chars, 0, (16, 2)),
+            'u' => numbered(chars, 0, (16, 4)),
+            'U' => numbered(chars, 0, (16, 8)),
+            '\\' | '\'' | '"' | '?' => escaped,
+            _ => match escaped.to_digit(8) {
+                Some(digit) => numbered(chars, digit, (8, 2)),
+                None => {
+                    text.push('\\');
+                    escaped
+                }
+            },
+        };
+        text.push(read);
+    }
+    text
+}
+
+/// The character whose number begins with `number` and goes on with at most
+/// `most` digits of `chars`.
+fn numbered(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    mut number: u32,
+    (radix, most): (u32, usize),
+) -> char {
+    for _ in 0..most {
+        let Some(digit) = chars.peek().and_then(|c| c.to_digit(radix)) else {
+            break;
+        };
+        chars.next();
+        number = number * radix + digit;
+    }
+    char::from_u32(number).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 /// What a stretch of a shell command line is, by [`shell_pieces`].
@@ -158,9 +236,14 @@ fn outside_quotes(raw: &str, found: impl Fn(&str) -> bool) -> bool {
             return false;
         }
         match c {
-            '\\' if quote != Some('\'') => escaped = true,
-            '\'' | '"' if quote.is_none() => quote = Some(c),
-            _ if quote == Some(c) => quote = None,
+            '\\' if quote.is_none_or(|(_, escapes)| escapes) => escaped = true,
+            // `$'…'`, where a backslash escapes a quote.
+            '$' if quote.is_none() && raw[i + 1..].starts_with('\'') => {
+                quote = Some(('\'', true));
+                escaped = true;
+            }
+            '\'' | '"' if quote.is_none() => quote = Some((c, c == '"')),
+            _ if quote.is_some_and(|(end, _)| end == c) => quote = None,
             _ => return quote.is_none() && found(&raw[i..]),
         }
         false
