@@ -8,8 +8,8 @@
 
 use super::mode_for;
 use super::own_source::Copies;
-use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, XattrFlags, utimensat};
-use std::fs::{self, DirBuilder, Metadata, Permissions};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, Timespec, Timestamps, XattrFlags, utimensat};
+use std::fs::{self, DirBuilder, File, Metadata, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _, chown};
 use std::path::{Path, PathBuf};
@@ -59,11 +59,16 @@ pub(super) fn is_open(was: &Metadata) -> bool {
 }
 
 /// Take from the folder `to`, made by [`make_folder`] and with all in it that it is to
-/// have, what its owner can't do in the one that is as `was` says.
+/// have, what its owner can't do in the one that is as `was` says. What another put in its
+/// place by then, a link to a folder say, isn't followed.
 pub(super) fn close_as(was: &Metadata, to: &Path) {
-    if let Ok(now) = fs::symlink_metadata(to) {
+    let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let Ok(folder) = rustix::fs::open(to, folder, Mode::empty()).map(File::from) else {
+        return;
+    };
+    if let Ok(now) = folder.metadata() {
         let lacks = !was.mode() & 0o700;
-        let _ = fs::set_permissions(to, Permissions::from_mode(now.mode() & 0o7777 & !lacks));
+        let _ = folder.set_permissions(Permissions::from_mode(now.mode() & 0o7777 & !lacks));
     }
 }
 

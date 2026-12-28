@@ -1310,11 +1310,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops/moved.rs",
-        "close_as",
-        "the file commander's copy, move, remove or chmod of the user's files",
-    ),
-    (
-        "src/fs/ops/moved.rs",
         "folder",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
