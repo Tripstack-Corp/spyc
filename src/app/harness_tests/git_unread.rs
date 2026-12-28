@@ -95,18 +95,10 @@ fn a_view_names_the_commit_that_is_gone() {
     says_why(COMMIT_GONE, &[]);
 }
 
-/// Blame and a commit read no index.
+/// Blame and a commit need it too: gix looks in it for a file's attributes.
 #[test]
 fn a_view_says_the_index_is_damaged() {
-    says_why(INDEX_DAMAGED, &["gb", "show"]);
-}
-
-/// `f.txt` staged with more in it, as `update-index --cacheinfo` takes it.
-fn longer(repo: &Path) -> String {
-    std::fs::write(repo.join("longer"), "a longer text\n").unwrap();
-    let id = run_git(repo, &["hash-object", "-w", "longer"]);
-    std::fs::remove_file(repo.join("longer")).unwrap();
-    format!("100644,{},f.txt", id.trim())
+    says_why(INDEX_DAMAGED, &[]);
 }
 
 #[test]
@@ -130,12 +122,15 @@ fn a_view_names_the_file_that_cant_be_opened() {
 /// shown, and the reason in the file's place.
 #[test]
 fn a_view_shows_the_rest_beside_a_file_that_cant_be_opened() {
-    with_harm(FILE_CLOSED, |repo, _| {
+    with_harm(("nothing", |_| String::new()), |repo, _| {
+        std::fs::write(repo.join("f.txt"), "a longer text\n").unwrap();
+        run_git(repo, &["add", "f.txt"]);
+        std::fs::write(repo.join("f.txt"), "six\n").unwrap();
+        std::fs::write(repo.join("other.txt"), "beside it\n").unwrap();
+        FILE_CLOSED.1(repo);
         if opens_anything(repo) {
             return;
         }
-        std::fs::write(repo.join("other.txt"), "beside it\n").unwrap();
-        run_git(repo, &["update-index", "--cacheinfo", &longer(repo)]);
         for key in ["gd", "gu", "gm"] {
             let text = shown(repo, key).expect(key);
             println!("{key}: {text}");
