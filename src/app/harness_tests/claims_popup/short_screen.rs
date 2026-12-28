@@ -263,3 +263,48 @@ fn a_marks_pop_up_never_loses_its_last_line() {
         }
     });
 }
+
+/// On a narrow screen the one line is cut, its heading being the longer. An
+/// arrow never chooses a part that is cut to nothing, so what `Enter` would do
+/// is always on the screen.
+#[test]
+fn what_the_arrows_choose_is_always_drawn() {
+    files(|t| {
+        for tab in 0..3 {
+            t.agent(0);
+            claims(t, 0, tab, &["src/a.rs"]);
+        }
+        go(t, &t.home(0));
+        on(t, "src");
+        let (mut unseen, mut short) = (Vec::new(), 0);
+        for (w, h) in (24..46).flat_map(|w| (8..41).map(move |h| (w, h))) {
+            t.app.view.term_size = (w, h);
+            open_menu(t);
+            let drawn = lines(t);
+            if !drawn[0].starts_with("Claimed inside by: ") {
+                continue;
+            }
+            short += 1;
+            let frame = ratatui::layout::Rect::new(0, 0, w, h);
+            let menu = t.app.chord_hint_drawn(&t.app.frame_layout(frame), frame);
+            let menu = menu.expect("a menu").rect;
+            // The agent, those counted and the directory's first row, or the
+            // rows after it.
+            for step in 1..4 {
+                key(t, KeyCode::Down);
+                let buf = super::drawn(&mut t.app);
+                let mut cells = menu.rows().flat_map(ratatui::layout::Rect::columns);
+                let is_lit = cells.any(|at| {
+                    let cell = &buf[(at.x, at.y)];
+                    let on = cell.modifier.contains(ratatui::style::Modifier::REVERSED);
+                    on && !cell.symbol().trim().is_empty()
+                });
+                if !is_lit {
+                    unseen.push(format!("{w}x{h}, {step} down: {}", drawn[0]));
+                }
+            }
+        }
+        assert!(short > 20, "premise: {short}");
+        assert!(unseen.is_empty(), "{}", unseen.join("\n"));
+    });
+}
