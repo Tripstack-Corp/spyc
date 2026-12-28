@@ -122,7 +122,8 @@ then has no spyc tools, but its activity dots go on working. Other agents aren't
 These are the tools an agent has. You don't call them yourself: ask the agent, in your own
 words. The names and arguments are here for when you read what an agent did, or write
 instructions for one. Each tool acts on the project that the agent's tab belongs to. Only
-claims on files are shared by every open project.
+claims on files are shared by every open project. An agent in a tab on another host has
+only [a part of these tools](pane.md#spycs-tools-for-an-agent-on-a-host).
 
 When an agent changes what you see, spyc says so on the prompt row, such as
 `[mcp] navigated to …` with the folder. If you are in another project at the time, it is

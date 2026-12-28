@@ -90,7 +90,7 @@ the full list:
 
 ## Copy members out
 
-- `y` yanks a member into the inventory with its contents, so `p` outside the
+- `yy` yanks a member into the inventory with its contents, so `p` outside the
   archive writes a real file.
 - `c` copies members out.
 - `^a P` pipes a member to the pane.
@@ -111,7 +111,7 @@ there, as it is now:
 - a file you brought in comes too
 - a member you removed doesn't
 
-`y` takes files only.
+`yy` takes files only.
 
 If a member can't come, such as an encrypted one or one with an unsafe name, spyc
 copies the rest. It names what it didn't copy: `1 of 12 files not copied:
