@@ -84,6 +84,7 @@ impl App {
     ) -> Option<ChordHintLayout> {
         let hint = self.view.chord_hint.as_ref()?;
         chord_hint_layout(
+            &hint.head,
             &hint.row_refs(),
             frame,
             layout.divider.map(|r| r.y),

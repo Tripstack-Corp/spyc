@@ -159,6 +159,9 @@ pub struct ListSelection {
     pub focus: usize,
     /// Copy absolute paths instead of bare names — the modifier held at press.
     pub full_path: bool,
+    /// The press was on the row's claim mark, and the pointer has been on no
+    /// other row since: let go there, it says who claimed it and copies nothing.
+    pub on_mark: bool,
 }
 
 impl ListSelection {
@@ -456,7 +459,7 @@ impl super::App {
         let (cols, rows) = self.view.term_size;
         let frame = ratatui::layout::Rect::new(0, 0, cols, rows);
 
-        if let Some(effects) = self.handle_selection_gesture(ev) {
+        if let Some(effects) = self.handle_selection_gesture(ev, now) {
             return effects;
         }
 

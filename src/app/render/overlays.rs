@@ -602,7 +602,8 @@ impl App {
     }
 
     /// Render the which-key chord-hint popup: a centred box listing the armed
-    /// chord's continuations (`keys → label`). Long labels **wrap** onto indented
+    /// chord's continuations (`keys → label`), under the lines of its head, if
+    /// it has any. Long labels **wrap** onto indented
     /// continuation lines (never truncated); entries flow into as many columns as
     /// the terminal height needs. Drawn from `view.chord_hint` (built in
     /// `settle_chord_hint`); a pure `&self` read. No-op when no popup is active.
@@ -618,6 +619,7 @@ impl App {
         h_divider_row: Option<u16>,
         v_divider_col: Option<u16>,
     ) {
+        use crate::app::mouse::chord_hit::head::Part;
         use ratatui::{
             style::{Modifier, Style},
             text::{Line, Span},
@@ -629,6 +631,7 @@ impl App {
         // The mouse hit-tests this same layout, so a click on the box lands on
         // the box drawn here.
         let Some(layout) = crate::app::mouse::chord_hit::chord_hint_layout(
+            &hint.head,
             &hint.row_refs(),
             area,
             h_divider_row,
@@ -664,7 +667,19 @@ impl App {
         };
         let blank = Span::styled(" ".repeat(layout.col_w), label_style);
         let rows_tall = layout.columns.iter().map(Vec::len).max().unwrap_or(0);
-        let mut lines: Vec<Line> = Vec::with_capacity(rows_tall);
+        let mut lines: Vec<Line> = Vec::with_capacity(layout.head.len() + rows_tall);
+        for row in &layout.head {
+            let lit = |style| row.entry.map_or(style, |entry| lit(style, entry));
+            let spans = row.parts.iter().map(|(part, text)| {
+                let style = match part {
+                    Part::Plain => label_style,
+                    Part::Key => key_style,
+                    Part::Dim => label_style.add_modifier(Modifier::DIM),
+                };
+                Span::styled(text.as_str(), lit(style))
+            });
+            lines.push(Line::from_iter(spans));
+        }
         for r in 0..rows_tall {
             let mut spans: Vec<Span> = Vec::with_capacity(layout.columns.len() * 2);
             for col in &layout.columns {

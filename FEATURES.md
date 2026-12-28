@@ -50,6 +50,7 @@ You don't have to learn the keys first:
 - **Press `.`** for what you can do to the entry under the cursor, or **`^a .`** for the active
   tab. The arrows and `Enter` choose a row. Any other key closes the menu and does its own work.
 - **Right-click** for the menu of what is under the pointer. In iTerm2, hold Ctrl too.
+- **Click the `=` or `#`** left of a file or a directory for the agents that claimed it.
 - **Press `?`** or `F1` for every key. You can search it with `/`.
 - **Look at the prompt row.** While it is idle, it shows
   [a few keys of the view you are in](docs/KEYBINDINGS.md#keys-of-the-view-you-are-in).

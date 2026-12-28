@@ -170,7 +170,7 @@ claim**. It is advice: spyc never stops a merge itself.
 - **`register_scope(paths, intent, [pr], [note])`** adds a claim: the files or patterns the
   agent works on, and whether it is `editing` or `merging`. The list marks a claimed file
   `=`, or `#` for several agents. The status bar names the agent that claimed the file under
-  the cursor, and the file's menu goes to its tab ([how a claim is
+  the cursor, and the file's menu, or a click on the mark, goes to its tab ([how a claim is
   matched](../AGENT_ORCHESTRATION.md#inspecting-it)).
 - **`list_scopes`** lists the claims of every open project.
 - **`wait_for_scope_clear(paths, [timeout_ms])`** waits until no other agent has a `merging`

@@ -344,7 +344,7 @@ fn a_link_counts_the_claims_on_both_its_ends() {
             on(t, "link");
             let held = [claims(t, 0, 0, &[one]), claims(t, 0, 1, &[two])];
             let rows = list(t);
-            assert_eq!(t.app.claimer_rows().len(), 2, "premise: the bar's");
+            assert_eq!(t.app.claim_head().rows.len(), 2, "premise: the bar's");
             let row = rows.iter().find(|row| row.ends_with("link")).unwrap();
             assert!(row.starts_with('#'), "{one} and {two}: {rows:?}");
             for id in held {

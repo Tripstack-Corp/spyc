@@ -27,7 +27,7 @@ use std::sync::Arc;
 use super::who::{Claims, Held, Who, both};
 use super::{ClaimedFiles, Cover, Looked, Place, real};
 use crate::app::landing::spawn_worker;
-use crate::app::state::{ProjectId, Side};
+use crate::app::state::{Commander, ProjectId, Side};
 use crate::app::{App, EntryKind, RowData, View, Wake};
 use crate::ui::list_view::ClaimMark;
 
@@ -43,7 +43,7 @@ pub(super) struct Elsewhere {
     landed: bool,
     /// Those that lead elsewhere. Until a look at the same folder lands, what
     /// the last one found.
-    places: HashMap<PathBuf, Place>,
+    pub(super) places: HashMap<PathBuf, Place>,
 }
 
 impl Elsewhere {
@@ -132,14 +132,15 @@ impl<'a> InFolder<'a> {
     }
 }
 
-/// The mark of each of `rows`, in the folder at `dir`; none at all, rather than
-/// a blank for each, when no row has one.
-fn marks(
-    held: &[Held<'_>],
+/// Everyone on each of `rows`, in the folder at `dir`; none at all, rather than
+/// a blank for each, when nobody is on any. A row is marked by it, and `inside`
+/// names the agents by it.
+pub(super) fn who_on<'a>(
+    held: &[Held<'a>],
     dir: &Place,
     elsewhere: &HashMap<PathBuf, Place>,
     rows: &[RowData],
-) -> Vec<Option<ClaimMark>> {
+) -> Vec<Option<Who<'a>>> {
     let mut claims = Claims::new(held);
     let folder = InFolder::new(&mut claims, dir);
     if folder.names.is_empty() && folder.whole.is_none() && elsewhere.is_empty() {
@@ -160,12 +161,23 @@ fn marks(
         let here = both(Some(named), claims.on(&dir.join(Path::new(name))));
         both(here, claims.on(at))
     };
-    let marks: Vec<Option<ClaimMark>> = rows.iter().map(|row| who(row).map(Who::mark)).collect();
-    if marks.iter().any(Option::is_some) {
-        marks
+    let on: Vec<Option<Who<'_>>> = rows.iter().map(&mut who).collect();
+    if on.iter().any(Option::is_some) {
+        on
     } else {
         Vec::new()
     }
+}
+
+/// The mark of each of `rows`, as [`who_on`] has who is on them.
+fn marks(
+    held: &[Held<'_>],
+    dir: &Place,
+    elsewhere: &HashMap<PathBuf, Place>,
+    rows: &[RowData],
+) -> Vec<Option<ClaimMark>> {
+    let on = who_on(held, dir, elsewhere, rows).into_iter();
+    on.map(|who| who.map(Who::mark)).collect()
 }
 
 /// The marks of a column's rows, and what they were worked out from.
@@ -177,14 +189,14 @@ pub(in crate::app) struct ClaimMarks {
 }
 
 #[derive(PartialEq, Eq)]
-struct Key {
-    dir: PathBuf,
+pub(super) struct Key {
+    pub(super) dir: PathBuf,
     generation: u64,
     /// [`ClaimedFiles::changes`].
     changes: u64,
     /// Which claims' agents are still there: one ends without a change to the
     /// registry.
-    live: Vec<bool>,
+    pub(super) live: Vec<bool>,
 }
 
 impl ClaimMarks {
@@ -194,6 +206,20 @@ impl ClaimMarks {
 }
 
 impl ClaimedFiles {
+    /// The rows of `side` that lead elsewhere, once a look at them has landed.
+    pub(super) fn elsewhere(&self, side: Side) -> Option<&HashMap<PathBuf, Place>> {
+        let known = &self.elsewhere[side as usize];
+        known.landed.then_some(&known.places)
+    }
+
+    /// The claims that are `live`, each its agent and what it covers.
+    pub(super) fn held<'a>(&'a self, live: &[bool]) -> Vec<Held<'a>> {
+        let claims = self.claims.iter().zip(live).filter(|(_, live)| **live);
+        claims
+            .map(|(known, _)| (known.claim.owner.as_str(), &known.covers))
+            .collect()
+    }
+
     /// Take the look `look` at the rows of `side`. An older one is dropped.
     /// Returns whether it found anything new.
     pub(super) fn found_elsewhere(
@@ -278,6 +304,19 @@ impl App {
             && rows.rows.as_ref().is_some_and(of_folder)
     }
 
+    /// What says who is on the rows `c` lists.
+    pub(super) fn claims_key(&self, c: &Commander) -> Key {
+        let files = &self.view.claimed_files;
+        let live = files.claims.iter();
+        let live = live.map(|known| self.claimers_tab(&known.claim).is_some());
+        Key {
+            dir: c.listing.dir.clone(),
+            generation: c.list_generation,
+            changes: files.changes,
+            live: live.collect(),
+        }
+    }
+
     /// Settle the marks of `side`'s rows, for the frame about to be drawn.
     pub(in crate::app) fn settle_claim_marks(&mut self, side: Side) {
         let files = &self.view.claimed_files;
@@ -287,27 +326,11 @@ impl App {
             self.view.project_mut().claim_marks[side as usize] = ClaimMarks::default();
             return;
         };
-        let live = files
-            .claims
-            .iter()
-            .map(|known| self.claimers_tab(&known.claim).is_some());
-        let key = Key {
-            dir: c.listing.dir.clone(),
-            generation: c.list_generation,
-            changes: files.changes,
-            live: live.collect(),
-        };
+        let key = self.claims_key(c);
         if self.view.project().claim_marks[side as usize].key.as_ref() == Some(&key) {
             return;
         }
-        let held = files
-            .claims
-            .iter()
-            .zip(&key.live)
-            .filter(|(_, live)| **live);
-        let held: Vec<Held<'_>> = held
-            .map(|(known, _)| (known.claim.owner.as_str(), &known.covers))
-            .collect();
+        let held = files.held(&key.live);
         let rows = match files.places.get(&key.dir) {
             Some(Some(dir)) if !held.is_empty() => {
                 marks(&held, dir, &files.elsewhere[side as usize].places, &c.rows)
@@ -382,10 +405,12 @@ mod tests {
         let name = |at: &str| Covers {
             all: vec![Cover::Under(place(at))],
             named: vec![Cover::Under(place(at))],
+            ..Covers::default()
         };
         let wide = |cover: Cover| Covers {
             all: vec![cover],
             named: Vec::new(),
+            ..Covers::default()
         };
         let (one, two) = (Some(ClaimMark::One), Some(ClaimMark::Several));
         let file = name("src/file-00001.rs");

@@ -18,12 +18,16 @@
 //! no checkout inside it. A glob matches as the registry's own overlap rule has
 //! it, `*` crossing a `/`, so what shows here is what a waiting merge waits on.
 //!
-//! What a claim says is never shown: only its tab's label, cleaned. Which rows
-//! of a list have a claim's mark is `marks`'s, by the claims that name them, and
-//! whether the list has a cell for it is `cell`'s.
+//! What a claim says of itself is never shown: only its tab's label and the
+//! paths it is on, cleaned. Which rows of a list have a claim's mark is
+//! `marks`'s, by the claims that name them, and whether the list has a cell for
+//! it is `cell`'s. Who claimed something in a directory is `inside`'s, and the
+//! lines of a menu that say it all are `menu`'s.
 
 mod cell;
+mod inside;
 mod marks;
+mod menu;
 mod who;
 
 use std::collections::{HashMap, HashSet};
@@ -31,10 +35,9 @@ use std::path::{Path, PathBuf};
 
 use super::landing::spawn_worker;
 use super::state::{ProjectId, Side, find_repo_root};
-use super::view_state::CommandRow;
-use super::{App, Effect, EntryKind, HintEntry, View, Wake};
+use super::{App, Effect, EntryKind, View, Wake};
 use crate::pane::TabEntry;
-use crate::state::scope_registry::ScopeClaim;
+use crate::state::scope_registry::{ScopeClaim, ScopeIntent};
 use crate::ui::status::truncate_middle;
 
 pub(super) use cell::ClaimCell;
@@ -142,6 +145,8 @@ pub(super) struct Covers {
     /// Those of `all` a path names itself, which mark a list's rows. A glob's
     /// are none, unless a file has the glob's own characters for a name.
     named: Vec<Cover>,
+    /// The real paths a path names itself that are directories.
+    folders: Vec<PathBuf>,
 }
 
 /// `path` with every link followed, as far as it exists.
@@ -203,6 +208,9 @@ fn covers(paths: &[String], cwd: &Path) -> Covers {
                 .map(|place| place.whole_checkout().unwrap_or(Cover::Under(place)))
                 .collect();
             let is_glob = !glob.as_os_str().is_empty();
+            if named.is_dir() {
+                out.folders.extend([real_name(&named), real(&named)]);
+            }
             if !is_glob || named.symlink_metadata().is_ok() {
                 add_new(&mut out.named, own.clone());
             }
@@ -328,18 +336,30 @@ pub(super) struct ClaimedFiles {
     in_view: Option<ProjectId>,
     /// How often what is known here has changed.
     changes: u64,
-    /// Who claimed the cursor's file, as the frame being drawn says.
-    here: Vec<Claimer>,
+    /// Who claimed something in the cursor's directory, until that changes.
+    inside: Option<inside::Inside>,
+    /// The status bar's field for the cursor's file, as the frame being drawn
+    /// has it.
+    field: Option<(String, String)>,
 }
 
-/// An agent that claimed a file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An agent that claimed a file, or something in a directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Claimer {
     pub(super) pane: String,
     /// Its tab's label, cleaned.
     name: String,
     /// Its tab's number, after its project's label when that isn't in view.
     tab: String,
+    /// Its project's label, cleaned, when that isn't in view.
+    project: Option<String>,
+    /// Its tab's number.
+    number: usize,
+    intent: &'static str,
+    /// When it claimed it, in seconds since the epoch; 0 where nothing says.
+    since: u64,
+    /// What it claimed in a directory.
+    items: Vec<inside::Item>,
 }
 
 /// Whether the agent in `entry`'s tab is the one that made `claim` from it, and
@@ -357,8 +377,9 @@ fn holds(entry: &TabEntry, claim: &ScopeClaim) -> bool {
     !entry.pane.is_closed() && (!crate::shell::command_is_shell(&info.command) || of_now())
 }
 
-/// The status bar's field for `claimers`, in words and short; `None` for none.
-fn field(claimers: &[Claimer]) -> Option<(String, String)> {
+/// `claimers` as the status bar names them, in words and short; `None` for
+/// none.
+fn names(claimers: &[Claimer]) -> Option<(String, String)> {
     if claimers.is_empty() {
         return None;
     }
@@ -377,8 +398,20 @@ fn field(claimers: &[Claimer]) -> Option<(String, String)> {
                 .join(",")
         }
     };
-    let words = words.collect::<Vec<_>>().join(",");
-    Some((format!("claimed:{words}"), format!("c:{short}")))
+    Some((words.collect::<Vec<_>>().join(","), short))
+}
+
+/// The status bar's field for those who claimed the cursor's entry and those
+/// who claimed something `inside` it, in words and short; `None` for none.
+fn field(claimers: &[Claimer], inside: &[Claimer]) -> Option<(String, String)> {
+    let on = names(claimers).map(|(w, s)| (format!("claimed:{w}"), format!("c:{s}")));
+    let within = names(inside).map(|(w, s)| (format!("claims inside: {w}"), format!("ci:{s}")));
+    match (on, within) {
+        (Some((w, s)), Some((words, short))) => {
+            Some((format!("{w} {words}"), format!("{s} {short}")))
+        }
+        (on, within) => on.or(within),
+    }
 }
 
 impl App {
@@ -498,9 +531,8 @@ impl App {
             && files.elsewhere.iter().all(marks::Elsewhere::is_known)
     }
 
-    /// The agents that claimed the entry under the cursor, in the order they
-    /// first did, each once.
-    fn claimers(&self) -> Vec<Claimer> {
+    /// The claims on the entry under the cursor.
+    fn claims_on_it(&self) -> Vec<usize> {
         let files = &self.view.claimed_files;
         let c = self.state.cur();
         if files.claims.is_empty() || c.view != View::Dir {
@@ -511,20 +543,55 @@ impl App {
         };
         let place = |path: &Path| files.places.get(path)?.as_ref();
         let dir = &c.listing.dir;
-        // A folder's own look says which checkout it is in.
-        let named = place(dir).filter(|_| row.kind != EntryKind::Dir);
-        let named = named.and_then(|at| Some(at.join(row.path.strip_prefix(dir).ok()?)));
-        let at: Vec<&Place> = named.iter().chain(place(&row.path)).collect();
-        let mut out: Vec<Claimer> = Vec::new();
-        for known in &files.claims {
+        let by_name = || Some(place(dir)?.join(row.path.strip_prefix(dir).ok()?));
+        // A folder's own look says which checkout it is in. Until it lands, as
+        // just after a click, the look at the list's rows does.
+        let own = place(&row.path).cloned().or_else(|| {
+            let led = files.elsewhere(self.state.focused_side())?.get(&row.path);
+            led.cloned().or_else(by_name)
+        });
+        let named = by_name().filter(|_| row.kind != EntryKind::Dir);
+        let at: Vec<Place> = named.into_iter().chain(own).collect();
+        let is_on = |known: &Claimed| {
             let mut covers = known.covers.all.iter();
-            if !covers.any(|cover| at.iter().any(|file| cover.has(file))) {
+            covers.any(|cover| at.iter().any(|file| cover.has(file)))
+        };
+        let claims = files.claims.iter().enumerate();
+        let claims = claims.filter(|(_, known)| is_on(known));
+        claims.map(|(n, _)| n).collect()
+    }
+
+    /// The agents of `claims` that are still there, in the order they first
+    /// claimed, each once: with the claim that says most, one to merge before
+    /// one to edit, then the latest.
+    fn claimers_of(&self, claims: &[usize]) -> Vec<Claimer> {
+        let mut out: Vec<Claimer> = Vec::new();
+        for &n in claims {
+            let Some(claimer) = self.claimer(&self.view.claimed_files.claims[n].claim) else {
                 continue;
+            };
+            let says = |c: &Claimer| (c.intent == ScopeIntent::Merging.as_str(), c.since);
+            match out.iter_mut().find(|c| c.pane == claimer.pane) {
+                Some(known) if says(&claimer) > says(known) => *known = claimer,
+                Some(_) => {}
+                None => out.push(claimer),
             }
-            let claimer = self.claimer(&known.claim);
-            out.extend(claimer.filter(|c| !out.contains(c)));
         }
         out
+    }
+
+    /// The agents that claimed something `inside` the entry under the cursor,
+    /// each with what it claimed there.
+    fn claimers_inside(&self, inside: Option<&inside::Inside>) -> Vec<Claimer> {
+        let agents = inside.iter().flat_map(|inside| &inside.agents);
+        let claimers = agents.filter_map(|agent| {
+            let claimer = self.claimers_of(&agent.claims).into_iter().next()?;
+            Some(Claimer {
+                items: agent.items.clone(),
+                ..claimer
+            })
+        });
+        claimers.collect()
     }
 
     /// The tab whose agent made `claim`, with its project and its place there;
@@ -542,45 +609,41 @@ impl App {
         let (id, tab, entry) = self.claimers_tab(claim)?;
         let number = tab + 1;
         let label = self.state.label_of(id).filter(|_| id != self.state.active);
+        let project = label.map(|label| spyc_jar::clean::shown_name_joined(&label));
+        let before = project.as_ref().map(|label| format!("{label}:"));
         Some(Claimer {
             pane: entry.info.id.clone(),
             name: crate::pane::tabs::strip_exit_suffix(&entry.info.shown_label()),
-            tab: label.map_or_else(
-                || number.to_string(),
-                |label| {
-                    let label = spyc_jar::clean::shown_name_joined(&label);
-                    format!("{label}:{number}")
-                },
-            ),
+            tab: format!("{}{number}", before.unwrap_or_default()),
+            project,
+            number,
+            intent: claim.intent.as_str(),
+            since: claim.claimed_at_secs,
+            items: Vec::new(),
         })
     }
 
-    /// Settle who claimed the cursor's file, for the frame about to be drawn.
+    /// Settle who claimed the cursor's file, for the frame about to be drawn,
+    /// and the keys an open menu names for their tabs.
     pub(super) fn prepare_claimers(&mut self) {
-        self.view.claimed_files.here = self.claimers();
+        let on_it = self.claims_on_it();
+        let known = self.view.claimed_files.inside.take();
+        let inside = self.inside(&on_it, known);
+        let field = field(
+            &self.claimers_of(&on_it),
+            &self.claimers_inside(inside.as_ref()),
+        );
+        let files = &mut self.view.claimed_files;
+        (files.inside, files.field) = (inside, field);
+        self.refresh_claimers_keys();
     }
 
     /// The status bar's field for the cursor's file, in words and short.
     pub(super) fn claimed_field(&self) -> Option<(String, String)> {
-        field(&self.view.claimed_files.here)
+        self.view.claimed_files.field.clone()
     }
 
-    /// The menu rows of the entry under the cursor, one for each agent that
-    /// claimed it. No key does the same, so they name none.
-    pub(super) fn claimer_rows(&self) -> Vec<(String, String, HintEntry)> {
-        let claimers = self.claimers().into_iter();
-        let row = |c: Claimer| {
-            let place = if c.tab.contains(':') { "" } else { "tab " };
-            (
-                String::new(),
-                format!("claimed by {} ({place}{}): go to it", c.name, c.tab),
-                HintEntry::Command(Some(CommandRow::Agent(c.pane))),
-            )
-        };
-        claimers.map(row).collect()
-    }
-
-    /// Fire a [`Self::claimer_rows`] row: go to the tab `pane`, wherever it is
+    /// Fire the row of an agent in a menu: go to the tab `pane`, wherever it is
     /// by now.
     pub(super) fn go_to_claimer(&mut self, pane: &str) -> Vec<Effect> {
         match self.runtime.place_of_pane(pane) {
@@ -834,8 +897,9 @@ mod tests {
             pane: String::new(),
             name: name.to_owned(),
             tab: tab.to_owned(),
+            ..Claimer::default()
         };
-        let field = |c: &[Claimer]| field(c).unwrap();
+        let field = |c: &[Claimer]| field(c, &[]).unwrap();
         let both = |a: &str, b: &str| (a.to_owned(), b.to_owned());
         let (a, b, c) = (who("claude", "2"), who("codex", "web:1"), who("agy", "3"));
         assert_eq!(
@@ -843,7 +907,14 @@ mod tests {
             both("claimed:claude@2,codex@web:1", "c:@2,@web:1")
         );
         assert_eq!(field(std::slice::from_ref(&a)).1, "c:claude@2");
+        assert_eq!(
+            super::field(std::slice::from_ref(&a), std::slice::from_ref(&b)).unwrap(),
+            both(
+                "claimed:claude@2 claims inside: codex@web:1",
+                "c:claude@2 ci:codex@web:1"
+            )
+        );
         assert_eq!(field(&[a, b, c]).1, "c:@2,@web:1,+1", "a third is counted");
-        assert_eq!(super::field(&[]), None);
+        assert_eq!(super::field(&[], &[]), None);
     }
 }

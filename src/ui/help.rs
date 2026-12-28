@@ -578,7 +578,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "[#]",
-                "several agents did; the status bar and the file's menu (.) say who",
+                "several agents did; click the mark, or look at the status bar or the menu (.), for who",
             ),
             (
                 "[ ]",

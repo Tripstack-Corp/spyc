@@ -8,12 +8,16 @@
 //! over the columns drawn. The rule [`super::tab_hit`] states for the tab bar
 //! holds here: a hit-test that re-derived the box would drift from the one
 //! drawn, and a click aimed at the menu would land beside it.
+//!
+//! A menu may say who claimed its entry above its rows: [`head`].
 
 mod fire;
+pub(in crate::app) mod head;
 
 use ratatui::layout::Rect;
 
 use crate::app::render::overlays::{place_clear_of_line, wrap_label};
+use head::{HeadLine, HeadRow};
 
 /// The label column's cap: a verbose entry wraps instead of widening the box
 /// past a comfortable size.
@@ -41,16 +45,21 @@ pub struct ChordHintLayout {
     pub label_w: usize,
     /// One cell's width, ` <key>  <label> `.
     pub col_w: usize,
+    /// The lines above the columns, each as wide as the box is inside.
+    pub head: Vec<HeadRow>,
     /// The body's columns, each its lines top to bottom.
     pub columns: Vec<Vec<HintLine>>,
 }
 
-/// Lay `rows` (`(keys, label)` per entry) out in a box centred in `area`, its
+/// Lay `rows` (`(keys, label)` per entry) out in a box centred in `area`, under
+/// `head`, whose entries are the first of them; the box takes the line of an
+/// agent's paths only where every line then fits. The box has its
 /// border nudged off the pane divider's row and the split's column, since a box
 /// edge on a divider merges the two rules into one line that reads as broken.
 /// `None` when there is nothing to list or no room for a box: then nothing is
 /// drawn, and nothing is there to hit.
 pub fn chord_hint_layout(
+    head: &[HeadLine],
     rows: &[(&str, &str)],
     area: Rect,
     h_divider_row: Option<u16>,
@@ -59,43 +68,39 @@ pub fn chord_hint_layout(
     if rows.is_empty() || area.width < 24 || area.height < 8 {
         return None;
     }
-    let key_w = rows
-        .iter()
-        .map(|(k, _)| crate::ui::display_width(k))
-        .max()
-        .unwrap_or(0);
-    let label_w = rows
-        .iter()
-        .map(|(_, l)| crate::ui::display_width(l))
-        .max()
-        .unwrap_or(0)
-        .clamp(1, LABEL_MAX);
-    let col_w = key_w + label_w + 4;
-    // One cell per entry: its label word-wrapped to `label_w` across as many
-    // lines as it needs.
-    let cells: Vec<Vec<HintLine>> = rows
-        .iter()
-        .enumerate()
-        .map(|(entry, (_, label))| {
-            wrap_label(label, label_w)
-                .into_iter()
-                .enumerate()
-                .map(|(i, label)| HintLine {
-                    entry,
-                    first: i == 0,
-                    label,
-                })
-                .collect()
-        })
-        .collect();
+    let said = head::entries(head);
+    let keys: Vec<&str> = rows.iter().take(said).map(|(k, _)| *k).collect();
+    let body = Body::new(rows, said);
+    let inside = (area.width as usize).saturating_sub(2);
+    let body_h = (area.height as usize).saturating_sub(2);
+    let max_cols = (inside / body.col_w.max(1)).max(1);
+    let under = |head: &[HeadLine]| {
+        let left = body_h.saturating_sub(head.len()).max(1);
+        let columns = flow_columns(body.cells.clone(), left, max_cols);
+        let tall = head.len() + columns.iter().map(Vec::len).max().unwrap_or(0);
+        (columns, tall)
+    };
+    let (mut columns, mut rows_tall) = under(head);
+    let brief: Vec<HeadLine>;
+    let mut head = head;
+    if rows_tall > body_h {
+        let is_kept = |line: &&HeadLine| !matches!(line, HeadLine::Paths { .. });
+        brief = head.iter().filter(is_kept).cloned().collect();
+        head = &brief;
+        (columns, rows_tall) = under(head);
+    }
 
-    let body_h = (area.height as usize).saturating_sub(2).max(1);
-    let max_cols = ((area.width as usize).saturating_sub(2) / col_w.max(1)).max(1);
-    let columns = flow_columns(cells, body_h, max_cols);
-
-    let n = columns.len().max(1);
-    let rows_tall = columns.iter().map(Vec::len).max().unwrap_or(0);
-    let width = ((n * col_w) as u16 + 2).min(area.width);
+    let n = columns.len();
+    let inner_w = (n * body.col_w)
+        .max(head::wanted(head, &keys))
+        .min(inside.max(1));
+    // A lone column is as wide as the lines above it, so its highlight is too.
+    let spare = if n == 1 {
+        inner_w.saturating_sub(body.col_w)
+    } else {
+        0
+    };
+    let width = (inner_w as u16 + 2).min(area.width);
     let height = (rows_tall as u16 + 2).min(area.height);
     let cx = area.x + area.width.saturating_sub(width) / 2;
     let cy = area.y + area.height.saturating_sub(height) / 2;
@@ -107,16 +112,55 @@ pub fn chord_hint_layout(
     };
     Some(ChordHintLayout {
         rect,
-        key_w,
-        label_w,
-        col_w,
+        key_w: body.key_w,
+        label_w: body.label_w + spare,
+        col_w: body.col_w + spare,
+        head: head::lay_out(head, &keys, inner_w),
         columns,
     })
 }
 
+/// The entries that flow into columns, before they do.
+struct Body {
+    key_w: usize,
+    label_w: usize,
+    col_w: usize,
+    /// One cell per entry: its label word-wrapped to `label_w` across as many
+    /// lines as it needs.
+    cells: Vec<Vec<HintLine>>,
+}
+
+impl Body {
+    /// Those of `rows` after the first `skipped`.
+    fn new(rows: &[(&str, &str)], skipped: usize) -> Self {
+        let own = || rows.iter().enumerate().skip(skipped);
+        let width = |text: &str| crate::ui::display_width(text);
+        let key_w = own().map(|(_, (k, _))| width(k)).max().unwrap_or(0);
+        let label_w = own().map(|(_, (_, l))| width(l)).max().unwrap_or(0);
+        let label_w = label_w.clamp(1, LABEL_MAX);
+        let cell = |(entry, (_, label)): (usize, &(&str, &str))| {
+            let lines = wrap_label(label, label_w).into_iter().enumerate();
+            lines
+                .map(|(i, label)| HintLine {
+                    entry,
+                    first: i == 0,
+                    label,
+                })
+                .collect()
+        };
+        Self {
+            key_w,
+            label_w,
+            col_w: key_w + label_w + 4,
+            cells: own().map(cell).collect(),
+        }
+    }
+}
+
 /// The entry drawn at (`col`, `row`): the cell under a click, mapped through
 /// the same columns the renderer stitches. `None` on the border, past a
-/// column's last line, or outside the box.
+/// column's last line, on a line of the head that is no entry's, or outside the
+/// box.
 pub fn entry_at(layout: &ChordHintLayout, col: u16, row: u16) -> Option<usize> {
     let rect = layout.rect;
     let inside = col > rect.x
@@ -128,6 +172,9 @@ pub fn entry_at(layout: &ChordHintLayout, col: u16, row: u16) -> Option<usize> {
     }
     let column = usize::from(col - rect.x - 1) / layout.col_w.max(1);
     let line = usize::from(row - rect.y - 1);
+    let Some(line) = line.checked_sub(layout.head.len()) else {
+        return layout.head[line].entry;
+    };
     layout.columns.get(column)?.get(line).map(|l| l.entry)
 }
 
@@ -192,7 +239,7 @@ mod tests {
 
     #[test]
     fn the_box_is_centred_and_sized_to_its_entries() {
-        let layout = chord_hint_layout(&ROWS, AREA, None, None).expect("room for a box");
+        let layout = chord_hint_layout(&[], &ROWS, AREA, None, None).expect("room for a box");
         assert_eq!((layout.key_w, layout.label_w), (2, "second entry".len()));
         assert_eq!(layout.col_w, 2 + 12 + 4);
         // One column of two lines, plus the border.
@@ -202,7 +249,8 @@ mod tests {
     #[test]
     fn a_wrapped_label_keeps_its_key_on_its_first_line_only() {
         let long = "word ".repeat(12);
-        let layout = chord_hint_layout(&[("x", long.trim())], AREA, None, None).expect("a box");
+        let layout =
+            chord_hint_layout(&[], &[("x", long.trim())], AREA, None, None).expect("a box");
         let lines: Vec<&HintLine> = layout.columns.iter().flatten().collect();
         assert!(lines.len() > 1, "a label past the cap wraps");
         assert!(lines[0].first);
@@ -213,7 +261,7 @@ mod tests {
     fn a_label_with_a_word_past_the_cap_stays_inside_its_column() {
         let label =
             "T=archive_container|archive_name|dsl_parse|render_markdown|highlight|jar_frame";
-        let layout = chord_hint_layout(&[("x", label)], AREA, None, None).expect("a box");
+        let layout = chord_hint_layout(&[], &[("x", label)], AREA, None, None).expect("a box");
         let lines: Vec<&HintLine> = layout.columns.iter().flatten().collect();
         assert!(lines.len() > 1, "the word wraps");
         assert!(
@@ -226,10 +274,10 @@ mod tests {
 
     #[test]
     fn the_box_steps_off_a_divider_its_edge_would_land_on() {
-        let centred = chord_hint_layout(&ROWS, AREA, None, None)
+        let centred = chord_hint_layout(&[], &ROWS, AREA, None, None)
             .expect("a box")
             .rect;
-        let nudged = chord_hint_layout(&ROWS, AREA, Some(centred.y), Some(centred.x))
+        let nudged = chord_hint_layout(&[], &ROWS, AREA, Some(centred.y), Some(centred.x))
             .expect("a box")
             .rect;
         assert_ne!(nudged.x, centred.x, "off the split's column");
@@ -247,7 +295,7 @@ mod tests {
     fn a_click_maps_to_the_entry_drawn_under_it_in_every_column() {
         let labels: Vec<String> = (0..30).map(|i| format!("entry {i}")).collect();
         let rows: Vec<(&str, &str)> = labels.iter().map(|l| ("k", l.as_str())).collect();
-        let layout = chord_hint_layout(&rows, AREA, None, None).expect("a box");
+        let layout = chord_hint_layout(&[], &rows, AREA, None, None).expect("a box");
         assert!(
             layout.columns.len() > 1,
             "premise: thirty rows need two columns"
@@ -275,8 +323,8 @@ mod tests {
 
     #[test]
     fn there_is_no_box_without_rows_or_room() {
-        assert!(chord_hint_layout(&[], AREA, None, None).is_none());
-        assert!(chord_hint_layout(&ROWS, Rect::new(0, 0, 23, 24), None, None).is_none());
-        assert!(chord_hint_layout(&ROWS, Rect::new(0, 0, 120, 7), None, None).is_none());
+        assert!(chord_hint_layout(&[], &[], AREA, None, None).is_none());
+        assert!(chord_hint_layout(&[], &ROWS, Rect::new(0, 0, 23, 24), None, None).is_none());
+        assert!(chord_hint_layout(&[], &ROWS, Rect::new(0, 0, 120, 7), None, None).is_none());
     }
 }

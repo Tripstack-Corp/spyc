@@ -111,6 +111,9 @@ pub struct ChordHint {
     /// what is drawn and hit-tested. Owned, as a task's row names its number
     /// and a make target's row its target and label.
     pub(super) rows: Vec<(String, String)>,
+    /// The lines above the rows: who claimed a menu's entry. The entries that
+    /// are on them are the first of `entries`.
+    pub(super) head: Vec<super::mouse::chord_hit::head::HeadLine>,
     /// The keys that armed the chord (`g`, `^a`, `Space`), which a row's key
     /// follows when the hint names it; empty for an object's menu, whose rows
     /// carry whole keys.
@@ -175,6 +178,9 @@ pub struct MenuState {
     /// A make menu's targets and the filter typed over them, which its rows
     /// are rebuilt from; `None` in any other menu.
     pub(super) make: Option<super::make_menu::MakeMenu>,
+    /// Whether it is a claim mark's: it has no row with a letter for its key,
+    /// so `j` and `k` move the highlight.
+    pub(super) is_claims: bool,
     /// What its rows act on in the list; `None` in a menu of anything else.
     pub(super) about: Option<super::menus::About>,
 }

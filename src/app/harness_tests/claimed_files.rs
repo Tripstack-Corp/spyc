@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use super::many_agents::{Many, whereabouts, with_projects};
 use super::project_tabs::agent_tab_in;
+use crate::app::HintEntry;
+use crate::app::view_state::CommandRow;
 use crate::git::test_support::run_git;
 use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::patience::until_seen;
@@ -94,8 +96,10 @@ pub(super) fn said(t: &mut Many) -> Option<String> {
 fn rows(t: &mut Many) -> Vec<String> {
     t.app.open_entry_menu();
     let hint = t.app.view.chord_hint.as_ref().expect("a menu");
-    let labels = hint.rows.iter().map(|(_, label)| label.clone());
-    labels.filter(|label| label.contains("claimed")).collect()
+    let rows = hint.rows.iter().zip(&hint.entries);
+    rows.filter(|(_, entry)| matches!(entry, HintEntry::Command(Some(CommandRow::Agent(_)))))
+        .map(|((_, label), _)| label.clone())
+        .collect()
 }
 
 /// The bar names the agent only while the cursor is on what it claimed, and
@@ -159,15 +163,9 @@ fn two_agents_that_claimed_one_file_are_both_named() {
         claims(t, 1, 0, &["src"]);
         claims(t, 0, 0, &["src/*.rs"]);
         assert_eq!(said(t).as_deref(), Some("claimed:claude@1,codex@bproj:1"));
-        assert_eq!(
-            rows(t),
-            [
-                "claimed by claude (tab 1): go to it",
-                "claimed by codex (bproj:1): go to it"
-            ]
-        );
+        assert_eq!(rows(t), ["claude", "bproj › codex"]);
         let hint = t.app.view.chord_hint.as_ref().expect("a menu");
-        assert!(hint.rows[0].1.starts_with("claimed"), "first, always drawn");
+        assert!(hint.rows[0].1 == "claude", "first, always drawn");
     });
 }
 
@@ -223,7 +221,7 @@ fn the_menus_row_goes_to_the_agents_tab() {
         settle(t);
         let fire = |t: &mut Many| {
             let hint = t.app.view.chord_hint.as_ref().expect("a menu");
-            let row = hint.rows.iter().position(|(_, l)| l.contains("claimed"));
+            let row = hint.rows.iter().position(|(_, l)| l.contains("codex"));
             t.app.fire_chord_row(row.expect("the agent's row"));
         };
         assert_eq!(rows(t).len(), 1);
