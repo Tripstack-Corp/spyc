@@ -25,7 +25,8 @@ impl App {
         // focus (#326), so it gets the key as typed and reads its letters
         // through `unchorded` itself.
         let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
-        if !prompt.answered_by.takes(self.runtime.inputs_handled) {
+        let repeats = prompt.kind.takes_no_repeat() && self.key_repeats();
+        if repeats || !prompt.answered_by.takes(self.runtime.inputs_handled) {
             if passes_on {
                 return Some(self.pass_under_the_question(key));
             }

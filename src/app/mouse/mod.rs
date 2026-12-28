@@ -382,8 +382,9 @@ impl super::App {
     }
 
     /// A click on a confirm prompt's answer: the key it stands for, typed, so
-    /// the prompt takes it as it takes the key.
+    /// the prompt takes it as it takes the key. It is no repeat of one.
     fn answer_by_click(&mut self, code: crossterm::event::KeyCode) -> Vec<Effect> {
+        self.view.last_key = None;
         let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
         self.handle_key(key).unwrap_or_else(|e| {
             self.state.flash_error(format!("{e:#}"));

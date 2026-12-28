@@ -353,7 +353,7 @@ impl App {
     /// `inputs_seen`: a pop-up about jars no spyc owns drawn in it for the
     /// first time is answered only by input the reader sent after that, and so
     /// is a question that says so (`unseen_ends`).
-    pub(super) const fn note_frame_drawn(&mut self, inputs_seen: u64) {
+    pub(super) fn note_frame_drawn(&mut self, inputs_seen: u64) {
         if let Mode::Prompting(p) = &mut self.state.mode {
             p.answered_by.note_drawn(inputs_seen);
         }

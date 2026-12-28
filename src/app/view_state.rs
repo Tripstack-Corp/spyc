@@ -413,6 +413,8 @@ pub struct ViewState {
     /// When a focus-switch chord just completed: (when, completing key) —
     /// the next dispatch drops a Press/Repeat of that key within ~60 ms.
     pub(super) focus_chord_completed: Option<(std::time::Instant, KeyCode)>,
+    /// The last key typed, for a question that takes none of its repeats.
+    pub(super) last_key: Option<super::unseen_ends::LastKey>,
     /// Keys whose press spyc took (a chord's keys, a binding's), not yet let
     /// go: their releases are spyc's too, never a program's.
     pub(super) keys_spyc_took: Vec<KeyCode>,
@@ -699,6 +701,7 @@ impl ViewState {
             // Set from the `App::new` arg in bootstrap; the test harness never
             // writes client configs, so the default is fine there.
             focus_chord_completed: None,
+            last_key: None,
             keys_spyc_took: Vec::new(),
             show_activity: false,
             activity_style: activity::HudStyle::default(),

@@ -3,7 +3,9 @@
 
 use super::super::archive::mount_inline;
 use super::*;
+use crate::app::Deadline;
 use crate::app::file_ops::FileOutcome;
+use std::sync::atomic::Ordering;
 
 /// The files and links under `at`, each with what it holds and its inode, sorted.
 fn all_in(at: &Path) -> Vec<(PathBuf, String, u64)> {
@@ -76,8 +78,21 @@ fn seen(on: &mut Loop) {
 
 /// The next time at which the question takes keys it left out until then has come.
 /// Whether there was one.
-fn a_wait_ends(_on: &mut Loop) -> bool {
-    false
+fn a_wait_ends(on: &mut Loop) -> bool {
+    let (app, ctx) = (&mut on.app, &mut on.ctx);
+    // The reader has sent what the loop has taken, and no more.
+    let read = app.runtime.inputs_handled;
+    app.runtime.inputs_read.store(read, Ordering::Release);
+    // As the loop does before it waits, at a time when no wait of the question's is over.
+    let early = ctx.last_refresh;
+    app.settle_question_waits(early, ctx);
+    let Some(due) = ctx.scheduler.at(Deadline::QuestionWait) else {
+        return false;
+    };
+    app.settle_question_waits(due, ctx);
+    let still = ctx.scheduler.at(Deadline::QuestionWait);
+    assert_ne!(still, Some(due), "it waits for a time that has come");
+    true
 }
 
 /// A frame shows what is up, and the user presses `code` when they have read it.

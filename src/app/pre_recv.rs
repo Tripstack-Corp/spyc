@@ -294,6 +294,7 @@ impl App {
         // Session-restore: deferred `/resume` sends (see
         // `handle_restore_resumes`).
         self.handle_restore_resumes(now_pre, ctx);
+        self.settle_question_waits(now_pre, ctx);
 
         // Each tab's jar told what it holds, where that changed.
         self.settle_jar_info();

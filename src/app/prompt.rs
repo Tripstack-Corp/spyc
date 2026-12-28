@@ -56,6 +56,13 @@ impl Prompt {
         self
     }
 
+    /// The same, for one that a chord half typed was dropped for: the chord's next key
+    /// may still come once a frame has shown it.
+    pub(super) const fn put_up_for_a_chord(mut self) -> Self {
+        self.answered_by = AnsweredBy::NoneYetForAChord;
+        self
+    }
+
     /// Hold this question, up already, until a frame shows it. The pop-ups
     /// about jars no spyc owns do that by a count of their own
     /// (`orphan_jars`).
@@ -63,7 +70,8 @@ impl Prompt {
         if !matches!(
             self.kind,
             PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
-        ) {
+        ) && !matches!(self.answered_by, AnsweredBy::NoneYetForAChord)
+        {
             self.answered_by = AnsweredBy::NoneYet;
         }
     }
@@ -276,6 +284,12 @@ pub enum OrphanDiscard {
 }
 
 impl PromptKind {
+    /// Whether a key held down never answers it: its `y` can't be undone, and `y` is also
+    /// the list's, so one held there would be a yes.
+    pub const fn takes_no_repeat(&self) -> bool {
+        matches!(self, Self::ReplaceConfirm(..))
+    }
+
     /// True when this prompt draws as a centred pop-up over everything (the
     /// consents), not on the prompt row: the ask reads as a modal, not a
     /// status line lost beneath the pane.

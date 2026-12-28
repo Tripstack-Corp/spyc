@@ -42,18 +42,29 @@ fn texts(to: &Path) -> Vec<String> {
     vec![read("a.txt"), read("deep/b.txt")]
 }
 
-/// The `y` typed ahead is no answer; the one typed once it is drawn is.
+/// The `y` typed ahead is no answer, whether the list took it for a chord's first key or the
+/// question was up. Nor is the next while it may be the chord's second or a repeat. One
+/// typed later is.
 #[test]
 fn a_copy_asks_before_it_replaces() {
     let (dirs, to) = project();
     let mut spyc = asked(&dirs, b"cto\ry");
-    assert_eq!(texts(&to), ["old", "old"]);
     let from = spyc.text().len();
     spyc.type_keys(b"y");
+    assert_eq!(texts(&to), ["old", "old"]);
+    // A key every second and a half. One of them may come as the copy ends.
+    let mut looks = 0_u32;
     eventually("the copy is done", || {
-        a_frame_shows(&spyc.text(), from, "copied 1 item")
+        looks += 1;
+        let done = a_frame_shows(&spyc.text(), from, "copied 1 item");
+        if !done && looks & 31 == 0 {
+            spyc.type_keys(b"y");
+        }
+        done
     });
     assert_eq!(texts(&to), ["new", "new"]);
+    // `F12` is no key of spyc's: it ends the chord such a key began.
+    spyc.type_keys(b"\x1b[24~");
     spyc.quit_spyc();
 }
 

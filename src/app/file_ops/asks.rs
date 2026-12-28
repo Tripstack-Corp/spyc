@@ -8,8 +8,10 @@
 //! what it replaces is known on the loop, so that one is asked about before it starts.
 //!
 //! The question comes up only where the list has the keys, in the project it was asked
-//! in. Until then it waits, and nothing is copied. None of it is saved: a question that
-//! is open or waits as spyc ends is a no.
+//! in. Until then it waits, and nothing is copied. A chord half typed there doesn't keep it
+//! waiting: it is dropped, as nothing but the user's next key would end it. That key may
+//! have been typed for the chord, so it answers nothing (`unseen_ends`). None of it is
+//! saved: a question that is open or waits as spyc ends is a no.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -108,6 +110,8 @@ impl Drop for Held {
 pub struct Replacing {
     looks: Vec<Looking>,
     waiting: VecDeque<(ProjectId, Asks)>,
+    /// A chord half typed ended as the last came to wait, in this pass of the loop.
+    ended_a_chord: bool,
 }
 
 struct Looking {
@@ -279,7 +283,7 @@ impl App {
     /// The prompt row's line for a look that takes long, or for a question that waits.
     /// How to stop it comes first, where a long path can't push it off.
     pub(in crate::app) fn replacing_notice(&self) -> Option<String> {
-        let Replacing { looks, waiting } = &self.runtime.cooking.replacing;
+        let Replacing { looks, waiting, .. } = &self.runtime.cooking.replacing;
         let mut looks = looks.iter().rev();
         let look = looks.find(|look| look.project == self.state.active && look.count.is(LOOKING));
         if let Some(look) = look.filter(|_| self.view.cooking_frame.is_some()) {
@@ -293,14 +297,28 @@ impl App {
         Some(format!("{what} waits to ask: it would replace files"))
     }
 
-    /// Whether a key typed now is the list's, and starts something new there.
+    /// Whether a key typed now is the list's, but for a chord half typed: one begun in the
+    /// pane has the next key come here, and the pane keeps the screen.
     fn list_has_the_keys(&self) -> bool {
         let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
-        let sink = route_input(self.route_snapshot(), InputKind::Key(key));
+        let mut route = self.route_snapshot();
+        route.resolver_pending = false;
+        let sink = route_input(route, InputKind::Key(key));
         matches!(self.state.mode, Mode::Normal)
             && matches!(sink, InputSink::Resolver)
-            && !self.state.resolver.is_pending()
             && self.state.cur().opening.is_none()
+    }
+
+    /// Drop the chord or the count half typed in the list, with its popup and its timer.
+    /// Whether there was one.
+    fn drop_a_half_typed_chord(&mut self) -> bool {
+        // The graveyard's `dd` and `gg` are its own.
+        let in_graveyard = self.view.graveyard_pending_d.take().is_some()
+            | std::mem::take(&mut self.view.graveyard_pending_g);
+        let in_list = self.state.resolver.pending_display().is_some();
+        self.state.resolver.cancel();
+        self.clear_chord_hint();
+        in_graveyard || in_list
     }
 
     /// `Esc` or `^c` stops the last look started in this project: nothing is copied.
@@ -311,7 +329,10 @@ impl App {
             KeyCode::Char('c') => key.modifiers == KeyModifiers::CONTROL,
             _ => false,
         };
-        if !stops || self.runtime.cooking.replacing.looks.is_empty() || !self.list_has_the_keys() {
+        let looks = &self.runtime.cooking.replacing.looks;
+        // An `Esc` that ends a chord is the chord's.
+        let chord = self.state.resolver.is_pending();
+        if !stops || looks.is_empty() || chord || !self.list_has_the_keys() {
             return false;
         }
         let active = self.state.active;
@@ -333,7 +354,10 @@ impl App {
     /// again: nothing was done with it.
     pub(super) fn hold_question(&mut self, asks: Asks) {
         if let Some(picks) = &asks.picks {
+            let half_typed = |app: &Self| app.state.resolver.pending_display().is_some();
+            let before = half_typed(self);
             self.pick_again(picks);
+            self.runtime.cooking.replacing.ended_a_chord |= before && !half_typed(self);
         }
         if (self.state.in_background || !self.list_has_the_keys())
             && let Some(what) = self.named_file_op(&asks.op)
@@ -348,6 +372,8 @@ impl App {
     /// Ask the first question that waits in this project, where the list has the keys.
     /// Whether it asked.
     pub(in crate::app) fn offer_to_replace(&mut self) -> bool {
+        let replacing = &mut self.runtime.cooking.replacing;
+        let ended_a_chord = std::mem::take(&mut replacing.ended_a_chord);
         if self.runtime.cooking.replacing.waiting.is_empty() {
             return false;
         }
@@ -372,7 +398,13 @@ impl App {
         };
         let text = self.replace_question(&asks);
         let kind = PromptKind::ReplaceConfirm(active, Box::new(asks));
-        self.state.mode = Mode::Prompting(Prompt::simple(kind, text).answered_once_drawn());
+        let question = Prompt::simple(kind, text);
+        let chord = self.drop_a_half_typed_chord() || ended_a_chord;
+        self.state.mode = Mode::Prompting(if chord {
+            question.put_up_for_a_chord()
+        } else {
+            question.answered_once_drawn()
+        });
         true
     }
 

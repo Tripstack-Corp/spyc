@@ -314,7 +314,9 @@ Picks feed into file operations and shell commands, where they become
   The prompt row then says `counting (Esc stops it)`, and `Esc` or `^c` in the list stops
   it with nothing copied. The question waits while you type in the pane, a pager or
   another prompt, or are in another project, and nothing is copied until you answer. A key
-  you typed before it was drawn is no answer, and to leave spyc is a no. Your `y` is for
+  you typed before it was drawn is no answer, nor is the repeat of a key held down, and to
+  leave spyc is a no. Had you typed half a chord in the list, as the first `y` of `yy`, it
+  is dropped for the question, which then takes no key for half a second. Your `y` is for
   the files as they were when spyc looked: one that came or changed since is left as it
   is, and what was to go there is skipped, `1 not copied: src/a.txt (one came there since
   spyc looked)`. The next `c` asks about it.

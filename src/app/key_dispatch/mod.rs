@@ -67,6 +67,7 @@ impl App {
     /// A key as it arrives: what is done once for each, then what it does
     /// ([`Self::dispatch_key`]). One held for a folder arrives only here.
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        self.note_key(key);
         // A mouse text selection is a transient, pointer-made thing: the next
         // keyboard action retires it, the way a terminal's own selection clears when
         // you type. Both of these hold POSITIONS (list row indices, pane screen
