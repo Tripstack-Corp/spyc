@@ -671,6 +671,7 @@ struct AppGone;
 impl Drop for AppGone {
     fn drop(&mut self) {
         remote::ssh::hosts().end_all();
+        remote::address::end_all();
         // A copy still runs then, and the process ends under it.
         if std::thread::panicking() {
             fs::ops::end_running();

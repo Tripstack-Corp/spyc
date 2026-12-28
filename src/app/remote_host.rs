@@ -129,9 +129,11 @@ impl App {
         }
     }
 
-    /// End every remote host's connection, each by its own pid.
+    /// End every remote host's connection, each by its own pid, and every `ssh` that
+    /// is still being asked for an address.
     pub fn end_remote_hosts(&self) {
         crate::remote::ssh::hosts().end_all();
+        crate::remote::address::end_all();
     }
 }
 

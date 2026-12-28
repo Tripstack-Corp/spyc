@@ -5,14 +5,14 @@
 //! address of a connected one is its connection's own (`super::said`).
 //!
 //! `ssh -G` connects to nothing, though it runs what a `Match exec` in the user's
-//! configuration names, as every `ssh` does. It is ended at a limit of time, and so
-//! is the wait for a name: a look-up can't be ended, so its thread is left to
-//! finish, a few at most. Through a proxy or a jump host a name is looked up over
-//! there, so here it stays what `ssh` says.
+//! configuration names, as every `ssh` does. It is ended at a limit of time, or as
+//! spyc ends ([`end_all`]). The wait for a name has a limit too: a look-up can't be
+//! ended, so its thread is left to finish, a few at most. Through a proxy or a jump
+//! host a name is looked up over there, so here it stays what `ssh` says.
 
 use std::net::{IpAddr, ToSocketAddrs as _};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -120,13 +120,14 @@ fn configured(ssh: &Ssh, alias: &str, wait: Duration) -> Option<String> {
         .args(["-G", alias])
         .stdout(theirs)
         .stderr(Stdio::null());
+    let _counted = Asking::one_more()?;
     // A master's place, so that a signal that ends spyc ends this too.
     let place = Place::take().ok()?;
     place.signals_as_before(&mut command);
     let child = crate::fork_lock::forking(|| command.spawn()).ok()?;
     let asking = place.lead(child);
     let until = Instant::now() + wait;
-    while asking.alive() && Instant::now() < until {
+    while asking.alive() && Instant::now() < until && !ENDING.load(Ordering::SeqCst) {
         std::thread::sleep(POLL);
     }
     let answered = !asking.alive();
@@ -136,6 +137,43 @@ fn configured(ssh: &Ssh, alias: &str, wait: Duration) -> Option<String> {
     }
     let said = crate::child_io::written(&mut out, MOST).ok()?;
     Some(String::from_utf8_lossy(&said).into_owned())
+}
+
+/// Set as spyc ends: no `ssh -G` starts after it, and those that run are ended.
+static ENDING: AtomicBool = AtomicBool::new(false);
+/// How many `ssh -G` run or are about to.
+static ASKING: AtomicUsize = AtomicUsize::new(0);
+/// How long spyc's end waits for them: longer than one that won't go is given
+/// before it is killed (`own_session`).
+const END_WAIT: Duration = Duration::from_secs(3);
+
+/// End every `ssh -G` that still runs, with what it runs, as spyc ends. The worker
+/// that asked ends each.
+pub fn end_all() {
+    ENDING.store(true, Ordering::SeqCst);
+    let until = Instant::now() + END_WAIT;
+    while ASKING.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+        std::thread::sleep(POLL);
+    }
+}
+
+/// One counted in [`ASKING`], until this drops.
+struct Asking;
+
+impl Asking {
+    /// `None` once spyc is ending. Counted before that is looked at, as
+    /// [`end_all`] looks at the count once it is set: one of the two sees the other.
+    fn one_more() -> Option<Self> {
+        ASKING.fetch_add(1, Ordering::SeqCst);
+        let counted = Self;
+        (!ENDING.load(Ordering::SeqCst)).then_some(counted)
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// A look-up under way, until this drops.
