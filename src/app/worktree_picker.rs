@@ -171,15 +171,16 @@ impl WorktreeList {
 
     /// Take in what a walk said.
     fn hear(&mut self, said: Said) {
-        let (path, updated) = match said {
-            Said::Updated(path, at) => (path, Updated::Known(at)),
-            Said::Stopped(path) => (path, Updated::Unknown),
+        let (git_dir, updated) = match said {
+            Said::Updated(git_dir, at) => (git_dir, Updated::Known(at)),
+            Said::Stopped(git_dir) => (git_dir, Updated::Unknown),
             Said::Settled => {
                 self.settled = true;
                 return;
             }
         };
-        if let Some(at) = self.position(&path) {
+        let is_it = |row: &Row| row.wt.git_dir == git_dir;
+        if let Some(at) = self.rows.iter().position(is_it) {
             self.rows[at].updated = updated;
         }
     }
@@ -436,7 +437,9 @@ impl App {
         let say = move |said| {
             let _ = times.send(WorktreeTime { seq, project, said });
         };
-        match reads.dating.start(list.trees(), say) {
+        // git's first entry is the repository's own.
+        let repo = list.rows.first().map(|row| row.wt.git_dir.clone());
+        match reads.dating.start(repo.unwrap_or_default(), list.trees(), say) {
             Ok(dating) => list.dating = Some(dating),
             Err(e) => {
                 for row in &mut list.rows {

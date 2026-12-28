@@ -4,22 +4,27 @@
 //!
 //! No system call says that a disk won't answer, so a walk that has come to
 //! nothing new for [`QUIET`] gives up its place, not its thread: another
-//! begins beside it, up to [`MOST`] threads in all, over every list one
-//! [`Dating`] was given. The clock decides only that. A walk's time is said
+//! begins beside it. The clock decides only that. A walk's time is said
 //! whenever it ends, however late.
+//!
+//! Each repository has a share of its own, [`AT_ONCE`] and [`MOST`], over
+//! every list of it one [`Dating`] was given, so a silent disk under one keeps
+//! no other waiting. Within it, once a walk is quiet, the folder with the fewest
+//! walks goes first: the trees beside a quiet one are likely on its disk.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::last_updated::last_updated_while;
 
-/// How many trees are walked at once while each walk goes on.
+/// How many trees of a repository are walked at once while each walk goes on.
 const AT_ONCE: usize = 4;
 
-/// The most threads that walk, those a silent disk holds included.
+/// The most threads that walk the trees of one repository, those a silent disk
+/// holds included.
 pub const MOST: usize = 16;
 
 /// How long a walk comes to nothing new before another may begin beside it.
@@ -29,16 +34,17 @@ const QUIET: Duration = Duration::from_millis(500);
 #[derive(Clone)]
 pub struct Tree {
     pub path: PathBuf,
-    /// Its own git dir, read with it.
+    /// Its own git dir, read with it, which it is known by: git may have two
+    /// records of one folder.
     pub git_dir: PathBuf,
 }
 
 /// What a list being dated is told, from the threads that walk.
 pub enum Said {
-    /// When the tree at this path was last updated, as
+    /// When the tree of this git dir was last updated, as
     /// [`super::last_updated::last_updated`] has it.
     Updated(PathBuf, Option<SystemTime>),
-    /// The walk of the tree at this path stopped, and nothing is known.
+    /// The walk of the tree of this git dir stopped, and nothing is known.
     Stopped(PathBuf),
     /// Every tree is dated, or waits on a disk that doesn't answer.
     Settled,
@@ -62,6 +68,8 @@ impl Drop for Wanted {
 }
 
 struct List {
+    /// The repository of its trees, which shares the threads that walk them.
+    repo: PathBuf,
     wanted: AtomicBool,
     say: Box<dyn Fn(Said) + Send + Sync>,
 }
@@ -109,25 +117,42 @@ struct Walk {
 }
 
 impl State {
-    /// How many walks go on finding files.
-    fn going(&self) -> usize {
-        self.walks.iter().filter(|walk| !walk.quiet).count()
+    /// The walks of `repo`'s trees, those of a list since closed included.
+    fn of<'a>(&'a self, repo: &'a Path) -> impl Iterator<Item = &'a Walk> {
+        self.walks.iter().filter(move |walk| walk.list.repo == repo)
     }
 
-    /// The tree to walk next, if one may be now. Those beside a quiet one come
-    /// last, since they are likely on its disk.
+    /// How many walks of `repo`'s trees go on finding files.
+    fn going(&self, repo: &Path) -> usize {
+        self.of(repo).filter(|walk| !walk.quiet).count()
+    }
+
+    fn any_going(&self) -> bool {
+        self.walks.iter().any(|walk| !walk.quiet)
+    }
+
+    /// Whether another tree of `repo` may be walked now.
+    fn has_room(&self, repo: &Path) -> bool {
+        self.going(repo) < AT_ONCE && self.of(repo).count() < MOST
+    }
+
+    /// How many walks to let go before `tree` of `repo`: those in its folder,
+    /// once any in `repo` is quiet.
+    fn after(&self, tree: &Tree, repo: &Path) -> usize {
+        if !self.of(repo).any(|walk| walk.quiet) {
+            return 0;
+        }
+        let beside = |walk: &&Walk| walk.path.parent() == tree.path.parent();
+        self.of(repo).filter(beside).count()
+    }
+
+    /// The tree to walk next, if one may be now.
     fn next(&mut self) -> Option<(Tree, Arc<List>)> {
         self.queue.retain(|(_, list)| list.is_wanted());
-        if self.going() >= AT_ONCE || self.walks.len() >= MOST {
-            return None;
-        }
         let free = |tree: &Tree| self.walks.iter().all(|walk| walk.path != tree.path);
-        let beside_quiet = |tree: &Tree| {
-            let mut quiet = self.walks.iter().filter(|walk| walk.quiet);
-            quiet.any(|walk| walk.path.parent() == tree.path.parent())
-        };
-        let find = |may: &dyn Fn(&Tree) -> bool| self.queue.iter().position(|(tree, _)| may(tree));
-        let at = find(&|tree| free(tree) && !beside_quiet(tree)).or_else(|| find(&free))?;
+        let may = self.queue.iter().enumerate();
+        let may = may.filter(|(_, (tree, list))| self.has_room(&list.repo) && free(tree));
+        let (at, _) = may.min_by_key(|(_, (tree, list))| self.after(tree, &list.repo))?;
         self.queue.remove(at)
     }
 
@@ -143,13 +168,12 @@ impl State {
     /// Take the lists to tell [`Said::Settled`]: those with no walk that goes
     /// on, and no tree that one going on may yet make room for.
     fn take_settled(&mut self) -> Vec<Arc<List>> {
-        let going = self.going() > 0;
         let (walks, queue) = (&self.walks, &self.queue);
         let settled = self.unsettled.extract_if(.., |list| {
-            let walked = walks
-                .iter()
-                .any(|walk| !walk.quiet && Arc::ptr_eq(&walk.list, list));
-            let queued = going && queue.iter().any(|(_, of)| Arc::ptr_eq(of, list));
+            let mut going = walks.iter().filter(|walk| !walk.quiet);
+            let walked = going.clone().any(|walk| Arc::ptr_eq(&walk.list, list));
+            let queued = going.any(|walk| walk.list.repo == list.repo)
+                && queue.iter().any(|(_, of)| Arc::ptr_eq(of, list));
             !walked && !queued
         });
         settled.filter(|list| list.is_wanted()).collect()
@@ -157,15 +181,17 @@ impl State {
 }
 
 impl Dating {
-    /// Date `trees`, in that order, telling `say` each time from the threads
-    /// that walk, until what this returns is dropped. The error is why no
+    /// Date `trees`, all of the repository `repo`, in that order, telling `say`
+    /// each time from the threads that walk, until what this returns is dropped. The error is why no
     /// thread could be had.
     pub fn start(
         &self,
+        repo: PathBuf,
         trees: Vec<Tree>,
         say: impl Fn(Said) + Send + Sync + 'static,
     ) -> std::io::Result<Wanted> {
         let list = Arc::new(List {
+            repo,
             wanted: AtomicBool::new(true),
             say: Box::new(say),
         });
@@ -207,7 +233,7 @@ fn manage(shared: &Arc<Shared>) {
             state = shared.lock();
             continue;
         }
-        if state.going() > 0 {
+        if state.any_going() {
             let left = look_at.saturating_duration_since(Instant::now());
             let waited = shared.changed.wait_timeout(state, left);
             state = waited.unwrap_or_else(PoisonError::into_inner).0;
@@ -266,7 +292,7 @@ fn walk(shared: &Shared, tree: &Tree, list: &List, seen: &AtomicUsize) {
     });
     walking.done = true;
     if list.is_wanted() {
-        (list.say)(Said::Updated(tree.path.clone(), updated));
+        (list.say)(Said::Updated(tree.git_dir.clone(), updated));
     }
 }
 
@@ -281,7 +307,7 @@ struct Walking<'a> {
 impl Drop for Walking<'_> {
     fn drop(&mut self) {
         if !self.done && self.list.is_wanted() {
-            (self.list.say)(Said::Stopped(self.tree.path.clone()));
+            (self.list.say)(Said::Stopped(self.tree.git_dir.clone()));
         }
         let mut state = self.shared.lock();
         state.walks.retain(|walk| walk.path != self.tree.path);
@@ -296,7 +322,7 @@ mod tests {
     use std::sync::mpsc;
 
     /// `n` trees of one file each, in `root`.
-    fn trees(root: &std::path::Path, n: usize) -> Vec<Tree> {
+    fn trees(root: &Path, n: usize) -> Vec<Tree> {
         (0..n)
             .map(|i| {
                 let path = root.join(format!("t{i}"));
@@ -319,7 +345,7 @@ mod tests {
         let most = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&most);
         let wanted = dating
-            .start(trees(tmp.path(), 100), move |said| {
+            .start("repo".into(), trees(tmp.path(), 100), move |said| {
                 seen.fetch_max(shared.lock().walks.len(), Ordering::Relaxed);
                 let _ = tx.send(said);
             })
@@ -349,12 +375,71 @@ mod tests {
         drop(wanted);
     }
 
+    /// A walk of the tree at `path`, for a list of `repo`.
+    fn walk_of(repo: &str, path: &str, quiet: bool) -> Walk {
+        Walk {
+            path: path.into(),
+            list: list_of(repo),
+            seen: Arc::default(),
+            had_seen: None,
+            quiet,
+        }
+    }
+
+    fn list_of(repo: &str) -> Arc<List> {
+        Arc::new(List {
+            repo: repo.into(),
+            wanted: AtomicBool::new(true),
+            say: Box::new(|_| ()),
+        })
+    }
+
+    /// The path of the tree walked next, with `walks` under way and `queue`
+    /// waiting, each `(repository, path)`.
+    fn next_of(walks: Vec<Walk>, queue: &[(&str, &str)]) -> Option<PathBuf> {
+        let tree = |path: &str| Tree {
+            path: path.into(),
+            git_dir: PathBuf::from(path).join(".git"),
+        };
+        let queue = queue.iter().map(|(repo, path)| (tree(path), list_of(repo)));
+        let mut state = State {
+            queue: queue.collect(),
+            walks,
+            ..State::default()
+        };
+        state.next().map(|(tree, _)| tree.path)
+    }
+
+    /// A repository with all its threads held keeps none of another's waiting,
+    /// and one whose walks go on takes no more than its own.
+    #[test]
+    fn each_repository_has_a_share_of_its_own() {
+        let held = || (0..MOST).map(|i| walk_of("a", &format!("/a/{i}"), true));
+        assert_eq!(next_of(held().collect(), &[("a", "/x/t")]), None);
+        let queue = [("a", "/x/t"), ("b", "/b/t")];
+        assert_eq!(next_of(held().collect(), &queue), Some("/b/t".into()));
+        let busy = (0..AT_ONCE).map(|i| walk_of("a", &format!("/a/{i}"), false));
+        assert_eq!(next_of(busy.collect(), &queue), Some("/b/t".into()));
+    }
+
+    /// From the top while each walk goes on. Once one is quiet the folder with
+    /// the fewest walks is next, those not yet quiet counted.
+    #[test]
+    fn a_folder_beside_a_quiet_walk_comes_last() {
+        let queue = [("a", "/a/2"), ("a", "/b/2"), ("a", "/c/1")];
+        let going = vec![walk_of("a", "/a/1", false)];
+        assert_eq!(next_of(going, &queue), Some("/a/2".into()));
+        let one_quiet = vec![walk_of("a", "/a/1", true), walk_of("a", "/b/1", false)];
+        assert_eq!(next_of(one_quiet, &queue), Some("/c/1".into()));
+    }
+
     /// A walk that panics is told as stopped, and leaves its place.
     #[test]
     fn a_walk_cut_short_is_told_as_stopped() {
         let (tx, rx) = mpsc::channel();
         let shared = Shared::default();
         let list = Arc::new(List {
+            repo: "/r".into(),
             wanted: AtomicBool::new(true),
             say: Box::new(move |said| tx.send(said).unwrap()),
         });
@@ -375,7 +460,7 @@ mod tests {
             list: &list,
             done: false,
         });
-        assert!(matches!(rx.recv().unwrap(), Said::Stopped(path) if path == tree.path));
+        assert!(matches!(rx.recv().unwrap(), Said::Stopped(of) if of == tree.git_dir));
         assert!(shared.lock().walks.is_empty());
     }
 }
