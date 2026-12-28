@@ -7,15 +7,23 @@
 //! nothing, and the user goes elsewhere, where a `y` of theirs mustn't be a yes. [`answers`]
 //! is the whole of that rule.
 //!
-//! A no that isn't only an answer then does its own work, so that what follows a `:` or a
-//! `^a` isn't read as keys of the list's. If it is the second key of a chord, whose first was
-//! typed in the list or left out here, it does what the chord does ([`OnceStill::goes_on`]).
+//! Once the hands were still, the user has seen the question, and a no does nothing more. But
+//! one that begins something longer goes on with it, so that what follows a `:` or a `^a` isn't
+//! read as keys of the list's.
+//!
+//! Until then the user is still at what they were typing in the list, and a no does its own
+//! work there too. If it is the second key of a chord, whose first was typed in the list or
+//! left out here, it does what the chord does. But it never takes something of the user's away
+//! ([`Does::ThrowsAway`]): what they had picked was put back, and may not be what they meant.
+//! [`OnceStill::goes_on`] is that rule.
 
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::keymap::{Action, Resolver, ResolverOutcome, UserKeymap};
+use crate::app::View;
+use crate::app::util::is_spyc_meta_when_pane_focused;
+use crate::keymap::{Action, BoundAction, Resolver, ResolverOutcome, UserKeymap};
 
 /// How long no key may have come before one is an answer. Someone who types on sends the next
 /// key sooner, and it is about what it takes to see the question and read it.
@@ -95,6 +103,58 @@ fn is_of_chord(key: &KeyEvent, chord: &Resolver, keymap: &UserKeymap) -> bool {
         )
 }
 
+/// What a key does where the question came up, as far as a no goes on with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Does {
+    /// It opens a prompt of the list's, begins a chord for elsewhere or detaches.
+    BeginsMore,
+    /// It removes, purges, empties or moves, or may.
+    ThrowsAway,
+    Else,
+}
+
+/// What `action` does.
+const fn does_action(action: &Action) -> Does {
+    match action {
+        Action::CommandPrompt | Action::SearchPrompt | Action::LimitPrompt | Action::Detach => {
+            Does::BeginsMore
+        }
+        action if action.throws_away() => Does::ThrowsAway,
+        _ => Does::Else,
+    }
+}
+
+/// What `key` does in `view` after `chord`. As in `App::view_key`, the inventory and the
+/// graveyard take their own keys first, but no key of a chord.
+fn does(key: &KeyEvent, view: View, chord: &Resolver, keymap: &UserKeymap) -> Does {
+    let is_the_views = !is_spyc_meta_when_pane_focused(*key, chord.is_pending(), true);
+    let is_bare = !(key.modifiers).intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+    match (view, key.code) {
+        (View::Graveyard, KeyCode::Char('?') | KeyCode::F(1)) if is_the_views => {
+            return Does::Else;
+        }
+        // Any other that can be a no restores, purges or does nothing.
+        (View::Graveyard, _) if is_the_views => return Does::ThrowsAway,
+        (View::Inventory, KeyCode::Char('x' | 'd' | 'p')) if is_the_views && is_bare => {
+            return Does::ThrowsAway;
+        }
+        // They tag.
+        (View::Inventory, KeyCode::Char(' ' | 't')) if is_the_views && is_bare => {
+            return Does::Else;
+        }
+        _ => {}
+    }
+    let mut chord = chord.clone();
+    match chord.feed(*key, keymap) {
+        ResolverOutcome::Action(action) | ResolverOutcome::User(BoundAction::Plain(action)) => {
+            does_action(&action)
+        }
+        ResolverOutcome::User(bound) if bound.may_throw_away() => Does::ThrowsAway,
+        ResolverOutcome::Pending if chord.is_for_elsewhere() => Does::BeginsMore,
+        _ => Does::Else,
+    }
+}
+
 /// From when on a key answers a question first shown at `first_frame`, with `last` the last
 /// key typed. `None` before that frame.
 fn answered_from(first_frame: Option<Instant>, last: Option<TypedKey>) -> Option<Instant> {
@@ -127,8 +187,6 @@ pub struct OnceStill {
     over: Option<(Instant, u64)>,
     /// The chord half typed, in the list before the question came or in keys it left out.
     chord: Resolver,
-    /// The question left a key out, so `chord` is of such keys.
-    left_out: bool,
 }
 
 impl OnceStill {
@@ -192,34 +250,31 @@ impl OnceStill {
     /// `key` is left out. It may still be the first of a chord.
     pub fn leave_out(&mut self, key: &KeyEvent, keymap: &UserKeymap) {
         self.chord.feed(*key, keymap);
-        self.left_out = true;
     }
 
-    /// `key`, taken for a no, does its own work now: with which chord half typed before it.
-    /// `None` when it is only an answer.
-    ///
-    /// Once the hands were still, a key that was left out begins no chord: a `y` among them
-    /// may have been meant for a yes. Nor does a key that no chord goes on with end one.
+    /// `key`, taken for a no in `view`, does its own work now: with which chord half typed
+    /// before it. `None` when it is only an answer.
     pub fn goes_on(
         &self,
         key: &KeyEvent,
         handled: u64,
         before: Option<TypedKey>,
+        view: View,
         keymap: &UserKeymap,
     ) -> Option<Resolver> {
-        let still = self.were_still(handled, before);
+        if self.were_still(handled, before) {
+            // A chord half typed before the question was read has ended.
+            let anew = Resolver::new();
+            let begins = does(key, view, &anew, keymap) == Does::BeginsMore;
+            return (begins && !only_answers(key)).then_some(anew);
+        }
         let mut chord = self.chord.clone();
-        if still && self.left_out {
-            chord.cancel();
-        }
         let of_chord = is_of_chord(key, &chord, keymap);
-        if only_answers(key) {
-            return (of_chord && !still).then_some(chord);
-        }
-        if !of_chord && (still || opens_a_prompt(key)) {
+        if !of_chord && opens_a_prompt(key) {
             chord.cancel();
         }
-        Some(chord)
+        let is_more = of_chord || !only_answers(key);
+        (is_more && does(key, view, &chord, keymap) != Does::ThrowsAway).then_some(chord)
     }
 }
 
@@ -341,7 +396,7 @@ mod tests {
 
     /// Each row: the key typed in the list before the question, the one it left out, the key
     /// that is a no, and the chord that one goes on with, at once and once the hands were
-    /// still. `None` where it does nothing more.
+    /// still, when it has ended. `None` where the key does nothing more.
     #[test]
     fn a_no_goes_on_with_the_chord_before_it() {
         let keymap = UserKeymap::default();
@@ -352,23 +407,21 @@ mod tests {
             (None, None, ctrl('a'), Some(None), Some(None)),
             (None, None, c('n'), None, None),
             (None, None, plain(KeyCode::Esc), None, None),
-            (
-                Some(ctrl('a')),
-                None,
-                c('j'),
-                Some(Some("^a-")),
-                Some(Some("^a-")),
-            ),
-            // `^a n` is the next tab, and an `n` once the question is read a no.
+            // `^a n` is the next tab, and once the question is read both are only a no.
+            (Some(ctrl('a')), None, c('j'), Some(Some("^a-")), None),
             (Some(ctrl('a')), None, c('n'), Some(Some("^a-")), None),
             (Some(ctrl('a')), None, c(':'), Some(None), Some(None)),
             // `dp` does nothing, and `p` alone puts files down.
-            (Some(c('d')), None, c('p'), Some(Some("d-")), Some(None)),
-            (None, Some(c('y')), c('p'), Some(Some("y-")), Some(None)),
+            (Some(c('d')), None, c('p'), Some(Some("d-")), None),
+            (None, Some(c('y')), c('p'), Some(Some("y-")), None),
             (None, Some(c('y')), c(':'), Some(None), Some(None)),
-            (None, Some(c('g')), c('d'), Some(Some("g-")), Some(None)),
+            (None, Some(c('g')), c('d'), Some(Some("g-")), None),
             // The key left out ended the chord.
-            (Some(c('g')), Some(c('g')), c('d'), Some(None), Some(None)),
+            (Some(c('g')), Some(c('g')), c('d'), Some(None), None),
+            // `dd` removes, `^a x` closes a tab, and `z` empties the inventory.
+            (Some(c('d')), None, c('d'), None, None),
+            (Some(ctrl('a')), None, c('x'), None, None),
+            (None, None, c('z'), None, None),
         ] {
             for (is_still, expected) in [(false, at_once), (true, later)] {
                 let mut chord = Resolver::new();
@@ -386,10 +439,75 @@ mod tests {
                 }
                 let how = format!("{ahead:?}, {left_out:?}, {key:?}, still: {is_still}");
                 assert!(question.takes(&key, 2, None, &keymap), "{how}");
-                let goes_on = question.goes_on(&key, 2, None, &keymap);
+                let goes_on = question.goes_on(&key, 2, None, View::Dir, &keymap);
                 let shown = goes_on.map(|chord| chord.pending_display());
                 let expected = expected.map(|chord: Option<&str>| chord.map(str::to_owned));
                 assert_eq!(shown, expected, "{how}");
+            }
+        }
+    }
+
+    /// The keys that do `what` in `view` after `ahead`, of every key a terminal sends, bare
+    /// and with `Ctrl`, but those that are only answers.
+    fn that(what: Does, view: View, ahead: Option<KeyEvent>) -> String {
+        let keymap = UserKeymap::default();
+        let mut chord = Resolver::new();
+        if let Some(ahead) = ahead {
+            chord.feed(ahead, &keymap);
+        }
+        let named = [
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Backspace,
+            KeyCode::Delete,
+            KeyCode::Insert,
+            KeyCode::Home,
+            KeyCode::End,
+        ];
+        let bare = (' '..='~').map(KeyCode::Char).chain(named);
+        let bare = bare.chain((1..=12).map(KeyCode::F)).map(plain);
+        let every = bare.chain(('a'..='z').chain(['\\']).map(ctrl));
+        let keys = every.filter(|key| !only_answers(key));
+        keys.filter(|key| does(key, view, &chord, &keymap) == what)
+            .map(|key| match (key.code, key.modifiers.is_empty()) {
+                (KeyCode::Char(c), true) => c.to_string(),
+                (KeyCode::Char(c), false) => format!("^{c}"),
+                (code, _) => format!("{code:?}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Over the whole default keymap: what a no never does, and what it goes on with though
+    /// the question was read.
+    #[test]
+    fn what_each_key_of_a_view_does_to_a_no() {
+        let (list, inventory, graveyard) = (View::Dir, View::Inventory, View::Graveyard);
+        for (what, view, expected) in [
+            (Does::ThrowsAway, list, "M R Y p z"),
+            (Does::ThrowsAway, inventory, "M R Y d p x z"),
+            // The first is `Space`.
+            (Does::BeginsMore, list, "  / : = ^a ^d ^w"),
+            (Does::BeginsMore, inventory, "/ : = ^a ^d ^w"),
+            (Does::BeginsMore, graveyard, "^a ^w"),
+            // All else there throws away, or does nothing.
+            (Does::Else, graveyard, "? F(1) F(10) ^\\"),
+        ] {
+            assert_eq!(that(what, view, None), expected, "{what:?}, {view:?}");
+        }
+        let c = |c| plain(KeyCode::Char(c));
+        for view in [list, inventory, graveyard] {
+            for (ahead, expected) in [
+                (ctrl('a'), "K R X x ^x"),
+                (c(' '), "x ^x"),
+                (c('d'), "d"),
+                (c('W'), "D d"),
+                (c('H'), "X x"),
+                (c('g'), ""),
+                (c('y'), ""),
+            ] {
+                let shown = that(Does::ThrowsAway, view, Some(ahead));
+                assert_eq!(shown, expected, "{view:?} after {ahead:?}");
             }
         }
     }

@@ -216,7 +216,8 @@ fn a_chord_goes_on_under_the_next_question_until_that_is_read() {
             on.keys("j");
             assert_eq!(question(on), None, "late: {late}");
             assert_eq!(on.app.state.pane_focused(), !late, "late: {late}");
-            assert_eq!(on.said(), "nothing copied", "late: {late}");
+            let said = on.said();
+            assert!(said.starts_with("nothing copied"), "late: {late}: {said}");
             assert_eq!(read(to.join("z.txt")), "old z");
         });
     }

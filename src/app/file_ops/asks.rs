@@ -568,7 +568,7 @@ impl App {
     }
 
     /// The answer: `y` replaces them, anything else leaves everything as it is, and may then
-    /// do its own work.
+    /// do its own work ([`super::still`]).
     pub(in crate::app) fn handle_replace_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let prev = std::mem::replace(&mut self.state.mode, Mode::Normal);
         let Mode::Prompting(Prompt {
@@ -588,7 +588,8 @@ impl App {
             };
             let (handled, before) = (self.runtime.inputs_handled, self.view.last_keys.before);
             let keymap = &self.state.active_project().user_keymap;
-            return match still.goes_on(&key, handled, before, keymap) {
+            let view = self.state.cur().view;
+            return match still.goes_on(&key, handled, before, view, keymap) {
                 Some(chord) => self.go_on_from_a_no(key, chord, done),
                 None => Vec::new(),
             };

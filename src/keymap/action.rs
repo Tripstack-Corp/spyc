@@ -4,6 +4,7 @@
 
 mod names;
 mod project;
+mod throws_away;
 
 pub use names::action_from_name;
 pub use project::ProjectAction;
