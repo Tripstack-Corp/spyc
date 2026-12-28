@@ -237,10 +237,10 @@ fn a_claude_left_outside_its_conversation_may_be_nothing_worse() {
     assert_eq!(beside, "one program");
 }
 
-/// A line typed at a tab still starting goes nowhere, and is said to: the upgrade
-/// after it has nothing to ask about it.
+/// A line typed at a tab still starting is held, so an upgrade asks about it; with
+/// a task in front, which has the keys, the answer goes once that is put back.
 #[test]
-fn an_upgrade_asks_nothing_about_a_line_a_starting_tab_dropped() {
+fn an_upgrade_asks_about_a_line_a_starting_tab_holds_behind_a_task() {
     holds(&[Open, ToTask, Upgrade, Hold, OpenStubborn, Type, Fg, Upgrade]);
 }
 

@@ -162,11 +162,21 @@ pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
 /// only whole lines, and any of those can be all that is counted of a full
 /// terminal. `None` when it can't be read.
 fn in_terminal(program: JarProcess) -> Option<u64> {
-    use rustix::termios::{LocalModes, tcgetattr};
     let tty = terminal_of(program.pid)?;
-    let by_the_line = tcgetattr(&tty).is_ok_and(|t| t.local_modes.contains(LocalModes::ICANON));
+    let by_the_line = by_the_line(&tty);
     let held = rustix::io::ioctl_fionread(&tty).ok()?;
     Some(if held > LOW || by_the_line { held } else { 0 })
+}
+
+fn by_the_line(tty: &std::fs::File) -> bool {
+    use rustix::termios::{LocalModes, tcgetattr};
+    tcgetattr(tty).is_ok_and(|t| t.local_modes.contains(LocalModes::ICANON))
+}
+
+/// Whether the terminal `pid` runs on hands it whole lines; not when it can't be
+/// read.
+pub fn reads_by_the_line(pid: u32) -> bool {
+    terminal_of(pid).is_some_and(|tty| by_the_line(&tty))
 }
 
 /// The terminal `pid` runs on, opened again, never as spyc's own.

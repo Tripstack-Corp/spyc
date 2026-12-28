@@ -138,8 +138,8 @@ impl World {
             self.line(&word)
         };
         let slot = &mut self.slots[front.slot];
-        // Keys typed at a tab that starts are dropped (`pane_starts`), but for
-        // one this spyc had and takes back, which are held for it.
+        // Held for the program that starts, if one does; for one this spyc had
+        // and takes back, it is there to read them.
         let start = slot.starts().len();
         let starts = front.starting && (!slot.landed || slot.may > start || slot.runs().is_none());
         slot.typed.push(Typed {
@@ -150,7 +150,7 @@ impl World {
                 Owed::Read
             },
             start,
-            on_its_way: !front.starting,
+            on_its_way: true,
         });
     }
 
@@ -205,7 +205,9 @@ impl World {
         if !matches!(app.state.mode, Mode::Prompting(_)) {
             return false;
         }
-        // The pager a finished task is read in keeps its keys.
+        // A task in front has the keys till `^z`, and the pager a finished one
+        // is read in keeps them.
+        app.background_capture();
         app.clear_pager();
         // Read once a frame has shown the question.
         let read = app.runtime.inputs_read.load(Ordering::SeqCst);

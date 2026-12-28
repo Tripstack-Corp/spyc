@@ -128,14 +128,14 @@ impl App {
         for entry in entries.filter(|e| !e.pane.starting()) {
             match entry.info.pending_resume_send.take() {
                 Some(PendingResumeSend::Text { sid, after }) if now >= after => {
-                    let _ = entry.pane.send_bytes(format!("/resume {sid}").as_bytes());
+                    let _ = entry.pane.send_ahead(format!("/resume {sid}").as_bytes());
                     entry.info.pending_resume_send = Some(PendingResumeSend::Enter {
                         sid,
                         after: now + RESTORE_RESUME_ENTER_DELAY,
                     });
                 }
                 Some(PendingResumeSend::Enter { sid, after }) if now >= after => {
-                    let _ = entry.pane.send_bytes(b"\r");
+                    let _ = entry.pane.send_ahead(b"\r");
                     entry.info.pending_resume_send = Some(PendingResumeSend::Verify {
                         sid,
                         after: now + RESTORE_RESUME_VERIFY_DELAY,
@@ -149,7 +149,7 @@ impl App {
                 }) if now >= after => {
                     let tail = entry.pane.recent_lines(RESTORE_RESUME_VERIFY_TAIL);
                     if resume_still_unsubmitted(&tail, &sid) && retries_left > 0 {
-                        let _ = entry.pane.send_bytes(b"\r");
+                        let _ = entry.pane.send_ahead(b"\r");
                         entry.info.pending_resume_send = Some(PendingResumeSend::Verify {
                             sid,
                             after: now + RESTORE_RESUME_VERIFY_DELAY,
@@ -165,6 +165,8 @@ impl App {
                     entry.info.pending_resume_send = other;
                 }
             }
+            let resuming = entry.info.pending_resume_send.is_some();
+            entry.pane.set_resuming(resuming);
         }
     }
 

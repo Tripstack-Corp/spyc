@@ -18,7 +18,7 @@ are about a tab in a jar on this machine.
 |---|---|---|---|
 | 1 | Kept, unopened | no tab; session info (`Space s`) names it | `SavedTab::unopened`, held as a `DeferredTab` |
 | 2 | Not started | `[not started]` and why | a stand-in ended as `Lost::Unstarted`: held for its prompt (`held_for_its_prompt`), held by a copy of its session (`copy_of`), or its start ran nothing |
-| 3 | Starting | "Starting this tab's jar…" | `Pane::starting`, no jar named |
+| 3 | Starting | "Starting this tab's jar…", and `[input held]` once something is typed | `Pane::starting`, no jar named |
 | 4 | Running | its agent's dot | a jar that answers, no exit |
 | 5 | Not answering | `[not answering]` | 4, and `PtyHost::jar_silent` |
 | 6 | Stopped by `^z` | 💤 | 4, and `TabInfo::suspended` |
@@ -75,7 +75,7 @@ press. "Silent" means that no question comes first.
   terminal and in the event log which `/resume` to type
   (`session_restore/resumes.rs`).
 - **Input a program hasn't read** makes `^d` and `:upgrade` ask first
-  (`App::unread_input`), what spyc holds for a tab in 7 included.
+  (`App::unread_input`), what spyc holds for a tab in 3, 7 or 8 included.
 - **A `^d` or `:upgrade` that waits** (`app/detach/start_wait.rs`) gives up
   after 60 s, or at `Esc` or `^c`. A closed tab's start is waited for too.
 - **`:detach project`, `:detach tab` and `:attach`** let a tab go as `^d`
@@ -165,10 +165,20 @@ refused.
 - **An ended tab starts again after a quit, and not after a handover.** A quit
   is followed by a session started again. A handover is one session going on,
   and would run a finished command a second time.
-- **Keys typed into 3 are dropped, and into 7 are kept.** In 7 they were typed
-  for a program that is there, and they go to it once the tab is back. In 3
-  they would reach a program that has since drawn a prompt they weren't typed
-  for.
+- **Keys typed into 3, 7 and 8 are held for the tab's program**, and go to it
+  once it is there, in order and once (`pane::send`). In 7 they were typed for
+  a program that runs. In 3 and 8 they wait on after the tab lands, until the
+  program says how it wants its input, a `/resume` spyc still has to type has
+  gone, or the wait ends (`pane::early`). Lines pasted at a shell or an agent
+  never go by that end, only marked or by `^a >` (`pane::held_paste`), and a due
+  `/resume` goes before all of it. `^c` there drops what was typed
+  before it and goes on to the program. A start that starts nothing, `^a x`,
+  `^a R` and a program that ends without them drop them, and spyc says how
+  many (`pane_starts::typed`). A start spyc makes again itself, without a jar,
+  keeps them. When the link to a remote tab drops first, they count as input
+  that didn't get there. No save carries them.
+- **The other states without a program hold nothing.** What is typed at 2 or
+  11 to 14 was typed at what spyc says there, not at a program to come.
 - **The save doesn't say that a program is stopped.** The jar is told before
   the signal goes, and a spyc that takes the tab back asks the jar, then the
   program itself (`App::settle_stopped_programs`).

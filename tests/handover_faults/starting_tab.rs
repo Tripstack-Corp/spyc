@@ -28,7 +28,7 @@ fn tabs_started(world: &World, pid: i32) -> usize {
 
 /// `tabs` tabs of `a`'s, spyc `pid`, have landed, their programs in their jars.
 /// A program runs before its tab lands: until then what is typed into the tab
-/// is dropped, and the tab stops at a `tab.jar-started` made for a later one.
+/// is held, and the tab stops at a `tab.jar-started` made for a later one.
 pub fn landed(world: &World, a: &Spyc, pid: i32, tabs: usize) {
     eventually(
         &format!("{tabs} tabs have landed"),
