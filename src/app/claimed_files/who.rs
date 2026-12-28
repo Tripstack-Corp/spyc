@@ -44,6 +44,26 @@ type Part<'a> = (&'a str, &'a Cover);
 
 const SPECIAL: [char; 4] = ['*', '?', '[', ']'];
 
+/// [`glob::Pattern::matches`], which a test counts ([`matches_in`]).
+fn matches(glob: &glob::Pattern, at: &str) -> bool {
+    #[cfg(test)]
+    MATCHES.set(MATCHES.get() + 1);
+    glob.matches(at)
+}
+
+#[cfg(test)]
+thread_local! {
+    static MATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often `body` matches a glob with a path.
+#[cfg(test)]
+pub(in crate::app) fn matches_in(body: impl FnOnce()) -> usize {
+    let before = MATCHES.get();
+    body();
+    MATCHES.get() - before
+}
+
 /// Whether `glob` is on `at`. That it starts or ends another way than `glob`
 /// does outside its special characters is seen for far less than a match costs.
 pub(super) fn is_on(glob: &glob::Pattern, at: &Path) -> bool {
@@ -53,7 +73,7 @@ pub(super) fn is_on(glob: &glob::Pattern, at: &Path) -> bool {
     // A `**` that is on no folder takes the `/` after it along.
     let ends = ends.trim_start_matches('/');
     at.to_str()
-        .is_some_and(|at| at.starts_with(starts) && at.ends_with(ends) && glob.matches(at))
+        .is_some_and(|at| at.starts_with(starts) && at.ends_with(ends) && matches(glob, at))
 }
 
 /// The folder everything `glob` matches is in.
@@ -90,7 +110,7 @@ impl<K> Near<'_, K> {
     fn is_on(&self, name: &str) -> bool {
         // `ends` may begin in the folder's part.
         let ended = name.ends_with(self.ends) || self.ends.ends_with(name);
-        ended && self.glob.matches(&format!("{}{name}", self.dir))
+        ended && matches(self.glob, &format!("{}{name}", self.dir))
     }
 }
 

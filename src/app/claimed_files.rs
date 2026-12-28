@@ -42,6 +42,8 @@ use crate::ui::status::truncate_middle;
 
 pub(super) use cell::ClaimCell;
 pub(super) use marks::ClaimMarks;
+#[cfg(test)]
+pub(super) use who::matches_in;
 
 /// The columns an agent's name has on the status bar, and where the words have
 /// no room.
