@@ -516,13 +516,17 @@ fn a_second_copy_cut_short_keeps_the_folders_mode() {
         let set = |at: &Path, mode| {
             fs::set_permissions(at, fs::Permissions::from_mode(mode)).unwrap();
         };
-        all.iter().for_each(|at| set(at, 0o555));
+        for at in &all {
+            set(at, 0o555);
+        }
         let (left, ended) = ended_by(tmp.path(), case);
         let modes = [&all[2], &all[3]].map(|at| {
             let there = fs::metadata(at).unwrap();
             there.permissions().mode() & 0o7777
         });
-        all.iter().rev().for_each(|at| set(at, 0o755));
+        for at in all.iter().rev() {
+            set(at, 0o755);
+        }
         assert_eq!((left.len(), ended), (stay, status), "{case}: {left:?}");
         assert_eq!(modes, [0o555; 2], "{case}");
     }

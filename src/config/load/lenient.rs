@@ -85,15 +85,14 @@ pub(super) fn parse(text: &str, but: &[Vec<String>]) -> Result<Parsed, Error> {
     } else {
         whole(toml::Deserializer::from(doc)).ok()
     };
-    let (mut file, unknown) = match all {
-        Some(all) => all,
-        None => {
-            let mut kept = without_mistakes(text, &mut mistakes)?;
-            for path in but {
-                drop_from(&mut kept, path);
-            }
-            whole(Value::Table(kept))?
+    let (mut file, unknown) = if let Some(all) = all {
+        all
+    } else {
+        let mut kept = without_mistakes(text, &mut mistakes)?;
+        for path in but {
+            drop_from(&mut kept, path);
         }
+        whole(Value::Table(kept))?
     };
     let mut bindings = Vec::new();
     for (nth, line) in std::mem::take(&mut file.keymap).iter().enumerate() {

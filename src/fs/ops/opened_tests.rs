@@ -76,7 +76,7 @@ fn a_folder_copied_again_is_opened_to_its_owner_alone() {
     for of in [0o500, 0o550, 0o555, 0o511] {
         let (tmp, from, dest, to) = copied_once(of);
         // The one of its two folders that a file comes into first.
-        let during = [&to, &to.join("sub")].map(|at| at.clone());
+        let during = [to.clone(), to.join("sub")];
         let seen = Rc::new(Cell::new([0; 2]));
         halfway({
             let seen = Rc::clone(&seen);
