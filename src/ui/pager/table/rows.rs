@@ -7,7 +7,7 @@
 //! crate says where records and fields end. Only a quote that nothing closes
 //! is dealt with here: the crate would read the rest of the file as one field.
 
-use std::io::{Cursor, Read};
+use std::io::{Chain, Cursor, Read};
 use std::path::Path;
 
 use csv::{ByteRecord, Position, Reader, ReaderBuilder, StringRecord};
@@ -40,9 +40,41 @@ fn has_extension(path: &Path, wanted: &str) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case(wanted))
 }
 
-fn reader(text: &str, separator: u8, quotes: bool) -> Reader<&[u8]> {
-    let room = text.len().clamp(64, 64 * 1024);
-    reader_of(text.as_bytes(), separator, quotes, room)
+const MARK: &str = "\u{feff}";
+
+/// The records of a text one after the other. A byte-order mark the text starts
+/// with is part of its first field: the crate drops one at the start of what it
+/// reads, so it gets another before it.
+struct Records<'a> {
+    reader: Reader<Chain<&'a [u8], &'a [u8]>>,
+    /// The bytes it got before the text's own.
+    before: usize,
+}
+
+impl<'a> Records<'a> {
+    fn new(text: &'a str, separator: u8, quotes: bool) -> Self {
+        let before = if text.starts_with(MARK) { MARK } else { "" };
+        let room = text.len().clamp(64, 64 * 1024);
+        let both = before.as_bytes().chain(text.as_bytes());
+        Self {
+            reader: reader_of(both, separator, quotes, room),
+            before: before.len(),
+        }
+    }
+
+    /// Read the next one into `fields`: where in the text it starts, line ends
+    /// before it included. `None` when there is no more. Reading from memory,
+    /// with rows of any length, has no way to fail.
+    fn next(&mut self, fields: &mut ByteRecord) -> Option<usize> {
+        let there = self.reader.read_byte_record(fields).unwrap_or(false);
+        let at = fields.position().map_or(0, |at| at.byte() as usize);
+        there.then(|| at.saturating_sub(self.before))
+    }
+
+    /// Where in the text the next one starts.
+    fn at(&self) -> usize {
+        (self.reader.position().byte() as usize).saturating_sub(self.before)
+    }
 }
 
 fn reader_of<R: Read>(text: R, separator: u8, quotes: bool, room: usize) -> Reader<R> {
@@ -62,7 +94,7 @@ fn reader_of<R: Read>(text: R, separator: u8, quotes: bool, room: usize) -> Read
 /// makes the best table of the first records, a comma before the others. `None`
 /// when none makes one of two columns.
 pub fn separator_of(path: &Path, head: &str, whole: bool) -> Option<u8> {
-    let head = head.strip_prefix('\u{feff}').unwrap_or(head);
+    let head = head.strip_prefix(MARK).unwrap_or(head);
     // A quote that nothing closes would make one field of all there is.
     let quotes = !has_open_quote(head, b',');
     let shape = |separator| usual_shape(head, separator, whole, quotes);
@@ -82,11 +114,11 @@ pub fn separator_of(path: &Path, head: &str, whole: bool) -> Option<u8> {
 /// How many of the first records have as many fields as most do, and how many
 /// that is.
 fn usual_shape(head: &str, separator: u8, whole: bool, quotes: bool) -> (usize, usize) {
-    let mut reader = reader(head, separator, quotes);
+    let mut records = Records::new(head, separator, quotes);
     let (mut record, mut counts) = (ByteRecord::new(), Vec::new());
-    while counts.len() < SNIFFED && reader.read_byte_record(&mut record).unwrap_or(false) {
+    while counts.len() < SNIFFED && records.next(&mut record).is_some() {
         // The last one goes on past the head.
-        let cut = !whole && reader.position().byte() as usize == head.len();
+        let cut = !whole && records.at() == head.len();
         if !cut || counts.is_empty() {
             counts.push(record.len());
         }
@@ -206,8 +238,9 @@ impl Rows {
     pub fn fields(&self, record: usize, separator: u8) -> StringRecord {
         let quotes = self.unquoted.binary_search(&(record as u32)).is_err();
         let mut fields = StringRecord::new();
-        // Reading from memory, with rows of any length, has no way to fail.
-        let _ = reader(self.written(record), separator, quotes).read_record(&mut fields);
+        // As in `Records::next`, there is no way to fail.
+        let mut records = Records::new(self.written(record), separator, quotes);
+        let _ = records.reader.read_record(&mut fields);
         fields
     }
 
@@ -217,12 +250,14 @@ impl Rows {
         let text = Cursor::new(self.text.as_bytes());
         let mut reader = reader_of(text, separator, true, 1024);
         move |record| {
-            if self.unquoted.binary_search(&(record as u32)).is_ok() {
+            // The reader would drop a mark wherever it goes to.
+            let has_mark = self.text[self.start(record)..].starts_with(MARK);
+            if has_mark || self.unquoted.binary_search(&(record as u32)).is_ok() {
                 return self.fields(record, separator);
             }
             let (mut fields, mut at) = (StringRecord::new(), Position::new());
             at.set_byte(self.start(record) as u64);
-            // As in `fields`, there is no way to fail.
+            // As in `Records::next`, there is no way to fail.
             let _ = reader
                 .seek(at)
                 .and_then(|()| reader.read_record(&mut fields));
@@ -297,10 +332,7 @@ impl Splitter {
     /// Take in more of the text: the records that are whole now.
     pub fn feed(&mut self, text: &str) -> Option<Rows> {
         let first = !std::mem::replace(&mut self.begun, true);
-        let text = text
-            .strip_prefix('\u{feff}')
-            .filter(|_| first)
-            .unwrap_or(text);
+        let text = text.strip_prefix(MARK).filter(|_| first).unwrap_or(text);
         self.open.push_str(text);
         // A long record is looked at again only once there is twice as much of
         // it, or one of 100 MB would be read a hundred times.
@@ -373,11 +405,10 @@ impl Splitter {
     /// starts, which may go on in the text to come; `None` if no record is left.
     fn whole_records(&mut self, from: usize, rows: &mut Rows) -> Option<usize> {
         let text = &self.open[from..];
-        let mut reader = reader(text, self.separator, true);
+        let mut records = Records::new(text, self.separator, true);
         let mut fields = ByteRecord::new();
-        while reader.read_byte_record(&mut fields).unwrap_or(false) {
-            let at = fields.position().map_or(0, |at| at.byte() as usize);
-            if reader.position().byte() as usize == text.len() {
+        while let Some(at) = records.next(&mut fields) {
+            if records.at() == text.len() {
                 // A line that ends in `\r\n` ends after both.
                 let half = text[..at].ends_with('\r') && text[at..].starts_with('\n');
                 return Some(from + at + usize::from(half));
@@ -392,10 +423,9 @@ impl Splitter {
     /// Add the records that are whole from byte `from` to `to`.
     fn add_records(&mut self, from: usize, to: usize, quotes: bool, rows: &mut Rows) {
         let text = &self.open[from..to];
-        let mut reader = reader(text, self.separator, quotes);
+        let mut records = Records::new(text, self.separator, quotes);
         let mut fields = ByteRecord::new();
-        while reader.read_byte_record(&mut fields).unwrap_or(false) {
-            let at = fields.position().map_or(0, |at| at.byte() as usize);
+        while let Some(at) = records.next(&mut fields) {
             if !quotes {
                 rows.unquoted.push(rows.starts.len() as u32);
             }
@@ -417,10 +447,10 @@ fn has_open_quote(text: &str, separator: u8) -> bool {
         return false;
     }
     let longer = format!("{text}\nx");
-    let mut reader = reader(&longer, separator, true);
+    let mut records = Records::new(&longer, separator, true);
     let mut record = ByteRecord::new();
     let mut count = 0;
-    while count < 2 && reader.read_byte_record(&mut record).unwrap_or(false) {
+    while count < 2 && records.next(&mut record).is_some() {
         count += 1;
     }
     count < 2
