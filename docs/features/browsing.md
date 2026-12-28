@@ -113,7 +113,8 @@ In `git status -s`, `!!` is an ignored file, which needs nothing from you. In sp
 merge conflict, which does. An ignored file has no mark at all.
 
 A tracked file whose name you change only by case, `notes` to `Notes` on a Mac, keeps its
-marker, though Git still has it by the old name.
+marker, though Git still has it by the old name. Its diff and its blame (`gd`, `gu`, `gD`,
+`gm` and `gb`) are there too.
 
 - **`]g`** and **`[g`** go to the next and the previous file or directory
   with a marker, and round from the end to the start. With none, spyc says

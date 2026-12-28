@@ -418,7 +418,8 @@ pub fn repo_status_as_listed(repo_root: &Path) -> Option<Vec<StatusEntry>> {
     let gone = Some(GitChange::Deleted);
     let may_differ =
         |entry: &StatusEntry| !entry.untracked && entry.staged != gone && entry.unstaged != gone;
-    if !entries.iter().any(may_differ) || !ignores_case(repo_root) {
+    let ignores_case = || gix::open(repo_root).is_ok_and(|repo| super::names::ignores_case(&repo));
+    if !entries.iter().any(may_differ) || !ignores_case() {
         return Some(entries);
     }
     let Ok(root) = std::fs::canonicalize(repo_root) else {
@@ -430,12 +431,6 @@ pub fn repo_status_as_listed(repo_root: &Path) -> Option<Vec<StatusEntry>> {
         }
     }
     Some(entries)
-}
-
-/// Whether git found the disk of this repository to ignore case, as it was made there.
-fn ignores_case(repo_root: &Path) -> bool {
-    gix::open(repo_root)
-        .is_ok_and(|repo| repo.config_snapshot().boolean("core.ignoreCase") == Some(true))
 }
 
 /// The name that `rela_path` has on disk, if that is another form of it. One that a link
