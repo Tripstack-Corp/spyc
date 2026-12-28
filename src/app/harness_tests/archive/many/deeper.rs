@@ -4,10 +4,10 @@
 use super::super::navigation::build_nested_zip;
 use super::*;
 
-const DEEP: [&str; 3] = ["top.zip", "middle.zip", "bundle.zip"];
+pub(super) const DEEP: [&str; 3] = ["top.zip", "middle.zip", "bundle.zip"];
 
 /// `top.zip`, which holds `middle.zip`, which holds `bundle.zip`.
-fn build_deep(dir: &Path) {
+pub(super) fn build_deep(dir: &Path) {
     let middle = dir.join("middle.zip");
     build_nested_zip(&middle);
     let bytes = std::fs::read(&middle).unwrap();
@@ -53,7 +53,7 @@ fn build_tar_gz_around(path: &Path, zip: &[u8], count: usize) {
 
 impl Many {
     /// Run `effects` and land what they come to, handing back what that starts.
-    fn hop(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
+    pub(super) fn hop(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         for effect in effects {
             if let Some(Effect::Archive(op)) = self.app.screen_archive_effect(effect) {
                 let outcome = run_archive_op(op);
@@ -65,7 +65,7 @@ impl Many {
 
     /// `:archive write` where the column is, and the look at each open archive that
     /// the loop's next turn has.
-    fn write_here(&mut self) {
+    pub(super) fn write_here(&mut self) {
         let here = self.app.state.cur().listing.dir.clone();
         assert!(
             self.app.mount_is_dirty(&here),
@@ -82,7 +82,7 @@ impl Many {
         self.app.settle_archive_edits();
     }
 
-    fn unmount(&mut self, at: &Path) {
+    pub(super) fn unmount(&mut self, at: &Path) {
         self.leave();
         let fx = self.app.unmount_archive(at);
         settle(&mut self.app, fx);

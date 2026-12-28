@@ -30,7 +30,7 @@ use super::index::{
     ArchiveEntryKind, ArchiveIndex, IndexEntry, Locator, inner_of_staged, normalize,
 };
 use super::journal::{RepackStep, StepSource};
-use super::read::print::Stat;
+use super::read::print::{Changed, Origin, Stat};
 use super::scan::IndexFacts;
 use super::zip_parts::{NewZip, Renamed, ZipParts};
 use super::{ArchiveFormat, dates, gzip, read, tar_parts};
@@ -65,8 +65,39 @@ pub struct RepackReport {
     pub sums: Sums,
 }
 
-/// What a write refused for an archive another program changed says to do.
-const CHANGED: &str = "copy your changed files out of it, `:archive unmount` it, and open it again";
+/// What a write refused for an archive another program changed says to do. It comes
+/// before the reason, since the message row is clipped.
+const CHANGED: &str = "copy your changed files out, `:archive unmount` it, open it again";
+
+/// The same for one that isn't at its path any more.
+const MOVED: &str = "copy your changed files out, `:archive unmount` it, open the one you have now";
+
+/// Whether each of the archives `within` is where it was read, and the one read.
+///
+/// A write of one inside them goes into the outer one's staging tree, and from there
+/// into no file the user has when that one has gone or is another.
+pub fn each_is_there(within: Vec<Origin>) -> Result<()> {
+    for mut outer in within {
+        let Err(e) = outer.is_there() else {
+            continue;
+        };
+        let name = outer.name();
+        if e.is::<Changed>() {
+            bail!("{CHANGED} (another program changed {name}, which it is in, on disk)");
+        }
+        if is_gone(&e) {
+            bail!("{MOVED} ({name}, which it is in, was moved or removed)");
+        }
+        return Err(e.context(format!("reading {name}, which it is in")));
+    }
+    Ok(())
+}
+
+/// Whether `e` is of a file that isn't there.
+fn is_gone(e: &anyhow::Error) -> bool {
+    let found = e.root_cause().downcast_ref::<std::io::Error>();
+    found.is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
 
 /// The archive as a write found it: open, so that every byte comes from one
 /// file, whatever is at its path by then.
@@ -101,7 +132,7 @@ impl Original {
     fn is_still_at(&self, archive: &Path, index: &ArchiveIndex) -> Result<()> {
         let now = || std::fs::metadata(archive).map(|md| Stat::from(&md)).ok();
         let Some(found) = now() else {
-            bail!("another program moved it while spyc was writing it: {CHANGED}");
+            bail!("{CHANGED} (another program moved it while spyc was writing it)");
         };
         if found == self.was {
             return Ok(());
@@ -114,7 +145,7 @@ impl Original {
         #[cfg(test)]
         LOOKED.with(|run| run.take().map(|run| run()));
         if !chmod || again.is_as_read(index).is_err() || now() != Some(again.was) {
-            bail!("another program changed it on disk while spyc was writing it: {CHANGED}");
+            bail!("{CHANGED} (another program changed it on disk while spyc was writing it)");
         }
         Ok(())
     }
@@ -136,7 +167,7 @@ fn same_print(now: &[u8], index: &ArchiveIndex) -> Result<()> {
 }
 
 fn changed_since() -> anyhow::Error {
-    anyhow!("another program changed it on disk since spyc opened it: {CHANGED}")
+    anyhow!("{CHANGED} (another program changed it on disk since spyc opened it)")
 }
 
 /// Write `steps` over the archive's [`ArchiveIndex::source`] file.
@@ -175,7 +206,13 @@ pub fn repack(
         );
     }
 
-    let original = Original::opened(archive)?;
+    let original = Original::opened(archive).map_err(|e| {
+        if is_gone(&e) {
+            anyhow::anyhow!("{MOVED} (it was moved or removed)")
+        } else {
+            e
+        }
+    })?;
     // The temp file lives in the archive's own directory so the final rename
     // stays on one filesystem, where it is atomic.
     let tmp = tempfile::NamedTempFile::new_in(parent)
