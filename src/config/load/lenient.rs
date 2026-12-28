@@ -2,7 +2,7 @@
 //! the mistake, which is named by its line.
 //!
 //! That is a setting, an entry of a list (whole: a scan pattern without its `regex` means
-//! nothing) or a `keymap` line. Two mistakes cost more, as the rest wouldn't be clear:
+//! nothing), a `keymap` line, or a section that is written as a list. Two mistakes cost more, as the rest wouldn't be clear:
 //!
 //! - One in the startup tabs costs them all: without one tab, `^a 2` is another's.
 //! - A text that isn't TOML has no settings to tell apart, so the file fails.
@@ -60,9 +60,15 @@ impl Mistake {
 pub(super) fn parse(text: &str) -> Result<Parsed, Error> {
     let mut mistakes = Vec::new();
     let keymap = LazyCell::new(|| keymap_lines(text));
-    let (mut file, unknown) = match whole(toml::Deserializer::parse(text)?) {
-        Ok(all) => all,
-        Err(_) => whole(Value::Table(without_mistakes(text, &mut mistakes)?))?,
+    let doc = DeTable::parse(text)?;
+    let all = if has_a_listed_section(doc.get_ref()) {
+        None
+    } else {
+        whole(toml::Deserializer::from(doc)).ok()
+    };
+    let (mut file, unknown) = match all {
+        Some(all) => all,
+        None => whole(Value::Table(without_mistakes(text, &mut mistakes)?))?,
     };
     let mut bindings = Vec::new();
     for (nth, line) in std::mem::take(&mut file.keymap).iter().enumerate() {
@@ -123,6 +129,10 @@ fn sound(path: &[String], table: Table, left_out: &mut Vec<LeftOut>) -> Table {
     for (key, value) in table {
         let mut at = path.to_vec();
         at.push(key.clone());
+        if value.is_array() && is_section(&at) {
+            left_out.push((at, None, "it is a section, not a list".into()));
+            continue;
+        }
         let why = match reads(&at, value.clone()) {
             Ok(()) => {
                 kept.insert(key, value);
@@ -152,6 +162,20 @@ fn sound(path: &[String], table: Table, left_out: &mut Vec<LeftOut>) -> Table {
 
 fn list_of(entry: Option<Value>) -> Value {
     Value::Array(entry.into_iter().collect())
+}
+
+/// Whether a section of `doc` is written as a list. That can be read all the same, its
+/// entries as the section's first settings, which nobody means.
+fn has_a_listed_section(doc: &DeTable<'_>) -> bool {
+    doc.iter().any(|(name, value)| {
+        matches!(value.get_ref(), DeValue::Array(_)) && is_section(&[name.get_ref().to_string()])
+    })
+}
+
+/// Whether what is at `path` is a table of settings. A key this spyc doesn't know can be
+/// anything, so that is none.
+fn is_section(path: &[String]) -> bool {
+    reads(path, Value::Table(Table::new())).is_ok() && reads(path, Value::Boolean(true)).is_err()
 }
 
 fn are_startup_tabs(path: &[String]) -> bool {

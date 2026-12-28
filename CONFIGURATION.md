@@ -87,6 +87,8 @@ only once you approve that list. The rest of a repo's file counts, such as its c
   rest of the file applies. A `config:` message names the file and mostly the line too, such as
   `~/.spycrc.toml:12: keymap line skipped`. With more than three mistakes, it counts the others.
   Only a colour spyc can't read is skipped without a word.
+- **A section written as a list**, such as `pane = ["claude", "bash"]`, costs you that section, and
+  the message names the file and the line.
 - **A mistake in your startup tabs** costs you all the tabs in that file, so that `^a 2` never goes
   to another tab than you meant. The file's other settings apply.
 - **A file that isn't TOML** is no use to spyc at all: a quote or a `]` is missing, say, or one
