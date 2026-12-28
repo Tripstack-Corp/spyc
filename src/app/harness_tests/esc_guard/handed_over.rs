@@ -444,7 +444,8 @@ fn read_session_file(app: &mut App, path: &Path) {
     app.view.term_size = (100, 32);
     app.state.active_project_mut().pane.pane_height_pct = 50;
     app.cmd_agent_hud("full");
-    app.settle_agent_hud(std::time::Instant::now(), &mut RunCtx::for_test());
+    let now = app.view.started_at;
+    app.settle_agent_hud(now, &mut RunCtx::for_test());
     let hud = &app.state.active_project().pane.agent_hud;
     let Some(Binding::Claude(bound)) = hud.binding.clone() else {
         panic!("premise: the tab's session is followed");
