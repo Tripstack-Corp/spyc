@@ -94,9 +94,8 @@ pub fn held_for_its_prompt(command: &str) -> &'static str {
     }
 }
 
-/// The stand-in of size `size` that says [`held_for_its_prompt`].
-pub(super) fn held(command: &str, size: (u16, u16)) -> crate::pane::jar::Jarred {
-    let why = held_for_its_prompt(command);
+/// A stand-in that says `why`, text of spyc's own, for a tab left unstarted.
+pub(super) fn held(why: &'static str, size: (u16, u16)) -> crate::pane::jar::Jarred {
     crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size)
 }
 
