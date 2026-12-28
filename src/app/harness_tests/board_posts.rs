@@ -385,6 +385,7 @@ fn a_tab_made_a_task_and_back_is_still_its_agents() {
             t.app.demote_pane_to_task();
             assert_eq!(t.app.runtime.background_tasks.tasks.len(), 1, "premise");
             t.app.promote_task_to_pane(None);
+            t.app.state.active_project_mut().focus = state::Focus::FileList;
             assert!(t.app.runtime.background_tasks.tasks.is_empty(), "premise");
             let pane = own.clone();
             let report = move |c: &mut Conn| {
