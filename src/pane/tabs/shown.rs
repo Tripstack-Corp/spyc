@@ -226,6 +226,34 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// A `!` command is known by how it begins, whatever path it names further
+    /// on.
+    #[test]
+    fn a_command_that_names_a_path_is_cut_at_its_end() {
+        let command = "! echo $$ $(pwd -P) >> /private/tmp/a-folder-of-a-test/starts; exec cat";
+        let shown = shown_label(command);
+        assert!(shown.starts_with("! echo $$ $(pwd -P) >> /"), "{shown}");
+        assert!(shown.ends_with(" more chars)"), "{shown}");
+        assert!(!shown.contains("exec cat"), "{shown}");
+    }
+
+    #[test]
+    fn a_long_command_shows_no_setting() {
+        let command = "! TOKEN=hunter2 make KEY=hunter2 -C /private/tmp/a-folder-of-a-test/src all";
+        let shown = shown_label(command);
+        assert!(shown.starts_with("! TOKEN=… make KEY=… -C /"), "{shown}");
+        assert!(shown.ends_with(" more chars)"), "{shown}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+    }
+
+    /// A program's path is known by its end.
+    #[test]
+    fn a_path_is_cut_at_its_front() {
+        let shown = shown_label("/private/tmp/a-folder-of-a-test/with/another/one/in/it/bin/claude");
+        assert!(shown.starts_with("(+"), "{shown}");
+        assert!(shown.ends_with("/bin/claude"), "{shown}");
+    }
+
     /// A state is timed from when it began, not from each walk that sees it.
     /// A done's decay to idle keeps its time; a turn after that starts anew,
     /// though it ends as the one before did.
