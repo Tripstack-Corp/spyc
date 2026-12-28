@@ -121,8 +121,8 @@ pub enum Deadline {
     /// (`app/navigate/opening.rs`). Armed only while one is and it isn't said.
     /// PRE-recv.
     FolderNotice,
-    /// When the question before a copy replaces files may take a key again
-    /// (`App::settle_question_waits`). Armed only while it is up and leaves keys out.
+    /// When the question before a copy replaces files may take a yes, as no key came for a
+    /// while (`App::settle_question_waits`). Armed only while it is up and leaves keys out.
     /// PRE-recv, and as a frame is drawn.
     QuestionWait,
     /// #1865: wake every 12 hours to make the running tabs' SSH-agent links

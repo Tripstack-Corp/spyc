@@ -13,9 +13,10 @@
 //!
 //! The question comes up only where the list has the keys, in the project it was asked
 //! in. Until then it waits, and nothing is copied. A chord half typed there doesn't keep it
-//! waiting: it is dropped, as nothing but the user's next key would end it. That key may
-//! have been typed for the chord, so it answers nothing (`unseen_ends`). None of it is
-//! saved: a question that is open or waits as spyc ends is a no.
+//! waiting: it is dropped, as nothing but the user's next key would end it. A key may be
+//! typed for the list as the question comes up, so a yes is taken only from hands that were
+//! still ([`super::still`]). None of it is saved: a question that is open or waits as spyc
+//! ends is a no.
 
 use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
@@ -24,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::still::is_yes;
 use super::{FileOp, FileOutcome, copying, run_file_op};
 use crate::app::archive_route::PendingChange;
 use crate::app::cooking::CookingGuard;
@@ -120,8 +122,6 @@ impl Drop for Held {
 pub struct Replacing {
     looks: Vec<Looking>,
     waiting: VecDeque<(ProjectId, Asks)>,
-    /// A chord half typed ended as the last came to wait, in this pass of the loop.
-    ended_a_chord: bool,
 }
 
 struct Looking {
@@ -339,7 +339,7 @@ impl App {
     /// The prompt row's line for a look that takes long, or for a question that waits.
     /// How to stop it comes first, where a long path can't push it off.
     pub(in crate::app) fn replacing_notice(&self) -> Option<String> {
-        let Replacing { looks, waiting, .. } = &self.runtime.cooking.replacing;
+        let Replacing { looks, waiting } = &self.runtime.cooking.replacing;
         let mut looks = looks.iter().rev();
         let look = looks.find(|look| look.project == self.state.active && look.count.is(LOOKING));
         if let Some(look) = look.filter(|_| self.view.cooking_frame.is_some()) {
@@ -366,15 +366,12 @@ impl App {
     }
 
     /// Drop the chord or the count half typed in the list, with its popup and its timer.
-    /// Whether there was one.
-    fn drop_a_half_typed_chord(&mut self) -> bool {
+    fn drop_a_half_typed_chord(&mut self) {
         // The graveyard's `dd` and `gg` are its own.
-        let in_graveyard = self.view.graveyard_pending_d.take().is_some()
-            | std::mem::take(&mut self.view.graveyard_pending_g);
-        let in_list = self.state.resolver.pending_display().is_some();
+        self.view.graveyard_pending_d = None;
+        self.view.graveyard_pending_g = false;
         self.state.resolver.cancel();
         self.clear_chord_hint();
-        in_graveyard || in_list
     }
 
     /// `Esc` or `^c` stops the last look started in this project: nothing is copied.
@@ -446,10 +443,7 @@ impl App {
     /// again: nothing was done with it.
     fn hold_question(&mut self, asks: Asks) {
         if let Some(picks) = &asks.picks {
-            let half_typed = |app: &Self| app.state.resolver.pending_display().is_some();
-            let before = half_typed(self);
             self.pick_again(picks);
-            self.runtime.cooking.replacing.ended_a_chord |= before && !half_typed(self);
         }
         if (self.state.in_background || !self.list_has_the_keys())
             && let Some(what) = self.named_file_op(&asks.op)
@@ -464,8 +458,6 @@ impl App {
     /// Ask the first question that waits in this project, where the list has the keys.
     /// Whether it asked.
     pub(in crate::app) fn offer_to_replace(&mut self) -> bool {
-        let replacing = &mut self.runtime.cooking.replacing;
-        let ended_a_chord = std::mem::take(&mut replacing.ended_a_chord);
         if self.runtime.cooking.replacing.waiting.is_empty() {
             return false;
         }
@@ -490,14 +482,20 @@ impl App {
         };
         let text = self.replace_question(&asks);
         let kind = PromptKind::ReplaceConfirm(active, Box::new(asks));
-        let question = Prompt::simple(kind, text);
-        let chord = self.drop_a_half_typed_chord() || ended_a_chord;
-        self.state.mode = Mode::Prompting(if chord {
-            question.put_up_for_a_chord()
-        } else {
-            question.answered_once_drawn()
-        });
+        self.drop_a_half_typed_chord();
+        self.state.mode = Mode::Prompting(Prompt::simple(kind, text).answered_once_still());
         true
+    }
+
+    /// `key` was left out by the question up now. If it was a yes to replacing files, the
+    /// question says from then on that it is open: the user may think it was answered.
+    pub(in crate::app) fn say_a_yes_was_left_out(&mut self, key: KeyEvent) {
+        if let Mode::Prompting(prompt) = &mut self.state.mode
+            && matches!(prompt.kind, PromptKind::ReplaceConfirm(..))
+            && is_yes(key.code)
+        {
+            prompt.suggestion = Some("still open: pause, then y".to_owned());
+        }
     }
 
     /// What is said of one whose project closed before it could ask.
@@ -543,7 +541,7 @@ impl App {
         else {
             return Vec::new();
         };
-        if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
+        if !is_yes(key.code) {
             let is_move = asks.op.brings().unwrap_or_default();
             let done = if is_move { "moved" } else { "copied" };
             self.state.flash_info(format!("nothing {done}"));

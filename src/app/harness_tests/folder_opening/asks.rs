@@ -650,7 +650,7 @@ fn a_half_typed_chord_never_holds_the_question_back() {
 fn the_second_key_of_a_chord_dropped_for_the_question_is_no_answer() {
     for picked in [false, true] {
         for shown in [false, true] {
-            for code in [KeyCode::Char('y'), KeyCode::Char('n'), KeyCode::Esc] {
+            for code in [KeyCode::Char('y'), KeyCode::Char('j'), KeyCode::Enter] {
                 with_loop(|on| {
                     let to = two_of_one_name(on);
                     if picked {
@@ -837,10 +837,11 @@ fn a_key_held_down_never_answers() {
             for n in 0..4 {
                 on.keys("yyyyy");
                 assert!(question(on).is_some(), "{ahead}, {n}: it was answered");
-                // The half second is over first, then the wait for the next repeat.
-                if n == 0 && ahead == "y" {
-                    a_wait_ends(on);
-                }
+                // The first repeat comes 660 ms after the key, more than the half second.
+                wait_due(on);
+                let last = on.app.view.last_keys.last.unwrap().at;
+                let late = last + Duration::from_millis(660);
+                on.app.settle_question_waits(late, &mut on.ctx);
             }
             while a_wait_ends(on) {}
             let repeat = crossterm::event::KeyEventKind::Repeat;

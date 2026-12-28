@@ -26,7 +26,8 @@ pub struct Prompt {
     pub editor: Option<LineEditor>,
     /// What an empty buffer submits, drawn dimmed in its place (`J` offers
     /// the last path the pane printed). Typing hides it; `→`/`End` on the
-    /// empty buffer loads it for editing. Honoured by the vi-editor prompts.
+    /// empty buffer loads it for editing. Honoured by the vi-editor prompts. At a
+    /// single-key confirm it is a word to the user, and nothing submits it.
     pub suggestion: Option<String>,
     /// Which input answers it, for a single-key confirm.
     pub answered_by: AnsweredBy,
@@ -51,28 +52,27 @@ impl Prompt {
 
     /// This single-key confirm, answered only by input read after a frame has
     /// shown it: a key typed ahead of it answers nothing.
-    pub(super) const fn answered_once_drawn(mut self) -> Self {
+    pub(super) fn answered_once_drawn(mut self) -> Self {
         self.answered_by = AnsweredBy::NoneYet;
         self
     }
 
-    /// The same, for one that a chord half typed was dropped for: the chord's next key
-    /// may still come once a frame has shown it.
-    pub(super) const fn put_up_for_a_chord(mut self) -> Self {
-        self.answered_by = AnsweredBy::NoneYetForAChord;
+    /// This single-key confirm, which replaces files: a yes only from hands that were still
+    /// since a frame has shown it (`file_ops::still`).
+    pub(super) fn answered_once_still(mut self) -> Self {
+        self.answered_by = AnsweredBy::once_still();
         self
     }
 
     /// Hold this question, up already, until a frame shows it. The pop-ups
     /// about jars no spyc owns do that by a count of their own
     /// (`orphan_jars`).
-    pub(super) const fn hold_until_drawn(&mut self) {
+    pub(super) fn hold_until_drawn(&mut self) {
         if !matches!(
             self.kind,
             PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
-        ) && !matches!(self.answered_by, AnsweredBy::NoneYetForAChord)
-        {
-            self.answered_by = AnsweredBy::NoneYet;
+        ) {
+            self.answered_by.hold_until_drawn();
         }
     }
 
@@ -284,12 +284,6 @@ pub enum OrphanDiscard {
 }
 
 impl PromptKind {
-    /// Whether a key held down never answers it: its `y` can't be undone, and `y` is also
-    /// the list's, so one held there would be a yes.
-    pub const fn takes_no_repeat(&self) -> bool {
-        matches!(self, Self::ReplaceConfirm(..))
-    }
-
     /// True when this prompt draws as a centred pop-up over everything (the
     /// consents), not on the prompt row: the ask reads as a modal, not a
     /// status line lost beneath the pane.

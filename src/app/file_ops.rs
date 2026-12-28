@@ -20,6 +20,7 @@ use crate::ui::pager::PagerView;
 mod asks;
 pub mod copying;
 mod skips;
+pub mod still;
 
 use asks::Count;
 pub(in crate::app) use asks::{Allowed, Asks, Replacing, with_yes, without_yes};

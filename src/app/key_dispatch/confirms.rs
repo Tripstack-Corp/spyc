@@ -25,11 +25,12 @@ impl App {
         // focus (#326), so it gets the key as typed and reads its letters
         // through `unchorded` itself.
         let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
-        let repeats = prompt.kind.takes_no_repeat() && self.key_repeats();
-        if repeats || !prompt.answered_by.takes(self.runtime.inputs_handled) {
+        let (handled, before) = (self.runtime.inputs_handled, self.view.last_keys.before);
+        if !prompt.answered_by.takes(&key, handled, before) {
             if passes_on {
                 return Some(self.pass_under_the_question(key));
             }
+            self.say_a_yes_was_left_out(key);
             // `dropped` in tests/handover_faults/closed_pane.rs counts this
             // exact line.
             crate::spyc_debug!("question: key dropped: read before it was drawn");

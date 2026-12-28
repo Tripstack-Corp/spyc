@@ -18,82 +18,63 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crossterm::event::{KeyEvent, KeyEventKind};
+use crossterm::event::KeyEvent;
 
+use super::file_ops::still::{OnceStill, TypedKey};
 use super::scheduler::Deadline;
 use super::{App, Mode, PaneTabs, Prompt, PromptKind, RunCtx};
 use crate::pane::tabs::strip_exit_suffix;
 
-/// How long after its first frame a question a chord was dropped for takes no key: the
-/// next key of the chord was on its way.
-const AFTER_A_CHORD: Duration = Duration::from_millis(500);
-
-/// How long after a key the same one may be its repeat. The first repeat comes last, after
-/// 660 ms at most by the defaults of macOS and Linux.
-const NEXT_REPEAT: Duration = Duration::from_millis(700);
-
 /// Which input a question takes for its answer, by how many inputs the reader
 /// had sent when a frame first showed it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AnsweredBy {
     /// Any, typed ahead of it too.
     #[default]
     Any,
     /// None yet: no frame has shown it.
     NoneYet,
-    /// The same, and a chord half typed was dropped for it.
-    NoneYetForAChord,
-    /// None that the reader sends before the loop looks at this time or after
-    /// ([`App::settle_question_waits`]). So however late the loop comes to a key, the clock
-    /// only leaves it out.
-    NoneUntil(Instant),
     /// What the reader sent after this many.
     After(u64),
+    /// A no at any time, and a yes from hands that were still: it replaces files.
+    OnceStill(Box<OnceStill>),
 }
 
 impl AnsweredBy {
+    pub(super) fn once_still() -> Self {
+        Self::OnceStill(Box::new(OnceStill::UNDRAWN))
+    }
+
     /// A frame that shows the question was written, after which the reader
     /// had sent `inputs_seen`.
     pub(super) fn note_drawn(&mut self, inputs_seen: u64) {
         match self {
             Self::NoneYet => *self = Self::After(inputs_seen),
-            Self::NoneYetForAChord => *self = Self::NoneUntil(Instant::now() + AFTER_A_CHORD),
-            _ => {}
+            Self::OnceStill(still) => still.note_drawn(Instant::now()),
+            Self::Any | Self::After(_) => {}
         }
     }
 
-    /// It is `now`, and the reader has sent `inputs_read`. Until when it still waits.
-    fn wait_ends(&mut self, now: Instant, inputs_read: u64) -> Option<Instant> {
-        match *self {
-            Self::NoneUntil(until) if now < until => Some(until),
-            Self::NoneUntil(_) => {
-                *self = Self::After(inputs_read);
-                None
-            }
-            _ => None,
-        }
+    /// The question is to be drawn, or drawn again, before it is answered.
+    pub(super) fn hold_until_drawn(&mut self) {
+        *self = match self {
+            Self::OnceStill(_) => Self::once_still(),
+            _ => Self::NoneYet,
+        };
     }
 
-    /// Whether the input the loop is taking, its `handled`th, may answer.
-    pub(super) const fn takes(self, handled: u64) -> bool {
+    /// Whether `key`, the loop's `handled`th input, may answer. `before` is the key typed
+    /// before it.
+    pub(super) fn takes(&self, key: &KeyEvent, handled: u64, before: Option<TypedKey>) -> bool {
         match self {
             Self::Any => true,
-            Self::NoneYet | Self::NoneYetForAChord | Self::NoneUntil(_) => false,
-            Self::After(sent) => handled > sent,
+            Self::NoneYet => false,
+            Self::After(sent) => handled > *sent,
+            Self::OnceStill(still) => still.takes(key, handled, before),
         }
     }
-}
-
-/// The last key typed, which may still be held down.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct LastKey {
-    key: KeyEvent,
-    /// Which input is no repeat of it.
-    anew: AnsweredBy,
-    /// Whether it was a repeat itself.
-    is_repeat: bool,
 }
 
 /// A question that is up, as the loop tells it from another.
@@ -186,46 +167,24 @@ impl App {
 
     /// A terminal attached: what is typed there before a frame shows it the
     /// question up now, whoever saw it on the last terminal, answers nothing.
-    pub(super) const fn hold_question_for_new_terminal(&mut self) {
+    pub(super) fn hold_question_for_new_terminal(&mut self) {
         if let Mode::Prompting(p) = &mut self.state.mode {
             p.hold_until_drawn();
         }
         self.runtime.orphan_jars.shown_after = None;
     }
 
-    /// `key` is typed.
-    pub(super) fn note_key(&mut self, key: KeyEvent) {
-        let handled = self.runtime.inputs_handled;
-        let is_repeat = key.kind == KeyEventKind::Repeat
-            || self.view.last_key.is_some_and(|last| {
-                (last.key.code, last.key.modifiers) == (key.code, key.modifiers)
-                    && !last.anew.takes(handled)
-            });
-        self.view.last_key = Some(LastKey {
-            key,
-            anew: AnsweredBy::NoneUntil(Instant::now() + NEXT_REPEAT),
-            is_repeat,
-        });
-    }
-
-    /// Whether the key being taken may be a repeat of one held down.
-    pub(super) fn key_repeats(&self) -> bool {
-        self.view.last_key.is_some_and(|last| last.is_repeat)
-    }
-
-    /// Take the keys that a question left out until now, and wake the loop when it may
-    /// take the next ones.
+    /// Let the question that replaces files take what is typed from now on, if the user's
+    /// hands were still. Otherwise wake the loop when they may have been.
     pub(super) fn settle_question_waits(&mut self, now: Instant, ctx: &mut RunCtx) {
         let read = self.runtime.inputs_read.load(Ordering::Acquire);
-        let last = self.view.last_key.as_mut();
-        let repeats = last.and_then(|last| last.anew.wait_ends(now, read));
+        let last = self.view.last_keys.last;
         let due = match &mut self.state.mode {
-            Mode::Prompting(p) => {
-                let chord = p.answered_by.wait_ends(now, read);
-                let repeats = repeats.filter(|_| p.kind.takes_no_repeat());
-                chord.into_iter().chain(repeats).min()
-            }
-            Mode::Normal => None,
+            Mode::Prompting(Prompt {
+                answered_by: AnsweredBy::OnceStill(still),
+                ..
+            }) => still.wait_ends(now, read, last),
+            _ => None,
         };
         match due {
             Some(due) => ctx.scheduler.arm(Deadline::QuestionWait, due),
@@ -267,6 +226,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{AnsweredBy, ends_unseen, out_of_reach};
+    use crossterm::event::KeyCode;
 
     #[test]
     fn a_host_out_of_reach_is_named_with_its_tabs_and_near_ones_as_before() {
@@ -299,18 +259,22 @@ mod tests {
     #[test]
     fn only_input_sent_after_the_first_frame_that_showed_it_answers() {
         let mut by = AnsweredBy::NoneYet;
-        assert!(!by.takes(u64::MAX), "undrawn, nothing answers it");
+        assert!(!takes(&by, u64::MAX), "undrawn, nothing answers it");
         by.note_drawn(3);
-        assert!(!by.takes(3), "read before it was drawn");
-        assert!(by.takes(4));
+        assert!(!takes(&by, 3), "read before it was drawn");
+        assert!(takes(&by, 4));
         by.note_drawn(9);
-        assert!(by.takes(4), "a later frame changes nothing");
+        assert!(takes(&by, 4), "a later frame changes nothing");
     }
 
     #[test]
     fn a_question_that_takes_any_input_keeps_taking_it() {
         let mut by = AnsweredBy::Any;
         by.note_drawn(3);
-        assert!(by.takes(1));
+        assert!(takes(&by, 1));
+    }
+
+    fn takes(by: &AnsweredBy, handled: u64) -> bool {
+        by.takes(&KeyCode::Char('x').into(), handled, None)
     }
 }

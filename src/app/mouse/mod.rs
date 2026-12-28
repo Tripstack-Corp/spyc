@@ -382,14 +382,17 @@ impl super::App {
     }
 
     /// A click on a confirm prompt's answer: the key it stands for, typed, so
-    /// the prompt takes it as it takes the key. It is no repeat of one.
+    /// the prompt takes it as it takes the key. A question that waits for still hands
+    /// (`file_ops::still`) doesn't count it as a key that was typed.
     fn answer_by_click(&mut self, code: crossterm::event::KeyCode) -> Vec<Effect> {
-        self.view.last_key = None;
+        let typed = self.view.last_keys;
         let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
-        self.handle_key(key).unwrap_or_else(|e| {
+        let effects = self.handle_key(key).unwrap_or_else(|e| {
             self.state.flash_error(format!("{e:#}"));
             Vec::new()
-        })
+        });
+        self.view.last_keys = typed;
+        effects
     }
 
     /// Whether the pointer is on the background tasks' indicator, as drawn.

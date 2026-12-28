@@ -6,10 +6,30 @@ use crate::*;
 
 const ASKS: &str = "2 files there would be replaced";
 
+/// Whether to type at this look of `eventually`'s: at the first, and every second and a half
+/// after it. The question leaves keys out until none has come for a while.
+fn now_and_again() -> impl FnMut() -> bool {
+    let mut looks = 0_u32;
+    move || {
+        looks += 1;
+        looks % 32 == 1
+    }
+}
+
 /// `y` to a copy or a move that asks whether to replace what is there.
 pub fn agree_to_replace(spyc: &Attached) {
-    wait_shown(spyc, "it asks", "there would be replaced [y/N]");
-    spyc.type_keys(b"y");
+    const ASKS: &str = "there would be replaced [y/N]";
+    wait_shown(spyc, "it asks", ASKS);
+    let mut types = now_and_again();
+    eventually("it is answered", || {
+        let text = spyc.text();
+        let last_frame = text.rfind("\x1b[?2026l").expect("a frame");
+        let asks = a_frame_shows(&text, last_frame, ASKS);
+        if asks && types() {
+            spyc.type_keys(b"y");
+        }
+        !asks
+    });
 }
 
 /// `notes` in the project, and one in its `to` with two of its files.
@@ -43,8 +63,7 @@ fn texts(to: &Path) -> Vec<String> {
 }
 
 /// The `y` typed ahead is no answer, whether the list took it for a chord's first key or the
-/// question was up. Nor is the next while it may be the chord's second or a repeat. One
-/// typed later is.
+/// question was up. Nor is the next, which comes too soon after it. One typed later is.
 #[test]
 fn a_copy_asks_before_it_replaces() {
     let (dirs, to) = project();
@@ -75,10 +94,14 @@ fn every_way_out_at_the_question_is_a_no() {
         let (dirs, to) = project();
         let mut spyc = asked(&dirs, b"cto\r");
         let from = spyc.text().len();
-        spyc.type_keys(keys);
+        let mut types = now_and_again();
         eventually("it is answered", || {
-            a_frame_shows(&spyc.text(), from, "nothing copied")
-                || spyc.child.try_wait().unwrap().is_some()
+            let done = a_frame_shows(&spyc.text(), from, "nothing copied")
+                || spyc.child.try_wait().unwrap().is_some();
+            if !done && types() {
+                spyc.type_keys(keys);
+            }
+            done
         });
         assert_eq!(texts(&to), ["old", "old"], "{keys:?}");
         spyc.quit_spyc();

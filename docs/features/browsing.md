@@ -313,12 +313,14 @@ Picks feed into file operations and shell commands, where they become
   though its text is the same. To count takes a while in a large folder or on a slow disk.
   The prompt row then says `counting (Esc stops it)`, and `Esc` or `^c` in the list stops
   it with nothing copied. The question waits while you type in the pane, a pager or
-  another prompt, or are in another project, and nothing is copied until you answer. A key
-  you typed before it was drawn is no answer, nor is the repeat of a key held down, and to
-  leave spyc is a no. Had you typed half a chord in the list, as the first `y` of `yy`, it
-  is dropped for the question, which then takes no key for half a second. Your `y` is for
-  the files as they were when spyc looked: one that came or changed since is left as it
-  is, and what was to go there is skipped, `1 not copied: src/a.txt (one came there since
+  another prompt, or are in another project, and nothing is copied until you answer. Until
+  you have typed nothing for half a second, the question takes only a no, `Esc`, `n` or
+  `^c`, so a key you meant for the list is never a yes. After a `y` that came too soon it
+  says `still open: pause, then y`, and the pause is then a little longer, as a `y` may be
+  held down. To leave spyc is a no. Half a chord typed in
+  the list, as the first `y` of `yy`, is dropped for the question. Your `y` is for the
+  files as they were when spyc looked: one that came or changed since is left as it is,
+  and what was to go there is skipped, `1 not copied: src/a.txt (one came there since
   spyc looked)`. The next `c` asks about it.
   A file is replaced only once the new one is whole: a copy that fails, as on a
   full disk, leaves the old file as it was and no part of the new one. A link
