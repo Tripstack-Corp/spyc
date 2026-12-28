@@ -217,6 +217,8 @@ pub struct PlacementCursor {
 /// A file on a remote host.
 #[derive(Debug, Clone)]
 pub struct OnHost {
+    /// The user marked the host as a production one as the file was opened.
+    pub production: bool,
     pub host: String,
     pub path: std::path::PathBuf,
 }

@@ -1215,7 +1215,9 @@ a tab you have open there keeps its mark.
 **You see it** in red, and as a word when there is no colour. Each tab on the host has `PROD`
 before its number. With too many tabs for the width, only the tab in front keeps it. While such
 a tab is in front the pane's divider is red and, where there is room, names the host. Lines that
-wait in the tab are said in place of that name. The host's row in `Space h` says `production`.
+wait in the tab are said in place of that name. The host's row in `Space h` says `production`,
+an agent there has `PROD` on [the agent board](projects.md#the-agent-board), and a file you open
+from the host has `PRODUCTION` before its title.
 
 **spyc asks once, naming the host,** before it:
 

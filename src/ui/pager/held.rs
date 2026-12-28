@@ -84,7 +84,7 @@ impl PagerView {
                 place: (self.md_kept.get(line).copied().unwrap_or(line), byte),
                 other_side: self.is_on_its_other_side(),
             });
-        } else if let Some(OnHost { host, path }) = &self.far {
+        } else if let Some(OnHost { host, path, .. }) = &self.far {
             row.far.clone_from(&self.far);
             // The name is last, to be copied from there.
             row.show_only(format!(

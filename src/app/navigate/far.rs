@@ -382,6 +382,7 @@ impl App {
     fn far_seek_on(&self, host: String, folder: FarFolder, sought: Sought) -> (FarSeek, Arc<()>) {
         let wanted = Arc::new(());
         let look = FarLook {
+            production: self.is_production(&host),
             theme: self.view.theme.clone(),
             rendered: self.state.active_project().config.markdown.open_as_rendered,
             wrap: crate::ui::pager::centered_body_width(self.view.term_size.0),
