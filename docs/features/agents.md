@@ -248,7 +248,9 @@ the names in the answer go by its top. A `root` in no git repository is an
 error.
 
 A call that names an argument the tool doesn't take does nothing and is an
-error that lists the names it does take, the closest first.
+error that lists the names it does take, the closest first. So is one that
+gives a true-or-false argument as text (`cached: "true"`), or a list of `paths`
+as text. `git_diff` and the scope tools take one path alone as a string.
 
 Flash messages (`[mcp] navigated to src/`) tell the user when an
 agent changes the workspace. The `gf`/`gF` keys complete the loop:

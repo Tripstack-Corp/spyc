@@ -1,9 +1,12 @@
 //! The arguments a tool call may name: those `tool_schemas` gives its tool. A
 //! name that isn't one is refused with those that are, as an argument left out
 //! in silence changes what the answer means (a `path` for `paths` gets the
-//! whole diff).
+//! whole diff). So is a true-or-false argument that is neither, which would
+//! read as left out, and a `paths` that holds no list of paths.
 
 use serde_json::Value;
+
+type Object = serde_json::Map<String, Value>;
 
 /// What a client or its model adds to a call of its own accord, beside any
 /// name that starts with `_`. MCP's own `_meta` belongs next to the arguments,
@@ -22,7 +25,8 @@ const HOOKS: [&str; 4] = [
 ];
 
 /// Why `tool` can't take `args`: a name in them that isn't an argument of its
-/// own. `None` for a call to serve, or a tool spyc doesn't have.
+/// own, or a true-or-false one that is neither. `None` for a call to serve, or
+/// a tool spyc doesn't have.
 pub(super) fn refusal(tool: &str, args: &Value) -> Option<String> {
     let args = args.as_object()?;
     let catalogue = super::tool_schemas::tools();
@@ -38,7 +42,9 @@ pub(super) fn refusal(tool: &str, args: &Value) -> Option<String> {
             !is_let_by && !takes.contains(name)
         })
         .collect();
-    let first = unknown.first()?;
+    let Some(first) = unknown.first() else {
+        return not_a_boolean(tool, args, properties?);
+    };
     takes.sort_by_key(|name| distance(first, name));
     let quoted = |names: &[&str]| {
         let each: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
@@ -53,6 +59,42 @@ pub(super) fn refusal(tool: &str, args: &Value) -> Option<String> {
         "{tool} doesn't take {}, so nothing was done. It takes {takes}",
         quoted(&unknown)
     ))
+}
+
+/// Why `tool` can't take `args` when one that `properties` has as a boolean is
+/// something else. `null` is one left out.
+fn not_a_boolean(tool: &str, args: &Object, properties: &Object) -> Option<String> {
+    let (name, given) = args.iter().find(|(name, given)| {
+        let is_flag = properties
+            .get(*name)
+            .is_some_and(|p| p["type"] == "boolean");
+        is_flag && !given.is_boolean() && !given.is_null()
+    })?;
+    Some(format!(
+        "{tool}: `{name}` is true or false, not {given}, so nothing was done. \
+         Write `{name}: true` or `{name}: false`, with no quotes"
+    ))
+}
+
+/// The paths in `given`, `tool`'s `paths`: a list, or one alone as a string.
+/// A list written as text is refused, as it would be the name of one odd file.
+pub(super) fn paths(tool: &str, given: &Value) -> Result<Vec<String>, String> {
+    let wrong = |write: &str| format!("{tool}: `paths` is a list of paths. Write it as `{write}`");
+    let listed = |list: &Value| -> Option<Vec<String>> {
+        let each = list.as_array()?.iter();
+        each.map(|path| path.as_str().map(String::from)).collect()
+    };
+    match given {
+        Value::Null => Ok(Vec::new()),
+        Value::String(path) => match serde_json::from_str::<Value>(path) {
+            Ok(list) if listed(&list).is_some() => Err(format!(
+                "{}, with no quotes around it",
+                wrong(&list.to_string())
+            )),
+            _ => Ok(vec![path.clone()]),
+        },
+        list => listed(list).ok_or_else(|| wrong("[\"src\", \"a.txt\"]")),
+    }
 }
 
 /// How many characters put in, taken out or changed make `a` into `b`, in

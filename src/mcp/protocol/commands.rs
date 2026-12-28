@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::super::deadline::scope_wait_ms;
+use super::super::{arguments, deadline::scope_wait_ms};
 use super::{Caller, ask};
 use crate::mcp_cmd::{McpCommand, McpRequest};
 
@@ -73,10 +73,7 @@ pub(super) fn register_scope_command(
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
+    let paths = scope_paths("register_scope", args)?;
     let intent = args["intent"].as_str().unwrap_or("").to_string();
     if !matches!(intent.as_str(), "editing" | "merging") {
         return Err("intent must be 'editing' or 'merging'".into());
@@ -99,10 +96,7 @@ pub(super) fn wait_for_scope_clear_command(
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
+    let paths = scope_paths("wait_for_scope_clear", args)?;
     let (pane_id, pane) = call_target("wait_for_scope_clear", args, caller, tx)?;
     Ok(McpCommand::WaitForScopeClear {
         pane_id,
@@ -112,13 +106,13 @@ pub(super) fn wait_for_scope_clear_command(
     })
 }
 
-/// The strings in `value`, a JSON array; none when it isn't one.
-fn strings(value: &Value) -> Vec<String> {
-    value.as_array().map_or_default(|a| {
-        a.iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect()
-    })
+/// The `paths` a scope `tool` needs: a list, or one alone as a string.
+fn scope_paths(tool: &str, args: &Value) -> Result<Vec<String>, String> {
+    let paths = arguments::paths(tool, &args["paths"])?;
+    if paths.iter().all(String::is_empty) {
+        return Err("missing required parameter: paths".into());
+    }
+    Ok(paths)
 }
 
 /// The tab a targeting call (`report_status`, the scope tools) acts for, as

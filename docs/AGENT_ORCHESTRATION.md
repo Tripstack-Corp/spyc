@@ -589,7 +589,7 @@ persisted** (survives `-r`), and a claim is **auto-released when its tab closes*
 | `wait_for_scope_clear(paths, timeout_ms?)` | **Block** until no *other* owner's `merging` claim overlaps `paths`, or the timeout fires (default 5 min, hard cap 10 min). Returns `{outcome: cleared|timed_out, conflicts}`. Your own claims never block you. |
 | `release_scope(id)` | Drop a claim (also automatic on tab close). |
 
-`paths` are literal paths or globs (`src/app/*.rs`); overlap is checked either
+`paths` are literal paths or globs (`src/app/*.rs`), a list or one alone as a string; overlap is checked either
 direction. Only **`merging`** claims block a wait — `editing` is purely
 informational.
 
