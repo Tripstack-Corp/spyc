@@ -30,7 +30,8 @@ brew install Tripstack-Corp/tap/spyc
 ```
 
 This installs the latest signed release for your platform. `brew upgrade spyc`
-gets a newer one.
+gets a newer one. It includes what spyc puts on a
+[remote host](docs/features/pane.md#remote-hosts) of another system.
 
 On an Intel Mac, Homebrew installs the last 2.x release and stays on it. spyc has
 no Intel build from 3.0 on.
