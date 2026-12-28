@@ -259,7 +259,7 @@ fn replaced_by(op: &FileOp, count: &Count) -> Result<May, Stopped> {
                 look.at(path, dest, *is_move)?;
             }
         }
-        FileOp::CopyOut(copy) => copy.look(&mut look)?,
+        FileOp::CopyOut(copy) => copy.look_over(&mut look)?,
         _ => {}
     }
     Ok(look.found())
