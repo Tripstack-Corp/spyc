@@ -363,3 +363,26 @@ fn each_alias_is_asked_for_once_an_opening() {
         }
     });
 }
+
+/// An address that comes in while another host connects shows at once: how a host
+/// stands can't be looked at then, and its row keeps what it said before.
+#[test]
+fn an_address_comes_in_while_another_host_connects() {
+    with_hosts(&["build"], |t| {
+        let (go, gate) = mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        t.app.runtime.pickers.hosts.addresses.ask = Arc::new(move |_| {
+            let _ = gate.lock().unwrap().recv();
+            Some("192.0.2.14".into())
+        });
+        open(t);
+        assert!(says(&row(t, "build", 120), &["build", "not connected"]));
+        let held = hosts().held_as_by_a_connect();
+        go.send(()).unwrap();
+        all_in(t);
+        let build = row(t, "build", 120);
+        drop(held);
+        let words = ["build", "192.0.2.14", "not connected"];
+        assert!(says(&build, &words), "{build:?}");
+    });
+}

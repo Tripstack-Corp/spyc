@@ -115,6 +115,13 @@ impl Hosts {
         self.away.asked_for(name);
         self.hurry(name);
     }
+
+    /// The hosts held as a thread that starts or ends a connection holds them:
+    /// [`Hosts::standing`] says `None` until this drops.
+    #[cfg(test)]
+    pub fn held_as_by_a_connect(&self) -> impl Sized + '_ {
+        self.masters.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// `hosts`' connect of `name`, noted from its start to its end, with how it went.
