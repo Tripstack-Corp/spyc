@@ -61,10 +61,17 @@ fn head_branch_label(repo: &gix::Repository) -> String {
     }
 }
 
+/// What `HEAD`'s file names in a repository whose refs are in reftable, where
+/// the real `HEAD` is: a branch that can't be.
+const REFTABLE_HEAD: &str = "refs/heads/.invalid";
+
+/// How many branches, each pointing at the next, git follows from `HEAD`.
+const MOST_POINTERS: usize = 5;
+
 /// The commit and branch of the linked worktree whose git directory is
 /// `git_dir`, as [`head_short`] and [`head_branch_label`] give them, read from
 /// that directory and `repo`, any checkout of the repository. `None` for a
-/// `HEAD` on neither a branch nor a commit.
+/// `HEAD` on neither a branch nor a commit, or on [`REFTABLE_HEAD`].
 ///
 /// It looks at nothing in the worktree's folder, which may be on a disk that
 /// doesn't answer. Opening the worktree does: gix asks who owns it.
@@ -76,13 +83,27 @@ fn linked_head(repo: &gix::Repository, git_dir: &Path) -> Option<(String, String
         return Some((short, "(detached)".to_string()));
     }
     let name = head.strip_prefix("ref:")?.trim_start();
-    let branch = name.strip_prefix("refs/heads/")?;
-    let commit = repo
-        .find_reference(name)
-        .ok()
-        .and_then(|reference| reference.into_fully_peeled_id().ok());
-    let short = commit.map_or_default(|id| id.to_hex_with_len(7).to_string());
-    Some((short, branch.to_string()))
+    if name == REFTABLE_HEAD {
+        return None;
+    }
+    let mut name = name.to_owned();
+    // A branch may point at another, which is then the one checked out.
+    for _ in 0..=MOST_POINTERS {
+        let branch = name.strip_prefix("refs/heads/")?;
+        let found = repo.find_reference(name.as_str()).ok();
+        let points_at = found.as_ref().and_then(|found| {
+            let target = found.target();
+            target.try_name().map(|name| name.as_bstr().to_string())
+        });
+        if let Some(points_at) = points_at {
+            name = points_at;
+            continue;
+        }
+        let commit = found.and_then(|branch| branch.into_fully_peeled_id().ok());
+        let short = commit.map_or_default(|id| id.to_hex_with_len(7).to_string());
+        return Some((short, branch.to_string()));
+    }
+    None
 }
 
 /// The commit and branch of the linked worktree `proxy` is of, through its own
