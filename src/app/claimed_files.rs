@@ -353,7 +353,7 @@ pub(super) struct ClaimedFiles {
     elsewhere: [marks::Elsewhere; 2],
     /// The project whose lists were in view last.
     in_view: Option<ProjectId>,
-    /// How often what is known here has changed.
+    /// How often what is known here of the claims and the rows has changed.
     changes: u64,
     /// Who claimed something in the cursor's directory, until that changes.
     inside: Option<inside::Inside>,
@@ -439,11 +439,13 @@ impl App {
     pub(super) fn apply_claim_looks(&mut self) -> bool {
         let landed = self.runtime.claim_looks.drain();
         let files = &mut self.view.claimed_files;
-        let mut changed = false;
+        let (mut changed, mut moved) = (false, false);
         for looked in landed {
             match looked {
+                // Not a change to the claims or the rows: each cursor move
+                // to a folder has one, and the marks are as they were.
                 Looked::At(path, place) => {
-                    changed = true;
+                    moved = true;
                     if let Some(known) = files.places.get_mut(&path) {
                         *known = place;
                     }
@@ -460,7 +462,7 @@ impl App {
             }
         }
         files.changes += u64::from(changed);
-        changed
+        changed || moved
     }
 
     /// Bring the copy of the claims up to the registry, and start a look at

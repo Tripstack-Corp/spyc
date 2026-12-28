@@ -40,6 +40,8 @@ pub(super) struct Inside {
     key: Key,
     row: PathBuf,
     kind: EntryKind,
+    /// The claims on the row itself.
+    on_it: Vec<usize>,
     pub(super) agents: Vec<Agent>,
 }
 
@@ -260,7 +262,9 @@ impl App {
             return None;
         }
         let key = self.claims_key(c);
-        let same = |was: &Inside| was.key == key && was.row == row.path && was.kind == row.kind;
+        let same = |was: &Inside| {
+            was.key == key && was.row == row.path && was.kind == row.kind && was.on_it == on_it
+        };
         if let Some(known) = known.filter(same) {
             return Some(known);
         }
@@ -268,6 +272,7 @@ impl App {
         Some(Inside {
             row: row.path.clone(),
             kind: row.kind,
+            on_it: on_it.to_vec(),
             key,
             agents,
         })

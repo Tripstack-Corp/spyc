@@ -194,6 +194,8 @@ pub(in crate::app) struct ClaimMarks {
 #[derive(PartialEq, Eq)]
 pub(super) struct Key {
     pub(super) dir: PathBuf,
+    /// Where the folder is, once its look has landed.
+    at: Option<Place>,
     generation: u64,
     /// [`ClaimedFiles::changes`].
     changes: u64,
@@ -324,6 +326,7 @@ impl App {
         let live = live.map(|known| self.claimers_tab(&known.claim).is_some());
         Key {
             dir: c.listing.dir.clone(),
+            at: files.places.get(&c.listing.dir).cloned().flatten(),
             generation: c.list_generation,
             changes: files.changes,
             live: live.collect(),
