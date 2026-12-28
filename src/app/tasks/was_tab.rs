@@ -21,10 +21,15 @@ impl WasTab {
 }
 
 impl Runtime {
-    /// Whether a live tab, or a program that is a task by now, has `pane_id`.
+    /// Whether a live tab, or a program that is a task by now, in front or not,
+    /// has `pane_id`. No other tab may have it.
     pub(in crate::app) fn pane_id_taken(&self, pane_id: &str) -> bool {
-        let mut kept = self.background_tasks.was_tabs.values();
-        self.project_of_pane(pane_id).is_some() || kept.any(|was| was.pane_id == pane_id)
+        let tasks = &self.background_tasks;
+        let in_front = self.pending_capture.as_ref().and_then(|c| c.original_id);
+        let runs = |id: u32| in_front == Some(id) || tasks.tasks.iter().any(|t| t.id == id);
+        let mut were = tasks.was_tabs.iter();
+        self.project_of_pane(pane_id).is_some()
+            || were.any(|(id, was)| was.pane_id == pane_id && runs(*id))
     }
 }
 

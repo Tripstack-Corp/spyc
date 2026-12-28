@@ -48,7 +48,9 @@ fn stale_socket(pid: u32, root: &Path) -> PathBuf {
 }
 
 /// A live spyc: a listener under this test's pid that takes every connect and
-/// holds it until its client closes it. macOS forgets a stream's peer address
+/// holds it until its client closes it, each on a thread of its own as
+/// `start_socket_server` does: one that stays open, or whose client a program
+/// started meanwhile holds too, keeps none waiting. macOS forgets a stream's peer address
 /// once the far end closes, so a connection dropped at once would leave
 /// [`peer`] nothing to read.
 fn live_spyc(root: &Path) -> PathBuf {
@@ -57,7 +59,7 @@ fn live_spyc(root: &Path) -> PathBuf {
     let listener = UnixListener::bind(&sock).unwrap();
     std::thread::spawn(move || {
         for mut c in listener.incoming().flatten() {
-            let _ = std::io::copy(&mut c, &mut std::io::sink());
+            std::thread::spawn(move || std::io::copy(&mut c, &mut std::io::sink()));
         }
     });
     sock
@@ -101,6 +103,8 @@ fn a_reused_pids_socket_is_kept_and_the_live_spyc_is_still_found() {
             .map(|o| stale_socket(o.pid(), project.path()))
             .collect();
         let live = live_spyc(project.path());
+        // An agent's proxy, connected for as long as its agent runs.
+        let _agent = UnixStream::connect(&live).unwrap();
         for i in 0..200 {
             let s = discover_live_socket(project.path())
                 .unwrap_or_else(|| panic!("round {i}: discovery found no spyc"));

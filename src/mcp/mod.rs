@@ -41,6 +41,7 @@ Before removing a tree, `list_worktrees` and skip others' claims.\n\
 Use `report_status` on turn changes: `working`, `blocked` when waiting for user \
 input, then `done` — or `waiting` with a `note` if background work you started \
 will wake you.\n\
+`post_to_board` when you start, finish or are stuck.\n\
 See the spyc skill for workflows and tool descriptions for arguments.";
 const CONTEXT_URI: &str = "spyc://context";
 

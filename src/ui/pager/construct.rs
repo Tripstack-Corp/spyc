@@ -25,6 +25,7 @@ impl PagerView {
             search: Search::Off,
             show_line_numbers: true,
             show_times: true,
+            wrap_mark: None,
             show_whitespace: false,
             tab_width: 4,
             tab_stops: None,
@@ -258,8 +259,9 @@ impl PagerView {
     }
 
     /// The columns of the gutters left of the text: the time gutter while it
-    /// shows, then the line numbers while they show, sized to `line_count`.
-    pub(super) fn gutter_widths(&self, line_count: usize) -> (usize, usize) {
+    /// shows, then the line numbers while they show, sized to `line_count`,
+    /// then [`Self::wrap_mark`].
+    pub(super) fn gutter_widths(&self, line_count: usize) -> (usize, usize, usize) {
         let times = if self.show_times && self.display_only.has_times() {
             super::TIME_GUTTER_COLS
         } else {
@@ -270,7 +272,7 @@ impl PagerView {
         } else {
             0
         };
-        (times, numbers)
+        (times, numbers, self.wrap_mark.map_or(0, str::len))
     }
 
     // ---- Visual line mode ------------------------------------------------

@@ -579,6 +579,22 @@ one count. So a second permission for the same tool ends it, though the agent
 was blocked throughout, and Claude's `Notification` about the first doesn't. No
 clock ends it. It is kept in memory only.
 
+**What agents post (#817).** `post_to_board(text, kind?)` puts a line on the
+board from an agent to the user, and only that way: no agent reads another's,
+and the user answers in the agent's tab. Who posts is the tab the connection
+named at `initialize`, as for `report_status`. A call has no argument to name
+another. A connection with no tab, or one bound to another project than its
+tab's, is refused. A post is a claim, so it is drawn after `says:`, or `asks:`
+for a question, as any text can end like one. It is cleaned as a
+notification's text is, and nothing acts on it: no dot, notification,
+permission or order on the board. `AppState::board_posts`
+(`src/agent/board_posts.rs`) keeps 200 for each tab by its id and takes 10 a
+minute, a window that slides. `^a R` gives the tab another id and its posts go
+along. None is saved: they go with the tab, and at `:q`, `^d` and `:upgrade`. A
+post asks for no frame of its own. The board in view draws it as it settles
+before the loop's next wait, once for all that came, and with the board closed
+nothing is drawn.
+
 ---
 
 ## 3. Session persistence & resume
@@ -690,7 +706,7 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   through the *registry*, not by typing into each other's terminals.
 - **No streaming event feed** (`subscribe_events`) — `wait_for_scope_clear` + the
   `:agent` dumps cover the need; a continuous feed invites agents narrating at
-  each other.
+  each other. `post_to_board` goes to the user alone.
 - **No cross-instance registry** — coordination is within one spyc (its shared
   socket). Agents in *separate* spyc processes don't see each other's claims.
 - **No many-pane grid** — spyc is a file and agent manager, not a multiplexer.

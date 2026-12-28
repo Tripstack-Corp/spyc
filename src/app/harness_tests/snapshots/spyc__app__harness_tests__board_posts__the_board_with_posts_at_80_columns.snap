@@ -1,0 +1,14 @@
+---
+source: src/app/harness_tests/board_posts.rs
+expression: drawn(80)
+---
+<Emp┌  agents — Enter to go, s seen, < later, u posts, / search, q to close┐
+    │Needs you (1)                                                         │
+    │ ■ claude  web:1   1m  permission: Bash  says: reading how the parser…│
+    │Working (2)                                                           │
+    │ ● claude  web:2   1m  working  asks: keep the ol… (answer in its tab)│
+    │ ● claude  api:1   1m  working                                        │
+    │Nothing new (1)                                                       │
+    │   claude  api:2   1m  idle              says: all 41 tests pass      │
+    │[EOF]                                                                 │
+    │~                                                                     │

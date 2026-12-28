@@ -164,6 +164,7 @@ in four groups:
 |---|---|
 | `j` and `k` | Move from agent to agent |
 | `Enter` | Goes to the agent, as `Space !` would |
+| `u` | Shows all that the agent has [posted](#what-an-agent-says) |
 | `s` | Marks a finished turn as seen |
 | `<` | Puts the agent off for later, or brings it back |
 | `/` | Searches |
@@ -174,7 +175,8 @@ new**, and rows that say `tab closed` or `ended`, have no mark. `web:2` is tab 2
 project `web`, and with one project open you see `tab 2`. Then come how long it has been
 so, why, and the git branch it works on. An agent in a worktree other than the project's
 has that too: `feat/login in web-login`. In a narrow window the names are cut, then the
-worktree goes, then the branch.
+worktree goes, then the branch. Last comes [what the agent says](#what-an-agent-says), if
+it has posted anything. It takes the room of the branch in a narrow window.
 
 An agent that finishes again before you have looked shows the age of its last finish,
 and keeps the place that its first one gave it.
@@ -194,6 +196,26 @@ one: `waiting: CI · 1 shell`. A helper is a subagent. Anything else counts as
 `1 other task`, or as `1 background task` when there are no shells or helpers. You see
 only the number, never what the work is. Claude Code gives it as its turn ends, so it
 goes when the next turn begins. Antigravity gives it all the time. Codex gives none.
+
+### What an agent says
+
+An agent can post a line to you, with spyc's [`post_to_board`](agents.md#say-how-it-is-going)
+tool: what it is starting, a result or a question. Its row shows the latest one, after
+`says:`, or `asks:` for a question. Those are the agent's words, and spyc hasn't checked
+them. A post never moves the row, changes the mark or notifies you.
+
+**`u`** opens all that the highlighted agent has posted, the latest first, with the time
+and the kind of each. Each further row of a long one starts with `>`. `q` goes back to the
+board. For what came since, press `u` again.
+
+- You can't answer from the board. A question says `(answer in its tab)`, until the
+  agent posts something else: press `Enter` and type your answer there.
+- In a narrow window the row cuts a long post, or leaves it out. `u` shows it whole.
+- A tab in which spyc knows of no agent is on the board once something in it has posted.
+  Its row says `posted`.
+- spyc keeps the latest 200 posts of each tab, in memory only. They stay when you restart
+  the tab with `^a R`. They go when the tab closes or becomes a task, when you quit or
+  detach (`^d`), at `:upgrade`, and when the tab's project moves to another spyc.
 
 ### Mark an agent seen, or put it off
 

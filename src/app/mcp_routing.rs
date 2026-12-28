@@ -149,6 +149,15 @@ impl App {
         {
             return self.route_pane_info(project, pane_id.as_deref(), named.as_deref(), all, reply);
         }
+        if let McpCommand::PostToBoard {
+            pane_id,
+            kind,
+            text,
+        } = command
+        {
+            let _ = reply.send(self.post_to_board(project, &pane_id, kind, text));
+            return;
+        }
         match self.mcp_target(&command, project) {
             Some(target) => self.in_project(target, |app| {
                 let origin = app.asker_origin(pane_id.as_deref(), conn);

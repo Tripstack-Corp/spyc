@@ -451,6 +451,10 @@ impl App {
         let mut held = 0;
         match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
             (Some(tabs), TabSlot::Replace(idx)) => {
+                if let Some(old) = tabs.tabs().get(idx) {
+                    let posts = &mut self.state.board_posts;
+                    posts.renamed(&old.info.id, &entry.info.id);
+                }
                 held = tabs.tabs().get(idx).map_or(0, |e| e.pane.held_bytes());
                 tabs.replace_at(idx, entry, &closes);
             }

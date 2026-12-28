@@ -191,13 +191,13 @@ fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -
 }
 
 /// The text's width in a single-column body `content_w` cells wide, after
-/// the time and line-number gutters, recorded in `last_body_w` for
+/// the gutters, recorded in `last_body_w` for
 /// `scroll_max` and `hit_test`. 0 stays "unknown" (e.g. multi-col), so the
 /// wrap-aware bounds fall back to the logical-line ones there.
 fn record_body_width(view: &PagerView, content_w: u16) -> usize {
     let basis = view.lines.len().max(view.line_count_hint.unwrap_or(0));
-    let (time_w, number_w) = view.gutter_widths(basis);
-    let body_w = usize::from(content_w).saturating_sub(time_w + number_w);
+    let (time_w, number_w, mark_w) = view.gutter_widths(basis);
+    let body_w = usize::from(content_w).saturating_sub(time_w + number_w + mark_w);
     view.last_body_w
         .set(u16::try_from(body_w).unwrap_or(u16::MAX));
     body_w
@@ -266,8 +266,8 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
     let gutter_basis = total_lines.max(view.line_count_hint.unwrap_or(0));
     // A transcript's time gutter comes first, so turning line numbers on
     // or off moves the text but never the times.
-    let (time_w, number_w) = view.gutter_widths(gutter_basis);
-    let gutter_w = time_w + number_w;
+    let (time_w, number_w, mark_w) = view.gutter_widths(gutter_basis);
+    let gutter_w = time_w + number_w + mark_w;
     // Line-number gutter: muted but readable. Previously DIM-on-top
     // of status_suffix which left it almost invisible against dark
     // backgrounds; dropped the DIM modifier so the digits actually
@@ -328,7 +328,10 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
                     // visually align with the source line's indent.
                     " ".repeat(number_w)
                 };
-                let gutter_text = time + &number;
+                // The top row can be inside its line.
+                let later = piece_idx > 0 || from > 0;
+                let mark = view.wrap_mark.filter(|_| later).unwrap_or_default();
+                let gutter_text = format!("{time}{number}{mark:<mark_w$}");
                 let mut spans = vec![Span::styled(gutter_text, ln_style)];
                 spans.extend(piece.spans);
                 display_lines.push(Line::from(spans));

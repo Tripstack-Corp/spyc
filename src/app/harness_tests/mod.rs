@@ -558,6 +558,7 @@ mod board_checkouts;
 mod board_later;
 mod board_news;
 mod board_places;
+mod board_posts;
 mod branch_diff;
 mod broken_config;
 mod check_view_3;

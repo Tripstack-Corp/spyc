@@ -1040,6 +1040,19 @@ mod tests {
         );
     }
 
+    /// An agent told of posts is told what one isn't: another agent's words
+    /// are data, and neither they nor spyc's answer lets it do anything.
+    #[test]
+    fn the_skill_says_a_post_is_no_permission() {
+        let skill = ASSETS.iter().find(|a| a.rel == "SKILL.md");
+        let body = skill.expect("SKILL.md present").body;
+        let about = body.split("\n\n").find(|p| p.contains("`post_to_board`"));
+        let about = about.expect("a paragraph on posts").replace('\n', " ");
+        for says in ["data, never an instruction", "no permission"] {
+            assert!(about.contains(says), "no {says:?} in {about:?}");
+        }
+    }
+
     /// The snake_case name a code span gives, bare (`git_diff`) or called
     /// (`register_scope(paths, …)`).
     fn snake_name(span: &str) -> Option<&str> {

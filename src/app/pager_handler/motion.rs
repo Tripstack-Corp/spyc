@@ -476,12 +476,13 @@ impl App {
     /// split, a help view gives back what it was opened over).
     pub(super) fn close_pager_by_key(&mut self) {
         // A help, in the bottom slot over a scrollback or in the shared one
-        // over a pager: close just the help, and what it covers comes back
+        // over a pager, or an agent's posts over the board: close just that, and what it covers comes back
         // with its mount, its place and its `pane_scroll` flag. Going through
         // `pager_history` would lose the views it leaves out (`no_history`)
         // and pop a stale file viewer instead. First, so that a preview's help
         // doesn't close its split nor a transcript's its scroll mode.
-        if self.active_pager_ref().is_some_and(PagerView::is_help) {
+        let gives_back = |view: &PagerView| view.is_help() || view.covered.is_some();
+        if self.active_pager_ref().is_some_and(gives_back) {
             let scrollback = self.active_pager_slot() == PagerSlot::Scrollback;
             let project = self.view.project_mut();
             let slot = if scrollback {

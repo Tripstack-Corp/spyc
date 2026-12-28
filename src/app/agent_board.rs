@@ -8,7 +8,8 @@
 //! tab order, which doesn't move as time passes. It reads what the hooks, the
 //! program and the screen scan have already put on each tab, and no screen or
 //! transcript. The branch each agent is on it has looked up off the loop
-//! ([`places`]).
+//! ([`places`]), and what each agent has posted itself is in the Model
+//! ([`posts`]).
 //!
 //! The board is kept on its pager ([`PagerView::agent_board`]) beside the
 //! lines drawn from it. A project switched away from keeps its pager, so rows
@@ -28,16 +29,18 @@ use super::run::RunCtx;
 use super::scheduler::Deadline;
 use super::state::ProjectId;
 use super::{App, Effect, PagerView, attention};
+use crate::agent::board_posts::{Kind, Posts};
 use crate::agent::status_hook::Background;
 use crate::pane::{AgentActivity, PaneTabs, TabEntry, TabInfo};
 use crate::state::sessions::AgentKind;
-use crate::ui::agent_board::{Board, Dot, Group, Row, age, next_age};
+use crate::ui::agent_board::{Board, Dot, Group, Row, Says, age, next_age};
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::project_chips::ProjectAttention;
 
 pub(super) mod places;
+mod posts;
 
-const TITLE: &str = "agents — Enter to go, s seen, < later, / to search, q to close";
+const TITLE: &str = "agents — Enter to go, s seen, < later, u posts, / search, q to close";
 
 /// What a key on a row says once its tab is gone.
 pub(super) const CLOSED: &str = "that tab has closed";
@@ -84,6 +87,8 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
         AgentActivity::Working => ProjectAttention::Working.words(),
         AgentActivity::Done => ProjectAttention::UnseenDone.words(),
         AgentActivity::Error => "error",
+        // Listed for what it posted alone.
+        _ if !listed(info) => "posted",
         _ => "idle",
     };
     word.to_owned()
@@ -118,6 +123,7 @@ struct Rows<'a> {
     /// Each open project's id and label, in switcher order.
     projects: &'a [(ProjectId, String)],
     places: &'a places::Places,
+    posts: &'a Posts,
     now: Instant,
     list: Vec<Row>,
     next_age: Option<Instant>,
@@ -156,6 +162,10 @@ impl Rows<'_> {
             age,
             why: why_and_work(info, group, closed),
             checkout: self.places.of(&info.id),
+            says: self.posts.newest(&info.id).map(|post| Says {
+                text: post.text.clone(),
+                asks: post.kind == Kind::Question,
+            }),
             gone: false,
         });
     }
@@ -167,6 +177,12 @@ fn with_ctrl_or_alt(key: KeyEvent) -> bool {
 }
 
 impl App {
+    /// Whether the board has a row for a tab: it is [`listed`], or what runs in
+    /// it has posted, which can be read nowhere else.
+    fn on_board(&self, info: &TabInfo) -> bool {
+        listed(info) || self.state.board_posts.newest(&info.id).is_some()
+    }
+
     /// The board as it is at `now`, and when an age on it next changes.
     fn agent_board(&self, now: Instant) -> (Board, Option<Instant>) {
         let projects: Vec<(ProjectId, String)> = self
@@ -179,6 +195,7 @@ impl App {
         let mut rows = Rows {
             projects: &projects,
             places: &self.runtime.board_places,
+            posts: &self.state.board_posts,
             now,
             list: Vec::new(),
             next_age: None,
@@ -198,7 +215,7 @@ impl App {
                 continue;
             };
             for (tab, entry) in tabs.tabs().iter().enumerate() {
-                if needing.contains(&(project, tab)) || !listed(&entry.info) {
+                if needing.contains(&(project, tab)) || !self.on_board(&entry.info) {
                     continue;
                 }
                 let group = quiet_group(&entry.info, entry.pane.is_closed());
@@ -289,9 +306,9 @@ impl App {
     }
 
     /// The board's keys: `j`/`k` (or arrows) step from agent to agent, over
-    /// the headings, Enter goes to the one highlighted, `s` marks its finished
-    /// turn seen and `<` puts it off, the highlight going on to the next that
-    /// needs the user. Other keys fall
+    /// the headings, Enter goes to the one highlighted, `u` shows what it has
+    /// posted, `s` marks its finished turn seen and `<` puts it off, the
+    /// highlight going on to the next that needs the user. Other keys fall
     /// through to the pager's; one that leaves the cursor on a heading stands
     /// for the agent under it, which the next settle highlights.
     pub(super) fn handle_pager_agent_board(
@@ -315,6 +332,7 @@ impl App {
                 }
             }
             KeyCode::Enter => self.go_to_board_agent(),
+            KeyCode::Char('u') if !with_ctrl_or_alt(key) => self.show_board_posts(),
             KeyCode::Char(c @ ('s' | '<')) if !with_ctrl_or_alt(key) => {
                 let done = self.settle_board_agent(c == '<');
                 let view = self.view.project_mut().pager.as_mut()?;

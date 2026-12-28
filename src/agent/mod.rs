@@ -18,6 +18,7 @@ pub mod agy_orchestrator;
 pub mod agy_statusline;
 pub mod as_saved;
 pub mod behind_a_shell;
+pub mod board_posts;
 pub mod call_hash;
 pub mod chrome;
 pub mod claude_credential;

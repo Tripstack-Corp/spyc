@@ -337,6 +337,14 @@ pub enum McpCommand {
         claude_credential: Option<crate::agent::claude_credential::Credential>,
         hook_event: Option<crate::agent::status_hook::StatusHookEvent>,
     },
+    /// `post_to_board` (#817): a line for the user's agent board from the agent
+    /// in the tab `pane_id`, the connection's own and never one the call named.
+    /// `text` is cleaned already (`board_posts::line`).
+    PostToBoard {
+        pane_id: String,
+        kind: crate::agent::board_posts::Kind,
+        text: String,
+    },
     /// Merge/scope coordination (`docs/archive/AGENT_AWARENESS_PLAN.md`): declare
     /// the scope this agent is about to touch. Same targeting priority as
     /// `ReportStatus` (`pane_id` → `pane` → focused) — that tab's stable
@@ -544,7 +552,9 @@ impl McpCommand {
     }
 
     /// Whether serving it changes nothing a frame shows but the activity
-    /// overlay's counts: it reads the session, or tells of a tool call.
+    /// overlay's counts: it reads the session, or tells of a tool call. A
+    /// post for the agent board is one, as a board in view asks for its own
+    /// frame (`App::settle_agent_board`).
     /// `GetPaneInfo` isn't one: its worker may last until spyc shows it cooks.
     pub const fn only_reads(&self) -> bool {
         matches!(
@@ -552,6 +562,7 @@ impl McpCommand {
             Self::ToolCalled { .. }
                 | Self::CallerContext { .. }
                 | Self::ListScopes
+                | Self::PostToBoard { .. }
                 | Self::HoldsJars { .. }
                 | Self::Far {
                     ask: FarAsk::About | FarAsk::Claims,

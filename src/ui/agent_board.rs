@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 
 use crate::ui::project_chips::{BLOCKED_RED, ProjectAttention, cut, glyph};
 use crate::ui::theme::Theme;
-use crate::ui::{display_pad_right, display_width};
+use crate::ui::{display_pad_right, display_truncate, display_width};
 
 /// What a listed agent wants from the user, the most urgent first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,6 +97,53 @@ impl Checkout {
     }
 }
 
+/// What stands before an agent's own words, so that nobody takes them for
+/// spyc's, nor another post for a question: any text can end as one does.
+pub const fn lead(asks: bool) -> &'static str {
+    if asks { "asks: " } else { "says: " }
+}
+
+/// What follows a question an agent posted: the board can't answer one.
+pub const ANSWER_THERE: &str = " (answer in its tab)";
+
+/// The latest an agent posted on the board, its text cleaned already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Says {
+    pub text: String,
+    /// It is a question.
+    pub asks: bool,
+}
+
+impl Says {
+    const fn after(&self) -> &'static str {
+        if self.asks { ANSWER_THERE } else { "" }
+    }
+
+    /// The columns it takes whole.
+    fn width(&self) -> usize {
+        lead(self.asks).len() + display_width(&self.text) + self.after().len()
+    }
+
+    /// The columns a row keeps for it before its checkout has any.
+    fn wants(&self) -> usize {
+        let most = lead(self.asks).len() + SAID_COLS + self.after().len();
+        self.width().min(most)
+    }
+
+    /// As a row says it in `room` columns, the end of the text cut. `None`
+    /// where too little of it would show, so a question never goes without
+    /// saying where it is answered.
+    fn shown(&self, room: usize) -> Option<String> {
+        let (lead, after) = (lead(self.asks), self.after());
+        if self.width() <= room {
+            return Some(format!("{lead}{}{after}", self.text));
+        }
+        let left = room.checked_sub(lead.len() + after.len() + 1)?;
+        let text = display_truncate(&self.text, left).trim_end();
+        (left >= SAID_MIN).then(|| format!("{lead}{text}\u{2026}{after}"))
+    }
+}
+
 /// One agent on the board, its text cleaned already.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -118,6 +165,8 @@ pub struct Row {
     pub why: String,
     /// The branch it works on and the worktree, as far as they are known.
     pub checkout: Checkout,
+    /// What it last posted itself, if it has.
+    pub says: Option<Says>,
     /// Its tab has closed, or runs no agent any more. It stays while it is
     /// highlighted, so the highlight never passes to another agent by itself.
     pub gone: bool,
@@ -224,6 +273,7 @@ impl Board {
             age: String::new(),
             why: if open { "ended" } else { "tab closed" }.to_owned(),
             checkout: Checkout::default(),
+            says: row.says.clone().filter(|_| open),
             ..row.clone()
         };
         self.rows.insert((start + place).min(end), gone);
@@ -231,9 +281,10 @@ impl Board {
     }
 
     /// The board drawn for `room` columns: each group's heading, and a row for
-    /// each agent with its glyph, name, place and age, then why and its checkout.
-    /// The name and the place are cut in a narrow terminal, and the checkout cut
-    /// then dropped, so what the agent needs shows.
+    /// each agent with its glyph, name, place and age, then why, its checkout and
+    /// what it posted. The name and the place are cut in a narrow terminal, and
+    /// the checkout cut then dropped, then what it posted, so what the agent
+    /// needs shows.
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
         let cap = (room.saturating_sub(FIXED_COLS + WHY_COLS) / 2).clamp(NAME_MIN, NAME_MAX);
         let widest = |text: fn(&Row) -> &str| {
@@ -247,35 +298,79 @@ impl Board {
         let heading = Style::default()
             .fg(theme.prompt_prefix)
             .add_modifier(Modifier::BOLD);
-        self.entries()
-            .into_iter()
-            .map(|entry| match entry {
-                Entry::Heading(group, n) => {
-                    Line::from(Span::styled(format!("{} ({n})", group.heading()), heading))
-                }
-                Entry::Agent(row) => {
-                    let quiet = row.gone || matches!(row.group, Group::Later | Group::Seen);
-                    let style = if quiet {
-                        Style::default().add_modifier(Modifier::DIM)
-                    } else {
-                        Style::default()
-                    };
-                    let agent = display_pad_right(&cut(&row.agent, agent_w), agent_w);
-                    let place = display_pad_right(&cut(&row.place, place_w), place_w);
-                    let text = format!(" {agent}  {place}  {:>3}  {}", row.age, row.why);
-                    let left = room.saturating_sub(2 + display_width(&text));
-                    let pad = why_w.saturating_sub(display_width(&row.why));
-                    let checkout = beside(&row.checkout, left, pad);
-                    Line::from(vec![
-                        Span::raw(" "),
-                        row.dot
-                            .map_or_else(|| Span::raw(" "), |dot| dot.span(theme)),
-                        Span::styled(text, style),
-                        Span::styled(checkout, style.add_modifier(Modifier::DIM)),
-                    ])
-                }
-            })
-            .collect()
+        let entries = self.entries();
+        let begun = entries.iter().map(|entry| match entry {
+            Entry::Heading(..) => None,
+            Entry::Agent(row) => {
+                let agent = display_pad_right(&cut(&row.agent, agent_w), agent_w);
+                let place = display_pad_right(&cut(&row.place, place_w), place_w);
+                let text = format!(" {agent}  {place}  {:>3}  {}", row.age, row.why);
+                let left = room.saturating_sub(2 + display_width(&text));
+                let left = row
+                    .says
+                    .as_ref()
+                    .map_or(left, |says| left.saturating_sub(2 + says.wants()));
+                let pad = why_w.saturating_sub(display_width(&row.why));
+                let checkout = beside(&row.checkout, left, pad);
+                Some((text, checkout))
+            }
+        });
+        let begun: Vec<Option<(String, String)>> = begun.collect();
+        // What agents posted lines up past the longest row that has any.
+        let ends = begun.iter().zip(&entries).filter_map(|(begun, entry)| {
+            let (text, checkout) = begun.as_ref()?;
+            let posted = matches!(entry, Entry::Agent(row) if row.says.is_some());
+            posted.then(|| 2 + display_width(text) + display_width(checkout))
+        });
+        let says_at = ends.max().unwrap_or(0) + 2;
+        let drawn = entries.iter().zip(begun).map(|(entry, begun)| match entry {
+            Entry::Agent(row) => {
+                let (text, checkout) = begun.unwrap_or_default();
+                row.line((text, checkout), says_at, room, theme)
+            }
+            Entry::Heading(group, n) => {
+                Line::from(Span::styled(format!("{} ({n})", group.heading()), heading))
+            }
+        });
+        drawn.collect()
+    }
+}
+
+impl Row {
+    /// Its line in `room` columns: `begun`, the text to why and the checkout
+    /// after it, then what it posted, at column `says_at` where it fits there
+    /// as well as right after them.
+    fn line(
+        &self,
+        (text, checkout): (String, String),
+        says_at: usize,
+        room: usize,
+        theme: &Theme,
+    ) -> Line<'static> {
+        let quiet = self.gone || matches!(self.group, Group::Later | Group::Seen);
+        let style = if quiet {
+            Style::default().add_modifier(Modifier::DIM)
+        } else {
+            Style::default()
+        };
+        let mut spans = vec![
+            Span::raw(" "),
+            self.dot
+                .map_or_else(|| Span::raw(" "), |dot| dot.span(theme)),
+        ];
+        let end = 2 + display_width(&text) + display_width(&checkout);
+        spans.push(Span::styled(text, style));
+        spans.push(Span::styled(checkout, style.add_modifier(Modifier::DIM)));
+        if let Some(says) = &self.says {
+            let lined_up = says_at + says.wants() <= room;
+            let at = if lined_up { says_at } else { end + 2 };
+            let shown = says.shown(room.saturating_sub(at)).unwrap_or_default();
+            if !shown.is_empty() {
+                let gap = at.saturating_sub(end);
+                spans.push(Span::styled(format!("{:gap$}{shown}", ""), style));
+            }
+        }
+        Line::from(spans)
     }
 }
 
@@ -295,6 +390,12 @@ const FIXED_COLS: usize = 12;
 
 /// The columns kept for why: `permission`.
 const WHY_COLS: usize = 10;
+
+/// The most columns of a post kept before a checkout has any.
+const SAID_COLS: usize = 32;
+
+/// The fewest columns of a post's text that are shown, when it is cut.
+const SAID_MIN: usize = 10;
 
 /// The longest why the branches line up past; a longer one pushes its own on.
 const WHY_ALIGNED: usize = 24;
@@ -345,6 +446,7 @@ mod tests {
             age: "5m".to_owned(),
             why: "why".to_owned(),
             checkout: Checkout::default(),
+            says: None,
             gone: false,
         }
     }
@@ -513,6 +615,60 @@ mod tests {
         let narrow = drawn(39);
         assert!(narrow[0].ends_with("permission: Bash"), "{narrow:?}");
         assert!(narrow[1].ends_with("finished  main"), "{narrow:?}");
+    }
+
+    /// What an agent posted follows its checkout, cut at its end, and lines up
+    /// from row to row where there is room. A narrower terminal drops the
+    /// checkout first, then the post, and why stays whole. A question shows
+    /// with where it is answered or not at all.
+    #[test]
+    fn a_narrow_board_drops_the_branch_then_the_post() {
+        let on = |pane, branch: &str, text: &str, asks| Row {
+            why: "permission: Bash".to_owned(),
+            checkout: Checkout {
+                branch: branch.to_owned(),
+                worktree: String::new(),
+            },
+            says: Some(Says {
+                text: text.to_owned(),
+                asks,
+            }),
+            ..row(pane, Group::NeedsYou)
+        };
+        let long = "one two three four five six seven eight nine ten";
+        let board = Board::new(vec![
+            on("a", "feat/agent-board-rows", long, false),
+            on("b", "main", "keep the old name for it or not?", true),
+        ]);
+        let drawn = |room| -> Vec<String> {
+            let lines = board.lines(room, &Theme::default());
+            lines[1..].iter().map(ToString::to_string).collect()
+        };
+        let wide = drawn(140);
+        assert!(
+            wide[0].contains("feat/agent-board-rows  says: one two") && wide[0].ends_with("ten")
+        );
+        assert!(wide[1].ends_with("or not? (answer in its tab)"), "{wide:?}");
+        let at = [wide[0].find("says: "), wide[1].find("asks: ")];
+        assert!(at[0].is_some() && at[0] == at[1], "{wide:?}");
+        for room in 39..=140 {
+            let rows = drawn(room);
+            for (row, lead) in rows.iter().zip(["says: ", "asks: "]) {
+                assert!(display_width(row) <= room, "{room}: {row:?}");
+                assert!(row.contains("permission: Bash"), "{room}: {row:?}");
+                let branch = row.contains("feat") || row.contains("main");
+                assert!(!branch || row.contains(lead), "{room}: {row:?}");
+            }
+            assert_eq!(
+                rows[1].contains("asks: "),
+                rows[1].contains("(answer in its tab)"),
+                "{room}: {rows:?}"
+            );
+        }
+        assert!(drawn(80)[0].contains("says: one two"), "{:?}", drawn(80));
+        let narrowest = drawn(39).concat();
+        let posted = narrowest.contains("says") || narrowest.contains("asks");
+        assert!(!posted, "{narrowest:?}");
     }
 
     /// Whole units, the largest that fits, and when each next changes.

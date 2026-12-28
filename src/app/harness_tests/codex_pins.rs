@@ -756,3 +756,114 @@ fn a_codex_that_works_elsewhere_may_have_begun_it() {
         assert_eq!(desk.scanned(), known(&[None, None]));
     });
 }
+
+/// A codex tab made a task and back is the codex it was, whether the two moves
+/// come in one second or not, and a codex opened meanwhile is another: each is
+/// in its own conversation.
+#[test]
+fn a_codex_made_a_task_and_back_keeps_its_conversation() {
+    for waits in [false, true] {
+        in_stand_ins(|place, spyc| {
+            let mut app = spyc();
+            place.open(&mut app, 1);
+            land(&mut app);
+            let mine = place.conversation(MINE, &jiff::Timestamp::now().to_string());
+            scan(&mut app);
+            assert_eq!(ids(&mut app), [Some(MINE.to_owned())], "premise");
+            let own = tabs(&mut app).active_info().id.clone();
+            app.demote_pane_to_task();
+            if waits {
+                app.apply_codex_session_pins();
+                another_second();
+                place.open(&mut app, 2);
+                land(&mut app);
+                place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+                scan(&mut app);
+            }
+            app.promote_task_to_pane(None);
+            let back = tabs(&mut app).active_info_mut();
+            assert_eq!(back.id, own);
+            back.codex_home = Some(place.home.clone());
+            // Its conversation is looked for again, and found once it writes.
+            another_second();
+            goes_on(&mine);
+            scan(&mut app);
+            let beside = waits.then(|| Some(BESIDE.to_owned()));
+            let want: Vec<_> = beside.into_iter().chain([Some(MINE.to_owned())]).collect();
+            assert_eq!(ids(&mut app), want, "{waits}");
+        });
+    }
+}
+
+/// A codex tab made a task and back while the file list shows another
+/// directory is saved as the tab it was: in its conversation, that one's home
+/// and its own directory. A restore goes on there.
+#[test]
+fn a_codex_made_a_task_and_back_is_restored_where_it_was() {
+    in_stand_ins(|place, spyc| {
+        let mut app = spyc();
+        place.open(&mut app, 1);
+        land(&mut app);
+        place.conversation(MINE, &jiff::Timestamp::now().to_string());
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE)]), "premise");
+        app.demote_pane_to_task();
+        let elsewhere = place.dir.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        app.state.chdir(&elsewhere).unwrap();
+        app.promote_task_to_pane(None);
+        let mut saved = saved_at(&mut app, 0);
+        assert_eq!(saved.agent_session_id.as_deref(), Some(MINE));
+        assert_eq!(saved.codex_home.as_ref(), Some(&place.home));
+        assert_eq!(saved.cwd, place.dir);
+        // Its program is started again, not found in its jar.
+        saved.jar_socket = None;
+        end(&mut app);
+        drop(app);
+        let mut again = spyc();
+        again.restore_session(&session_of(&[saved]));
+        assert!(place.starts(2)[1].contains(MINE));
+    });
+}
+
+/// In a jar, a codex made a task and back is in its conversation, known before
+/// it was a task or begun while it was one. A codex opened meanwhile has its
+/// own.
+#[test]
+fn a_codex_in_a_jar_made_a_task_and_back_finds_its_conversation() {
+    for begun_before in [true, false] {
+        in_jars(|place, spyc| {
+            let mut app = spyc();
+            place.open(&mut app, 1);
+            land(&mut app);
+            let begins = |place: &Place| {
+                another_second();
+                place.conversation(MINE, &jiff::Timestamp::now().to_string())
+            };
+            let before = begun_before.then(|| begins(place));
+            scan(&mut app);
+            let had = before.as_ref().map(|_| MINE);
+            assert_eq!(ids(&mut app), known(&[had]), "premise");
+            app.demote_pane_to_task();
+            app.apply_codex_session_pins();
+            let mine = before.unwrap_or_else(|| begins(place));
+            another_second();
+            app.promote_task_to_pane(None);
+            assert!(tabs(&mut app).active().jar_socket().is_some(), "premise");
+            assert_eq!(ids(&mut app), known(&[had]), "as it is a tab again");
+            another_second();
+            goes_on(&mine);
+            scan(&mut app);
+            assert_eq!(ids(&mut app), known(&[Some(MINE)]), "{begun_before}");
+            another_second();
+            place.open(&mut app, 2);
+            land(&mut app);
+            another_second();
+            place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+            scan(&mut app);
+            assert_eq!(ids(&mut app), known(&[Some(MINE), Some(BESIDE)]));
+            closes(&mut app);
+            end(&mut app);
+        });
+    }
+}
