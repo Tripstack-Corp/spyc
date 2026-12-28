@@ -1,0 +1,147 @@
+//! Both trashes on disks of a test's own: what `NSFileManager` moves there goes to that
+//! disk's trash and not to the user's.
+
+use super::super::macos::file_manager;
+use super::*;
+use crate::fork_lock::Fork as _;
+use std::process::Command;
+
+/// A disk image, let go when this drops.
+struct Disk {
+    at: PathBuf,
+    place: Place,
+}
+
+impl Disk {
+    fn new(kind: &str) -> Self {
+        let place = Place::new();
+        let (image, at) = (place.at("image.sparseimage"), place.at("disk"));
+        fs::create_dir(&at).unwrap();
+        let make = ["create", "-quiet", "-size", "40m", "-type", "SPARSE", "-fs"];
+        hdiutil(&[&make[..], &[kind]].concat(), &image);
+        let on = at.to_str().unwrap();
+        let attach = ["attach", "-quiet", "-nobrowse", "-mountpoint", on];
+        hdiutil(&attach, &image);
+        Self { at, place }
+    }
+
+    fn file(&self, name: &str, text: &str) -> PathBuf {
+        self.place.file(&format!("disk/{name}"), text)
+    }
+
+    /// Where `name` is in the trash that macOS keeps on this disk.
+    fn trashed(&self, name: &str) -> PathBuf {
+        self.at.join(format!(".Trashes/{}", uid())).join(name)
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        hdiutil(&["detach", "-quiet", "-force"], &self.at);
+    }
+}
+
+fn hdiutil(args: &[&str], on: &Path) {
+    let done = Command::new("hdiutil").args(args).arg(on).fork_status();
+    assert!(done.unwrap().success(), "hdiutil {args:?}");
+}
+
+#[test]
+fn odd_names_and_links_arrive_and_none_replaces_another() {
+    let disk = Disk::new("APFS");
+    let folder = disk.file("folder/a", "alpha").parent().unwrap().to_owned();
+    let odd = [
+        "q\"u\\o",
+        "two\nlines",
+        "e\u{301} \u{1f980} \u{6f22}",
+        "-r",
+        "co:lon",
+    ];
+    let mut paths = odd.map(|name| disk.file(name, name)).to_vec();
+    for (name, to) in [("to-folder", "folder"), ("dangling", "nowhere")] {
+        symlink(to, disk.at.join(name)).unwrap();
+        paths.push(disk.at.join(name));
+    }
+    file_manager(&paths).unwrap();
+    assert!(paths.iter().all(|at| fs::symlink_metadata(at).is_err()));
+    for name in odd {
+        assert_eq!(fs::read_to_string(disk.trashed(name)).unwrap(), name);
+    }
+    let link = fs::read_link(disk.trashed("to-folder"));
+    assert_eq!(link.unwrap(), Path::new("folder"));
+    assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "alpha");
+
+    file_manager(&[disk.file("-r", "another")]).unwrap();
+    assert_eq!(fs::read_to_string(disk.trashed("-r")).unwrap(), "-r");
+}
+
+#[test]
+fn an_item_that_has_gone_is_an_error_and_the_next_stays() {
+    let disk = Disk::new("APFS");
+    let paths = ["a", "gone", "b"].map(|name| disk.file(name, name));
+    fs::remove_file(&paths[1]).unwrap();
+    assert!(file_manager(&paths).is_err());
+    assert_eq!(fs::read_to_string(disk.trashed("a")).unwrap(), "a");
+    assert_eq!(fs::read_to_string(&paths[2]).unwrap(), "b");
+}
+
+#[test]
+fn a_file_on_another_disk_goes_to_a_trash_there_or_home_as_a_copy() {
+    let disk = Disk::new("APFS");
+    let own = format!("disk/.Trash-{}", uid());
+    disk.place.trash(&disk.file("sub/a", "alpha")).unwrap();
+    assert_eq!(disk.place.read(&format!("{own}/files/a")), "alpha");
+    let info = disk.place.read(&format!("{own}/info/a.trashinfo"));
+    assert!(info.contains("\nPath=sub/a\n"), "{info}");
+    assert!(!disk.place.at("Trash").exists());
+
+    fs::remove_dir_all(disk.place.at(&own)).unwrap();
+    disk.place.file(&own, "no folder");
+    let at = disk.file("sub/b", "beta");
+    disk.place.trash(&at).unwrap();
+    assert!(!at.exists());
+    assert_eq!(disk.place.read("Trash/files/b"), "beta");
+    let info = disk.place.read("Trash/info/b.trashinfo");
+    assert!(info.contains("/disk/sub/b\n"), "{info}");
+}
+
+/// What was copied of it is closed as well, and has to go all the same: with an info file
+/// beside it, a part of the folder would be listed as the whole.
+#[test]
+fn a_copy_cut_short_with_closed_folders_in_it_leaves_nothing_there() {
+    let disk = Disk::new("APFS");
+    let folder = disk.place.at("folder");
+    let closed: Vec<_> = (0..8).map(|n| format!("folder/{n}")).collect();
+    for name in &closed {
+        disk.place.file(&format!("{name}/a"), "alpha");
+        close_to(&disk.place.at(name), 0o500);
+    }
+    close_to(&disk.place.file("folder/shut", "beta"), 0o000);
+    let home = disk.at.join("Trash");
+    let moved = freedesktop::put(std::slice::from_ref(&folder), &home);
+    let left = ["files", "info"].map(|part| disk.place.names_in(&format!("disk/Trash/{part}")));
+    for name in &closed {
+        close_to(&disk.place.at(name), 0o700);
+    }
+    assert!(moved.is_err());
+    assert_eq!(disk.place.names_in("folder").len(), 9);
+    assert_eq!(left, [Vec::<String>::new(), Vec::new()], "{moved:?}");
+}
+
+#[test]
+fn a_copy_that_a_full_disk_stops_leaves_nothing_there_and_all_here() {
+    let disk = Disk::new("APFS");
+    let long = 60 << 20;
+    let folder = disk.place.file("folder/z", &"n".repeat(long));
+    disk.place.file("folder/a", "alpha");
+    let folder = folder.parent().unwrap();
+    let home = disk.at.join("Trash");
+    assert!(freedesktop::put(&[folder.to_owned()], &home).is_err());
+    assert_eq!(disk.place.names_in("folder"), ["a", "z"]);
+    let z = fs::metadata(folder.join("z")).unwrap();
+    assert_eq!(z.len(), long as u64);
+    for part in ["files", "info"] {
+        let left = disk.place.names_in(&format!("disk/Trash/{part}"));
+        assert_eq!(left, Vec::<String>::new(), "{part}");
+    }
+}

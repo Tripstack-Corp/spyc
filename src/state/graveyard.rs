@@ -1012,6 +1012,64 @@ mod tests {
         });
     }
 
+    /// Wherever its archive ends: the last few bytes end the archive and hold no file, so
+    /// without them the entry may go, whole.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_purged_entry_whose_archive_is_cut_short_goes_whole_or_stays() {
+        let root = fresh_root();
+        let trash = root.path().join("Trash");
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let folder = root.path().join("folder");
+            std::fs::create_dir(&folder).unwrap();
+            // Noise, as what packs small is read whole or not at all.
+            let mut noise = 1u32;
+            let mut byte = || {
+                noise ^= noise << 13;
+                noise ^= noise >> 17;
+                noise ^= noise << 5;
+                noise as u8
+            };
+            for name in ["a", "b", "c"] {
+                let bytes: Vec<u8> = (0..200_000).map(|_| byte()).collect();
+                std::fs::write(folder.join(name), bytes).unwrap();
+            }
+            let purged = |cut: &dyn Fn(usize) -> usize| {
+                let entry = Graveyard::write_entry(&folder).unwrap();
+                let named = format!("{}.tar.zst", entry.id);
+                let archive = graveyard_dir().unwrap().join(named);
+                let whole = std::fs::read(&archive).unwrap();
+                let end = cut(whole.len());
+                std::fs::write(&archive, &whole[..end]).unwrap();
+                let purge = || Graveyard::cascade_entry_to_trash(&entry);
+                let went = crate::fs::trash::stand_in::with(&trash, purge).is_ok();
+                if went {
+                    for name in ["a", "b", "c"] {
+                        let there = std::fs::read(trash.join("files/folder").join(name));
+                        let was = std::fs::read(folder.join(name)).unwrap();
+                        assert!(
+                            there.is_ok_and(|there| there == was),
+                            "{name}, cut at {end}"
+                        );
+                    }
+                    std::fs::remove_dir_all(&trash).unwrap();
+                }
+                assert!(!trash.exists(), "a part went, cut at {end}");
+                let left = Graveyard::load().entries.len();
+                assert_eq!(left, usize::from(!went), "cut at {end}");
+                Graveyard::delete_entry(&entry);
+                went
+            };
+            for part in 0..60 {
+                assert!(!purged(&|len| len * part / 60), "{part} of 60 parts");
+            }
+            for less in 1..60 {
+                purged(&|len| len - less);
+            }
+            assert!(purged(&|len| len), "nothing is cut");
+        });
+    }
+
     // ── cascade cost ──────────────────────────────────────────────
     //
     // Reported by a user: "my graveyard got filled up and it super broke the

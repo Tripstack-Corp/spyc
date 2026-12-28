@@ -1,6 +1,8 @@
 //! The trash, in folders of the tests' own: none of them reaches a user's.
 
 mod any_tree;
+#[cfg(target_os = "macos")]
+mod on_a_disk;
 
 use super::freedesktop::Trash;
 use super::{freedesktop, rules};
