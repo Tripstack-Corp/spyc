@@ -370,6 +370,40 @@ fn a_tab_made_a_task_posts_no_more() {
     });
 }
 
+/// An agent keeps the pane id it started with, so its tab, made a task and
+/// back, is the one its posts and its `report_status` still name, whether or
+/// not spyc knew its conversation.
+#[test]
+fn a_tab_made_a_task_and_back_is_still_its_agents() {
+    for conversation in [None, Some("c1a0de00-0000-4000-8000-000000000001")] {
+        with_projects(THREE, 0, |t| {
+            let tab = t.agent(0);
+            let own = pane_id(t, 0, tab);
+            t.edit(0, tab, |info| {
+                info.live_session_id = conversation.map(str::to_owned);
+            });
+            t.app.demote_pane_to_task();
+            assert_eq!(t.app.runtime.background_tasks.tasks.len(), 1, "premise");
+            t.app.promote_task_to_pane(None);
+            assert!(t.app.runtime.background_tasks.tasks.is_empty(), "premise");
+            let pane = own.clone();
+            let report = move |c: &mut Conn| {
+                c.initialize(Some(&pane));
+                let args = json!({"status": "blocked"});
+                c.call("tools/call", json!({"name": "report_status", "arguments": args}))
+            };
+            let reported = wire(&mut t.app, report).0;
+            assert_ne!(reported["result"]["isError"], json!(true), "{reported}");
+            let dot = t.edit(0, tab, |info| info.reported.as_ref().map(|r| r.status));
+            assert_eq!(dot, Some(AgentActivity::Blocked));
+            let posted = reply_to(&mut t.app, Some(&own), json!({"text": "half way"}));
+            assert_ne!(posted["result"]["isError"], json!(true), "{posted}");
+            board(t);
+            assert!(row(t, "aproj:1", 1).contains("says: half way"));
+        });
+    }
+}
+
 /// A tab that runs no agent spyc knows of is on the board once its program
 /// posts, or nobody could read it.
 #[test]
