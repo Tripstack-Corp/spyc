@@ -204,6 +204,14 @@ class Archives(Case):
         shutil.copytree(kept, self.d / "dist")
         (self.d / "dist" / f"spyc-{TAG}-linux-aarch64.tar.gz").unlink()
         self.refused(check(self.d), "linux-aarch64")
+        shutil.copytree(kept, self.d / "dist", dirs_exist_ok=True)
+        shutil.copy(kept / f"spyc-{TAG}-macos-aarch64.tar.gz", self.d / "dist/spyc-v9.9.8-macos-aarch64.tar.gz")
+        self.refused(check(self.d), "v9.9.8")
+
+    def test_check_refuses_three_whole_archives_of_another_commit(self):
+        self.packed()
+        self.refused(run("check", "--tag", TAG, "--commit", "fedcba987" + "0" * 31, "--dir", self.d / "dist"),
+                     "fedcba987", SHA[:9])
 
     def test_a_program_is_dated_by_its_packing(self):
         """spyc tells an upgrade from the file it started by inode and time, so
@@ -297,6 +305,25 @@ class LocalBuild(Case):
                 gone = plan.index(f"rm -rf {self.d}/p/lib/spyc/targets")
                 if target == "install":
                     self.assertLess(gone, plan.index(f"{self.d}/p/bin/spyc-jar"), "before the new spyc is there")
+
+    def test_make_install_targets_puts_this_builds_beside_it_and_no_others(self):
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        for target in ("linux-x86_64", "linux-aarch64"):
+            for name in ("spyc", "spyc-jar"):
+                stand_in(self.d / "t" / TRIPLES[target] / "release" / name, name, target, commit=head[:9])
+        old = self.d / "p/lib/spyc/targets/old/spyc"
+        old.parent.mkdir(parents=True)
+        old.write_text("another build's")
+        args = ("install-targets", "-o", "release-linux-x86", "-o", "release-linux-arm", f"PREFIX={self.d}/p", "CI=1",
+                f"CARGO_TARGET_DIR={self.d}/t", "INSTALL_TARGETS=linux-x86_64 linux-aarch64")
+        stand_in(self.d / "p/bin/spyc-jar", "spyc-jar", "here", commit="fedcba987")
+        self.refused(self.make(*args), "another build")
+        self.assertTrue(old.exists(), "refused before anything goes")
+        stand_in(self.d / "p/bin/spyc-jar", "spyc-jar", "here", commit=head[:9])
+        self.ok(self.make(*args))
+        targets = self.d / "p/lib/spyc/targets"
+        self.assertEqual({str(p.relative_to(targets)) for p in targets.rglob("*") if p.is_file()},
+                         {f"{TRIPLES[t]}/{f}" for t in ("linux-x86_64", "linux-aarch64") for f in ("spyc", "spyc-jar", "build-info")})
 
     def test_a_jar_that_cant_run_here_is_read_for_a_local_build_alone(self):
         """A local build's far programs can't run here, so their build is read
