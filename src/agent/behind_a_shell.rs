@@ -921,6 +921,12 @@ mod tests {
     /// An agent in a group reads what the group is given.
     #[test]
     fn an_agent_in_a_group_that_reads_a_file_is_given_a_prompt() {
+        let dates = crate::test_programs::shows_the_date();
+        let in_a_loop = format!("{} < notes", dates.replace("date", "claude"));
+        let before_it = format!("{dates} < notes; claude");
+        let piped = dates.replacen("while", "cat notes | while", 1);
+        let after_a_pipe = format!("{piped}; claude");
+        let in_a_pipe = piped.replace("date", "claude");
         let missed: Vec<_> = [
             "(cd api && claude) < notes",
             "(cd api && claude; true) < notes",
@@ -930,7 +936,8 @@ mod tests {
             "{ claude; } < notes",
             "{ cd api; claude; } 2> log < notes",
             "if true; then claude; fi < notes",
-            "while true; do claude; done < notes",
+            in_a_loop.as_str(),
+            in_a_pipe.as_str(),
             "sh -c '(cd api && claude) < notes'",
             "cat notes | (cd api && claude)",
             "cat notes |(cd api; claude; true)",
@@ -946,10 +953,10 @@ mod tests {
             "{ claude; } 2> log",
             "{ sort; } < notes; claude",
             "(cd api && sort) < notes; claude",
-            "while read -r x; do echo \"$x\"; done < notes; claude",
+            before_it.as_str(),
             "sort < notes; (cd api && claude)",
             "cat notes | (cd api && sort); claude",
-            "cat notes | while read -r x; do echo \"$x\"; done; claude",
+            after_a_pipe.as_str(),
         ]
         .into_iter()
         .filter(|command| gives_an_agent_a_prompt(command))
