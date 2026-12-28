@@ -78,7 +78,6 @@ struct Model {
     /// A read failed since, and a mode was said since that.
     failed: bool,
     said_in_doubt: bool,
-    has_own: bool,
     /// The home file's own mode as last read whole, and the same two of it.
     home: Hud,
     home_failed: bool,
@@ -90,7 +89,9 @@ struct Model {
 impl Model {
     fn reads(&mut self, home: Holds, own: Holds) {
         let bad_home = matches!(home, Holds::NotToml | Holds::NoMode);
-        let bad_own = own == Holds::NoMode || own == Holds::NotToml && self.has_own;
+        // One that isn't TOML may name a mode, whether or not the project had a whole one
+        // before it.
+        let bad_own = matches!(own, Holds::NotToml | Holds::NoMode);
         self.home_failed = bad_home;
         if !bad_home {
             self.edited |= !self.home_said_in_doubt && home.named() != self.home;
@@ -109,7 +110,6 @@ impl Model {
         *self = Self {
             shows: self.shows,
             whole: now,
-            has_own: matches!(own, Holds::Mode(_) | Holds::WrongValue(_)),
             home: self.home,
             ..Self::default()
         };
