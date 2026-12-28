@@ -54,7 +54,21 @@ fn reader(text: &str, separator: u8, quotes: bool) -> Reader<&[u8]> {
 /// makes the best table of the first records, a comma before the others. `None`
 /// when none makes one of two columns.
 pub fn separator_of(path: &Path, head: &str, whole: bool) -> Option<u8> {
-    let _ = (path, head, whole); None
+    let head = head.strip_prefix('\u{feff}').unwrap_or(head);
+    // A quote that nothing closes would make one field of all there is.
+    let quotes = !has_open_quote(head, b',');
+    let shape = |separator| usual_shape(head, separator, whole, quotes);
+    if has_extension(path, "tsv") && shape(b'\t').1 > 1 {
+        return Some(b'\t');
+    }
+    let mut best = ((0, 1), None);
+    for separator in *b",;|\t" {
+        let shape = shape(separator);
+        if shape.1 > 1 && shape > best.0 {
+            best = (shape, Some(separator));
+        }
+    }
+    best.1
 }
 
 /// How many of the first records have as many fields as most do, and how many
@@ -122,7 +136,19 @@ pub(super) fn cell_width(field: &str) -> usize {
 /// Whether `field` is a number as people write them: a sign, a currency's
 /// sign, commas between thousands, a decimal point, an exponent, a per cent.
 fn is_number(field: &str) -> bool {
-    let _ = field; false
+    let field = field.trim();
+    let field = field.strip_prefix(['-', '+', '\u{2212}']).unwrap_or(field);
+    let field = field.strip_prefix(['$', '€', '£', '¥']).unwrap_or(field);
+    let field = field.strip_suffix('%').unwrap_or(field).trim_end();
+    let (digits, exponent) = field.split_once(['e', 'E']).unwrap_or((field, "0"));
+    let exponent = exponent.strip_prefix(['-', '+']).unwrap_or(exponent);
+    let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits.bytes().any(|b| b.is_ascii_digit())
+        && digits
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b','))
+        && digits.bytes().filter(|b| *b == b'.').count() <= 1
+        && all_digits(exponent)
 }
 
 /// Some of a file's records, one after the other.
@@ -243,12 +269,23 @@ impl Splitter {
 
     /// Take in more of the text: the records that are whole now.
     pub fn feed(&mut self, text: &str) -> Option<Rows> {
-        let _ = text; None
+        let first = !std::mem::replace(&mut self.begun, true);
+        let text = text
+            .strip_prefix('\u{feff}')
+            .filter(|_| first)
+            .unwrap_or(text);
+        self.open.push_str(text);
+        // A long record is looked at again only once there is twice as much of
+        // it, or one of 100 MB would be read a hundred times.
+        if self.open.len() < 2 * self.tried {
+            return None;
+        }
+        self.split(false)
     }
 
     /// The last records: the text has ended.
     pub fn finish(&mut self) -> Option<Rows> {
-        None
+        self.split(true)
     }
 
     fn split(&mut self, last: bool) -> Option<Rows> {
