@@ -592,6 +592,26 @@ mod tests {
         );
     }
 
+    /// `Z` while a `dd` is on its way: the entry stays, and spyc says why.
+    #[test]
+    fn a_purge_of_all_says_what_is_on_its_way_already() {
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let file = root.path().join("a.txt");
+            std::fs::write(&file, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&file).unwrap();
+            let _first = crate::state::graveyard::on_its_way(&entry);
+            let entries = vec![entry];
+            let mut app = App::test_app(root.path().to_path_buf());
+            app.file_graveyard_outcome(run_graveyard_op(GraveyardOp::PurgeAll { entries }));
+            app.apply_graveyard_outcomes();
+            assert_eq!(
+                app.flash_text(),
+                Some("graveyard: trashed 0 item(s), 1 on its way there already")
+            );
+        });
+    }
+
     /// A successful cascade names what it moved, so the user can find the files
     /// in the OS trash.
     #[test]

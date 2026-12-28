@@ -75,6 +75,61 @@ fn odd_names_and_links_arrive_and_none_replaces_another() {
     assert_eq!(fs::read_to_string(disk.trashed("-r")).unwrap(), "-r");
 }
 
+/// Set in a copy of the test below: the disk it trashes files on, and which copy it is.
+const COPY: &str = "SPYC_TRASH_COPY";
+const NTH: &str = "SPYC_TRASH_NTH";
+
+/// macOS looks for a free name and then moves the file there, over what another process
+/// put there meanwhile.
+#[test]
+fn of_files_with_one_name_from_many_spycs_none_is_lost() {
+    const COPIES: usize = 4;
+    const FILES: usize = 100;
+    if let Some(at) = std::env::var_os(COPY).map(PathBuf::from) {
+        let nth = std::env::var(NTH).unwrap();
+        let files: Vec<_> = (0..FILES)
+            .map(|n| at.join(format!("{nth}-{n}/same.txt")))
+            .collect();
+        for file in &files {
+            fs::create_dir(file.parent().unwrap()).unwrap();
+            fs::write(file, file.to_str().unwrap()).unwrap();
+        }
+        fs::write(at.join(format!("ready-{nth}")), "").unwrap();
+        let ready = |nth| at.join(format!("ready-{nth}")).exists();
+        while !(0..COPIES).all(ready) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        crate::state::with_state_root(&at.join("state"), || {
+            for file in files {
+                file_manager(&[file]).unwrap();
+            }
+        });
+        return;
+    }
+    let disk = Disk::new("APFS");
+    // Makes the disk's trash, which the copies would race to do.
+    file_manager(&[disk.file("first", "")]).unwrap();
+    crate::state::private::make_dir(&disk.at.join("state")).unwrap();
+    let me = std::thread::current().name().unwrap().to_owned();
+    std::thread::scope(|threads| {
+        for nth in 0..COPIES {
+            let mut copy = Command::new(std::env::current_exe().unwrap());
+            copy.args(["--exact", &me]).env(COPY, &disk.at);
+            copy.env(NTH, nth.to_string());
+            threads.spawn(move || {
+                let out = copy.fork_output().unwrap();
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(out.status.success(), "{said}");
+            });
+        }
+    });
+    let there = fs::read_dir(disk.trashed("")).unwrap();
+    let there = there.map(|one| one.unwrap().path());
+    let same = there.filter(|at| at.file_name().unwrap().as_bytes().starts_with(b"same"));
+    let held: std::collections::BTreeSet<_> = same.map(|at| fs::read(at).unwrap()).collect();
+    assert_eq!(held.len(), COPIES * FILES);
+}
+
 /// A folder's `..` changes with a move, for which its owner must be let write in it.
 /// Without that such an entry never leaves the graveyard.
 #[test]

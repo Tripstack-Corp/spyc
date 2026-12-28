@@ -436,6 +436,12 @@ impl OnItsWay {
     }
 }
 
+/// `entry` as one whose purge goes on, until what this gives drops.
+#[cfg(test)]
+pub fn on_its_way(entry: &Entry) -> impl Drop + use<> {
+    OnItsWay::begin(entry).expect("no other purge has it")
+}
+
 impl Drop for OnItsWay {
     fn drop(&mut self) {
         on_their_way().remove(&self.0);
@@ -1082,6 +1088,55 @@ mod tests {
             let there = std::fs::read_to_string(trash.join("files/folder/a.txt"));
             assert_eq!(there.unwrap(), "alpha");
             assert_eq!(Graveyard::load().entries.len(), 0);
+        });
+    }
+
+    /// A folder in it is closed, which keeps its owner from removing what it holds.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_purge_the_trash_refuses_leaves_no_copy_behind() {
+        let root = fresh_root();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let name = root.path().file_name().unwrap().to_str().unwrap();
+            let folder = root.path().join(name);
+            std::fs::create_dir_all(folder.join("closed")).unwrap();
+            std::fs::write(folder.join("closed/a.txt"), "alpha").unwrap();
+            set_mode(&folder.join("closed"), 0o555);
+            let entry = Graveyard::write_entry(&folder).unwrap();
+            set_mode(&folder.join("closed"), 0o755);
+            // This test has no trash.
+            assert!(Graveyard::cascade_entry_to_trash(&entry).is_err());
+            let temporary = std::fs::read_dir(std::env::temp_dir()).unwrap();
+            let left: Vec<PathBuf> = temporary
+                .map(|made| made.unwrap().path())
+                .filter(|made| made != root.path() && made.join(name).exists())
+                .collect();
+            for made in &left {
+                set_mode(&made.join(name).join("closed"), 0o755);
+                std::fs::remove_dir_all(made).unwrap();
+            }
+            assert_eq!(left, [] as [PathBuf; 0]);
+        });
+    }
+
+    /// Its row stays, and the next `dd` puts another in the trash.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_purged_entry_that_cannot_leave_the_graveyard_is_said_to_stay() {
+        let root = fresh_root();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let file = root.path().join("a.txt");
+            std::fs::write(&file, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&file).unwrap();
+            let dir = graveyard_dir().unwrap();
+            set_mode(&dir, 0o500);
+            let purge = || Graveyard::cascade_entry_to_trash(&entry);
+            let purged = crate::fs::trash::stand_in::with(&root.path().join("Trash"), purge);
+            let left = Graveyard::load().entries.len();
+            set_mode(&dir, 0o700);
+            assert_eq!(left, 1, "premise: it can't be removed");
+            let why = purged.unwrap_err().to_string();
+            assert!(why.contains("is in the system trash"), "{why}");
         });
     }
 
