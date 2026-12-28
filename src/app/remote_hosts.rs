@@ -216,6 +216,13 @@ impl App {
             match kept::forget(name) {
                 Ok(_) => {
                     self.runtime.pickers.hosts.added.remove(name);
+                    if self.alias_of(name).is_some() {
+                        self.state.flash_info(format!(
+                            "remote: {said} stays, as your own configuration names it too; \
+                             what was added in spyc is forgotten"
+                        ));
+                        return Vec::new();
+                    }
                     let connected = self.may_be_connected(name);
                     let fx = connected.then(|| Self::cut_off(name));
                     self.state.flash_info(format!("remote: forgot {said}"));
