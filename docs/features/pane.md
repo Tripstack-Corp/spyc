@@ -1202,8 +1202,8 @@ question goes, because it was about a program on its way back. Press the key aga
 
 An agent with a prompt on its command line gets the prompt once, as it does on this
 machine ([details](projects.md#tabs-that-were-given-a-prompt)). When its program has
-gone, the tab comes back unstarted. `^a R` starts it, and sends any prompt again. For a
-remote tab this holds for Codex too.
+gone, the tab comes back unstarted. `^a R` asks, then starts it, and sends any prompt
+again. For a remote tab this holds for Codex too.
 
 ### If you go back to spyc 3.0
 

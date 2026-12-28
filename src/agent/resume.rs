@@ -81,12 +81,15 @@ pub fn fresh_start_gives_a_prompt(tab: &crate::state::sessions::SavedTab) -> boo
     resume_is_unclear(tab) || gives_a_prompt(&fresh_command(tab)) || gives_a_prompt(&tab.command)
 }
 
-/// Whether `command`, run on another host, gives an agent it names a prompt or
-/// runs it once, or spyc can't tell. The agent is the command's own: spyc knows
-/// no hint and no conversation of one there.
+/// Whether `command` by itself gives an agent it starts a prompt or runs it
+/// once, or spyc can't tell: no hint and no conversation is asked about.
 pub fn command_gives_a_prompt(command: &str) -> bool {
     let agent = super::detect(command);
-    agent.kind() != crate::state::sessions::AgentKind::Other && agent.gives_a_prompt(command)
+    if agent.kind() == crate::state::sessions::AgentKind::Other {
+        super::behind_a_shell::gives_an_agent_a_prompt(command)
+    } else {
+        agent.gives_a_prompt(command)
+    }
 }
 
 /// Whether `tab`'s command has what may be a resume flag or another option's
@@ -149,7 +152,9 @@ pub fn resumes_its_own(tab: &crate::state::sessions::SavedTab, plan: &super::Res
 /// Whether restoring `tab` by `plan` would send its agent a prompt it had
 /// when it first ran (#2478): [`fresh_start_gives_a_prompt`], unless the plan
 /// goes back to the tab's own conversation without its prompt
-/// ([`reconstruct_saved_tab`]). A wrapper is relaunched as written (#610).
+/// ([`reconstruct_saved_tab`]). A wrapper is relaunched as written (#610),
+/// unless its own words start an agent with a prompt ([`super::behind_a_shell`],
+/// #2787), which no resume leaves out of them.
 pub fn sends_its_prompt_again(
     tab: &crate::state::sessions::SavedTab,
     plan: &super::RestorePlan,
@@ -159,6 +164,11 @@ pub fn sends_its_prompt_again(
     }
     let resumed_only = resumes_its_own(tab, plan)
         && selectors_of(tab).is_none_or(|agent| without_prompt(&tab.command, agent).is_some());
+    if super::detect(&tab.command).kind() == crate::state::sessions::AgentKind::Other
+        && super::behind_a_shell::gives_an_agent_a_prompt(&tab.command)
+    {
+        return true;
+    }
     !resumed_only && tab.is_an_agents() && !is_wrapper(tab) && fresh_start_gives_a_prompt(tab)
 }
 
@@ -708,7 +718,7 @@ fn may_be_text(raw: &str, word: &str, operand: bool) -> bool {
 
 /// `raw`, a shell word, as the program reads it: without its quotes. One
 /// holding an expansion `shlex` can't read is left as written.
-fn unquoted(raw: &str) -> String {
+pub(super) fn unquoted(raw: &str) -> String {
     match shlex::split(raw).as_deref() {
         Some([word]) => word.clone(),
         _ => raw.to_string(),
@@ -717,7 +727,7 @@ fn unquoted(raw: &str) -> String {
 
 /// What a stretch of a shell command line is, by [`shell_pieces`].
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Piece {
+pub(super) enum Piece {
     /// A word, its quotes and expansions included.
     Word,
     /// A redirection's operator, and the descriptor it names.
@@ -728,7 +738,7 @@ enum Piece {
 
 /// `cmd`'s words and operators, in order, by their bytes in it. Every split is
 /// at an ASCII byte, so each range is a slice of `cmd`.
-fn shell_pieces(cmd: &str) -> Vec<(Piece, std::ops::Range<usize>)> {
+pub(super) fn shell_pieces(cmd: &str) -> Vec<(Piece, std::ops::Range<usize>)> {
     let bytes = cmd.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

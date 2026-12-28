@@ -480,7 +480,8 @@ details for each agent.
 A command such as `claude "fix the tests"` or `claude -p` would send its prompt again if
 spyc started it again. So spyc holds such a Claude, `agy` or zot tab back, unless it can
 go back to the conversation without the prompt. The tab says so and the message counts
-it. `^a R` starts it, and sends any prompt again.
+it. `^a R` starts it, and sends any prompt again, so it asks first. `:start-held` starts
+all such tabs of the project in view, also once you press `y`.
 
 - **When spyc knows the conversation** of a Claude or `agy` tab, the tab goes back to it
   without the prompt. So does `^a R`, and the tab is saved without the prompt from then
@@ -495,8 +496,10 @@ it. `^a R` starts it, and sends any prompt again.
   where it can't tell a resume flag from another option's value, such as
   `claude --new-option -c "fix it"`, even when it knows the conversation.
 - **When the command doesn't begin with the agent,** as in `cd api && claude "fix it"` or
-  `sh -c '…'`, spyc doesn't see that it starts one. It starts the tab again and the
-  prompt is sent again.
+  `sh -c '…'`, spyc finds the agent in the command line and holds the tab the same way,
+  for Codex too. It can't take the prompt out of such a command. When a script or another
+  program starts the agent, as in `./fix.sh` or `make agent`, spyc doesn't see that. It
+  starts the tab again and the prompt is sent again.
 - **While the program still runs in its jar,** spyc takes the tab back as it is.
 - **A command of your own** that you told spyc is an agent is started again as you wrote
   it.
@@ -651,7 +654,7 @@ where the original may still run. A tab that spyc can't rebuild safely stays uno
 instead, and `Space s` lists it.
 
 - **`^a R`** starts a held tab with exactly the saved command, so a prompt in it is sent
-  again. The tab gets every variable the project saved there, its `$SHELL` included, but
+  again, and `^a R` asks before it does that. The tab gets every variable the project saved there, its `$SHELL` included, but
   only in the spyc that restored the copy. Once the copy comes back in another spyc, by
   `^d` or `spyc -r`, `^a R` starts the tab without them.
 - **An agent** mostly starts afresh, though the tab says that this continues a
@@ -660,9 +663,10 @@ instead, and `Space s` lists it.
   original may still be using it.
 - **`:start-held`**, also in the tab's menu (`^a .`), starts every held tab of the
   project in view. It names each command and asks first, since each may do again what
-  the original did. `y` starts them, and any other key starts none. It leaves out a tab
-  whose jar may still hold its program, and says how many it left out. Held tabs in
-  other projects stay held.
+  the original did. That includes a tab held [for its
+  prompt](#tabs-that-were-given-a-prompt). `y` starts them, and any other key starts
+  none. It leaves out a tab whose jar may still hold its program, and says how many it
+  left out. Held tabs in other projects stay held.
 - `^a F` on a held tab says to press `^a R` first, and `:hooks on!` leaves it as it is.
 - A held tab stays held wherever the copy comes back, until you start it. Then it is
   saved like any other.

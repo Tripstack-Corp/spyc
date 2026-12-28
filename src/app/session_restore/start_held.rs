@@ -1,14 +1,13 @@
 //! `:start-held`, and its row in a held tab's menu (#2018): start every tab a
-//! copy of a session held (`TabInfo::copy_of`) in the project in view, as
-//! `^a R` starts one.
+//! restore left unstarted (`TabInfo::held`) in the project in view, as `^a R`
+//! starts one: a copy's, and one whose agent had its prompt already.
 //!
 //! It asks once, naming each command, since each may do again what the
-//! original did or still does; nothing here can tell which. A tab spyc has
+//! original did or still does, or send its prompt again; nothing here can
+//! tell which. A tab spyc has
 //! reason to think still runs without it (its jar holds the program, or was
 //! lost with the program left) is never among them: `^a R` asks about, or
-//! refuses, that one itself, and it is counted in what this says. Nor is a
-//! tab held only for its prompt (`TabInfo::held_for_its_prompt`), which no
-//! copy held. The answer starts the tabs the question named, each looked at
+//! refuses, that one itself, and it is counted in what this says. The answer starts the tabs the question named, each looked at
 //! again first: one started, closed or changed since is left as it is.
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -24,6 +23,8 @@ pub struct HeldTab {
     id: String,
     /// The command it starts.
     command: String,
+    /// Whether a copy of a session held it.
+    copied: bool,
     /// Its row in the question, cleaned for the screen.
     pub row: String,
 }
@@ -49,11 +50,13 @@ impl App {
                 .flash_info(format!("start-held: no held tab to start here{left}"));
             return Vec::new();
         }
-        let question = format!(
-            "Start {}? This is a copy of a session, and each may do again what its original did, \
-             or still does.",
-            counted(tabs.len(), "held tab")
-        );
+        let why = if tabs.iter().any(|tab| tab.copied) {
+            "This is a copy of a session, and each may do again what its original did, \
+             or still does."
+        } else {
+            "Each may send its agent a prompt that it had already."
+        };
+        let question = format!("Start {}? {why}", counted(tabs.len(), "held tab"));
         let project = self.state.active;
         let question = Prompt::simple(PromptKind::StartHeld { project, tabs }, question);
         // A key typed ahead of it was meant for something else.
@@ -148,19 +151,28 @@ impl App {
     }
 }
 
-/// The tab at `idx`, `info`, as the question names it, when a copy held it.
+/// The tab at `idx`, `info`, as the question names it, when a restore held it.
 fn held_tab(idx: usize, info: &TabInfo) -> Option<HeldTab> {
-    let by = info.copy_of.as_deref()?;
-    let host = info.far.as_ref().map_or(by, |far| &far.host);
+    if !info.held() {
+        return None;
+    }
+    let far = info.far.as_ref().map(|far| far.host.as_str());
+    let doubt = info.copy_of.as_deref().map_or_else(
+        || "sends any prompt again".to_owned(),
+        |by| {
+            let host = spyc_jar::clean::shown_name(far.unwrap_or(by));
+            format!("may still run on {host}")
+        },
+    );
     let command = crate::shell::assignments::without_values(&info.command);
     Some(HeldTab {
         id: info.id.clone(),
         command: info.command.clone(),
+        copied: info.copy_of.is_some(),
         row: format!(
-            "tab {}: {}   (may still run on {})",
+            "tab {}: {}   ({doubt})",
             idx + 1,
             crate::app::startup_tabs::shown(&command),
-            spyc_jar::clean::shown_name(host)
         ),
     })
 }

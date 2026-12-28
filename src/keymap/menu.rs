@@ -61,7 +61,7 @@ pub struct TabFacts {
     pub fork_source: bool,
     /// The child has exited: nothing to suspend or move to the tasks.
     pub exited: bool,
-    /// A copy of a session held it unstarted: `:start-held` starts it with the
+    /// A restore left it unstarted: `:start-held` starts it with the
     /// project's others.
     pub held: bool,
 }
