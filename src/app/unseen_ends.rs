@@ -159,10 +159,10 @@ impl App {
     /// The question up now: noted as the loop's pass begins, before anything
     /// lands.
     pub(super) fn question_up(&self) -> Option<QuestionUp> {
+        if let Some(ask) = self.state.removal_up() {
+            return Some(QuestionUp::Removal(ask));
+        }
         match &self.state.mode {
-            Mode::Prompting(p) if matches!(p.kind, PromptKind::RemoveConfirm) => {
-                Some(QuestionUp::Removal(self.state.removals_asked))
-            }
             Mode::Prompting(p) => Some(QuestionUp::Says(p.prefix.clone())),
             Mode::Normal => None,
         }

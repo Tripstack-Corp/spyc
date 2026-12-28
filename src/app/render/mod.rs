@@ -522,7 +522,13 @@ impl App {
     /// `cursor.view_top`. No drawing, no IO — extracted from the draw path so
     /// `render` stays mutation-free.
     fn settle_list_grid(&mut self, layout: &FrameLayout) {
-        if self.view.project().cached_rows_gen != self.state.active_project().left.list_generation {
+        let removal = self.state.removal_up();
+        let drawn = &mut self.view.project_mut().cached_rows_removal;
+        let other_removal = std::mem::replace(drawn, removal) != removal;
+        if other_removal
+            || self.view.project().cached_rows_gen
+                != self.state.active_project().left.list_generation
+        {
             self.view.project_mut().cached_rows = self.build_rows();
             self.view.project_mut().cached_rows_gen =
                 self.state.active_project().left.list_generation;
@@ -560,7 +566,7 @@ impl App {
                 .right
                 .as_ref()
                 .map_or(u64::MAX, |r| r.list_generation);
-            if self.view.project().right_cached_rows_gen != right_gen
+            if (other_removal || self.view.project().right_cached_rows_gen != right_gen)
                 && let Some(right) = self.state.active_project().right.as_ref()
             {
                 self.view.project_mut().right_cached_rows = self.build_rows_for(right);
@@ -1141,7 +1147,7 @@ mod render_tests {
     }
 
     /// `build_rows` must flag exactly the rows whose path is in
-    /// `pending_delete_preview` — and only those. Locks the set-membership
+    /// `rows_to_delete` — and only those. Locks the set-membership
     /// refactor (the old per-row linear `any(p == path)` scan was quadratic
     /// when deleting picks in a big directory) as behaviour-equivalent.
     #[test]
@@ -1149,6 +1155,7 @@ mod render_tests {
         let mut app = demo_app(&files()); // dir = /projects/demo
         let dir = PathBuf::from("/projects/demo");
         app.state.pending_delete_preview = Some(vec![dir.join("Cargo.toml"), dir.join("docs")]);
+        app.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, "remove? "));
 
         let rows = app.build_rows();
         let marked: Vec<&str> = rows
@@ -1162,11 +1169,11 @@ mod render_tests {
             "only the previewed paths are flagged, in row order"
         );
 
-        // No preview → nothing flagged.
-        app.state.pending_delete_preview = None;
+        // No question → nothing flagged.
+        app.state.mode = Mode::Normal;
         assert!(
             app.build_rows().iter().all(|r| !r.pending_delete),
-            "no rows are flagged without a delete preview"
+            "no rows are flagged with no question up"
         );
     }
 

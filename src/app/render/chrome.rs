@@ -748,15 +748,12 @@ impl App {
         use std::collections::HashSet;
         use std::path::Path;
         // Hoist the pending-delete paths into a set once. The naive
-        // `delete_preview.iter().any(|p| p == &rd.path)` per row was O(rows ×
+        // `rows_to_delete().iter().any(|p| p == &rd.path)` per row was O(rows ×
         // preview paths) — quadratic when you "delete picks" in a big
         // directory, where every picked path is also in the preview. An O(1)
         // set lookup per row keeps `build_rows` linear.
-        let delete_set: Option<HashSet<&Path>> = self
-            .state
-            .pending_delete_preview
-            .as_ref()
-            .map(|v| v.iter().map(PathBuf::as_path).collect());
+        let rows_to_delete = self.state.rows_to_delete().iter();
+        let delete_set: HashSet<&Path> = rows_to_delete.map(PathBuf::as_path).collect();
         c.rows
             .iter()
             .map(|rd| {
@@ -781,9 +778,7 @@ impl App {
                         untracked: false,
                     },
                 );
-                let pending_delete = delete_set
-                    .as_ref()
-                    .is_some_and(|s| s.contains(rd.path.as_path()));
+                let pending_delete = delete_set.contains(rd.path.as_path());
                 Row {
                     display: rd.display.clone(),
                     kind: rd.kind,
