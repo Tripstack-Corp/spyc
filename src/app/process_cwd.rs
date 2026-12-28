@@ -95,6 +95,8 @@ impl App {
     /// Move the process to `dir`. A quick failure (the dir vanished) leaves the
     /// settle seeing divergence, so the next pass tries again.
     pub(super) fn move_process_cwd(&mut self, dir: PathBuf) {
+        #[cfg(test)]
+        tests::outlives_the_run(&dir);
         let to = dir.clone();
         self.move_process_cwd_by(dir, WAIT, move || {
             crate::pause::at_once_made("process.cwd");
@@ -145,6 +147,29 @@ mod tests {
     use std::path::Path;
     use std::sync::mpsc::{TryRecvError, channel};
     use std::time::Duration;
+
+    /// Fails the test whose loop moves the process out of this crate. The cwd
+    /// is every test's: once a temporary directory is deleted, tests that have
+    /// nothing to do with it fail for want of one (#980).
+    pub(super) fn outlives_the_run(dir: &Path) {
+        let ours = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ours = std::fs::canonicalize(ours).unwrap();
+        assert!(
+            dir.starts_with(&ours),
+            "this test's loop would move the process, and every test beside it, to {}: \
+             give its focused column a directory of this crate, or take the \
+             `Effect::SetProcessCwd` out before running the effects",
+            dir.display()
+        );
+    }
+
+    /// The guard above, on a directory that goes and on one that stays.
+    #[test]
+    #[should_panic(expected = "would move the process")]
+    fn a_move_out_of_the_crate_fails_its_own_test() {
+        let tmp = tempfile::tempdir().unwrap();
+        App::test_app(tmp.path().to_path_buf()).move_process_cwd(tmp.path().to_path_buf());
+    }
 
     /// The one `chdir` `app`'s settle owes, if any.
     fn owed(app: &mut App) -> Option<std::path::PathBuf> {
