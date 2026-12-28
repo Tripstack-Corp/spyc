@@ -238,6 +238,9 @@ fn restart(app: &mut App) -> bool {
     let asked =
         matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::RestartPane));
     if asked {
+        // A held tab's question takes no key from before it is shown.
+        app.note_frame_drawn(app.runtime.inputs_handled);
+        app.runtime.inputs_handled += 1;
         app.handle_key(key('y')).expect("answer y");
     }
     let said = app.flash_text().unwrap_or_default();

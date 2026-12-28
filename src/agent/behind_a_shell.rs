@@ -1,4 +1,3 @@
-
 //! An agent a command starts though it doesn't begin with one: `sh -c 'claude
 //! "fix it"'`, `cat notes | claude -p`, `cd x && claude "fix it"`. Only what the
 //! command line says is read. An agent that a script in a file, a substitution
