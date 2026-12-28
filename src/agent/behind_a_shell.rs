@@ -41,9 +41,20 @@ const SHELLS: &[&str] = &["bash", "dash", "fish", "ksh", "sh", "zsh"];
 /// How far `sh -c` in `sh -c` is read. Past it a script may do anything.
 const DEEPEST: u8 = 8;
 
+/// Whether `command` by itself gives an agent it starts a prompt or runs it
+/// once, or spyc can't tell: no hint and no conversation is asked about.
+pub fn command_gives_a_prompt(command: &str) -> bool {
+    let agent = super::detect(command);
+    if agent.kind() == crate::state::sessions::AgentKind::Other {
+        gives_an_agent_a_prompt(command)
+    } else {
+        agent.gives_a_prompt(command)
+    }
+}
+
 /// Whether `command` starts an agent that isn't its first program, and gives
 /// it a prompt or runs it once, or spyc can't tell whether it does.
-pub fn gives_an_agent_a_prompt(command: &str) -> bool {
+pub(super) fn gives_an_agent_a_prompt(command: &str) -> bool {
     in_script(command, false, 0)
 }
 

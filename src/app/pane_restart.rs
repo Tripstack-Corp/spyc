@@ -91,8 +91,8 @@ impl App {
     /// unstarted, when its command may give its agent a prompt it had already.
     pub(super) fn question_of_a_held_prompt(&self) -> Option<String> {
         let info = self.active_tab_info().filter(|info| info.held())?;
-        let sends =
-            info.held_for_its_prompt || crate::agent::resume::command_gives_a_prompt(&info.command);
+        let sends = info.held_for_its_prompt
+            || crate::agent::behind_a_shell::command_gives_a_prompt(&info.command);
         (sends && matches!(self.state.mode, super::Mode::Normal)).then(|| {
             let shown = info.shown_label();
             format!("start '{shown}', which sends any prompt again? [y/N] ")

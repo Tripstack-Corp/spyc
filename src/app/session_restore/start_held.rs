@@ -157,18 +157,10 @@ fn held_tab(idx: usize, info: &TabInfo) -> Option<HeldTab> {
         return None;
     }
     let far = info.far.as_ref().map(|far| far.host.as_str());
+    let sends = crate::agent::behind_a_shell::command_gives_a_prompt(&info.command);
     let doubt = info.copy_of.as_deref().map_or_else(
         || "sends any prompt again".to_owned(),
-        |by| {
-            let host = spyc_jar::clean::shown_name(far.unwrap_or(by));
-            let sends = crate::agent::resume::command_gives_a_prompt(&info.command);
-            let prompt = if sends {
-                "; sends any prompt again"
-            } else {
-                ""
-            };
-            format!("may still run on {host}{prompt}")
-        },
+        |by| may_do_again(far.unwrap_or(by), sends),
     );
     let command = crate::shell::assignments::without_values(&info.command);
     Some(HeldTab {
@@ -176,9 +168,21 @@ fn held_tab(idx: usize, info: &TabInfo) -> Option<HeldTab> {
         command: info.command.clone(),
         copied: info.copy_of.is_some(),
         row: format!(
-            "tab {}: {}   ({doubt})",
+            "tab {}: {}   ({})",
             idx + 1,
             crate::app::startup_tabs::shown(&command),
+            spyc_jar::clean::shown_name(&doubt)
         ),
     })
+}
+
+/// What a copy's tab, whose original ran on `host`, may do again once started,
+/// and whether it `sends` a prompt.
+fn may_do_again(host: &str, sends: bool) -> String {
+    let host = spyc_jar::clean::shown_name(host);
+    if sends {
+        format!("may still run on {host}; sends any prompt again")
+    } else {
+        format!("may still run on {host}")
+    }
 }

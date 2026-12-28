@@ -81,17 +81,6 @@ pub fn fresh_start_gives_a_prompt(tab: &crate::state::sessions::SavedTab) -> boo
     resume_is_unclear(tab) || gives_a_prompt(&fresh_command(tab)) || gives_a_prompt(&tab.command)
 }
 
-/// Whether `command` by itself gives an agent it starts a prompt or runs it
-/// once, or spyc can't tell: no hint and no conversation is asked about.
-pub fn command_gives_a_prompt(command: &str) -> bool {
-    let agent = super::detect(command);
-    if agent.kind() == crate::state::sessions::AgentKind::Other {
-        super::behind_a_shell::gives_an_agent_a_prompt(command)
-    } else {
-        agent.gives_a_prompt(command)
-    }
-}
-
 /// Whether `tab`'s command has what may be a resume flag or another option's
 /// value, so spyc leaves it as written: a start by it may go on in some other
 /// conversation.
