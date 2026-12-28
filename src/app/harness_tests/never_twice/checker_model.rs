@@ -288,6 +288,8 @@ impl Model<'_> {
             Some("its lease lapsed")
         } else if entry.pane.host.closed_atomic.load(Ordering::Acquire) && !closed {
             Some("its end is to be read")
+        } else if entry.pane.detached() && !closed {
+            Some("what it says of being detached is to be read")
         } else if closed {
             (!entry.info.shown_label().ends_with(']')).then_some("its end is unsaid")
         } else if entry.pane.host.awaits_its_jars_word()
@@ -340,8 +342,17 @@ impl Model<'_> {
         }
         let label = tabs(self.app).active_info().shown_label();
         let detached = label.ends_with("[detached]");
-        if self.thief.is_some() && !detached {
-            return Err(format!("{label:?}, and another spyc has its jar"));
+        let its = tabs(self.app).active().jar_socket().map(Path::to_path_buf);
+        // A restart may have given the tab a jar of its own since.
+        if let Some((thief, socket)) = &self.thief
+            && its.as_ref() == Some(socket)
+            && !detached
+        {
+            let owner = ["owner", "owner_pid"].map(|k| jar_says(socket, k));
+            return Err(format!(
+                "{label:?}, and another spyc, {}, has its jar: {owner:?}",
+                thief.pid()
+            ));
         }
         if !label.ends_with(']') {
             // This spyc has it again.
