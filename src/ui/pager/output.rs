@@ -31,10 +31,12 @@ pub struct Output {
 /// What becomes of the lines above those shown.
 enum Start {
     Dropped,
-    /// Kept, from the first on, while `room` more bytes may come.
+    /// Kept, from the first on, while `room` more bytes may come and `lines`
+    /// are no more than `most`.
     Kept {
         lines: Vec<Line<'static>>,
         room: usize,
+        most: usize,
     },
     /// The limit was reached: these are all the lines before it.
     Full(Vec<Line<'static>>),
@@ -66,12 +68,14 @@ impl Default for Output {
 }
 
 impl Output {
-    /// Output whose lines are all kept, those of its first `limit` bytes.
-    pub fn kept_up_to(limit: usize, _most: usize) -> Self {
+    /// Output whose lines are all kept, those of its first `limit` bytes, or
+    /// fewer once more than `most` of them are above those shown.
+    pub fn kept_up_to(limit: usize, most: usize) -> Self {
         Self {
             start: Start::Kept {
                 lines: Vec::new(),
                 room: limit,
+                most,
             },
             ..Self::default()
         }
@@ -98,9 +102,17 @@ impl Output {
     }
 
     fn push(&mut self, bytes: &[u8], lines: &mut VecDeque<Line<'static>>) {
-        let Start::Kept { room, .. } = &mut self.start else {
+        let Start::Kept {
+            lines: above,
+            room,
+            most,
+        } = &mut self.start
+        else {
             return self.show(bytes, lines);
         };
+        if above.len() > *most {
+            *room = 0;
+        }
         let (fits, past) = bytes.split_at(bytes.len().min(*room));
         *room -= fits.len();
         let full = !past.is_empty();
@@ -138,6 +150,7 @@ impl Output {
             if let Some(line) = lines.back_mut() {
                 keep_end(line, self.shows);
             }
+            self.parser.let_go_of_an_escape_over(self.shows);
             self.parser.line_bytes = self.shows;
         }
     }
@@ -179,6 +192,10 @@ impl PagerView {
             return StartShown::NoneKept;
         };
         output.parser.finish(&mut self.lines);
+        if self.lines.is_empty() {
+            // As text with nothing in it has: one line, empty.
+            self.lines.push_back(Line::default());
+        }
         match output.start {
             Start::Kept { lines, .. } if !lines.is_empty() => {
                 self.prepend(lines, DisplayOnly::default(), Vec::new());

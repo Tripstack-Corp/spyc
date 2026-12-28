@@ -54,9 +54,13 @@ pub(super) fn capture_output() -> Output {
 pub(super) fn finish_with_its_start(view: &mut PagerView) -> StartShown {
     let start = view.finish_output();
     if start == StartShown::InsteadOfTheEnd {
+        let limit = if view.lines.len() > CAPTURE_LINES_MAX {
+            format!("{} million lines", CAPTURE_LINES_MAX / 1_000_000)
+        } else {
+            format!("{} MiB", CAPTURE_KEPT_MAX / 1_048_576)
+        };
         view.lines.push_back(eof_marker_line(&format!(
-            "capture exceeded {} MiB — tail omitted",
-            CAPTURE_KEPT_MAX / 1_048_576
+            "capture exceeded {limit} — tail omitted"
         )));
     }
     start

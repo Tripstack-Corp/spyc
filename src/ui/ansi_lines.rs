@@ -146,9 +146,24 @@ impl IncrementalAnsiLines {
         if self.held.is_empty() {
             self.read_in(bytes, line);
         } else {
+            let read = self.held.len();
             let mut held = std::mem::take(&mut self.held);
             held.extend_from_slice(bytes);
-            self.read_in(&held, line);
+            if held[0] == ESC && !is_string(&held) && escape_len(&held, read).is_none() {
+                #[cfg(test)]
+                parsed_in_tests::add(bytes.len());
+                self.held = held;
+            } else {
+                self.read_in(&held, line);
+            }
+        }
+    }
+
+    /// Forget an escape with no end yet that has taken more than `bytes`: what
+    /// comes next is read as text.
+    pub fn let_go_of_an_escape_over(&mut self, bytes: usize) {
+        if self.held.len() > bytes {
+            self.held = Vec::new();
         }
     }
 
@@ -157,7 +172,7 @@ impl IncrementalAnsiLines {
         parsed_in_tests::add(bytes.len());
         while let Some(&first) = bytes.first() {
             if first == ESC {
-                let Some(len) = escape_len(bytes) else {
+                let Some(len) = escape_len(bytes, 1) else {
                     // A string's text is never shown, so its start will do.
                     let len = if is_string(bytes) { 2 } else { bytes.len() };
                     self.held = bytes[..len].to_vec();
@@ -213,20 +228,23 @@ fn is_string(bytes: &[u8]) -> bool {
 }
 
 /// The bytes of the escape `bytes` start with, or `None` if it isn't all there.
-/// A string goes on to the next escape, as its closing BEL is a control byte
+/// The first `read` of them, one or more, are known not to have its end. A
+/// string goes on to the next escape, as its closing BEL is a control byte
 /// already dropped.
-fn escape_len(bytes: &[u8]) -> Option<usize> {
-    let after = &bytes[1..];
+fn escape_len(bytes: &[u8], read: usize) -> Option<usize> {
+    let find = |from: usize, is_end: fn(&u8) -> bool| {
+        let end = bytes[from..].iter().position(is_end);
+        end.map(|i| from + i)
+    };
     if is_string(bytes) {
-        return after.iter().position(|&b| b == ESC).map(|i| i + 1);
+        return find(read, |&b| b == ESC);
     }
-    if *after.first()? == b'[' {
-        let end = after.iter().skip(1).position(u8::is_ascii_alphabetic);
-        return end.map(|i| i + 3);
+    if *bytes.get(1)? == b'[' {
+        return find(read.max(2), u8::is_ascii_alphabetic).map(|last| last + 1);
     }
-    let last = after.iter().position(|b| !matches!(b, 0x20..=0x2f))?;
-    Some(match after[last] {
-        0x30..=0x7e => last + 2,
+    let last = find(read, |b| !matches!(b, 0x20..=0x2f))?;
+    Some(match bytes[last] {
+        0x30..=0x7e => last + 1,
         _ => 1,
     })
 }
