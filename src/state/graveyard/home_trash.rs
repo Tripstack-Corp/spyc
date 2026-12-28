@@ -1,8 +1,8 @@
 //! Where a purge unpacks an entry on Linux: on the disk of the user's home trash, so
 //! that it goes there and a restart doesn't lose it (#2628).
 //!
-//! The `trash` crate goes by the freedesktop rules, and puts a file on another disk
-//! than the home trash in a trash at the top of its own. Unpacked in a `/tmp` that is a
+//! By the freedesktop rules (`crate::fs::trash`), a file on another disk than the home
+//! trash goes to a trash at the top of its own. Unpacked in a `/tmp` that is a
 //! mount of its own, an entry went to `/tmp/.Trash-<uid>`, which a restart empties when
 //! `/tmp` is in memory. A home trash in memory is refused before anything is unpacked,
 //! unless the graveyard's own copy is on that same disk, as on a live system: the two
@@ -19,7 +19,7 @@ use rustix::fs::statfs;
 /// The folder the home trash is in, or, before there is a trash, the nearest one above
 /// it that is there, for the entry whose tarball is `stored`.
 pub(super) fn beside(stored: &File) -> io::Result<PathBuf> {
-    let trash = home_trash()?;
+    let trash = crate::fs::trash::home_trash()?;
     let there = trash.ancestors().find_map(|at| at.canonicalize().ok());
     let there = there.ok_or(io::ErrorKind::NotFound)?;
     let beside = match there.parent() {
@@ -39,17 +39,6 @@ pub(super) fn beside(stored: &File) -> io::Result<PathBuf> {
         }
     }
     Ok(beside.to_path_buf())
-}
-
-/// The home trash, by the rule the `trash` crate has for it.
-fn home_trash() -> io::Result<PathBuf> {
-    let set = |var| std::env::var_os(var).filter(|at| !at.is_empty());
-    if let Some(data) = set("XDG_DATA_HOME") {
-        return Ok(Path::new(&data).join("Trash"));
-    }
-    set("HOME")
-        .map(|home| Path::new(&home).join(".local/share/Trash"))
-        .ok_or_else(|| io::Error::other("no trash: neither HOME nor XDG_DATA_HOME is set"))
 }
 
 /// The disk a folder is on.

@@ -318,7 +318,7 @@ impl Graveyard {
 
     /// Push `entry` into the system trash by unpacking the tarball
     /// and handing each top-level path to
-    /// [`trash_all`]. This is what the cascade calls per entry,
+    /// [`crate::fs::trash`]. This is what the cascade calls per entry,
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
     /// On success, the spyc artifacts are removed. On failure, the
@@ -335,9 +335,7 @@ impl Graveyard {
         let stored = Self::stored(entry)?;
         let beside = home_trash::beside(&stored)?;
         let tarball = zstd::stream::read::Decoder::new(stored)?;
-        crate::fs::ops::unpack_for(tarball, &entry.filename, &beside, |paths| {
-            trash_all(paths).map_err(|e| std::io::Error::other(format!("trash: {e}")))
-        })
+        crate::fs::ops::unpack_for(tarball, &entry.filename, &beside, to_trash)
     }
 
     /// In a temporary directory.
@@ -345,16 +343,10 @@ impl Graveyard {
     fn unpack_to_trash(entry: &Entry) -> std::io::Result<()> {
         let temp = crate::state::private::temp_dir("spyc-trash-")?;
         Self::restore(entry, temp.path())?;
-        // Hand each top-level path to the system trash. Usually
-        // there's just one (the basename we tarred).
-        let mut to_trash: Vec<PathBuf> = Vec::new();
-        for entry_dir in std::fs::read_dir(temp.path())?.flatten() {
-            to_trash.push(entry_dir.path());
-        }
-        if let Err(e) = trash_all(&to_trash) {
-            return Err(std::io::Error::other(format!("trash: {e}")));
-        }
-        Ok(())
+        // Usually one, by the name we tarred. One that can't be listed is an error, since
+        // the entry and the temporary directory go next.
+        let held = std::fs::read_dir(temp.path())?.map(|held| held.map(|held| held.path()));
+        to_trash(&held.collect::<std::io::Result<Vec<_>>>()?)
     }
 
     /// FIFO cascade: while total bytes > `cap`, send the oldest
@@ -403,53 +395,9 @@ impl Graveyard {
 }
 
 /// Hand `paths` to the system trash.
-///
-/// On macOS the `trash` crate defaults to driving Finder over AppleScript, which
-/// requires the host terminal to hold Automation permission for Finder. A TUI has
-/// no way to raise that grant dialog, so a denial reaches the user as a bare
-/// `-1743` and the graveyard becomes impossible to empty. `NSFileManager`'s
-/// `trashItemAtURL` needs no such permission, so a Finder failure retries there.
-///
-/// Finder stays the FIRST attempt because it is the only method that records the
-/// "Put Back" origin, and the retry is sticky for the rest of the process: a
-/// cascade evicting hundreds of entries must not pay an `osascript` round-trip
-/// each time to relearn the same denial.
-#[cfg(target_os = "macos")]
-fn trash_all(paths: &[PathBuf]) -> Result<(), trash::Error> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use trash::macos::{DeleteMethod, TrashContextExtMacos};
-
-    static USE_FILE_MANAGER: AtomicBool = AtomicBool::new(false);
-
-    fn with_method(method: DeleteMethod, paths: &[PathBuf]) -> Result<(), trash::Error> {
-        let mut ctx = trash::TrashContext::default();
-        ctx.set_delete_method(method);
-        ctx.delete_all(paths)
-    }
-
-    if USE_FILE_MANAGER.load(Ordering::Relaxed) {
-        return with_method(DeleteMethod::NsFileManager, paths);
-    }
-    let Err(finder_err) = with_method(DeleteMethod::Finder, paths) else {
-        return Ok(());
-    };
-    // `delete_using_finder` builds ONE osascript for the whole batch, so a
-    // failure trashed nothing and every path is still there to retry.
-    match with_method(DeleteMethod::NsFileManager, paths) {
-        Ok(()) => {
-            USE_FILE_MANAGER.store(true, Ordering::Relaxed);
-            Ok(())
-        }
-        // Report Finder's error, not the fallback's: the first one names the
-        // cause, the second is a consequence of retrying after it.
-        Err(_) => Err(finder_err),
-    }
-}
-
-/// Hand `paths` to the system trash. Everywhere but macOS there is one method.
-#[cfg(not(target_os = "macos"))]
-fn trash_all(paths: &[PathBuf]) -> Result<(), trash::Error> {
-    trash::delete_all(paths)
+fn to_trash(paths: &[PathBuf]) -> std::io::Result<()> {
+    let why = |e| std::io::Error::other(format!("trash: {e}"));
+    crate::fs::trash::to_trash(paths).map_err(why)
 }
 
 fn graveyard_dir() -> Option<PathBuf> {
@@ -1034,31 +982,34 @@ mod tests {
         });
     }
 
-    // ── the system-trash seam ─────────────────────────────────────
+    // ── the system trash ──────────────────────────────────────────
 
-    /// Live check that [`trash_all`] can actually empty the graveyard on this
-    /// machine. Ignored by default: it puts a real file in the real Trash, which
-    /// no CI run and no `make check` should do as a side effect.
-    ///
-    /// Run it after touching the trash seam, on a mac where Automation access to
-    /// Finder is DENIED — that denial is the whole reason the fallback exists, and
-    /// it is invisible to a machine that has granted it:
-    ///
-    /// ```sh
-    /// cargo test --lib trash_all_reaches_the_system_trash -- --ignored --nocapture
-    /// ```
+    /// In a trash of the test's own. Linux has `harness_tests::purge_trash`.
+    #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "moves a real file to the real system Trash"]
-    fn trash_all_reaches_the_system_trash() {
-        let dir = tempfile::tempdir().unwrap();
-        let victim = dir.path().join("spyc-trash-seam-check.txt");
-        std::fs::write(&victim, b"spyc trash seam check").unwrap();
+    fn a_purged_entry_is_in_the_trash_or_in_the_graveyard() {
+        let root = fresh_root();
+        let trash = root.path().join("Trash");
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let folder = root.path().join("folder");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("a.txt"), "alpha").unwrap();
+            let entry = Graveyard::write_entry(&folder).unwrap();
+            let purge = || Graveyard::cascade_entry_to_trash(&entry);
 
-        super::trash_all(std::slice::from_ref(&victim)).expect("the file reached the trash");
-        assert!(
-            !victim.exists(),
-            "trash_all returned Ok but left the file behind"
-        );
+            // A file is where the trash would be made.
+            std::fs::write(&trash, "").unwrap();
+            let refused = crate::fs::trash::stand_in::with(&trash, purge);
+            let why = refused.unwrap_err().to_string();
+            assert!(why.starts_with("trash: "), "{why}");
+            assert_eq!(Graveyard::load().entries.len(), 1);
+
+            std::fs::remove_file(&trash).unwrap();
+            crate::fs::trash::stand_in::with(&trash, purge).unwrap();
+            let there = std::fs::read_to_string(trash.join("files/folder/a.txt"));
+            assert_eq!(there.unwrap(), "alpha");
+            assert_eq!(Graveyard::load().entries.len(), 0);
+        });
     }
 
     // ── cascade cost ──────────────────────────────────────────────
@@ -1071,7 +1022,7 @@ mod tests {
     /// Plant `n` entries whose metadata claims `bytes_each` compressed bytes.
     ///
     /// The tarball is deliberately **invalid** so `cascade_entry_to_trash`
-    /// fails at its `restore` step, which happens *before* `trash::delete_all`.
+    /// fails at its `restore` step, which happens *before* the trash.
     /// That keeps this test off the developer's real system trash while still
     /// driving the full cascade loop: nothing is deleted, so the running total
     /// never drops and every entry is visited.

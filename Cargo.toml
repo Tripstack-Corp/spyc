@@ -211,7 +211,6 @@ zip = { version = "9", default-features = false, features = [
 # gzip streaming for `.tar.gz` mounts, on the same `zlib-rs` backend as `zip`'s
 # deflate (already in the tree) rather than pulling a second inflate impl.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-trash = "5"
 # tempfile is a runtime dep (not just dev-deps) because the
 # graveyard's cascade-to-trash and legacy-migration paths stage
 # files into a TempDir before handing them to the system trash.
