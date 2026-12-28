@@ -308,15 +308,20 @@ fn a_pick_goes_over_to_no_file_that_was_not_picked() {
         for round in 0..400 {
             app.state.refresh_listing();
             let before = texts();
-            for at in before.keys() {
-                if any(3) == 0 {
+            let mut listed: Vec<_> = before.keys().collect();
+            listed.sort();
+            for at in listed {
+                if any(2) == 0 {
                     pick(app, Side::Left, at);
                 }
             }
             let picks = app.state.cur().picks.sorted();
             let mut done = Vec::new();
             for step in 0..=any(4) {
-                let (from, to) = (names[any(names.len())], names[any(names.len())]);
+                let from = any(names.len());
+                // Often its own other form.
+                let to = [from ^ 1, any(names.len())][any(2)];
+                let (from, to) = (names[from], names[to]);
                 let (at, there) = (work.join(from), work.join(to));
                 match any(4) {
                     0 => _ = std::fs::remove_file(&at),
