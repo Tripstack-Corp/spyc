@@ -12,9 +12,9 @@ use crate::pane::{AgentActivity, ReportedStatus};
 /// An app on a folder of its own, with `cmd` in a focused pane.
 fn with_pane(cmd: &str, test: impl FnOnce(&mut App)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::pane::jar::test_dir::TestDir::new("ji");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         app.view.term_size = (100, 40);
         open(&mut app, cmd, tmp.path());
         app.set_pane_focus(true);
@@ -25,8 +25,15 @@ fn with_pane(cmd: &str, test: impl FnOnce(&mut App)) {
     });
 }
 
+/// A tab running `cmd`, landed, what its jar had to replay read and the full
+/// repaint a landing asks for taken, as the loop's next pass does.
 fn open(app: &mut App, cmd: &str, dir: &Path) {
-    assert!(app.open_pane_tab_in(cmd, dir));
+    assert!(app.open_landed_tab_in(cmd, dir));
+    crate::patience::until("the replay to be read", Duration::from_millis(1), || {
+        let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+        tabs.active().host.replay_ended()
+    });
+    app.step_pager_repaint();
 }
 
 fn key(code: KeyCode) -> Event {
