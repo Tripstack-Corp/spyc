@@ -14,6 +14,10 @@ Settings such as `[pager] tab_width` go in `~/.spycrc.toml`. The
 
 - **Syntax highlighting:** source files show in colours, for hundreds of languages. A file
   over 5 MB stays plain, and so does a line over 8 KB, as in a minified file.
+- **A file too much to lay out** shows as plain text, all of it, and its title says
+  `plain text: too much to lay out`. A few files grow many times over once they are
+  coloured or laid out, such as one of thousands of nested brackets. An ordinary file
+  isn't one of them, however large.
 - **Large files** open at once, and the rest comes behind ([below](#a-large-file)).
 - **A command's output** shows as it looked in the terminal,
   in its colours. Stray control characters are left out, and of a line that a program draws
@@ -140,7 +144,8 @@ has the `�`, and spyc says so.
 
 `.md` and `.markdown` files open rendered, with styled headings, lists with bullets, code
 blocks in their own colours, quotes with a line at their left, links with their address, and
-bold, italic and strikethrough. `m` shows the source, and `m` again goes back. The pager
+bold, italic and strikethrough. `m` shows the source, and `m` again goes back. A nested
+list is indented up to a third of the width, and a deeper one starts there too. The pager
 also knows:
 
 - **alerts** (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]`), as

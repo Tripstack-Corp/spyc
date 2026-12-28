@@ -20,12 +20,20 @@ pub fn hex_dump_lines(
     path: &std::path::Path,
     theme: &Theme,
 ) -> std::io::Result<Vec<Line<'static>>> {
+    let (buf, truncated) = read_hex_window(path, HEX_CAP)?;
+    Ok(hex_lines(&buf, truncated, theme))
+}
+
+/// [`hex_dump_lines`] of `bytes`, of which the first `HEX_CAP` are shown;
+/// `more` when what they are of goes on after them.
+pub fn hex_lines(bytes: &[u8], more: bool, theme: &Theme) -> Vec<Line<'static>> {
     use pretty_hex::{HexConfig, config_hex};
 
-    let (buf, truncated) = read_hex_window(path, HEX_CAP)?;
+    let shown = &bytes[..bytes.len().min(HEX_CAP)];
+    let truncated = more || shown.len() < bytes.len();
 
     let hex_str = config_hex(
-        &buf,
+        &shown,
         HexConfig {
             title: false,
             width: 16,
@@ -75,5 +83,5 @@ pub fn hex_dump_lines(
         )));
     }
 
-    Ok(lines)
+    lines
 }

@@ -119,7 +119,8 @@ impl App {
 
     /// ^W s — write the current selection as shell-quoted paths to the
     /// pane's stdin, anchored on that pane's cwd ([`pane_path_payload`]), a
-    /// directory ending in `/`. A trailing space is appended so the user can keep typing without
+    /// directory ending in `/`; to a tab on another host, the paths its host's
+    /// `map` gives them. A trailing space is appended so the user can keep typing without
     /// concatenating against the last path. No newline — let the user decide
     /// when to submit.
     pub fn send_selection_to_pane(&mut self) -> Vec<Effect> {
@@ -135,6 +136,13 @@ impl App {
             self.state.flash_error("nothing selected");
             return Vec::new();
         }
+        let paths = match self.as_the_tab_has(paths) {
+            Ok(paths) => paths,
+            Err(why) => {
+                self.state.flash_error(why);
+                return Vec::new();
+            }
+        };
         let count = paths.len();
         // The anchor is the pane's cwd at delivery, which only the executor
         // can read, so the paths travel unrendered.

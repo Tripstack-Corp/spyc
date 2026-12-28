@@ -21,6 +21,7 @@ use crossterm::event::{Event, KeyCode};
 use crate::Tui;
 use crate::app::file_ops::FileOp;
 use crate::app::file_ops::PagerDest;
+use crate::app::navigate::FarFile;
 use crate::app::route::{InputKind, InputSink, route_input};
 use crate::app::scheduler::Deadline;
 use crate::app::state::folder::{
@@ -346,11 +347,16 @@ impl App {
             self.runtime.lua_events.applying_requests = true;
         }
         let Found {
-            row, printed, said, ..
+            row,
+            printed,
+            said,
+            far,
+            ..
         } = found;
         let Opening {
             want, mut typed, ..
         } = opening;
+        let of_the_path = said.clone();
         if folder {
             self.arrive(side, row.clone().or(want.focus), said.or(want.on_ok));
         }
@@ -359,6 +365,10 @@ impl App {
         }
         let mut to_pager = !folder;
         let mut then = match want.after {
+            _ if far.is_some() => {
+                self.far_file_landed(far, here);
+                Vec::new()
+            }
             After::IfAFile(intent) if !folder => {
                 self.open_landed(&want.path, intent, here, from_lua)
             }
@@ -368,7 +378,7 @@ impl App {
             }
             After::Printed { open } => {
                 to_pager = open && printed.is_some();
-                self.printed_opened(printed, open, here)
+                self.printed_opened(printed, of_the_path, open, here)
             }
             After::Remember(typed) => {
                 self.state.jump_history.push(&typed);
@@ -444,19 +454,20 @@ impl App {
 
     /// `gf` and `gF` have landed: the pane leaves its scrollback, and the file
     /// `printed` opens at its line or the line is said. None is printed when it
-    /// was a folder.
-    fn printed_opened(&mut self, printed: Option<PathRef>, open: bool, here: bool) -> Vec<Effect> {
-        if here
-            && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
-            && tabs.active().is_scrolling()
-        {
-            tabs.active_mut().exit_scroll_mode();
-        }
+    /// was a folder. What there is to say `of_the_path` is said where it shows.
+    fn printed_opened(
+        &mut self,
+        printed: Option<PathRef>,
+        of_the_path: Option<String>,
+        open: bool,
+        here: bool,
+    ) -> Vec<Effect> {
+        self.leave_scrollback(here);
         let Some(PathRef { path, line }) = printed else {
             return Vec::new();
         };
         if !open {
-            if let Some(line) = line {
+            if let Some(line) = line.filter(|_| of_the_path.is_none()) {
                 let name = path.file_name().unwrap_or(path.as_os_str());
                 let name = name.to_string_lossy();
                 self.state.flash_info(format!("{name}:{line}"));
@@ -472,10 +483,37 @@ impl App {
         let dest = PagerDest::Overlay {
             scroll: line.map(|line| line.saturating_sub(1)),
         };
-        self.plan_pager_open(&path, None, dest)
-            .map(Effect::FileOp)
-            .into_iter()
-            .collect()
+        let off_thread = self.plan_pager_open(&path, None, dest);
+        if let Some(said) = of_the_path
+            && let Some(pager) = self.view.project_mut().pager.as_mut()
+        {
+            pager.flash = Some(said);
+        }
+        off_thread.map(Effect::FileOp).into_iter().collect()
+    }
+
+    /// The pane leaves its scrollback, a path in it having been opened, if the
+    /// user is still `here`.
+    fn leave_scrollback(&mut self, here: bool) {
+        if here
+            && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
+            && tabs.active().is_scrolling()
+        {
+            tabs.active_mut().exit_scroll_mode();
+        }
+    }
+
+    /// Show the file read on another host at its line, on the terms of
+    /// [`Self::open_landed`].
+    fn far_file_landed(&mut self, file: Option<Box<FarFile>>, here: bool) {
+        let Some(file) = file else { return };
+        self.leave_scrollback(here);
+        if !here || self.keys_go_to() != InputSink::Resolver {
+            self.say_not_opened(Path::new(&file.view.title));
+            return;
+        }
+        let scroll = file.line.map(|line| line.saturating_sub(1));
+        self.install_pager_at_dest(file.view, PagerDest::Overlay { scroll });
     }
 
     fn say_not_opened(&mut self, path: &Path) {

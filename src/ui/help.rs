@@ -295,6 +295,10 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("g f", "jump to file path in pane output"),
             ("g F", "jump + open pager at line number"),
+            (
+                "J <host>:<path>",
+                "show a remote host's file (g f, g F and ^a u do in its tab)",
+            ),
         ],
     },
     Section {

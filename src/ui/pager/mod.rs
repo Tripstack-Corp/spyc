@@ -288,6 +288,9 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// The remote host the file shown is on: spyc has only read it there, so
+    /// `v` and `p` are refused.
+    pub far: Option<String>,
     /// What the place in that file is remembered by (`state::pager_positions`),
     /// worked out as it opened: its disk may not answer when it closes.
     pub position_key: Option<std::path::PathBuf>,

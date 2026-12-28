@@ -53,7 +53,7 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `Esc` | While a directory is slow to open, give up and stay where you are |
 | `~` / `Home` | Go to your home directory |
 | `gw` | Go to the root of the column's worktree or repo |
-| `J` | Go to a path you type. Type nothing, and `Enter` takes the newest path the pane printed |
+| `J` | Go to a path you type. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host) |
 | `/` | Search the names here as you type. Takes a glob, and `^` and `$` for the start and end |
 | `n` / `N` | Next / previous match |
 | `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it |
@@ -223,7 +223,7 @@ of the pane's height.
 
 | Key | Action |
 |-----|--------|
-| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/` |
+| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/`. For a tab on another host, the paths there, by its `map` |
 | `^a P` | The text in the selected files |
 | `^a i` | The text in the inventory's tagged files, or in all of them |
 | `^a >` | Send the lines spyc holds. It holds what you paste into a shell that [would run each line at once](features/pane.md#paste-lines-into-a-shell). Later pastes then go straight in |
@@ -240,7 +240,7 @@ of the pane's height.
 |-----|--------|
 | `^a v` | Scroll back, search and copy, in [the pager](#pager) |
 | `^a u` | Quick Select: a letter on each URL, path, SHA and IP address. The small letter copies, the capital opens and `Esc` leaves |
-| `gf` | (from the file list) Go to the file whose path the pane printed last |
+| `gf` | (from the file list) Go to the file whose path the pane printed last. In a tab on another host, show it in the pager |
 | `gF` | (from the file list) Open that file, at the line it names |
 | `^a t` | An `agy` tab's thinking, in the pager (`r` reads it again) |
 | `^a g` / `:images` | (`:images` from the file list) The images the agent received, and those you pasted and haven't sent (`j`/`k` and `g`/`G` move, `Enter` opens, `q` closes) |

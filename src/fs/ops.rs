@@ -42,6 +42,32 @@ use std::path::PathBuf;
 pub const MAX_PAGER_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_PAGER_LINES: usize = 1_000_000;
 
+/// A text file as the pager shows it.
+pub struct FileText {
+    /// What was read, with U+FFFD in place of bytes that aren't UTF-8.
+    pub text: String,
+    /// Some bytes weren't UTF-8, so `text` isn't what the file holds.
+    pub not_utf8: bool,
+}
+
+/// `bytes`, which `shell::starts_as_text`, as text;
+/// the same bytes when they are binary after all.
+pub fn as_text(bytes: Vec<u8>) -> Result<FileText, Vec<u8>> {
+    let (text, not_utf8) = match String::from_utf8(bytes) {
+        Ok(text) => (text, false),
+        Err(e) if e.as_bytes().contains(&0) || is_utf16(e.as_bytes()) => {
+            return Err(e.into_bytes());
+        }
+        Err(e) => (String::from_utf8_lossy_owned(e.into_bytes()), true),
+    };
+    Ok(FileText { text, not_utf8 })
+}
+
+/// Whether `bytes` start with UTF-16's byte-order mark, in either order.
+fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff")
+}
+
 /// Remove a path, whether it is a regular file, a symlink, or a directory
 /// tree. Symlinks are never followed — we remove the link, not its target.
 pub fn remove_tree(path: &Path) -> io::Result<()> {

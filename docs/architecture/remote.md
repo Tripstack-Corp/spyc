@@ -339,6 +339,24 @@ its jar's connection, enough for a local tab, would leave its close to end the
 program through the host. A start on its worker then sends nothing more, and a
 connection it has just made is severed as it is made, or by the let-go.
 
+A path the tab printed is read on its host (`remote::files`, `app::navigate::far`), and the
+host is taken for hostile. The script it runs is fixed: the paths go to it on standard input,
+one a line, so no shell there reads a name, and each begins with `/`, so no program there
+takes one for an option. A start-up file of the login shell there reads the same input before the
+script does, so the paths come after a mark, a line no other question has, and each has its number
+on its own line: a line taken from the question makes no path answer for another, and an answer
+that doesn't say the mark back is refused. Its answer is the number of one of those paths, a
+letter for what is there and the bytes, so a host can lie about a file's content but can't name
+another path. The read is an opening of the list's like any folder's: on a worker, with `Esc` to
+give it up, and bounded by time, by the bytes that came and by whether anyone still wants it, the
+end of each being the end of its `ssh`. The view is built from the bytes in memory, so no copy is
+left on this machine however spyc ends. What it takes is bounded too, for a file here as well: a
+page or JSON can grow many times over as it is laid out, so it is laid out in a room that is a
+share of its size, and shown as plain text when it takes more (`ui::room`). `Esc` ends that
+work as it ends the read. The folder a relative path starts from is the one the tab's jar says
+its program is in (`program_cwd`, which `describe` has always answered), so neither the wire
+nor the save says anything new. A path that can't be shown as itself is never asked about.
+
 What a tab may run there is ended by one pane of it. A close, a quit and `^a R`
 each mark the old pane's half as passed on or closed under one lock before
 anything ends, and a start in flight asks that lock before it names a jar and

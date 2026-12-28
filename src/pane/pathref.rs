@@ -54,6 +54,53 @@ pub fn extract_path_ref_under<P: AsRef<Path>>(lines: &[String], bases: &[P]) -> 
     })
 }
 
+/// The first `most` distinct paths `lines` may name, in the order
+/// [`extract_path_ref_under`] tries them: for a reader that can't look at each
+/// as it goes, another host's. `resolve` makes a printed path a whole one, or
+/// refuses it.
+pub fn every_path_ref(
+    lines: &[String],
+    most: usize,
+    resolve: impl Fn(&str) -> Option<PathBuf>,
+) -> Vec<PathRef> {
+    let mut found: Vec<PathRef> = Vec::new();
+    for i in (0..lines.len()).rev() {
+        let mut texts = wrapped_texts(&lines[..=i]);
+        texts.extend(candidates(&lines[i]));
+        for text in &texts {
+            let (raw, line) = split_path_line(text);
+            if raw.is_empty() || !looks_like_path(raw) {
+                continue;
+            }
+            let Some(path) = resolve(raw) else { continue };
+            if found.iter().any(|known| known.path == path) {
+                continue;
+            }
+            found.push(PathRef { path, line });
+            if found.len() == most {
+                return found;
+            }
+        }
+    }
+    found
+}
+
+/// What `text`, one path as it was picked or typed, may name: all of it, then
+/// the path before a `:line`.
+pub fn named_refs(text: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> Vec<PathRef> {
+    let (before, line) = split_path_line(text);
+    let mut found = Vec::new();
+    if let Some(path) = resolve(text) {
+        found.push(PathRef { path, line: None });
+    }
+    if line.is_some()
+        && let Some(path) = resolve(before)
+    {
+        found.push(PathRef { path, line });
+    }
+    found
+}
+
 /// Rows one wrapped path may span: a 130-column task-output path in a
 /// 45-column pane.
 const MAX_WRAPPED_ROWS: usize = 4;
@@ -64,8 +111,22 @@ const MAX_WRAPPED_ROWS: usize = 4;
 /// the pane's cwd). The tail is this row's first token, prefixed by the last
 /// token of each row above for as long as that row held nothing else.
 fn wrapped_ref(rows: &[String], resolve_base: &Path) -> Option<PathRef> {
-    let (last, above) = rows.split_last()?;
-    let mut joined = strip_ansi(last).split_whitespace().next()?.to_string();
+    wrapped_texts(rows)
+        .iter()
+        .find_map(|text| resolve_candidate(text, resolve_base))
+}
+
+/// What [`wrapped_ref`] tries, the shortest first.
+fn wrapped_texts(rows: &[String]) -> Vec<String> {
+    let mut texts = Vec::new();
+    let Some((last, above)) = rows.split_last() else {
+        return texts;
+    };
+    let last = strip_ansi(last);
+    let Some(tail) = last.split_whitespace().next() else {
+        return texts;
+    };
+    let mut joined = tail.to_string();
     for row in above.iter().rev().take(MAX_WRAPPED_ROWS - 1) {
         let row = strip_ansi(row);
         let mut tokens = row.split_whitespace();
@@ -73,14 +134,12 @@ fn wrapped_ref(rows: &[String], resolve_base: &Path) -> Option<PathRef> {
             break;
         };
         joined.insert_str(0, head);
-        if let Some(pr) = resolve_candidate(strip_decorations(&joined), resolve_base) {
-            return Some(pr);
-        }
+        texts.push(strip_decorations(&joined).to_string());
         if tokens.next().is_some() {
             break;
         }
     }
-    None
+    texts
 }
 
 /// Extract a path reference from a single line of text.
@@ -308,6 +367,43 @@ mod tests {
         fs::write(tmp.path().join("Cargo.toml"), "[package]").unwrap();
         fs::write(tmp.path().join("README.md"), "# readme").unwrap();
         tmp
+    }
+
+    /// The list for another host is in the order a local look tries: the
+    /// newest row first, a wrapped path before its own tail, each path once.
+    #[test]
+    fn every_path_is_listed_newest_first() {
+        let lines: Vec<String> = ["see old.rs:9", "deep/", "src/main.rs:4", "old.rs"]
+            .map(String::from)
+            .into();
+        let under = |raw: &str| Some(Path::new("/far").join(raw));
+        let listed = |most| {
+            let refs = every_path_ref(&lines, most, under);
+            let refs = refs
+                .into_iter()
+                .map(|r| (r.path.display().to_string(), r.line));
+            refs.collect::<Vec<_>>()
+        };
+        let all = listed(100);
+        let at = |path: &str| all.iter().position(|(p, _)| p == path);
+        assert_eq!(all.iter().filter(|(p, _)| p == "/far/old.rs").count(), 1);
+        assert!(at("/far/old.rs") < at("/far/deep/src/main.rs"), "{all:?}");
+        assert!(at("/far/deep/src/main.rs") < at("/far/src/main.rs"));
+        assert!(all.contains(&("/far/src/main.rs".into(), Some(4))));
+        assert_eq!(listed(1), all[..1]);
+    }
+
+    /// A picked path is taken whole before its `:line` is.
+    #[test]
+    fn a_named_path_is_itself_first_then_the_one_before_its_line() {
+        let under = |raw: &str| Some(Path::new("/far").join(raw));
+        let named = named_refs("a b:3", under);
+        let named: Vec<_> = named.iter().map(|r| (r.path.to_str(), r.line)).collect();
+        assert_eq!(
+            named,
+            [(Some("/far/a b:3"), None), (Some("/far/a b"), Some(3))]
+        );
+        assert_eq!(named_refs("a", under).len(), 1);
     }
 
     // ── several bases ─────────────────────────────────────────────
