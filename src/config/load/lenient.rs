@@ -14,7 +14,7 @@ use toml::de::{DeTable, DeValue, Error};
 use toml::{Spanned, Table, Value};
 
 use super::super::{FileConfig, dsl};
-use super::key_path;
+use super::{WHY_AT_MOST, key_path};
 use crate::keymap::user::UserBinding;
 
 /// A file's tables, with what was wrong in it left out.
@@ -42,7 +42,7 @@ pub(super) struct Mistake {
 impl Mistake {
     /// Why, made safe to show: it quotes the file.
     pub(super) fn why(&self) -> String {
-        spyc_jar::clean::shown(&self.why, 160)
+        spyc_jar::clean::shown(&self.why, WHY_AT_MOST)
     }
 
     /// It as a warning says it.

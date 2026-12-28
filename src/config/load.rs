@@ -17,8 +17,12 @@ use super::{
     FilePager, FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, home_dir,
 };
 use crate::keymap::user::UserBinding;
+use spyc_jar::clean::{shown, shown_name};
 
 mod lenient;
+
+/// The most columns of why something in a file is wrong, which quotes the file.
+const WHY_AT_MOST: usize = 160;
 
 /// Trust level of a config file. A `Project` (`<cwd>/.spycrc.toml`) file is
 /// attacker-controllable, so its executing keymap bindings, `[prompts]` and
@@ -351,9 +355,10 @@ impl Config {
                     // Also surface it to the user (flash), not only under
                     // --debug: a silently-dropped pattern just looks broken.
                     self.warnings.push(format!(
-                        "{}: scan pattern {:?}: bad regex — {e}",
+                        "{}: scan pattern \"{}\": bad regex — {}",
                         source.display(),
-                        p.name
+                        shown_name(&p.name),
+                        shown(&e.to_string(), WHY_AT_MOST)
                     ));
                     continue;
                 }
@@ -361,9 +366,9 @@ impl Config {
             let url_template = match p.url {
                 Some(url) if trust == Trust::Project && !opens_a_web_page(&url) => {
                     self.warnings.push(format!(
-                        "{}: scan pattern {:?}: url ignored — a project file's may open only http(s) pages",
+                        "{}: scan pattern \"{}\": url ignored — a project file's may open only http(s) pages",
                         source.display(),
-                        p.name
+                        shown_name(&p.name)
                     ));
                     None
                 }
@@ -624,8 +629,9 @@ fn agent_named(name: &str, source: &Path) -> anyhow::Result<crate::state::sessio
         .ok_or_else(|| {
             let known: Vec<&str> = crate::agent::REGISTRY.iter().map(|p| p.name()).collect();
             anyhow::anyhow!(
-                "{}: [[pane.tab]] agent = \"{name}\" is not an agent spyc knows ({})",
+                "{}: [[pane.tab]] agent = \"{}\" is not an agent spyc knows ({})",
                 source.display(),
+                shown_name(name),
                 known.join(", ")
             )
         })
@@ -724,7 +730,8 @@ fn mistakes_warnings(path: &Path, mistakes: &[Mistake]) -> Vec<String> {
 /// list, or a repo rc's thousands, can't fill the flash.
 fn unknown_keys_warning(path: &Path, keys: &[String]) -> String {
     const NAMED: usize = 3;
-    let names: Vec<String> = keys.iter().take(NAMED).map(|k| format!("`{k}`")).collect();
+    let named = keys.iter().take(NAMED);
+    let names: Vec<String> = named.map(|k| format!("`{}`", shown_name(k))).collect();
     let more = match keys.len().saturating_sub(NAMED) {
         0 => String::new(),
         n => format!(" and {n} more"),
