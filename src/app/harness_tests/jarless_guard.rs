@@ -104,8 +104,6 @@ app::harness_tests::autosave::a_save_that_keeps_failing_is_tried_ever_more_rarel
 app::harness_tests::autosave_worker::a_quit_saves_over_an_autosave_the_disk_still_holds
 app::harness_tests::autosave_worker::a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it
 app::harness_tests::autosave_worker::a_tab_closed_while_an_autosave_reads_is_left_out_of_the_next
-app::harness_tests::claude_home::a_restored_claude_tab_resumes_from_the_home_it_was_saved_with
-app::harness_tests::hostile_label::a_restore_brings_the_label_back_as_given
 app::harness_tests::manifest_v2::a_background_projects_tab_is_worth_saving
 app::harness_tests::manifest_v2::a_conversation_another_running_spyc_holds_starts_fresh
 app::harness_tests::manifest_v2::a_conversation_held_by_a_spyc_that_has_gone_resumes
@@ -243,7 +241,6 @@ app::harness_tests::sessions_elsewhere::start_held::start_held_asks_naming_each_
 app::harness_tests::sessions_elsewhere::start_held::start_held_starts_every_held_tab_once
 app::harness_tests::sessions_elsewhere::t_asks_again_naming_a_claim_made_after_the_question
 app::harness_tests::sessions_elsewhere::t_takes_over_a_session_whose_claim_the_question_showed
-app::harness_tests::setenv::a_restored_project_starts_its_tabs_with_its_variables
 app::session::tests::a_closed_project_moves_the_autosave_fingerprint
 app::session::tests::a_closing_projects_snapshot_leaves_another_projects_conversation
 app::session::tests::a_closing_projects_snapshot_leaves_another_tabs_matched_conversation
@@ -280,7 +277,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 259;
+const STILL_OUTSIDE: usize = 256;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {

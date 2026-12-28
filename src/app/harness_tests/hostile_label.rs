@@ -2,7 +2,7 @@
 //! characters and hundreds of columns. It is kept as given, and each place
 //! that shows it shows it escaped and cut.
 
-use super::jar_start::{built_jar, end, jar_app, land, short_dir, tabs};
+use super::jar_start::{built_jar, end, end_stand_ins, jar_app, land, short_dir, tabs};
 use super::*;
 use crate::pane::jar::test_dir::TestDir;
 
@@ -363,26 +363,27 @@ fn a_saved_session_keeps_the_label_and_the_picker_shows_it_cleaned() {
 /// `get_spyc_context` answers it so.
 #[test]
 fn a_restore_brings_the_label_back_as_given() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     for (i, label) in [hostile(), hostile_path(), "x".repeat(5000)]
         .into_iter()
         .enumerate()
     {
         crate::state::with_state_root(&dir.join(format!("state-{i}")), || {
-            let mut app = App::test_app(dir.clone());
-            assert!(app.open_pane_tab_in("cat", &dir));
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+            assert!(app.open_landed_tab_in("cat", &dir));
             relabel(&mut app, &label);
             let mut saved = app.build_manifest();
             left_by_a_gone_spyc(&mut saved);
             crate::state::sessions::save_session(&saved).unwrap();
-            let newest = crate::state::sessions::load_manifests()
+            let mut newest = crate::state::sessions::load_manifests()
                 .into_iter()
                 .max_by_key(|m| m.epoch_secs)
                 .expect("saved");
-            let mut back = App::test_app(dir.clone());
+            end_stand_ins(app, &mut newest.projects[0].tabs);
+            let mut back = App::test_app_in_jars(dir.clone(), &tmp);
             back.restore_session(&newest);
-            back.apply_pane_starts();
+            back.land_starting_tabs();
             let tabs = back.runtime.project().pane_tabs.as_ref().expect("restored");
             assert_eq!(
                 tabs.tabs()[0]
