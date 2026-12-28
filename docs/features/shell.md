@@ -379,9 +379,11 @@ still paused, and says so.
 
   A tab that comes back from the tasks is the same tab to its agent, wherever you make it a
   tab: its reports set the tab's dot again, and the files it claimed are still its own. While
-  it is a task it has no dot to set. The files stay claimed until the program ends. After a
-  move to another spyc (`^d`, `:detach project`) the agent isn't known as the tab's any more:
-  restart it with `^a R`.
+  it is a task it has no dot to set. The files stay claimed until the program ends.
+
+  If another spyc takes the session over while the agent is a task (`^d`, `:upgrade`,
+  `spyc -r`), the agent isn't known as the tab's any more, and its claims are let go. Make
+  the task a tab and restart it with `^a R`. It then claims its files again itself.
 
 ### Use the mouse
 
