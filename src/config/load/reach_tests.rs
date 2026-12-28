@@ -149,8 +149,8 @@ fn what_stands_beside_a_file_is_no_file_of_the_users() {
     }
 }
 
-/// The parser may skip the second `home` with what is wrong before it, as between the marks of
-/// a merge that isn't settled.
+/// The parser may skip the second `home` with what is wrong before it: a string that never
+/// ends, or a word alone.
 #[test]
 fn a_file_with_two_homes_may_be_either_ones_whatever_is_between() {
     let mut wrong = Vec::new();

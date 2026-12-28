@@ -186,18 +186,29 @@ fn expanded(home: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// What may stand on a line before the name of its key.
+const BEFORE_A_KEY: [char; 5] = ['\u{feff}', ' ', '\t', '"', '\''];
+
+fn names_a_home(line: &str) -> bool {
+    let key = line.trim_start_matches(BEFORE_A_KEY).strip_prefix("home");
+    key.is_some_and(|rest| rest.trim_start_matches(BEFORE_A_KEY).starts_with('='))
+}
+
 /// The `home` of a text that isn't TOML. None below the first line that may start a
 /// section, as it may be the section's, and none that is itself what is wrong, or where
-/// anything is wrong on a line that starts as a `home` does: a second one, say.
+/// anything is wrong on a line that starts as a `home` does. Nor is there one where two lines
+/// name it: the parser may skip either with what is wrong before it.
 fn home_in_broken(text: &str) -> Option<String> {
+    if text.lines().filter(|line| names_a_home(line)).count() > 1 {
+        return None;
+    }
     let (doc, wrong) = toml::de::DeTable::parse_recoverable(text);
     let of_a_home = |e: &toml::de::Error| {
         let before = e.span().and_then(|span| text.get(..span.start));
         // One with no place may be anywhere.
         before.is_none_or(|before| {
             let start = before.rfind('\n').map_or(0, |at| at + 1);
-            let line = text[start..].trim_start_matches(['\u{feff}', ' ', '\t', '"', '\'']);
-            line.starts_with("home")
+            text[start..].trim_start_matches(BEFORE_A_KEY).starts_with("home")
         })
     };
     if wrong.iter().any(of_a_home) {
