@@ -596,6 +596,15 @@ impl App {
                     });
                 }
             }
+            FileOutcome::Asks(asks) => {
+                self.land_in(origin, |app| {
+                    let goes_on = app.land_asks(*asks);
+                    let goes_on = goes_on.and_then(|effect| app.screen_archive_effect(effect));
+                    if let Some(Effect::FileOp(op)) = goes_on {
+                        app.spawn_file_op(op);
+                    }
+                });
+            }
             other => {
                 self.land_in(origin, |app| {
                     let mut effects = Vec::new();
@@ -707,7 +716,7 @@ impl App {
                 self.apply_one_file_outcome(*failed, effects);
                 self.pick_again(&picks);
             }
-            FileOutcome::Asks(asks) => self.hold_question(*asks),
+            FileOutcome::Asks(asks) => effects.extend(self.land_asks(*asks)),
             FileOutcome::NotBegun => {}
             FileOutcome::Stopped(message) => self
                 .state
@@ -967,7 +976,8 @@ impl App {
         };
         let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
         let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
-        let count = Count::new(cooking);
+        let comes_back = self.look_comes_back(&op);
+        let count = Count::new(cooking, comes_back);
         if copy_in.is_none() {
             self.follow_look(&op, &count, picks.as_ref());
         }

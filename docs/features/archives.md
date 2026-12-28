@@ -362,7 +362,8 @@ change. It doesn't open a member over 256 MiB in an editor.
 In the directory where it lives, you can yank, copy, rename or delete `pkg.zip`
 like any other file, mounted or not.
 
-Deleting or moving a mounted archive unmounts it too. spyc refuses that while the
+Deleting or moving a mounted archive unmounts it too, once it goes: a move that asks
+whether to replace a file, and is told no, leaves it mounted. spyc refuses both while the
 archive has pending changes, which would have nowhere to go.
 
 ## The `:archive` commands

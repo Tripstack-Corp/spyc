@@ -7,6 +7,10 @@
 //! changed since is skipped. A copy into an archive writes no file of the user's, and
 //! what it replaces is known on the loop, so that one is asked about before it starts.
 //!
+//! A move of an open archive closes it, which a no mustn't have done. So its look always
+//! comes back to the loop, and only the move that follows passes the archive screen as one
+//! that closes it.
+//!
 //! The question comes up only where the list has the keys, in the project it was asked
 //! in. Until then it waits, and nothing is copied. A chord half typed there doesn't keep it
 //! waiting: it is dropped, as nothing but the user's next key would end it. That key may
@@ -52,6 +56,9 @@ pub struct Asks {
 #[derive(Debug, Default, Clone)]
 pub struct Count {
     phase: Arc<AtomicU8>,
+    /// The look is all this worker does: the loop starts the copy or the move, asked about
+    /// or not.
+    comes_back: bool,
     /// Let go as it is stopped, though its worker waits on a disk that doesn't answer.
     cooking: Arc<Mutex<Option<CookingGuard>>>,
 }
@@ -61,9 +68,10 @@ const DONE: u8 = 1;
 const STOPPED: u8 = 2;
 
 impl Count {
-    pub(super) fn new(cooking: Option<CookingGuard>) -> Self {
+    pub(super) fn new(cooking: Option<CookingGuard>, comes_back: bool) -> Self {
         Self {
             phase: Arc::default(),
+            comes_back,
             cooking: Arc::new(Mutex::new(cooking)),
         }
     }
@@ -197,7 +205,8 @@ pub(super) fn run(op: FileOp, count: &Count) -> FileOutcome {
             };
             // One that is refused says why, and has nothing to ask. To know it takes
             // another look, which ends as the first does.
-            let asks = (!may.is_empty() && begins(&op)).then(|| op.as_asked());
+            let asks = (count.comes_back || !may.is_empty()) && begins(&op);
+            let asks = asks.then(|| op.as_asked());
             let place = asks.as_ref().and_then(|_| place_of(&op, &may)).map(tidy);
             if !count.moves_to(DONE) {
                 return FileOutcome::NotBegun;
@@ -397,9 +406,34 @@ impl App {
         true
     }
 
+    /// Whether the look of `op` comes back though it finds nothing: it moves an open
+    /// archive, which closes once the move goes on.
+    pub(super) fn look_comes_back(&self, op: &FileOp) -> bool {
+        let is_open = |path: &&Path| self.state.mounts.get(path).is_some();
+        !matches!(op, FileOp::Allowed(_))
+            && op.brings() == Some(true)
+            && op.reads().is_some_and(|of| of.iter().any(is_open))
+    }
+
+    /// What a look came back with: it waits to ask, or has nothing to and goes on by the
+    /// effect given back.
+    pub(super) fn land_asks(&mut self, asks: Asks) -> Option<Effect> {
+        if !asks.may.is_empty() {
+            self.hold_question(asks);
+            return None;
+        }
+        let Asks { op, may, picks, .. } = asks;
+        if let (Some(reads), Some(picks)) = (op.reads(), picks) {
+            let work = &mut self.state.folders.work;
+            work.take(&reads);
+            work.expect(&reads, picks);
+        }
+        Some(with_yes(Effect::FileOp(op), Some(may)))
+    }
+
     /// `asks`, of the project it lands in, waits for its turn. What it is of is picked
     /// again: nothing was done with it.
-    pub(super) fn hold_question(&mut self, asks: Asks) {
+    fn hold_question(&mut self, asks: Asks) {
         if let Some(picks) = &asks.picks {
             let half_typed = |app: &Self| app.state.resolver.pending_display().is_some();
             let before = half_typed(self);
@@ -458,7 +492,12 @@ impl App {
     /// What is said of one whose project closed before it could ask.
     pub(super) fn why_not_begun(&self, asks: &Asks) -> String {
         let what = self.named_file_op(&asks.op).unwrap_or_default();
-        format!("{what} wasn't begun: it would replace files, and its project closed")
+        let asks = if asks.may.is_empty() {
+            ""
+        } else {
+            "it would replace files, and "
+        };
+        format!("{what} wasn't begun: {asks}its project closed")
     }
 
     /// The question: where to, and the one file or how many.

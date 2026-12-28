@@ -152,6 +152,10 @@ impl App {
                     ));
                     return None;
                 }
+                // A move asks first where it would replace a file, and a no leaves it open.
+                if may.is_none() && matches!(*effect, Effect::FileOp(_)) {
+                    return Some(*effect);
+                }
                 for archive in &archives {
                     if let Some(staging) = self.state.mounts.remove(archive) {
                         // Cleaning it is an effect, and the one effect this
