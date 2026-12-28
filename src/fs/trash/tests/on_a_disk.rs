@@ -75,6 +75,19 @@ fn odd_names_and_links_arrive_and_none_replaces_another() {
     assert_eq!(fs::read_to_string(disk.trashed("-r")).unwrap(), "-r");
 }
 
+/// A folder's `..` changes with a move, for which its owner must be let write in it.
+/// Without that such an entry never leaves the graveyard.
+#[test]
+fn a_folder_closed_to_writing_goes_to_the_trash_of_macos() {
+    let disk = Disk::new("APFS");
+    let closed = disk.file("closed/a", "alpha").parent().unwrap().to_owned();
+    close_to(&closed, 0o555);
+    let moved = file_manager(std::slice::from_ref(&closed));
+    assert!(moved.is_ok(), "{moved:?}");
+    assert!(!closed.exists());
+    assert_eq!(mode(&disk.trashed("closed")), 0o555);
+}
+
 #[test]
 fn an_item_that_has_gone_is_an_error_and_the_next_stays() {
     let disk = Disk::new("APFS");
@@ -83,6 +96,23 @@ fn an_item_that_has_gone_is_an_error_and_the_next_stays() {
     assert!(file_manager(&paths).is_err());
     assert_eq!(fs::read_to_string(disk.trashed("a")).unwrap(), "a");
     assert_eq!(fs::read_to_string(&paths[2]).unwrap(), "b");
+}
+
+/// Listed as a purge lists what it unpacked. On such a disk macOS keeps a file's
+/// attributes beside it, in `._NAME`, which goes along with the file.
+#[test]
+fn what_is_unpacked_on_a_disk_with_no_attributes_goes_whole() {
+    let disk = Disk::new("ExFAT");
+    let mut tar = tar::Builder::new(Vec::new());
+    let packed = disk.place.file("a", "alpha");
+    tar.append_path_with_name(packed, "a").unwrap();
+    let held = disk.at.join("held");
+    fs::create_dir(&held).unwrap();
+    ops::unpack_new(&tar.into_inner().unwrap()[..], "a", &held).unwrap();
+    let listed = fs::read_dir(&held).unwrap();
+    let listed: Vec<_> = listed.map(|one| one.unwrap().path()).collect();
+    let moved = file_manager(&listed);
+    assert!(moved.is_ok(), "{moved:?} of {listed:?}");
 }
 
 #[test]
