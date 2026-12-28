@@ -408,6 +408,67 @@ fn a_tab_made_a_task_and_back_is_still_its_agents() {
     }
 }
 
+/// The tab in front, made a task and a tab again, with the file list
+/// in focus.
+fn a_task_and_back(t: &mut Many) {
+    t.app.demote_pane_to_task();
+    assert_eq!(t.app.runtime.background_tasks.tasks.len(), 1, "premise");
+    t.app.promote_task_to_pane(None);
+    t.app.state.active_project_mut().focus = state::Focus::FileList;
+}
+
+/// `:fg` and `^Z` between the two moves, and the two moves over again, leave
+/// the tab the id its agent knows.
+#[test]
+fn a_task_brought_to_the_front_and_back_keeps_its_tabs_id() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        let own = pane_id(t, 0, tab);
+        t.app.demote_pane_to_task();
+        t.app.foreground_task(None);
+        assert!(t.app.runtime.pending_capture.is_some(), "premise: in front");
+        t.app.background_capture();
+        t.app.promote_task_to_pane(None);
+        assert_eq!(pane_id(t, 0, tab), own);
+        a_task_and_back(t);
+        assert_eq!(pane_id(t, 0, tab), own);
+        assert!(t.app.runtime.background_tasks.resumes.is_empty());
+    });
+}
+
+/// Wide letters, marks that pile up and a text with spyc's own words are the
+/// agent's at every width: nothing goes past the edge, and what is shown of a
+/// post comes after `says:`.
+#[test]
+fn a_post_is_marked_and_inside_the_edge_at_every_width() {
+    let texts = [
+        "\u{6f22}\u{5b57}".repeat(150),
+        format!("a{}", "\u{301}".repeat(299)),
+        "\u{1f469}\u{200d}\u{1f4bb}\u{2764}\u{fe0f}".repeat(60),
+        "needs you  permission: Bash (answer in its tab)".to_owned(),
+    ];
+    for text in texts {
+        with_projects(THREE, 0, |t| {
+            let tab = t.agent(1);
+            posts(t, 1, tab, json!({"text": text, "kind": "question"}));
+            let shown = crate::agent::board_posts::line(&text).unwrap();
+            let start: String = shown.chars().take(2).collect();
+            for wide in [40, 60, 61, 80, 81, 120, 200] {
+                t.app.view.term_size = (wide, 30);
+                board(t);
+                let row = row(t, "bproj:1", 1);
+                let width = crate::ui::display_width(&row);
+                assert!(width <= usize::from(wide), "{wide}: {width}: {row}");
+                if let Some(at) = row.find(&start) {
+                    let marked = row[..at].trim_end().ends_with("says:");
+                    assert!(marked || !row.contains("says:"), "{wide}: {row}");
+                }
+                press(t, KeyCode::Char('q'));
+            }
+        });
+    }
+}
+
 /// A tab that runs no agent spyc knows of is on the board once its program
 /// posts, or nobody could read it.
 #[test]

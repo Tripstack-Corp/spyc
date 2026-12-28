@@ -736,3 +736,42 @@ fn a_codex_that_works_elsewhere_may_have_begun_it() {
         assert_eq!(desk.scanned(), known(&[None, None]));
     });
 }
+
+/// A codex tab made a task and back is the codex it was, whether the two moves
+/// come in one second or not, and a codex opened meanwhile is another: each is
+/// in its own conversation.
+#[test]
+fn a_codex_made_a_task_and_back_keeps_its_conversation() {
+    for waits in [false, true] {
+        in_a_place(|place| {
+            let mut app = App::test_app(place.dir.clone());
+            place.open(&mut app, 1);
+            place.conversation(MINE, &jiff::Timestamp::now().to_string());
+            scan(&mut app);
+            assert_eq!(ids(&mut app), [Some(MINE.to_owned())], "premise");
+            let own = tabs(&mut app).active_info().id.clone();
+            app.demote_pane_to_task();
+            if waits {
+                app.apply_codex_session_pins();
+                another_second();
+                place.open(&mut app, 2);
+                place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+                scan(&mut app);
+            }
+            app.promote_task_to_pane(None);
+            let back = tabs(&mut app).active_info_mut();
+            assert_eq!(back.id, own);
+            back.codex_home = Some(place.home.clone());
+            scan(&mut app);
+            for (tab, id) in tabs(&mut app)
+                .tabs()
+                .iter()
+                .zip([if waits { BESIDE } else { MINE }, MINE])
+            {
+                let known = tab.info.codex_session_id.as_deref();
+                assert!(known.is_none_or(|known| known == id), "{waits}: {known:?}");
+            }
+            println!("waits {waits}: {:?}", ids(&mut app));
+        });
+    }
+}
