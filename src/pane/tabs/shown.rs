@@ -131,17 +131,44 @@ pub fn task_name(title: &str) -> String {
 /// cleaned and cut there, never where it is set, since the label is data
 /// other code compares. One naming a path is cut at its front, so the
 /// program's name at its end still shows. A `!` command, a capture's label or
-/// one that a session an earlier spyc saved has, is cut at its end, whatever
-/// path it names, and shows no value of its settings.
+/// one that a session an earlier spyc saved has, is [`shown_command`].
 pub fn shown_label(label: &str) -> String {
     if let Some(command) = label.strip_prefix(CAPTURED) {
-        let elided = CAPTURED.to_string() + &crate::shell::assignments::without_values(command);
-        return spyc_jar::clean::shown_name(&elided);
+        return shown_command(command);
     }
     if label.contains('/') {
         spyc_jar::clean::shown_path(label, spyc_jar::clean::NAME_AT_MOST)
     } else {
         spyc_jar::clean::shown_name(label)
+    }
+}
+
+/// The label of a tab or capture of `command`, with no value of its settings.
+/// It is cut at its end, whatever path it names, but a program's path alone at
+/// its front, as a tab's is. The mark of an exit stays whole.
+fn shown_command(command: &str) -> String {
+    use spyc_jar::clean::{AT_LEAST, NAME_AT_MOST, shown, shown_path};
+    use unicode_width::UnicodeWidthStr as _;
+
+    let program = strip_exit_suffix(command);
+    let mark = shown(&command[program.len()..], NAME_AT_MOST);
+    let marked = if mark.is_empty() { 0 } else { 1 + mark.width() };
+    // Text too wide for a mark is the command's own.
+    let (program, mark, room) = match NAME_AT_MOST.checked_sub(marked) {
+        Some(room) if room >= CAPTURED.len() + AT_LEAST => (program.as_str(), mark, room),
+        _ => (command, String::new(), NAME_AT_MOST),
+    };
+    let program = crate::shell::assignments::without_values(program);
+    let one_word = !program.trim().contains(char::is_whitespace);
+    let label = if one_word && program.contains('/') {
+        CAPTURED.to_string() + &shown_path(&program, room - CAPTURED.len())
+    } else {
+        shown(&(CAPTURED.to_string() + &program), room)
+    };
+    if mark.is_empty() {
+        label
+    } else {
+        format!("{label} {mark}")
     }
 }
 
