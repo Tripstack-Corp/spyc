@@ -36,29 +36,21 @@ fn call(t: &mut Many, tab: usize, name: &str) {
     });
 }
 
-/// The frame at the size the app has.
-fn screen(t: &mut Many) -> Vec<String> {
+/// The open pop-up as drawn, its border too; none when none is open. By the
+/// frame's cells: one may hold several characters, as the title's does.
+fn popup(t: &mut Many) -> Vec<String> {
     settle(t);
     let buf = drawn(&mut t.app);
-    let row = |y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
-    (0..buf.area.height).map(row).collect()
-}
-
-/// The open pop-up as drawn, its border too; none when none is open.
-fn popup(t: &mut Many) -> Vec<String> {
-    let screen: Vec<Vec<char>> = screen(t).iter().map(|row| row.chars().collect()).collect();
-    let find = |c| {
-        let rows = screen.iter().enumerate();
-        let mut at = rows.filter_map(|(y, row)| Some((row.iter().position(|x| *x == c)?, y)));
-        at.next()
+    let area = buf.area;
+    let find = |corner| {
+        let mut cells = area.rows().flat_map(ratatui::layout::Rect::columns);
+        cells.find(|cell| buf[(cell.x, cell.y)].symbol() == corner)
     };
-    let (Some((x0, y0)), Some((x1, y1))) = (find('┌'), find('┘')) else {
+    let (Some(from), Some(to)) = (find("┌"), find("┘")) else {
         return Vec::new();
     };
-    let rows = &screen[y0..=y1];
-    rows.iter()
-        .map(|row| row[x0..=x1].iter().collect())
-        .collect()
+    let row = |y| (from.x..=to.x).map(|x| buf[(x, y)].symbol()).collect();
+    (from.y..=to.y).map(row).collect()
 }
 
 /// Open the cursor's menu, once all is read.
