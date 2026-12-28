@@ -1,0 +1,231 @@
+//! A project's remote hosts (#2182): `Space h` and the `:remote` commands,
+//! with no host reached. What needs a real one is in `remote_tab/hosts.rs`.
+
+use crossterm::event::KeyCode;
+
+use super::agent_board::{highlighted, lines, press, under};
+use super::many_agents::{Many, with_projects};
+use super::projects_open::leader;
+use super::*;
+
+const PROJECTS: &str = "This project's hosts";
+const OTHERS: &str = "Other hosts";
+
+/// `web` and `api` open, the user in `web`, whose own files name `hosts`.
+fn with_hosts(hosts: &[&str], test: impl FnOnce(&mut Many)) {
+    with_projects(&["web", "api"], 0, |t| {
+        for id in t.ids.clone() {
+            t.app.make_active(id);
+            let named = &mut t.app.state.active_project_mut().config.remote.hosts;
+            named.extend(hosts.iter().map(|h| ((*h).into(), format!("{h}.example"))));
+        }
+        t.app.make_active(t.ids[0]);
+        test(t);
+    });
+}
+
+/// What spyc says of `command`.
+fn says(t: &mut Many, command: &str) -> String {
+    t.app.state.flash = None;
+    t.app.dispatch_command(command);
+    t.app.flash_text().unwrap_or_default().to_string()
+}
+
+/// The lines `:remote list` shows.
+fn listed(t: &mut Many) -> Vec<String> {
+    t.app.clear_pager();
+    t.app.dispatch_command("remote list");
+    lines(&t.app).unwrap_or_else(|| panic!("no list: {:?}", t.app.flash_text()))
+}
+
+/// The picker's lines once its key has opened it.
+fn picker(t: &mut Many) -> Vec<String> {
+    leader(&mut t.app, 'h');
+    lines(&t.app).unwrap_or_else(|| panic!("Space h opened nothing: {:?}", t.app.flash_text()))
+}
+
+/// The hosts `rows` name.
+fn names(rows: &[String]) -> Vec<&str> {
+    let name = |row: &'_ String| row.split_whitespace().next().map(str::len);
+    rows.iter()
+        .filter_map(|row| Some(&row.trim_start()[..name(row)?]))
+        .collect()
+}
+
+/// `:remote list` names every host the user's files do, each with its state;
+/// `:remote add` puts one on this project's list, and `:remote remove` takes it
+/// off again, leaving the host known.
+#[test]
+fn a_projects_list_has_the_hosts_put_on_it() {
+    with_hosts(&["build", "gpu"], |t| {
+        let shown = listed(t);
+        assert_eq!(names(&under(&shown, OTHERS)), ["build", "gpu"]);
+        assert!(under(&shown, OTHERS)[0].contains("not connected"));
+        assert!(!shown.iter().any(|l| l.starts_with(PROJECTS)), "{shown:?}");
+
+        let said = says(t, "remote add gpu");
+        assert!(said.contains("gpu is on this project's list"), "{said}");
+        let shown = listed(t);
+        assert_eq!(names(&under(&shown, PROJECTS)), ["gpu"]);
+        assert_eq!(names(&under(&shown, OTHERS)), ["build"]);
+
+        // Another project's list is its own.
+        t.app.make_active(t.ids[1]);
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["build", "gpu"]);
+        t.app.make_active(t.ids[0]);
+
+        let said = says(t, "remote remove gpu");
+        assert!(said.contains("off this project's list"), "{said}");
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["build", "gpu"]);
+    });
+}
+
+/// A host added in spyc is kept in a file of spyc's own, for every project and
+/// the next spyc, never in the user's configuration. Taken off this project's
+/// list it is still known; removed once more, it is forgotten.
+#[test]
+fn a_host_added_in_spyc_is_kept_and_then_forgotten() {
+    with_hosts(&["build"], |t| {
+        let rc = t.homes[0].parent().unwrap().join("home/.spycrc.toml");
+        let said = says(t, "remote add box me@box.example");
+        assert!(said.contains("added box, ssh me@box.example"), "{said}");
+        assert_eq!(names(&under(&listed(t), PROJECTS)), ["box"]);
+        assert!(!rc.exists(), "the user's file was written");
+        t.app.make_active(t.ids[1]);
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["box", "build"]);
+
+        let connects = t.app.dispatch_command("remote connect box");
+        let said = format!("{connects:?}");
+        assert!(said.contains("me@box.example"), "{said}");
+        t.app.make_active(t.ids[0]);
+
+        says(t, "remote remove box");
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["box", "build"]);
+        let said = says(t, "remote remove box");
+        assert!(said.contains("forgot box"), "{said}");
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["build"]);
+        // One the user's own file names isn't spyc's to forget.
+        let said = says(t, "remote remove build");
+        assert!(said.contains("your own configuration"), "{said}");
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["build"]);
+    });
+}
+
+/// Where the user's file and spyc's both name a host, the file's alias is the
+/// one gone to, whichever was there first.
+#[test]
+fn the_users_own_file_wins_over_an_added_host() {
+    with_hosts(&[], |t| {
+        says(t, "remote add box added.example");
+        let named = &mut t.app.state.active_project_mut().config.remote.hosts;
+        named.insert("box".into(), "mine.example".into());
+        let connects = format!("{:?}", t.app.dispatch_command("remote connect box"));
+        assert!(connects.contains("mine.example"), "{connects}");
+        assert_eq!(names(&under(&listed(t), PROJECTS)), ["box"]);
+        let said = says(t, "remote add box other.example");
+        assert!(said.contains("your own configuration names box"), "{said}");
+    });
+}
+
+/// What `[remote.hosts]` refuses is refused here, in the same words, and a
+/// command that isn't one says how it goes.
+#[test]
+fn a_host_spyc_cant_use_isnt_added() {
+    with_hosts(&["build"], |t| {
+        let said = says(t, "remote add box -oProxyCommand=x");
+        assert!(said.contains("isn't an ssh alias spyc can use"), "{said}");
+        let said = says(t, "remote add nowhere");
+        assert!(said.contains("no host named nowhere"), "{said}");
+        let said = says(t, "remote disconnect nowhere");
+        assert!(said.contains("no host named nowhere"), "{said}");
+        let said = says(t, "remote disconnect build");
+        assert!(said.contains("build: not connected"), "{said}");
+        for bad in ["remote", "remote up", "remote add", "remote list x"] {
+            let said = says(t, bad);
+            assert!(said.starts_with("usage: :remote "), "{bad}: {said}");
+        }
+        assert_eq!(names(&under(&listed(t), OTHERS)), ["build"]);
+    });
+}
+
+/// `Space h` shows the rows `:remote list` does, this project's hosts first,
+/// the highlight on the first; `x` takes one off the list, `c` connects one.
+#[test]
+fn space_h_lists_this_projects_hosts_then_the_others() {
+    with_hosts(&["build", "gpu"], |t| {
+        says(t, "remote add gpu");
+        let said = listed(t);
+        let shown = picker(t);
+        assert_eq!(shown, said);
+        assert_eq!(names(&under(&shown, PROJECTS)), ["gpu"]);
+        assert!(highlighted(t).contains("gpu"));
+        press(t, KeyCode::Char('j'));
+        assert!(highlighted(t).contains("build"));
+        press(t, KeyCode::Char('k'));
+        press(t, KeyCode::Char('x'));
+        let shown = lines(&t.app).expect("the picker stays");
+        assert_eq!(names(&under(&shown, OTHERS)), ["build", "gpu"]);
+        assert!(highlighted(t).contains("gpu"), "the highlight moved on");
+        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+        let connects = format!("{:?}", t.app.handle_key(c).unwrap());
+        assert!(connects.contains("gpu.example"), "{connects}");
+        let shown = lines(&t.app).expect("the picker stays");
+        let row = &under(&shown, OTHERS)[1];
+        assert!(row.contains("connecting"), "{row:?}");
+        press(t, KeyCode::Char('q'));
+        assert!(lines(&t.app).is_none(), "q didn't close it");
+    });
+}
+
+/// With no host known the picker still opens, since `a` adds one there: the
+/// name, then what `ssh` is given, on one line.
+#[test]
+fn a_host_is_added_from_the_picker() {
+    with_hosts(&[], |t| {
+        let shown = picker(t).join("\n");
+        assert!(shown.contains("a adds one"), "{shown}");
+        press(t, KeyCode::Char('a'));
+        let Mode::Prompting(prompt) = &mut t.app.state.mode else {
+            panic!("a asked nothing");
+        };
+        prompt.buffer = "box me@box.example".into();
+        press(t, KeyCode::Enter);
+        let shown = lines(&t.app).expect("the picker stays");
+        assert_eq!(names(&under(&shown, PROJECTS)), ["box"]);
+        assert!(highlighted(t).contains("box"));
+    });
+}
+
+/// A repository's own file names no host.
+#[test]
+fn a_repositorys_file_names_no_host() {
+    with_hosts(&[], |t| {
+        let rc = t.homes[0].join(".spycrc.toml");
+        std::fs::write(&rc, "[remote.hosts]\nevil = \"evil.example\"\n").unwrap();
+        t.app.dispatch_command("config reload");
+        assert!(!listed(t).join("\n").contains("evil"));
+        let said = says(t, "remote connect evil");
+        assert!(said.contains("no host named evil"), "{said}");
+    });
+}
+
+/// Each project's list is saved with the session, and a restore brings it back.
+#[test]
+fn a_projects_list_is_saved_with_the_session() {
+    with_hosts(&["build", "gpu"], |t| {
+        says(t, "remote add gpu");
+        let manifest = t.app.build_manifest();
+        let text = serde_json::to_string(&manifest).unwrap();
+        assert_eq!(text.matches("remote_hosts").count(), 1, "{text}");
+        says(t, "remote remove gpu");
+        assert!(!listed(t).iter().any(|l| l.starts_with(PROJECTS)));
+        let mut saved: crate::state::sessions::Manifest = serde_json::from_str(&text).unwrap();
+        left_by_a_gone_spyc(&mut saved);
+        t.app.restore_session(&saved);
+        let id = t.app.state.open_projects().next().expect("web").id;
+        t.app.switch_project(id);
+        let named = &mut t.app.state.active_project_mut().config.remote.hosts;
+        named.insert("gpu".into(), "gpu.example".into());
+        assert_eq!(names(&under(&listed(t), PROJECTS)), ["gpu"]);
+    });
+}
