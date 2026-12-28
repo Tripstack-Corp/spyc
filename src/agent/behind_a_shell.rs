@@ -624,6 +624,15 @@ mod tests {
             "$MY_CLAUDE fix",
             "${AGENT:-x} fix",
             "exec $agent",
+            "$myAgent fix",
+            "$AGENTCMD fix",
+            "$CLAUDE1 fix",
+            "${myCodexBin} fix",
+            "$TOOLAGENTS run",
+            // Code is given the words after it.
+            r#"$BASH -c '"$0" "fix it"' claude"#,
+            r#"$BASH -lc '"$0" "fix it"' claude"#,
+            r#"$TOOL -pc "fix it""#,
             "TOOL=claude; $TOOL fix",
             "`which codex` fix",
             "$(command -v agy) --mode plan fix",
@@ -650,7 +659,6 @@ mod tests {
             "`which node` server.js",
             "$(cd ~/.claude/api && npm bin) start",
             "sh -c \"$SCRIPT\"",
-            "$TOOLAGENTS run",
             "tail -f log | $FILTER",
             "perl <<'EOF'\n$x = 1;\nprint $x;\nEOF",
             // An agent, given nothing.
@@ -714,6 +722,103 @@ mod tests {
         assert!(missed.is_empty(), "{missed:#?}");
     }
 
+    /// Each has one quote that is only text, so one that is read as a quote
+    /// hides what follows it.
+    #[test]
+    fn a_quote_that_is_only_text_in_a_substitution_hides_no_agent() {
+        let missed: Vec<_> = [
+            "$(cat <<-EOF\n\tdon't\n\tEOF\n)",
+            "$(cat <<- 'E F'\n\tdon't\n\tE F\n)",
+            "$(cat <<\"EOF\"\nsay \"hi\nEOF\n)",
+            "$(cat <<\\EOF\ndon't\nEOF\n)",
+            "$(cat <<A - <<'B'\nfine\nA\ndon't )\nB\n)",
+            "$(cat <<A\nA B\ndon't\nA\n)",
+            "$(cat <<EOF | tr a b\ndon't\nEOF\n)",
+            "$(cat a # don't\n)",
+            "$(# don't\ncat a)",
+            "$(cat a;# don't\n)",
+            "$(cat a \\\n# don't\n)",
+            "$(cat \"$(cat <<EOF\ndon't\nEOF\n)\")",
+            "$(echo \"$(echo \"a)b'\")\")",
+            r"$(echo $'don\'t')",
+            "$(cat <<<it; echo $((1 << 2)) # don't\n)",
+        ]
+        .into_iter()
+        .flat_map(|text| {
+            [
+                format!("N={text}; claude 'fix it'"),
+                format!("N=\"{text}\"; claude 'fix it'"),
+            ]
+        })
+        .filter(|command| !gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    /// Where spyc can't tell the end of a substitution, an agent named in the
+    /// line may be given a prompt.
+    #[test]
+    fn an_agent_in_a_line_spyc_loses_its_place_in_is_held() {
+        let deep = format!("N={}{}", "$(echo ".repeat(99), ")".repeat(99));
+        let lost = [
+            "N=$(cat <<EOF\ndon't\nEOF)",
+            "N=$(cat <<EOF)\ndon't\nEOF\n",
+            "N=$((cat <<EOF\ndon't\nEOF\n) | cat)",
+            "N=$((echo a # don't\n) | cat)",
+            "N=\"$(case a in a) echo \"it's\";; esac)\"",
+            deep.as_str(),
+        ];
+        let (mut missed, mut held) = (Vec::new(), Vec::new());
+        for line in lost {
+            let agents = ["claude 'fix it'", "$MY_AGENT 'fix it'"];
+            let agents = agents.map(|agent| format!("{line}; {agent}"));
+            missed.extend(agents.into_iter().filter(|c| !gives_an_agent_a_prompt(c)));
+            let harmless = format!("{line}; npm run dev");
+            held.extend(gives_an_agent_a_prompt(&harmless).then_some(harmless));
+        }
+        assert!(missed.is_empty(), "{missed:#?}");
+        assert!(held.is_empty(), "{held:#?}");
+    }
+
+    /// A shift is no here-document, and a `#` in a word no comment.
+    #[test]
+    fn what_only_looks_like_text_in_a_substitution_holds_nothing() {
+        let held: Vec<_> = [
+            "N=$((1 << 2)); claude",
+            "N=$(echo $((1<<2))); claude",
+            "N=$(echo $(( 1 << N )) a#b ${#N} $#); claude --model opus",
+            "N=$(cat <<<'a b'); claude",
+            "N=$(cat <<EOF\nclaude don't\nEOF\n); claude",
+        ]
+        .into_iter()
+        .filter(|command| gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(held.is_empty(), "{held:#?}");
+    }
+
+    /// `command -v` says where programs are.
+    #[test]
+    fn asking_where_agents_are_starts_none() {
+        let held: Vec<_> = [
+            "sh -c 'command -v claude codex; exec npm run dev'",
+            "command -V claude codex",
+            "command -pv claude codex",
+            "command -p -v claude codex > /dev/null && npm run dev",
+        ]
+        .into_iter()
+        .filter(|command| gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(held.is_empty(), "{held:#?}");
+        for command in [
+            "command claude fix",
+            "command -p claude fix",
+            "command -v claude codex && claude fix",
+            "sudo -u command -v claude fix",
+        ] {
+            assert!(gives_an_agent_a_prompt(command), "{command}");
+        }
+    }
+
     #[test]
     fn an_options_value_with_a_blank_hides_no_agent() {
         let missed: Vec<_> = [
@@ -731,7 +836,12 @@ mod tests {
 
     #[test]
     fn a_substituted_agent_that_reads_a_file_is_given_a_prompt() {
-        for command in ["$(which claude) < notes", "$(which claude) <<< 'fix it'"] {
+        for command in [
+            "$(which claude) < notes",
+            "$(which claude) <<< 'fix it'",
+            "\"$(which \"claude\")\" < notes",
+            "\"$(which \"my claude\")\" fix",
+        ] {
             assert!(gives_an_agent_a_prompt(command), "{command}");
         }
     }
@@ -763,7 +873,22 @@ mod tests {
             assert!(!super::command_gives_a_prompt(script), "premise");
             READ.get()
         };
-        let shapes: [Shape; 6] = [
+        let shapes: [Shape; 11] = [
+            ("here-documents in a substitution", |n| {
+                ["N=$(\n", &"cat <<A\ndon't\nA\n".repeat(n), ")"].concat()
+            }),
+            ("substitutions with a here-document", |n| {
+                "N=$(cat <<A\ndon't\nA\n)\n".repeat(n)
+            }),
+            ("substitutions with one that has no end", |n| {
+                "N=$(cat <<A\n)\n".repeat(n)
+            }),
+            ("here-documents with no end in a substitution", |n| {
+                ["N=$(\n", &"cat <<A\n".repeat(n), ")"].concat()
+            }),
+            ("substitutions with no end, in quotes", |n| {
+                "\"$(a ".repeat(n)
+            }),
             ("comments", |n| "# x\n".repeat(n)),
             ("commands with comments", |n| "make x # don't\n".repeat(n)),
             ("here-documents", |n| "cat <<A\nx\nA\n".repeat(n)),

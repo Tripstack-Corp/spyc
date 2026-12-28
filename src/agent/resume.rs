@@ -1322,6 +1322,16 @@ mod claude_resume_tests {
         );
     }
 
+    /// Where spyc can't tell the end of a substitution, it changes nothing.
+    #[test]
+    fn a_command_spyc_loses_its_place_in_stays_whole() {
+        let system = "--append-system-prompt \"$(cat <<EOF\nDon't stop\nEOF)\"";
+        let command = format!("claude {system} -r abc --allowedTools 'Edit'");
+        assert!(super::gives_a_prompt(&command, &CLAUDE));
+        assert_eq!(command_without_resume(&command), command);
+        assert_eq!(without_prompt(&command, &CLAUDE), None);
+    }
+
     /// Where a prompt may be something else, or isn't a word, spyc takes none.
     #[test]
     fn a_prompt_spyc_cant_tell_is_left() {
