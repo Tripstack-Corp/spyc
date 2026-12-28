@@ -127,8 +127,11 @@ In the inventory (`i`):
 ## Graveyard (R-undo + soft-delete recovery)
 
 What you remove with `R` or `dd`, or from the inventory, goes to the graveyard, with its
-permissions and time. So does a worktree you delete. All your projects share the graveyard. When
-spyc starts and it holds more than 500 MB, spyc moves the oldest to your system's trash.
+permissions and time. All your projects share the graveyard. When spyc starts and it holds more than
+500 MB, spyc moves the oldest to your system's trash.
+
+A worktree you delete with `W d` is **not** kept there: see [Worktrees](#worktrees). When an agent
+removes one, [its uncommitted files are](features/agents.md#worktrees).
 
 | Key | Action |
 |-----|--------|
@@ -466,6 +469,9 @@ A worktree is another checkout of the same repo.
 | `Space w l` / `W l` | List them, to go to one |
 | `Space w n` / `W n` | Make one |
 | `Space w d` / `W d` | Delete the one you are in; asks first. The files of the repo's main checkout then show. Refused if it has changes, if an agent claimed it or while the other column is in it |
+
+**Deleting one also deletes the files in it that Git ignores, such as `.env`, for good.** Copy out
+what you need first. The branch and its commits stay.
 
 The `W` keys work in the file list only.
 
