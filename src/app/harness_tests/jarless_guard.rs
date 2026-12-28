@@ -255,14 +255,6 @@ app::harness_tests::sessions_elsewhere::start_held::start_held_starts_every_held
 app::harness_tests::sessions_elsewhere::t_asks_again_naming_a_claim_made_after_the_question
 app::harness_tests::sessions_elsewhere::t_takes_over_a_session_whose_claim_the_question_showed
 app::harness_tests::setenv::a_restored_project_starts_its_tabs_with_its_variables
-app::harness_tests::start_fresh::a_codex_command_that_must_go_on_in_the_last_conversation_isnt_restarted
-app::harness_tests::start_fresh::a_prompt_that_reads_last_is_restarted
-app::harness_tests::start_fresh::a_restore_starts_an_agent_whose_conversation_isnt_known_fresh_and_says_so
-app::harness_tests::start_fresh::a_startup_tabs_last_conversation_is_the_first_starts_alone
-app::harness_tests::start_fresh::a_task_made_a_tab_restarts_fresh
-app::harness_tests::start_fresh::a_typed_last_conversation_is_the_first_starts_alone
-app::harness_tests::start_fresh::a_zot_tab_that_names_its_session_goes_back_to_it
-app::harness_tests::start_fresh::several_tabs_started_fresh_are_said_at_once
 app::session::tests::a_closed_project_moves_the_autosave_fingerprint
 app::session::tests::a_closing_projects_snapshot_leaves_another_projects_conversation
 app::session::tests::a_closing_projects_snapshot_leaves_another_tabs_matched_conversation
@@ -299,7 +291,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 278;
+const STILL_OUTSIDE: usize = 270;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {

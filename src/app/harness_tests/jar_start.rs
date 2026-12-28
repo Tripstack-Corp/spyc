@@ -205,6 +205,29 @@ pub(super) fn end(app: &mut App) {
     tabs(app).active_mut().shutdown_reporting(END, || {});
 }
 
+/// End every tab of `app`, which ran them in stand-in jars, and see those jars
+/// go. Nothing takes a tab back from a stand-in, so for a restore to start
+/// their programs again, `saved`, the tabs as saved, name no jar from here on.
+pub(super) fn end_stand_ins<'a>(
+    mut app: App,
+    saved: impl IntoIterator<Item = &'a mut crate::state::sessions::SavedTab>,
+) {
+    let mut jars = Vec::new();
+    for (_, tabs) in app.runtime.every_tab_set_mut() {
+        for tab in tabs.tabs_mut().iter_mut() {
+            jars.extend(tab.pane.jar_socket().map(Path::to_path_buf));
+            tab.pane.shutdown_reporting(END, || {});
+        }
+    }
+    drop(app);
+    eventually("the stand-in jars to go", || {
+        jars.iter().all(|jar| !jar.exists())
+    });
+    for tab in saved {
+        tab.jar_socket = None;
+    }
+}
+
 /// Test 5 of the timer brief: a jar slow to start gives the tab a stand-in
 /// at once, the loop free meanwhile; the tab goes live when the jar answers,
 /// its program run once.
