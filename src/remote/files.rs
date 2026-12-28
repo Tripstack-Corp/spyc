@@ -451,19 +451,90 @@ mod tests {
         assert_eq!((bytes.len() as u64, more), (MOST, true));
     }
 
-    /// The script, run here on `input` as a login there leaves it.
-    fn replies(input: &str, count: usize) -> Result<Reply, NoReply> {
+    /// The shells there are here, and what has each read no file of its own.
+    fn shells() -> Vec<&'static [&'static str]> {
+        let all: [&[&str]; 6] = [
+            &["/bin/sh"],
+            &["/bin/bash"],
+            &["/bin/zsh", "-f"],
+            &["/bin/dash"],
+            &["/bin/ksh"],
+            &["/bin/busybox", "sh"],
+        ];
+        let here = all.into_iter().filter(|sh| Path::new(sh[0]).exists());
+        here.collect()
+    }
+
+    /// The script, run here by `far` on `input`, down a pipe as `sshd` gives it,
+    /// once the shell `login` has run `start_up` on the same input.
+    fn replies_after(
+        (login, start_up): (&[&str], &str),
+        far: &[&str],
+        input: &str,
+        count: usize,
+    ) -> Result<Reply, NoReply> {
         use crate::fork_lock::Fork as _;
+        use std::io::Write as _;
+        use std::process::Stdio;
         let script = script(Ask::Bytes, MARK);
-        let ran = std::process::Command::new("/bin/sh")
+        let far = far.join(" ");
+        let mut child = std::process::Command::new(login[0])
+            .args(&login[1..])
             .arg("-c")
-            .arg(format!("echo {ANSWER}; {script}"))
-            .stdin(crate::child_io::input(input.as_bytes()).unwrap())
-            .stdout(std::process::Stdio::piped())
+            .arg(format!(
+                "{start_up}\nexec {far} -c 'echo; echo {ANSWER}; {script}'"
+            ))
+            .env_remove("BASH_ENV")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .fork_spawn()
-            .and_then(std::process::Child::wait_with_output)
             .unwrap();
+        let mut asks = child.stdin.take().unwrap();
+        asks.write_all(input.as_bytes()).unwrap();
+        drop(asks);
+        let ran = child.wait_with_output().unwrap();
         read_reply(&ran.stdout, count, Ask::Bytes, MARK)
+    }
+
+    fn replies(input: &str, count: usize) -> Result<Reply, NoReply> {
+        let sh = &["/bin/sh"];
+        replies_after((sh, ":"), sh, input, count)
+    }
+
+    /// Shells differ in how far ahead they read their input. None takes more
+    /// of the question than its start-up file asks for, nor does the script's.
+    #[test]
+    fn every_shell_leaves_the_question_to_the_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(" a\\n b ");
+        std::fs::write(&path, "whole").unwrap();
+        let gone = dir.path().join("gone");
+        let asked = question(&[&gone, &path], MARK).unwrap();
+        let whole = Ok(Reply {
+            answer: Answer::File {
+                at: 1,
+                bytes: b"whole".to_vec(),
+                more: false,
+            },
+            unreadable: None,
+        });
+        let mut wrong = Vec::new();
+        for login in shells() {
+            for far in shells() {
+                for (start_up, right) in [
+                    (":", &whole),
+                    ("read x", &whole),
+                    ("read x; read y", &whole),
+                    ("cat > /dev/null", &Err(NoReply::Unasked)),
+                ] {
+                    let reply = replies_after((login, start_up), far, &asked, 2);
+                    if reply != *right {
+                        wrong.push(format!("{login:?}, {start_up:?}, {far:?}: {reply:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// Whatever lines a start-up file took of the question, no path answers for
