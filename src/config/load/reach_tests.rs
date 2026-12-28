@@ -133,7 +133,10 @@ fn what_stands_beside_a_file_is_no_file_of_the_users() {
     let at = At::new();
     at.own("mine.toml", "other", "");
     let projects = at.base.join("projects");
-    for (name, text) in [(".#mine.toml", None), ("._mine.toml", Some(b"\x00\x05\xff"))] {
+    for (name, text) in [
+        (".#mine.toml", None),
+        ("._mine.toml", Some(b"\x00\x05\xff")),
+    ] {
         let beside = projects.join(name);
         match text {
             None => symlink("me@host.example.4242:1798460000", &beside).unwrap(),
@@ -144,6 +147,25 @@ fn what_stands_beside_a_file_is_no_file_of_the_users() {
         assert!(!cfg.delete.confirm, "{name}");
         std::fs::remove_file(beside).unwrap();
     }
+}
+
+/// The parser may skip the second `home` with what is wrong before it, as between the marks of
+/// a merge that isn't settled.
+#[test]
+fn a_file_with_two_homes_may_be_either_ones_whatever_is_between() {
+    let mut wrong = Vec::new();
+    for between in ["=======", "\"\"\"", "'''", "x = \"\"\"", "\"work\"", "work"] {
+        for second in ["home", "\"home\"", "  'home'"] {
+            let at = At::new();
+            let repo = at.base.join("repo").display().to_string();
+            let text = format!("{between}\n{second} = {repo:?}\n[delete]\nconfirm = true\n");
+            at.own("mine.toml", "other", &text);
+            if repo_wins(&at.load()) {
+                wrong.push(text);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// The control: ten files of other projects, and one more with a common mistake below its
