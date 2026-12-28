@@ -15,6 +15,7 @@ use super::shell_words::{
 const RUN_THE_REST: &[&str] = &[
     "!",
     "{",
+    "arch",
     "builtin",
     "caffeinate",
     "chronic",
@@ -26,6 +27,7 @@ const RUN_THE_REST: &[&str] = &[
     "env",
     "eval",
     "exec",
+    "gtimeout",
     "if",
     "ionice",
     "nice",
@@ -267,6 +269,11 @@ fn in_simple(
             let script: Vec<String> = words.map(|(_, word)| word).collect();
             return in_script(&script.join(" "), fed, depth + 1);
         }
+        // `function fix { claude "$1"; }`
+        if name == "function" {
+            words.next();
+            continue;
+        }
         // A script in a word, or a program's path.
         if blank && in_script(&word, fed, depth + 1) {
             return true;
@@ -296,18 +303,31 @@ fn in_simple(
 
 /// A shell started with `words`: whether the script of its `-c` does.
 fn in_shell(mut words: impl Iterator<Item = String>, fed: bool, depth: u8) -> bool {
-    let runs = |word: &String| {
-        word.strip_prefix('-')
-            .is_some_and(|flags| !flags.starts_with('-') && flags.contains('c'))
-            || word == "--command"
-    };
-    if !words.any(|word| runs(&word)) {
-        return false;
-    }
     // An option after `-c` comes before the script.
-    let script = words.find(|word| !word.starts_with(['-', '+']));
+    let mut runs = false;
+    let script = loop {
+        let Some(word) = words.next() else {
+            return false;
+        };
+        if let Some(script) = word.strip_prefix("--command=") {
+            break script.to_owned();
+        }
+        let flags = word.strip_prefix(['-', '+']);
+        let Some(flags) = flags.filter(|flags| !flags.starts_with('-')) else {
+            runs |= word == "--command";
+            if runs && !word.starts_with("--") {
+                break word;
+            }
+            continue;
+        };
+        runs |= word.starts_with('-') && flags.contains('c');
+        // `-o pipefail`
+        if flags.ends_with(['o', 'O']) {
+            words.next();
+        }
+    };
     let given: Vec<String> = words.collect();
-    script.is_some_and(|script| in_script(&with_words(&script, &given), fed, depth + 1))
+    in_script(&with_words(&script, &given), fed, depth + 1)
 }
 
 /// `script` with `given`, the words after it, in place of `$0`, `$1` and `$@`.

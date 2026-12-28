@@ -199,18 +199,37 @@ fn shell_word_end(bytes: &[u8], mut i: usize) -> usize {
 }
 
 /// Where the `close` is that ends what was opened just before `i`, past any
-/// pair nested in it; the end of `bytes` when nothing closes it.
-pub(super) fn matching(bytes: &[u8], i: usize, open: Option<u8>, close: u8) -> usize {
+/// pair nested in it and, in a substitution, anything quoted or escaped; the
+/// end of `bytes` when nothing closes it.
+pub(super) fn matching(bytes: &[u8], mut i: usize, open: Option<u8>, close: u8) -> usize {
     let mut depth = 1_usize;
-    let at = bytes.iter().skip(i).position(|b| {
-        if *b == close {
-            depth -= 1;
-        } else if Some(*b) == open {
-            depth += 1;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            _ if b == close => depth -= 1,
+            _ if Some(b) == open => depth += 1,
+            b'\\' if open == Some(b'(') => i += 1,
+            b'\'' | b'"' if open == Some(b'(') => i = quote_end(bytes, i).unwrap_or(i),
+            _ => {}
         }
-        depth == 0
-    });
-    at.map_or(bytes.len(), |at| i + at)
+        if depth == 0 {
+            return i;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// Where the quote that opens at `i` ends; `None` when it doesn't.
+fn quote_end(bytes: &[u8], i: usize) -> Option<usize> {
+    let mut at = i + 1;
+    while let Some(b) = bytes.get(at) {
+        if *b == bytes[i] {
+            return Some(at);
+        }
+        let escapes = *b == b'\\' && bytes[i] == b'"';
+        at += if escapes { 2 } else { 1 };
+    }
+    None
 }
 
 /// Whether the shell may read the word `raw` as anything but one word, the
