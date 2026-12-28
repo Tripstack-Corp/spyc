@@ -223,7 +223,8 @@ you come back to it:
 - Keys you press before that place is there wait for it. `Esc`, `q` and `[b` don't wait, so
   a disk that doesn't answer holds nothing up.
 
-Output and other pagers without a file go last, and say that their text is gone.
+A file on a host isn't read again by itself: spyc says which keys do it. Output and other
+pagers without a file go last, and say that their text is gone.
 
 ## Git views — diff / show / blame
 

@@ -225,7 +225,7 @@ impl App {
         let Some(view) = active_pager_mut!(self).filter(|_| opens) else {
             return false;
         };
-        let Some(host) = &view.far else {
+        let Some(pager::OnHost { host, .. }) = &view.far else {
             return false;
         };
         view.flash = Some(format!(

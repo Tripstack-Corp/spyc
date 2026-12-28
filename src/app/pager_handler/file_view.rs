@@ -14,7 +14,7 @@ use crate::shell;
 use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::Look;
-use crate::ui::pager::{PagerView, TOO_MUCH, TabStops, tabs_as_spaces};
+use crate::ui::pager::{OnHost, PagerView, TOO_MUCH, TabStops, tabs_as_spaces};
 use crate::ui::plain_line;
 use crate::ui::room::{Room, Stop};
 use crate::ui::theme::Theme;
@@ -281,7 +281,10 @@ pub(in crate::app) fn build_far_view(
     }
     view.title = title;
     view.saveable = true;
-    view.far = Some(host.to_string());
+    view.far = Some(OnHost {
+        host: host.to_string(),
+        path: named.to_path_buf(),
+    });
     Ok(view)
 }
 
