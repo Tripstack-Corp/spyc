@@ -455,6 +455,36 @@ fn two_records_of_one_folder_are_both_dated() {
     });
 }
 
+/// A tree elsewhere is dated each time the list opens, though the walks of a
+/// silent folder that an earlier list began are still held.
+#[test]
+fn a_silent_folder_holds_back_no_tree_elsewhere_however_often_the_list_opens() {
+    let trees = Trees::new();
+    let silent: Vec<Silent> = (0..20)
+        .map(|i| {
+            let name = format!("t{i:02}");
+            trees.add(&name, 7_200, 7_200);
+            trees.silence(&name, 7_200)
+        })
+        .collect();
+    trees.add("far/away", 90_000, 90_000);
+    trees.driven(|app| {
+        for _ in 0..3 {
+            open_list(app);
+            land(app, "the time of the tree elsewhere", |app| {
+                is_dated(&row_of(app, "far/away"))
+            });
+            // Until every tree is dated or waits on the silent folder.
+            land(app, "the list to settle", |app| {
+                let list = app.view.project().worktree_list.as_ref();
+                list.is_some_and(|list| list.has_settled())
+            });
+            type_keys(app, "q");
+        }
+    });
+    drop(silent);
+}
+
 /// A silent disk holds as many threads as one repository may have, and the
 /// worktrees of another are dated all the same.
 #[test]

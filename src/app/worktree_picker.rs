@@ -924,6 +924,12 @@ mod tests {
         }
     }
 
+    impl WorktreeList {
+        pub(crate) const fn has_settled(&self) -> bool {
+            self.settled
+        }
+    }
+
     impl App {
         /// Open the picker on worktrees at `paths`, none of them dated.
         pub(crate) fn open_test_worktrees(&mut self, paths: &[&Path]) {
