@@ -5,11 +5,20 @@
 //! program in a terminal can't ask for that: a refusal is a bare `-1743`.
 //! `trashItemAtURL` needs none, so it is next, and once it has worked after a refusal it
 //! goes first: hundreds of entries don't each wait for a script.
+//!
+//! Finder isn't asked at all about what it could delete at once or would ask the user
+//! about ([`is_for_finder`]). Nor is there a bound of spyc's on its answer: ending the
+//! script takes back nothing that Finder was told. AppleScript has one of its own, after
+//! which Finder may still be at it ([`no_success`]).
 
-use super::about;
-use objc2_foundation::{NSFileManager, NSURL};
+use super::{about, of};
+use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask, NSURL};
+use std::ffi::OsStr;
+use std::fs::{self, Permissions};
 use std::io::{self, Read as _, Seek as _};
 use std::ops::Deref;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +27,48 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(test))]
 pub(super) fn put(paths: &[PathBuf]) -> io::Result<()> {
     static FINDER_REFUSES: AtomicBool = AtomicBool::new(false);
+    if !is_for_finder(paths) {
+        return seen_gone(paths, file_manager);
+    }
     in_order(paths, &FINDER_REFUSES, finder, file_manager)
+}
+
+/// Whether Finder may be asked to move `paths`. Not when one is
+/// - on a disk with no trash, where Finder may delete it at once. A disk whose trash
+///   isn't made yet counts as one: `NSFileManager` makes it, or refuses.
+/// - a folder closed to writing, which `NSFileManager` moves once it is open.
+/// - what macOS moves along with a file, and Finder then doesn't find.
+pub(super) fn is_for_finder(paths: &[PathBuf]) -> bool {
+    let is = |at: &PathBuf| has_trash(at) && closed(at).is_none() && !goes_along(at, paths);
+    paths.iter().all(is)
+}
+
+/// Whether the disk that `at` is on has a trash, by the system's word.
+fn has_trash(at: &Path) -> bool {
+    let trash = NSSearchPathDirectory::TrashDirectory;
+    let mine = NSSearchPathDomainMask::UserDomainMask;
+    url(at).is_ok_and(|url| {
+        NSFileManager::defaultManager()
+            .URLForDirectory_inDomain_appropriateForURL_create_error(trash, mine, Some(&url), false)
+            .is_ok()
+    })
+}
+
+/// The mode of the folder at `at`, if its owner may not write in it.
+fn closed(at: &Path) -> Option<u32> {
+    let there = fs::symlink_metadata(at).ok()?;
+    let mode = there.permissions().mode() & 0o7777;
+    (there.is_dir() && mode & 0o200 == 0).then_some(mode)
+}
+
+/// Whether `at` is named as where macOS keeps the attributes of another of `paths`, on a
+/// disk with none: `._a` for `a`. There the move of `a` takes it along.
+fn goes_along(at: &Path, paths: &[PathBuf]) -> bool {
+    let name = at.file_name().unwrap_or_default().as_bytes();
+    name.strip_prefix(b"._").is_some_and(|file| {
+        let file = at.with_file_name(OsStr::from_bytes(file));
+        paths.contains(&file)
+    })
 }
 
 /// Move `paths` by `finder`, or by `file_manager` when the first `refuses`, now or before.
@@ -35,6 +85,10 @@ pub(super) fn in_order(
     let Err(refusal) = seen_gone(paths, finder) else {
         return Ok(());
     };
+    // It may be moving them still.
+    if refusal.kind() == io::ErrorKind::TimedOut {
+        return Err(refusal);
+    }
     // One that went though Finder failed may not be in the trash.
     if !paths.iter().all(|at| is_there(at)) || seen_gone(paths, file_manager).is_err() {
         return Err(refusal);
@@ -53,7 +107,7 @@ fn seen_gone(paths: &[PathBuf], way: impl Fn(&[PathBuf]) -> io::Result<()>) -> i
 
 /// Whether something is at `at`, or may be: only an absence is sure.
 fn is_there(at: &Path) -> bool {
-    let there = std::fs::symlink_metadata(at);
+    let there = fs::symlink_metadata(at);
     !there.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
@@ -85,33 +139,72 @@ pub(super) fn finder(paths: &[PathBuf]) -> io::Result<()> {
     let quiet = script.stdin(Stdio::null()).stdout(Stdio::null());
     quiet.stderr(said.try_clone()?);
     let mut asked = crate::fork_lock::forking(|| script.spawn())?;
-    if asked.wait()?.success() {
+    let ended = asked.wait()?;
+    if ended.success() {
         return Ok(());
     }
     let mut why = Vec::new();
     said.rewind()?;
     said.read_to_end(&mut why)?;
-    let why = String::from_utf8_lossy(&why);
-    Err(io::Error::other(format!("Finder: {}", why.trim())))
+    Err(no_success(ended.code(), &String::from_utf8_lossy(&why)))
+}
+
+/// The error of a script that ended with `code`, or by a signal, and said `why`. It is
+/// `TimedOut` when Finder may have been told and hasn't answered.
+pub(super) fn no_success(code: Option<i32>, why: &str) -> io::Error {
+    /// `errAETimeout`, as `osascript` ends its line.
+    const NO_ANSWER: &str = "(-1712)";
+    let why = why.trim();
+    if code.is_none() || why.ends_with(NO_ANSWER) {
+        let why = format!("Finder didn't answer and may still move it: {why}");
+        return io::Error::new(io::ErrorKind::TimedOut, why);
+    }
+    io::Error::other(format!("Finder: {why}"))
 }
 
 pub(super) fn file_manager(paths: &[PathBuf]) -> io::Result<()> {
     // All of them first: one that has no URL then stops it with nothing moved.
-    let urls = paths.iter().map(|at| url(at));
-    let urls = urls.collect::<io::Result<Vec<_>>>()?;
-    let manager = NSFileManager::defaultManager();
-    for (at, url) in paths.iter().zip(&urls) {
-        let moved = manager.trashItemAtURL_resultingItemURL_error(url, None);
-        moved.map_err(|e| about(at, &e.localizedDescription().to_string()))?;
+    let urls = paths.iter().map(|at| Ok((at, url(at)?)));
+    let mut urls = urls.collect::<io::Result<Vec<_>>>()?;
+    urls.sort_by_key(|(at, _)| goes_along(at, paths));
+    for (at, url) in &urls {
+        if goes_along(at, paths) && !is_there(at) {
+            continue;
+        }
+        move_one(at, url)?;
     }
     Ok(())
 }
 
+/// Move `at`, whose URL is `url`. A folder's `..` changes with that, for which its owner
+/// has to be let write in it.
+fn move_one(at: &Path, url: &NSURL) -> io::Result<()> {
+    let closed = closed(at);
+    let set = |at: &Path, mode| fs::set_permissions(at, Permissions::from_mode(mode));
+    if let Some(mode) = closed {
+        set(at, mode | 0o200).map_err(|e| of(at, &e))?;
+    }
+    let mut arrived = None;
+    let moved = NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(url, Some(&mut arrived));
+    if let Some(mode) = closed {
+        // The trash may have it under another name.
+        let is_at = match &moved {
+            Ok(()) => arrived.and_then(|url| url.to_file_path()),
+            Err(_) => Some(at.to_path_buf()),
+        };
+        if let Some(is_at) = is_at {
+            let _ = set(&is_at, mode);
+        }
+    }
+    moved.map_err(|e| about(at, &e.localizedDescription().to_string()))
+}
+
 /// The file URL of `at`, if it leads back to `at` byte for byte. A link to a folder is
 /// no folder here: with a `/` after it, the URL would be of what it leads to.
-pub(super) fn url(at: &Path) -> io::Result<impl Deref<Target = NSURL>> {
+pub(super) fn url(at: &Path) -> io::Result<impl Deref<Target = NSURL> + use<>> {
     in_unicode(at)?;
-    let is_folder = std::fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
+    let is_folder = fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
     let url = if is_folder {
         NSURL::from_directory_path(at)
     } else {

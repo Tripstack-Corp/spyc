@@ -255,7 +255,7 @@ strum = { version = "0.28", features = ["derive"] }
 libproc = "0.15"
 # `NSFileManager`'s `trashItemAtURL` by its safe binding, for
 # `src/fs/trash/macos.rs`. Already in the tree through arboard.
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSPathUtilities", "NSString", "NSURL"] }
 
 [dev-dependencies]
 insta = "1"

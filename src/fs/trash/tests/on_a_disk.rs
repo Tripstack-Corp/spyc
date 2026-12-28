@@ -1,7 +1,7 @@
 //! Both trashes on disks of a test's own: what `NSFileManager` moves there goes to that
 //! disk's trash and not to the user's.
 
-use super::super::macos::file_manager;
+use super::super::macos::{file_manager, is_for_finder};
 use super::*;
 use crate::fork_lock::Fork as _;
 use std::process::Command;
@@ -86,6 +86,77 @@ fn a_folder_closed_to_writing_goes_to_the_trash_of_macos() {
     assert!(moved.is_ok(), "{moved:?}");
     assert!(!closed.exists());
     assert_eq!(mode(&disk.trashed("closed")), 0o555);
+}
+
+/// Its mode is given back where it is: under another name in the trash, or here.
+#[test]
+fn a_closed_folder_is_closed_again_wherever_it_ends_up() {
+    let disk = Disk::new("APFS");
+    let closed = || {
+        let closed = disk.file("closed/a", "alpha").parent().unwrap().to_owned();
+        close_to(&closed, 0o555);
+        closed
+    };
+    for _ in 0..2 {
+        file_manager(&[closed()]).unwrap();
+    }
+    let trash = disk.trashed("");
+    let there = fs::read_dir(&trash).unwrap().map(|one| one.unwrap().path());
+    let there: Vec<_> = there.filter(|at| at.is_dir()).collect();
+    let modes: Vec<_> = there.iter().map(|at| mode(at)).collect();
+    assert_eq!(modes, [0o555, 0o555], "{there:?}");
+
+    let none = without_a_trash();
+    let stays = none.file("closed/a", "alpha").parent().unwrap().to_owned();
+    close_to(&stays, 0o555);
+    assert!(file_manager(std::slice::from_ref(&stays)).is_err());
+    assert_eq!(mode(&stays), 0o555);
+}
+
+/// A disk that can have no trash: a file is where it would be.
+fn without_a_trash() -> Disk {
+    let disk = Disk::new("APFS");
+    let _ = fs::remove_dir_all(disk.at.join(".Trashes"));
+    disk.file(".Trashes", "");
+    disk
+}
+
+/// Finder may delete at once what is on a disk with no trash, may ask the user about a
+/// closed folder, and doesn't find what went along with a file.
+#[test]
+fn finder_is_asked_only_about_what_goes_to_a_trash_by_itself() {
+    let disk = Disk::new("APFS");
+    let a = disk.file("a", "alpha");
+    let paths = std::slice::from_ref(&a);
+    assert!(!is_for_finder(paths), "this disk's trash isn't made yet");
+    file_manager(&[disk.file("first", "")]).unwrap();
+    assert!(is_for_finder(paths));
+
+    let closed = disk.file("closed/b", "beta").parent().unwrap().to_owned();
+    assert!(is_for_finder(&[a.clone(), closed.clone()]));
+    close_to(&closed, 0o555);
+    assert!(!is_for_finder(&[a.clone(), closed]));
+
+    let beside = disk.file("._a", "");
+    assert!(is_for_finder(std::slice::from_ref(&beside)), "it is alone");
+    assert!(!is_for_finder(&[beside, a]));
+
+    let none = without_a_trash();
+    let a = none.file("a", "alpha");
+    assert!(!is_for_finder(std::slice::from_ref(&a)));
+    assert!(file_manager(std::slice::from_ref(&a)).is_err());
+    assert_eq!(fs::read_to_string(&a).unwrap(), "alpha");
+}
+
+/// Where a disk has attributes, a file with such a name is one like any other.
+#[test]
+fn a_file_named_as_anothers_attributes_goes_by_itself() {
+    let disk = Disk::new("APFS");
+    let paths = ["._a", "a"].map(|name| disk.file(name, name));
+    file_manager(&paths).unwrap();
+    for name in ["._a", "a"] {
+        assert_eq!(fs::read_to_string(disk.trashed(name)).unwrap(), name);
+    }
 }
 
 #[test]

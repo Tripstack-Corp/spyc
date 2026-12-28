@@ -323,7 +323,7 @@ fn a_copy_over_that_fails_leaves_all_where_it_was() {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::super::macos::{ITEMS, file_manager, finder, in_order, script, url};
+    use super::super::macos::{ITEMS, file_manager, finder, in_order, no_success, script, url};
     use super::*;
     use crate::fork_lock::Fork as _;
     use std::cell::RefCell;
@@ -404,6 +404,26 @@ mod macos {
             asked(&new(), Way::Half, Way::Moves),
             (vec!["finder"], finders())
         );
+    }
+
+    /// By what `osascript` itself writes of each error, and when a signal ends it.
+    #[test]
+    fn only_a_script_with_no_answer_leaves_it_open_what_finder_does() {
+        let of = |number: i32| {
+            let fails = format!("error \"no (-1712) luck\" number {number}");
+            let mut script = Command::new("/usr/bin/osascript");
+            let said = script.args(["-e", &fails]).fork_output().unwrap();
+            assert!(!said.status.success());
+            let why = String::from_utf8(said.stderr).unwrap();
+            no_success(said.status.code(), &why)
+        };
+        assert_eq!(of(-1712).kind(), io::ErrorKind::TimedOut);
+        for number in [-1743, -10810, -17120] {
+            let e = of(number);
+            assert_eq!(e.kind(), io::ErrorKind::Other, "{e}");
+            assert!(e.to_string().contains(&number.to_string()), "{e}");
+        }
+        assert_eq!(no_success(None, "").kind(), io::ErrorKind::TimedOut);
     }
 
     /// Nothing says that Finder has let go of what it was handed.

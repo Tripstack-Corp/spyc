@@ -933,6 +933,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "what says where an item in the system trash was, for what is purged from the graveyard",
     ),
     (
+        "src/fs/trash/macos.rs",
+        "move_one",
+        "the mode of a folder on its way to the system trash, purged from the graveyard",
+    ),
+    (
         "src/state/graveyard.rs",
         "unpack_to_trash",
         "a graveyard entry restored into a temporary directory and handed to the trash",

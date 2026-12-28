@@ -507,6 +507,12 @@ look through them in Finder or your file manager.
 On macOS, spyc asks Finder to move them. If Finder refuses, as when your terminal has no
 permission to control it, spyc moves them itself. Finder may then have no "Put Back" for
 them. If neither works, the entry stays in the graveyard and spyc shows Finder's reason.
+If Finder doesn't answer, after about two minutes spyc says so and keeps the entry. Finder
+may still have moved it, so look in the trash before you try again.
+
+spyc doesn't ask Finder about a folder that is closed to writing, or when your temporary
+folder is on a disk with no trash, where Finder could delete at once. It moves those itself,
+or keeps the entry.
 
 On Linux, that is the trash in your home folder: `Trash` in `$XDG_DATA_HOME`, or else in
 `~/.local/share`. If it is in memory only (a tmpfs), a restart would empty it. So spyc moves
