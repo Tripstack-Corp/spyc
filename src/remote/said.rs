@@ -35,9 +35,22 @@ pub(super) fn parsed(text: &str) -> Option<IpAddr> {
     address.parse().ok().map(|at: IpAddr| at.to_canonical())
 }
 
+/// How the other lines begin that `ssh` says only as [`WITH_ITS_ADDRESS`] has it:
+/// what the connection carried, and the host's keys it has kept
+/// (`UpdateHostKeys`), which come after the login and may name the address.
+const NOTES: [&str; 5] = [
+    "Transferred: ",
+    "Bytes per second: ",
+    "Learned new hostkey: ",
+    "Deprecating obsolete hostkey: ",
+    "Adding new key for ",
+];
+
 /// `line` up to a note of its connection that `ssh` makes as spyc asks it to.
 fn before_a_note(line: &str) -> &str {
-    if line.starts_with("Transferred: ") || line.starts_with("Bytes per second: ") {
+    // `FILE:LINE: Removed TYPE key for host HOST`.
+    let removed = line.contains(": Removed ") && line.contains(" key for host ");
+    if removed || NOTES.iter().any(|note| line.starts_with(note)) {
         return "";
     }
     line.split(LOGGED_IN).next().unwrap_or_default()
