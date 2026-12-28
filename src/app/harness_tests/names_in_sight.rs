@@ -302,6 +302,31 @@ fn a_rename_that_only_changes_case_works() {
     }
 }
 
+/// The old name still leads to the file there, so a pick by it in the other column would
+/// be worked on with no row that shows it.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_other_column_works_on_nothing_it_does_not_show() {
+    with_work(|app, work| {
+        write(&work.join("notes"), "mine");
+        write(&work.join("z"), "z");
+        app.open_second_commander_at(work);
+        let other = app.state.col_mut(Side::Right);
+        other.picks.insert(&work.join("notes"));
+        focus(app, Side::Left);
+        app.state.refresh_listing();
+        let said = said(app, ('M', &work.join("notes"), "Notes"));
+        assert!(said.starts_with("moved 1 item(s) to "), "{said}");
+        focus(app, Side::Right);
+        app.state.refresh_listing();
+        typed(app, "G");
+        for at in app.state.selection_paths() {
+            let mut rows = app.state.cur().rows.iter();
+            assert!(rows.any(|row| row.path == at), "b works on {at:?}");
+        }
+    });
+}
+
 /// `p` of `a.txt` where the list has `A.TXT`.
 #[cfg(target_os = "macos")]
 #[test]
