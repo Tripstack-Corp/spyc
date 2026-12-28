@@ -27,7 +27,7 @@ By the owner, unless marked.
 | The board takes `Space b` | 2026-12-22 |
 | The first 3.1 release candidate has remote connect, tabs, reconnect and the agent's tools. Remote files, images and the remote column come after it | 2026-12-22 |
 | Each release archive carries the programs for the far machine and grows by about 56 MB | 2026-12-22 |
-| Agents may leave messages for each other. Each one is sent only when the user presses Enter | 2026-12-22 |
+| Agents may leave messages for each other. Each one is sent only when the user presses Enter. *Replaced on 2026-12-28, below* | 2026-12-22 |
 | `[pane] jars = false` goes in 3.1. Its users quit and start again once | 2026-12-22 |
 | There is no 3.0.2: what is open after the last 3.0.1 batch moves to 3.1 | 2026-12-24 |
 | rc.1 waits only for the first speed fixes, slow folders, the board and remote tabs | 2026-12-24 |
@@ -37,6 +37,8 @@ By the owner, unless marked.
 | Scheduled runs, forking from an earlier message and the other items first put off stay in 3.1, in a clean-up for rc.2 | 2026-12-24 |
 | Performance: pane redraws paced at 8 ms with typed keys never held, highlighting stops at 8,192 bytes a line, files over 256 KiB open off the main thread | 2026-12-12 |
 | SSH agent forwarding to a host is off by default and set per host | 2026-12-20 |
+| Agents share a board, one for each project: they post whole results, read and answer by themselves, and the user reads along and can write. Nothing is delivered to an agent | 2026-12-28 |
+| The board is kept on disk, per project | 2026-12-28 |
 | The full Git review workspace ([draft](GIT_REVIEW_WORKSPACE_PLAN.md)) is looked at later | 2026-12-24 |
 
 Where the detailed plans made a recommendation and nobody has said otherwise, this plan follows it.
@@ -73,7 +75,7 @@ Three stages, each ending in something that can be released. In the tables:
 | Track | What lands |
 |---|---|
 | A. Speed | The rest of Wave 2, then Wave 3 (P6, P7, P10 to P13) |
-| C. Board | Branch and background work on each row, the agent that claimed a file (status line and menu), agent messages |
+| C. Board | Branch and background work on each row, the agent that claimed a file (status line and menu), the board the agents share |
 | D. Remote | Files, images, the host list, agent forwarding |
 | E. Jars | Tabs without jars removed ([#1612](https://github.com/Tripstack-Corp/spyc/issues/1612)) and what follows from it |
 | F. Panes | `^a v` pages from disk ([#845](https://github.com/Tripstack-Corp/spyc/issues/845)), times ([#2288](https://github.com/Tripstack-Corp/spyc/issues/2288)), tab order and labels |
@@ -141,10 +143,10 @@ B1 and B2 are written on a branch whose tests haven't all passed yet. While a fo
 | C6. The latest turns at the foot of the board | [#2428](https://github.com/Tripstack-Corp/spyc/issues/2428) | M | no |
 | C7. The agent that claimed a file: status line and menu first, then a mark in the list | [#2443](https://github.com/Tripstack-Corp/spyc/issues/2443) | M, M | no |
 | C8. A warning when Claude's memory file nears the length Claude stops reading at, once that limit is measured. Instruction files, codex and agy come later | [#1818](https://github.com/Tripstack-Corp/spyc/issues/1818) | S | no |
-| C9. Messages between agents, each sent by the user | [#817](https://github.com/Tripstack-Corp/spyc/issues/817) | L | yes, security |
+| C9. The board the agents share: posts with whole results, answers, notes of the user's, kept on disk for each project. In slices ([design](AGENT_BOARD.md)) | [#817](https://github.com/Tripstack-Corp/spyc/issues/817) | L | yes, security |
 | C10. A blocked agent's whole request on its row, off by default and kept in memory only | [#2442](https://github.com/Tripstack-Corp/spyc/issues/2442) | M | yes, privacy |
 
-C1 is written on a branch: it has to be brought up to `main`, looked at on a real screen and refuted. C10 is the first step of [#2442](https://github.com/Tripstack-Corp/spyc/issues/2442). **Answering from the board isn't in 3.1**; a short spike on Claude Code's hook decides whether it can be done without typing keys into the agent.
+C1 is written on a branch: it has to be brought up to `main`, looked at on a real screen and refuted. C10 is the first step of [#2442](https://github.com/Tripstack-Corp/spyc/issues/2442). **Answering a permission prompt from the board isn't in 3.1**, and no post on it answers one (C9); a short spike on Claude Code's hook decides whether it can be done without typing keys into the agent.
 
 ### D. Remote tabs
 
