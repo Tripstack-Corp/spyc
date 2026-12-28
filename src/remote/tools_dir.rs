@@ -77,7 +77,7 @@ impl ToolsDir {
             script,
             _held: held,
         };
-        made(said)?;
+        made(said, MADE_WITHIN)?;
         // Dropped when this fails, the one session is free again.
         link.run_script("true", b"", "looking for a second session")
             .map_err(super::ssh::Unrun::into_failure)?;
@@ -90,9 +90,10 @@ impl ToolsDir {
     }
 }
 
-/// Wait for the far script to say that its directory is there.
-fn made(said: UnixStream) -> Result<(), Failure> {
-    let until = Instant::now() + MADE_WITHIN;
+/// Wait for the far script to say that its directory is there, `within` at
+/// most.
+fn made(said: UnixStream, within: Duration) -> Result<(), Failure> {
+    let until = Instant::now() + within;
     let mut last = String::new();
     let mut lines = BufReader::new(said.take(ANSWER_MOST));
     loop {
@@ -189,6 +190,26 @@ impl Master {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The wait for the directory ends in its time, whatever comes meanwhile:
+    /// a host that sends a byte at a time and no line doesn't draw it out.
+    #[test]
+    fn a_host_that_dribbles_is_given_up() {
+        use std::io::Write as _;
+        let (said, mut host) = UnixStream::pair().unwrap();
+        let dribble = std::thread::spawn(move || {
+            // Bytes enough for the wait to be seen to outlast its time.
+            for _ in 0..500 {
+                if host.write_all(b"x").is_err() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        });
+        assert!(made(said, Duration::from_millis(50)).is_err());
+        assert!(dribble.join().unwrap(), "it waited for the last byte");
+    }
 
     /// The script goes inside single quotes, so holds none.
     #[test]

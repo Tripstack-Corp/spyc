@@ -21,6 +21,8 @@ use crate::pane::TabInfo;
 use crate::pane::jar::remote::FarTab;
 use crate::pane::tabs::AgentActivity;
 
+mod repositories;
+
 /// The tools a far agent may call, by name: a tool added to spyc is refused
 /// until it is listed, here and in `mcp::far`.
 const MAY_CALL: [&str; 12] = [
@@ -581,6 +583,103 @@ fn a_far_agents_patterns_meet_no_path_it_cant_name() {
         let wait = json!({ "paths": ["/*", "src/a.rs"], "timeout_ms": 1 });
         let waited = far.call("wait_for_scope_clear", wait);
         assert_eq!(waited["outcome"], "cleared", "{waited}");
+    });
+}
+
+/// A path that spells a host is no far agent's to give: spyc keeps a claim of
+/// another host's file by such a name, and would tell of it.
+#[test]
+fn a_far_agents_claim_spells_no_other_host() {
+    with_far(|far| {
+        let claim = crate::mcp_cmd::McpCommand::RegisterScope {
+            pane_id: Some(far.other.clone()),
+            pane: None,
+            paths: vec!["gpu:/srv/app/x".into()],
+            intent: "merging".into(),
+            pr: None,
+            note: None,
+        };
+        far.app.execute_mcp_command(claim);
+        for path in ["gpu:/srv/app/x", "nobody:/x", "box:/srv/app/x", "a/gpu:/x"] {
+            let wait = json!({ "paths": [path], "timeout_ms": 1 });
+            let why = far.refused("wait_for_scope_clear", wait);
+            assert!(why.contains("spells a host"), "{why}");
+            let args = json!({ "paths": ["src/a.rs", path], "intent": "merging" });
+            far.refused("register_scope", args);
+        }
+        assert_eq!(far.claims().len(), 1);
+        // A colon in a name is no host's, and a whole path is this one's own.
+        let args = json!({ "paths": ["a:b.rs", "/srv/gpu:/x"], "intent": "editing" });
+        far.call("register_scope", args);
+    });
+}
+
+/// A host's reports, however many, notify at most once in a few seconds for
+/// one tab: the first at once, the rest joined into one that says how the tab
+/// stands then. Turns that change no faster each notify, as a local tab's do.
+#[test]
+fn a_far_tabs_notifications_are_joined() {
+    with_far(|far| {
+        let (own, other) = (far.own.clone(), far.other.clone());
+        let start = far.app.view.started_at;
+        let report = |far: &mut Far, id: &str, status: &str| {
+            let command = crate::mcp_cmd::McpCommand::ReportStatus {
+                pane_id: Some(id.to_string()),
+                pane: None,
+                status: status.into(),
+                ttl_ms: None,
+                note: None,
+                session_id: None,
+                claude_home: None,
+                claude_credential: None,
+                hook_event: None,
+            };
+            far.app.execute_mcp_command(command);
+        };
+        let mut ctx = RunCtx::for_test();
+        let mut said = |far: &mut Far, at_ms: u64| {
+            let now = start + Duration::from_millis(at_ms);
+            let (_, effects) = far.app.settle_agent_activity(now, &mut ctx);
+            let notes = effects.into_iter().filter_map(|fx| match fx {
+                Effect::Notify { system, osc9, .. } => Some(format!("{system:?} {osc9:?}")),
+                _ => None,
+            });
+            (notes.collect::<Vec<_>>(), ctx.scheduler.next())
+        };
+        let mut all = Vec::new();
+        for n in 0..=60 {
+            report(far, &own, if n % 2 == 0 { "blocked" } else { "done" });
+            all.extend(said(far, n * 100).0);
+        }
+        assert_eq!(all.len(), 2, "in six seconds: {all:?}");
+
+        // The other tab's are its own.
+        report(far, &other, "blocked");
+        assert_eq!(said(far, 6_100).0.len(), 1);
+
+        // What was held is said once, as the tab stands, and the loop wakes
+        // for it.
+        report(far, &own, "done");
+        let (notes, wakes) = said(far, 6_200);
+        assert_eq!(notes, Vec::<String>::new());
+        let due = wakes.expect("the loop wakes for what is held");
+        assert!(due <= start + Duration::from_secs(12), "{due:?}");
+        let (notes, _) = said(far, 12_000);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("done"), "{notes:?}");
+        assert_eq!(said(far, 18_000).0, Vec::<String>::new(), "said twice");
+
+        // One the agent has gone on from isn't said.
+        for (at, status, heard) in [
+            (30_000, "blocked", 1),
+            (40_000, "done", 1),
+            (41_000, "blocked", 0),
+            (42_000, "working", 0),
+            (50_000, "working", 0),
+        ] {
+            report(far, &own, status);
+            assert_eq!(said(far, at).0.len(), heard, "at {at}");
+        }
     });
 }
 

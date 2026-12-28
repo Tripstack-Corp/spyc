@@ -203,6 +203,35 @@ fn a_tab_starts_without_tools_where_none_can_be_had() {
     });
 }
 
+/// A start whose tools have failed doesn't try for them again: its jar waits
+/// for its tab, and only so long.
+#[test]
+fn a_tab_starts_after_one_failure_of_its_tools() {
+    let Some(scene) = Scene::new("rt-tools-once") else {
+        return;
+    };
+    scene.run(|scene| {
+        let (mut app, _asked) = app_with_tools(scene);
+        let (fails, tries) = (
+            scene.dir.path().join("no-dir-ssh"),
+            scene.dir.path().join("tries"),
+        );
+        let body = format!(
+            "#!/bin/sh\ncase \" $* \" in *spyc-tools-ready*) echo tried >> '{}'; exit 1;; esac\n\
+             exec '{}' \"$@\"\n",
+            tries.display(),
+            scene.ssh.client().program.display()
+        );
+        crate::fork_lock::write_program(&fails, body).unwrap();
+        scene.note_way(Some(fails), &[]);
+        let (socket, _) = told(scene, &mut app, 1);
+        assert_eq!(socket, PathBuf::from("none"));
+        assert!(tabs(&mut app).active().jarred());
+        assert_eq!(std::fs::read_to_string(&tries).unwrap(), "tried\n");
+        scene.close(&mut app);
+    });
+}
+
 /// spyc's own hook and proxy, run by an agent on the host, reach the tab: the
 /// hook's report moves its dot, and the proxy's tools are the tab's.
 #[test]
