@@ -1238,7 +1238,8 @@ there:
   here, as the list can't show a folder on a host, and take the newest path that is a file, so
   the folder in a shell's prompt doesn't get in the way. When a newer file there can't be read
   by your user, they open the older one and say which they passed by. They say so too when
-  they pass by a newer relative path whose folder can't be told.
+  they pass by a newer relative path whose folder can't be told, or one with characters that
+  don't show, such as a name that isn't UTF-8.
 - **`J`** offers the tab's newest path as `buildbox:/srv/app/src/a.rs:12`. You can type one too,
   for any host in `[remote.hosts]` that spyc is connected to: `buildbox:/etc/hosts`,
   `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home

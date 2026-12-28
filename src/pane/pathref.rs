@@ -57,22 +57,26 @@ pub fn extract_path_ref_under<P: AsRef<Path>>(lines: &[String], bases: &[P]) -> 
 /// The first `most` distinct paths `lines` may name, in the order
 /// [`extract_path_ref_under`] tries them: for a reader that can't look at each
 /// as it goes, another host's. `resolve` makes a printed path a whole one, or
-/// refuses it.
+/// refuses it. It is told whether the path is only a guess: the end of a row
+/// and the start of the next, put together in case it was wrapped there.
 pub fn every_path_ref(
     lines: &[String],
     most: usize,
-    resolve: impl Fn(&str) -> Option<PathBuf>,
+    resolve: impl Fn(&str, bool) -> Option<PathBuf>,
 ) -> Vec<PathRef> {
     let mut found: Vec<PathRef> = Vec::new();
     for i in (0..lines.len()).rev() {
         let mut texts = wrapped_texts(&lines[..=i]);
+        let guesses = texts.len();
         texts.extend(candidates(&lines[i]));
-        for text in &texts {
+        for (nth, text) in texts.iter().enumerate() {
             let (raw, line) = split_path_line(text);
             if raw.is_empty() || !looks_like_path(raw) {
                 continue;
             }
-            let Some(path) = resolve(raw) else { continue };
+            let Some(path) = resolve(raw, nth < guesses) else {
+                continue;
+            };
             if found.iter().any(|known| known.path == path) {
                 continue;
             }
@@ -376,7 +380,7 @@ mod tests {
         let lines: Vec<String> = ["see old.rs:9", "deep/", "src/main.rs:4", "old.rs"]
             .map(String::from)
             .into();
-        let under = |raw: &str| Some(Path::new("/far").join(raw));
+        let under = |raw: &str, _| Some(Path::new("/far").join(raw));
         let listed = |most| {
             let refs = every_path_ref(&lines, most, under);
             let refs = refs

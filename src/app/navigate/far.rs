@@ -13,6 +13,7 @@
 //! the [`Opening`](crate::app::state::folder::Opening) holds what both watch.
 
 use std::cell::{LazyCell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
@@ -47,9 +48,45 @@ struct Led {
 /// The paths there to look for, the first to try first.
 struct Named {
     refs: Vec<PathRef>,
-    /// The first relative one no folder is known for, and how many of `refs`
-    /// were printed after it.
-    unplaced: Option<(String, usize)>,
+    /// The first that isn't among them.
+    skipped: Option<Skipped>,
+}
+
+/// A path the tab printed that its host isn't asked for.
+struct Skipped {
+    raw: String,
+    /// How many of [`Named::refs`] were printed after it.
+    newer: usize,
+    cause: Skip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Skip {
+    /// It is a relative one, and no folder is known for it.
+    NoFolder,
+    /// It holds characters that don't show.
+    Unshown,
+}
+
+impl Skipped {
+    /// Said of the older path that opens on `host` or by its map.
+    fn passed_by(&self, host: &str) -> String {
+        let raw = spyc_jar::clean::shown_path(&self.raw, spyc_jar::client::SHOWN_AT_MOST);
+        match self.cause {
+            Skip::NoFolder => format!(
+                "this is an older path: spyc can't tell which folder on {host} {raw} starts from"
+            ),
+            Skip::Unshown => format!(
+                "this is an older path: {raw} holds characters that don't show, so {host} isn't \
+                 asked for it"
+            ),
+        }
+    }
+}
+
+/// Why nothing opens for a path there that can't be shown as itself.
+fn unshown(host: &str) -> String {
+    format!("that path holds characters that don't show, so {host} isn't asked for it")
 }
 
 /// A look for a path on a host, for a worker.
@@ -106,7 +143,7 @@ impl FarSeek {
                  there has one"
             );
         };
-        let Named { refs, unplaced } = self.named_there(&ready.home)?;
+        let Named { refs, skipped } = self.named_there(&ready.home)?;
         let here = |at: &PathRef| {
             let path = self.map.to_local(at.path.to_str()?)?;
             path.exists().then_some(PathRef {
@@ -125,15 +162,14 @@ impl FarSeek {
         // What was picked or typed names one file, so nothing is passed by.
         let shut = unreadable.filter(|_| matches!(self.sought, Sought::Newest(_)));
         let shut_path = shut.map(|at| newer[at].path.display());
+        // Of the two it may have passed by, the newer one is said.
         let passed_before = |opened: usize| {
-            let shut = shut_path.as_ref().map(|path| {
-                format!("this is an older path: {host}:{path} can't be read by your user there")
-            });
-            shut.or_else(|| {
-                let (raw, _) = unplaced.as_ref().filter(|(_, newer)| *newer <= opened)?;
-                let raw = spyc_jar::clean::shown_path(raw, spyc_jar::client::SHOWN_AT_MOST);
+            let first = shut.unwrap_or(opened);
+            let skipped = skipped.as_ref().filter(|skipped| skipped.newer <= first);
+            skipped.map(|skipped| skipped.passed_by(host)).or_else(|| {
+                let path = shut_path.as_ref()?;
                 Some(format!(
-                    "this is an older path: spyc can't tell which folder on {host} {raw} starts from"
+                    "this is an older path: {host}:{path} can't be read by your user there"
                 ))
             })
         };
@@ -176,41 +212,64 @@ impl FarSeek {
         let host = &self.host;
         // Asked of the tab's jar only once a relative path wants it.
         let folder = LazyCell::new(|| self.folder.now(home));
-        // Those made whole before the first that can't be.
-        let placed = RefCell::new((Vec::<PathBuf>::new(), None::<String>));
-        let whole = |raw: &str| {
-            let path = whole_there(raw, home, || folder.as_ref().ok().cloned());
-            let (before, unplaced) = &mut *placed.borrow_mut();
-            if unplaced.is_none() {
-                match &path {
-                    Some(path) => before.push(path.clone()),
-                    None => *unplaced = Some(raw.to_string()),
+        let whole = |raw: &str| whole_there(raw, home, || folder.as_ref().ok().cloned());
+        let lines = match &self.sought {
+            Sought::Newest(lines) => lines,
+            Sought::This(text) => {
+                let refs = named_refs(text, whole);
+                if refs.iter().any(|at| !files::askable(&at.path)) {
+                    bail!(unshown(host));
+                }
+                if refs.is_empty() {
+                    self.placed_by(&folder)?;
+                }
+                let skipped = None;
+                return Ok(Named { refs, skipped });
+            }
+        };
+        // Those to ask for before the first that can't be.
+        let before = RefCell::new((HashSet::new(), None::<Skipped>));
+        let refs = every_path_ref(lines, files::MOST_PATHS, |raw, guess| {
+            let path = whole(raw);
+            let cause = match &path {
+                Some(path) if files::askable(path) => None,
+                Some(_) => Some(Skip::Unshown),
+                None => Some(Skip::NoFolder),
+            };
+            let (asked, skipped) = &mut *before.borrow_mut();
+            if skipped.is_none() {
+                match (&path, cause) {
+                    (Some(path), None) => _ = asked.insert(path.clone()),
+                    (_, Some(cause)) if !guess => {
+                        *skipped = Some(Skipped {
+                            raw: raw.to_string(),
+                            newer: asked.len(),
+                            cause,
+                        });
+                    }
+                    _ => {}
                 }
             }
-            path
-        };
-        let refs = match &self.sought {
-            Sought::Newest(lines) => every_path_ref(lines, files::MOST_PATHS, |raw| {
-                whole(raw).filter(|path| files::askable(path))
-            }),
-            Sought::This(text) => named_refs(text, whole),
-        };
-        if refs.iter().any(|at| !files::askable(&at.path)) {
-            bail!("that path holds characters that don't show, so {host} isn't asked for it");
+            path.filter(|_| cause.is_none())
+        });
+        let (_, skipped) = before.into_inner();
+        if refs.is_empty() {
+            match skipped.as_ref().map(|skipped| skipped.cause) {
+                Some(Skip::Unshown) => bail!(unshown(host)),
+                _ => self.placed_by(&folder)?,
+            }
         }
-        if refs.is_empty()
-            && let Err(why) = &*folder
-        {
-            bail!(
-                "spyc can't tell which folder on {host} this path starts from: {why:#}. One from \
-                 `/` or `~/` can be read"
-            );
-        }
-        let (before, unplaced) = placed.into_inner();
-        let newer = refs.iter().take_while(|at| before.contains(&at.path));
-        let newer = newer.count();
-        let unplaced = unplaced.map(|raw| (raw, newer));
-        Ok(Named { refs, unplaced })
+        Ok(Named { refs, skipped })
+    }
+
+    /// An error when no `folder` is known for a relative path.
+    fn placed_by(&self, folder: &Result<PathBuf>) -> Result<()> {
+        let Err(why) = folder else { return Ok(()) };
+        bail!(
+            "spyc can't tell which folder on {} this path starts from: {why:#}. One from `/` or \
+             `~/` can be read",
+            self.host
+        )
     }
 
     /// Where it leads, a file there read and made ready to show.
@@ -392,8 +451,8 @@ mod tests {
         let named = seek.named_there("/home/me").unwrap();
         let old = |at: &PathRef| at.path == Path::new("/srv/old.rs");
         let opened = named.refs.iter().position(old).expect("it is looked for");
-        let skipped = named.unplaced.filter(|(_, newer)| *newer <= opened);
-        skipped.map(|(raw, _)| raw)
+        let skipped = named.skipped.filter(|skipped| skipped.newer <= opened);
+        skipped.map(|skipped| skipped.raw)
     }
 
     fn no_folder() -> FarFolder {
