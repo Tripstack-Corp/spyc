@@ -1045,7 +1045,11 @@ mod tests {
              spyc.notify(#st .. ':' .. path .. ':' .. #log)",
         )
         .unwrap();
-        for (at, said) in [(&repo, "1:new.txt:1"), (&sub, "1:new.txt:1"), (&scripts, "0:none:0")] {
+        for (at, said) in [
+            (&repo, "1:new.txt:1"),
+            (&sub, "1:new.txt:1"),
+            (&scripts, "0:none:0"),
+        ] {
             let outcome = run_one(LuaJob::RunFile {
                 name: "t".to_string(),
                 lua_dir: scripts.clone(),

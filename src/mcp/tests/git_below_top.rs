@@ -12,7 +12,7 @@ use super::parse_response;
 use crate::git::test_support::run_git;
 
 /// `tool` called with `args`: the reply's text, or its error's.
-fn call(ctx_path: &Path, tool: &str, args: &Value) -> Result<String, String> {
+pub(super) fn call(ctx_path: &Path, tool: &str, args: &Value) -> Result<String, String> {
     let mut output = Vec::new();
     let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                       "params": {"name": tool, "arguments": args}});
@@ -127,7 +127,11 @@ fn paths_go_by_the_root_given() {
         ("sub", json!(["."]), sub),
         ("sub", json!(["in.txt"]), &["sub/in.txt"]),
         ("sub", json!([".."]), all),
-        ("sub", json!(["../top.txt", "deep/"]), &["sub/deep/c.txt", "top.txt"]),
+        (
+            "sub",
+            json!(["../top.txt", "deep/"]),
+            &["sub/deep/c.txt", "top.txt"],
+        ),
         ("sub", json!([absolute("top.txt")]), &["top.txt"]),
     ];
     let mut faults = Vec::new();
@@ -190,7 +194,11 @@ fn a_path_that_cant_be_answered_is_refused() {
     run_git(&repo, &["commit", "-q", "-m", "gone"]);
     let args = json!({"root": repo, "paths": ["top.txt"], "base": "main"});
     let said = call(&ctx, "git_diff", &args);
-    assert_eq!(said.as_deref().map(files_in), Ok(vec!["top.txt"]), "{said:?}");
+    assert_eq!(
+        said.as_deref().map(files_in),
+        Ok(vec!["top.txt"]),
+        "{said:?}"
+    );
 }
 
 /// Outside every repository there is nothing to read, which isn't "no
