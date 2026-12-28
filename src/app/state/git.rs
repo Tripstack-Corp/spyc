@@ -96,7 +96,7 @@ pub(super) fn walk_status(repo_root: &Path, key: Option<(SystemTime, SystemTime)
             repo_root: repo_root.to_path_buf(),
             index_mtime,
             head_mtime,
-            entries: crate::git::status::repo_status(repo_root)?,
+            entries: crate::git::status::repo_status_as_listed(repo_root)?,
         })
     });
     Walk { status, excludes }

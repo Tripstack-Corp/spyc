@@ -196,13 +196,24 @@ impl PagerView {
     }
 
     /// The entry of the section being read: the one last gone to while the view
-    /// is still there, else the last one at or above the top row.
+    /// is still there, else the last one at or above the top row. The last ones
+    /// can't get to the top, so at the end of the page the outline marks the
+    /// last of all.
     pub(super) fn section_read(&self) -> Option<usize> {
+        self.section_gone_to().or_else(|| {
+            if self.outline_shows() && self.is_at_its_end() {
+                self.section_of(self.lines.len().saturating_sub(1))
+            } else {
+                self.section_at_the_top()
+            }
+        })
+    }
+
+    /// The entry last gone to, while the view is still there.
+    pub(super) fn section_gone_to(&self) -> Option<usize> {
         let top = self.top_place();
         let went_to = self.outline.went_to.filter(|(_, place)| *place == top);
-        went_to
-            .map(|(entry, _)| entry)
-            .or_else(|| self.section_at_the_top())
+        went_to.map(|(entry, _)| entry)
     }
 
     /// `entry` is the one being read, for as long as the view stays where it is.

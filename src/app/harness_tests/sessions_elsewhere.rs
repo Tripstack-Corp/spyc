@@ -2,7 +2,9 @@
 //! container beside this one on the same kernel, or another machine), at
 //! `spyc -r` and at a session jar's own restore.
 
+use super::jar_start::short_dir;
 use super::*;
+use crate::pane::jar::test_dir::TestDir;
 use crate::state::sessions::elsewhere;
 
 /// Where the saved project was: the crate root, where the test process runs,
@@ -208,7 +210,11 @@ pub(super) fn unstarted(app: &mut App, idx: usize) -> bool {
 /// a program that notes it ran in `ran`, and a codex tab, in that order,
 /// restored by its `c`. spyc built the shell's and the codex's commands
 /// (#1848), not the program's.
-fn copy_with_a_shell_a_command_and_an_agent(dir: &std::path::Path, ran: &std::path::Path) -> App {
+fn copy_with_a_shell_a_command_and_an_agent(
+    jars: &TestDir,
+    dir: &std::path::Path,
+    ran: &std::path::Path,
+) -> App {
     let codex = fake_agent(dir, "codex");
     elsewhere::save_with(
         1,
@@ -223,10 +229,11 @@ fn copy_with_a_shell_a_command_and_an_agent(dir: &std::path::Path, ran: &std::pa
             },
         ],
     );
-    let mut app = App::test_app(dir.to_path_buf());
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
     app.show_session_picker();
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('c'));
+    app.land_starting_tabs();
     assert!(restored(&app), "premise: the copy was restored");
     assert_eq!(
         super::jar_start::tabs(&mut app).len(),
@@ -241,11 +248,11 @@ fn copy_with_a_shell_a_command_and_an_agent(dir: &std::path::Path, ran: &std::pa
 /// session was saved. That tab says so, and that `^a R` starts it.
 #[test]
 fn a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
-        let mut app = copy_with_a_shell_a_command_and_an_agent(&dir, &ran);
+        let mut app = copy_with_a_shell_a_command_and_an_agent(&tmp, &dir, &ran);
         assert!(!unstarted(&mut app, 0), "the shell didn't start");
         assert!(unstarted(&mut app, 1), "the command started");
         assert!(!unstarted(&mut app, 2), "the agent didn't start");
@@ -275,12 +282,13 @@ fn save_running_here(tabs: Vec<crate::state::sessions::SavedTab>) -> std::path::
 
 /// A copy of the `tabs` tabs a session [`save_running_here`] saved holds,
 /// made at `spyc -r` with `/bin/sh` as this machine's `$SHELL`.
-fn copy_of_the_session_running_here(dir: &std::path::Path, tabs: usize) -> App {
-    let mut app = App::test_app(dir.to_path_buf());
+fn copy_of_the_session_running_here(jars: &TestDir, dir: &std::path::Path, tabs: usize) -> App {
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
     crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
     });
+    app.land_starting_tabs();
     assert!(restored(&app), "premise: the session was restored");
     assert_ne!(app.state.session_id, Some(1), "premise: it is a copy");
     assert_eq!(
@@ -297,7 +305,7 @@ fn copy_of_the_session_running_here(dir: &std::path::Path, tabs: usize) -> App {
 /// the original. That tab says so, and that `^a R` starts it.
 #[test]
 fn a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
@@ -309,7 +317,7 @@ fn a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command() 
             elsewhere::codex_tab(&codex, &dir, CONVERSATION),
             elsewhere::built_tab("cat", &dir),
         ]);
-        let mut app = copy_of_the_session_running_here(&dir, 4);
+        let mut app = copy_of_the_session_running_here(&tmp, &dir, 4);
         assert!(!unstarted(&mut app, 0), "the user's shell didn't start");
         assert!(
             unstarted(&mut app, 1),
@@ -382,17 +390,18 @@ fn a_session_saved_since_the_picker_read_it_is_restored_as_a_copy() {
 /// there to lose.
 #[test]
 fn a_restart_starts_the_program_a_copy_left_unstarted() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
-        let mut app = copy_with_a_shell_a_command_and_an_agent(&dir, &ran);
+        let mut app = copy_with_a_shell_a_command_and_an_agent(&tmp, &dir, &ran);
         super::jar_start::tabs(&mut app).switch_to(1);
         assert!(
             unstarted(&mut app, 1),
             "premise: the copy left it unstarted"
         );
         app.restart_active_tab();
+        app.land_starting_tabs();
         assert!(
             matches!(app.state.mode, Mode::Normal),
             "^a R asked before starting a tab with no program"
@@ -423,7 +432,7 @@ fn resumed(dir: &std::path::Path) -> bool {
 #[test]
 fn a_version_2_session_restores_and_resumes_with_no_question() {
     use super::manifest_v2::{dead_pid, manifest, project, write_manifest};
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let codex = fake_agent(&dir, "codex");
@@ -439,9 +448,10 @@ fn a_version_2_session_restores_and_resumes_with_no_question() {
         saved["pid"] = dead_pid().into();
         saved["process_started"] = 1_700_000_000_u64.into();
         write_manifest(state_root, 1, &saved);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
+        app.land_starting_tabs();
         assert!(restored(&app), "it asked, or restored nothing");
         assert_eq!(app.state.session_id, Some(1), "it isn't its own file");
         assert!(resumed(&dir), "its conversation didn't resume");
@@ -490,7 +500,7 @@ fn the_picker_says_it_cant_see_a_session_saved_elsewhere_run() {
 /// this spyc's, so the picker no longer asks.
 #[test]
 fn a_session_saved_before_a_restart_is_taken_over_on_t() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let codex = fake_agent(&dir, "codex");
@@ -500,16 +510,17 @@ fn a_session_saved_before_a_restart_is_taken_over_on_t() {
             crate_root(),
             vec![elsewhere::codex_tab(&codex, &dir, CONVERSATION)],
         );
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
         assert!(!restored(&app), "restored before the choice");
         press(&mut app, KeyCode::Char('t'));
+        app.land_starting_tabs();
         assert!(restored(&app), "taking it over didn't restore it");
         assert_eq!(app.state.session_id, Some(1), "it isn't its own file");
         assert!(resumed(&dir), "its conversation didn't resume");
         app.save_session();
-        let mut again = App::test_app(dir);
+        let mut again = App::test_app_in_jars(dir, &tmp);
         again.show_session_picker();
         let row = cursored_line(&again);
         assert!(
@@ -742,7 +753,7 @@ fn every_site_shows_a_session_name_from_another_machine_cleaned() {
 
 /// Save, as another machine's spyc, a session running a codex in `dir` on
 /// [`CONVERSATION`], and open two spycs on this home.
-fn two_spycs_and_a_session_saved_elsewhere(dir: &std::path::Path) -> (App, App) {
+fn two_spycs_and_a_session_saved_elsewhere(jars: &TestDir, dir: &std::path::Path) -> (App, App) {
     let codex = fake_agent(dir, "codex");
     elsewhere::save_with(
         1,
@@ -751,8 +762,8 @@ fn two_spycs_and_a_session_saved_elsewhere(dir: &std::path::Path) -> (App, App) 
         vec![elsewhere::codex_tab(&codex, dir, CONVERSATION)],
     );
     (
-        App::test_app(dir.to_path_buf()),
-        App::test_app(dir.to_path_buf()),
+        App::test_app_in_jars(dir.to_path_buf(), jars),
+        App::test_app_in_jars(dir.to_path_buf(), jars),
     )
 }
 
@@ -768,15 +779,16 @@ fn refused_naming_the_taker(app: &App) -> bool {
 /// told which spyc took it.
 #[test]
 fn of_two_spycs_taking_one_session_over_only_one_does() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         for app in [&mut first, &mut second] {
             app.show_session_picker();
             press(app, KeyCode::Enter);
         }
         press(&mut first, KeyCode::Char('t'));
+        first.land_starting_tabs();
         assert!(restored(&first), "premise: the first took it over");
         assert!(resumed(&dir), "premise: its conversation resumed");
         press(&mut second, KeyCode::Char('t'));
@@ -792,15 +804,16 @@ fn of_two_spycs_taking_one_session_over_only_one_does() {
 /// pressed after, is refused, and it is told which spyc took it.
 #[test]
 fn a_take_over_after_another_spyc_took_the_session_is_refused() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         second.show_session_picker();
         press(&mut second, KeyCode::Enter);
         first.show_session_picker();
         press(&mut first, KeyCode::Enter);
         press(&mut first, KeyCode::Char('t'));
+        first.land_starting_tabs();
         assert!(restored(&first), "premise: the other spyc took it over");
         press(&mut second, KeyCode::Char('t'));
         assert!(
@@ -815,13 +828,14 @@ fn a_take_over_after_another_spyc_took_the_session_is_refused() {
 /// at the take, before any save of the session the take restores.
 #[test]
 fn a_take_over_writes_the_takers_pid_and_start_at_the_take() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut first, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut first, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         first.show_session_picker();
         press(&mut first, KeyCode::Enter);
         press(&mut first, KeyCode::Char('t'));
+        first.land_starting_tabs();
         assert!(restored(&first), "premise: it took the session over");
         let record = crate::state::sessions::load_manifests()
             .into_iter()
@@ -839,10 +853,11 @@ fn a_take_over_writes_the_takers_pid_and_start_at_the_take() {
 /// The two spycs of [`two_spycs_and_a_session_saved_elsewhere`], each at
 /// the question for the session, which `taker` claimed and left.
 fn two_spycs_asked_of_a_session_claimed_by(
+    jars: &TestDir,
     dir: &std::path::Path,
     taker: &crate::state::sessions::claim::Claimant,
 ) -> (App, App) {
-    let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(dir);
+    let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(jars, dir);
     for app in [&mut first, &mut second] {
         app.show_session_picker();
         press(app, KeyCode::Enter);
@@ -856,12 +871,13 @@ fn two_spycs_asked_of_a_session_claimed_by(
 /// stale, and a later take over goes through.
 #[test]
 fn a_session_whose_taker_died_mid_take_can_be_taken_over() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let (mut later, _) =
-            two_spycs_asked_of_a_session_claimed_by(&dir, &elsewhere::dead_taker());
+            two_spycs_asked_of_a_session_claimed_by(&tmp, &dir, &elsewhere::dead_taker());
         press(&mut later, KeyCode::Char('t'));
+        later.land_starting_tabs();
         assert!(
             restored(&later),
             "the claim a dead taker left refused the take: {:?}",
@@ -876,12 +892,13 @@ fn a_session_whose_taker_died_mid_take_can_be_taken_over() {
 /// took it.
 #[test]
 fn of_two_spycs_taking_over_a_dead_takers_session_only_one_does() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let (mut first, mut second) =
-            two_spycs_asked_of_a_session_claimed_by(&dir, &elsewhere::dead_taker());
+            two_spycs_asked_of_a_session_claimed_by(&tmp, &dir, &elsewhere::dead_taker());
         press(&mut first, KeyCode::Char('t'));
+        first.land_starting_tabs();
         assert!(
             restored(&first),
             "the first was refused: {:?}",
@@ -924,10 +941,10 @@ fn claims() -> Vec<String> {
 /// names nothing here.
 #[test]
 fn the_question_shows_a_claim_from_another_table_by_host_and_when() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
@@ -947,14 +964,15 @@ fn the_question_shows_a_claim_from_another_table_by_host_and_when() {
 /// over all the same: the person was told of it.
 #[test]
 fn t_takes_over_a_session_whose_claim_the_question_showed() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Char('t'));
+        app.land_starting_tabs();
         assert!(
             restored(&app),
             "the take of a claim the question showed was refused: {:?}",
@@ -968,10 +986,10 @@ fn t_takes_over_a_session_whose_claim_the_question_showed() {
 /// nothing and asks again, naming the new claim; `t` then takes it over.
 #[test]
 fn t_asks_again_naming_a_claim_made_after_the_question() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
@@ -999,10 +1017,10 @@ fn t_asks_again_naming_a_claim_made_after_the_question() {
 /// nothing and asks again, naming it.
 #[test]
 fn t_asks_again_naming_a_claim_made_after_a_question_that_showed_none() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
         elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 30));
@@ -1126,10 +1144,10 @@ fn slots(generation: &str) -> Vec<u32> {
 /// the holder, the highest, though a free slot lies below it.
 #[test]
 fn the_question_names_the_highest_claim_past_a_gap() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
         elsewhere::claim_left_in(1, 2, &elsewhere::taker_on("third-1848", 60));
         app.show_session_picker();
@@ -1146,10 +1164,10 @@ fn the_question_names_the_highest_claim_past_a_gap() {
 /// claims slot `past`, leaving a gap: `t` takes nothing and asks again,
 /// naming it.
 fn t_asks_again_for_a_claim_made_past(past: u32) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
@@ -1186,16 +1204,17 @@ fn t_asks_again_for_a_claim_made_past_two_gaps() {
 /// A take claims the slot past the highest, never a free one below it.
 #[test]
 fn a_take_claims_past_the_highest_claim_never_into_a_gap() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&tmp, &dir);
         elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
         elsewhere::claim_left_in(1, 2, &elsewhere::taker_on("third-1848", 60));
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
         let generation = generation_now();
         press(&mut app, KeyCode::Char('t'));
+        app.land_starting_tabs();
         assert!(restored(&app), "premise: it took the session over");
         assert_eq!(
             slots(&generation),

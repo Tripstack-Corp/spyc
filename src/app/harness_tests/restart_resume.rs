@@ -4,6 +4,7 @@
 //! one key, not a restart and a hunt through `/resume`.
 
 use super::claude_home::{app_with_default, claude_tab, conversation, hook_reports, with_rc_home};
+use super::jar_start::short_dir;
 use super::*;
 use crate::pane::tabs::PendingResumeSend;
 use serde_json::json;
@@ -49,7 +50,7 @@ fn claude_on(app: &mut App, dir: &Path, sid: &str) {
 /// crashes at mount) and is handed the conversation by `/resume`.
 #[test]
 fn two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
@@ -57,6 +58,7 @@ fn two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation() {
         conversation(&home, &dir, THEIRS, "the second tab's conversation", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_on(&mut app, &dir, MINE);
             claude_on(&mut app, &dir, THEIRS);
 
@@ -64,6 +66,7 @@ fn two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation() {
                 switch_to(&mut app, idx);
                 std::fs::remove_file(dir.join("claude.argv")).unwrap();
                 app.restart_active_tab_now();
+                app.land_started_pane();
                 assert!(
                     agent_argv(&dir, "claude").is_empty(),
                     "claude starts with no flags"
@@ -90,16 +93,17 @@ fn two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation() {
 /// by `/resume`.
 #[test]
 fn a_claude_tab_opened_with_resume_equals_saves_and_restarts_without_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         conversation(&home, &dir, MINE, "the tab's conversation", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             let claude = fake_agent(&dir, "claude").display().to_string();
             let written = format!("{claude} --resume={MINE} --verbose");
-            assert!(app.open_pane_tab_in(&written, &dir));
+            assert!(app.open_landed_tab_in(&written, &dir));
             assert_eq!(
                 agent_argv(&dir, "claude"),
                 [&format!("--resume={MINE}"), "--verbose"],
@@ -118,6 +122,7 @@ fn a_claude_tab_opened_with_resume_equals_saves_and_restarts_without_it() {
 
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             assert_eq!(agent_argv(&dir, "claude"), ["--verbose"]);
             assert_eq!(resumes(&app, 0).as_deref(), Some(MINE));
         });
@@ -128,18 +133,20 @@ fn a_claude_tab_opened_with_resume_equals_saves_and_restarts_without_it() {
 /// even the one claude records as started beside it: it starts fresh.
 #[test]
 fn a_claude_tab_never_restarts_into_another_tabs_conversation() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         conversation(&home, &dir, THEIRS, "the first tab's conversation", true);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_on(&mut app, &dir, THEIRS);
             let _ = std::fs::remove_file(dir.join("claude.argv"));
             claude_tab(&mut app, &dir);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             assert_eq!(resumes(&app, 1), None, "the second tab takes nothing");
         });
@@ -151,7 +158,7 @@ fn a_claude_tab_never_restarts_into_another_tabs_conversation() {
 /// earlier project's tab runs starts fresh.
 #[test]
 fn an_earlier_projects_tab_keeps_its_conversation() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let other = dir.join("other");
@@ -167,6 +174,7 @@ fn an_earlier_projects_tab_keeps_its_conversation() {
         );
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_on(&mut app, &dir, MINE);
             let config = app.state.active_project().config.clone();
             app.open_project_now(&other);
@@ -181,6 +189,7 @@ fn an_earlier_projects_tab_keeps_its_conversation() {
             );
             std::fs::remove_file(other.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&other, "claude");
             assert_eq!(
                 resumes(&app, 0),
@@ -195,16 +204,18 @@ fn an_earlier_projects_tab_keeps_its_conversation() {
 /// says why.
 #[test]
 fn a_claude_tab_with_no_conversation_restarts_fresh_and_says_so() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         std::fs::create_dir_all(&home).unwrap();
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_tab(&mut app, &dir);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             assert_eq!(resumes(&app, 0), None);
             let flash = app.flash_text().unwrap_or_default();
@@ -219,13 +230,14 @@ fn a_claude_tab_with_no_conversation_restarts_fresh_and_says_so() {
 /// The confirm for a running agent's tab says what `y` does to it.
 #[test]
 fn the_confirm_for_a_running_claude_tab_says_it_resumes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         conversation(&home, &dir, MINE, "the tab's conversation", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_on(&mut app, &dir, MINE);
             app.restart_active_tab();
             match &app.state.mode {
@@ -243,7 +255,7 @@ fn the_confirm_for_a_running_claude_tab_says_it_resumes() {
 /// not the newest in its directory, and pins it.
 #[test]
 fn the_hooks_restart_resumes_the_tabs_own_conversation() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
@@ -251,9 +263,11 @@ fn the_hooks_restart_resumes_the_tabs_own_conversation() {
         conversation(&home, &dir, THEIRS, "a newer one beside it", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             let id = claude_tab(&mut app, &dir);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_claude_tab(&id);
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             assert_eq!(resumes(&app, 0).as_deref(), Some(MINE));
             let info = app
@@ -277,23 +291,26 @@ fn the_hooks_restart_resumes_the_tabs_own_conversation() {
 /// resumes it.
 #[test]
 fn two_unpinned_claude_tabs_give_one_conversation_to_the_first() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         conversation(&home, &dir, MINE, "one conversation", true);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_tab(&mut app, &dir);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             claude_tab(&mut app, &dir);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             assert_eq!(resumes(&app, 1), None, "the second tab takes nothing");
             switch_to(&mut app, 0);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             assert_eq!(
                 resumes(&app, 0).as_deref(),
@@ -308,22 +325,25 @@ fn two_unpinned_claude_tabs_give_one_conversation_to_the_first() {
 /// it is the first's, as a save records it, and the second starts fresh.
 #[test]
 fn a_conversation_two_tabs_are_pinned_to_restarts_in_the_first() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         conversation(&home, &dir, MINE, "one conversation", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_on(&mut app, &dir, MINE);
             claude_on(&mut app, &dir, MINE);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             assert_eq!(resumes(&app, 1), None, "the second tab takes nothing");
             switch_to(&mut app, 0);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             assert_eq!(resumes(&app, 0).as_deref(), Some(MINE));
         });
@@ -333,13 +353,14 @@ fn a_conversation_two_tabs_are_pinned_to_restarts_in_the_first() {
 /// The confirm warns that an agent at work loses its turn.
 #[test]
 fn the_confirm_for_a_working_claude_tab_says_so() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         conversation(&home, &dir, MINE, "the tab's conversation", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_on(&mut app, &dir, MINE);
             app.runtime
                 .project_mut()
@@ -360,13 +381,14 @@ fn the_confirm_for_a_working_claude_tab_says_so() {
 /// A Claude tab back in its conversation keeps the scope claims it made.
 #[test]
 fn a_resumed_tab_keeps_its_scope_claims() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
         conversation(&home, &dir, MINE, "the tab's conversation", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
             claude_on(&mut app, &dir, MINE);
             let owner = app
                 .runtime
@@ -391,6 +413,7 @@ fn a_resumed_tab_keeps_its_scope_claims() {
                 });
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             let info = app
                 .runtime
@@ -411,10 +434,10 @@ fn a_resumed_tab_keeps_its_scope_claims() {
 #[test]
 fn a_codex_tab_with_no_known_home_still_restarts_fresh() {
     use super::codex_home::launch;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &cwd.join("custom"));
         app.runtime
             .project_mut()
@@ -424,6 +447,7 @@ fn a_codex_tab_with_no_known_home_still_restarts_fresh() {
             .active_info_mut()
             .codex_home = None;
         app.restart_tab_now(0);
+        app.land_started_pane();
         assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon"]);
         let flash = app.flash_text().unwrap_or_default();
         assert!(flash.contains("fresh"), "{flash}");
@@ -434,11 +458,11 @@ fn a_codex_tab_with_no_known_home_still_restarts_fresh() {
 #[test]
 fn a_codex_tab_restarts_into_its_rollout() {
     use super::codex_home::{SID, launch, rollout};
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("custom");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         rollout(&home, "the tab's conversation");
         app.runtime
@@ -449,6 +473,7 @@ fn a_codex_tab_restarts_into_its_rollout() {
             .active_info_mut()
             .codex_session_id = Some(SID.into());
         app.restart_active_tab_now();
+        app.land_started_pane();
         assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon", "resume", SID]);
         assert_eq!(
             std::fs::read_to_string(cwd.join("codex.argv.home"))
@@ -466,16 +491,17 @@ fn a_codex_tab_restarts_into_its_rollout() {
 #[test]
 fn a_codex_tab_whose_conversation_isnt_known_restarts_fresh_and_says_so() {
     use super::codex_home::{launch, rollout};
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("custom");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         rollout(&home, "another tab's conversation");
         let asked = app.restart_question("codex");
         assert!(!asked.contains("resume"), "{asked}");
         app.restart_active_tab_now();
+        app.land_started_pane();
         assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon"]);
         let flash = app.flash_text().unwrap_or_default();
         assert!(
@@ -489,11 +515,11 @@ fn a_codex_tab_whose_conversation_isnt_known_restarts_fresh_and_says_so() {
 /// conversation isn't the shell's to resume.
 #[test]
 fn a_shell_running_claude_restarts_its_shell_and_types_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        assert!(app.open_landed_tab("cat"));
         let info = app
             .runtime
             .project_mut()
@@ -510,6 +536,7 @@ fn a_shell_running_claude_restarts_its_shell_and_types_nothing() {
         });
         info.live_session_id = Some(MINE.into());
         app.restart_active_tab_now();
+        app.land_started_pane();
         let info = app
             .runtime
             .project()

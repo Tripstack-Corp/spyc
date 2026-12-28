@@ -21,6 +21,7 @@ docs=(
   app::mod_tests::guard_tests::a_per_file_documented_subdir_is_documented_completely
   app::mod_tests::guard_tests::every_app_module_is_in_the_agents_index
   app::mod_tests::guard_tests::traps_
+  app::pager_handler::file_view::tests::the_repositorys_own_pages_are_laid_out
   changelog_guards::
   comment_label_guard::
   config::dsl::tests::every_shipped_keymap_example_parses

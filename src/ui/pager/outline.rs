@@ -419,7 +419,10 @@ impl PagerView {
         let top = self.top_place();
         let kept = kept.filter(|(_, at)| *at == top);
         let place = kept.map_or_else(|| self.place_in_section(), |(place, _)| place);
-        let (read, hit) = (self.section_read(), self.current_hit());
+        // At the end the new layout says what is marked: it may put the end out of view.
+        let on_top = || self.section_at_the_top().filter(|_| !self.is_at_its_end());
+        let read = self.section_gone_to().or_else(on_top);
+        let hit = self.current_hit();
         let Some(old) = self.md_fold.as_mut() else {
             return false;
         };

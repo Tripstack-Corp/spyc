@@ -6,7 +6,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::action::Action;
-use super::user::{BoundAction, UserKeymap};
+use super::user::UserKeymap;
 
 /// Where a key is named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub fn live_key(keys: &str, action: &Action, user: &UserKeymap, place: Place) ->
 fn is_live(keys: &str, action: &Action, user: &UserKeymap) -> bool {
     first_key(keys)
         .and_then(|(_, press)| user.find(&press))
-        .is_none_or(|bound| matches!(bound, BoundAction::Plain(a) if a == action))
+        .is_none_or(|bound| bound.fires(action))
 }
 
 /// The first key of `keys` as spyc writes them (`gd`, `g d`, `^a z`,
@@ -105,6 +105,7 @@ pub fn first_key(keys: &str) -> Option<(&str, KeyEvent)> {
 mod tests {
     use super::*;
     use crate::keymap::menu::{Target, every_target, menu_for};
+    use crate::keymap::user::BoundAction;
     use crate::keymap::{ChordEntry, Resolver, ResolverOutcome};
     use std::collections::BTreeSet;
 
