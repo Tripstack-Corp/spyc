@@ -14,7 +14,7 @@
 //! saved: a question that is open or waits as spyc ends is a no.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -43,6 +43,8 @@ pub struct Asks {
     op: FileOp,
     may: May,
     pub(super) picks: Option<WorkedOn>,
+    /// The place the question names, tidied by the worker.
+    place: Option<PathBuf>,
 }
 
 /// How far a worker's look has come. The loop and the worker each move it on once, and
@@ -196,12 +198,18 @@ pub(super) fn run(op: FileOp, count: &Count) -> FileOutcome {
             // One that is refused says why, and has nothing to ask. To know it takes
             // another look, which ends as the first does.
             let asks = (!may.is_empty() && begins(&op)).then(|| op.as_asked());
+            let place = asks.as_ref().and_then(|_| place_of(&op, &may)).map(tidy);
             if !count.moves_to(DONE) {
                 return FileOutcome::NotBegun;
             }
             if let Some(op) = asks.flatten() {
                 let picks = None;
-                return FileOutcome::Asks(Box::new(Asks { op, may, picks }));
+                return FileOutcome::Asks(Box::new(Asks {
+                    op,
+                    may,
+                    picks,
+                    place,
+                }));
             }
             (op, May::default())
         }
@@ -254,6 +262,45 @@ fn begins(op: &FileOp) -> bool {
         _ => return true,
     };
     Copies::begin(&pairs, &[], verb).is_ok()
+}
+
+/// Where the question says that `op` goes, which would replace `may`. `None` for several
+/// that go to places of their own.
+fn place_of<'a>(op: &'a FileOp, may: &'a May) -> Option<&'a Path> {
+    match op {
+        FileOp::Copy { paths, dest } | FileOp::Move { paths, dest } => {
+            let folder = may.one_folder().filter(|_| paths.len() == 1);
+            Some(folder.unwrap_or(dest))
+        }
+        FileOp::RenameEach { .. } => may.only().and_then(Path::parent),
+        FileOp::CopyOut(copy) => place_of(copy.op(), may),
+        _ => None,
+    }
+}
+
+/// `at` without its `.` and `..`. The one after a link is the folder above where the link
+/// leads, which only the disk knows.
+fn tidy(at: &Path) -> PathBuf {
+    if at.is_relative() {
+        return at.to_path_buf();
+    }
+    let mut tidied = PathBuf::new();
+    for part in at.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if std::fs::symlink_metadata(&tidied).is_ok_and(|there| there.is_symlink()) {
+                    let Ok(led) = std::fs::canonicalize(&tidied) else {
+                        return at.to_path_buf();
+                    };
+                    tidied = led;
+                }
+                tidied.pop();
+            }
+            part => tidied.push(part),
+        }
+    }
+    tidied
 }
 
 const fn verb(is_move: bool) -> &'static str {
@@ -418,16 +465,9 @@ impl App {
     fn replace_question(&self, asks: &Asks) -> String {
         let Asks { op, may, .. } = asks;
         let verb = verb(op.brings().unwrap_or_default());
-        let only = may.only();
-        let (count, place) = match op {
-            FileOp::Copy { paths, dest } | FileOp::Move { paths, dest } => {
-                let folder = may.one_folder().filter(|_| paths.len() == 1);
-                (paths.len(), Some(folder.unwrap_or(dest)))
-            }
-            FileOp::RenameEach { pairs, .. } => (pairs.len(), only.and_then(Path::parent)),
-            _ => (0, None),
-        };
-        let what = match (only, place) {
+        let count = op.reads().map_or(0, |of| of.len());
+        let place = place_of(op, may);
+        let what = match (may.only(), place) {
             (Some(at), Some(place)) => {
                 let at = at.strip_prefix(place).unwrap_or(at);
                 spyc_jar::clean::shown_path(&at.to_string_lossy(), 40)
@@ -437,7 +477,7 @@ impl App {
         place.map_or_else(
             || format!("{verb} {count} items? {what} would be replaced [y/N] "),
             |place| {
-                let place = self.named_dest(place);
+                let place = self.named_dest(asks.place.as_deref().unwrap_or(place));
                 format!("{verb} to {place}? {what} there would be replaced [y/N] ")
             },
         )
@@ -453,9 +493,8 @@ impl App {
         else {
             return Vec::new();
         };
-        let Asks { op, may, picks } = *asks;
         if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
-            let is_move = op.brings().unwrap_or_default();
+            let is_move = asks.op.brings().unwrap_or_default();
             let done = if is_move { "moved" } else { "copied" };
             self.state.flash_info(format!("nothing {done}"));
             return Vec::new();
@@ -463,9 +502,10 @@ impl App {
         // The user is in another project now: it asks again in its own.
         if project != self.state.active {
             let waiting = &mut self.runtime.cooking.replacing.waiting;
-            waiting.push_front((project, Asks { op, may, picks }));
+            waiting.push_front((project, *asks));
             return Vec::new();
         }
+        let Asks { op, may, picks, .. } = *asks;
         if let (Some(reads), Some(picks)) = (op.reads(), picks) {
             let work = &mut self.state.folders.work;
             work.take(&reads);
@@ -490,8 +530,13 @@ impl App {
             return false;
         };
         let picks = self.state.folders.screened.take();
-        let may = replaced;
-        self.hold_question(Asks { op, may, picks });
+        self.hold_question(Asks {
+            op,
+            may: replaced,
+            picks,
+            // A place in the archive, not on the disk.
+            place: None,
+        });
         true
     }
 
