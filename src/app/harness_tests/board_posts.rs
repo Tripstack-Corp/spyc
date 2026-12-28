@@ -436,6 +436,38 @@ fn a_task_brought_to_the_front_and_back_keeps_its_tabs_id() {
     });
 }
 
+/// The agent of a tab made a task still names that tab, so a restore gives its
+/// id to no other: two tabs would have it once the task is a tab again, and one
+/// agent's posts would be the other's.
+#[test]
+fn a_restored_tab_never_gets_the_id_of_a_tab_made_a_task() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let tab = t.agent(0);
+        let own = pane_id(t, 0, tab);
+        t.app.demote_pane_to_task();
+        let dir = t.home(0);
+        let saved: crate::state::sessions::SavedTab = serde_json::from_value(json!({
+            "command": "cat", "label": "cat", "cwd": dir, "pane_id": own
+        }))
+        .unwrap();
+        assert!(t.app.open_restored_pane_tab(
+            "cat",
+            &dir,
+            None,
+            &saved,
+            crate::pane::tabs::StartEnv::Project,
+        ));
+        let why = refusal(&mut t.app, Some(&own), json!({"text": "from the task"}));
+        assert!(why.contains("tab isn't open"), "{why}");
+        t.app.promote_task_to_pane(None);
+        let tabs = t.app.runtime.project().pane_tabs.as_ref().unwrap();
+        let named = tabs.tabs().iter().filter(|e| e.info.id == own);
+        let named: Vec<&str> = named.map(|e| e.info.command.as_str()).collect();
+        assert_eq!(named, ["claude"], "the task's agent has it");
+    });
+}
+
 /// Wide letters, marks that pile up and a text with spyc's own words are the
 /// agent's at every width: nothing goes past the edge, and what is shown of a
 /// post comes after `says:`.
