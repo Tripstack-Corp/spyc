@@ -103,9 +103,12 @@ impl App {
         self.land_opened(opened)
     }
 
+    /// Whether the tab opened, landed: one whose start its jar refused didn't.
     fn land_opened(&mut self, opened: bool) -> bool {
         if opened && self.state.active_project().config.pane.jars {
             self.land_started_pane();
+            let tabs = self.runtime.project().pane_tabs.as_ref();
+            return tabs.is_some_and(|tabs| tabs.active().host.jarred());
         }
         opened
     }
