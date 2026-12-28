@@ -319,7 +319,7 @@ impl PagerView {
         if let Some(row) = unsure.filter(|_| !self.title.ends_with(OPEN_QUOTE)) {
             self.title.push_str(OPEN_QUOTE);
             self.flash.get_or_insert_with(|| {
-                format!("a quote is not closed: from row {row} on, cells may be split wrongly")
+                format!("cells from row {row} on may be split wrongly: a quote may be open")
             });
         }
         self.go_on_in_the_table(first_new);
