@@ -328,3 +328,38 @@ fn an_address_is_written_nowhere() {
         assert_eq!(holding(&root, AT), Vec::<std::path::PathBuf>::new());
     });
 }
+
+/// `ssh -G` may run a command of the user's (`Match exec`), so each alias is asked
+/// for once an opening, whatever is done in the picker meanwhile, and once for two
+/// names of one alias.
+#[test]
+fn each_alias_is_asked_for_once_an_opening() {
+    with_hosts(&["build", "gpu"], |t| {
+        let named = &mut t.app.state.active_project_mut().config.remote.hosts;
+        named.insert("gpu2".into(), "gpu.example".into());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let note = Arc::clone(&asked);
+        t.app.runtime.pickers.hosts.addresses.ask = Arc::new(move |alias| {
+            note.lock().unwrap().push(alias.to_string());
+            None
+        });
+        for opening in 1..=2 {
+            open(t);
+            all_in(t);
+            for key in ['j', 'k', 'D'] {
+                press(t, KeyCode::Char(key));
+                all_in(t);
+            }
+            press(t, KeyCode::Enter);
+            all_in(t);
+            press(t, KeyCode::Char('q'));
+            all_in(t);
+            let mut all = asked.lock().unwrap().clone();
+            all.sort();
+            let want = ["build.example", "gpu.example"].map(|alias| vec![alias; opening]);
+            assert_eq!(all, want.concat(), "opening {opening}");
+            t.app.clear_pager();
+            round(t);
+        }
+    });
+}

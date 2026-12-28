@@ -373,3 +373,74 @@ fn a_mark_holds_in_every_project() {
         assert!(row(t, "box").contains("production"));
     });
 }
+
+/// A tab keeps its mark when its host is given another name in the user's file, or
+/// is taken out of it: the program runs on there. Named again without a mark, the
+/// host has none.
+#[test]
+fn a_host_renamed_in_the_file_keeps_its_open_tabs_marked() {
+    with_marked(|t| {
+        on_host(t, 0, "box");
+        let renamed = "[remote.hosts.shop]\nalias = \"box.example\"\nproduction = true\n";
+        for rc in [renamed, ""] {
+            std::fs::write(users_file(t), rc).unwrap();
+            t.app.reload_config();
+            let named = &t.app.state.active_project().config.remote.hosts;
+            assert!(!named.contains_key("box"), "premise: {rc:?} is read");
+            assert!(divider(t, 160).0.contains("PROD["), "{rc:?}");
+            t.app.close_active_tab();
+            let said = asked(t).expect("a question");
+            assert!(said.contains("production host box"), "{rc:?}: {said}");
+        }
+        std::fs::write(users_file(t), "[remote.hosts]\nbox = \"box.example\"\n").unwrap();
+        t.app.reload_config();
+        assert!(!divider(t, 160).0.contains("PROD["), "it can't be cleared");
+    });
+}
+
+/// Another spyc forgot the host, which this one has a tab on: the tab keeps its
+/// mark until the host is added again and its mark cleared.
+#[test]
+fn a_host_another_spyc_forgot_keeps_its_open_tabs_marked() {
+    with_marked(|t| {
+        says(t, "remote add gpu gpu.example");
+        says(t, "remote production gpu");
+        on_host(t, 0, "gpu");
+        let forgot = crate::state::remote_hosts::forget("gpu").unwrap();
+        assert!(forgot, "premise");
+        t.app.dispatch_command("remote list");
+        t.app.clear_pager();
+        assert!(divider(t, 160).0.contains("PROD["));
+        says(t, "remote add gpu gpu.example");
+        assert!(divider(t, 160).0.contains("PROD["), "adding it cleared it");
+        let said = says(t, "remote production gpu off");
+        assert!(said.contains("no longer a production host"), "{said}");
+        assert!(!divider(t, 160).0.contains("PROD["), "it can't be cleared");
+    });
+}
+
+/// `Space b` has the mark on each agent there, at any width and whatever the user
+/// named its tab, and on no other.
+#[test]
+fn an_agent_on_a_production_host_is_marked_on_the_board() {
+    with_marked(|t| {
+        on_host(t, 0, "box");
+        on_host(t, 1, "lab");
+        t.edit(0, 0, |info| info.relabel("deploys"));
+        for width in [160, 80, 60, 40] {
+            t.app.clear_pager();
+            t.app.view.term_size = (width, 30);
+            let rows = super::agent_board::board(t);
+            let of = |name: &str| {
+                let row = rows.iter().find(|row| row.contains(name));
+                row.unwrap_or_else(|| panic!("no {name} at {width}: {rows:#?}"))
+            };
+            assert!(of("deploys").contains("PROD "), "{width}: {rows:#?}");
+            assert!(!of("sh@lab").contains("PROD"), "{width}: {rows:#?}");
+            for row in &rows {
+                let fits = crate::ui::display_width(row) <= usize::from(width);
+                assert!(fits, "{width}: {row:?}");
+            }
+        }
+    });
+}

@@ -119,4 +119,19 @@ mod tests {
         let reason = "Timeout, server box not responding.";
         assert_eq!(why_ended(&format!("{note}{reason}\r\n{sums}")), reason);
     }
+
+    /// Nor is what it notes of the host's keys as it keeps them, as OpenSSH 10.5
+    /// prints it, which names the address and a file here.
+    #[test]
+    fn a_note_of_the_hosts_keys_is_never_the_reason() {
+        let note = "Authenticated to box ([192.0.2.14]:22) using \"publickey\".\r\n";
+        let keys = "Learned new hostkey: ECDSA SHA256:Xr7h\r\n\
+                    Deprecating obsolete hostkey: RSA SHA256:US5k\r\n\
+                    Adding new key for [192.0.2.14]:22 to /home/me/.ssh/known_hosts: \
+                    ecdsa-sha2-nistp256 SHA256:Xr7h\r\n\
+                    /home/me/.ssh/known_hosts:3: Removed RSA key for host [192.0.2.14]:22\r\n";
+        assert_eq!(why_ended(&format!("{note}{keys}")), "");
+        let reason = "Timeout, server box not responding.";
+        assert_eq!(why_ended(&format!("{note}{reason}\r\n{keys}")), reason);
+    }
 }

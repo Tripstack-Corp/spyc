@@ -703,3 +703,39 @@ fn a_folder_printed_last_hides_neither_path_gf_passed_by() {
         scene.close(&mut app);
     });
 }
+
+/// A file of a production host's says so in its title, at any width; one of another
+/// host's doesn't.
+#[test]
+fn a_production_hosts_file_says_so_in_its_title() {
+    let Some(scene) = Scene::new("rf-prod") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        std::fs::write(src.join("a.rs"), "one\n").unwrap();
+        // The pane's divider names the host too, so only the pager's title counts.
+        let title = |app: &mut App, width: u16| {
+            let buf = super::super::projects_attention::draw(app, width);
+            let row = |y| {
+                let cells = (0..width).map(|x| buf[(x, y)].symbol());
+                cells.collect::<String>()
+            };
+            let rows: Vec<String> = (0..buf.area.height).map(row).collect();
+            let titled = rows.iter().find(|row| row.contains("rf-prod:/"));
+            let titled = titled.unwrap_or_else(|| panic!("no title: {rows:#?}"));
+            titled.clone()
+        };
+        jump(&mut app, "rf-prod:a.rs");
+        assert!(!title(&mut app, 160).contains("PRODUCTION"));
+        let remote = &mut app.state.active_project_mut().config.remote;
+        remote.production.insert("rf-prod".into());
+        jump(&mut app, "rf-prod:a.rs");
+        for width in [160, 80] {
+            let title = title(&mut app, width);
+            assert!(title.contains("PRODUCTION"), "{title:?}");
+        }
+        scene.close(&mut app);
+    });
+}
