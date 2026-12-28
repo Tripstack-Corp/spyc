@@ -430,7 +430,7 @@ fn styled_content(
     row_bg: Option<Color>,
     word: Option<(&[Range<usize>], Color)>,
 ) -> Vec<Span<'static>> {
-    let mut spans: Vec<Span<'static>> = content
+    let spans: Vec<Span<'static>> = content
         .into_iter()
         .map(|mut sp| {
             sp.style = apply_bg(sp.style, row_bg);
@@ -439,45 +439,74 @@ fn styled_content(
         .collect();
     if let Some((ranges, bg)) = word {
         // Ranges are disjoint and ascending, and each overlay preserves total
-        // byte length, so they compose without disturbing each other's offsets.
-        for range in ranges {
-            spans = overlay_range_bg(spans, range, bg);
-        }
+        // byte length, so one linear pass handles every range in O(S + K).
+        overlay_ranges_bg(spans, ranges, bg)
+    } else {
+        spans
     }
-    spans
 }
 
-/// Overlay background `bg` on the byte sub-`range` of a styled span run,
-/// splitting spans at the range boundaries. `range` must be on char
-/// boundaries (it comes from [`intraline`], whose tokens split on chars).
-fn overlay_range_bg(
+#[cfg(test)]
+thread_local! {
+    static OVERLAY_SPAN_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Overlay background `bg` on all disjoint ascending byte `ranges` of a styled
+/// span run in one `O(spans + ranges)` pass, splitting spans at range
+/// boundaries. Ranges must lie on char boundaries (they come from
+/// [`intraline`], whose tokens split on chars).
+fn overlay_ranges_bg(
     spans: Vec<Span<'static>>,
-    range: &Range<usize>,
+    ranges: &[Range<usize>],
     bg: Color,
 ) -> Vec<Span<'static>> {
-    if range.is_empty() {
+    if ranges.is_empty() {
         return spans;
     }
-    let mut out = Vec::with_capacity(spans.len());
+    let mut out = Vec::with_capacity(spans.len() + ranges.len() * 2);
     let mut pos = 0usize;
+    let mut r_idx = 0usize;
     for sp in spans {
+        #[cfg(test)]
+        OVERLAY_SPAN_VISITS.with(|n| n.set(n.get() + 1));
         let Span { content, style } = sp;
-        let text = content.into_owned();
-        let (start, end) = (pos, pos + text.len());
-        pos = end;
-        let lo = range.start.max(start);
-        let hi = range.end.min(end);
-        if lo >= hi {
-            out.push(Span::styled(text, style));
+        let len = content.len();
+        let span_start = pos;
+        let span_end = pos + len;
+        pos = span_end;
+        while r_idx < ranges.len() && (ranges[r_idx].is_empty() || ranges[r_idx].end <= span_start)
+        {
+            r_idx += 1;
+        }
+        if r_idx >= ranges.len() || ranges[r_idx].start >= span_end {
+            out.push(Span::styled(content, style));
             continue;
         }
-        let (rl, rh) = (lo - start, hi - start);
-        if rl > 0 {
-            out.push(Span::styled(text[..rl].to_string(), style));
+        let text = content.as_ref();
+        let mut cursor = 0usize;
+        while r_idx < ranges.len() && ranges[r_idx].start < span_end {
+            let r = &ranges[r_idx];
+            if r.is_empty() {
+                r_idx += 1;
+                continue;
+            }
+            let lo = r.start.saturating_sub(span_start).max(cursor);
+            let hi = (r.end - span_start).min(len);
+            if lo > cursor {
+                out.push(Span::styled(text[cursor..lo].to_string(), style));
+            }
+            if hi > lo {
+                out.push(Span::styled(text[lo..hi].to_string(), style.bg(bg)));
+                cursor = hi;
+            }
+            if r.end <= span_end {
+                r_idx += 1;
+            } else {
+                break;
+            }
         }
-        out.push(Span::styled(text[rl..rh].to_string(), style.bg(bg)));
-        if rh < text.len() {
-            out.push(Span::styled(text[rh..].to_string(), style));
+        if cursor < len {
+            out.push(Span::styled(text[cursor..].to_string(), style));
         }
     }
     out

@@ -199,7 +199,8 @@ fn syntax_minified() -> Box<dyn FnMut()> {
     })
 }
 
-/// One changed line whose every other word differs.
+/// One changed line whose every other token differs (1,000 changed ranges
+/// under `Intraline::Char`, within its 4,096-grapheme cap).
 fn diff_overlay() -> Box<dyn FnMut()> {
     use crate::git::model::{
         DiffKind, DiffLine, DiffModel, FileDiff, FileStatus, Hunk, LineOrigin,
@@ -210,7 +211,7 @@ fn diff_overlay() -> Box<dyn FnMut()> {
 
     let line = |origin, changed: &str| DiffLine {
         origin,
-        text: format!("same {changed} ").repeat(1_000),
+        text: format!("a {changed} ").repeat(1_000),
         no_newline: false,
     };
     let model = DiffModel {
@@ -240,7 +241,7 @@ fn diff_overlay() -> Box<dyn FnMut()> {
             usize::from(COLS),
             DiffOpts {
                 tab_width: 4,
-                intraline: crate::config::Intraline::Word,
+                intraline: crate::config::Intraline::Char,
             },
         ));
     })

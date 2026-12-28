@@ -1214,3 +1214,25 @@ fn a_line_cut_side_by_side_says_so_in_its_place() {
         assert_eq!(text(unified.last().unwrap()), format!("+{new}"));
     }
 }
+
+#[test]
+fn overlay_ranges_visits_spans_linearly() {
+    use ratatui::style::{Color, Style};
+    use ratatui::text::Span;
+    let spans: Vec<Span<'static>> = (0..100)
+        .map(|_| Span::styled("a o ".to_string(), Style::default()))
+        .collect();
+    let ranges: Vec<std::ops::Range<usize>> = (0..100).map(|i| (i * 4 + 2)..(i * 4 + 3)).collect();
+    super::OVERLAY_SPAN_VISITS.with(|n| n.set(0));
+    let out = super::styled_content(spans, None, Some((&ranges, Color::Red)));
+    let visits = super::OVERLAY_SPAN_VISITS.with(std::cell::Cell::get);
+    assert_eq!(
+        out.iter().map(|s| s.content.len()).sum::<usize>(),
+        400,
+        "byte length preserved"
+    );
+    assert!(
+        visits <= 200,
+        "overlay visited {visits} spans for 100 spans and 100 ranges (quadratic)"
+    );
+}

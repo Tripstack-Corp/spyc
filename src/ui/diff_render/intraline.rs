@@ -165,20 +165,24 @@ pub(super) fn intra_change_ranges_word(
 /// than trailing into the space after it — except when the change *is*
 /// whitespace, where the highlight is the only way to see it at all.
 fn push_span(out: &mut Vec<Range<usize>>, toks: &[Range<usize>], span: &Range<u32>, text: &str) {
-    let (mut lo, mut hi) = (span.start as usize, span.end as usize);
-    if lo >= hi {
+    let (orig_lo, orig_hi) = (span.start as usize, span.end as usize);
+    if orig_lo >= orig_hi {
         return;
     }
     let is_blank = |t: &Range<usize>| text[t.start..t.end].trim().is_empty();
-    while toks[lo..hi].iter().any(|t| !is_blank(t)) {
-        if is_blank(&toks[lo]) {
-            lo += 1;
-        } else if is_blank(&toks[hi - 1]) {
-            hi -= 1;
-        } else {
-            break;
-        }
+    let mut lo = orig_lo;
+    while lo < orig_hi && is_blank(&toks[lo]) {
+        lo += 1;
     }
+    let (lo, hi) = if lo == orig_hi {
+        (orig_lo, orig_hi)
+    } else {
+        let mut hi = orig_hi;
+        while hi > lo && is_blank(&toks[hi - 1]) {
+            hi -= 1;
+        }
+        (lo, hi)
+    };
     let range = toks[lo].start..toks[hi - 1].end;
     match out.last_mut() {
         Some(prev) if prev.end == range.start => prev.end = range.end,
