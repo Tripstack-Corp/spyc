@@ -3,7 +3,6 @@
 
 use super::disk_tests::plain_names;
 use super::one_name_tests::{BOTH, Brings, Three, refs};
-use super::tests::names;
 use super::*;
 use tempfile::tempdir;
 

@@ -2,6 +2,7 @@
 //! not past a filter, nor in the inventory's or the graveyard's own view (#2775).
 
 use super::*;
+use crate::app::View;
 use crate::app::file_ops::run_file_op;
 use crate::app::inventory_ops::run_inventory_op;
 use crate::state::inventory::Inventory;

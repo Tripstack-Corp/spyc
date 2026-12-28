@@ -68,7 +68,8 @@ impl App {
             columns.any(|col| moved.iter().any(|(from, _)| col.picks.contains(from)))
         };
         let projects = self.state.open_projects().filter(picked);
-        for id in projects.map(|project| project.id).collect::<Vec<_>>() {
+        let ids: Vec<_> = projects.map(|project| project.id).collect();
+        for id in ids {
             self.in_project(id, |app| {
                 for side in app.state.picks_follow(moved) {
                     app.end_chord_of(side);
