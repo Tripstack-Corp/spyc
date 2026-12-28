@@ -775,6 +775,8 @@ fn unknown_keys_warning(path: &Path, keys: &[String]) -> String {
 }
 
 #[cfg(test)]
+mod broken_tests;
+#[cfg(test)]
 mod mistake_tests;
 #[cfg(test)]
 mod template_tests;

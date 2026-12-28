@@ -443,6 +443,98 @@ mod tests {
         assert_eq!(mode & 0o777, 0o555);
     }
 
+    #[cfg(unix)]
+    fn set_mode(at: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// `R` on `path`: how many went, and what is said of the others.
+    #[cfg(unix)]
+    fn remove(path: &std::path::Path) -> (usize, Vec<String>) {
+        let paths = vec![path.to_path_buf()];
+        match run_graveyard_op(GraveyardOp::Archive { paths }) {
+            GraveyardOutcome::Archived { archived, failures } => (archived, failures),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// In a folder that lets nothing go, a folder is emptied and stays, and a file stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_removal_that_stops_half_way_says_what_is_where() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let (folder, file) = (closed.join("folder"), closed.join("file"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for at in [&folder.join("a"), &file] {
+            std::fs::write(at, "a").unwrap();
+        }
+        set_mode(&closed, 0o555);
+        let (done, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
+            let done = [&folder, &file].map(|at| remove(at));
+            (done, Graveyard::load().entries.len())
+        });
+        set_mode(&closed, 0o755);
+        assert_eq!(kept, 2);
+        assert!(folder.exists() && file.exists());
+        let starts = [
+            "not all of the folder could be removed: all of it is in the graveyard, and what \
+             is left is still in ",
+            "the file could not be removed: a copy is in the graveyard, and it is still at ",
+        ];
+        for ((archived, said), (at, starts)) in done.iter().zip([&folder, &file].iter().zip(starts))
+        {
+            let [said] = &said[..] else {
+                panic!("{said:?}");
+            };
+            assert_eq!(*archived, 0);
+            assert!(said.starts_with(starts), "{said}");
+            assert!(said.contains(&at.display().to_string()), "{said}");
+            assert!(!said.contains('\n'), "{said}");
+        }
+    }
+
+    /// Read-only folders one in another, each with a file, in one that isn't. More than can
+    /// be open at once are left as they are, with all beside them.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_tree_too_deep_to_remove_loses_nothing() {
+        for (depth, goes) in [(90, true), (140, false)] {
+            let tmp = tempdir().unwrap();
+            let folder = tmp.path().join("folder");
+            let mut each = vec![folder.clone()];
+            for nth in 1..depth {
+                each.push(each[nth - 1].join("d"));
+            }
+            let open = folder.join("open");
+            std::fs::create_dir_all(&each[depth - 1]).unwrap();
+            std::fs::create_dir(&open).unwrap();
+            let mut files = vec![open.join("f")];
+            files.extend(each.iter().map(|at| at.join("f")));
+            for file in &files {
+                std::fs::write(file, "f").unwrap();
+            }
+            for at in each[1..].iter().rev() {
+                set_mode(at, 0o555);
+            }
+            let ((archived, said), kept) =
+                crate::state::with_state_root(&tmp.path().join("state"), || {
+                    (remove(&folder), Graveyard::load().entries.len())
+                });
+            let left = files.iter().filter(|file| file.exists()).count();
+            for at in each.iter().filter(|at| at.exists()) {
+                set_mode(at, 0o755);
+            }
+            if goes {
+                assert_eq!((archived, left, kept), (1, 0, 1), "{said:?}");
+            } else {
+                assert_eq!((archived, left, kept), (0, files.len(), 0), "{said:?}");
+                assert!(said[0].contains("NOT removed"), "{said:?}");
+            }
+        }
+    }
+
     /// What is removed goes to the graveyard first, and would go with a folder that
     /// has it: by its own path, through a link above it or by the link that leads to it.
     #[cfg(unix)]

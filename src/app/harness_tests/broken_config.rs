@@ -347,3 +347,44 @@ fn what_was_said_over_a_file_of_its_own_broken_at_launch() {
         });
     }
 }
+
+/// spyc started in a project whose own file isn't TOML has its defaults and says so. That
+/// file is the one that `:project config` opens.
+#[test]
+fn a_launch_on_a_projects_own_file_that_isnt_toml_says_so() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let x = t.x_home.clone();
+            std::fs::write(x.join(".spycrc.toml"), "[delete]\nconfirm = false\n").unwrap();
+            project_file(config, "work", &x, "[delete]\nconfirm = True\n");
+            let (cfg, said) = crate::app::bootstrap::launch_config(&x);
+            let said = said.expect("a note");
+            let starts = "config error: projects/work.toml: ";
+            assert!(said.starts_with(starts), "{said}");
+            assert!(cfg.delete.confirm);
+            assert!(cfg.sources.is_empty(), "{:?}", cfg.sources);
+            crate::shell::with_editor("cat", || {
+                t.app.edit_project_config(&x, "xproj", None);
+            });
+            assert!(t.app.runtime.project().top_overlay.is_some(), "no editor");
+            let files = std::fs::read_dir(config.join("projects")).unwrap().count();
+            assert_eq!(files, 1, "another file was made");
+        });
+    });
+}
+
+/// A project that gets a home whose own file is broken, its start directory the same.
+#[test]
+fn a_project_moved_to_the_home_of_a_broken_file_says_so() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            t.app.reload_config();
+            t.app.state.flash = None;
+            project_file(config, "work", &t.z_home, "[delete]\nconfirm = True\n");
+            t.app.state.active_project_mut().home = Some(t.z_home.clone());
+            assert!(t.app.settle_project_configs(), "it wasn't read");
+            let said = problem(&mut t.app);
+            assert!(said.contains("projects/work.toml"), "{said}");
+        });
+    });
+}

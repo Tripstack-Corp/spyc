@@ -696,6 +696,18 @@ mod tests {
         assert_eq!(names(&f.dir), ["Work.toml"]);
     }
 
+    /// A file under the new name would be read in place of the project's own, which is
+    /// broken.
+    #[test]
+    fn rename_refuses_while_the_projects_file_is_broken() {
+        let f = fixture();
+        let text = format!("home = {:?}\n[pager\n", f.home.display().to_string());
+        write(&f.dir, "mine.toml", &text);
+        let err = rename(&f.dir, &f.home, "work").unwrap_err();
+        assert!(format!("{err:#}").contains("projects/mine.toml"), "{err:#}");
+        assert_eq!(names(&f.dir), ["mine.toml"]);
+    }
+
     /// The same name is no change.
     #[test]
     fn rename_to_the_name_it_has_changes_nothing() {
