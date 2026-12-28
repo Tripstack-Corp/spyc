@@ -405,8 +405,10 @@ fn a_very_long_quoted_field_is_whole_or_the_table_says_so() {
 /// so a comma in quotes parts two cells. The title says from which row on.
 #[test]
 fn many_open_quotes_part_later_cells_and_the_table_says_so() {
-    for (open, cells) in [(16, vec!["9", "a, b"]), (17, vec!["9", "\"a", " b\""])] {
-        let text = "id,note\n".to_owned() + &"1,\"inch\n".repeat(open) + "9,\"a, b\"\n";
+    // Whatever is open at the last line still is after it.
+    for (open, cells) in [(16, vec!["9", "a,b"]), (17, vec!["9", "\"a", "\"b"])] {
+        let text = "5\",foo,\"bar\n".repeat(open) + "9,\"a,\"b\n";
+        let text = format!("id,note,more\n{text}");
         let mut view = view(&text);
         table(&mut view).go_to_last_row();
         let fields = table(&mut view).fields(open + 1);
