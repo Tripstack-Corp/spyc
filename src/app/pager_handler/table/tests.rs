@@ -246,3 +246,91 @@ fn a_key_for_the_text_alone_says_where_the_text_is() {
         }
     });
 }
+
+/// A table so long that a search for a quote in it, which every row may have,
+/// is no work for the loop. Only the last row has one.
+fn with_a_long_table(test: impl FnOnce(&mut App)) {
+    let rows = "7,\"last, first\"\n".repeat(LONG);
+    let text = format!("id,name\n{rows}8,\"a \"\"b\"\"\"\n");
+    opened("a.csv", &text, |app, _| {
+        while !app.runtime.project().file_loads.is_empty() {
+            app.drain_file_loads();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(pager(app).line_count(), LONG + 1);
+        test(app);
+    });
+}
+
+const LONG: usize = 100_000;
+
+fn said(app: &App) -> &str {
+    pager(app).flash.as_deref().unwrap_or_default()
+}
+
+/// Let the searches of the tables come to their end.
+fn finish_searches(app: &mut App) {
+    loop {
+        app.settle_table_searches();
+        if !pager(app).is_searching_a_table() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The key that starts a long search is done at once, and the field it finds
+/// is gone to when it lands, forward and back.
+#[test]
+fn a_long_search_leaves_the_loop_free() {
+    with_a_long_table(|app| {
+        for (to, keys, from) in [("g0", "/\"\n", 0), ("g0", "n", 0), ("G0", "?\"\n", LONG)] {
+            press(app, to);
+            press(app, keys);
+            assert_eq!(
+                (said(app), cell(app)),
+                ("searching…", (from, 0)),
+                "{keys:?}"
+            );
+            finish_searches(app);
+            assert_eq!((said(app), cell(app)), ("", (LONG, 1)), "{keys:?}");
+        }
+        // Every row has it as written, and none in a field.
+        press(app, "/t, first\"\n");
+        assert_eq!(said(app), "searching…");
+        finish_searches(app);
+        assert_eq!((said(app), cell(app)), ("no matches", (LONG, 1)));
+    });
+}
+
+/// The next key ends a long search, and what it finds is gone to no more. `Esc`
+/// does no more than that: the table stays open.
+#[test]
+fn the_next_key_ends_a_long_search() {
+    with_a_long_table(|app| {
+        for (key, at) in [("j", (1, 0)), ("\u{1b}", (0, 0)), ("w", (0, 0))] {
+            press(app, "g0/\"\n");
+            assert!(pager(app).is_searching_a_table(), "{key:?}");
+            app.settle_table_searches();
+            press(app, key);
+            assert!(!pager(app).is_searching_a_table(), "{key:?}");
+            assert_ne!(said(app), "searching…");
+            app.runtime.table_finds.wait_for_one();
+            app.settle_table_searches();
+            assert_eq!(cell(app), at, "{key:?}");
+        }
+    });
+}
+
+/// Closing the table ends its search too.
+#[test]
+fn a_table_that_closes_ends_its_search() {
+    with_a_long_table(|app| {
+        press(app, "/\"\n");
+        assert!(pager(app).is_searching_a_table());
+        app.settle_table_searches();
+        app.view.project_mut().pager = None;
+        app.runtime.table_finds.wait_for_one();
+        assert!(!app.settle_table_searches());
+    });
+}

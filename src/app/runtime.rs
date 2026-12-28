@@ -549,6 +549,8 @@ pub(super) struct Runtime {
     /// saves to one trailing re-render (see `preview_ops`).
     pub(super) preview_results: Landing<preview_ops::PreviewOutcome>,
     pub(super) preview_reloading: bool,
+    /// Where a long search in a table lands (`pager_handler::table`).
+    pub(super) table_finds: Landing<super::pager_handler::TableFound>,
     /// Terminal graphics-protocol capability (Kitty/iTerm2/Sixel/halfblocks +
     /// font cell size), detected at startup before the input reader spawns,
     /// and on each attach with it parked: the probe reads stdin (the #444 rule).
@@ -701,6 +703,7 @@ impl Runtime {
             worktree_results: Landing::default(),
             preview_results: Landing::default(),
             preview_reloading: false,
+            table_finds: Landing::default(),
             picker: None,
             shift_esc: false,
             cwd_file: None,

@@ -108,3 +108,46 @@ fn every_row_comes_once_in_parts_of_any_size() {
         });
     }
 }
+
+/// A long search begun before all the rows are there looks into those that come
+/// meanwhile too, whichever part of the file it is in then.
+#[test]
+fn a_long_search_goes_on_in_the_rows_that_come() {
+    const ROWS: usize = 100_000;
+    let rows = "7,\"last, first\"\n".repeat(ROWS);
+    let text = format!("id,name\n{rows}8,\"a \"\"b\"\"\"\n");
+    for (before, query, at) in [
+        (1, "/\"\n", Some((ROWS, 1))),
+        (12, "/\"\n", Some((ROWS, 1))),
+        (12, "/name\n", Some((0, 1))),
+        (12, "/t, first\"\n", None),
+    ] {
+        with_feed("a.csv", text.as_bytes(), 100_000, BIG, |app, feed| {
+            for _ in 0..before {
+                assert!(feed.next(app));
+            }
+            press(app, query);
+            app.settle_table_searches();
+            while feed.next(app) {}
+            let view = |app: &App| {
+                app.view
+                    .project()
+                    .pager
+                    .as_ref()
+                    .unwrap()
+                    .is_searching_a_table()
+            };
+            assert!(view(app) || query == "/name\n", "{query:?} after {before}");
+            while view(app) {
+                app.settle_table_searches();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(
+                cell(app),
+                at.unwrap_or_default(),
+                "{query:?} after {before}"
+            );
+            assert_eq!(said(app), if at.is_some() { "" } else { "no matches" });
+        });
+    }
+}

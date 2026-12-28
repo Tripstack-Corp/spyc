@@ -68,6 +68,7 @@ pub(super) use loading::FileLoad;
 pub(super) use loading::with_limits;
 pub(super) use outline::{LaidOut, OutlineByHand};
 pub(super) use pager_action::{PagerAction, pager_menu};
+pub(super) use table::TableFound;
 
 /// Which pager slot currently owns input. Decided once by
 /// [`App::active_pager_slot`]; [`App::active_pager_ref`] and the

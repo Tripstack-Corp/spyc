@@ -331,6 +331,11 @@ impl PagerView {
         self.table.is_none() && self.lines.is_empty()
     }
 
+    /// Whether a search in the table goes on off the loop.
+    pub fn is_searching_a_table(&self) -> bool {
+        false
+    }
+
     /// What the title counts.
     pub(super) fn size(&self) -> String {
         match &self.table {
