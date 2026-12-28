@@ -93,6 +93,10 @@ fn in_simple(
             continue;
         }
         let name = word.rsplit('/').next().unwrap_or_default();
+        // `eval 'claude "fix it"'`: a script in a word.
+        if name.contains(char::is_whitespace) {
+            return in_script(&word, fed, depth + 1);
+        }
         if SHELLS.contains(&name) {
             return in_shell(words.map(|(_, word)| word), fed, depth);
         }
@@ -100,10 +104,6 @@ fn in_simple(
         let agent = super::detect(name);
         if agent.kind() != crate::state::sessions::AgentKind::Other {
             return fed || agent.gives_a_prompt(&script[start..end]);
-        }
-        // `eval 'claude "fix it"'`: a script in a word.
-        if word.contains(char::is_whitespace) {
-            return in_script(&word, fed, depth + 1);
         }
         // `timeout 60`: no program's name begins with a digit.
         let of_the_runner = std::mem::take(&mut value)
@@ -152,6 +152,7 @@ mod tests {
             "cd api\nclaude fix",
             "if true; then claude fix; fi",
             "eval 'claude fix'",
+            "'/my programs/claude' fix",
             "cat notes | claude",
             "cat notes | (claude)",
             "cat notes | sh -c claude",
