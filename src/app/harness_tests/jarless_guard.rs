@@ -333,12 +333,27 @@ pub(in crate::app) fn check_tab(pane: &crate::pane::Pane) {
 }
 
 /// This thread starts a program outside a jar: fail the test it is on, unless
-/// it is listed.
+/// it is listed. A thread that names no test fails, but for the main one, which
+/// says it checks nothing, past the test's captured output.
 pub(in crate::app) fn check() {
+    use std::io::Write as _;
+    static SAID: std::sync::Once = std::sync::Once::new();
     let thread = std::thread::current();
-    let Some(test) = thread.name().filter(|name| name.contains("::")) else {
+    let test = thread.name().unwrap_or("(unnamed)");
+    if test == "main" {
+        SAID.call_once(|| {
+            let _ = writeln!(
+                std::io::stderr(),
+                "jarless_guard: the main thread names no test, so no start outside a jar is refused"
+            );
+        });
         return;
-    };
+    }
+    assert!(
+        test.contains("::"),
+        "the thread {test} names no test and starts a program outside a jar: start it on the \
+         test's own"
+    );
     assert!(
         listed().any(|name| name == test),
         "{test} starts a program outside a jar, which is going (#1612): make its app with \
