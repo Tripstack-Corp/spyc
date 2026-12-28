@@ -304,7 +304,8 @@ which is what lets it tell "spyc's copy moved on" from "you edited this." A
 is by `--install-skill`, `:skill update` and `:skill remove`: they say so, and
 `:skill` opens a page with its folder and what to do. Move it away, or type
 `:skill update replace claude` (or `codex`, or `agy`) to have spyc's in the
-place of that agent's copy. `Tab` completes the agent's name. Without a name it replaces your copy if you have only one;
+place of that agent's copy. `Tab` completes the agent's name, which
+may be in capitals. Without a name it replaces your copy if you have only one;
 with more it does nothing and asks you whose. Then it says which folder it
 replaced your copy in. The whole folder, as it was, goes to the
 [graveyard](browsing.md#graveyard--soft-delete-recovery) first: `:graveyard` lists it. If the graveyard

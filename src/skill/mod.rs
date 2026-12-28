@@ -147,10 +147,12 @@ pub enum Host {
 impl Host {
     pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Agy];
 
-    /// The host [`Self::label`] names.
+    /// The host [`Self::label`] names, in any letter case.
     #[must_use]
     pub fn named(label: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|host| host.label() == label)
+        Self::ALL
+            .into_iter()
+            .find(|host| host.label().eq_ignore_ascii_case(label))
     }
 
     #[must_use]
