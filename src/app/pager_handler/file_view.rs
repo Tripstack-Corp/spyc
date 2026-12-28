@@ -711,14 +711,13 @@ mod tests {
         text
     }
 
-    /// Ordinary files, this repository's largest pages, a lock file as it is
-    /// written and on one line, and small numbers, are laid out as ever.
+    /// A lock file as it is written and on one line, small numbers and a table
+    /// are laid out as ever.
     #[test]
     fn ordinary_files_are_laid_out() {
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lock = package_lock(300_000);
         let value: serde_json::Value = serde_json::from_str(&lock).expect("premise: JSON");
-        let mut files = vec![
+        let files = [
             ("package-lock.json", lock),
             ("minified.json", value.to_string()),
             // The most that ordinary text grows by: a row for each two bytes.
@@ -728,14 +727,24 @@ mod tests {
                 format!("|a|b|c|\n|-|-|-|\n{}", "|1|2|3|\n".repeat(40_000)),
             ),
         ];
-        for page in ["README.md", "ARCHITECTURE.md", "docs/features/pane.md"] {
-            files.push(("page.md", std::fs::read_to_string(repo.join(page)).unwrap()));
-        }
         for (name, text) in files {
             for (title, view) in paged_here_and_far(name, text.as_bytes()) {
                 assert_eq!(view.title, title);
                 let laid_out = view.alt_lines.is_some() || name == "package-lock.json";
                 assert!(laid_out, "{title}");
+            }
+        }
+    }
+
+    /// So are this repository's largest pages.
+    #[test]
+    fn the_repositorys_own_pages_are_laid_out() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for page in ["README.md", "ARCHITECTURE.md", "docs/features/pane.md"] {
+            let text = std::fs::read(repo.join(page)).unwrap();
+            for (title, view) in paged_here_and_far("page.md", &text) {
+                assert_eq!(view.title, title, "{page}");
+                assert!(view.alt_lines.is_some(), "{page}: {title}");
             }
         }
     }
@@ -746,9 +755,14 @@ mod tests {
     fn a_long_ordinary_file_has_all_its_rows_and_colours() {
         use crate::ui::syntax::highlight_to_lines;
         let theme = crate::ui::theme::Theme::default();
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let page = std::fs::read_to_string(repo.join("docs/features/pane.md")).unwrap();
-        let page = page.repeat(1_000_000 / page.len() + 1);
+        let page = "## Its text\n\nWords, **bold**, *slanted* and `code`, with a [link](there.md) \
+            and enough of them to go on in the next row, and in one more after it.\n\n\
+            - an entry\n  - one inside it, with `code`\n- another\n\n1. first\n2. second\n\n\
+            ## Its table\n\n| Key | What it does |\n| --- | --- |\n| `j` | down |\n| `k` | up |\n\n\
+            > A quote.\n\n---\n\n";
+        let code =
+            "# A page\n\n```rust\nfn main() {\n    println!(\"{}\", 1 + 2); // three\n}\n```\n\n";
+        let page = code.to_owned() + &page.repeat(1_000_000 / page.len() + 1);
         let (_dir, _path, view) = paged("page.md", page.as_bytes());
         assert_eq!(view.title, "page.md");
         let width = view.md_fold.as_ref().expect("it has headings").laid_for;
