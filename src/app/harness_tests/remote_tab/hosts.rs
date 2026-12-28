@@ -200,6 +200,16 @@ fn a_program_no_tab_has_is_opened_in_one() {
             "premise: {} isn't the test's",
             at.sockets
         );
+        // What a jar is told lands a moment later, and a severed link drops it.
+        let jars = PathBuf::from(&at.sockets);
+        eventually("the jar to have been told its tab's name", || {
+            let mut files = std::fs::read_dir(&jars).expect("the jars").flatten();
+            files.any(|file| {
+                file.path().extension().is_some_and(|x| x == "sock")
+                    && spyc_jar::client::describe(&file.path())
+                        .is_ok_and(|said| said.iter().any(|(k, _)| k == "label"))
+            })
+        });
         // Its spyc goes as a crash does, its connection to the host left up.
         tabs(&mut first).active().host.sever_jar();
         std::mem::forget(first);
