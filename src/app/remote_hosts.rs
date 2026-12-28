@@ -10,7 +10,8 @@
 //! its pager beside the lines drawn from it, and [`App::settle_remote_hosts`]
 //! brings it up to date before every wait, the highlight staying on its host.
 //! Nothing here waits for a host: how one stands is what this side knows
-//! already (`Hosts::standing`), and opening the picker connects none. A
+//! already (`Hosts::standing`), and opening the picker connects none. Its address may
+//! come in after (`addresses`). A
 //! connection's end is a worker's, since `ssh` may take a moment to go.
 
 use std::collections::{BTreeSet, HashMap};
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+pub(super) mod addresses;
 mod production;
 pub(super) mod programs;
 mod ssh_names;
@@ -54,6 +56,8 @@ pub(super) struct Known {
     added: kept::Added,
     /// What each connected host said it runs.
     pub(super) programs: programs::Heard,
+    /// The addresses of the hosts that are not connected.
+    pub(super) addresses: addresses::Addresses,
     /// `a` opened the command line, so the host it adds is shown in the picker.
     adding: bool,
     /// What `Tab` completes the added host's alias with.
@@ -395,6 +399,7 @@ impl App {
         let of = |state| Stands {
             state,
             system: String::new(),
+            address: None,
             next: None,
         };
         let soon = |state| Stands {
@@ -405,8 +410,9 @@ impl App {
             return Some(soon(State::Connecting));
         }
         Some(match ssh::hosts().standing(host)? {
-            Standing::Connected(target) => Stands {
+            Standing::Connected(target, at) => Stands {
                 system: target.to_string(),
+                address: at.map(|at| at.to_string()),
                 ..soon(State::Connected)
             },
             Standing::Connecting => soon(State::Connecting),
@@ -464,6 +470,7 @@ impl App {
                 Stands {
                     state: before.map_or(State::Connecting, |r| r.state.clone()),
                     system: before.map_or_else(String::new, |r| r.system.clone()),
+                    address: before.map(|r| r.address.clone()),
                     next: Some(now + LOOK_AGAIN),
                 }
             });
@@ -472,8 +479,10 @@ impl App {
             }
             let unnamed = !named.contains_key(&host) && !added.contains_key(&host);
             let idle = stands.state == State::NotConnected;
+            let address = stands.address.or_else(|| self.heard_address(&host));
             rows.push(Row {
                 ours: on.here > 0 || project.remote_hosts.contains(&host),
+                address: address.unwrap_or_default(),
                 production: self.is_production(&host),
                 state: if unnamed && idle {
                     State::Unnamed
@@ -496,6 +505,7 @@ impl App {
         let mut view = Self::hosts_view("remote hosts");
         let (board, _) = self.hosts_board(None, Instant::now());
         view.lines = board.lines(self.hosts_room(&view), &self.view.theme).into();
+        view.remote_hosts = Some(board);
         self.set_pager(view);
     }
 
@@ -539,12 +549,13 @@ impl App {
             self.forget_ssh_names();
         }
         self.settle_remote_programs();
+        let filled = self.settle_addresses() && self.redraw_host_list();
         let (changed, next) = self.refresh_hosts(now);
         match next {
             Some(at) => ctx.scheduler.arm(Deadline::RemoteHosts, at),
             None => ctx.scheduler.disarm(Deadline::RemoteHosts),
         }
-        changed
+        changed || filled
     }
 
     /// The picker redrawn from what is known now, no host asked.
@@ -727,5 +738,7 @@ impl App {
 struct Stands {
     state: State,
     system: String,
+    /// Its connection's.
+    address: Option<String>,
     next: Option<Instant>,
 }

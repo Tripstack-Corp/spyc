@@ -31,14 +31,16 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
 use super::own_session::{self, Leader, NoPlace, Place};
+use super::said::{self, why_ended};
 use super::tools_dir::ToolsDir;
 use super::{control, given_up};
 
@@ -98,7 +100,7 @@ impl Ssh {
             .map_or_else(|| PathBuf::from("/"), |base| base.join("ssh"))
     }
 
-    fn base_command(&self) -> Command {
+    pub(super) fn base_command(&self) -> Command {
         ssh_command(&self.program, &self.args, &self.env)
     }
 
@@ -126,6 +128,7 @@ impl Ssh {
         let mut command = self.base_command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
+            .args(said::WITH_ITS_ADDRESS)
             .args(foreground)
             .args(["-o", "ClearAllForwardings=yes", "-o", "GatewayPorts=no"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
@@ -367,6 +370,8 @@ pub struct Master {
     /// The user's disconnect is ending it (`super::standing`).
     pub(super) leaving: AtomicBool,
     said: Mutex<File>,
+    /// Where it is connected to ([`said::connected_to`]), once it has answered.
+    pub(super) at: OnceLock<Option<IpAddr>>,
     /// When its login is given up.
     until: Instant,
     /// Held by the connect that looks at its login.
@@ -425,6 +430,7 @@ impl Master {
             process: Mutex::new(Some(place.lead(child))),
             leaving: AtomicBool::new(false),
             said: Mutex::new(said),
+            at: OnceLock::new(),
             until: Instant::now() + MASTER_WAIT,
             looks: Mutex::new(()),
             answered: Mutex::new(None),
@@ -486,6 +492,7 @@ impl Master {
             return Some(Err(Failure::CantConnect(self.why_gone())));
         }
         if crate::state::private::look(&self.control).is_ok() && self.check(ssh) {
+            self.at.get_or_init(|| said::connected_to(&self.said()));
             return Some(Ok(()));
         }
         (Instant::now() >= self.until).then(|| {
@@ -567,12 +574,17 @@ impl Master {
     /// Why the master's `ssh` ended, in its words ([`why_ended`]); empty when
     /// it gave no reason.
     fn last_said(&self) -> String {
+        why_ended(&self.said())
+    }
+
+    /// All that the `ssh` of the master has said.
+    fn said(&self) -> String {
         let text = crate::child_io::written(
             &mut self.said.lock().unwrap_or_else(PoisonError::into_inner),
             OUTPUT_MAX,
         )
         .unwrap_or_default();
-        why_ended(&String::from_utf8_lossy(&text))
+        String::from_utf8_lossy(&text).into_owned()
     }
 
     /// End the master and what it started, by its own pid ([`Leader::end`]),
@@ -726,44 +738,6 @@ pub(super) fn answer(out: &str) -> &str {
         rest = after;
     }
     out
-}
-
-/// The line of `said`, all an `ssh` said, that tells why it ended.
-///
-/// Its last, but for a host reached through a jump host's `ssh` or a
-/// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
-/// pipe to it closed, naming its end `UNKNOWN port`. A jump's that couldn't
-/// reach the host says why, then `stdio forwarding failed`. The last line
-/// before those is taken there, as before `Disconnected from`, which follows
-/// a host's own reason for hanging up. A warning (`Warning: `, or `** ` as for a
-/// weak key exchange) is never the reason; empty when there is nothing else.
-///
-/// A jump host's banner is taken for one when its `ssh` then gives none: ssh
-/// prints a banner as it came, with nothing to mark it, so it reads as a
-/// `ProxyCommand`'s own words do.
-fn why_ended(said: &str) -> String {
-    let warning = |l: &str| {
-        l.starts_with("** ")
-            || l.get(..8)
-                .is_some_and(|w| w.eq_ignore_ascii_case("warning:"))
-    };
-    let closed = |l: &str| {
-        l.contains("UNKNOWN port")
-            || l.starts_with("kex_exchange_")
-            || l == "stdio forwarding failed"
-            || l.starts_with("Disconnected from ")
-    };
-    let mut last = None;
-    for line in said.lines().rev().map(str::trim) {
-        if line.is_empty() || warning(line) {
-            continue;
-        }
-        if !closed(line) {
-            return line.to_string();
-        }
-        last = last.or(Some(line));
-    }
-    last.unwrap_or_default().to_string()
 }
 
 /// What is said of a login given up after [`MASTER_WAIT`], its `ssh` having

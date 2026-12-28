@@ -121,7 +121,7 @@ impl App {
         }
         for host in self.known_hosts() {
             match ssh::hosts().standing(&host) {
-                Some(Standing::Connected(_)) => self.asks_what_runs(&host),
+                Some(Standing::Connected(..)) => self.asks_what_runs(&host),
                 // Its next connection is asked anew.
                 Some(_) => {
                     let heard = &mut self.runtime.pickers.hosts.programs;

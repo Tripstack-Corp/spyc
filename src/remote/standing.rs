@@ -6,6 +6,7 @@
 //! for one ([`Hosts::ask_for`]).
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError, TryLockError};
 use std::time::Instant;
@@ -17,8 +18,9 @@ use super::{Failure, Ready, Target};
 /// How a host stands now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
-    /// Connected and readied, and the system there.
-    Connected(Target),
+    /// Connected and readied, the system there, and the address the connection
+    /// goes to, where `ssh` could say (`super::said`).
+    Connected(Target, Option<IpAddr>),
     Connecting,
     /// The user disconnected it.
     CutOff,
@@ -58,7 +60,8 @@ impl Hosts {
             return Some(Standing::CutOff);
         }
         if alive && let Some((_, ready)) = self.readied().get(name) {
-            return Some(Standing::Connected(ready.target));
+            let at = master.and_then(|m| m.at.get().copied().flatten());
+            return Some(Standing::Connected(ready.target, at));
         }
         if away.connecting {
             return Some(Standing::Connecting);

@@ -1098,7 +1098,7 @@ Otherwise it says one of these:
 ### What spyc does with ssh and the host
 
 - spyc gives the alias to `ssh` as you wrote it, so `~/.ssh/config` decides the user, the
-  port and the jump hosts. spyc reads that file only when you add a host, for the names in
+  port and the jump hosts. spyc reads that file itself only when you add a host, for the names in
   it ([details](#names-from-your-ssh-configuration)), and never your keys.
 - `RequestTTY` and `RemoteCommand` there apply to your own logins. spyc's commands take
   no terminal and run as spyc gives them.
@@ -1121,10 +1121,10 @@ others spyc knows. Opening it connects to nothing.
 
 ```
 This project's hosts
-  buildbox   connected                   linux-x86_64   2 tabs        1 more running
-  gpu        not connected
+  buildbox   192.0.2.14      connected                   linux-x86_64   2 tabs         1 more running
+  gpu        192.0.2.31      not connected
 Other hosts
-  staging    lost, trying again in 8 s                  1 tab in web
+  staging    2001:db8::1:7   lost, trying again in 8 s                  1 tab in web
 ```
 
 | Key | What it does |
@@ -1139,6 +1139,14 @@ Other hosts
 | `x` | Takes it off this project's list |
 | `/` | Searches |
 | `q` | Closes the list |
+
+**The second column is the host's address.** For a connected host it is the address your
+connection goes to. For any other it is the one `ssh` would connect to, and it may come in a
+moment after the list opens: spyc asks `ssh -G`, then looks a name up. You see the name
+instead when it isn't found within 5 seconds, or when `ssh` goes through a proxy or a jump
+host, as such a name is looked up over there. The place is empty when there is no more to say
+than the host's name. In a narrow window the system and the counts are left out before the
+address is cut. spyc asks only while the list is open, and doesn't save an address.
 
 **Each project has its own list**, saved with the session. A host gets on it when you open
 a tab there from the project, or add it. `x` on a host that isn't on the list forgets it, if

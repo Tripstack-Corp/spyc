@@ -602,6 +602,7 @@ mod harpoon_columns;
 mod held_keys;
 mod held_lines;
 mod history_editor;
+mod host_addresses;
 mod hostile_label;
 mod hud_model;
 mod jar_cancel;

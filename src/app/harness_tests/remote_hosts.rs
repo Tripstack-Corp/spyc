@@ -12,7 +12,7 @@ const PROJECTS: &str = "This project's hosts";
 const OTHERS: &str = "Other hosts";
 
 /// `web` and `api` open, the user in `web`, whose own files name `hosts`.
-fn with_hosts(hosts: &[&str], test: impl FnOnce(&mut Many)) {
+pub(super) fn with_hosts(hosts: &[&str], test: impl FnOnce(&mut Many)) {
     with_projects(&["web", "api"], 0, |t| {
         for id in t.ids.clone() {
             t.app.make_active(id);
@@ -393,7 +393,7 @@ fn a_host_named_twice_stays_by_the_users_own_file() {
 }
 
 /// The frame at `width`, as text.
-fn frame(t: &mut Many, width: u16) -> String {
+pub(super) fn frame(t: &mut Many, width: u16) -> String {
     t.app.view.term_size = (width, 30);
     t.app.redraw_hosts();
     let buf = super::projects_attention::draw(&mut t.app, width);

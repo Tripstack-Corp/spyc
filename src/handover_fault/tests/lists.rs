@@ -267,6 +267,13 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/remote/address.rs",
+        "looked_up",
+        false,
+        "looks up a remote host's name for `Space h` and sends its addresses over a channel: \
+         no file",
+    ),
+    (
         "src/mcp/far.rs",
         "open",
         true,
@@ -670,6 +677,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reaches; what it runs for a caller is this table's claim, read by a
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/remote/address.rs",
+        "looked_up",
+        "look_up",
+        "asks the system's resolver for a remote host's addresses",
+    ),
     (
         "src/git/dating.rs",
         "start",

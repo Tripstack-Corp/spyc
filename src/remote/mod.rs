@@ -6,11 +6,13 @@
 //! push of this build's `spyc-jar` and `spyc` when it isn't there. A tab's jar
 //! there is started, and asked after, by [`far_jar`]. A host that is away is
 //! tried again for all its tabs at once ([`away`]). How each host stands, and
-//! the user's own end of its connection, are [`standing`]'s. The directory there for the
+//! the user's own end of its connection, are [`standing`]'s; where one that isn't
+//! connected is, [`address`]'s. The directory there for the
 //! sockets its agents reach spyc by is kept by [`tools_dir`]. Where
 //! this build keeps the binaries of the other targets is [`binaries`]'s.
 //!
-//! spyc never reads ssh's configuration or keys: a host is an alias handed
+//! spyc connects by nothing it reads in ssh's configuration, and never reads its
+//! keys: a host is an alias handed
 //! to `ssh` as given, and the connection never asks for anything
 //! (`BatchMode`), nor does a jump host's `ssh`, which has no terminal to ask
 //! on ([`own_session`]), so a host is reached with keys or an agent alone.
@@ -18,6 +20,7 @@
 //! All of it blocks, so all of it runs on a worker off the loop
 //! (`app::remote_host`); nothing here touches the Model.
 
+pub mod address;
 mod away;
 pub mod binaries;
 pub mod bootstrap;
@@ -27,6 +30,7 @@ pub mod files;
 pub mod given_up;
 pub mod own_session;
 pub mod programs;
+mod said;
 pub mod ssh;
 pub mod ssh_names;
 mod standing;
