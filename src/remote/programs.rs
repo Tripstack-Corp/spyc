@@ -93,7 +93,10 @@ mod tests {
             let link = link(dir.path(), &format!("{note}; {body}"));
             let said = ask(&link, "true", wait, 4096);
             let pid = std::fs::read_to_string(&noted).unwrap();
-            assert!(!crate::running::runs(pid.trim().parse::<i32>().unwrap()), "{body}");
+            assert!(
+                !crate::running::runs(pid.trim().parse::<i32>().unwrap()),
+                "{body}"
+            );
             said.unwrap_err()
         };
         let long = Duration::from_secs(600);

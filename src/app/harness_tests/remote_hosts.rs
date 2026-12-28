@@ -40,6 +40,7 @@ fn listed(t: &mut Many) -> Vec<String> {
 
 /// The picker's lines once its key has opened it.
 fn picker(t: &mut Many) -> Vec<String> {
+    t.app.clear_pager();
     leader(&mut t.app, 'h');
     lines(&t.app).unwrap_or_else(|| panic!("Space h opened nothing: {:?}", t.app.flash_text()))
 }
@@ -193,7 +194,7 @@ fn a_host_is_added_from_the_picker() {
             press(t, KeyCode::Char(c));
         }
         press(t, KeyCode::Enter);
-        let shown = lines(&t.app).expect("the picker stays");
+        let shown = lines(&t.app).expect("the picker is back");
         assert_eq!(names(&under(&shown, PROJECTS)), ["box"]);
         assert!(highlighted(t).contains("box"));
     });
@@ -263,7 +264,7 @@ fn what_cant_be_taken_is_listed_and_left() {
             found("bb", None, false),
             found("ccc\u{1b}[2J", Some("7#1@elsewhere"), true),
         ];
-        t.app.runtime.remote_programs.hear("gpu", Ok(answer));
+        t.app.runtime.pickers.hosts.programs.hear("gpu", Ok(answer));
         picker(t);
         // Opening the picker asks each host anew: what it says lands after.
         assert!(!lines(&t.app).unwrap().join("\n").contains("more running"));
@@ -280,7 +281,7 @@ fn what_cant_be_taken_is_listed_and_left() {
             found("bb", None, false),
             found("ccc\u{1b}[2J", Some("7#1@elsewhere"), true),
         ];
-        t.app.runtime.remote_programs.hear("gpu", Ok(answer));
+        t.app.runtime.pickers.hosts.programs.hear("gpu", Ok(answer));
         press(t, KeyCode::Enter);
         let shown = lines(&t.app).expect("the list");
         assert!(shown[0].contains("open in another spyc"), "{shown:?}");
@@ -288,12 +289,9 @@ fn what_cant_be_taken_is_listed_and_left() {
         assert!(shown[2].contains("open on another machine"), "{shown:?}");
         assert!(!shown.concat().contains('\u{1b}'), "{shown:?}");
         for why in ["leave that spyc first", "no key to it", "detach it there"] {
-            t.app.state.flash = None;
             press(t, KeyCode::Enter);
-            let said = t.app.flash_text().unwrap_or_default();
-            assert!(said.contains(why), "{said}");
             let pager = t.app.view.project().pager.as_ref().expect("the list stays");
-            assert!(pager.flash.as_ref().is_some_and(|f| f.contains(why)));
+            assert!(pager.flash.as_ref().is_some_and(|f| f.contains(why)), "{:?}", pager.flash);
             press(t, KeyCode::Char('j'));
         }
         press(t, KeyCode::Char('q'));
@@ -308,7 +306,7 @@ fn what_cant_be_taken_is_listed_and_left() {
 fn a_host_that_cant_say_holds_up_no_other() {
     with_hosts(&["build", "gpu"], |t| {
         picker(t);
-        let heard = &mut t.app.runtime.remote_programs;
+        let heard = &mut t.app.runtime.pickers.hosts.programs;
         heard.hear("build", Err("no answer within 15 s".into()));
         heard.hear("gpu", Ok(vec![found("a", None, true)]));
         t.app.settle_shown_hosts();
@@ -327,7 +325,12 @@ fn frame(t: &mut Many, width: u16) -> String {
     t.app.settle_shown_hosts();
     let buf = super::projects_attention::draw(&mut t.app, width);
     let row = |y| (0..width).map(move |x| (x, y));
-    let text = |y| row(y).filter_map(|at| buf.cell(at)).map(|c| c.symbol()).collect::<String>();
+    let text = |y| {
+        row(y)
+            .filter_map(|at| buf.cell(at))
+            .map(ratatui::buffer::Cell::symbol)
+            .collect::<String>()
+    };
     (0..30).map(text).collect::<Vec<_>>().join("\n")
 }
 
@@ -338,16 +341,17 @@ fn the_picker_and_what_it_asks_are_seen() {
     with_hosts(&["build", "gpu"], |t| {
         for width in [120, 60] {
             picker(t);
-            t.app.runtime.remote_programs.hear("gpu", Ok(vec![found("a", None, true)]));
+            t.app
+                .runtime
+                .pickers
+                .hosts
+                .programs
+                .hear("gpu", Ok(vec![found("a", None, true)]));
             let seen = frame(t, width);
             println!("{seen}");
             for words in [OTHERS, "gpu", "1 more running"] {
                 assert!(seen.contains(words), "no {words:?} at {width}:\n{seen}");
             }
-            press(t, KeyCode::Char('a'));
-            let seen = frame(t, width);
-            assert!(seen.contains(":remote add "), "at {width}:\n{seen}");
-            press(t, KeyCode::Esc);
 
             let kind = PromptKind::DisconnectHost("gpu".into());
             let asked = Prompt::simple(kind, "Disconnect gpu? Its 2 tabs stay.".to_string());
@@ -362,7 +366,10 @@ fn the_picker_and_what_it_asks_are_seen() {
             println!("{seen}");
             assert!(seen.contains("no tab has it"), "at {width}:\n{seen}");
             press(t, KeyCode::Char('q'));
-            press(t, KeyCode::Char('q'));
+            press(t, KeyCode::Char('a'));
+            let seen = frame(t, width);
+            assert!(seen.contains(":remote add "), "at {width}:\n{seen}");
+            t.app.state.mode = Mode::Normal;
         }
     });
 }

@@ -75,7 +75,7 @@ fn a_projects_remote_hosts_cost_no_session() {
     };
     let mut file = saved();
     assert!(file["projects"][0].get("remote_hosts").is_none());
-    assert!(hosts(&file).is_empty());
+    assert_eq!(hosts(&file), [""; 0]);
     file["projects"][0]["remote_hosts"] = json!(["box", 3, "a b", "", "gpu"]);
     assert_eq!(hosts(&file), ["box", "gpu"]);
     let old: super::frozen_v3::SavedProject =
@@ -83,7 +83,7 @@ fn a_projects_remote_hosts_cost_no_session() {
     assert_eq!(old.tabs.len(), 1);
     for odd in [json!("box"), json!({"box": 1}), json!(null)] {
         file["projects"][0]["remote_hosts"] = odd;
-        assert!(hosts(&file).is_empty());
+        assert_eq!(hosts(&file), [""; 0]);
     }
 }
 

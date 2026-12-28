@@ -197,12 +197,14 @@ impl Away {
     pub(super) fn look(&self, name: &str) -> Look {
         let state = self.lock();
         let host = state.hosts.get(name);
-        Look {
+        let look = Look {
             cut_off: host.is_some_and(|h| h.cut_off),
             connecting: host.is_some_and(|h| h.trying || h.connects > 0),
             next: host.and_then(|h| h.next),
             failed: host.and_then(|h| h.last.clone()),
-        }
+        };
+        drop(state);
+        look
     }
 
     /// The user disconnects host `name`: each who waits is told so once.
@@ -338,7 +340,9 @@ impl Hosts {
     pub fn waits_for_user(&self, name: &str) -> bool {
         let state = self.away.lock();
         let host = state.hosts.get(name);
-        host.is_some_and(|h| h.asks || h.cut_off)
+        let waits = host.is_some_and(|h| h.asks || h.cut_off);
+        drop(state);
+        waits
     }
 
     /// Have everyone who waits here look whether it is still wanted.

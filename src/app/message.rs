@@ -165,7 +165,7 @@ pub enum Wake {
     /// pre-recv scan.
     AwayRecap,
     /// An agent's branch and worktree, for its row on the agent board, landed
-    /// on `runtime.board_places`. Payloadless, same shape as `AwayRecap`;
+    /// on `runtime.pickers.agents`. Payloadless, same shape as `AwayRecap`;
     /// `settle_agent_board` drains it before every wait.
     BoardPlaces,
     /// What a scope claim covers, or where a column's directory is, landed on
@@ -272,7 +272,7 @@ pub enum Wake {
     /// `apply_pane_info_reads` drains it in the pre-recv scan.
     PaneInfo,
     /// A remote host's connect or disconnect (`Effect::Remote`) landed on
-    /// the asking project's `remote_results` or on `runtime.remote_ended`;
+    /// the asking project's `remote_results` or on `runtime.pickers.hosts.ended`;
     /// `apply_remote_outcomes` and `apply_remote_ends` drain them.
     Remote,
     /// An off-thread inventory op (`Effect::Inventory`) finished.

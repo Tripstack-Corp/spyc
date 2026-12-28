@@ -87,7 +87,7 @@ impl Programs {
                 }
             }
             let left = room.saturating_sub(display_width(&text));
-            text.push_str(&display_truncate(&row.cwd, left));
+            text.push_str(display_truncate(&row.cwd, left));
             let style = if row.opens {
                 Style::default()
             } else {

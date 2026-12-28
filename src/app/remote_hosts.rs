@@ -20,7 +20,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) mod programs;
 
-use super::landing::spawn_worker;
+use super::landing::{Landing, spawn_worker};
 use super::remote_host::Work;
 use super::run::RunCtx;
 use super::scheduler::Deadline;
@@ -41,6 +41,20 @@ const USAGE: &str = "usage: :remote connect|disconnect|remove <host>, :remote ad
 /// How long the picker goes without another look at a host that may change with
 /// no word to spyc: an idle connection ends in silence.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+/// What the picker and the `:remote` commands keep between two looks.
+#[derive(Default)]
+pub(super) struct Known {
+    /// The hosts whose connection the user ended, and what stopped that, if
+    /// anything did. Woken by `Wake::Remote`; [`App::apply_remote_ends`] drains it.
+    ended: Landing<(String, Option<String>)>,
+    /// The hosts added in spyc, as last read (`state::remote_hosts`).
+    added: kept::Added,
+    /// What each connected host said it runs.
+    pub(super) programs: programs::Heard,
+    /// `a` opened the command line, so the host it adds is shown in the picker.
+    adding: bool,
+}
 
 /// `:remote`.
 pub(super) fn cmd_remote(app: &mut App, args: &str) -> Vec<Effect> {
@@ -67,7 +81,7 @@ fn counted(tabs: usize) -> String {
 }
 
 /// Whether a disconnect cuts `entry`: its program runs on its host, or may.
-fn is_cut(entry: &TabEntry) -> bool {
+const fn is_cut(entry: &TabEntry) -> bool {
     entry.pane.starting() || !entry.pane.is_closed()
 }
 
@@ -143,7 +157,11 @@ impl App {
             self.save_host_list();
         }
         self.state.flash_info(done);
-        self.runtime.remote_added = kept::load();
+        self.runtime.pickers.hosts.added = kept::load();
+        if std::mem::take(&mut self.runtime.pickers.hosts.adding) {
+            self.open_remote_hosts();
+            self.relocate_flash_into_pager();
+        }
         self.refresh_hosts(Instant::now());
         self.highlight_host(name);
     }
@@ -157,7 +175,7 @@ impl App {
             && let Some(line) = view.remote_hosts.as_ref().and_then(|b| b.line_of(host))
         {
             view.picker_cursor = Some(line);
-            view.picker_move(0, view.last_viewport_h.get().max(1));
+            view.keep_picker_in_view();
         }
     }
 
@@ -197,7 +215,7 @@ impl App {
         } else {
             match kept::forget(name) {
                 Ok(_) => {
-                    self.runtime.remote_added.remove(name);
+                    self.runtime.pickers.hosts.added.remove(name);
                     let connected = self.may_be_connected(name);
                     let fx = connected.then(|| Self::cut_off(name));
                     self.state.flash_info(format!("remote: forgot {said}"));
@@ -283,7 +301,7 @@ impl App {
 
     /// `Effect::Remote`'s executor half for a disconnect.
     pub(super) fn spawn_remote_disconnect(&self, name: String) {
-        let landing = &self.runtime.remote_ended;
+        let landing = &self.runtime.pickers.hosts.ended;
         let sender = landing.sender(self.runtime.pane_wake_tx.clone(), Wake::Remote);
         let cooking = self.start_cooking();
         let stopped = name.clone();
@@ -300,7 +318,7 @@ impl App {
 
     /// Pre-recv drain: flash each host whose connection has ended.
     pub(super) fn apply_remote_ends(&mut self) -> bool {
-        let landed = self.runtime.remote_ended.drain();
+        let landed = self.runtime.pickers.hosts.ended.drain();
         let any = !landed.is_empty();
         for (name, trouble) in landed {
             let name = shown(&name);
@@ -378,7 +396,7 @@ impl App {
                         let drops = next.zip(secs);
                         Stands {
                             next: Some(drops.map_or(now + LOOK_AGAIN, |(at, secs)| {
-                                at - Duration::from_secs(secs - 1)
+                                at.checked_sub(Duration::from_secs(secs - 1)).unwrap_or(now)
                             })),
                             ..of(State::Lost(secs))
                         }
@@ -397,7 +415,7 @@ impl App {
         let of_tabs = tabs.flat_map(|(_, tabs)| tabs.tabs());
         let of_tabs = of_tabs.filter_map(|tab| Some(&tab.info.far.as_ref()?.host));
         (project.config.remote.hosts.keys())
-            .chain(self.runtime.remote_added.keys())
+            .chain(self.runtime.pickers.hosts.added.keys())
             .chain(&project.remote_hosts)
             .chain(of_tabs)
             .cloned()
@@ -410,7 +428,7 @@ impl App {
         let project = self.state.active_project();
         let mut on = self.tabs_by_host();
         let named = &project.config.remote.hosts;
-        let added = &self.runtime.remote_added;
+        let added = &self.runtime.pickers.hosts.added;
         let mut next: Option<Instant> = None;
         let mut rows = Vec::new();
         for host in self.known_hosts() {
@@ -448,7 +466,7 @@ impl App {
 
     /// `:remote list`: the picker's rows, to read.
     fn list_hosts(&mut self) {
-        self.runtime.remote_added = kept::load();
+        self.runtime.pickers.hosts.added = kept::load();
         let mut view = Self::hosts_view("remote hosts");
         let (board, _) = self.hosts_board(None, Instant::now());
         view.lines = board.lines(self.hosts_room(&view), &self.view.theme).into();
@@ -478,7 +496,7 @@ impl App {
     }
 
     fn show_remote_hosts(&mut self, now: Instant) {
-        self.runtime.remote_added = kept::load();
+        self.runtime.pickers.hosts.added = kept::load();
         let mut view = Self::hosts_view(TITLE);
         view.picker = Some(PickerKind::Hosts);
         view.remote_hosts = Some(Board::default());
@@ -489,6 +507,10 @@ impl App {
     /// Bring the picker in view up to date, and arm the wake for its next change;
     /// disarm it with none in view. Whether the frame changed.
     pub(super) fn settle_remote_hosts(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
+        // The command line `a` opened is gone.
+        if !matches!(self.state.mode, Mode::Prompting(_)) {
+            self.runtime.pickers.hosts.adding = false;
+        }
         self.settle_remote_programs();
         let (changed, next) = self.refresh_hosts(now);
         match next {
@@ -528,14 +550,13 @@ impl App {
         if old == Some(&board) && view.lines == lines && view.picker_cursor == line {
             return (false, next);
         }
-        let viewport = view.last_viewport_h.get().max(1);
         if let Some(view) = self.view.project_mut().pager.as_mut() {
             view.lines = lines.into();
             view.remote_hosts = Some(board);
             view.picker_cursor = line;
             view.find_matches_again();
             view.clamp_state_to_lines();
-            view.picker_move(0, viewport);
+            view.keep_picker_in_view();
         }
         (true, next)
     }
@@ -566,14 +587,13 @@ impl App {
         if old == Some(&programs) && view.lines == lines && view.picker_cursor == line {
             return false;
         }
-        let viewport = view.last_viewport_h.get().max(1);
         if let Some(view) = self.view.project_mut().pager.as_mut() {
             view.lines = lines.into();
             view.remote_programs = Some(programs);
             view.picker_cursor = line;
             view.find_matches_again();
             view.clamp_state_to_lines();
-            view.picker_move(0, viewport);
+            view.keep_picker_in_view();
         }
         true
     }
@@ -594,13 +614,7 @@ impl App {
             }
             KeyCode::Enter => {
                 let socket = programs.row_at(cursor).map(|row| row.socket.clone())?;
-                let before = self.state.flash.take();
-                let fx = self.opens_program(&host, &socket);
-                self.says_in_the_picker();
-                if self.state.flash.is_none() {
-                    self.state.flash = before;
-                }
-                Some(fx)
+                Some(self.opens_program(&host, &socket))
             }
             KeyCode::Char('q') | KeyCode::Esc => {
                 self.back_to_hosts(&host);
@@ -640,7 +654,6 @@ impl App {
             return Some(Vec::new());
         }
         let host = board.row_at(cursor).map(|row| row.host.clone());
-        let before = self.state.flash.take();
         let fx = match (key.code, host) {
             (KeyCode::Char('a'), _) => {
                 self.asks_for_a_host();
@@ -660,19 +673,19 @@ impl App {
             (KeyCode::Char('D'), Some(host)) => self.disconnect_host(&host),
             (KeyCode::Char('x'), Some(host)) => self.remove_host(&host),
             (KeyCode::Char('t' | 'c' | 'D' | 'x') | KeyCode::Enter, None) => Vec::new(),
-            _ => {
-                self.state.flash = before;
-                return None;
-            }
+            _ => return None,
         };
         self.refresh_hosts(Instant::now());
-        self.says_in_the_picker();
         Some(fx)
     }
 
-    /// `a`: the command that adds a host, for its name and what `ssh` is given.
+    /// `a`: the command that adds a host, for its name and what `ssh` is given. A
+    /// pager in view keeps the keys from a command line, so the picker closes, and
+    /// is back once the host is added.
     fn asks_for_a_host(&mut self) {
         const ADD: &str = "remote add ";
+        self.leaves_the_picker();
+        self.runtime.pickers.hosts.adding = true;
         let mut prompt = Prompt::shell(PromptKind::Command, ":");
         prompt.buffer = ADD.into();
         if let Some(editor) = prompt.editor.as_mut() {
@@ -681,16 +694,6 @@ impl App {
         self.state.mode = Mode::Prompting(prompt);
     }
 
-    /// What was just said, on the picker too, which covers the status line.
-    fn says_in_the_picker(&mut self) {
-        if !self.picker_in_view(PickerKind::Hosts) {
-            return;
-        }
-        let said = self.state.flash.as_ref().map(|flash| flash.text.clone());
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
-            view.flash = said;
-        }
-    }
 }
 
 /// [`App::host_state`]'s answer.

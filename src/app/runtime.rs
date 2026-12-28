@@ -435,16 +435,8 @@ pub(super) struct Runtime {
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
-    /// The branch and worktree of each agent on the board in view, landed with
-    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
-    pub(super) board_places: super::agent_board::places::Places,
-    /// The hosts whose connection the user ended, and what stopped that, if
-    /// anything did. Woken by `Wake::Remote`; `apply_remote_ends` drains it.
-    pub(super) remote_ended: Landing<(String, Option<String>)>,
-    /// The remote hosts added in spyc, as last read (`state::remote_hosts`).
-    pub(super) remote_added: crate::state::remote_hosts::Added,
-    /// What each connected host said it runs, for the picker in view.
-    pub(super) remote_programs: super::remote_hosts::programs::Heard,
+    /// What the agent board and the remote hosts have learnt off the loop.
+    pub(super) pickers: Pickers,
     /// What each scope claim covers and where each open column is
     /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
     /// `apply_claim_looks`.
@@ -624,6 +616,16 @@ impl TabAgent {
     }
 }
 
+/// What two pickers have learnt off the loop.
+#[derive(Default)]
+pub(super) struct Pickers {
+    /// The branch and worktree of each agent on the board in view, landed with
+    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
+    pub(super) agents: super::agent_board::places::Places,
+    /// What the remote hosts' picker knows (`Space h`).
+    pub(super) hosts: super::remote_hosts::Known,
+}
+
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
     /// `git_worker` / `mcp_cmd_rx` are the one real
@@ -687,10 +689,7 @@ impl Runtime {
             git_looks: Landing::default(),
             cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
-            board_places: super::agent_board::places::Places::default(),
-            remote_ended: Landing::default(),
-            remote_added: crate::state::remote_hosts::Added::new(),
-            remote_programs: super::remote_hosts::programs::Heard::default(),
+            pickers: Pickers::default(),
             claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),

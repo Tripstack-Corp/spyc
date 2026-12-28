@@ -224,7 +224,7 @@ impl Board {
                     _ => row.more.words(),
                 };
                 let left = room.saturating_sub(display_width(&text));
-                text.push_str(&crate::ui::display_truncate(&last, left));
+                text.push_str(crate::ui::display_truncate(&last, left));
                 let quiet = !matches!(row.state, State::Connected) && row.all_tabs() == 0;
                 let style = if quiet { dim } else { Style::default() };
                 Line::from(Span::styled(text.trim_end().to_owned(), style))
@@ -295,11 +295,11 @@ mod tests {
             wide,
             [
                 "This project's hosts",
-                "  buildbox   connected                    linux-x86_64   2 tabs         1 more running",
+                "  buildbox   connected                   linux-x86_64   2 tabs         1 more running",
                 "  gpu        not connected",
                 "Other hosts",
-                "  old        failed                                                     can't connect: Connection refused",
-                "  staging    lost, trying again in 8 s                   1 tab in web",
+                "  old        failed                                                    can't connect: Connection refused",
+                "  staging    lost, trying again in 8 s                  1 tab in web",
             ]
         );
         for line in drawn(&sample(), 52) {

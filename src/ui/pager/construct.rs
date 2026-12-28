@@ -193,6 +193,15 @@ impl PagerView {
         self.scroll_to_keep_visible(new, viewport_height);
     }
 
+    /// Scroll no further than shows the highlight; nothing before the first draw,
+    /// which starts at the top.
+    pub fn keep_picker_in_view(&mut self) {
+        let viewport = self.last_viewport_h.get();
+        if viewport > 0 {
+            self.picker_move(0, viewport);
+        }
+    }
+
     /// `g`/`Home`: the cursor placed for a selection, a selection's end or a
     /// picker's cursor to the first row, the view with it; any other pager to
     /// its top. It says so when more is still to come above.

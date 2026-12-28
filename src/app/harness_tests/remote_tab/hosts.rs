@@ -138,8 +138,7 @@ fn a_new_tab_connects_a_disconnected_host() {
         answer(&mut app, 'y');
         says_disconnected(&mut app, "rt-cut-new");
         app.dispatch_command("tab @rt-cut-new exec cat");
-        land(&mut app);
-        assert!(tabs(&mut app).active().jarred(), "{}", shown(&mut app));
+        lands_jarred(&mut app);
         app.close_active_tab_now();
         // The first tab is back too.
         lands_jarred(&mut app);
@@ -174,13 +173,24 @@ fn picker_says(app: &mut App, words: &str) -> String {
 /// counted, and `Enter` goes to that tab.
 #[test]
 fn a_program_no_tab_has_is_opened_in_one() {
-    let Some(scene) = Scene::new("rt-more") else {
+    // The host lists every jar in its runtime directory, so it has one of its own:
+    // the default is this user's, whose jars are no test's to look at.
+    let runtime = short_dir();
+    let set = [("XDG_RUNTIME_DIR", runtime.path().to_str().expect("its path"))];
+    let setup = Setup {
+        far_env: &set,
+        ..Setup::default()
+    };
+    let Some(scene) = Scene::set_up("rt-more", &setup) else {
         return;
     };
     scene.run(|scene| {
         let mut first = scene.app();
         let pid = scene.tab(&mut first);
         first.settle_jar_info();
+        let (_, at) = crate::remote::ssh::hosts().connected("rt-more").unwrap();
+        let own = runtime.path().to_str().unwrap();
+        assert!(at.sockets.contains(own), "premise: {} isn't the test's", at.sockets);
         // Its spyc goes as a crash does, its connection to the host left up.
         tabs(&mut first).active().host.sever_jar();
         std::mem::forget(first);

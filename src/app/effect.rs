@@ -313,7 +313,7 @@ pub enum Effect {
     ReadMakefile(super::make_menu::MakefileRead),
 
     /// Connect to a remote host and ready it, or end its connection, on a
-    /// worker; it lands on the project's `remote_results` or `remote_ended`, with
+    /// worker; it lands on the project's `remote_results` or `pickers.hosts.ended`, with
     /// `Message::Wake(Wake::Remote)`.
     Remote(super::remote_host::Work),
 

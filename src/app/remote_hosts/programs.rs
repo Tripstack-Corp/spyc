@@ -96,7 +96,7 @@ fn shut(found: &Found) -> Option<(&'static str, &'static str)> {
 impl App {
     /// Forget what the hosts said, as the picker opens: each is asked again.
     pub(super) fn asks_hosts_anew(&mut self) {
-        let heard = &mut self.runtime.remote_programs;
+        let heard = &mut self.runtime.pickers.hosts.programs;
         heard.asked.clear();
         heard.answers.clear();
     }
@@ -104,7 +104,7 @@ impl App {
     /// With the picker in view, ask each connected host that hasn't been, and
     /// take what has landed.
     pub(super) fn settle_remote_programs(&mut self) {
-        let heard = &mut self.runtime.remote_programs;
+        let heard = &mut self.runtime.pickers.hosts.programs;
         for (host, answer) in heard.landed.drain() {
             heard.out.remove(&host);
             heard.answers.insert(host, answer);
@@ -117,7 +117,7 @@ impl App {
                 Some(Standing::Connected(_)) => self.asks_what_runs(&host),
                 // Its next connection is asked anew.
                 Some(_) => {
-                    let heard = &mut self.runtime.remote_programs;
+                    let heard = &mut self.runtime.pickers.hosts.programs;
                     heard.asked.remove(&host);
                     heard.answers.remove(&host);
                 }
@@ -127,7 +127,7 @@ impl App {
     }
 
     fn asks_what_runs(&mut self, host: &str) {
-        let heard = &mut self.runtime.remote_programs;
+        let heard = &mut self.runtime.pickers.hosts.programs;
         if heard.asked.contains(host) || !heard.out.insert(host.to_string()) {
             return;
         }
@@ -167,7 +167,7 @@ impl App {
 
     /// What `host`'s row says runs there beside the tabs here.
     pub(super) fn more_on(&self, host: &str) -> More {
-        let heard = &self.runtime.remote_programs;
+        let heard = &self.runtime.pickers.hosts.programs;
         let Some(answer) = heard.answers.get(host) else {
             return if heard.out.contains(host) {
                 More::Asking
@@ -188,7 +188,7 @@ impl App {
 
     /// The list of what runs on `host`.
     pub(super) fn programs_on(&self, host: &str) -> Programs {
-        let heard = &self.runtime.remote_programs;
+        let heard = &self.runtime.pickers.hosts.programs;
         let said = |said: String| Programs::new(host.to_string(), Vec::new(), said);
         let found = match heard.answers.get(host) {
             Some(Ok(found)) => found,
@@ -244,7 +244,7 @@ impl App {
             self.go_to_agent(project, tab);
             return Vec::new();
         }
-        let answers = &self.runtime.remote_programs.answers;
+        let answers = &self.runtime.pickers.hosts.programs.answers;
         let Some(found) = (answers.get(host))
             .and_then(|answer| answer.as_ref().ok())
             .and_then(|found| found.iter().find(|found| found.jar.socket == socket))
@@ -266,7 +266,7 @@ impl App {
         Vec::new()
     }
 
-    fn leaves_the_picker(&mut self) {
+    pub(super) fn leaves_the_picker(&mut self) {
         self.clear_pager();
         self.view.needs_full_repaint = true;
     }
