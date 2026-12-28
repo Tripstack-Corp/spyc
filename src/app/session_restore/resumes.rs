@@ -19,6 +19,8 @@ pub struct Kept {
     /// Its scope claims are held by this, a restart's and a restore's too.
     claim_owner: String,
     conversation: Option<Conversation>,
+    /// A codex's conversation, and the home its files are in.
+    codex: (Option<String>, Option<PathBuf>),
     send: Option<PendingResumeSend>,
 }
 
@@ -54,6 +56,7 @@ impl Kept {
     pub fn give(self, info: &mut TabInfo) {
         info.id = self.pane;
         info.claim_owner = self.claim_owner;
+        (info.codex_session_id, info.codex_home) = self.codex;
         if let Some(conversation) = self.conversation {
             info.live_session_id = Some(conversation.sid);
             info.cwd = conversation.cwd;
@@ -117,6 +120,7 @@ pub(in crate::app) fn kept(info: &mut TabInfo, pane: &Pane) -> Kept {
     Kept {
         pane: info.id.clone(),
         claim_owner: info.claim_owner.clone(),
+        codex: (info.codex_session_id.take(), info.codex_home.clone()),
         conversation: sid.map(|sid| Conversation {
             sid,
             cwd: info.cwd.clone(),
