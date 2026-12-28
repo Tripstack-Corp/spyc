@@ -243,6 +243,8 @@ fn startup_tabs_with_a_mistake_cost_only_the_tabs() {
         "[pane]\ntabs = [\"cat\", \" \"]\n",
         "[pane]\ntabs = [\"cat\", 3]\n",
         "[pane]\ntabs = [\"cat\"]\n[[pane.tab]]\ncommand = \"cat\"\n",
+        "[pane]\ntabs = [\"cat\"]\n[[pane.tab]]\nlabel = \"no command\"\n",
+        "[pane]\ntabs = [\"cat\", 3]\n[[pane.tab]]\ncommand = \"cat\"\n",
         &ten,
     ] {
         let rc = write(

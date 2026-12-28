@@ -1690,6 +1690,7 @@ regex = "TICKET-[0-9"
             "warning should name the offending pattern: {:?}",
             cfg.warnings
         );
+        assert!(cfg.warnings[0].contains("spycrc.toml: "), "and the file");
     }
 
     /// A project-local (untrusted) rc may set cosmetic options and rebind to
