@@ -36,6 +36,11 @@ impl App {
         }
         self.runtime.pane_scroll_settle = None;
         self.set_active(id);
+        // What its rows say of the inventory and the archives, every project's,
+        // may have changed; the read of its folders may be slow.
+        for side in self.state.active_sides() {
+            self.state.rebuild_rows_keeping_cursor_for(side);
+        }
         self.open_unread_columns("open project");
         self.relist_columns();
         for side in self.state.active_sides() {

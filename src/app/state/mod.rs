@@ -383,13 +383,11 @@ pub struct AppState {
     pub events: EventLog,
     pub should_quit: bool,
     pub quit_pending: Option<std::time::Instant>,
-    /// Rows about to be deleted, populated while a `RemoveConfirm`
-    /// prompt is active. Drives the warning-colour row highlight in
-    /// the list view: the user sees exactly which files the `y` /
-    /// `Y` keystroke will affect. Cleared when the prompt resolves
-    /// (confirm or cancel). Stored as paths so a mid-prompt
-    /// listing refresh that drops a row doesn't leave a stale
-    /// index lit up.
+    /// What the last `RemoveConfirm` asked about, taken as it is
+    /// answered. What the list marks is [`Self::rows_to_delete`]: the
+    /// user sees exactly which files the `y` / `Y` keystroke will
+    /// affect. Stored as paths so a mid-prompt listing refresh that
+    /// drops a row doesn't leave a stale index lit up.
     pub pending_delete_preview: Option<Vec<PathBuf>>,
     /// How many times spyc has asked before a delete, which names the
     /// question a count of its files is for (`state::removal`).
