@@ -289,11 +289,11 @@ impl Table {
         let row = (self.row + 1).min(self.rows());
         let short = format!("{row}/{}", self.rows());
         let long = format!("row {short} · col {}/{}", self.col + 1, self.columns());
-        if crate::ui::display_width(&long) <= room {
-            long
-        } else {
-            short
-        }
+        let fits = |text: &String| crate::ui::display_width(text) <= room;
+        [format!("{long} · m: as text"), long]
+            .into_iter()
+            .find(fits)
+            .unwrap_or(short)
     }
 }
 

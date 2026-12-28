@@ -63,7 +63,7 @@ says `changed as it was read`. Open the file again to read it anew.
 
 A `.csv` or `.tsv` file opens as a table. Its columns line up under a header, the file's first
 row, which stays as you scroll. Numbers are at the right of their column. A marked cell shows
-where you are, and the foot has its row and its column.
+where you are, and the foot has its row and its column, and names `m` where there is room.
 
 | Key | What it does |
 |---|---|
