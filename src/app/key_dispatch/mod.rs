@@ -506,8 +506,11 @@ impl App {
             // ── content sinks ──
             route::InputSink::Prompt => {
                 // Splice into the active prompt buffer. Strip newlines (prompts
-                // are single-line).
-                if let Mode::Prompting(ref mut p) = self.state.mode {
+                // are single-line). A question one key answers has none to show it
+                // in, and a paste is no answer.
+                if let Mode::Prompting(ref mut p) = self.state.mode
+                    && !Self::answers_on_one_key(&p.kind)
+                {
                     let clean = text.replace(['\n', '\r'], " ");
                     if let Some(ed) = p.editor.as_mut() {
                         // Editor (`!` / `;` / `:`): splice at the cursor, then
