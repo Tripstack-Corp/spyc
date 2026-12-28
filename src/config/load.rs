@@ -832,7 +832,7 @@ mod broken_check_tests;
 mod broken_tests;
 #[cfg(test)]
 mod mistake_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod reach_tests;
 #[cfg(test)]
 mod template_tests;

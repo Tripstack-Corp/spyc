@@ -208,7 +208,9 @@ fn home_in_broken(text: &str) -> Option<String> {
         // One with no place may be anywhere.
         before.is_none_or(|before| {
             let start = before.rfind('\n').map_or(0, |at| at + 1);
-            text[start..].trim_start_matches(BEFORE_A_KEY).starts_with("home")
+            text[start..]
+                .trim_start_matches(BEFORE_A_KEY)
+                .starts_with("home")
         })
     };
     if wrong.iter().any(of_a_home) {

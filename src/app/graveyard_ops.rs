@@ -633,7 +633,7 @@ mod tests {
         });
         set_mode(&closed, 0o755);
         for said in said {
-            assert!(!said.is_empty());
+            assert_ne!(said, "");
             assert!(!said.contains(char::is_control), "{said:?}");
         }
     }
