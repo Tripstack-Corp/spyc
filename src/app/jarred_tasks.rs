@@ -103,6 +103,7 @@ impl App {
                 cmd_display: saved.cmd_display.clone(),
                 host,
                 buffer: Vec::new(),
+                lines: super::util::IncrementalAnsiLines::new(super::TASK_BUFFER_CAP),
                 status: TaskStatus::Running,
                 started: std::time::Instant::now(),
                 finished_at: None,
@@ -133,6 +134,7 @@ impl App {
             cmd_display: capture.cmd_display,
             host: capture.host,
             buffer: capture.buffer,
+            lines: capture.lines,
             status: TaskStatus::Exited(end),
             started: capture.started,
             finished_at: Some(std::time::Instant::now()),
@@ -164,6 +166,7 @@ impl App {
             task.status = TaskStatus::Running;
             // Its jar gives its output again from the oldest byte it holds.
             task.buffer.clear();
+            task.lines.clear();
             task.finished_at = None;
             task.why = None;
             self.state.flash_info(format!("task #{id}: taking it back"));

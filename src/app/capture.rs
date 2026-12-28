@@ -25,6 +25,11 @@ pub struct PendingCapture {
     pub host: PtyHost,
     /// Accumulated raw bytes for the pager (ANSI included).
     pub buffer: Vec<u8>,
+    /// Incrementally parsed lines mirroring `buffer` so streaming ticks parse
+    /// only newly arrived chunks rather than re-parsing the full buffer.
+    pub lines: super::util::IncrementalAnsiLines,
+    /// Delta cursor against the live streaming pager's `lines` deque.
+    pub pager_sync: super::util::PagerSyncCursor,
     pub title: String,
     pub cmd_display: String,
     /// When the capture started — for the elapsed timer.

@@ -194,15 +194,18 @@ fn json_open(dir: &Path) -> Box<dyn FnMut()> {
     })
 }
 
-/// 1 MB of coloured output re-parsed whole as each 8 KiB chunk arrives.
+/// 1 MB of coloured output parsed incrementally as each 8 KiB chunk arrives.
 fn capture_stream() -> Box<dyn FnMut()> {
     let line = "\x1b[32m   Compiling\x1b[0m some-crate v1.2.3 (/home/user/src/some-crate)\r\n";
     let output = line.repeat(1_048_576 / line.len());
     Box::new(move || {
-        let mut buffer = Vec::new();
+        let mut inc = crate::app::util::IncrementalAnsiLines::new(crate::app::TASK_BUFFER_CAP);
+        let mut pager_lines = std::collections::VecDeque::new();
+        let mut cursor = crate::app::util::PagerSyncCursor::default();
         for chunk in output.as_bytes().chunks(8 * 1024) {
-            buffer.extend_from_slice(chunk);
-            std::hint::black_box(crate::app::util::buffer_to_lines(&buffer));
+            inc.push_bytes(chunk);
+            inc.sync_to_pager(&mut pager_lines, &mut cursor);
         }
+        std::hint::black_box(pager_lines.len());
     })
 }

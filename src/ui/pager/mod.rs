@@ -272,6 +272,8 @@ pub struct PagerView {
     pub events_log: Option<u64>,
     /// A `:pane-info` pager: the request whose answer fills it in.
     pub pane_info: Option<u64>,
+    /// An exited `!` capture pager waiting on an off-thread full-spill parse.
+    pub capture_spill_id: Option<u64>,
     /// When set, this pager view is backed by a [`crate::app`] *pager stream*
     /// (the unified worker→pager abstraction: grep / git-view diff·show·blame /
     /// agent transcript). The main tick loop drains the active stream into this

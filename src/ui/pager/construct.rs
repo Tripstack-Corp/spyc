@@ -36,6 +36,7 @@ impl PagerView {
             stderr_log: None,
             events_log: None,
             pane_info: None,
+            capture_spill_id: None,
             stream_id: None,
             columns: 1,
             source_path: None,

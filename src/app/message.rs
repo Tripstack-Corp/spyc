@@ -298,6 +298,10 @@ pub enum Wake {
     /// reading on its mailbox. Payloadless; `apply_stderr` takes the reading in
     /// the pre-recv scan.
     Stderr,
+    /// An off-thread full-spill read and ANSI parse for a finished `!` capture
+    /// landed on `runtime.capture_spills`. Payloadless wake — drained by
+    /// `apply_capture_spills` in the pre-recv scan.
+    CaptureSpill,
     /// Option B (`codex_pin`): an off-thread home-scoped scan landed a
     /// rollout snapshot in `codex_pin_pending`. Payloadless wake — the snapshot
     /// rides the landing, drained by `apply_codex_session_pins` in the pre-recv
