@@ -24,11 +24,12 @@ pub(super) fn wrong_type(tool: &str, args: &Value) -> Option<String> {
             let (fits, wanted) = match wants {
                 "string" => (value.is_string(), "a string"),
                 "boolean" => (value.is_boolean(), "true or false"),
-                // Only `pane` is read so: another `2.0` would pass for one left out.
-                "integer" => {
-                    let pointed = name == "pane" && whole_number(value).is_some();
-                    (value.is_u64() || pointed, "a whole number")
-                }
+                // It alone may be `2.0`: read elsewhere, that is taken for none given.
+                "integer" if name == "pane" => (
+                    whole_number(value).is_some(),
+                    "a tab's number, a whole number such as 1",
+                ),
+                "integer" => (value.is_u64(), "a whole number"),
                 "array" => {
                     let items = value.as_array();
                     let strings = items.is_some_and(|items| items.iter().all(Value::is_string));
