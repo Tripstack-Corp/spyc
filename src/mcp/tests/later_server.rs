@@ -551,9 +551,8 @@ fn short(read: &[Value]) -> Vec<String> {
 }
 
 /// #1440: the agent cancels a scope wait (Esc) and calls again. This build's
-/// server reads nothing while the wait runs, so it reaches the cancel and the
-/// next call only when the wait ends, past the next call's own wait: that
-/// wait starts then, and the cancelled call's reply is dropped.
+/// server reads on while the wait runs (#817), so it ends the wait and answers
+/// the next call at once.
 #[test]
 fn a_call_after_a_cancelled_one_is_answered_once_this_builds_server_reaches_it() {
     let (_state, conn) = this_builds_server(main_loop(Duration::from_secs(13)));
