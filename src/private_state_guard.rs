@@ -202,14 +202,9 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "an agent's own configuration (its MCP entry and hooks), which keeps the file's own mode",
     ),
     (
-        "src/pane/scroll.rs",
+        "src/fs/saved.rs",
         "",
-        "a pane's text the user saves, in their own directory at their umask",
-    ),
-    (
-        "src/app/effect/executor.rs",
-        "",
-        "a pager's output the user saves, into their working directory at their umask",
+        "a pager's output or a pane's text the user saves, in their own directory at their umask",
     ),
     (
         "src/app/pager_handler/image.rs",
