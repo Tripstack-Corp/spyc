@@ -75,6 +75,11 @@ impl Place {
 
     /// The place of `inside`, a path relative to this one.
     fn join(&self, inside: &Path) -> Self {
+        // Joining nothing would end the path in a separator, which a glob on
+        // what is in the folder matches.
+        if inside.as_os_str().is_empty() {
+            return self.clone();
+        }
         let repo = self.repo.as_ref();
         Self {
             real: self.real.join(inside),
