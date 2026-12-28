@@ -505,3 +505,48 @@ fn an_answer_cut_short_is_the_last_thing_on_its_connection() {
     client.read_to_end(&mut read).expect("the connection ended");
     assert!(!read.ends_with(b"after"), "a message followed the cut one");
 }
+
+/// A cancelled call's place is free at once, before the loop has heard.
+#[test]
+fn a_cancel_makes_room_for_another_wait_at_once() {
+    let (tx, spyc) = Loop::new();
+    let mut client = Client::bound_to("parked-817-room", tx);
+    let mut held = Vec::new();
+    for id in 1..=8 {
+        client.send(&wait(id));
+        held.push(spyc.wait());
+    }
+    client.send(&cancel(1));
+    client.send(&wait(9));
+    client.send(&list_scopes(10));
+    let next = client.next().expect("the next call's answer");
+    assert_eq!(next["id"], 10, "the ninth was refused: {next}");
+    let _ninth = spyc.wait();
+    drop(held);
+}
+
+/// Two waits answered at once with 5 MB each, and a call answered between
+/// them: each message comes whole, none inside another.
+#[test]
+fn answers_written_at_once_come_whole() {
+    let (tx, spyc) = Loop::new();
+    let mut client = Client::bound_to("parked-817-whole", tx);
+    let mut replies = Vec::new();
+    for id in 1..=2 {
+        client.send(&wait(id));
+        replies.push(spyc.wait());
+    }
+    let long = 5 * 1024 * 1024;
+    for (reply, fill) in replies.iter().zip(["x", "y"]) {
+        let message = fill.repeat(long);
+        reply.send(McpResponse::Ok { message }).expect("it waits");
+    }
+    client.send(&list_scopes(3));
+    let mut lengths = Vec::new();
+    for _ in 0..3 {
+        let answer = client.next().expect("a whole message");
+        lengths.push((answer["id"].as_u64(), text(&answer).len()));
+    }
+    lengths.sort_unstable();
+    assert_eq!(lengths, [(Some(1), long), (Some(2), long), (Some(3), 2)]);
+}
