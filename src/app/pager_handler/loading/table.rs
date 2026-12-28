@@ -41,5 +41,64 @@ pub(super) fn load(
     part: usize,
     send: &mut dyn FnMut(Piece) -> bool,
 ) -> Result<bool, String> {
-    let _ = (request, read, part, send); Ok(false)
+    let failed = |e: std::io::Error| format!("read {}: {e}", request.path.display());
+    let most = request.limits.table;
+    let mut parts = FileParts::open(read, most).map_err(failed)?;
+    let size = std::fs::metadata(read).map_or(0, |m| m.len());
+    let (mut text, mut ended) = head(&mut parts, part).map_err(failed)?;
+    if parts.is_binary() {
+        return Ok(false);
+    }
+    let Some(separator) = separator_of(&request.path, &text, ended) else {
+        return Ok(!send(Piece::NotATable));
+    };
+    let mut splitter = Splitter::new(separator);
+    let (mut taken, mut count, mut expected) = (0, 0, 0);
+    loop {
+        taken += text.len();
+        let rows = if ended {
+            splitter.feed(&text).into_iter().chain(splitter.finish())
+        } else {
+            splitter.feed(&text).into_iter().chain(None)
+        };
+        for rows in rows {
+            count += rows.len();
+            if expected == 0 {
+                let whole = size.min(most) as usize;
+                expected = (whole / taken.max(1) + 1).saturating_mul(rows.len());
+            }
+            let piece = Piece::Rows {
+                separator,
+                rows,
+                expected,
+            };
+            if !send(piece) {
+                return Ok(true);
+            }
+        }
+        if ended {
+            break;
+        }
+        let more = parts.next(part).map_err(failed)?;
+        ended = more.is_none();
+        text = more.unwrap_or_default();
+        if parts.is_binary() {
+            let view = hex_view(read, &name_of(&request.path), &request.theme)?;
+            send(Piece::Instead(Box::new(view)));
+            return Ok(true);
+        }
+    }
+    let rows = count.saturating_sub(1);
+    let end = Piece::End {
+        not_utf8: parts.not_utf8,
+        cut: parts
+            .cut
+            .then(|| cut_line(rows, "rows", size, &request.theme)),
+        changed: parts.changed(),
+        file: parts.stamp,
+    };
+    if send(end) {
+        send(Piece::Side(None));
+    }
+    Ok(true)
 }

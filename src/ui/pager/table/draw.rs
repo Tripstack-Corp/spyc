@@ -28,7 +28,27 @@ const LEAST: usize = 4;
 const LONGEST: usize = 64 * 1024;
 
 pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, table: &Table, theme: &Theme) {
-    let _ = (frame, area, view, table, theme);
+    let height = usize::from(area.height);
+    let mut lines = if table.on_its_side {
+        view.last_viewport_h.set(area.height);
+        table.fields_down(area, theme)
+    } else {
+        view.last_viewport_h.set(area.height.saturating_sub(1));
+        let basis = table.rows().max(view.line_count_hint.unwrap_or(0));
+        let (_, gutter) = view.gutter_widths(basis);
+        table.rows_down(area, gutter, !view.streaming, theme)
+    };
+    let dim = Style::default()
+        .fg(theme.status_suffix)
+        .add_modifier(Modifier::DIM);
+    if lines.len() < height && !view.streaming && !table.on_its_side {
+        let end = table.ends.as_deref().unwrap_or("[EOF]");
+        lines.push(Line::styled(end.to_owned(), dim));
+    }
+    if !view.streaming {
+        lines.resize(height.max(lines.len()), Line::styled("~", dim));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// A column that shows: which one, and how wide.

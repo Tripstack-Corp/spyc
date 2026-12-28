@@ -23,7 +23,45 @@ impl App {
         key: KeyEvent,
         viewport: u16,
     ) -> Option<Vec<Effect>> {
-        let _ = (key, viewport); None
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let view = active_pager_mut!(self)?;
+        if key.code == KeyCode::Char('m') && !ctrl && is_table_file(view) {
+            self.turn_table_and_text();
+            return Some(Vec::new());
+        }
+        let table = view.table.as_mut()?;
+        if moved(table, key, viewport) {
+            return Some(Vec::new());
+        }
+        match key.code {
+            KeyCode::Char('v' | 'V') if ctrl || key.code == KeyCode::Char('V') => {
+                view.flash = Some(SELECTS_TEXT.to_owned());
+            }
+            KeyCode::Char('G') | KeyCode::End => {
+                table.go_to_last_row();
+                view.say_if_more_below();
+            }
+            KeyCode::Enter => table.turn(),
+            KeyCode::Esc if table.is_on_its_side() => table.turn(),
+            KeyCode::Char('n') => view.repeat_table_search(false),
+            KeyCode::Char('N') => view.repeat_table_search(true),
+            KeyCode::Char(c @ ('y' | 'Y')) => {
+                let (text, what) = if c == 'y' {
+                    (table.field(), "field")
+                } else {
+                    (table.row_as_written().to_owned(), "row as written")
+                };
+                return Some(vec![Effect::CopyToPagerClipboard {
+                    ok_msg: view.copied(&text, &format!("yanked the {what} to clipboard")),
+                    text,
+                }]);
+            }
+            KeyCode::Char('q' | 'Q' | 'H' | 'f' | 'v' | 'p' | ':' | '/' | '?' | '[' | ']')
+            | KeyCode::Esc
+            | KeyCode::F(1) => return None,
+            _ => {}
+        }
+        Some(Vec::new())
     }
 
     /// `m`: the file as written in place of its table, or the other way round,

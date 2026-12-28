@@ -155,14 +155,27 @@ impl Table {
 
     /// The bytes the table holds in memory.
     pub(super) fn held(&self) -> usize {
-        0
+        let rows = self.chunks.iter().map(|(_, rows)| rows.held());
+        let header = self.header.iter().map(String::capacity);
+        rows.sum::<usize>()
+            + self.chunks.capacity() * size_of::<(usize, Rows)>()
+            + self.columns.capacity() * size_of::<Column>()
+            + self.header.capacity() * size_of::<String>()
+            + header.sum::<usize>()
     }
 
     // ---- Moving ----------------------------------------------------------
 
     /// Put the reader on this cell, or the nearest there is.
     pub fn go_to(&mut self, row: usize, col: usize) {
-        let _ = (row, col);
+        let to = (
+            row.min(self.rows().saturating_sub(1)),
+            col.min(self.columns().saturating_sub(1)),
+        );
+        if to != (self.row, self.col) {
+            self.inside.set(0);
+        }
+        (self.row, self.col) = to;
     }
 
     pub fn move_rows(&mut self, by: isize) {
@@ -220,7 +233,7 @@ impl Table {
 
     /// Turn the reader's record on its side, or the table back.
     pub const fn turn(&mut self) {
-        
+        self.on_its_side = !self.on_its_side;
     }
 
     // ---- Places in the file ----------------------------------------------
@@ -237,7 +250,12 @@ impl Table {
 
     /// Put the reader on the row that line `line` of the file is in.
     pub fn go_to_line(&mut self, line: usize, col: usize) {
-        let _ = (line, col);
+        let after = self
+            .chunks
+            .partition_point(|(_, rows)| rows.first_line() <= line);
+        let chunk = after.checked_sub(1).and_then(|i| self.chunks.get(i));
+        let record = chunk.map_or(0, |(first, rows)| first + rows.record_on(line));
+        self.go_to(record.saturating_sub(1), col);
     }
 
     /// Whether line `line` of the file is in a row that has come.
@@ -250,7 +268,20 @@ impl Table {
     /// Be shown as `old` was, the same file as it was before it changed: on the
     /// same record, wherever that is now.
     pub fn stay_on(&mut self, old: &Self) {
-        let _ = old;
+        let was = old.written(old.row);
+        let is_it = |row: &usize| was.is_some() && self.written(*row) == was;
+        let row = (0..=LOOKED_THROUGH)
+            .flat_map(|by| [old.row.checked_sub(by), old.row.checked_add(by)])
+            .flatten()
+            .find(is_it);
+        let row = row.unwrap_or(old.row);
+        self.go_to(row, old.col);
+        let above = old.row.saturating_sub(old.top.get());
+        self.top.set(self.row.saturating_sub(above));
+        self.left.set(old.left.get());
+        self.on_its_side = old.on_its_side;
+        self.first_field.set(old.first_field.get());
+        self.inside.set(old.inside.get());
     }
 
     /// Where the reader is, for the pager's bottom edge, in `room` columns.
