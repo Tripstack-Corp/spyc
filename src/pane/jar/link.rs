@@ -86,6 +86,10 @@ pub(super) struct Link {
     /// before it notes the replay's end ([`super::SnapshotSink::hold_replay_note`]).
     #[cfg(test)]
     pub replay_note: super::fake::Reading,
+    /// Holds the reader once it has read the connection's end, before it tells
+    /// anyone ([`super::Signals::hold_end_note`]).
+    #[cfg(test)]
+    pub end_note: super::fake::Reading,
     /// The critical kind the jar sent that spyc doesn't know, once the client
     /// rule closed this connection on it: the tab's fact, which keeps it from
     /// being taken back on spyc's own (SPYC-TRAP `jar-client-rule`).
@@ -541,6 +545,8 @@ fn connection_lost(
     bytes: &mpsc::SyncSender<Vec<u8>>,
     socket: &std::path::Path,
 ) {
+    #[cfg(test)]
+    link.end_note.wait_while_held();
     // SPYC-TRAP(remote-gone-on-evidence): the end of a connection to another
     // host's jar says nothing of that jar, nor does the forward it came over.
     let lost = if link.far.is_some() {

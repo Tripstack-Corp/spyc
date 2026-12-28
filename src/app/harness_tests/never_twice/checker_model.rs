@@ -6,6 +6,7 @@
 use super::super::jar_signals;
 use super::super::projects_open::{leader, with_three};
 use super::*;
+use crate::pane::jar::fake::Reading;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -43,6 +44,10 @@ struct Model<'a> {
     words: usize,
     /// Lines typed for the focused program, by start, that it is owed.
     typed: Vec<String>,
+    /// Whether this spyc is late to find that a jar has let it go.
+    late: bool,
+    /// What keeps it from finding that.
+    end: Option<Reading>,
 }
 
 fn ctrl(app: &mut App, c: char) {
@@ -164,6 +169,7 @@ impl Model<'_> {
                 {
                     return false;
                 }
+                self.end = self.late.then(|| host.hold_jars_end());
                 host.lapse_jar();
             }
             Close if open => {
@@ -201,7 +207,9 @@ impl Model<'_> {
                 }
                 let socket = tabs(self.app).active().jar_socket().unwrap().to_path_buf();
                 let token = token_of(self.app, &socket);
-                tabs(self.app).active().host.lapse_jar();
+                let host = &tabs(self.app).active().host;
+                self.end = self.late.then(|| host.hold_jars_end());
+                host.lapse_jar();
                 eventually("the jar to have let it go", || owner_none(&socket));
                 self.thief = Some(OtherSpyc::owning(&socket, &token));
                 self.stolen = true;
@@ -211,6 +219,13 @@ impl Model<'_> {
             _ => return false,
         }
         true
+    }
+
+    /// Let this spyc find that its jar has let it go.
+    fn finds_the_end(&mut self) {
+        if let Some(end) = self.end.take() {
+            end.go_on();
+        }
     }
 
     /// What this spyc has yet to see or do.
@@ -313,16 +328,49 @@ impl Model<'_> {
     }
 }
 
-/// Play `long` steps drawn from `seed`: how many were made, or what broke.
-fn play(seed: u64, long: usize) -> Result<usize, String> {
-    let mut at = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-    let mut dice = move |n: usize| {
-        at ^= at << 13;
-        at ^= at >> 7;
-        at ^= at << 17;
-        usize::try_from(at % u64::try_from(n).unwrap()).unwrap()
-    };
-    let mut result = Ok(0);
+/// The steps to make, in turn.
+enum Order {
+    /// Drawn: the dice, and how many steps are left.
+    Drawn(u64, usize),
+    /// Given, all settled after each.
+    Given(std::vec::IntoIter<Step>),
+}
+
+fn dice(at: &mut u64, n: usize) -> usize {
+    *at ^= *at << 13;
+    *at ^= *at >> 7;
+    *at ^= *at << 17;
+    usize::try_from(*at % u64::try_from(n).unwrap()).unwrap()
+}
+
+impl Order {
+    const fn seeded(seed: u64, long: usize) -> Self {
+        Self::Drawn(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, long)
+    }
+
+    fn step(&mut self) -> Option<Step> {
+        match self {
+            Self::Drawn(at, left) => {
+                *left = left.checked_sub(1)?;
+                Some(STEPS[dice(at, STEPS.len())])
+            }
+            Self::Given(steps) => steps.next(),
+        }
+    }
+
+    /// Whether all is to settle after `step`, just made.
+    fn settles(&mut self, step: Step) -> bool {
+        match self {
+            Self::Drawn(at, _) => step == Settle || dice(at, 2) == 0,
+            Self::Given(_) => true,
+        }
+    }
+}
+
+/// Play `order`: the steps made, or what broke. `late`: this spyc finds that a
+/// jar has let it go only once the model has looked.
+fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
+    let mut result = Ok(Vec::new());
     with_three(|t| {
         let dir = short_dir();
         std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
@@ -343,12 +391,13 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
             may: 1,
             words: 0,
             typed: Vec::new(),
+            late,
+            end: None,
         };
         let mut made = Vec::new();
         let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             model.settle();
-            for _ in 0..long {
-                let step = STEPS[dice(STEPS.len())];
+            while let Some(step) = order.step() {
                 if !model.make(step) {
                     continue;
                 }
@@ -356,9 +405,11 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
                 if model.running().len() > 1 {
                     return Err("two at once".to_string());
                 }
-                if step == Settle || dice(2) == 0 {
+                if order.settles(step) {
                     model.settle();
-                    model.look()?;
+                    let looked = model.look();
+                    model.finds_the_end();
+                    looked?;
                 } else {
                     model.pass();
                 }
@@ -372,6 +423,7 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
                 .or_else(|| panic.downcast_ref::<&str>().map(ToString::to_string))
                 .unwrap_or_default()),
         };
+        model.finds_the_end();
         drop(model.thief.take());
         if model.open() {
             end(model.app);
@@ -379,12 +431,11 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
         for pid in starts(dir.path()).into_iter().filter(|p| runs(*p)) {
             super::survivors::end_it(pid);
         }
-        result = said.map(|()| made.len()).map_err(|why| {
-            format!(
-                "seed {seed}: {why}\n  {made:?}\n  said {:?}",
-                model.app.flash_text()
-            )
-        });
+        let flash = model.app.flash_text();
+        result = match said {
+            Ok(()) => Ok(made),
+            Err(why) => Err(format!("{why}\n  {made:?}\n  said {flash:?}")),
+        };
     });
     result
 }
@@ -401,9 +452,13 @@ fn a_checkers_random_orders_hold() {
     );
     let (mut broke, mut steps) = (Vec::new(), 0);
     for seed in from..from + n {
-        match play(seed, 14) {
-            Ok(made) => steps += made,
+        match play(Order::seeded(seed, 14), false) {
+            Ok(made) => {
+                println!("seed {seed}: {made:?}");
+                steps += made.len();
+            }
             Err(why) => {
+                let why = format!("seed {seed}: {why}");
                 println!("{why}");
                 broke.push(why);
                 // Each may take the hang guard's two minutes.
@@ -416,5 +471,27 @@ fn a_checkers_random_orders_hold() {
     }
     println!("{n} orders, {steps} steps made, {} broke", broke.len());
     assert!(steps > 0, "nothing was played");
+    assert!(broke.is_empty(), "{}", broke.join("\n"));
+}
+
+/// Another spyc has the jar before this one finds that it was let go: the tab
+/// isn't this one's again because it still looks so, and what runs on once its
+/// project is closed is the other's.
+#[test]
+fn a_tab_whose_end_is_yet_to_be_found_is_not_taken_for_ours() {
+    let mut broke = Vec::new();
+    for order in [
+        vec![Steal, Close],
+        vec![Steal, ThiefGoes, Close],
+        vec![Steal, Close, Reopen],
+        vec![Lapse, Close],
+        vec![Lapse, CtrlZ],
+        vec![Lapse, Restart],
+    ] {
+        match play(Order::Given(order.clone().into_iter()), true) {
+            Ok(made) => assert_eq!(made, order, "premise: each step is made"),
+            Err(why) => broke.push(why),
+        }
+    }
     assert!(broke.is_empty(), "{}", broke.join("\n"));
 }
