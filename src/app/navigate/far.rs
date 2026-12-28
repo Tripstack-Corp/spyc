@@ -12,7 +12,7 @@
 //! Its `ssh` then ends too, or the building of the view once the file has come:
 //! the [`Opening`](crate::app::state::folder::Opening) holds what both watch.
 
-use std::cell::LazyCell;
+use std::cell::{LazyCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
@@ -42,6 +42,14 @@ struct Led {
     to: Leads,
     /// A newer file it passed by, to be said, since an older one opens.
     passed: Option<String>,
+}
+
+/// The paths there to look for, the first to try first.
+struct Named {
+    refs: Vec<PathRef>,
+    /// The first relative one no folder is known for, and how many of `refs`
+    /// were printed after it.
+    unplaced: Option<(String, usize)>,
 }
 
 /// A look for a path on a host, for a worker.
@@ -98,7 +106,7 @@ impl FarSeek {
                  there has one"
             );
         };
-        let refs = self.named_there(&ready.home)?;
+        let Named { refs, unplaced } = self.named_there(&ready.home)?;
         let here = |at: &PathRef| {
             let path = self.map.to_local(at.path.to_str()?)?;
             path.exists().then_some(PathRef {
@@ -117,14 +125,25 @@ impl FarSeek {
         // What was picked or typed names one file, so nothing is passed by.
         let shut = unreadable.filter(|_| matches!(self.sought, Sought::Newest(_)));
         let shut_path = shut.map(|at| newer[at].path.display());
-        let passed = shut_path.as_ref().map(|path| {
-            format!("this is an older path: {host}:{path} can't be read by your user there")
-        });
+        let passed_before = |opened: usize| {
+            let shut = shut_path.as_ref().map(|path| {
+                format!("this is an older path: {host}:{path} can't be read by your user there")
+            });
+            shut.or_else(|| {
+                let (raw, _) = unplaced.as_ref().filter(|(_, newer)| *newer <= opened)?;
+                let raw = spyc_jar::clean::shown_path(raw, spyc_jar::client::SHOWN_AT_MOST);
+                Some(format!(
+                    "this is an older path: spyc can't tell which folder on {host} {raw} starts from"
+                ))
+            })
+        };
         if let Answer::File { at, .. } = answer {
+            let passed = passed_before(at);
             let to = Leads::There(newer[at].clone(), answer);
             return Ok(Led { to, passed });
         }
-        if let Some((_, file)) = file_here {
+        if let Some((at, file)) = file_here {
+            let passed = passed_before(at);
             let to = Leads::Here(file);
             return Ok(Led { to, passed });
         }
@@ -152,12 +171,24 @@ impl FarSeek {
         bail!("{host}:{} {what}", newer[at].path.display())
     }
 
-    /// The paths there that were printed or typed, the first to try first.
-    fn named_there(&self, home: &str) -> Result<Vec<PathRef>> {
+    /// The paths there that were printed or typed.
+    fn named_there(&self, home: &str) -> Result<Named> {
         let host = &self.host;
         // Asked of the tab's jar only once a relative path wants it.
         let folder = LazyCell::new(|| self.folder.now(home));
-        let whole = |raw: &str| whole_there(raw, home, || folder.as_ref().ok().cloned());
+        // Those made whole before the first that can't be.
+        let placed = RefCell::new((Vec::<PathBuf>::new(), None::<String>));
+        let whole = |raw: &str| {
+            let path = whole_there(raw, home, || folder.as_ref().ok().cloned());
+            let (before, unplaced) = &mut *placed.borrow_mut();
+            if unplaced.is_none() {
+                match &path {
+                    Some(path) => before.push(path.clone()),
+                    None => *unplaced = Some(raw.to_string()),
+                }
+            }
+            path
+        };
         let refs = match &self.sought {
             Sought::Newest(lines) => every_path_ref(lines, files::MOST_PATHS, |raw| {
                 whole(raw).filter(|path| files::askable(path))
@@ -175,7 +206,11 @@ impl FarSeek {
                  `/` or `~/` can be read"
             );
         }
-        Ok(refs)
+        let (before, unplaced) = placed.into_inner();
+        let newer = refs.iter().take_while(|at| before.contains(&at.path));
+        let newer = newer.count();
+        let unplaced = unplaced.map(|raw| (raw, newer));
+        Ok(Named { refs, unplaced })
     }
 
     /// Where it leads, a file there read and made ready to show.
