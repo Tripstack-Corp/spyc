@@ -784,6 +784,8 @@ impl App {
                 self.end_closed_start(start);
             }
         }
+        // A read that landed before its tab found no saved turn to end.
+        self.hear_session_file(jiff::Timestamp::now());
         self.far_question_outdated(&tabs);
         self.remake_links(&tabs);
         self.say_landed_fresh();

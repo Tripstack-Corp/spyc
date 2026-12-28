@@ -489,6 +489,11 @@ on. After a crash, or in a Claude that you start again, it doesn't, and every `E
 until Claude next updates its status line. The same goes for a Claude that you started from a
 shell.
 
+If Claude's turn ends in the moment when one spyc takes over from another, spyc learns of it
+from Claude's session file, which it reads while the [agent strip](../config/agent-hud.md) is
+shown. With the strip off, it can hold `Esc` back in a Claude that has finished, until Claude
+next reports or you press `Shift-Esc` or `^a Esc` once.
+
 If you don't use `/vim`, spyc never holds `Esc` back. To turn this off with `/vim` on, set
 [`claude_esc_guard = false`](../../CONFIGURATION.md#claudes-vim-mode--pane-claude_esc_guard)
 under `[pane]`.

@@ -928,12 +928,15 @@ fn saved_live(info: &TabInfo, now: Instant) -> Option<SavedLive> {
 }
 
 /// A tab of a moved project, landed: one taken back from its jar takes the
-/// status its agent last reported in the spyc it came from; one started again
-/// drops it.
+/// status its agent last reported in the spyc it came from, unless it has
+/// reported here since; one started again drops it.
 pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     let Some(live) = info.carried_live.take().filter(|_| adopted) else {
         return;
     };
+    if info.reported.is_some() {
+        return;
+    }
     // A state a later spyc knows and this one doesn't lands as working, as a
     // report of it would (#1449).
     let Some(status) =

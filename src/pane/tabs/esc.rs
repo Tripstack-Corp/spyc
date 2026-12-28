@@ -19,17 +19,22 @@ pub struct EscWatch {
     /// The mode the spyc that handed the tab over knew, which counts until this
     /// one's first statusline.
     carried: Option<VimMode>,
+    /// All that says the turn runs is the handover: this spyc has heard no
+    /// report of it, nor sent it an interrupt.
+    turn_as_saved: bool,
 }
 
 impl EscWatch {
     /// The tab was sent an interrupt.
     pub const fn interrupted(&mut self) {
         self.outlasted = false;
+        self.turn_as_saved = false;
     }
 
     /// A report landed, which speaks for the turn again.
     pub(super) const fn reported(&mut self) {
         self.outlasted = false;
+        self.turn_as_saved = false;
     }
 
     /// The `working` report of an open turn ran out.
@@ -110,6 +115,20 @@ impl TabInfo {
         if vim.turn_open && self.last_reported.is_none() {
             self.turn_open = true;
             self.esc.outlasted = self.carried_live.is_none();
+            self.esc.turn_as_saved = true;
         }
+    }
+
+    /// The session file says that its latest turn is over. That ends one known
+    /// only from the handover, whose `Stop` no spyc was there to hear; any
+    /// other is its hooks' to end.
+    pub fn end_turn_as_saved(&mut self) {
+        if !std::mem::take(&mut self.esc.turn_as_saved) {
+            return;
+        }
+        self.turn_open = false;
+        self.esc.outlasted = false;
+        self.reported
+            .take_if(|live| live.status == AgentActivity::Working);
     }
 }
