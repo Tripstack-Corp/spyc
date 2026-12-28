@@ -129,6 +129,10 @@ impl App {
         // Clear any one-shot flash message from the previous keypress.
         view.flash = None;
         view.forget_the_top_if_moved();
+        // Any key ends a long search in a table, and `Esc` does only that.
+        if view.stop_table_search() && key.code == KeyCode::Esc {
+            return Vec::new();
+        }
 
         if let Some(r) = self.handle_pager_ctrl_c(key) {
             return r;

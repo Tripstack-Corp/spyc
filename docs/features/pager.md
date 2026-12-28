@@ -91,6 +91,8 @@ and the next row.
   A cell in quotes that is longer than 4 MB can be taken for one, and after 16 of them spyc reads
   no quotes in the lines that follow. Cells may then be split wrongly. The title says `open quote`,
   and a message says from which row on.
+- **A long search** in a large table says `searching…`, and goes to the cell once it is found. The
+  next key ends the search. `Esc` does nothing else then.
 - **To select lines,** press `m` first. `V`, `^v` and the mouse select in the text only, and
   only the text has `w` and `W`, for whitespace and long lines.
 

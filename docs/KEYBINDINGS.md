@@ -309,7 +309,7 @@ A `.csv` or `.tsv` file opens as a table:
 | `j` / `k` | A row down / up. The page keys, `g`, `G` and `:N` go by rows too |
 | `h` / `l` (`←` / `→`) | Previous / next column |
 | `0` / `$` | First / last column |
-| `/` / `?`, `n` / `N` | Find a cell, or a column by its name |
+| `/` / `?`, `n` / `N` | Find a cell, or a column by its name. While it says `searching…`, any key ends the search |
 | `Enter` | The row on its side, one field on each line, and back. There, `j` / `k` go by field and `h` / `l` by row |
 | `y` / `Y` | Copy the cell / the row as the file has it |
 | `m` | The file as written, and back |

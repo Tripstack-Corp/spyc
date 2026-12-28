@@ -11,6 +11,7 @@
 //! good for the table and the other way round.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use csv::StringRecord;
 
@@ -21,10 +22,12 @@ pub mod rows;
 mod tests;
 
 pub(super) use draw::render;
-use find::Find;
+pub use find::SearchWork;
+use find::{Find, Seek, Sought};
 use rows::{Column, Rows};
 
 use super::PagerView;
+use super::below::LOADING;
 
 /// How far from its place a record is looked for once its file has changed.
 const LOOKED_THROUGH: usize = 10_000;
@@ -33,12 +36,15 @@ const LOOKED_THROUGH: usize = 10_000;
 /// the cells from there on may be wrong.
 const OPEN_QUOTE: &str = " \u{26a0} open quote";
 
+/// What is said while a search goes on off the loop.
+pub(super) const SEARCHING: &str = "searching…";
+
 /// The records are counted from the header, which is record 0, and the rows
 /// from the one below it.
 pub struct Table {
     separator: u8,
     /// Each with the number of its first record.
-    chunks: Vec<(usize, Rows)>,
+    chunks: Vec<(usize, Arc<Rows>)>,
     records: usize,
     columns: Vec<Column>,
     header: Vec<String>,
@@ -53,7 +59,9 @@ pub struct Table {
     first_field: Cell<usize>,
     inside: Cell<usize>,
     lines_in_field: Cell<usize>,
-    find: Option<Find>,
+    find: Option<Arc<Find>>,
+    /// The search under way, once it is one for a worker.
+    seek: Option<Seek>,
     /// Why the table ends before the file does.
     ends: Option<String>,
 }
@@ -75,6 +83,7 @@ impl Table {
             inside: Cell::new(0),
             lines_in_field: Cell::new(0),
             find: None,
+            seek: None,
             ends: None,
         }
     }
@@ -89,7 +98,7 @@ impl Table {
         }
         let first = self.records;
         self.records += rows.len();
-        self.chunks.push((first, rows));
+        self.chunks.push((first, Arc::new(rows)));
         if first == 0 {
             self.header = self.fields(0).iter().map(str::to_owned).collect();
         }
@@ -121,6 +130,7 @@ impl Table {
     fn chunk_of(&self, record: usize) -> Option<(&Rows, usize)> {
         let after = self.chunks.partition_point(|(first, _)| *first <= record);
         let (first, rows) = self.chunks.get(after.checked_sub(1)?)?;
+        let rows: &Rows = rows;
         let record = record - first;
         (record < rows.len()).then_some((rows, record))
     }
@@ -147,11 +157,6 @@ impl Table {
         Some(rows.written(record))
     }
 
-    fn is_quoted(&self, record: usize) -> bool {
-        let row = record.checked_sub(1).and_then(|row| self.written(row));
-        row.is_some_and(|row| row.contains('"'))
-    }
-
     /// The reader's row as the file has it.
     pub fn row_as_written(&self) -> &str {
         self.written(self.row).unwrap_or_default()
@@ -162,7 +167,7 @@ impl Table {
         let rows = self.chunks.iter().map(|(_, rows)| rows.held());
         let header = self.header.iter().map(String::capacity);
         rows.sum::<usize>()
-            + self.chunks.capacity() * size_of::<(usize, Rows)>()
+            + self.chunks.capacity() * (size_of::<(usize, Arc<Rows>)>() + size_of::<Rows>())
             + self.columns.capacity() * size_of::<Column>()
             + self.header.capacity() * size_of::<String>()
             + header.sum::<usize>()
@@ -333,7 +338,77 @@ impl PagerView {
 
     /// Whether a search in the table goes on off the loop.
     pub fn is_searching_a_table(&self) -> bool {
-        false
+        self.table.as_ref().is_some_and(|t| t.seek.is_some())
+    }
+
+    /// End a search in the table that goes on off the loop. Whether there was
+    /// one.
+    pub fn stop_table_search(&mut self) -> bool {
+        let seek = self.table.as_mut().and_then(|table| table.seek.take());
+        seek.is_some()
+    }
+
+    /// What worker `id` is to do for the table's search, if that waits for one.
+    pub fn table_search_work(&mut self, id: u32) -> Option<SearchWork> {
+        self.table.as_mut()?.search_work(id)
+    }
+
+    /// Whether worker `id` looks for what the table's search is to go to.
+    pub fn is_sought_by(&self, id: u32) -> bool {
+        self.table.as_ref().is_some_and(|t| t.is_sought_by(id))
+    }
+
+    /// Take in what the table's worker `found`, a record and a field in it.
+    pub fn land_table_search(&mut self, found: Option<(usize, usize)>) {
+        self.unsay(SEARCHING);
+        let Some(table) = &mut self.table else { return };
+        if let Some((sought, backward)) = table.land_search(found)
+            && !self.settle_search(sought, backward)
+        {
+            self.flash = Some(self.nothing_found());
+        }
+    }
+
+    /// The table's worker is gone, and `why`.
+    pub fn table_search_failed(&mut self, why: String) {
+        self.stop_table_search();
+        self.flash = Some(why);
+    }
+
+    /// Whether a search that stands so has gone to a hit, a column's name once
+    /// all the rows are in, the first before the reader if `backward`. If more
+    /// are to come it goes on in those.
+    fn settle_search(&mut self, sought: Sought, backward: bool) -> bool {
+        let more = self.more_below();
+        let Some(table) = &mut self.table else {
+            return false;
+        };
+        let found = match sought {
+            Sought::Found => true,
+            Sought::GoesOn => {
+                self.stop_wanting();
+                return false;
+            }
+            Sought::Nowhere => !more && table.go_to_a_name(backward),
+        };
+        if found {
+            self.stop_wanting();
+        } else {
+            self.want_a_hit();
+        }
+        found
+    }
+
+    /// Look for what the search is for in the rows from `first_new` on, which
+    /// have just come.
+    pub(super) fn search_new_rows(&mut self, first_new: usize) {
+        let Some(table) = &mut self.table else { return };
+        let sought = table.seek_from(first_new);
+        if self.settle_search(sought, false) {
+            self.unsay(LOADING);
+        } else if sought == Sought::GoesOn || !self.more_below() {
+            self.flash = Some(self.nothing_found());
+        }
     }
 
     /// What the title counts.
@@ -346,33 +421,26 @@ impl PagerView {
 
     /// [`Self::commit_search`] in a table.
     pub(super) fn commit_table_search(&mut self, query: &str, backward: bool) -> bool {
-        let more = self.more_below();
         let Some(table) = &mut self.table else {
             return false;
         };
+        table.seek = None;
         table.find = None;
         if query.is_empty() {
             return true;
         }
-        table.find = Find::new(query, backward);
-        let found = table.go_to_hit(backward, true) || (!more && table.go_to_a_name(backward));
-        if found {
-            self.stop_wanting();
-        } else {
-            self.want_a_hit();
-        }
-        found
+        table.find = Find::new(query, backward).map(Arc::new);
+        let sought = table.seek(backward, true);
+        self.settle_search(sought, backward)
     }
 
     /// `n`, or `N` if `opposite`, in a table.
     pub fn repeat_table_search(&mut self, opposite: bool) {
-        let more = self.more_below();
         let Some(table) = &mut self.table else { return };
         let Some(find) = &table.find else { return };
         let backward = find.backward != opposite;
-        if table.go_to_hit(backward, false) || (!more && table.go_to_a_name(backward)) {
-            self.stop_wanting();
-        } else {
+        let sought = table.seek(backward, false);
+        if !self.settle_search(sought, backward) {
             self.flash = Some(self.nothing_found());
         }
     }

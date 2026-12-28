@@ -26,17 +26,17 @@ impl App {
         }
     }
 
-    /// What pager streams and files being read have brought, then what that
-    /// settles: the `y` that waited for the last of a file, and the views closed
-    /// since the last pass, with those a file still lands in, held to what
-    /// closed views may hold together.
+    /// What pager streams, files being read and long searches in tables have
+    /// brought, then what that settles: the `y` that waited for the last of a
+    /// file, and the views closed since the last pass, with those a file still
+    /// lands in, held to what closed views may hold together.
     fn land_pager_streams(
         &mut self,
         ctx: &mut RunCtx,
         terminal: &mut Tui,
         foreground_exec: &ForegroundExec,
     ) {
-        if self.drain_pager_stream() {
+        if self.drain_pager_stream() | self.settle_table_searches() {
             ctx.draw.mark(3);
         }
         let copies = self.land_due_copies();

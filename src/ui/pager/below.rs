@@ -13,7 +13,7 @@ use super::{DisplayOnly, PagerView, Search, VisualKind, VisualSelection};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a view has yet to get.
-const LOADING: &str = "the rest is still loading";
+pub(super) const LOADING: &str = "the rest is still loading";
 
 /// A view whose file a worker reads.
 #[derive(Debug, Clone)]
@@ -435,13 +435,9 @@ impl PagerView {
                 !more
             }
             Goal::Hit => {
-                let found = table.go_to_hit_from(first_new) || (!more && table.go_to_a_name(false));
-                if found {
-                    self.unsay(LOADING);
-                } else if !more {
-                    self.flash = Some(self.nothing_found());
-                }
-                found || !more
+                self.forget_what_is_wanted();
+                self.search_new_rows(first_new);
+                return;
             }
         };
         if there {
@@ -628,9 +624,11 @@ impl PagerView {
         self.take_the_outline_of(old);
     }
 
-    /// What a search that found nothing says.
+    /// What a search that found nothing says, or has yet to find something.
     pub fn nothing_found(&self) -> String {
-        if self.more_below() {
+        if self.is_searching_a_table() {
+            super::table::SEARCHING.to_owned()
+        } else if self.more_below() {
             format!("no matches so far: {LOADING}")
         } else if self.has_more_to_come_above() {
             format!("no matches so far: {LOADING_ABOVE}")

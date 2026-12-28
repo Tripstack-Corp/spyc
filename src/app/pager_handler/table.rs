@@ -7,7 +7,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, Wake};
 use crate::ui::pager::PagerView;
 use crate::ui::pager::table::Table;
 use crate::ui::pager::table::rows::is_table_path;
@@ -16,13 +16,57 @@ const SELECTS_TEXT: &str = "a table has no lines to select: m shows the file as 
 const MARKS_TEXT: &str = "a table marks no whitespace: m shows the file as written";
 const WRAPS_TEXT: &str = "a table wraps no lines: m shows the file as written";
 
-/// What a long search in a table came to.
-pub struct TableFound;
+/// What worker `id` came to, which went on with a long search in a table.
+pub struct TableFound {
+    id: u32,
+    /// The record and the field in it, or why there is no answer.
+    found: Result<Option<(usize, usize)>, String>,
+}
 
 impl App {
-    /// Take what the long searches in tables found, and start those that wait.
+    /// Take what the long searches in tables found to their views, and start a
+    /// worker for each that waits for one. Whether the screen changed. The
+    /// answer to a search that has ended, by a key or with its view, is dropped.
     pub(crate) fn settle_table_searches(&mut self) -> bool {
-        false
+        let mut changed = false;
+        for TableFound { id, found } in self.runtime.table_finds.drain() {
+            self.view.each_pager(|view| {
+                if view.is_sought_by(id) {
+                    match &found {
+                        Ok(found) => view.land_table_search(*found),
+                        Err(why) => view.table_search_failed(why.clone()),
+                    }
+                    changed = true;
+                }
+            });
+        }
+        let mut next = self.runtime.next_stream_id;
+        let mut work = Vec::new();
+        self.view.each_pager(|view| {
+            if let Some(search) = view.table_search_work(next) {
+                work.push((next, search));
+                next = next.wrapping_add(1);
+            }
+        });
+        self.runtime.next_stream_id = next;
+        for (id, search) in work {
+            let wake = self.runtime.pane_wake_tx.clone();
+            let results = self.runtime.table_finds.sender(wake, Wake::PagerStream);
+            let cooking = self.start_cooking();
+            crate::app::landing::spawn_worker(
+                results,
+                move || {
+                    let _cooking = cooking;
+                    let found = Ok(search.run());
+                    TableFound { id, found }
+                },
+                move |message| TableFound {
+                    id,
+                    found: Err(format!("the search stopped: {message}")),
+                },
+            );
+        }
+        changed
     }
 
     /// The keys a table has of its own. `None` for one that does here what it
