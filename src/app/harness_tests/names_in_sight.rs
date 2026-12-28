@@ -406,6 +406,24 @@ fn a_column_read_again_before_the_move_lands_lists_it_once() {
     });
 }
 
+/// The list has a file by the new name still, which went since it was read.
+#[test]
+fn a_move_to_the_name_of_one_that_went_is_listed_once() {
+    with_work(|app, work| {
+        let [notes, new] = ["notes", "new"].map(|name| work.join(name));
+        write(&notes, "mine");
+        write(&new, "theirs");
+        app.open_second_commander_at(work);
+        app.state.col_mut(Side::Right).picks.insert(&notes);
+        focus(app, Side::Left);
+        std::fs::remove_file(&new).unwrap();
+        said(app, ('M', &notes, "new"));
+        let col = app.state.col(Side::Right);
+        assert_eq!(col.picks.sorted(), std::slice::from_ref(&new));
+        assert_eq!(col.rows.iter().filter(|row| row.path == new).count(), 1);
+    });
+}
+
 /// Git still has it by its old name.
 #[cfg(target_os = "macos")]
 #[test]
