@@ -457,7 +457,9 @@ mod tests {
         rows.extend(splitter.finish());
         let late = rows.split_off(1 + dice.below(rows.len()));
         let mut table = Table::new(b',');
-        rows.into_iter().for_each(|rows| table.append(rows));
+        for rows in rows {
+            table.append(rows);
+        }
         (table, late)
     }
 
@@ -506,8 +508,10 @@ mod tests {
             let mut dice = Dice(seed);
             let text = text(&mut dice);
             for query in ["@", ", @\"", "rare, @", "none"] {
-                let (mut table, mut late) = table(&text, &mut dice);
-                late.drain(..).for_each(|rows| table.append(rows));
+                let (mut table, late) = table(&text, &mut dice);
+                for rows in late {
+                    table.append(rows);
+                }
                 let hits = all_hits(&table, query);
                 for backward in [false, true] {
                     table.find = Find::new(query, backward).map(Arc::new);

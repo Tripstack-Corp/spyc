@@ -334,32 +334,25 @@ fn a_table_that_closes_ends_its_search() {
     });
 }
 
-/// Every worker started so far has landed its answer, `count` of them.
-fn answers_are_in(app: &mut App, count: usize) {
-    while app.runtime.table_finds.len() < count {
-        app.runtime.table_finds.wait_for_one();
-    }
-}
-
 /// The answer to a search that another took the place of moves no one, whether
-/// it lands before the other's or with it.
+/// it lands before the other has a worker or after.
 #[test]
 fn an_old_searchs_answer_never_moves_the_new_one() {
     with_a_long_table(|app| {
-        for together in [false, true] {
+        for late in [false, true] {
+            let id = app.runtime.next_stream_id;
             press(app, "g0/\"\n");
             app.settle_table_searches();
-            if !together {
-                answers_are_in(app, 1);
-            }
+            app.runtime.table_finds.wait_for_one();
             press(app, "/t, first\"\n");
             assert_eq!(said(app), "searching…");
-            if together {
-                app.settle_table_searches();
-                answers_are_in(app, 2);
+            app.settle_table_searches();
+            if late {
+                let found = Ok(Some((LONG + 1, 1)));
+                app.runtime.table_finds.land(TableFound { id, found });
             }
             finish_searches(app);
-            assert_eq!((said(app), cell(app)), ("no matches", (0, 0)), "{together}");
+            assert_eq!((said(app), cell(app)), ("no matches", (0, 0)), "{late}");
         }
     });
 }
@@ -389,7 +382,7 @@ fn a_key_that_leaves_the_table_ends_its_search() {
             press(app, "/\"\n");
             app.settle_table_searches();
             press(app, keys);
-            answers_are_in(app, 1);
+            app.runtime.table_finds.wait_for_one();
             assert!(
                 !app.settle_table_searches(),
                 "{keys:?} leaves it unanswered"
@@ -423,32 +416,28 @@ fn the_wheel_takes_the_reader_from_a_search() {
 /// file's place the old rows stay and it is gone to.
 #[test]
 fn a_preview_read_again_drops_its_search() {
-    let grown = |text: &str| Some(format!("{text}9,\"more \"\"\"\n"));
-    let shrunk = |_: &str| Some("id,name\n1,a\n2,b\n".to_owned());
-    let folder = |_: &str| None;
-    let cases: [(&str, &dyn Fn(&str) -> Option<String>); 3] =
-        [("grown", &grown), ("shrunk", &shrunk), ("folder", &folder)];
-    for (what, change) in cases {
+    for (what, wanted) in [("grown", (3, 0)), ("shrunk", (1, 0)), ("folder", (LONG, 1))] {
         with_a_long_table(|app| {
             let path = pager(app).source_path.clone().unwrap();
             press(app, "jjj/\"\n");
             app.view.project_mut().right_pager = app.view.project_mut().pager.take();
             app.settle_table_searches();
-            answers_are_in(app, 1);
-            if let Some(text) = change(&std::fs::read_to_string(&path).unwrap()) {
-                std::fs::write(&path, text).unwrap();
-            } else {
-                std::fs::remove_file(&path).unwrap();
-                std::fs::create_dir(&path).unwrap();
+            app.runtime.table_finds.wait_for_one();
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            match what {
+                "grown" => std::fs::write(&path, text + "9,\"more \"\"\"\n"),
+                "shrunk" => std::fs::write(&path, "id,name\n1,a\n2,b\n"),
+                _ => std::fs::create_dir(&path),
             }
+            .unwrap();
             app.kick_preview_reload();
             app.runtime.preview.landed.wait_for_one();
             assert!(app.apply_preview_reloads());
             app.settle_table_searches();
             let view = app.view.project().right_pager.as_ref().unwrap();
             let at = view.table.as_ref().unwrap().cell();
-            let wanted = [("grown", (3, 0)), ("shrunk", (1, 0)), ("folder", (LONG, 1))];
-            assert!(wanted.contains(&(what, at)), "{what}: {at:?}");
+            assert_eq!(at, wanted, "{what}");
             assert!(!view.is_searching_a_table(), "{what}");
             assert_ne!(view.flash.as_deref(), Some("searching…"), "{what}");
         });
