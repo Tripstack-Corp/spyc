@@ -241,15 +241,15 @@ fn fade_after_sets_how_many_presses() {
     });
 }
 
-/// A setting outside what `[ui]` allows fails the file, as any bad value does.
+/// A setting outside what `[ui]` allows is a mistake, which is said.
 #[test]
-fn a_bad_ui_value_is_a_config_error() {
+fn a_bad_ui_value_is_said() {
     let tmp = tempfile::tempdir().unwrap();
     for bad in ["menu_hints = \"sometimes\"", "menu_hints_fade_after = 0"] {
         let rc = tmp.path().join("rc.toml");
         std::fs::write(&rc, format!("[ui]\n{bad}\n")).unwrap();
         assert!(
-            crate::config::Config::load_from_allowing_unknown(&[Some(&rc)]).is_err(),
+            crate::config::Config::load_from(&[Some(&rc)]).is_err(),
             "{bad} loads"
         );
     }

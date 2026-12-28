@@ -1,5 +1,6 @@
 //! How a config file with a problem loads. A key this spyc doesn't know
-//! (#821) is skipped and named in a warning, and the rest of its file loads.
+//! (#821), a value it can't read and a `keymap` line that doesn't parse (#2782)
+//! are skipped and named in a warning, and the rest of the file loads.
 //! A repo rc that can't load at all (#827) is skipped whole, with a warning,
 //! and the user's own `~/.spycrc.toml` still applies.
 
@@ -120,14 +121,16 @@ fn many_unknown_keys_name_the_first_few_and_count_the_rest() {
     assert!(!warning.contains("`pager.d`"), "{warning}");
 }
 
-/// Only an unknown key is skipped: a file that isn't TOML, or a known key with
-/// a value of the wrong type, still fails, as a typo in a value always has.
+/// Text that isn't TOML has no settings to tell apart, so none of it applies. Nor does
+/// the file of a user whose `agent_hud` can't be told: the strip would show for one who
+/// mistyped `off`.
 #[test]
-fn a_syntax_error_or_a_wrong_type_still_fails_the_file() {
+fn a_syntax_error_or_an_agent_hud_that_is_no_mode_still_fails_the_file() {
     let tmp = tempfile::tempdir().unwrap();
-    for body in ["[pager\n", "[pager]\ntab_width = \"four\"\n"] {
+    for body in ["[pager\n", "[pane]\nagent_hud = \"of\"\n"] {
         let rc = write(tmp.path(), "rc.toml", body);
-        assert!(Config::load_from(&[Some(&rc)]).is_err(), "{body:?}");
+        let loaded = Config::load_layered(Some(&rc), &tmp.path().join("none"));
+        assert!(loaded.is_err(), "{body:?}");
     }
 }
 
@@ -297,10 +300,8 @@ fn the_default_template_names_no_unknown_key() {
     assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
 }
 
-/// A repo rc that can't load, for any reason, is skipped whole: the user's own
-/// `~/.spycrc.toml` applies, nothing of the repo rc does, not even the
-/// `[colors]` the merge takes in before it reaches a bad `keymap` line, and a
-/// warning names it.
+/// A repo rc that can't load is skipped whole: the user's own `~/.spycrc.toml`
+/// applies, nothing of the repo rc does, and a warning names it.
 #[test]
 fn a_repo_rc_that_cannot_load_is_skipped_whole_and_the_users_own_settings_apply() {
     let tmp = tempfile::tempdir().unwrap();
@@ -308,9 +309,7 @@ fn a_repo_rc_that_cannot_load_is_skipped_whole_and_the_users_own_settings_apply(
     write(&home, ".spycrc.toml", "[pager]\ntab_width = 8\n");
     for (why, broken) in [
         ("not-toml", "[layout\n"),
-        ("wrong-type", "[mouse]\nscroll_lines = \"many\"\n"),
-        ("missing-required-key", "[[scan.patterns]]\nname = \"a\"\n"),
-        ("bad-keymap-line", "keymap = [\"map z no_such_action\"]\n"),
+        ("a-key-twice", "[pager]\ntab_width = 1\ntab_width = 1\n"),
     ] {
         let repo = tmp.path().join(why);
         write(

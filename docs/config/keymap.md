@@ -40,10 +40,9 @@ starts the harpoon keys, and `z` empties the inventory.
 (`<F2>`). You can't bind a chord, two or more keys in a row, here or with
 `spyc.map` in `init.lua`.
 
-If spyc can't read a line in one of your own files, it loads none of your
-settings, not only that line: see [Which setting
-wins](projects.md#which-setting-wins). A message names the line, counting from
-0, so `keymap[2]` is the third.
+If spyc can't read a line, it leaves that one out and keeps the others. A
+message names it by the file and its line there, and says what is wrong:
+`~/.spycrc.toml:12: keymap line skipped`.
 
 When two lines bind one key, the later line wins. So a `map` after an `unmap`
 binds the key again.

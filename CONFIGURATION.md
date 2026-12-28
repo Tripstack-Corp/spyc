@@ -20,7 +20,7 @@ the `#` away and edit the value. Two things to watch:
 
 - If the `[section]` line above it has a `#` too, such as `# [prompts]`, take that away as well.
 - Move `keymap` to the top of the file, above the first `[section]`. Lower down it does
-  nothing, or is a mistake that costs you the whole file.
+  nothing.
 
 A few settings have no line there. This page has those too.
 
@@ -83,14 +83,20 @@ only once you approve that list. The rest of a repo's file counts, such as its c
 
 - **A setting spyc doesn't know** is skipped, and the rest applies. A `config:` message names the
   file and the setting, such as `pager.scrollback_lines`.
-- **A `regex` that doesn't work or a bad entry in `[remote.hosts]`** costs you only that entry, and
-  spyc warns you. A colour it can't read is skipped without a word.
-- **Most other mistakes** cost you the whole file. For instance the file isn't TOML, a value has
-  the wrong type, or a `[[scan.patterns]]` has no `regex`.
+- **A mistake in one place** costs you only that. It can be a `keymap` line spyc can't read, a
+  value of the wrong type, or a `[[scan.patterns]]` with no `regex` or one that doesn't work. The
+  rest of the file applies. A `config:` message names the file and mostly the line too, such as
+  `~/.spycrc.toml:12: keymap line skipped`. With more than three mistakes, it counts the others.
+  Only a colour spyc can't read is skipped without a word.
+- **A mistake in your startup tabs** costs you all the tabs in that file, so that `^a 2` never goes
+  to another tab than you meant. The file's other settings apply.
+- **A file that isn't TOML** is no use to spyc at all: a quote or a `]` is missing, say, or one
+  setting is there twice.
   - In a repo's file, you get a `config:` warning, and your own settings apply without it.
   - In your own file, spyc starts with its defaults and says `config error`. If it was already
-    running, it keeps the settings it had. When it starts, one setting still counts, if the file is
-    valid TOML: `agent_hud`.
+    running, it keeps the settings it had.
+- **An `agent_hud` that is no mode**, in a file of your own, counts as such a file. The strip would
+  otherwise show if you mistyped `off`.
 
 If an older spyc also reads the file, it may refuse it because of a setting it doesn't know. Put a
 `#` before that setting.
@@ -272,9 +278,8 @@ asks again. A changed `label` doesn't count. `:startup-tabs` shows your answer, 
 Control characters show as codes. If a command is over 120 characters, or the list is too long
 for the screen, the pop-up says how much it hides. Then read the file before you press `y`.
 
-If a repo's list has both forms, 10 tabs or an empty `command`, you get a warning, and none of its
-tabs open. A tab with no `command` line [costs the whole file](#if-a-file-has-a-mistake). In your
-own files, each of these does.
+If a list has both forms, 10 tabs, or a tab with no `command` or an `agent` spyc doesn't know, you
+get a warning, and none of its tabs open.
 
 ### An agent started by another command
 

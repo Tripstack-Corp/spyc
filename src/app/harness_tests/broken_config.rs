@@ -41,7 +41,7 @@ fn problem(app: &mut App) -> String {
 
 /// A project's own file that stops being TOML keeps the config it gave, its
 /// name and its mode among it, and says what is wrong; so does one that is
-/// TOML again with another value wrong. The next whole one counts.
+/// TOML again with a mode there is none of. The next whole one counts.
 #[test]
 fn a_projects_own_broken_file_keeps_the_config_it_gave() {
     with_three(|t| {
@@ -59,7 +59,7 @@ fn a_projects_own_broken_file_keeps_the_config_it_gave() {
             kept(&t.app, "premise");
             for (body, when) in [
                 ("[pane\nagent_hud = \"off\"\n", "not TOML"),
-                ("[pane]\nagent_hud = \"off\"\njars = 3\n", "a value wrong"),
+                ("[pane]\nagent_hud = \"of\"\n", "no mode there is"),
             ] {
                 own(body);
                 t.app.reload_config();
@@ -156,7 +156,7 @@ fn what_was_said_holds_once_a_file_broken_at_launch_is_whole() {
 fn what_was_said_over_a_broken_file_holds_once_it_is_mended() {
     with_three(|t| {
         home_says(t, &hud("compact"));
-        home_says(t, "[pane]\nagent_hud = \"off\"\njars = 3\n");
+        home_says(t, "[pane]\nagent_hud = \"of\"\n");
         assert_eq!(modes(&t.app), [COMPACT; 2], "premise");
         t.app.dispatch_command("agent hud full");
         home_says(t, &hud("off"));
@@ -333,7 +333,7 @@ fn what_was_said_over_a_file_of_its_own_broken_at_launch() {
             with_config(t, |t, config| {
                 let x = t.x_home.clone();
                 std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
-                project_file(config, "ex", &x, "[pane]\njars = 3\n");
+                project_file(config, "ex", &x, "[pane]\nagent_hud = 3\n");
                 t.app.state.projects[0].config = crate::app::bootstrap::launch_config(&x).0;
                 assert_eq!(modes(&t.app)[0], COMPACT, "premise");
                 t.app.dispatch_command("agent hud off");

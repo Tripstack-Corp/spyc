@@ -1,0 +1,198 @@
+//! What stands of a config file with a mistake in it: all but the smallest thing that has
+//! the mistake, which is named by its line.
+//!
+//! That is a setting, an entry of a list (whole: a scan pattern without its `regex` means
+//! nothing) or a `keymap` line. Two mistakes cost more, as the rest wouldn't be clear:
+//!
+//! - One in the startup tabs costs them all: without one tab, `^a 2` is another's.
+//! - A text that isn't TOML has no settings to tell apart, so the file fails.
+
+use serde::Deserialize as _;
+use toml::de::{DeTable, DeValue, Error};
+use toml::{Spanned, Table, Value};
+
+use super::super::{FileConfig, dsl};
+use super::key_path;
+use crate::keymap::user::UserBinding;
+
+/// A file's tables, with what was wrong in it left out.
+#[derive(Debug)]
+pub(super) struct Parsed {
+    pub(super) file: FileConfig,
+    /// [`FileConfig::keymap`], parsed.
+    pub(super) bindings: Vec<UserBinding>,
+    /// The path of each key this spyc doesn't know, which is skipped too.
+    pub(super) unknown: Vec<String>,
+    /// By line.
+    pub(super) mistakes: Vec<Mistake>,
+}
+
+/// What was left out, and why.
+#[derive(Debug)]
+pub(super) struct Mistake {
+    /// From 1, or 0 when it can't be told.
+    pub(super) line: usize,
+    /// `pager.tab_width`, `scan.patterns[1]`.
+    pub(super) at: String,
+    pub(super) why: String,
+}
+
+impl Mistake {
+    /// Why, made safe to show: it quotes the file.
+    pub(super) fn why(&self) -> String {
+        spyc_jar::clean::shown(&self.why, 160)
+    }
+
+    /// It as a warning says it.
+    pub(super) fn said(&self) -> String {
+        let why = self.why();
+        if self.at.starts_with("keymap[") {
+            return format!("keymap line skipped: {why}");
+        }
+        let at = spyc_jar::clean::shown_name(&self.at);
+        format!("`{at}` skipped: {why}")
+    }
+}
+
+/// `text`'s settings. An error is its not being TOML.
+pub(super) fn parse(text: &str) -> Result<Parsed, Error> {
+    let mut mistakes = Vec::new();
+    let (mut file, unknown) = match whole(toml::Deserializer::parse(text)?) {
+        Ok(all) => all,
+        Err(_) => whole(Value::Table(without_mistakes(text, &mut mistakes)?))?,
+    };
+    let mut bindings = Vec::new();
+    for (nth, line) in std::mem::take(&mut file.keymap).iter().enumerate() {
+        match dsl::parse(line) {
+            Ok(binding) => bindings.extend(binding),
+            Err(why) => mistakes.push(Mistake {
+                line: DeTable::parse(text).map_or(0, |doc| keymap_line(text, doc.get_ref(), nth)),
+                at: format!("keymap[{nth}]"),
+                why,
+            }),
+        }
+    }
+    mistakes.sort_by_key(|mistake| mistake.line);
+    Ok(Parsed {
+        file,
+        bindings,
+        unknown,
+        mistakes,
+    })
+}
+
+/// Every table of a file, and the path of each key in it this spyc doesn't know.
+fn whole<'de>(
+    from: impl serde::Deserializer<'de, Error = Error>,
+) -> Result<(FileConfig, Vec<String>), Error> {
+    let mut unknown = Vec::new();
+    let file = serde_ignored::deserialize(from, |path| unknown.push(key_path(&path)))?;
+    Ok((file, unknown))
+}
+
+/// `text` without what can't be read as the setting it is.
+fn without_mistakes(text: &str, mistakes: &mut Vec<Mistake>) -> Result<Table, Error> {
+    let doc = DeTable::parse(text)?;
+    let mut left_out = Vec::new();
+    let kept = sound(&[], text.parse()?, &mut left_out);
+    mistakes.extend(left_out.into_iter().map(|(path, nth, why)| {
+        let at = nth.map_or_else(|| path.join("."), |n| format!("{}[{n}]", path.join(".")));
+        let line = line_of(text, doc.get_ref(), &path, nth);
+        Mistake { line, at, why }
+    }));
+    Ok(kept)
+}
+
+/// The path of a key, and which of its list's entries, if one of them is meant.
+type LeftOut = (Vec<String>, Option<usize>, String);
+
+/// The keys of `table`, which is at `path`, that can be read, each with as much of it as
+/// can be.
+fn sound(path: &[String], table: Table, left_out: &mut Vec<LeftOut>) -> Table {
+    let mut kept = Table::new();
+    for (key, value) in table {
+        let mut at = path.to_vec();
+        at.push(key.clone());
+        let why = match reads(&at, value.clone()) {
+            Ok(()) => {
+                kept.insert(key, value);
+                continue;
+            }
+            Err(e) => e.message().to_string(),
+        };
+        match value {
+            Value::Table(within) if reads(&at, Value::Table(Table::new())).is_ok() => {
+                kept.insert(key, Value::Table(sound(&at, within, left_out)));
+            }
+            Value::Array(list) if !are_startup_tabs(&at) && reads(&at, list_of(None)).is_ok() => {
+                let mut entries = Vec::new();
+                for (nth, entry) in list.into_iter().enumerate() {
+                    match reads(&at, list_of(Some(entry.clone()))) {
+                        Ok(()) => entries.push(entry),
+                        Err(e) => left_out.push((at.clone(), Some(nth), e.message().to_string())),
+                    }
+                }
+                kept.insert(key, Value::Array(entries));
+            }
+            _ => left_out.push((at, None, why)),
+        }
+    }
+    kept
+}
+
+fn list_of(entry: Option<Value>) -> Value {
+    Value::Array(entry.into_iter().collect())
+}
+
+fn are_startup_tabs(path: &[String]) -> bool {
+    matches!(path, [pane, tabs] if pane == "pane" && (tabs == "tabs" || tabs == "tab"))
+}
+
+/// Whether a file with nothing but `value` at `path` can be read.
+fn reads(path: &[String], value: Value) -> Result<(), Error> {
+    let nested = (path.iter().rev()).fold(value, |within, key| {
+        Value::Table(Table::from_iter([(key.clone(), within)]))
+    });
+    FileConfig::deserialize(nested).map(drop)
+}
+
+/// The line of the key at `path` in `doc`, or of the `nth` entry of the list there.
+fn line_of(text: &str, doc: &DeTable<'_>, path: &[String], nth: Option<usize>) -> usize {
+    let Some((key, above)) = path.split_last() else {
+        return 0;
+    };
+    let mut table = doc;
+    for name in above {
+        let Some(DeValue::Table(within)) = table.get(name.as_str()).map(Spanned::get_ref) else {
+            return 0;
+        };
+        table = within;
+    }
+    let Some((key, value)) = table.get_key_value(key.as_str()) else {
+        return 0;
+    };
+    let entry = match (value.get_ref(), nth) {
+        (DeValue::Array(list), Some(nth)) => list.get(nth),
+        _ => None,
+    };
+    line_at(text, entry.map_or_else(|| key.span(), Spanned::span).start)
+}
+
+/// The line of the `nth` text of `keymap`'s list: an entry that is something else was
+/// left out before.
+fn keymap_line(text: &str, doc: &DeTable<'_>, nth: usize) -> usize {
+    let Some(DeValue::Array(list)) = doc.get("keymap").map(Spanned::get_ref) else {
+        return 0;
+    };
+    let mut texts = list
+        .iter()
+        .filter(|entry| matches!(entry.get_ref(), DeValue::String(_)));
+    texts
+        .nth(nth)
+        .map_or(0, |entry| line_at(text, entry.span().start))
+}
+
+fn line_at(text: &str, at: usize) -> usize {
+    let before = text.as_bytes().iter().take(at);
+    before.filter(|byte| **byte == b'\n').count() + 1
+}

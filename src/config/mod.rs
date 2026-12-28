@@ -413,7 +413,7 @@ struct FilePane {
     #[serde(default)]
     tabs: Option<Vec<String>>,
     /// Table startup-tabs form: `[[pane.tab]]` with per-tab cwd/label.
-    /// Mutually exclusive with `tabs` within one file (hard error).
+    /// Mutually exclusive with `tabs` within one file (a file with both opens none).
     #[serde(default)]
     tab: Option<Vec<FilePaneTab>>,
 }

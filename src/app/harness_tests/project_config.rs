@@ -205,7 +205,7 @@ fn a_re_home_reads_its_file_at_the_next_settle() {
 fn a_failed_read_is_not_repeated() {
     with_three(|t| {
         with_config(t, |t, config| {
-            w_with_file(t, config, "[layout]\nstatus_position = 1\n");
+            w_with_file(t, config, "[pane]\nagent_hud = 1\n");
             let app = &mut t.app;
             leader(app, 'P');
             assert!(app.settle_project_configs());
@@ -370,7 +370,7 @@ fn a_moved_project_out_of_view_names_its_problem() {
         with_config(t, |t, config| {
             let w_home = t.home.parent().unwrap().join("wproj");
             std::fs::create_dir_all(&w_home).unwrap();
-            project_file(config, "work", &w_home, "[layout]\nstatus_position = 1\n");
+            project_file(config, "work", &w_home, "[pane]\nagent_hud = 1\n");
             let (app, y) = (&mut t.app, t.y);
             app.as_project(y, |app| {
                 let inputs = app.state.active_project().config_inputs();

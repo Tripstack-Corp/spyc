@@ -1,7 +1,7 @@
 //! #2728: a model of the agent strip's mode in two projects, each with a file
 //! of its own, beside one home file. The files are written whole, gone, not
-//! TOML or with a value wrong, and `:agent hud` is said, in an order a seed
-//! gives; the newest word is the one each project shows.
+//! TOML, with a wrong mode or with another value wrong, and `:agent hud` is said,
+//! in an order a seed gives; the newest word is the one each project shows.
 
 use super::broken_config::{hud, modes};
 use super::project_config::{project_file, with_config};
@@ -15,8 +15,10 @@ type Hud = Option<AgentHudMode>;
 enum Holds {
     Gone,
     Mode(Hud),
-    /// TOML with a wrong value, and a mode that can be told.
+    /// Another of its values is wrong, which costs that one alone.
     WrongValue(Hud),
+    /// Its mode is wrong.
+    NoMode,
     NotToml,
 }
 
@@ -34,12 +36,13 @@ impl Holds {
             Self::Gone => None,
             Self::Mode(m) => Some(mode(m)),
             Self::WrongValue(m) => Some(format!("{}jars = 3\n", mode(m))),
+            Self::NoMode => Some("[pane]\nagent_hud = 3\n".into()),
             Self::NotToml => Some("[pane\n".into()),
         }
     }
     const fn named(self) -> Hud {
         match self {
-            Self::Mode(m) => m,
+            Self::Mode(m) | Self::WrongValue(m) => m,
             _ => None,
         }
     }
@@ -59,7 +62,8 @@ impl Rng {
         match self.below(8) {
             0 => Holds::Gone,
             1 => Holds::WrongValue(m),
-            2 | 3 => Holds::NotToml,
+            2 => Holds::NotToml,
+            3 => Holds::NoMode,
             _ => Holds::Mode(m),
         }
     }
@@ -85,8 +89,8 @@ struct Model {
 
 impl Model {
     fn reads(&mut self, home: Holds, own: Holds) {
-        let bad_home = matches!(home, Holds::NotToml | Holds::WrongValue(_));
-        let bad_own = matches!(own, Holds::WrongValue(_)) || own == Holds::NotToml && self.has_own;
+        let bad_home = matches!(home, Holds::NotToml | Holds::NoMode);
+        let bad_own = own == Holds::NoMode || own == Holds::NotToml && self.has_own;
         self.home_failed = bad_home;
         if !bad_home {
             self.edited |= !self.home_said_in_doubt && home.named() != self.home;
@@ -105,7 +109,7 @@ impl Model {
         *self = Self {
             shows: self.shows,
             whole: now,
-            has_own: matches!(own, Holds::Mode(_)),
+            has_own: matches!(own, Holds::Mode(_) | Holds::WrongValue(_)),
             home: self.home,
             ..Self::default()
         };

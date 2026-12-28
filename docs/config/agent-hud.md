@@ -36,11 +36,11 @@ old, and a plan window resets.
 `"full"` named in a file or with `:agent hud` is not the same as the default:
 it leaves the agent six rows, not 14, and shows in a narrow pane too.
 
-If a file of yours can't be loaded, spyc starts on the built-in defaults, but
-still takes the file's `agent_hud`, so a strip turned off stays off. It can't
-where the file isn't valid TOML. While spyc runs, a file with a mistake in it
-changes nothing: each project keeps the mode it had and one you open meanwhile
-takes the same. What you say with `:agent hud` meanwhile holds once the mistake
+A file of yours can't be loaded if it isn't valid TOML or its `agent_hud` is no
+mode. spyc then starts on the built-in defaults, but still takes the `agent_hud`
+of your other file, so a strip turned off there stays off. While spyc runs, such
+a file changes nothing: each project keeps the mode it had and one you open
+meanwhile takes the same. What you say with `:agent hud` meanwhile holds once the mistake
 is mended, even if the mended file names another mode. If `~/.spycrc.toml` itself
 has no mistake, an edit of its `agent_hud` after you said it still counts. A
 project you closed and open again follows such an edit, as the open ones do.
