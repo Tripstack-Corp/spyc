@@ -2,6 +2,8 @@
 //! directory, the lines at the head of a menu, and the pop-up a click on the
 //! mark opens. Each test reads the screen and gives the app keys and clicks.
 
+mod in_between;
+
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -274,18 +276,22 @@ fn a_files_menu_starts_with_who_claimed_it() {
     });
 }
 
-/// A narrow box never wraps a line: the long name is cut and all is on one.
+/// A narrow box never wraps a line: the long name is cut, and in a narrower one
+/// the times go.
 #[test]
 fn a_long_name_is_cut_and_never_wrapped() {
     files(|t| {
         three(t);
         call(t, 1, "a_campaign_with_a_long_name");
-        t.app.view.term_size = (44, 40);
-        let head = menu_head(t);
-        assert_eq!(head.len(), 6, "{head:?}");
-        let lines = head[2..5].concat();
-        assert!(!lines.contains("a_campaign_with_a_long_name"), "{head:?}");
-        assert!(lines.contains("merging · 3 min ago"), "{head:?}");
+        for (w, line) in [
+            (50, "│    ^a 2  a_campaign_w…   merging · 3 min ago   │"),
+            (44, "│    ^a 2  a_campaign_with_a_lo…   merging │"),
+        ] {
+            t.app.view.term_size = (w, 40);
+            let head = menu_head(t);
+            assert_eq!(head.len(), 6, "{head:?}");
+            assert_eq!(head[3], line);
+        }
     });
 }
 
@@ -313,18 +319,24 @@ fn a_directorys_menu_says_what_is_claimed_inside() {
         made(t, "editing", 3 * WEEK);
         go(t, &home);
         on(t, "src");
-        t.app.view.term_size = (200, 40);
-        let head = menu_head(t).join("\n");
-        for line in [
-            "│ Claimed inside by:",
-            "^a 1  claude   3 files, 1 folder · editing · 2 h ago",
-            "a.rs, b.rs, deep/ and 1 more",
-            "^a 2  codex    1 file · editing · 3 weeks ago",
-            "feat-tree/src/a.rs",
-        ] {
-            assert!(head.contains(line), "{line:?} in\n{head}");
+        for w in [60, 100, 200] {
+            t.app.view.term_size = (w, 40);
+            let head = menu_head(t);
+            println!("{w} columns:\n{}", popup(t).join("\n"));
+            let starts = [
+                "│ Claimed inside by:",
+                "│    ^a 1  claude   3 files, 1 folder · editing · 2 h ago",
+                "│          a.rs, b.rs, deep/ and 1 more",
+                "│    ^a 2  codex    1 file · editing · 3 weeks ago",
+                "│          ",
+                "│ ─",
+            ];
+            assert_eq!(head.len(), 1 + starts.len(), "{w}: {head:?}");
+            for (row, start) in head[1..].iter().zip(starts) {
+                assert!(row.starts_with(start), "{w}: {start:?} in {row:?}");
+            }
+            assert!(head[5].contains("feat-tree/src/a.rs"), "{w}: {head:?}");
         }
-        assert!(!head.contains("Claimed by:"), "{head}");
         claims(t, 0, 1, &["src"]);
         let both = menu_head(t).join("\n");
         let (on, inside) = (both.find("Claimed by:"), both.find("Claimed inside by:"));
