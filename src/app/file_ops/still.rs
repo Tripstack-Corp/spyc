@@ -158,6 +158,13 @@ fn does(key: &KeyEvent, view: View, chord: &Resolver, keymap: &UserKeymap) -> Do
     }
     let mut chord = chord.clone();
     match chord.feed(*key, keymap) {
+        // It opens only over the list.
+        ResolverOutcome::Action(Action::PickPatternPrompt)
+        | ResolverOutcome::User(BoundAction::Plain(Action::PickPatternPrompt))
+            if view != View::Dir =>
+        {
+            Does::Else
+        }
         ResolverOutcome::Action(action) | ResolverOutcome::User(BoundAction::Plain(action)) => {
             does_action(&action)
         }
@@ -512,11 +519,7 @@ mod tests {
             (Does::AsksWhereTo, inventory, "M"),
             // The first is `Space`.
             (Does::BeginsMore, list, "  ! + / : ; = F J O T c ^a ^d ^w"),
-            (
-                Does::BeginsMore,
-                inventory,
-                "! + / : ; = F J O T c ^a ^d ^w",
-            ),
+            (Does::BeginsMore, inventory, "! + / : ; = F J O c ^a ^d ^w"),
             (Does::BeginsMore, graveyard, "^a ^w"),
             // All else there throws away, or does nothing.
             (Does::Else, graveyard, "? F(1) F(10) ^\\"),
