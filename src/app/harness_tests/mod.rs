@@ -639,6 +639,7 @@ mod names_in_sight;
 mod never_twice;
 mod no_colour;
 mod no_threads;
+mod other_case;
 mod outline_panel;
 mod pager_click_away;
 mod pager_resize;
