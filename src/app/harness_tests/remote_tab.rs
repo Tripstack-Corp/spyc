@@ -88,6 +88,16 @@ impl Scene {
         Self::set_up(name, &setup)
     }
 
+    /// A scene whose host's login shell runs `~/start-up` before each command.
+    fn with_a_start_up_file(name: &'static str) -> Option<Self> {
+        let start_up = true;
+        let setup = Setup {
+            start_up,
+            ..Setup::default()
+        };
+        Self::set_up(name, &setup)
+    }
+
     fn set_up(name: &'static str, setup: &Setup) -> Option<Self> {
         Some(Self {
             ssh: SshHost::start_set_up(setup)?,

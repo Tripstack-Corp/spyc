@@ -401,7 +401,7 @@ type Press<'a> = &'a dyn Fn(&mut App);
 /// each key: no file is ever shown under another's name.
 #[test]
 fn a_start_up_file_that_reads_its_input_never_has_one_file_shown_as_another() {
-    let Some(scene) = Scene::new("rf-reads") else {
+    let Some(scene) = Scene::with_a_start_up_file("rf-reads") else {
         return;
     };
     scene.run(|scene| {
