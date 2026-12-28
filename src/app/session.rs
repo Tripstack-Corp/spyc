@@ -568,12 +568,14 @@ impl App {
     /// `^d` keeps them when it would (#1846). `None` when nothing would be
     /// lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
+        self.read_added_hosts();
         let loses = self.what_quitting_loses();
         let what = [
             loses,
             self.work_cut_short(),
             self.unseen_everywhere(),
             self.held_everywhere(),
+            self.production_everywhere(),
         ];
         let what: Vec<String> = what.into_iter().flatten().collect();
         if what.is_empty() {

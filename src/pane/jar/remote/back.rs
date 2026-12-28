@@ -62,6 +62,11 @@ impl Signals {
         self.0.far.is_some()
     }
 
+    /// The process group its program leads, by that host's own number.
+    pub fn leads(&self) -> Option<u32> {
+        Some(self.0.leads).filter(|group| *group != 0)
+    }
+
     /// Whether the connection to a jar on another host ended, spyc not having
     /// ended it: its tab is to be taken back.
     pub fn link_lost(&self) -> bool {

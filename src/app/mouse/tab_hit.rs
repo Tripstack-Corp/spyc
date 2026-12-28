@@ -12,7 +12,7 @@
 //! neighbouring tab, and only for the tabs *after* the one that drifted — which
 //! reads as "clicks are off by one sometimes" rather than as a width bug.
 
-use crate::pane::tabs::PaneTabs;
+use crate::pane::tabs::{PaneTabs, TabEntry};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// A tab's clickable extent on the divider: absolute screen columns
@@ -31,6 +31,8 @@ pub struct TabSpan {
 pub struct TabCell {
     pub width: u16,
     pub label_text: String,
+    /// [`PRODUCTION`] stands before its number.
+    pub marked: bool,
 }
 
 /// What a tab's label adds while its jar answers nothing.
@@ -45,11 +47,16 @@ pub const HOST_AWAY: &str = "host away";
 /// What it adds while the tab waits for a host the user disconnected.
 pub const HOST_CUT_OFF: &str = "disconnected";
 
+/// What stands before the number of a tab on a production host, never cropped. Where the
+/// bar has no room for every tab and its mark, the active tab alone keeps it.
+pub const PRODUCTION: &str = "PROD";
+
 /// Fit every tab into `bar_width` display columns — the bar never overflows
 /// and never silently drops a tab.
 ///
 /// Mirrors what `render_divider` paints for each tab: the `─` separator, the
-/// `[N]` bracket, exactly one status cell, and the (possibly cropped) label.
+/// mark of one `is_production` says is on a production host, the `[N]` bracket,
+/// exactly one status cell, and the (possibly cropped) label.
 ///
 /// The status cell is one column for every tab except a suspended one, whose
 /// 💤 is two columns wide — the one deliberate width difference in the bar (a
@@ -68,9 +75,14 @@ pub const HOST_CUT_OFF: &str = "disconnected";
 ///
 /// Only if the fixed chrome alone (`─[N]` + status cells) exceeds the bar do
 /// tabs still drop, via the overflow break in `tab_spans` / the renderer.
-pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<TabCell> {
+pub fn tab_layout(
+    tabs: &PaneTabs,
+    is_scrolling: bool,
+    bar_width: u16,
+    is_production: impl Fn(&TabEntry) -> bool,
+) -> Vec<TabCell> {
     let active = tabs.active_index();
-    let items = tabs
+    let items: Vec<(usize, String)> = tabs
         .tabs()
         .iter()
         .enumerate()
@@ -108,7 +120,25 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
         })
         .collect();
     let held = crate::app::held_lines::left_by_the_tabs(tabs, bar_width);
-    fit_tabs(items, bar_width.saturating_sub(held))
+    let bar_width = bar_width.saturating_sub(held);
+    let mut marked: Vec<bool> = tabs.tabs().iter().map(is_production).collect();
+    let marks = marked.iter().filter(|m| **m).count() * PRODUCTION.len();
+    if items.iter().map(|(fixed, _)| fixed).sum::<usize>() + marks > usize::from(bar_width) {
+        for (i, mark) in marked.iter_mut().enumerate() {
+            *mark &= i == active;
+        }
+    }
+    let mark_width = |mark: bool| if mark { PRODUCTION.len() } else { 0 };
+    let with_marks = items
+        .into_iter()
+        .zip(&marked)
+        .map(|((fixed, label), &mark)| (fixed + mark_width(mark), label))
+        .collect();
+    let mut cells = fit_tabs(with_marks, bar_width);
+    for (cell, mark) in cells.iter_mut().zip(marked) {
+        cell.marked = mark;
+    }
+    cells
 }
 
 /// The pure fit itself: `items` is each tab's fixed chrome width (`─[N]` +
@@ -191,6 +221,7 @@ fn fit_tabs(items: Vec<(usize, String)>, bar_width: u16) -> Vec<TabCell> {
                 width: u16::try_from(f.fixed + crate::ui::display_width(&label_text))
                     .unwrap_or(u16::MAX),
                 label_text,
+                marked: false,
             }
         })
         .collect()

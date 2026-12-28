@@ -32,11 +32,27 @@ startup tabs ignored, each with a warning.
 You can also add a host without a config file: press `a` in [`Space
 h`](../features/pane.md#your-hosts-space-h), or type
 `:remote add staging me@staging.example`. The second word is what `ssh` is given, held to
-the same rules as an alias here.
+the same rules as an alias here. `Tab` completes it from
+[your ssh configuration](../features/pane.md#names-from-your-ssh-configuration).
 
 spyc keeps these hosts in a file of its own, `~/.local/state/spyc/remote_hosts.json`, for
 every session and project. It never writes your `.spycrc.toml`. If both name a host,
 `.spycrc.toml` wins. A host added this way has no `map`.
+
+## A production host: `production`
+
+```toml
+[remote.hosts.shop]
+alias = "shop-prod-1"
+production = true
+```
+
+spyc marks a production host in red wherever a tab on it shows, and asks before it closes or
+restarts a tab there or disconnects the host
+([details](../features/pane.md#production-hosts)). It is `false` when you leave it out. If
+two of your own files name the host, the later one says all of it, the mark too. A host you
+added in spyc has its mark in spyc's own file, by `P` in `Space h` or
+`:remote production <host>`. A repository's `.spycrc.toml` can neither set nor clear one.
 
 ## Files an agent there may read: `map`
 

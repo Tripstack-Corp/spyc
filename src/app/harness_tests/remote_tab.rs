@@ -33,6 +33,7 @@ mod lost_start;
 mod moved_on;
 mod name_taken;
 mod no_record;
+mod pastes;
 mod pressed;
 mod prompts;
 mod refused;

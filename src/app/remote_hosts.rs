@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+mod production;
 pub(super) mod programs;
+mod ssh_names;
 
 use super::landing::{Landing, spawn_worker};
 use super::remote_host::Work;
@@ -33,10 +35,10 @@ use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::remote_hosts::{Board, Row, State};
 use crate::ui::remote_programs::Programs;
 
-const TITLE: &str = "remote hosts — Enter what runs there, t tab, c connect, D disconnect, a add, x take off, q close";
+const TITLE: &str = "remote hosts — Enter what runs there, t tab, c connect, D disconnect, a add, P production, x take off, q close";
 
 const USAGE: &str = "usage: :remote connect|disconnect|remove <host>, :remote add <host> \
-                     [ssh alias] or :remote list";
+                     [ssh alias], :remote production <host> [off] or :remote list";
 
 /// How long the picker goes without another look at a host that may change with
 /// no word to spyc: an idle connection ends in silence.
@@ -54,6 +56,8 @@ pub(super) struct Known {
     pub(super) programs: programs::Heard,
     /// `a` opened the command line, so the host it adds is shown in the picker.
     adding: bool,
+    /// What `Tab` completes the added host's alias with.
+    names: ssh_names::Names,
 }
 
 /// `:remote`.
@@ -66,6 +70,8 @@ pub(super) fn cmd_remote(app: &mut App, args: &str) -> Vec<Effect> {
         ["add", name] => app.add_host(name, None),
         ["add", name, alias] => app.add_host(name, Some(alias)),
         ["remove", name] => return app.remove_host(name),
+        ["production", name] => app.marks_production(name, Some(true)),
+        ["production", name, "off"] => app.marks_production(name, Some(false)),
         _ => app.state.flash_error(USAGE),
     }
     Vec::new()
@@ -102,7 +108,7 @@ impl App {
     pub(super) fn alias_of(&self, host: &str) -> Option<String> {
         let named = &self.state.active_project().config.remote.hosts;
         let named = named.get(host).cloned();
-        named.or_else(|| kept::load().remove(host))
+        named.or_else(|| Some(kept::load().remove(host)?.alias))
     }
 
     /// Say that spyc knows no host `name`.
@@ -157,7 +163,7 @@ impl App {
             self.save_host_list();
         }
         self.state.flash_info(done);
-        self.runtime.pickers.hosts.added = kept::load();
+        self.read_added_hosts();
         if std::mem::take(&mut self.runtime.pickers.hosts.adding) {
             self.open_remote_hosts();
             self.relocate_flash_into_pager();
@@ -182,6 +188,7 @@ impl App {
     /// `:remote remove <name>`: take a host off this project's list; one that
     /// isn't on it and was added in spyc is forgotten.
     fn remove_host(&mut self, name: &str) -> Vec<Effect> {
+        self.read_added_hosts();
         let said = shown(name);
         let on = self.tabs_by_host().remove(name).unwrap_or_default();
         let listed = &mut self.state.active_project_mut().remote_hosts;
@@ -211,6 +218,11 @@ impl App {
             let tabs = counted(tabs);
             self.state.flash_error(format!(
                 "remote: {said} has {tabs} open, so it isn't forgotten; close them first"
+            ));
+        } else if self.is_production(name) && self.may_be_connected(name) {
+            self.state.flash_error(format!(
+                "remote: {said} is a production host, so it isn't forgotten while it is connected; \
+                 disconnect it first"
             ));
         } else {
             match kept::forget(name) {
@@ -243,7 +255,7 @@ impl App {
     }
 
     /// `:remote disconnect <name>` and `D`: end the connection, asked first when
-    /// that cuts a tab off.
+    /// that cuts a tab off, or when `name` is a production host.
     fn disconnect_host(&mut self, name: &str) -> Vec<Effect> {
         let on = self.tabs_by_host().remove(name).unwrap_or_default();
         let any = on.here > 0 || !on.elsewhere.is_empty();
@@ -258,9 +270,12 @@ impl App {
                 .flash_info(format!("remote {said}: not connected"));
             return Vec::new();
         }
-        if !cut {
+        self.read_added_hosts();
+        let production = self.is_production(name);
+        if !cut && !production {
             return vec![self.disconnects(name)];
         }
+        let which = if production { "production host " } else { "" };
         let (tabs, stay, run) = if on.cut == 1 {
             ("Its 1 tab".into(), "stays", "its program runs")
         } else {
@@ -270,10 +285,13 @@ impl App {
                 "their programs run",
             )
         };
-        let question = format!(
-            "Disconnect {said}? {tabs} {stay} and {run} on there. Nothing connects {said} again \
-             until you do."
-        );
+        let tabs = if cut {
+            format!(" {tabs} {stay} and {run} on there.")
+        } else {
+            String::new()
+        };
+        let question =
+            format!("Disconnect {which}{said}?{tabs} Nothing connects {said} again until you do.");
         let kind = PromptKind::DisconnectHost(name.to_string());
         self.state.mode = Mode::Prompting(Prompt::simple(kind, question).answered_once_drawn());
         Vec::new()
@@ -323,10 +341,11 @@ impl App {
         );
     }
 
-    /// Pre-recv drain: flash each host whose connection has ended.
+    /// Pre-recv drain: flash each host whose connection has ended, and take the names
+    /// read for a host being added.
     pub(super) fn apply_remote_ends(&mut self) -> bool {
         let landed = self.runtime.pickers.hosts.ended.drain();
-        let any = !landed.is_empty();
+        let any = self.apply_ssh_names() | !landed.is_empty();
         for (name, trouble) in landed {
             let name = shown(&name);
             match trouble {
@@ -455,6 +474,7 @@ impl App {
             let idle = stands.state == State::NotConnected;
             rows.push(Row {
                 ours: on.here > 0 || project.remote_hosts.contains(&host),
+                production: self.is_production(&host),
                 state: if unnamed && idle {
                     State::Unnamed
                 } else {
@@ -472,7 +492,7 @@ impl App {
 
     /// `:remote list`: the picker's rows, to read.
     fn list_hosts(&mut self) {
-        self.runtime.pickers.hosts.added = kept::load();
+        self.read_added_hosts();
         let mut view = Self::hosts_view("remote hosts");
         let (board, _) = self.hosts_board(None, Instant::now());
         view.lines = board.lines(self.hosts_room(&view), &self.view.theme).into();
@@ -502,7 +522,7 @@ impl App {
     }
 
     fn show_remote_hosts(&mut self) {
-        self.runtime.pickers.hosts.added = kept::load();
+        self.read_added_hosts();
         let mut view = Self::hosts_view(TITLE);
         view.picker = Some(PickerKind::Hosts);
         view.remote_hosts = Some(Board::default());
@@ -516,6 +536,7 @@ impl App {
         // The command line `a` opened is gone.
         if !matches!(self.state.mode, Mode::Prompting(_)) {
             self.runtime.pickers.hosts.adding = false;
+            self.forget_ssh_names();
         }
         self.settle_remote_programs();
         let (changed, next) = self.refresh_hosts(now);
@@ -660,10 +681,7 @@ impl App {
         }
         let host = board.row_at(cursor).map(|row| row.host.clone());
         let fx = match (key.code, host) {
-            (KeyCode::Char('a'), _) => {
-                self.asks_for_a_host();
-                Vec::new()
-            }
+            (KeyCode::Char('a'), _) => self.asks_for_a_host(),
             (KeyCode::Enter, Some(host)) => {
                 self.show_programs_on(&host);
                 Vec::new()
@@ -677,7 +695,11 @@ impl App {
             (KeyCode::Char('c'), Some(host)) => self.remote_connect(&host),
             (KeyCode::Char('D'), Some(host)) => self.disconnect_host(&host),
             (KeyCode::Char('x'), Some(host)) => self.remove_host(&host),
-            (KeyCode::Char('t' | 'c' | 'D' | 'x') | KeyCode::Enter, None) => Vec::new(),
+            (KeyCode::Char('P'), Some(host)) => {
+                self.marks_production(&host, None);
+                Vec::new()
+            }
+            (KeyCode::Char('t' | 'c' | 'D' | 'x' | 'P') | KeyCode::Enter, None) => Vec::new(),
             _ => return None,
         };
         self.redraw_hosts();
@@ -687,7 +709,7 @@ impl App {
     /// `a`: the command that adds a host, for its name and what `ssh` is given. A
     /// pager in view keeps the keys from a command line, so the picker closes, and
     /// is back once the host is added.
-    fn asks_for_a_host(&mut self) {
+    fn asks_for_a_host(&mut self) -> Vec<Effect> {
         const ADD: &str = "remote add ";
         self.leaves_the_picker();
         self.runtime.pickers.hosts.adding = true;
@@ -697,6 +719,7 @@ impl App {
             editor.set_content(ADD);
         }
         self.state.mode = Mode::Prompting(prompt);
+        self.asks_ssh_names()
     }
 }
 
