@@ -101,6 +101,8 @@ fn a_reused_pids_socket_is_kept_and_the_live_spyc_is_still_found() {
             .map(|o| stale_socket(o.pid(), project.path()))
             .collect();
         let live = live_spyc(project.path());
+        // An agent's proxy, connected for as long as its agent runs.
+        let _agent = UnixStream::connect(&live).unwrap();
         for i in 0..200 {
             let s = discover_live_socket(project.path())
                 .unwrap_or_else(|| panic!("round {i}: discovery found no spyc"));
