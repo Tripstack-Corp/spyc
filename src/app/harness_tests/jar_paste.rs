@@ -590,6 +590,8 @@ fn what_is_typed_behind_a_restarts_y_is_said_not_to_have_gone() {
         deliver(&mut app, typed);
         app.drain_pane_output();
         let at_once = app.flash_text().unwrap_or_default().to_string();
+        // It was lost already: `^d` and `:upgrade` have nothing to ask.
+        let asks = app.unread_input();
         land(&mut app);
         app.drain_pane_output();
         let then = app.flash_text().unwrap_or_default().to_string();
@@ -602,6 +604,7 @@ fn what_is_typed_behind_a_restarts_y_is_said_not_to_have_gone() {
         for (when, said) in [("as it was typed", at_once), ("once started", then)] {
             assert!(said.contains("didn't reach"), "{when}: {said:?}");
         }
+        assert_eq!(asks, None);
     });
 }
 

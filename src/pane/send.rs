@@ -168,9 +168,10 @@ impl Pane {
     }
 
     /// Whether something typed waits here for the jar, or for the pane that
-    /// takes this one's place, and would go with this spyc.
-    pub(crate) const fn holds_input(&self) -> bool {
-        !self.held_input.0.is_empty()
+    /// takes this one's place, and would go with this spyc. What a stand-in
+    /// dropped is no more than noted here.
+    pub(crate) fn holds_input(&self) -> bool {
+        (self.held_input.0.iter()).any(|held| !matches!(held, Held::Dropped))
     }
 
     /// The bytes [`Self::undelivered_input`] counts, when the user wasn't told

@@ -237,6 +237,13 @@ fn a_claude_left_outside_its_conversation_may_be_nothing_worse() {
     assert_eq!(beside, "one program");
 }
 
+/// A line typed at a tab still starting goes nowhere, and is said to: the upgrade
+/// after it has nothing to ask about it.
+#[test]
+fn an_upgrade_asks_nothing_about_a_line_a_starting_tab_dropped() {
+    holds(&[Open, ToTask, Upgrade, Hold, OpenStubborn, Type, Fg, Upgrade]);
+}
+
 /// A stopped program whose jar is killed: a hangup doesn't wake it on macOS, so
 /// it runs on there, and nothing starts beside it.
 #[test]
