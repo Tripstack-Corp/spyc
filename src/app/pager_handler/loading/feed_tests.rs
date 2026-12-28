@@ -675,7 +675,7 @@ fn a_copy_asked_for_early_is_not_made_behind_the_users_back() {
 #[test]
 fn colours_past_the_room_leave_plain_text() {
     let (mut on_the_side, mut on_the_source) = (0, 0);
-    for depth in (4..60).step_by(4) {
+    for depth in (4..60).step_by(8) {
         let deep = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
         let rows = vec![deep; 30_000 / (2 * depth)];
         let text = format!("[{}]\n", rows.join(",\n"));

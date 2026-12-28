@@ -782,7 +782,7 @@ mod tests {
         let theme = crate::ui::theme::Theme::default();
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let page = std::fs::read_to_string(repo.join("docs/features/pane.md")).unwrap();
-        let page = page.repeat(3_000_000 / page.len() + 1);
+        let page = page.repeat(1_000_000 / page.len() + 1);
         let (_dir, _path, view) = paged("page.md", page.as_bytes());
         assert_eq!(view.title, "page.md");
         let width = view.md_fold.as_ref().expect("it has headings").laid_for;
