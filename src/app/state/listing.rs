@@ -305,6 +305,26 @@ impl AppState {
         }
     }
 
+    /// Whether the filter of the column `side` leaves out `at`, which is in the folder it
+    /// lists, whatever the masks do.
+    pub fn filter_leaves_out(&self, side: Side, at: &Path, is_folder: bool) -> bool {
+        let col = self.col(side);
+        let listed = col.listing.entries.iter().find(|entry| entry.path == at);
+        let row = listed.map_or_else(
+            || {
+                // It came since the folder was read.
+                let name = at.file_name().unwrap_or_default().to_string_lossy();
+                let mut entry = Entry::deleted_placeholder(&col.listing.dir, &name);
+                if is_folder {
+                    entry.kind = crate::fs::EntryKind::Dir;
+                }
+                row_from_entry(&entry)
+            },
+            row_from_entry,
+        );
+        self.apply_temp_filter(side, vec![row]).is_empty()
+    }
+
     pub fn refresh_listing(&mut self) {
         // Every fs-event / poll refresh lands here, so a folder removed by
         // anyone is noticed at the next one, whichever column is in it.

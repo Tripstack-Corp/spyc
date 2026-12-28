@@ -42,8 +42,10 @@ pub struct Skipped {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// This one has its place: brought before it, or there under another name.
+    /// This one was brought to its place before it.
     TakenBy(PathBuf),
+    /// This one has its place, there under another name.
+    ThereAs(PathBuf),
     /// One is there by a name that can't be known, as its folder can't be listed.
     NotListed,
     /// A move copied it, and its disk said there was no such file to remove.
@@ -55,7 +57,7 @@ impl Skipped {
     /// same.
     pub fn why(&self) -> String {
         let taken_by = match &self.why {
-            Why::TakenBy(taken_by) => taken_by,
+            Why::TakenBy(at) | Why::ThereAs(at) => at,
             Why::NotListed => return "one is there, in a folder you can't list".to_owned(),
             Why::NotRemoved => return "it is copied, but its disk didn't remove it".to_owned(),
         };
@@ -289,7 +291,7 @@ impl Copies {
         let Some(its) = its else {
             // Gone again, or in no list, as some network disks have it.
             let there = fs::symlink_metadata(dst).is_ok();
-            return Ok(there.then(|| Why::TakenBy(dst.to_path_buf())));
+            return Ok(there.then(|| Why::ThereAs(dst.to_path_buf())));
         };
         if its == name {
             return Ok(None);
@@ -299,7 +301,7 @@ impl Copies {
             Err(e) if same_but_for_accents(&its, name) => return Err(e).at(dst),
             Err(_) => false,
         };
-        Ok((!same).then(|| Why::TakenBy(folder.join(its))))
+        Ok((!same).then(|| Why::ThereAs(folder.join(its))))
     }
 
     /// Bring `src` to `dst` with `bring`, and know what is there from then on.

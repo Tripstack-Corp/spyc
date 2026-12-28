@@ -350,8 +350,11 @@ Picks feed into file operations and shell commands, where they become
   out. If a mask hides what is in the way, spyc says so and names your key for it:
   `not moved: 'notes.o/notes' is there, hidden (o shows it), not empty`. With two
   columns that key acts on the one you are in, so for what the other one hides spyc says
-  `hidden in column b (o there)`: go to that column and press it. `p` does the
-  same. Where the message has no room for the whole path, `:events` has it.
+  `hidden in column b (o there)`: go to that column and press it. A key is
+  named only where it shows the file. If a filter (`=`) leaves the file out, spyc says
+  `hidden by the filter`, and while you look at the inventory or the graveyard it says
+  `hidden in the list by a mask`. `p` does the same, and so does a file that is skipped
+  for one there in another case. Where the message has no room for the whole path, `:events` has it.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
   shows them). One that can't be removed doesn't stop the copy: `:events` names it, and the

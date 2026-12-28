@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-use super::super::App;
+use super::super::{App, View};
 use super::{Side, Skips};
 use crate::keymap::Action;
 use crate::keymap::live_key::Place;
@@ -15,6 +15,9 @@ const LINE: usize = 80;
 
 /// The most columns that how to see something has: the line needs the others for its name.
 const MOST_OF_HOW: usize = 38;
+
+/// The columns that the path of a skipped file has at least.
+const LEAST_OF_PATH: usize = 8;
 
 /// `path` with each `..` taken with the name before it, as the user reads it.
 fn plain(path: &Path) -> PathBuf {
@@ -50,9 +53,36 @@ impl App {
                     with(&at)
                 }
             }
-            None => e.to_owned(),
+            None => self.with_places(e, skips),
         };
         self.state.flash_error(format!("error: {e:#}"));
+    }
+
+    /// `e`, which says what was skipped, with how to see what has each place where the list
+    /// leaves that out. The first path gives way to the key.
+    fn with_places(&mut self, e: &str, skips: &Skips) -> String {
+        let (mut said, mut whole) = (e.to_owned(), e.to_owned());
+        let mut cut = false;
+        for (n, (one, there, was)) in skips.places().enumerate() {
+            let Some((before, how)) = said.find(&was).zip(self.how_hidden(there)) else {
+                continue;
+            };
+            let why = format!("{}, {how}", one.why());
+            let mut at = self.below_here(&one.at);
+            whole = whole.replacen(&was, &Skips::with_why(&at, &why), 1);
+            let beside = format!("error: {}{}", &said[..before], Skips::with_why("", &why));
+            let room = LINE.saturating_sub(display_width(&beside));
+            let room = room.max(LEAST_OF_PATH);
+            if n == 0 && display_width(&at) > room {
+                cut = true;
+                at = format!("…{}", display_truncate_tail(&at, room - 1));
+            }
+            said = said.replacen(&was, &Skips::with_why(&at, &why), 1);
+        }
+        if cut {
+            self.state.note_event(&whole);
+        }
+        said
     }
 
     /// `at` for a message, from the folder the user is in if it is below.
@@ -66,9 +96,11 @@ impl App {
         spyc_jar::clean::shown_path(&shown, usize::MAX)
     }
 
-    /// How to see what is at `at`, when a mask hides it or a folder on the way there from
-    /// a column that is open. `None` when none does. A mask's key acts on the column with
-    /// the keyboard, so another one that hides it is named.
+    /// How to see what is at `at`, when a mask or a filter hides it or a folder on the way
+    /// there from a column that is open. `None` when none does. A mask's key acts on the
+    /// column with the keyboard, so another one that hides it is named. No key is where it
+    /// shows nothing: a filter hides it still, or the column has the inventory or the
+    /// graveyard in place of its list.
     fn how_hidden(&self, at: &Path) -> Option<String> {
         self.how_hidden_past(at, false)
     }
@@ -104,8 +136,18 @@ impl App {
                 col.masks.hiding(&name).collect::<Vec<_>>()
             })
             .collect();
-        if hiding.is_empty() {
+        // A filter ends when its column goes to another folder.
+        let mut rest = at.components().skip(shared);
+        let filtered = above.is_some()
+            && rest.next().is_some_and(|first| {
+                let first = col.listing.dir.join(first);
+                (self.state).filter_leaves_out(side, &first, rest.next().is_some())
+            });
+        if hiding.is_empty() && !filtered {
             return None;
+        }
+        if filtered || col.view != View::Dir {
+            return Some(self.hidden_past_a_key(side, filtered, !hiding.is_empty()));
         }
         let elsewhere = (side != own).then_some(match side {
             Side::Left => "hidden in column a",
@@ -127,5 +169,22 @@ impl App {
             return Some(elsewhere.unwrap_or("hidden by a mask").to_owned());
         }
         Some(how)
+    }
+
+    /// The same where a mask's key shows nothing: what hides it in the column `side`, a
+    /// filter, a mask or both.
+    fn hidden_past_a_key(&self, side: Side, filtered: bool, masked: bool) -> String {
+        let column = (side != self.state.focused_side()).then_some(match side {
+            Side::Left => "column a",
+            Side::Right => "column b",
+        });
+        let by = if filtered { "the filter" } else { "a mask" };
+        let too = if masked { " and a mask" } else { "" };
+        match (column, self.state.col(side).view == View::Dir) {
+            (None, true) => format!("hidden by {by}{too}"),
+            (Some(column), true) => format!("hidden by {column}'s filter{too}"),
+            (None, false) => format!("hidden in the list by {by}"),
+            (Some(column), false) => format!("hidden in {column}'s list"),
+        }
     }
 }
