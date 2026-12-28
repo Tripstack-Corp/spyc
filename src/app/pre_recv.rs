@@ -247,7 +247,9 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
-        if self.apply_agent_hud_updates() | self.apply_claim_looks() {
+        // The long searches in tables come after the rows they may go on in.
+        if self.apply_agent_hud_updates() | self.apply_claim_looks() | self.settle_table_searches()
+        {
             ctx.draw.mark(3);
         }
     }

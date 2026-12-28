@@ -267,7 +267,7 @@ The pager shows files, and the output of commands and git. `H` or `F1` lists its
 | `y` / `Y` | Copy all of it: the source / as shown |
 | `V` | Select lines: move to the first line, press `V` again, move to the last, `y` copies |
 | `^v` | Select a block: move to a corner, press `^v` again (or `V` for lines), move, `y` copies |
-| `m` | Markdown or JSON: formatted, or its source |
+| `m` | Markdown or JSON: formatted, or its source. CSV or TSV: a [table](#csv-table), or the file as written |
 | `l` / `w` / `W` / `f` | Line numbers / spaces and tabs shown / long lines wrapped / full width: on or off |
 | `v` / `p` | Open the file in your editor / in `$PAGER` |
 | `s` | Save output to a file |
@@ -305,6 +305,20 @@ The pager can also open in part of the screen:
 - **`^a t`** opens an `agy` tab's thinking in the pane: each prompt, then the reasoning for it.
 
 In the last two, `Esc` goes back to the program, and so does scrolling down past the end.
+
+### CSV table
+
+A `.csv` or `.tsv` file opens as a table:
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | A row down / up. The page keys, `g`, `G` and `:N` go by rows too |
+| `h` / `l` (`←` / `→`) | Previous / next column |
+| `0` / `$` | First / last column |
+| `/` / `?`, `n` / `N` | Find a cell, or a column by its name. While it says `searching…`, any key ends the search |
+| `Enter` | The row on its side, one field on each line, and back. There, `j` / `k` go by field and `h` / `l` by row |
+| `y` / `Y` | Copy the cell / the row as the file has it |
+| `m` | The file as written, and back |
 
 ### Markdown outline
 

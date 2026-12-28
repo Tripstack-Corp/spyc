@@ -59,6 +59,45 @@ The pager shows up to 64 MB or a million lines of a file. Past that its title sa
 changes while spyc reads it, you can see some old lines and some new ones. The title then
 says `changed as it was read`. Open the file again to read it anew.
 
+### Read a CSV file as a table
+
+A `.csv` or `.tsv` file opens as a table. Its columns line up under a header, the file's first
+row, which stays as you scroll. Numbers are at the right of their column. A marked cell shows
+where you are, and the foot has its row and its column, and names `m` where there is room.
+
+| Key | What it does |
+|---|---|
+| `j` and `k` | Go a row down and up. The page keys, `g`, `G` and `:12` go by rows too |
+| `h` and `l`, or `←` and `→` | Go to the previous and the next column |
+| `0` and `$` | Go to the first and the last column |
+| `/`, `?`, `n` and `N` | Find a cell with the text. If no cell has it, they find a column by its name |
+| `Enter` | Turns the row on its side: one field on each line. `Enter` or `Esc` goes back |
+| `y` | Copies the cell |
+| `Y` | Copies the row as the file has it |
+| `m` | Shows the file as written, at the same row. `m` again goes back to the table |
+
+While a row is on its side, `j` and `k` go from field to field, and `h` and `l` to the previous
+and the next row.
+
+- **A column is 40 wide at most.** A longer cell ends in `…`. `Enter` shows all of it,
+  up to 64 KB, and `y` copies all of it.
+- **The separator** can be a comma, a tab, `;` or `|`. spyc finds it from the first rows.
+- **A large file** opens at once. You can use the table while the rest comes, and a column can
+  get wider meanwhile. A table shows up to 256 MB of a file. Past that, the title says
+  `truncated`. The text that `m` shows [ends sooner](#a-large-file). On a row past its end,
+  `m` goes to the last line it has.
+- **A file with one column only** isn't a table. It opens as text, and spyc says so.
+- **A quote that nothing closes** shows as it is, and the next line is a row of its own.
+  A cell in quotes that is longer than 4 MB can be taken for one, and after 16 of them spyc reads
+  no quotes in the lines that follow. Cells may then be split wrongly. The title says `open quote`,
+  and a message says from which row on.
+- **A long search** in a large table says `searching…`, and goes to the cell once it is found. The
+  next key ends the search. `Esc` does nothing else then.
+- **To select lines,** press `m` first. `V`, `^v` and the mouse select in the text only, and
+  only the text has `w` and `W`, for whitespace and long lines.
+
+You can't sort or filter a table.
+
 ### Change how it looks
 
 | Key | What it does |
@@ -67,7 +106,7 @@ says `changed as it was read`. Open the file again to read it anew.
 | `W` | Wraps long lines, or not. It is on at first, but for side-by-side diffs and blame |
 | `w` | Marks whitespace: `·` for a space at the end of a line, `→` for a tab, `^M` for a [Windows line break](#characters-you-cant-see) and `$` for the end of a line. Nothing moves |
 | `f` | Uses the full width, or a window in the centre |
-| `m` | Switches between rendered and source for Markdown, and between laid out and as written for a `.json` file |
+| `m` | Switches between rendered and source for Markdown, between laid out and as written for a `.json` file, and between the table and the text of a [`.csv` or `.tsv` file](#read-a-csv-file-as-a-table) |
 
 ### Open it elsewhere, or save it
 

@@ -9,7 +9,8 @@ use crate::ui::markdown::MermaidBlock;
 /// What a closed view whose text was let go of needs to be shown again.
 #[derive(Debug, Clone, Copy)]
 pub struct LetGo {
-    /// The line on the top row, from 0, and the byte in it.
+    /// The line on the top row, from 0, and the byte in it. In a table, the
+    /// line and the column of its cursor.
     pub place: (usize, usize),
     /// Whether it showed its other side (`m`).
     pub other_side: bool,
@@ -56,7 +57,8 @@ impl PagerView {
             _ => 0,
         };
         let kept = heap(self.md_kept.capacity() * size_of::<usize>());
-        shown + other + folds + hits + kept + of_blocks(&self.mermaid_blocks)
+        let table = self.table.as_ref().map_or(0, |table| table.held());
+        table + shown + other + folds + hits + kept + of_blocks(&self.mermaid_blocks)
     }
 
     /// Whether the view is of a file that can be read again.

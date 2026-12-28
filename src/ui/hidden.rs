@@ -174,6 +174,22 @@ pub fn in_line(line: &Line<'_>) -> Vec<usize> {
     out
 }
 
+/// The characters of `text` to mark in a table's cell, by index: a tab and a
+/// line's end too, since a cell lays none out.
+pub fn in_cell(text: &str) -> Vec<usize> {
+    let mut out = if suspect(text) {
+        hidden(text)
+    } else {
+        Vec::new()
+    };
+    if text.contains('\t') {
+        let tabs = text.chars().enumerate().filter(|(_, c)| *c == '\t');
+        out.extend(tabs.map(|(i, _)| i));
+        out.sort_unstable();
+    }
+    out
+}
+
 /// `line` with its characters at `hidden` replaced by their marks, in `colour`
 /// and reversed so a mark isn't taken for the file spelling one out; on a cell
 /// already reversed, as a cursor is, not.

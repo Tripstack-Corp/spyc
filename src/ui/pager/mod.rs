@@ -23,6 +23,7 @@ mod place;
 mod render;
 mod scroll_search;
 mod selection;
+pub mod table;
 mod tabs;
 mod tall;
 
@@ -463,6 +464,8 @@ pub struct PagerView {
     pub md_kept: Vec<usize>,
     /// The outline beside the page.
     pub outline: panel::Panel,
+    /// A CSV or TSV file's rows, shown in place of `lines`, which has none.
+    pub table: Option<Box<table::Table>>,
 }
 
 /// The end of the title of a file that isn't all UTF-8

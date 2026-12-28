@@ -266,6 +266,18 @@ impl McpRequests {
     }
 }
 
+/// The off-thread reloads of the vertical-split preview (`preview_ops`).
+#[derive(Default)]
+pub(super) struct PreviewReloads {
+    /// Where the worker of `kick_preview_reload` lands its outcome, waking the
+    /// loop with `Message::Wake(Wake::PreviewReload)`; `apply_preview_reloads`
+    /// drains it each pre-recv scan.
+    pub(super) landed: Landing<preview_ops::PreviewOutcome>,
+    /// The in-flight guard, cleared by that drain, that collapses a burst of
+    /// saves to one trailing re-render.
+    pub(super) reloading: bool,
+}
+
 /// The **Runtime** cluster — IO handles (channels, worker endpoints, pty hosts,
 /// threads) held disjointly from the domain Model (`App.state`) and the
 /// render/derived `ViewState`.
@@ -561,14 +573,9 @@ pub(super) struct Runtime {
     /// and wakes with `Message::Wake(Wake::WorktreeJob)`; `apply_worktree_outcomes`
     /// drains it each pre-recv scan, re-applies refresh+context, then replies.
     pub(super) worktree_results: Landing<worktree_ops::WorktreeOutcome>,
-    /// Where the off-thread vertical-split preview reload lands
-    /// (`kick_preview_reload`). The worker lands its `PreviewOutcome` here and
-    /// wakes the loop with `Message::Wake(Wake::PreviewReload)`;
-    /// `apply_preview_reloads` drains it each pre-recv scan. `preview_reloading`
-    /// is the in-flight guard, cleared by that drain, that collapses a burst of
-    /// saves to one trailing re-render (see `preview_ops`).
-    pub(super) preview_results: Landing<preview_ops::PreviewOutcome>,
-    pub(super) preview_reloading: bool,
+    pub(super) preview: PreviewReloads,
+    /// Where a long search in a table lands (`pager_handler::table`).
+    pub(super) table_finds: Landing<super::pager_handler::TableFound>,
     /// Terminal graphics-protocol capability (Kitty/iTerm2/Sixel/halfblocks +
     /// font cell size), detected at startup before the input reader spawns,
     /// and on each attach with it parked: the probe reads stdin (the #444 rule).
@@ -719,8 +726,8 @@ impl Runtime {
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),
-            preview_results: Landing::default(),
-            preview_reloading: false,
+            preview: PreviewReloads::default(),
+            table_finds: Landing::default(),
             picker: None,
             shift_esc: false,
             cwd_file: None,
