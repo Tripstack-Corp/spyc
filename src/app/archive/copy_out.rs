@@ -259,13 +259,14 @@ impl FromMount {
             .flat_map(|row| std::mem::take(&mut row.taking.pieces))
             .collect();
         let mut left = Vec::new();
-        let taken = take_out(
+        let folders = take_out(
             &mut self.origin,
             &self.staging,
             &self.out.0,
             pieces,
             &mut left,
         )?;
+        let taken = &folders.taken;
         for row in &mut self.rows {
             // What is at the place of one that isn't there may be another's.
             let gone = left.iter().any(|left| left.at == row.shown)
@@ -283,6 +284,8 @@ impl FromMount {
             let its = taken.iter().filter(|folder| is_in(folder, &row.shown));
             row.files += its.filter(named).count();
         }
+        // Last: a look at one closes it again.
+        folders.open();
         Ok(())
     }
 }

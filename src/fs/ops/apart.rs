@@ -78,6 +78,8 @@ pub struct Apart {
     stays: Vec<(PathBuf, io::Error)>,
     /// A copy is left without what [`kept`] takes off: for spyc's own use.
     pub(super) unlocked: bool,
+    /// A copied folder stays open to its owner, though its source isn't.
+    pub(super) leaves_open: bool,
     /// The disk makes no clones, or not of files on the one they come from.
     pub(super) no_clones: bool,
 }
@@ -87,6 +89,14 @@ impl Apart {
     pub fn unlocked() -> Self {
         Self {
             unlocked: true,
+            ..Self::leaving_open()
+        }
+    }
+
+    /// For copies that spyc goes on to remove, and that are else as any other.
+    pub(super) fn leaving_open() -> Self {
+        Self {
+            leaves_open: true,
             ..Self::default()
         }
     }

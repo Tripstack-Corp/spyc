@@ -373,6 +373,11 @@ A folder copied to where there is one of its name goes into that one. It replace
 that both have, without asking, and leaves the others. `M` on the same disk refuses, unless
 the folder there is empty: `Directory not empty`.
 
+A new folder that `c` makes has the mode of the one you copied, less your umask, as `cp -R`
+gives it: the copy of a folder that only you can list is yours alone, from the start. One out
+of an archive has the mode the archive gives it, and you can always write to it. A folder that
+was there keeps its own mode.
+
 `c` replaces the old file once the new one is whole. A copy that fails, as on a full disk,
 leaves the old file as it was and no part of the new one.
 
