@@ -7,6 +7,8 @@ use super::super::jar_signals;
 use super::super::projects_open::{leader, with_three};
 use super::*;
 use crate::pane::jar::fake::Reading;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -44,6 +46,8 @@ struct Model<'a> {
     words: usize,
     /// Lines typed for the focused program, by start, that it is owed.
     typed: Vec<String>,
+    /// Set once the reader of the connection a step cut has found its end.
+    cut: Option<Arc<AtomicBool>>,
     /// Whether this spyc is late to find that a jar has let it go.
     late: bool,
     /// What keeps it from finding that.
@@ -162,15 +166,10 @@ impl Model<'_> {
                 self.may += 1;
             }
             Lapse if live && self.thief.is_none() => {
-                let host = &tabs(self.app).active().host;
-                if host
-                    .closed_atomic
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
+                if self.end_found() {
                     return false;
                 }
-                self.end = self.late.then(|| host.hold_jars_end());
-                host.lapse_jar();
+                self.lapse();
             }
             Close if open => {
                 self.app.clear_pager();
@@ -198,18 +197,12 @@ impl Model<'_> {
                 }
             }
             Steal if live && self.thief.is_none() => {
-                let host = &tabs(self.app).active().host;
-                if host
-                    .closed_atomic
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
+                if self.end_found() {
                     return false;
                 }
                 let socket = tabs(self.app).active().jar_socket().unwrap().to_path_buf();
                 let token = token_of(self.app, &socket);
-                let host = &tabs(self.app).active().host;
-                self.end = self.late.then(|| host.hold_jars_end());
-                host.lapse_jar();
+                self.lapse();
                 eventually("the jar to have let it go", || owner_none(&socket));
                 self.thief = Some(OtherSpyc::owning(&socket, &token));
                 self.stolen = true;
@@ -221,6 +214,20 @@ impl Model<'_> {
         true
     }
 
+    /// Whether the tab's connection has been found to have ended.
+    fn end_found(&mut self) -> bool {
+        let host = &tabs(self.app).active().host;
+        host.closed_atomic.load(Ordering::Acquire)
+    }
+
+    /// The tab's jar lets this spyc go.
+    fn lapse(&mut self) {
+        let host = &tabs(self.app).active().host;
+        self.cut = Some(Arc::clone(&host.closed_atomic));
+        self.end = self.late.then(|| host.hold_jars_end());
+        host.lapse_jar();
+    }
+
     /// Let this spyc find that its jar has let it go.
     fn finds_the_end(&mut self) {
         if let Some(end) = self.end.take() {
@@ -228,8 +235,26 @@ impl Model<'_> {
         }
     }
 
+    /// Whether the reader of a connection a step cut has yet to find its end:
+    /// till then the tab still looks as it did, and nothing in it is wrong.
+    fn cut_unseen(&mut self) -> bool {
+        // A reader whose host has gone may end and find nothing.
+        let unseen = |cut: &Arc<AtomicBool>| {
+            !cut.load(Ordering::Acquire) && Arc::strong_count(cut) > 1
+        };
+        if self.cut.as_ref().is_some_and(unseen) {
+            return true;
+        }
+        self.cut = None;
+        false
+    }
+
     /// What this spyc has yet to see or do.
     fn unsettled(&mut self) -> Option<&'static str> {
+        if self.cut_unseen() {
+            self.finds_the_end();
+            return Some("the end of its connection is to be found");
+        }
         if !self.app.closes().going().is_empty() {
             return Some("a close is under way");
         }
@@ -245,13 +270,7 @@ impl Model<'_> {
             Some("the tab starts")
         } else if entry.pane.lease_lapsed() {
             Some("its lease lapsed")
-        } else if entry
-            .pane
-            .host
-            .closed_atomic
-            .load(std::sync::atomic::Ordering::Acquire)
-            && !closed
-        {
+        } else if entry.pane.host.closed_atomic.load(Ordering::Acquire) && !closed {
             Some("its end is to be read")
         } else if closed {
             (!entry.info.shown_label().ends_with(']')).then_some("its end is unsaid")
@@ -300,6 +319,9 @@ impl Model<'_> {
         }
         let label = tabs(self.app).active_info().shown_label();
         let detached = label.ends_with("[detached]");
+        if self.thief.is_some() && !detached {
+            return Err(format!("{label:?}, and another spyc has its jar"));
+        }
         if !label.ends_with(']') {
             // This spyc has it again.
             self.stolen = false;
@@ -368,7 +390,7 @@ impl Order {
 }
 
 /// Play `order`: the steps made, or what broke. `late`: this spyc finds that a
-/// jar has let it go only once the model has looked.
+/// jar has let it go only once the model waits for that.
 fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
     let mut result = Ok(Vec::new());
     with_three(|t| {
@@ -391,6 +413,7 @@ fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
             may: 1,
             words: 0,
             typed: Vec::new(),
+            cut: None,
             late,
             end: None,
         };
@@ -407,9 +430,7 @@ fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
                 }
                 if order.settles(step) {
                     model.settle();
-                    let looked = model.look();
-                    model.finds_the_end();
-                    looked?;
+                    model.look()?;
                 } else {
                     model.pass();
                 }
