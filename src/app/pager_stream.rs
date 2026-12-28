@@ -59,9 +59,6 @@ pub struct RenderCtx {
     pub theme: Theme,
     /// Whether the backing pager is full-width — affects diff body width.
     pub full_width: bool,
-    /// Terminal width in columns, `ViewState::term_size`'s: what the rest of
-    /// the app is laid out for.
-    pub term_cols: u16,
     /// Columns a `\t` occupies once the pager expands it (`[pager] tab_width`).
     /// The side-by-side diff builds fixed-width cells, so it has to measure tabs
     /// the way the pager will finally *render* them — see
@@ -365,7 +362,6 @@ impl App {
         RenderCtx {
             theme: self.view.theme.clone(),
             full_width,
-            term_cols: self.view.term_size.0,
             tab_width: config.pager.tab_width,
             intraline: config.diff.intraline,
             dragging: matches!(
