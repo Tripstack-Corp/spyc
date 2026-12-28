@@ -81,35 +81,49 @@ fn what_a_client_adds_is_let_by() {
 
 /// A true-or-false argument given as anything else is refused by name: read as
 /// left out, it gives another answer than the one asked for. `null` is left out.
+///
+/// A call that is let by runs its tool, so each has the test's own repository
+/// as its project and its `root`: never the checkout the tests are built from.
 #[test]
 fn a_yes_or_no_argument_of_another_kind_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
-    let ctx = tmp.path().join("ctx.json");
-    let catalogue = crate::mcp::tool_schemas::tools();
-    let mut found = 0;
-    let mut faults = Vec::new();
-    for tool in catalogue["tools"].as_array().unwrap() {
-        let name = tool["name"].as_str().unwrap();
-        let Some(properties) = tool["inputSchema"]["properties"].as_object() else {
-            continue;
-        };
-        for (argument, _) in properties.iter().filter(|(_, p)| p["type"] == "boolean") {
-            found += 1;
-            for wrong in [json!("true"), json!("false"), json!(1), json!([true])] {
-                let said = call(&ctx, name, &json!({argument: wrong}));
-                let write = format!("`{argument}: true`");
-                if !said.as_ref().is_err_and(|why| why.contains(&write)) {
-                    faults.push(format!("{name} {argument} {wrong}: {said:?}"));
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let repo = crate::git::test_support::branch_repo(&root);
+        let ctx = super::git_roots::context_at(&repo);
+        let catalogue = crate::mcp::tool_schemas::tools();
+        let mut found = 0;
+        let mut faults = Vec::new();
+        for tool in catalogue["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let Some(properties) = tool["inputSchema"]["properties"].as_object() else {
+                continue;
+            };
+            let with = |argument: &str, given: &Value| {
+                let mut args = json!({argument: given});
+                if properties.contains_key("root") {
+                    args["root"] = json!(repo);
                 }
-            }
-            for right in [json!(true), json!(false), Value::Null] {
-                let said = call(&ctx, name, &json!({argument: right}));
-                if said.is_err_and(|why| why.contains(&format!("`{argument}: true`"))) {
-                    faults.push(format!("{name} {argument} {right} is refused"));
+                call(&ctx, name, &args)
+            };
+            for (argument, _) in properties.iter().filter(|(_, p)| p["type"] == "boolean") {
+                found += 1;
+                for wrong in [json!("true"), json!("false"), json!(1), json!([true])] {
+                    let said = with(argument, &wrong);
+                    let write = format!("`{argument}: true`");
+                    if !said.as_ref().is_err_and(|why| why.contains(&write)) {
+                        faults.push(format!("{name} {argument} {wrong}: {said:?}"));
+                    }
+                }
+                for right in [json!(true), json!(false), Value::Null] {
+                    let said = with(argument, &right);
+                    if said.is_err_and(|why| why.contains(&format!("`{argument}: true`"))) {
+                        faults.push(format!("{name} {argument} {right} is refused"));
+                    }
                 }
             }
         }
-    }
-    assert!(found >= 4, "found only {found}: the reader is broken");
-    assert!(faults.is_empty(), "{}", faults.join("\n"));
+        assert!(found >= 4, "found only {found}: the reader is broken");
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    });
 }
