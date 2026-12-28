@@ -1,170 +1,249 @@
 # A tour of spyc
 
-What spyc looks like in use, a feature at a time. The [README](../README.md) has the short version and how to start; [FEATURES.md](../FEATURES.md) has everything.
+This page takes you through spyc in about ten minutes, a thing at a time. In a shell, go to a git
+repository of yours, type `spyc` and try each part as you read. To install it, see the
+[README](../README.md#get-started).
+
+`^a` means Ctrl and `a`. `^a c` is `^a`, then `c`. A command that starts with `:`, such as
+`:activity`, is typed in the file list, then `Enter`. For the few keys you'll use most, see
+[Keybindings](#keybindings) below. The [glossary](GLOSSARY.md) explains spyc's words.
 
 ## The two panes
 
-A two-pane terminal program. The **top pane** is a vim-flavoured file commander
-with git-aware listings; the **bottom pane** is a child process — Claude Code by
-default (Codex, Antigravity and zot are first-class too), in practice anything.
-They share focus through a screen-style `^a` chord prefix. The pane is a real
-terminal emulator, [libghostty-vt](https://github.com/ghostty-org/ghostty) (the
-core of Ghostty), so an agent draws just as it would in your own terminal.
-spyc runs each agent's own program, signed in however you signed it in, and
-never uses or passes on your agent login: see
-[spyc and your agent subscription](HARNESS.md#spyc-and-your-agent-subscription).
+When spyc starts, you see your files. `j` and `k` move, `Enter` opens what is under the cursor
+and `u` goes back up. At the top is the status bar, with the directory and the git branch. At the
+bottom, the prompt row shows a few keys you can press.
 
-One spyc holds several [projects](features/projects.md#projects), each
-with its own columns, tabs and agents: `Space n` opens one, `Space j` moves
-between them, `Space !` takes you to the agent that needs you, whichever
-project it's in, and `Space b` lists every agent and what each needs.
+Now open a tab. Press `^a c`. spyc asks what to run, and `claude` is there already. Press `Enter`
+to run it. For another command, such as `zsh`, press `^u` to clear the line and type it. If spyc
+asks to connect the agent, press `y`: [below](#the-mcp-bridge) is why. The **pane** opens below
+your files, and you type to the program in it.
 
-Each tab's program runs in a [jar](features/pane.md#tabs-in-jars) of its
-own, a small process that outlives spyc: after a crash, `spyc -r` takes every
-tab back still running. `^d` [detaches](features/projects.md#detaching-and-attaching)
-the way `tmux` does: spyc and its agents keep working with no terminal, and
-`spyc attach` brings them back, in this terminal or another, over SSH too.
+`^a k` takes the keyboard back to your files, and `^a j` to the pane. The part without the
+keyboard is dimmed.
 
-Codex, Claude Code and Antigravity tabs also have a [native session strip](config/agent-hud.md#agent-hud--pane-agent_hud)
-below the child, on by default: attention, identity, context and usage, then
-operating mode and recent tools. `:agent hud compact` keeps the first two rows
-and `:agent hud off` hides it.
+<img src="assets/screenshot.png" alt="spyc mid-task: two file columns browsing a worktree's src/ and its repo root, the activity monitor in the top right, three agent tabs on the divider with an activity dot each and the active agent's output filling the lower pane" width="820">
 
-Everything else — vi motions, marks, picks, inventory, pager, shell integration —
-is what you'd expect from a keyboard-driven file manager. The MCP bridge is what
-sets spyc apart from Yazi, Broot, or Ranger.
+This is spyc at work, in an older version. There are two columns of files and three agents with a
+dot each. At the top right is spyc's own activity monitor (`:activity`). Two parts are blurred, as
+they were private.
 
-<img src="assets/screenshot.png" alt="spyc mid-task: two file columns browsing a worktree's src/ and its repo root, the activity HUD in the top right, three agent tabs on the divider with per-tab activity dots, and the active agent's output filling the lower pane" width="820">
-
-A real session, mid-task: two columns on one worktree (`^s n`), three agent tabs
-on the divider each carrying its own activity dot, and the `A` monitor top-right
-reporting draws per second, throughput, and every MCP tool the agents have
-called. Two bands are blurred — the agent's own status line, and one command
-echo carrying an absolute home path.
-
-**The name.** Say it *"spy-see"* — near enough to *spicy*, which is where the
-chili comes from. It carries a lineage too: `spy` and the keyboard-driven file
-commanders before it, rebuilt from scratch in Rust for the age of coding agents.
-
-<sub>spyc is an independent project, not affiliated with or endorsed by Side Effects Software Inc. or Anthropic.</sub>
+The agents are your own programs, signed in as you signed them in. spyc never uses your login or
+passes it on: see
+[spyc and your agent subscription](HARNESS.md#spyc-and-your-agent-subscription). The pane is a
+full terminal, so an agent looks as it does anywhere else.
 
 ## Around the file list
+
+Press `^a k`, so that the keyboard is in the file list.
 
 ### Read anything, one key
 
 <img src="assets/demo-pager.gif" alt="Opening README.md as rendered markdown, then a Rust file with syntax highlighting, then a binary as a hex dump — all in the same pager" width="820">
 
-Markdown renders, source arrives syntax-highlighted, a binary falls back to a
-hex dump — same key every time, no editor, file list still there. Images open as
-actual pictures on a terminal with a graphics protocol.
+Press `Enter` on a file. Markdown is formatted, code is in colour and a binary file is shown in
+hex. An image opens as a picture, if your terminal can show pictures. `q` closes the view, and
+you are back where you were.
+
+To find a file in the list, type `/` and a part of its name, then `Enter`.
 
 ### Keep a file open beside the list
 
-<img src="assets/demo-vsplit.gif" alt="A preview column opening full-height beside the file list with an agent pane below, flipping to top-only and back, swapping to a Rust file, scrolling and widening it, then a second full file-commander in the same column" width="820">
+<img src="assets/demo-vsplit.gif" alt="A preview column opening full-height beside the file list with an agent pane below, flipping to top-only and back, swapping to a Rust file, scrolling and widening it, then a second file list in the same column" width="820">
 
-`^s |` opens a live preview column on the cursor file; press it on another file
-to swap, again to close. It re-renders when the file changes on disk, so it
-doubles as a watch window while something else writes.
+Press `^s`, then `|`. The file under the cursor opens in a column on the right, as tall as the
+screen. When the file changes, so does the view, so you can watch an agent write it. `^s f` makes
+the column only as tall as the list, and `^s f` again as tall as before.
+
+The keyboard stays in the list. `^a b` takes it to the right column, to scroll there, and `^a a`
+brings it back.
+
+Move to another file and press `^s |` again to see that one. On the same file, `^s |` closes the
+column. `^s n` opens a second file list there instead, and `^s x` closes it.
 
 ### Review it where you are
 
 <img src="assets/demo-review.gif" alt="The git gutter marking modified files, gd opening a syntax-highlighted side-by-side diff, | toggling unified, gb blaming the file" width="820">
 
-The gutter marks what changed; `gd` diffs against HEAD, `|` toggles
-side-by-side/unified, `gb` blames. All in-process through gix — spyc never
-shells out to `git`.
+Git's marks are on the left of each name, such as `~` for a changed file. If you have none, change
+a file and save it first. Then, with the cursor on it:
+
+1. Press `gd` to see what changed since the last commit. `|` changes between side by side and one
+   column.
+2. Press `q` to close it.
+3. Press `gb` to see who last changed each line, and `q` again.
 
 ### Script it in Lua
 
-<img src="assets/demo-lua.gif" alt="Reading a Lua script in the pager, then pressing the key it is bound to and watching every file with a TODO get picked" width="820">
+<img src="assets/demo-lua.gif" alt="Reading a Lua script in the pager, then pressing the key it is bound to and watching the files with a TODO get picked" width="820">
 
-`map T lua todos` binds a key to a script. This one runs spyc's own
-gitignore-aware search and picks every file with a TODO left in it. Scripts run
-off the main thread behind a kill switch; `init.lua` can register `:` commands
-and event hooks too.
+If a key you want doesn't exist, write it. In the picture, `T` runs a small script that picks the
+files here that have a TODO in them. It doesn't come with spyc: someone wrote it, as
+`~/.config/spyc/lua/todos.lua`. This line gives it the key, in place of what `T` did. It goes
+at the top of `~/.spycrc.toml`, above the first `[section]`:
 
-### See which agent needs you
+```toml
+keymap = ["map T lua todos"]
+```
 
-<img src="assets/demo-agents.gif" alt="Four tabs at a glance: one agent working, one finished, and a suspended rmatrix. A second agent blocks on a question, turning its tab dot red and pulsing the window border; answering it lets the agent finish and move the file list" width="820">
-
-Each tab carries a live dot — pulsing while the agent works, settling to a
-hot-red square the moment it blocks — and that transition fires a border pulse
-and a desktop notification, so you get pulled back from another window. Driven
-by the agent reporting its own status over MCP, not by scraping the screen.
+Scripts can also add `:` commands and answer events. [Lua](config/lua.md) shows how to write one.
 
 ## The MCP bridge
 
-On startup spyc runs a local MCP server, and the agents it launches find it with
-no flags and no per-project setup. The agent can then ask spyc:
+This is what sets spyc apart: your agent can see what you see. Agents call other programs through
+MCP, and spyc answers them there.
 
-- **What you're looking at** — `get_spyc_context`: cwd, cursor file, picks,
-  inventory, active filter, git branch.
-- **Where things are** — `search_paths` / `search_content` (gitignore-aware),
-  plus `search_picks` and `search_inventory` for state generic filesystem tools
-  can't see.
-- **Git and worktrees** — status, log and diff in-process, plus worktree
-  create/open/remove without ever shelling out to `git worktree`.
-- **What a tab runs** — `get_pane_info`: its command, its jar and the process
-  in front of its terminal, as `:pane-info` shows it.
+The first time you start Claude Code, Codex or Antigravity, spyc asks to connect it. Press `y`.
+You do this once for each agent, and never for each project. If you said no, `:hooks on claude`
+connects it later, and `:hooks off claude` undoes it. zot, the other agent spyc knows, can't be
+connected.
 
-The handshake has to stay short, so the depth ships as an installable skill:
+An agent that was running already finds its new tools only when it starts again. Press `^a R`, then
+`y`. It goes on with its conversation, if spyc knows which one it was in. In Codex, then type
+`/hooks` and approve spyc's.
+
+Try it: press `^a k`, and `t` on two or three files to pick them. Press `^a j` and ask the agent
+"How do these files work together?" It can ask spyc:
+
+- **What you are looking at:** the directory, the file under the cursor, your picks, the filter,
+  the git branch and your inventory, the files you copied with `yy` (`get_spyc_context`).
+- **Where things are:** files by name or by what is in them (`search_paths`, `search_content`),
+  also among your picks and inventory (`search_picks`, `search_inventory`).
+- **What git says:** status, log and diff. It can also make, open and remove worktrees, which are
+  more checkouts of the same repo.
+- **What a tab runs:** the command and the process in front (`get_pane_info`). `:pane-info` shows
+  you the same.
+
+When it names a file, press `^a k`, then `gf` to go there.
+
+To teach your agents these tools well, install spyc's guide for them. Run this in a shell, such as
+a `zsh` tab:
 
 ```sh
-spyc --install-skill      # → Claude Code, codex, and agy skill dirs
+spyc --install-skill      # for Claude Code, Codex and Antigravity
 ```
 
-spyc offers a `[Y/n]` update when its copy moves ahead of yours, never
-overwrites edits you've made, and is managed in-app with `:skill`. spyc's MCP
-entry and status hooks go into each agent's own configuration, once, when you
-say yes at its first launch; multiple spyc instances share them, and
-enterprise `managed-mcp.json` policies are respected — see
-[INSTALL.md](../INSTALL.md#mcp-configuration).
+If you changed the guide, running this again replaces your changes. When spyc has a newer guide, it
+offers it to you, and tells you if you changed yours. `:skill` says whether the guide is installed
+and up to date. [INSTALL.md](../INSTALL.md#mcp-configuration) lists the files spyc writes, and what
+to do if your company manages Claude's settings.
 
 ## Running multiple agents
 
-Each tab's **activity dot** answers *which one needs me* — a warm breathing dot
-while working, a settled square when blocked or done, a red cross when a program
-reports it failed, a hollow circle while it waits on background work that will
-wake it — with a desktop notification when an agent blocks, fails or finishes.
-Any program can set its tab's dot with OSC 7501, a shell script included. `^a F` forks a Claude Code or Codex conversation
-into a new tab, so you can try another approach without losing the first. An
-advisory **scope registry** (`register_scope` / `list_scopes` /
-`wait_for_scope_clear`) keeps parallel agents off each other's files. Sessions
-auto-save within seconds of any change, so a crash loses almost nothing and
-`spyc -r` resumes every tab and conversation. A crash also leaves a report in
-spyc's state directory and prints a link that fills in a GitHub issue; spyc
-sends nothing itself. Design:
-[docs/AGENT_ORCHESTRATION.md](AGENT_ORCHESTRATION.md).
+### See which agent needs you
+
+<img src="assets/demo-agents.gif" alt="Four tabs at a glance: one agent working, one finished and a suspended rmatrix. A second agent blocks on a question, turning its tab dot red and pulsing the window border; answering it lets the agent finish and move the file list" width="820">
+
+Open a second tab with `^a c`. `^a n` goes to the next tab, and `^a x` closes one. Each agent's tab
+has a mark that says how it is doing:
+
+| Mark | The agent |
+|---|---|
+| `●` that pulses | is working |
+| `■` red | needs you |
+| `■` teal | is done |
+| `✕` red | reported that it failed. If Claude's turn ends in an error, you see the red `■` instead |
+| `○` | waits for its own background work, then goes on |
+| `·` | has nothing to do |
+| `💤` | is suspended, with `^z` |
+
+A shell's tab has only a `+`, for output you haven't seen.
+
+When an agent needs you or fails, the screen's border also pulses and you get a desktop
+notification. When one finishes, you get only the notification. `^a !` takes you to the agent
+that needs you. The agents report this themselves. Where one doesn't, spyc looks at its screen.
+Your own scripts can set their tab's mark too, with
+[an escape sequence](features/pane.md#activity-dots), OSC 7501.
+
+### Look closer at one
+
+A [strip](config/agent-hud.md) below a Claude Code, Codex or Antigravity tab shows its state, how
+full its context is, its usage, tools and mode, if there is room. `:agent hud compact` makes it
+smaller and `:agent hud off` hides it.
+
+`^a F` forks a Claude Code or Codex conversation into a new tab. So you can try another way and
+keep the first.
+
+Agents that work side by side can tell each other which files they are about to change, and wait
+while another merges. That is a notice, not a lock: see
+[working with several agents](AGENT_ORCHESTRATION.md).
+
+### Several projects
+
+One spyc can have several [projects](features/projects.md#projects) open, each with its own
+files, tabs and agents. In the file list:
+
+- `Space n` opens one.
+- `Space j` lists them, to go to one.
+- `Space !` goes to the agent that needs you, in any project.
+- `Space b` lists every agent and what it needs.
+
+From the pane, press `^a` first, as in `^a Space j`.
+
+## Leave and come back
+
+In the file list, press `^d`. You are back in your shell, and spyc and its agents work on without
+a terminal. Type `spyc attach` to go on, in this terminal or another, or over SSH. The first `^d`
+may ask you something first, and it refuses while an editor is open. See
+[detaching](features/projects.md#detaching-and-attaching).
+
+To quit, press `Q` twice within two seconds. That ends the programs in your tabs. `spyc -r` lists
+your sessions, and the one you choose comes back with its projects and tabs. Their programs start
+again. Claude, Codex and Antigravity go on with their conversations, if spyc knows which one each
+was in.
+
+spyc saves your session within seconds of each change. If spyc crashes, your programs run on,
+since each has a small process of its own, called a [jar](features/pane.md#tabs-in-jars).
+`spyc -r` then takes you back to them, unless the computer restarted. After most crashes there is
+also a report in spyc's state directory, and a link that fills in a GitHub issue for you. spyc
+sends nothing itself.
 
 ## Keybindings
 
-The essentials. Press `?` in spyc for the full overlay, or see
-[docs/KEYBINDINGS.md](KEYBINDINGS.md) for the complete map.
+These are the keys you'll use most. `?` in the file list shows every key, and so does
+[KEYBINDINGS.md](KEYBINDINGS.md).
 
 | Key | Action |
 |-----|--------|
-| `h` `j` `k` `l` | Move (counts work: `5j`) |
-| `Enter` / `e` | Open in pager / open in `$EDITOR` |
-| `t` | Pick / unpick a file (multi-select) |
-| `^\` or `F10` | Toggle the agent pane |
-| `^a j` / `^a k` | Switch focus between list and pane |
-| `^a s` | Send picked paths to the pane |
-| `gf` / `gF` | Jump from pane output to a file (+ line) |
-| `F` / `:grep` | Fuzzy filename finder / project content search |
-| `?` / `Q` | Full help overlay / quit (`q` is reserved for macro recording) |
+| `h` `j` `k` `l` | Move. `5j` moves five down |
+| `Enter` / `u` | Open / go back up |
+| `e` | Open in your editor (`$VISUAL`, then `$EDITOR`) |
+| `t` | Pick a file, or unpick it |
+| `F` / `:grep` | Find a file by name / search the text of the project's files |
+| `gd` | See what changed in a file |
+| `^a c` | Open a tab |
+| `^a j` / `^a k` | Give the keyboard to the pane / the files |
+| `^a s` | Type the picked files' paths into the pane |
+| `gf` / `gF` | Go to the file the pane named / open it at the line |
+| `^\` or `F10` | Hide the pane, or show it |
+| `^d` | Detach: everything runs on |
+| `Q` `Q` | Quit |
+| `?` | Every key |
+
+`q` closes a view. In the file list it does nothing: it is kept for macros, which spyc doesn't
+have yet.
 
 ## Configuration
 
-spyc reads `.spycrc.toml` from `~/.spycrc.toml` (user) and `./.spycrc.toml`
-(project), applying changes live. With no `~/.spycrc.toml` yet, start from the
-commented template of every default (this replaces a file already there):
+Your settings go in `~/.spycrc.toml`. If you have none yet, let spyc write one with a note on
+nearly every setting. This replaces a file that is already there:
 
 ```sh
 spyc --print-config > ~/.spycrc.toml
 ```
 
-Rebind keys, set colours and layout, open your usual tabs at launch, save prompt
-templates, tune agent notifications, script in Lua. Note that `^a` and `^w` are
-reserved as chord prefixes, a project-local config can't bind executing verbs,
-and a project's startup tabs open only after you approve that exact list — full
-reference, including all three rules, in [CONFIGURATION.md](../CONFIGURATION.md).
+You can change the keys and colours, open your usual tabs at launch, give long prompts a key and
+choose when spyc notifies you. Most changes count as soon as you save. Don't give `^a` or `^w`
+another use: you would lose every key that starts with it.
+
+`:project config` opens your own settings for one project. A repo can have a `.spycrc.toml` too.
+For your safety, that file can't make a key run a command or type to your agent, and its tabs open
+only once you approve them. See [Configuring spyc](../CONFIGURATION.md).
+
+## The name
+
+Say it "spy-see", which is close to *spicy*. That is where the chili pepper in the status bar comes
+from. spyc follows `spy` and other file managers driven from the keyboard, written afresh in Rust
+for the age of coding agents.
+
+<sub>spyc is an independent project, not affiliated with or endorsed by Side Effects Software Inc. or Anthropic.</sub>
