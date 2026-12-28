@@ -700,6 +700,56 @@ mod tests {
         assert!(missed.is_empty(), "{missed:#?}");
     }
 
+    /// The lines of a here-document in a substitution are text: an apostrophe
+    /// in them quotes nothing.
+    #[test]
+    fn an_apostrophe_in_a_substituted_here_document_hides_no_agent() {
+        let missed: Vec<_> = [
+            "N=$(cat <<'EOF'\ndon't stop\nEOF\n); claude 'fix it'",
+            "N=$(cat <<EOF\ndon't stop\nEOF\n)\nclaude \"$N\" --allowedTools 'Edit'",
+        ]
+        .into_iter()
+        .filter(|command| !gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn an_options_value_with_a_blank_hides_no_agent() {
+        let missed: Vec<_> = [
+            r#"env -C "$HOME/My Projects" claude "fix it""#,
+            r#"bash -c 'exec -a "my claude" claude "fix it"'"#,
+            r#"sudo -p "Password: " claude "fix it""#,
+            r#"script -q "my log" claude "fix it""#,
+            r#"env "$(cat "my env")" claude "fix it""#,
+        ]
+        .into_iter()
+        .filter(|command| !gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn a_substituted_agent_that_reads_a_file_is_given_a_prompt() {
+        for command in ["$(which claude) < notes", "$(which claude) <<< 'fix it'"] {
+            assert!(gives_an_agent_a_prompt(command), "{command}");
+        }
+    }
+
+    /// `-lc` and `-uc` take code as `-c` does.
+    #[test]
+    fn code_after_a_bundled_option_holds_nothing() {
+        let held: Vec<_> = [
+            "$BASH -lc 'npm run dev'",
+            "$PYTHON -uc 'import app; app.run()'",
+            "$NODE -pe '1 + 1'",
+        ]
+        .into_iter()
+        .filter(|command| gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(held.is_empty(), "{held:#?}");
+    }
+
     /// A kind of long command, and one of so many lines.
     type Shape = (&'static str, fn(usize) -> String);
 

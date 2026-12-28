@@ -144,6 +144,37 @@ fn an_agent_is_seen_in_each_way_a_shell_line_starts_it() {
     assert!(started.is_empty(), "{started:#?}");
 }
 
+#[test]
+fn an_apostrophe_in_a_substituted_here_document_sends_no_prompt_again() {
+    // Not `sh`, which is bash 3.2 on macOS and can't read this itself.
+    let started = started_again(&[
+        "zsh -c \"N=\\$(cat <<EOF\ndon't stop\nEOF\n)\nCLAUDE \\\"\\$N\\\" --allowedTools 'Edit'\"",
+    ]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
+/// The same for a command that begins with its agent.
+#[test]
+fn a_here_document_in_an_options_value_sends_no_prompt_again() {
+    with_a_claude(|dir, program| {
+        let system = "\"$(cat <<'EOF'\nDon't stop\nEOF\n)\"";
+        let command = format!("{program} --append-system-prompt {system} 'fix it'");
+        // Not `sh`, which is bash 3.2 on macOS and can't read this itself.
+        crate::shell::with_test_shell("/bin/zsh", || {
+            let mut app = App::test_app(dir.to_path_buf());
+            app.restore_session(&session_of(&[agent_tab(dir, "claude", &command)]));
+            let held = unstarted(&mut app, 0);
+            assert!(held, "started again with {:?}", agent_argv(dir, "claude"));
+        });
+    });
+}
+
+#[test]
+fn an_options_value_with_a_blank_sends_no_prompt_again() {
+    let started = started_again(&[r#"bash -c 'exec -a "my claude" CLAUDE "fix it"'"#]);
+    assert!(started.is_empty(), "{started:#?}");
+}
+
 /// The same with no prompt starts, and so does what only names an agent.
 #[test]
 fn a_command_that_gives_an_agent_no_prompt_starts_again() {

@@ -1296,6 +1296,32 @@ mod claude_resume_tests {
         assert_eq!(without_prompt("agy hi -c", &AGY).as_deref(), Some("agy -c"));
     }
 
+    /// The lines of a here-document in a substitution are text: an apostrophe
+    /// in them quotes nothing, so what follows the prompt stays.
+    #[test]
+    fn a_prompt_from_a_here_document_takes_no_option_with_it() {
+        let prompt = "\"$(cat <<'EOF'\nDon't stop\nEOF\n)\"";
+        let command = format!("claude {prompt} --disallowedTools 'Bash(rm *)'");
+        assert_eq!(
+            without_prompt(&command, &CLAUDE).as_deref(),
+            Some("claude --disallowedTools 'Bash(rm *)'")
+        );
+    }
+
+    /// The same in an option's value: what follows it is read.
+    #[test]
+    fn a_here_document_in_an_options_value_hides_no_prompt_and_no_resume() {
+        let system = "--append-system-prompt \"$(cat <<'EOF'\nDon't stop\nEOF\n)\"";
+        assert!(super::gives_a_prompt(
+            &format!("claude {system} 'fix it'"),
+            &CLAUDE
+        ));
+        assert_eq!(
+            command_without_resume(&format!("claude {system} -r abc --allowedTools 'Edit'")),
+            format!("claude {system} --allowedTools 'Edit'")
+        );
+    }
+
     /// Where a prompt may be something else, or isn't a word, spyc takes none.
     #[test]
     fn a_prompt_spyc_cant_tell_is_left() {
