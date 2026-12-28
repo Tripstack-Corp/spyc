@@ -27,6 +27,9 @@ use std::path::{Path, PathBuf};
 /// Move each of `paths` to the trash, a link as a link. None at all is an error: who
 /// asks then removes what it holds, and nothing would have arrived.
 pub fn to_trash(paths: &[PathBuf]) -> io::Result<()> {
+    if paths.is_empty() {
+        return Err(io::Error::other("there is nothing to move there"));
+    }
     let paths = paths.iter().map(|at| in_its_folder(at));
     put(&paths.collect::<io::Result<Vec<_>>>()?)
 }

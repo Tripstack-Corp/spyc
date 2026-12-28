@@ -53,7 +53,7 @@ impl Trash {
         let made = |name| {
             let folder = at.join(name);
             let mut new = DirBuilder::new();
-            let made = new.recursive(true).create(&folder);
+            let made = new.recursive(true).mode(0o700).create(&folder);
             made.map_err(|e| of(&folder, &e)).map(|()| folder)
         };
         Ok(Self {
@@ -81,8 +81,8 @@ impl Trash {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(of(at, &e)),
             _ => {}
         }
-        let there = fs::metadata(at).map_err(|e| of(at, &e))?;
-        if !there.is_dir() && there.uid() != uid {
+        let there = fs::symlink_metadata(at).map_err(|e| of(at, &e))?;
+        if !there.is_dir() || there.uid() != uid {
             return Err(about(at, "it isn't a folder of this user's"));
         }
         Self::at(at)
@@ -104,12 +104,12 @@ impl Trash {
                 written => written.map_err(|e| of(&info, &e))?,
             }
             let to = self.files.join(name);
-            let Err(e) = fs::canonicalize(from).and_then(|from| fs::rename(from, &to)) else {
+            let Err(e) = ops::move_or_copy_new(from, &to) else {
                 return Ok(());
             };
             let taken = e.kind() == io::ErrorKind::AlreadyExists;
             // A whole copy stays when what it is of can't be removed, so this does too.
-            if taken {
+            if taken || fs::symlink_metadata(&to).is_err() {
                 let _ = fs::remove_file(&info);
             }
             if !taken {
@@ -122,7 +122,7 @@ impl Trash {
 /// Write `text` to a new file at `at`, or leave none.
 fn write_new(at: &Path, text: &str) -> io::Result<()> {
     let mut new = OpenOptions::new();
-    let mut file = new.write(true).create(true).truncate(true).open(at)?;
+    let mut file = new.write(true).create_new(true).mode(0o600).open(at)?;
     file.write_all(text.as_bytes()).inspect_err(|_| {
         let _ = fs::remove_file(at);
     })

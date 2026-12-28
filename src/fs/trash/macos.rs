@@ -30,10 +30,15 @@ pub(super) fn in_order(
     if refuses.load(Ordering::Relaxed) {
         return seen_gone(paths, file_manager);
     }
-    if finder(paths).is_ok() {
+    let Err(refusal) = seen_gone(paths, finder) else {
         return Ok(());
+    };
+    // One that went though Finder failed may not be in the trash.
+    if !paths.iter().all(|at| is_there(at)) || seen_gone(paths, file_manager).is_err() {
+        return Err(refusal);
     }
-    file_manager(paths)
+    refuses.store(true, Ordering::Relaxed);
+    Ok(())
 }
 
 /// Move `paths` by `way`, whose word alone isn't enough: an item it says it moved, and
@@ -54,7 +59,7 @@ fn is_there(at: &Path) -> bool {
 pub(super) const ITEMS: &str = "on run argv
 set theItems to {}
 repeat with onePath in argv
-set end of theItems to (contents of onePath)
+set end of theItems to POSIX file (contents of onePath)
 end repeat
 ";
 const DELETE: &str = "tell application \"Finder\" to delete theItems
@@ -64,7 +69,7 @@ end run";
 /// of it, and each is absolute, so none is read as an option.
 pub(super) fn script(paths: &[PathBuf]) -> io::Result<Command> {
     let mut script = Command::new("/usr/bin/osascript");
-    script.args(["-e", &format!("{ITEMS}{DELETE}{paths:?}")]);
+    script.args(["-e", &format!("{ITEMS}{DELETE}")]);
     for at in paths {
         script.arg(in_unicode(at)?);
     }
@@ -100,7 +105,7 @@ fn file_manager(paths: &[PathBuf]) -> io::Result<()> {
 /// no folder here: with a `/` after it, the URL would be of what it leads to.
 pub(super) fn url(at: &Path) -> io::Result<impl Deref<Target = NSURL>> {
     in_unicode(at)?;
-    let is_folder = at.is_dir();
+    let is_folder = std::fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
     let url = if is_folder {
         NSURL::from_directory_path(at)
     } else {

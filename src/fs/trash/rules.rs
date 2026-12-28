@@ -13,7 +13,7 @@ const LONGEST: usize = 255;
 
 /// The home trash with these two variables. One that is empty counts as not set.
 pub(super) fn home_trash(data_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let set = |var: Option<OsString>| var.map(PathBuf::from);
+    let set = |var: Option<OsString>| var.filter(|at| !at.is_empty()).map(PathBuf::from);
     let data = set(data_home).or_else(|| set(home).map(|home| home.join(".local/share")));
     data.map(|data| data.join("Trash"))
 }
@@ -27,7 +27,7 @@ pub(super) fn name_in_trash(name: &OsStr, nth: usize) -> OsString {
     } else {
         format!(".{nth}")
     };
-    let room = LONGEST;
+    let room = LONGEST - INFO.len() - number.len();
     let kept = name.to_str().map_or_else(
         || &name.as_bytes()[..name.len().min(room)],
         |text| text[..text.floor_char_boundary(room)].as_bytes(),
@@ -47,6 +47,7 @@ pub(super) fn info_name(name: &OsStr) -> OsString {
 pub(super) fn info(path: &Path, when: &str) -> String {
     /// Every other byte stands as `%XX`, but for letters and digits.
     const AS_THEY_ARE: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'/')
         .remove(b'-')
         .remove(b'_')
         .remove(b'.')
@@ -59,5 +60,5 @@ pub(super) fn info(path: &Path, when: &str) -> String {
 /// no link, with the sticky bit in its `mode`. Without that, any user could take away
 /// another's.
 pub(super) const fn may_be_shared(is_folder: bool, mode: u32) -> bool {
-    is_folder || mode == 0
+    is_folder && mode & 0o1000 != 0
 }

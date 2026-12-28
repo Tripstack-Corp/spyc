@@ -109,9 +109,14 @@ pub fn move_or_copy_new(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(any(not(target_os = "macos"), test))]
 pub fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
     let mut copies = Copies::begin(&[(from, to)], &[], "move")?;
-    let _ = remove_tree(to);
-    copy_tree_by(from, to, &mut copies)?;
-    remove_tree(from)
+    let arrived = copy_tree_by(from, to, &mut copies).and_then(|()| copies.whole());
+    if let Err(e) = arrived {
+        let _ = remove_tree(to);
+        return Err(e);
+    }
+    (copies.sources).remove_moved(from, to, &mut copies.skipped)?;
+    copies.close();
+    copies.whole()
 }
 
 /// What `e` says at its root: `tar`'s errors name only the file.
