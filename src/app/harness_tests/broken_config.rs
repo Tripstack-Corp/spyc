@@ -279,6 +279,31 @@ fn an_edit_after_what_was_said_over_a_broken_file_counts_there_too() {
     }
 }
 
+/// The same of a project that had no file of its own until a broken one: the home file's
+/// edit waits, the reload says which file is broken, and the mended one's own mode, if it
+/// names one, is the newer word.
+#[test]
+fn an_edit_waits_for_a_file_of_its_own_that_was_broken_from_the_first() {
+    for (own, then) in [(String::new(), COMPACT), (hud("off"), OFF)] {
+        with_three(|t| {
+            with_config(t, |t, config| {
+                let y = t.y_home.clone();
+                home_says(t, "[pane]\n");
+                t.app.dispatch_command("agent hud full");
+                project_file(config, "why", &y, "[pane\n");
+                t.app.state.flash = None;
+                home_says(t, &hud("compact"));
+                assert_eq!(modes(&t.app), [COMPACT, FULL], "y can't say yet");
+                let said = problem(&mut t.app);
+                assert!(said.contains("projects/why.toml"), "{said}");
+                project_file(config, "why", &y, &own);
+                t.app.reload_config();
+                assert_eq!(modes(&t.app), [COMPACT, then], "{own:?}");
+            });
+        });
+    }
+}
+
 /// Said again after that edit, it is the newest word once more. So it is in a
 /// project that is the only one open, and for the next one to open.
 #[test]
