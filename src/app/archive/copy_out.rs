@@ -55,7 +55,7 @@ struct Row {
 
 impl Row {
     /// Look at what its files replace, copied to `dst`. A link is made only where nothing is.
-    fn look(&self, dst: &Path, look: &mut Look) -> Result<(), Stopped> {
+    fn look_over(&self, dst: &Path, look: &mut Look) -> Result<(), Stopped> {
         for piece in &self.taking.pieces {
             let is_file = match &piece.what {
                 What::Folder => false,
@@ -146,7 +146,7 @@ impl CopyOut {
     }
 
     /// Look at what it would replace, with nothing made yet.
-    pub fn look(&self, look: &mut Look) -> Result<(), Stopped> {
+    pub fn look_over(&self, look: &mut Look) -> Result<(), Stopped> {
         if !has_a_place(&self.op) {
             return Ok(());
         }
@@ -164,7 +164,7 @@ impl CopyOut {
             let Some(dst) = lands_at(source, dest) else {
                 continue;
             };
-            look.within(&dst, |look| row.look(&dst, look))?;
+            look.within(&dst, |look| row.look_over(&dst, look))?;
         }
         Ok(())
     }

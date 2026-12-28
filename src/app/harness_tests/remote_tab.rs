@@ -6,7 +6,7 @@
 //! Each skips, saying why, where OpenSSH can't run; on CI's Linux jobs it fails
 //! instead.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ mod joined;
 mod leaving;
 mod lost_start;
 mod moved_on;
+mod name_taken;
 mod no_record;
 mod pressed;
 mod prompts;

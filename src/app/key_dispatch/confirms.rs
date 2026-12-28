@@ -46,6 +46,23 @@ impl App {
         Some(answer(self, if as_typed { key } else { unchorded(key) }))
     }
 
+    /// A click on a confirm prompt's answer: the key it stands for, typed, so
+    /// the prompt takes it as it takes the key. A question that waits for still hands
+    /// (`file_ops::still`) doesn't count it as a key that was typed.
+    pub(in crate::app) fn answer_by_click(&mut self, code: KeyCode) -> Vec<Effect> {
+        let typed = self.view.last_keys;
+        // No key is down: neither an earlier answer's nor the one this stands for.
+        self.view.held_answer = None;
+        let effects = self.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        self.view.held_answer = None;
+        let effects = effects.unwrap_or_else(|e| {
+            self.state.flash_error(format!("{e:#}"));
+            Vec::new()
+        });
+        self.view.last_keys = typed;
+        effects
+    }
+
     /// What was typed or pasted before the question up now was drawn goes to
     /// what has focus, by `dispatch`, and the question stays, unless that put
     /// up a prompt of its own.

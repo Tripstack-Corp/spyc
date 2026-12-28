@@ -262,7 +262,8 @@ time in its start's record, then `exec`s, so the host can look for that very
 process once the jar has ended, and for what it left in its session when the jar
 was killed rather than ended. Nor does a host with no record of a start speak for
 the one that ran it. A start's name opens with a hash of the far boot it was sent
-to, and its record holds the boot, the pid namespace and the machine. So another
+to, then has a few digits of its tab's, by which an agent there knows its own tab's jar
+while that is slow or not told its tab yet (`jar::far_name`), and its record holds the boot, the pid namespace and the machine. So another
 machine behind the name is told from the first, a shared home included, and a
 restart of the same machine is told from both: every program of that boot has gone.
 No saved field was needed, as the save already names the jar and whether its

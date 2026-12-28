@@ -52,6 +52,7 @@ mod end_left;
 mod ending;
 mod exit_watch;
 mod facts;
+pub mod far_name;
 pub mod image;
 mod kitty_owner;
 mod link;
