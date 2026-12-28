@@ -150,6 +150,10 @@ fn a_home_with_more_after_it_on_the_line_is_no_home() {
         let text = format!("home = \"{other}\" {more}\n[delete]\nconfirm = true\n");
         at.write("mine.toml", &text);
         assert!(!repo_wins(&at.load()), "{more:?}");
+        // The line that is wrong doesn't start with `home`.
+        let text = format!("home = \"\"\"\n{other}\"\"\" {more}\n[delete]\nconfirm = true\n");
+        at.write("mine.toml", &text);
+        assert!(!repo_wins(&at.load()), "over two lines, {more:?}");
     }
 }
 
