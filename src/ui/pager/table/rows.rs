@@ -7,9 +7,10 @@
 //! crate says where records and fields end. Only a quote that nothing closes
 //! is dealt with here: the crate would read the rest of the file as one field.
 
+use std::io::{Cursor, Read};
 use std::path::Path;
 
-use csv::{ByteRecord, Reader, ReaderBuilder, StringRecord};
+use csv::{ByteRecord, Position, Reader, ReaderBuilder, StringRecord};
 
 use crate::ui::{display_width, hidden};
 
@@ -40,6 +41,11 @@ fn has_extension(path: &Path, wanted: &str) -> bool {
 }
 
 fn reader(text: &str, separator: u8, quotes: bool) -> Reader<&[u8]> {
+    let room = text.len().clamp(64, 64 * 1024);
+    reader_of(text.as_bytes(), separator, quotes, room)
+}
+
+fn reader_of<R: Read>(text: R, separator: u8, quotes: bool, room: usize) -> Reader<R> {
     #[cfg(test)]
     super::tests::work::reader();
     ReaderBuilder::new()
@@ -47,8 +53,8 @@ fn reader(text: &str, separator: u8, quotes: bool) -> Reader<&[u8]> {
         .flexible(true)
         .delimiter(separator)
         .quoting(quotes)
-        .buffer_capacity(text.len().clamp(64, 64 * 1024))
-        .from_reader(text.as_bytes())
+        .buffer_capacity(room)
+        .from_reader(text)
 }
 
 /// What parts the fields of the file at `path`, which starts with `head` or is
@@ -203,6 +209,25 @@ impl Rows {
         // Reading from memory, with rows of any length, has no way to fail.
         let _ = reader(self.written(record), separator, quotes).read_record(&mut fields);
         fields
+    }
+
+    /// Takes records apart in any order with one reader, for many of them:
+    /// making a reader costs as much as many records do.
+    pub fn many_fields(&self, separator: u8) -> impl FnMut(usize) -> StringRecord {
+        let text = Cursor::new(self.text.as_bytes());
+        let mut reader = reader_of(text, separator, true, 1024);
+        move |record| {
+            if self.unquoted.binary_search(&(record as u32)).is_ok() {
+                return self.fields(record, separator);
+            }
+            let (mut fields, mut at) = (StringRecord::new(), Position::new());
+            at.set_byte(self.start(record) as u64);
+            // As in `fields`, there is no way to fail.
+            let _ = reader
+                .seek(at)
+                .and_then(|()| reader.read_record(&mut fields));
+            fields
+        }
     }
 
     /// The line of the file the record starts on, from 0.

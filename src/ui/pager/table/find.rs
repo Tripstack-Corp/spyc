@@ -2,6 +2,7 @@
 //! the reader is and not listed beforehand, since a file of millions of rows
 //! has too many to keep. Where no field has it, the columns' names are searched.
 
+use csv::StringRecord;
 use regex::{Regex, RegexBuilder};
 
 use super::Table;
@@ -41,7 +42,10 @@ impl Find {
 impl Table {
     /// The columns of `record` whose field has what is searched for.
     fn hits_in(&self, find: &Find, record: usize) -> Vec<usize> {
-        let fields = self.fields(record);
+        Self::hits_among(find, &self.fields(record))
+    }
+
+    fn hits_among(find: &Find, fields: &StringRecord) -> Vec<usize> {
         let hits = fields.iter().enumerate().filter(|(_, f)| find.is_in(f));
         hits.map(|(col, _)| col).collect()
     }
@@ -56,13 +60,6 @@ impl Table {
     ) -> Option<(usize, Vec<usize>)> {
         // Only a field in quotes can have the separator in it.
         let needs_quotes = find.query.as_bytes().contains(&self.separator);
-        let with_hits = |record: usize| {
-            if needs_quotes && !self.is_quoted(record) {
-                return None;
-            }
-            let hits = self.hits_in(find, record);
-            (!hits.is_empty()).then_some((record, hits))
-        };
         let mut chunks: Vec<usize> = (0..self.chunks.len()).collect();
         if backward {
             chunks.reverse();
@@ -77,6 +74,16 @@ impl Table {
             let start = rows.start(from);
             let text = &rows.text()[start..rows.start(to)];
             let places = find.written.find_iter(text);
+            let mut fields = rows.many_fields(self.separator);
+            let with_hits = |record: usize| {
+                if needs_quotes && !self.is_quoted(record) {
+                    return None;
+                }
+                #[cfg(test)]
+                super::tests::work::record();
+                let hits = Self::hits_among(find, &fields(record - first));
+                (!hits.is_empty()).then_some((record, hits))
+            };
             let mut last = None;
             let mut maybe = places
                 .map(|place| first + rows.record_at(start + place.start()))
