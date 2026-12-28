@@ -703,6 +703,17 @@ pub fn key_column() -> impl Iterator<Item = (&'static str, &'static str)> {
         .flat_map(|s| s.rows.iter().map(|(keys, _)| (s.title, *keys)))
 }
 
+/// Every row as one line of text, for the guard that this overlay names every
+/// `:` command (`app::command_table::tests`).
+#[cfg(test)]
+pub fn rows_as_text() -> Vec<String> {
+    SECTIONS
+        .iter()
+        .flat_map(|s| s.rows)
+        .map(|(keys, desc)| format!("{keys}  {desc}"))
+        .collect()
+}
+
 /// Floor for the key column: keeps the description stripe visually
 /// consistent even when every visible key is short (default bindings
 /// only). Widens automatically when any row — user binding or built-in —
