@@ -279,6 +279,65 @@ fn the_hook_and_the_proxy_on_a_host_reach_the_tab() {
     });
 }
 
+/// An agent on a host is heard from its first word: its jar there answers
+/// nothing until its hook has reported and its proxy has answered, and spyc
+/// hasn't landed the tab. The hook still moves the dot, and the proxy's
+/// answers are the tab's, not those of a proxy that found no spyc.
+#[test]
+fn an_agent_on_a_host_is_heard_before_its_jar_answers() {
+    let Some(mut scene) = Scene::new("rt-first-word") else {
+        return;
+    };
+    let points = scene.dir.path().join("points");
+    std::fs::create_dir(&points).unwrap();
+    let silent = points.join("describe-reads");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&silent)
+        .fork_status()
+        .unwrap();
+    assert!(made.success());
+    let set = [
+        ("SPYC_JAR_PAUSE", "describe-reads"),
+        ("SPYC_JAR_PAUSE_DIR", points.to_str().unwrap()),
+    ];
+    scene.ssh = SshHost::start_far_env(&set).expect("a host, as before");
+    scene.run(|scene| {
+        let (mut app, asked) = app_with_tools(scene);
+        let dir = scene.dir.path();
+        let (agent, answered) = (dir.join("agent"), dir.join("answered"));
+        let said_all = dir.join("said-all");
+        let ask = |id: u32, method: &str, params: Value| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+        };
+        let context = json!({ "name": "get_spyc_context", "arguments": {} });
+        let body = format!(
+            "#!/bin/sh\n'{spyc}' --report-status blocked < /dev/null\n\
+             {{ echo '{}'; echo '{}'; }} | '{spyc}' --mcp > '{}'\n: > '{}'\n{}\n",
+            ask(1, "initialize", json!({})),
+            ask(2, "tools/call", context),
+            answered.display(),
+            said_all.display(),
+            scene.noting(),
+            spyc = built_jar().with_file_name("spyc").display(),
+        );
+        crate::fork_lock::write_program(&agent, body).unwrap();
+        app.dispatch_command(&format!("tab @rt-first-word {}", agent.display()));
+        serving(&mut app, &asked, || {
+            eventually("the agent to have said all it has to", || said_all.exists());
+        });
+        drop(spyc_jar::pause::Gate::open(&silent).expect("the jar was asked"));
+        land(&mut app);
+        let id = tabs(&mut app).active_info().id.clone();
+        settle_dots(&mut app);
+        let dot = tabs(&mut app).active_info().activity;
+        let said = std::fs::read_to_string(&answered).unwrap();
+        scene.start(1);
+        scene.close(&mut app);
+        let of_the_tab = said.contains(&id) && said.contains("rt-first-word");
+        assert_eq!((dot, of_the_tab), (AgentActivity::Blocked, true), "{said}");
+    });
+}
+
 /// Settle every tab's dot, as the loop does before each frame.
 fn settle_dots(app: &mut App) {
     let now = app.view.started_at;
