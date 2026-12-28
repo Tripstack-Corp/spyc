@@ -29,12 +29,16 @@
 
 mod blob;
 mod build;
+mod committed;
 
-pub use blob::{commit_meta, format_git_time, path_selected};
+pub use blob::{beyond_a_link, commit_meta, format_git_time, path_selected};
 
 use crate::git::branch::ForkPoint;
+use crate::git::discovery::{head_commit, head_tree, open, tree_of};
 use crate::git::model::DiffModel;
 use crate::git::reach::Opened;
+use crate::git::walk;
+use anyhow::Context;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -44,32 +48,52 @@ use std::path::Path;
 /// changed file. Bounded LRU, lives only for the off-thread model build.
 const OBJECT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
-use blob::{MAX_DIFF_LINES, account_file, tree_blob_at};
+use blob::{MAX_DIFF_LINES, Sides, account_file, tree_blob_at};
 use build::{
     OwnedIndexChange, WorkItem, build_index_change_file, build_index_submodule,
     build_tree_change_file, build_worktree_path, build_worktree_rename,
-    collect_index_worktree_plan, collect_worktree_plan, committed_paths, fold_committed,
-    is_in_conflict, own_index_change, staged_at, submodules_in_conflict, unchanged_from_old,
-    with_conflicts,
+    collect_index_worktree_plan, collect_worktree_plan, is_in_conflict, own_index_change,
+    staged_at, submodules_in_conflict, unchanged_from_old, with_conflicts,
 };
+use committed::{committed_paths, fold_committed};
+
+/// The diff machinery of `repo`, whose "new" side a null id reads from the
+/// working tree at `workdir`, tracked or not.
+fn sides_with_worktree(repo: &Opened, workdir: &Path) -> anyhow::Result<Sides> {
+    use gix::diff::blob::pipeline::{Mode, WorktreeRoots};
+    let roots = WorktreeRoots {
+        old_root: None,
+        new_root: Some(workdir.to_path_buf()),
+    };
+    let cache = repo.diff_resource_cache(Mode::ToGit, roots);
+    Ok(cache.context("setting up the diff")?.into())
+}
+
+/// The diff machinery of `repo` where both sides are its objects.
+fn sides_of_trees(repo: &gix::Repository) -> anyhow::Result<Sides> {
+    let cache = repo.diff_resource_cache_for_tree_diff();
+    Ok(cache.context("setting up the diff")?.into())
+}
 
 /// `gd` scope: working tree (staged + unstaged) vs `HEAD`. For every changed
 /// tracked path the old side is the `HEAD`-tree blob and the new side is the
 /// worktree file; untracked files come back as all-addition `FileDiff`s
-/// (replacing the old `git diff --no-index /dev/null` trick). `None` if
-/// `repo_root` can't be opened as a repository.
+/// (replacing the old `git diff --no-index /dev/null` trick). Before the first
+/// commit every file is one. A repository that can't be read whole is an error,
+/// in this scope as in each other: the parts that could be would pass for all
+/// that changed.
 ///
 /// `paths` (repo-relative, forward-slash) optionally restricts the result to
 /// matching files/subtrees; empty means "everything".
-pub fn diff_head_to_worktree(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
-    head_to_worktree(&mut Opened::own(repo_root).ok()?, paths)
+pub fn diff_head_to_worktree(repo_root: &Path, paths: &[String]) -> anyhow::Result<DiffModel> {
+    head_to_worktree(&mut Opened::own(repo_root)?, paths)
 }
 
 /// [`diff_head_to_worktree`] of a repository already open.
-pub fn head_to_worktree(repo: &mut Opened, paths: &[String]) -> Option<DiffModel> {
+pub fn head_to_worktree(repo: &mut Opened, paths: &[String]) -> anyhow::Result<DiffModel> {
     // Cache decoded objects so the per-changed-path old-tree lookups in
     // `diff_tree_to_worktree` (`tree_blob_at` → root-down
-    // `lookup_entry_by_path`, and the same call in `build_worktree_rename`)
+    // `lookup_entry_by_path`)
     // reuse shared parent trees instead of re-decoding them from the pack for
     // every path. Without it a large diff over a deep tree pays O(N·depth) tree
     // decodes, re-walking the same directories once per changed file. Adaptive
@@ -77,8 +101,8 @@ pub fn head_to_worktree(repo: &mut Opened, paths: &[String]) -> Option<DiffModel
     // user-configured `core.deltaBaseCacheLimit`-style size if one is already
     // set.
     repo.cache_objects(OBJECT_CACHE_BYTES);
-    let head_tree = repo.head_tree().ok();
-    diff_tree_to_worktree(repo, head_tree.as_ref(), BTreeSet::new(), paths)
+    let head = head_tree(repo)?;
+    diff_tree_to_worktree(repo, head.as_ref(), BTreeSet::new(), paths)
 }
 
 /// A branch's changes since it left its base, and where it left it.
@@ -103,10 +127,7 @@ pub fn diff_since_base(
     base: Option<&str>,
     paths: &[String],
 ) -> anyhow::Result<BranchDiff> {
-    use anyhow::Context;
-    let mut repo = Opened::own(repo_root)
-        .with_context(|| format!("{} is not a git repository", repo_root.display()))?;
-    since_base(&mut repo, base, paths)
+    since_base(&mut Opened::own(repo_root)?, base, paths)
 }
 
 /// [`diff_since_base`] of a repository already open.
@@ -115,54 +136,39 @@ pub fn since_base(
     base: Option<&str>,
     paths: &[String],
 ) -> anyhow::Result<BranchDiff> {
-    use anyhow::Context;
     repo.cache_objects(OBJECT_CACHE_BYTES);
     let fork = crate::git::branch::fork_point(repo, base)?;
-    let fork_tree = repo
-        .find_commit(fork.commit)
-        .context("reading the fork commit")?
-        .tree()
-        .context("reading the fork's tree")?;
-    let head_tree = repo.head_tree().context("reading HEAD's tree")?;
-    let committed = committed_paths(repo, &fork_tree, &head_tree)
+    let fork_commit = (repo.find_commit(fork.commit))
+        .with_context(|| format!("reading the fork commit {}", fork.commit))?;
+    let fork_tree = tree_of(&fork_commit).context("reading the fork commit")?;
+    let head = head_tree(repo)?.context("HEAD has no commit yet")?;
+    let committed = committed_paths(repo, &fork_tree, &head)
         .context("listing the branch's committed changes")?;
-    let model = diff_tree_to_worktree(repo, Some(&fork_tree), committed, paths)
-        .context("reading the working tree")?;
+    let model = diff_tree_to_worktree(repo, Some(&fork_tree), committed, paths)?;
     Ok(BranchDiff { fork, model })
 }
 
 /// The working tree vs `old_tree` (`None`: an unborn `HEAD`, so everything is
 /// an addition) over the status walk's plan and `committed`, the paths commits
 /// since `old_tree` changed. `gd` is the case where `old_tree` is `HEAD`'s and
-/// `committed` is empty. `None` if there's no working tree or the walk fails.
+/// `committed` is empty.
 fn diff_tree_to_worktree(
     repo: &Opened,
     old_tree: Option<&gix::Tree<'_>>,
     committed: BTreeSet<String>,
     paths: &[String],
-) -> Option<DiffModel> {
-    let workdir = repo.workdir()?.to_path_buf();
+) -> anyhow::Result<DiffModel> {
+    let workdir = repo.workdir().context(NO_WORKING_TREE)?;
     // Which paths are submodules: a directory alone doesn't say.
-    let index = repo.index_or_load_from_head_or_empty().ok()?;
+    let index = walk::index(repo)?;
     let conflicts = submodules_in_conflict(&index, paths);
-
-    // Worktree-rooted resource cache so the "new" side can be read straight
-    // from the working tree (null id + rela_path) for tracked + untracked.
-    let mut rc = repo
-        .diff_resource_cache(
-            gix::diff::blob::pipeline::Mode::ToGit,
-            gix::diff::blob::pipeline::WorktreeRoots {
-                old_root: None,
-                new_root: Some(workdir.clone()),
-            },
-        )
-        .ok()?;
+    let mut rc = sides_with_worktree(repo, workdir)?;
 
     // Reduce the status walk to a per-path plan of what to diff against the
     // worktree, with rename pairs detected and untracked files individual.
-    let mut plan = collect_worktree_plan(repo)?;
+    let mut plan = walk::whole(repo, || collect_worktree_plan(repo))?;
     if !committed.is_empty() {
-        plan = fold_committed(plan, committed, old_tree);
+        plan = fold_committed(plan, committed, old_tree)?;
     }
     plan.retain(|w| {
         path_selected(w.key(), paths) && !is_in_conflict(&conflicts, w.key()) && !w.kept_back(repo)
@@ -181,10 +187,11 @@ fn diff_tree_to_worktree(
             WorkItem::Rename {
                 source, dest, copy, ..
             } => {
-                old_tree.and_then(|t| build_worktree_rename(&mut rc, repo, t, &source, &dest, copy))
+                let old = tree_blob_at(old_tree, &source)?;
+                build_worktree_rename(&mut rc, repo, old, &source, &dest, copy)
             }
             WorkItem::Path { path } => {
-                let old = old_tree.and_then(|t| tree_blob_at(t, &path));
+                let old = tree_blob_at(old_tree, &path)?;
                 build_worktree_path(&mut rc, repo, &path, old, staged_at(&index, &path))
                     .filter(|file| !unchanged_from_old(repo, &workdir.join(&path), old, file))
             }
@@ -195,31 +202,30 @@ fn diff_tree_to_worktree(
         }
     }
 
-    Some(DiffModel {
+    Ok(DiffModel {
         files: with_conflicts(files, conflicts),
         truncated,
     })
 }
 
+/// Why a scope that reads the working tree has none of a bare repository.
+const NO_WORKING_TREE: &str = "the repository has no working tree";
+
 /// `gD` scope: `HEAD` tree vs the index (the "what would be committed" /
-/// staged view). `None` if `repo_root` can't be opened.
+/// staged view).
 ///
 /// Uses `tree_index_status` (HEAD tree diffed against the current worktree
 /// index) with git's default rename detection (50%), then runs a blob diff
 /// per change. `paths` restricts the result as in [`diff_head_to_worktree`].
-pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
-    head_to_index(&Opened::own(repo_root).ok()?, paths)
+pub fn diff_cached(repo_root: &Path, paths: &[String]) -> anyhow::Result<DiffModel> {
+    head_to_index(&Opened::own(repo_root)?, paths)
 }
 
 /// [`diff_cached`] of a repository already open.
-pub fn head_to_index(repo: &Opened, paths: &[String]) -> Option<DiffModel> {
-    // The HEAD tree id (empty tree on an unborn HEAD → everything staged is an
-    // addition).
-    let head_tree_id = match repo.head_tree_id() {
-        Ok(id) => id.detach(),
-        Err(_) => repo.empty_tree().id,
-    };
-    let index = repo.index_or_load_from_head_or_empty().ok()?;
+pub fn head_to_index(repo: &Opened, paths: &[String]) -> anyhow::Result<DiffModel> {
+    // The empty tree on an unborn HEAD → everything staged is an addition.
+    let head_tree_id = head_tree(repo)?.map_or_else(|| repo.empty_tree().id, |tree| tree.id);
+    let index = walk::index(repo)?;
 
     let conflicts = submodules_in_conflict(&index, paths);
 
@@ -233,7 +239,7 @@ pub fn head_to_index(repo: &Opened, paths: &[String]) -> Option<DiffModel> {
             &index,
             gix::worktree::stack::state::attributes::Source::IdMapping,
         )
-        .ok()?;
+        .context("setting up the diff")?;
 
     // Collect owned changes first so the diff resource cache (also borrowing
     // the repo's object store) isn't borrowed at the same time.
@@ -250,9 +256,9 @@ pub fn head_to_index(repo: &Opened, paths: &[String]) -> Option<DiffModel> {
             Ok(std::ops::ControlFlow::Continue(()))
         },
     )
-    .ok()?;
+    .context("comparing the index with HEAD")?;
 
-    let mut rc = repo.diff_resource_cache_for_tree_diff().ok()?;
+    let mut rc = sides_of_trees(repo)?;
     let mut budget = MAX_DIFF_LINES;
     let mut files = Vec::new();
     let mut truncated = false;
@@ -275,7 +281,7 @@ pub fn head_to_index(repo: &Opened, paths: &[String]) -> Option<DiffModel> {
         files.push(file);
     }
 
-    Some(DiffModel {
+    Ok(DiffModel {
         files: with_conflicts(files, conflicts),
         truncated,
     })
@@ -292,39 +298,30 @@ pub fn head_to_index(repo: &Opened, paths: &[String]) -> Option<DiffModel> {
 /// further modified shows **nothing** (its worktree matches the index, so it
 /// never enters the index↔worktree plan), and a file staged *and then* edited
 /// shows only the post-stage delta — the gap [`diff_cached`] (staged vs `HEAD`)
-/// and [`diff_head_to_worktree`] (everything vs `HEAD`) leave open. `None` if
-/// `repo_root` can't be opened.
+/// and [`diff_head_to_worktree`] (everything vs `HEAD`) leave open.
 ///
 /// `paths` restricts the result as in [`diff_head_to_worktree`].
-pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
-    index_to_worktree(&mut Opened::own(repo_root).ok()?, paths)
+pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> anyhow::Result<DiffModel> {
+    index_to_worktree(&mut Opened::own(repo_root)?, paths)
 }
 
 /// [`diff_index_to_worktree`] of a repository already open.
-pub fn index_to_worktree(repo: &mut Opened, paths: &[String]) -> Option<DiffModel> {
+pub fn index_to_worktree(repo: &mut Opened, paths: &[String]) -> anyhow::Result<DiffModel> {
     // Same rationale as `diff_head_to_worktree`: cache decoded objects so the
     // per-path index-blob reads below reuse shared parent objects.
     repo.cache_objects(OBJECT_CACHE_BYTES);
-    let workdir = repo.workdir()?.to_path_buf();
+    let repo = &*repo;
+    let workdir = repo.workdir().context(NO_WORKING_TREE)?;
+    // The status walk reads HEAD's tree too, and doesn't name what it can't.
+    head_tree(repo)?;
     // The index supplies the OLD (staged) side for each changed path; loaded
     // once and indexed by path inside the loop.
-    let index = repo.index_or_load_from_head_or_empty().ok()?;
+    let index = walk::index(repo)?;
     let conflicts = submodules_in_conflict(&index, paths);
-
-    // Worktree-rooted resource cache so the "new" side reads straight from the
-    // working tree (null id + rela_path) — identical to the `gd` setup.
-    let mut rc = repo
-        .diff_resource_cache(
-            gix::diff::blob::pipeline::Mode::ToGit,
-            gix::diff::blob::pipeline::WorktreeRoots {
-                old_root: None,
-                new_root: Some(workdir),
-            },
-        )
-        .ok()?;
+    let mut rc = sides_with_worktree(repo, workdir)?;
 
     // Plan: only the unstaged (index↔worktree) half of the status walk.
-    let mut plan = collect_index_worktree_plan(repo)?;
+    let mut plan = walk::whole(repo, || collect_index_worktree_plan(repo))?;
     plan.retain(|p| {
         path_selected(p, paths) && !is_in_conflict(&conflicts, p) && !repo.keeps_back(p)
     });
@@ -346,41 +343,58 @@ pub fn index_to_worktree(repo: &mut Opened, paths: &[String]) -> Option<DiffMode
         }
     }
 
-    Some(DiffModel {
+    Ok(DiffModel {
         files: with_conflicts(files, conflicts),
         truncated,
     })
 }
 
+/// The tree of `commit`'s first parent. `None` for a root commit, as one at the
+/// edge of a shallow clone is to git: its parents were never fetched.
+fn parent_tree<'repo>(
+    repo: &'repo gix::Repository,
+    commit: &gix::Commit<'repo>,
+) -> anyhow::Result<Option<gix::Tree<'repo>>> {
+    let Some(parent) = commit.parent_ids().next().map(gix::Id::detach) else {
+        return Ok(None);
+    };
+    let edge = (repo.shallow_commits()).context("reading where the shallow clone ends")?;
+    if edge.is_some_and(|edge| edge.contains(&commit.id)) {
+        return Ok(None);
+    }
+    let of = || format!("reading {parent}, the parent of {}", commit.id);
+    let parent = repo.find_commit(parent).with_context(of)?;
+    tree_of(&parent).with_context(of).map(Some)
+}
+
 /// `git show <rev>`: resolve `rev` to a commit, diff its tree against its
 /// first-parent tree (root commit → vs the empty tree, so every line is an
 /// addition), and return the commit metadata alongside the structured diff.
-/// `None` if `repo_root` can't be opened or `rev` can't be resolved.
 pub fn show_model(
     repo_root: &Path,
     rev: &str,
-) -> Option<(crate::git::model::CommitMeta, DiffModel)> {
+) -> anyhow::Result<(crate::git::model::CommitMeta, DiffModel)> {
     use gix::bstr::BStr;
 
-    let repo = gix::open(repo_root).ok()?;
-    let id = repo.rev_parse_single(BStr::new(rev.as_bytes())).ok()?;
-    let commit = repo.find_commit(id).ok()?;
+    let repo = open(repo_root)?;
+    let commit = if rev == "HEAD" {
+        head_commit(&repo)?.context("HEAD has no commit yet")?
+    } else {
+        let bad = || format!("bad revision {rev}");
+        let id = (repo.rev_parse_single(BStr::new(rev.as_bytes()))).with_context(bad)?;
+        repo.find_commit(id).with_context(bad)?
+    };
     let meta = commit_meta(&commit)?;
 
-    let new_tree = commit.tree().ok()?;
-    // First parent's tree, or the empty tree for a root commit.
-    let parent_tree = commit
-        .parent_ids()
-        .next()
-        .and_then(|pid| repo.find_commit(pid.detach()).ok())
-        .and_then(|p| p.tree().ok());
+    let new_tree = tree_of(&commit)?;
+    let parent_tree = parent_tree(&repo, &commit)?;
 
     let opts = gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites::default()));
     let changes = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&new_tree), opts)
-        .ok()?;
+        .with_context(|| format!("comparing {} with its parent", commit.id))?;
 
-    let mut rc = repo.diff_resource_cache_for_tree_diff().ok()?;
+    let mut rc = sides_of_trees(&repo)?;
     let mut budget = MAX_DIFF_LINES;
     let mut files = Vec::new();
     let mut truncated = false;
@@ -390,13 +404,12 @@ pub fn show_model(
         if truncated {
             break;
         }
-        if let Some(file) = build_tree_change_file(&mut rc, &repo, change) {
-            account_file(&file, &mut budget, &mut truncated);
-            files.push(file);
-        }
+        let file = build_tree_change_file(&mut rc, &repo, &change);
+        account_file(&file, &mut budget, &mut truncated);
+        files.push(file);
     }
 
-    Some((meta, DiffModel { files, truncated }))
+    Ok((meta, DiffModel { files, truncated }))
 }
 
 #[cfg(test)]
@@ -519,7 +532,7 @@ mod tests {
     /// What `model` says of each file: its paths, its status and, for a
     /// submodule, its commits.
     type Said = (Option<String>, Option<String>, FileStatus, DiffKind);
-    fn said(model: Option<DiffModel>) -> Vec<Said> {
+    fn said(model: anyhow::Result<DiffModel>) -> Vec<Said> {
         model
             .expect("a diff")
             .files
@@ -543,9 +556,7 @@ mod tests {
             said(diff_cached(root, &[])),
             said(diff_index_to_worktree(root, &[])),
             said(diff_head_to_worktree(root, &[])),
-            said(Some(
-                diff_since_base(root, Some("main"), &[]).unwrap().model,
-            )),
+            said(diff_since_base(root, Some("main"), &[]).map(|diff| diff.model)),
         ]
     }
 
@@ -1215,13 +1226,54 @@ mod tests {
                 diff_index_to_worktree(&root, &only),
                 diff_head_to_worktree(&root, &only),
             ]
-            .map(|model| model.map(|m| m.files.len()));
-            assert_eq!(found, [Some(1); 3], "{path}");
+            .map(|model| model.expect("a diff").files.len());
+            assert_eq!(found, [1; 3], "{path}");
         }
         for path in ["", "./other", "/", ".."] {
-            let found = diff_cached(&root, &[path.to_string()]).map(|m| m.files.len());
-            assert_eq!(found, Some(0), "{path:?}");
+            let found = diff_cached(&root, &[path.to_string()]).expect("a diff");
+            assert_eq!(found.files.len(), 0, "{path:?}");
         }
+    }
+
+    /// The repository [`a_diff_from_a_folder_that_is_gone_alone`] reads.
+    const READ_FROM_NOWHERE: &str = "SPYC_TEST_GIT_READ_FROM_NOWHERE";
+
+    /// A process whose own directory was removed opens no repository, wherever
+    /// that is, and the reason says so. It has a process of its own, as the
+    /// directory is every test's.
+    #[test]
+    fn a_diff_from_a_folder_that_is_gone_says_so() {
+        let (_t, root) = repo_with_commit();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "git::diff_model::tests::a_diff_from_a_folder_that_is_gone_alone",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(READ_FROM_NOWHERE, &root)
+            .fork_output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("1 passed"), "{said}");
+        assert!(said.contains("working directory gone"), "{said}");
+    }
+
+    /// The read of [`a_diff_from_a_folder_that_is_gone_says_so`].
+    #[test]
+    #[ignore = "run in a process of its own: it moves its process's directory"]
+    fn a_diff_from_a_folder_that_is_gone_alone() {
+        let Some(root) = std::env::var_os(READ_FROM_NOWHERE).map(PathBuf::from) else {
+            return;
+        };
+        let gone = tempfile::tempdir().unwrap();
+        std::env::set_current_dir(gone.path()).unwrap();
+        gone.close().unwrap();
+        let why = diff_head_to_worktree(&root, &[]).expect_err("no directory of its own");
+        println!("{why:#}");
+        std::env::set_current_dir(&root).unwrap();
+        assert!(diff_head_to_worktree(&root, &[]).is_ok());
     }
 
     /// The repository [`the_git_reads_from_a_folder_of_it_alone`] reads.
@@ -1269,19 +1321,19 @@ mod tests {
     #[test]
     #[ignore = "run in a process of its own: it moves its process's directory"]
     fn the_git_reads_from_a_folder_of_it_alone() {
-        fn named(model: Option<DiffModel>) -> Vec<String> {
+        fn named(model: anyhow::Result<DiffModel>) -> Vec<String> {
             let files = model.expect("a diff").files;
             let name = |f: crate::git::model::FileDiff| f.new_path.or(f.old_path);
             files.into_iter().filter_map(name).collect()
         }
         fn reads(root: &Path) -> Vec<(&'static str, Vec<String>)> {
             let one = ["f.txt".to_string()];
-            let base = |paths: &[String]| diff_since_base(root, Some("HEAD~1"), paths).ok();
+            let base = |paths: &[String]| diff_since_base(root, Some("HEAD~1"), paths);
             let status = crate::git::status::repo_status(root).expect("a status");
             let mut status: Vec<_> = status.iter().map(|e| format!("{e:?}")).collect();
             // The walk's own order varies from run to run.
             status.sort();
-            let log = crate::git::log::recent(root, 10);
+            let log = crate::git::log::recent(root, 10).expect("a log");
             vec![
                 ("staged", named(diff_cached(root, &[]))),
                 ("staged, one path", named(diff_cached(root, &one))),

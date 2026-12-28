@@ -7,11 +7,13 @@
 //! per-path plan ([`collect_worktree_plan`]) with rename detection.
 
 use super::blob::{
-    beyond_a_link, blob_similarity, diff_kind_from_cache, path_selected, set_blob, tree_blob_at,
+    Sides, beyond_a_link, blob_similarity, diff_kind_from_cache, path_selected, set_blob,
     worktree_kind, worktree_similarity,
 };
 use crate::git::model::{DiffKind, FileDiff, FileStatus, lang_hint_for};
 use crate::git::reach::Opened;
+use crate::git::status::WALKING;
+use anyhow::Context;
 use std::collections::BTreeSet;
 
 /// One unit of work for the working-tree (`gd`) diff: either a detected
@@ -52,8 +54,8 @@ impl WorkItem {
 /// and unstaged `index_worktree` rewrite arms) and otherwise one
 /// `WorkItem::Path` per changed/untracked path. Untracked files are requested
 /// individually (`UntrackedFiles::Files`) so each becomes its own addition,
-/// not a collapsed `dir/` entry. `None` if the status walk can't run.
-pub fn collect_worktree_plan(repo: &Opened) -> Option<Vec<WorkItem>> {
+/// not a collapsed `dir/` entry.
+pub fn collect_worktree_plan(repo: &Opened) -> anyhow::Result<Vec<WorkItem>> {
     use gix::bstr::ByteSlice;
     use gix::diff::index::ChangeRef;
     use gix::status::index_worktree::Item as IwItem;
@@ -72,8 +74,8 @@ pub fn collect_worktree_plan(repo: &Opened) -> Option<Vec<WorkItem>> {
     let mut consumed: BTreeSet<String> = BTreeSet::new();
     let mut plain: BTreeSet<String> = BTreeSet::new();
 
-    for item in platform.into_iter(None).ok()? {
-        let item = item.ok()?;
+    for item in platform.into_iter(None).context(WALKING)? {
+        let item = item.context(WALKING)?;
         match item {
             Item::TreeIndex(change) => match change {
                 ChangeRef::Rewrite {
@@ -133,7 +135,7 @@ pub fn collect_worktree_plan(repo: &Opened) -> Option<Vec<WorkItem>> {
             out.push(WorkItem::Path { path: p });
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 /// Walk the repo status and reduce its *unstaged* half (index↔worktree) to the
@@ -144,9 +146,8 @@ pub fn collect_worktree_plan(repo: &Opened) -> Option<Vec<WorkItem>> {
 /// matches its staged content has nothing to show. Rename detection stays off
 /// (shared with [`collect_worktree_plan`] via `make_status_platform`), so an
 /// unstaged rename decomposes into a deletion + an addition, matching git's
-/// rename-detection-off default for the working-tree diff. `None` if the walk
-/// can't run.
-pub fn collect_index_worktree_plan(repo: &Opened) -> Option<Vec<String>> {
+/// rename-detection-off default for the working-tree diff.
+pub fn collect_index_worktree_plan(repo: &Opened) -> anyhow::Result<Vec<String>> {
     use gix::bstr::ByteSlice;
     use gix::status::index_worktree::Item as IwItem;
     use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
@@ -157,8 +158,8 @@ pub fn collect_index_worktree_plan(repo: &Opened) -> Option<Vec<String>> {
     let platform = crate::git::status::make_status_platform(repo, UntrackedFiles::Files)?;
     let mut plain: BTreeSet<String> = BTreeSet::new();
 
-    for item in platform.into_iter(None).ok()? {
-        let item = item.ok()?;
+    for item in platform.into_iter(None).context(WALKING)? {
+        let item = item.context(WALKING)?;
         // Only the unstaged (index↔worktree) half is relevant for `git diff`.
         let Item::IndexWorktree(iw) = item else {
             continue;
@@ -204,60 +205,15 @@ pub fn collect_index_worktree_plan(repo: &Opened) -> Option<Vec<String>> {
     }
 
     plain.extend(repo.moved_submodules());
-    Some(plain.into_iter().collect())
-}
-
-/// Fold `committed`, the paths a branch's commits changed since `old_tree`,
-/// into the working-tree plan as plain paths, but for those a staged rename
-/// pairs. A staged rename whose source `old_tree` lacks (a file the branch
-/// added, then moved) has no old side to pair, so its destination is a plain
-/// path too: an addition.
-pub fn fold_committed(
-    plan: Vec<WorkItem>,
-    mut committed: BTreeSet<String>,
-    old_tree: Option<&gix::Tree<'_>>,
-) -> Vec<WorkItem> {
-    let in_old = |path: &str| old_tree.and_then(|t| tree_blob_at(t, path)).is_some();
-    let (renames, plain): (Vec<WorkItem>, Vec<WorkItem>) = plan
-        .into_iter()
-        .partition(|item| matches!(item, WorkItem::Rename { source, .. } if in_old(source)));
-    committed.extend(plain.iter().map(|item| item.key().to_string()));
-    for item in &renames {
-        if let WorkItem::Rename { source, dest, .. } = item {
-            committed.remove(source);
-            committed.remove(dest);
-        }
-    }
-    let mut out = renames;
-    out.extend(committed.into_iter().map(|path| WorkItem::Path { path }));
-    out
-}
-
-/// The paths whose entries differ between the trees `old` and `new`: what the
-/// commits between them changed, a committed rename as its two paths.
-/// Directories are walked into, never listed themselves.
-pub fn committed_paths(
-    repo: &gix::Repository,
-    old: &gix::Tree<'_>,
-    new: &gix::Tree<'_>,
-) -> anyhow::Result<BTreeSet<String>> {
-    use gix::bstr::ByteSlice;
-    let opts = gix::diff::Options::default().with_rewrites(None);
-    let changes = repo.diff_tree_to_tree(Some(old), Some(new), opts)?;
-    Ok(changes
-        .iter()
-        .filter(|c| !(c.entry_mode().is_tree() && c.source_entry_mode_and_id().0.is_tree()))
-        .flat_map(|c| [c.source_location(), c.location()])
-        .map(|path| path.to_str_lossy().into_owned())
-        .collect())
+    Ok(plain.into_iter().collect())
 }
 
 /// Build a `FileDiff` for a detected working-tree rename/copy: old side is
-/// `old_tree`'s blob at `source`, new side is the worktree file at `dest`.
+/// `old`, the old tree's blob at `source`, new side is the worktree file at `dest`.
 pub fn build_worktree_rename(
-    rc: &mut gix::diff::blob::Platform,
+    rc: &mut Sides,
     repo: &Opened,
-    old_tree: &gix::Tree<'_>,
+    old: Side,
     source: &str,
     dest: &str,
     copy: bool,
@@ -265,7 +221,6 @@ pub fn build_worktree_rename(
     use gix::bstr::BStr;
     use gix::object::tree::EntryKind;
 
-    let old = tree_blob_at(old_tree, source);
     if beyond_a_link(repo.workdir()?, dest) {
         return deleted_file(repo, source, old?);
     }
@@ -318,7 +273,7 @@ pub fn build_worktree_rename(
 /// worktree root in `rc`), of the kind `here`, `None` for none. `None` if there's nothing to
 /// diff. The status is `Added` (no old blob), `Deleted` (no worktree file), or `Modified`.
 pub fn build_worktree_file(
-    rc: &mut gix::diff::blob::Platform,
+    rc: &mut Sides,
     repo: &gix::Repository,
     path: &str,
     old_blob: Option<gix::ObjectId>,
@@ -373,8 +328,17 @@ fn deleted_file(
     let path = path.to_string();
     let gone = OwnedIndexChange::Deletion { path, id, kind };
     build_index_submodule(&gone).or_else(|| {
-        let mut rc = (repo.diff_resource_cache(Mode::ToGit, WorktreeRoots::default())).ok()?;
-        Some(build_index_change_file(&mut rc, repo, &gone))
+        let cache = repo.diff_resource_cache(Mode::ToGit, WorktreeRoots::default());
+        Some(match cache {
+            Ok(cache) => build_index_change_file(&mut cache.into(), repo, &gone),
+            Err(e) => FileDiff {
+                old_path: Some(gone.path().to_string()),
+                new_path: None,
+                status: FileStatus::Deleted,
+                kind: DiffKind::Error(crate::git::error_chain(&e)),
+                lang_hint: lang_hint_for(gone.path()),
+            },
+        })
     })
 }
 
@@ -510,7 +474,7 @@ fn moved_submodule(
 /// the index has `staged`. A submodule on either side is compared by its
 /// commit; everything else is [`build_worktree_file`]'s.
 pub fn build_worktree_path(
-    rc: &mut gix::diff::blob::Platform,
+    rc: &mut Sides,
     repo: &Opened,
     path: &str,
     old: Side,
@@ -715,7 +679,7 @@ pub fn build_index_submodule(change: &OwnedIndexChange) -> Option<FileDiff> {
 /// Build a `FileDiff` for one staged (`tree_index`) change, running the blob
 /// line diff via the resource cache.
 pub fn build_index_change_file(
-    rc: &mut gix::diff::blob::Platform,
+    rc: &mut Sides,
     repo: &gix::Repository,
     change: &OwnedIndexChange,
 ) -> FileDiff {
@@ -845,14 +809,14 @@ pub fn build_index_change_file(
 }
 
 /// Build a `FileDiff` for one `diff_tree_to_tree` change (used by `show`),
-/// using gix's `set_resource_by_change` to set the resources from the blob ids.
+/// its sides set from the blob ids ([`Sides::set_change`]).
 /// Submodule (commit-mode) entries become [`DiffKind::Submodule`] rather than a
 /// blob diff.
 pub fn build_tree_change_file(
-    rc: &mut gix::diff::blob::Platform,
+    rc: &mut Sides,
     repo: &gix::Repository,
-    change: gix::object::tree::diff::ChangeDetached,
-) -> Option<FileDiff> {
+    change: &gix::object::tree::diff::ChangeDetached,
+) -> FileDiff {
     use gix::bstr::ByteSlice;
     use gix::object::tree::EntryMode;
     use gix::object::tree::diff::ChangeDetached as Change;
@@ -861,7 +825,7 @@ pub fn build_tree_change_file(
 
     // Detect submodule changes (commit-mode entries) before running a blob
     // diff, which would otherwise try to read a non-existent blob.
-    match &change {
+    match change {
         Change::Addition {
             location,
             entry_mode,
@@ -869,7 +833,7 @@ pub fn build_tree_change_file(
             ..
         } if is_submodule(*entry_mode) => {
             let path = location.to_str_lossy().into_owned();
-            return Some(FileDiff {
+            return FileDiff {
                 old_path: None,
                 new_path: Some(path.clone()),
                 status: FileStatus::Added,
@@ -878,7 +842,7 @@ pub fn build_tree_change_file(
                     new: id.to_hex().to_string(),
                 },
                 lang_hint: lang_hint_for(&path),
-            });
+            };
         }
         Change::Deletion {
             location,
@@ -887,7 +851,7 @@ pub fn build_tree_change_file(
             ..
         } if is_submodule(*entry_mode) => {
             let path = location.to_str_lossy().into_owned();
-            return Some(FileDiff {
+            return FileDiff {
                 old_path: Some(path.clone()),
                 new_path: None,
                 status: FileStatus::Deleted,
@@ -896,7 +860,7 @@ pub fn build_tree_change_file(
                     new: String::new(),
                 },
                 lang_hint: lang_hint_for(&path),
-            });
+            };
         }
         Change::Modification {
             location,
@@ -907,7 +871,7 @@ pub fn build_tree_change_file(
             ..
         } if is_submodule(*entry_mode) || is_submodule(*previous_entry_mode) => {
             let path = location.to_str_lossy().into_owned();
-            return Some(FileDiff {
+            return FileDiff {
                 old_path: Some(path.clone()),
                 new_path: Some(path.clone()),
                 status: FileStatus::Modified,
@@ -916,13 +880,13 @@ pub fn build_tree_change_file(
                     new: id.to_hex().to_string(),
                 },
                 lang_hint: lang_hint_for(&path),
-            });
+            };
         }
         _ => {}
     }
 
     // Determine the model status + paths from the change shape.
-    let (old_path, new_path, status) = match &change {
+    let (old_path, new_path, status) = match change {
         Change::Addition { location, .. } => (
             None,
             Some(location.to_str_lossy().into_owned()),
@@ -979,15 +943,14 @@ pub fn build_tree_change_file(
     let lang = lang_hint_for(new_path.as_deref().or(old_path.as_deref()).unwrap_or(""));
 
     // Set both resources from the blob ids, then read the resulting hunks.
-    rc.set_resource_by_change(change.to_ref(), &repo.objects)
-        .ok()?;
+    rc.set_change(repo, change);
     let kind = diff_kind_from_cache(rc);
 
-    Some(FileDiff {
+    FileDiff {
         old_path,
         new_path,
         status,
         kind,
         lang_hint: lang,
-    })
+    }
 }

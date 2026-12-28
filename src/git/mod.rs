@@ -26,6 +26,7 @@ pub mod names;
 pub mod reach;
 pub mod restore;
 pub mod status;
+pub mod walk;
 pub mod worktree;
 
 #[cfg(test)]

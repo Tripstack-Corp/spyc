@@ -10,9 +10,13 @@
 //! [`crate::ui::blame_render`].
 
 use crate::git::model::{BlameLine, BlameModel};
+use anyhow::Context;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+
+/// Why a file that isn't in `HEAD` has no blame.
+const NOT_TRACKED: &str = "not tracked at HEAD";
 
 /// Files with more lines than this are silently truncated; `BlameModel.truncated`
 /// is set so the renderer can show a note. Prevents OOM on pathologically large
@@ -21,21 +25,25 @@ pub const MAX_BLAME_LINES: usize = 50_000;
 
 /// Blame `path` (repo-relative, forward slashes) at the repo rooted at
 /// `repo_root`, against the current `HEAD`. Returns one entry per line in file
-/// order, or `None` if the repo can't be opened, `HEAD` can't be resolved, or
-/// the blame fails (e.g. the path isn't tracked at `HEAD`).
-pub fn blame(repo_root: &Path, path: &str) -> Option<BlameModel> {
+/// order. A path `HEAD` doesn't have, as before the first commit, is an error of
+/// its own: [`NOT_TRACKED`].
+pub fn blame(repo_root: &Path, path: &str) -> anyhow::Result<BlameModel> {
+    use crate::git::discovery;
     use gix::bstr::{BStr, ByteSlice};
 
-    let repo = gix::open(repo_root).ok()?;
-    let head = repo.head_id().ok()?.detach();
+    let repo = discovery::open(repo_root)?;
+    let head = discovery::head_commit(&repo)?.context(NOT_TRACKED)?;
+    (discovery::tree_of(&head)?.lookup_entry_by_path(Path::new(path)))
+        .with_context(|| format!("looking for {path} in HEAD"))?
+        .context(NOT_TRACKED)?;
 
     let outcome = repo
         .blame_file(
             BStr::new(path.as_bytes()),
-            head,
+            head.id,
             gix::repository::blame_file::Options::default(),
         )
-        .ok()?;
+        .with_context(|| format!("following the history of {path}"))?;
 
     // Cache commit metadata per commit (decoded once, then Arc-cloned per
     // line). Arc<str> makes per-line clones O(1): a large file whose lines
@@ -75,7 +83,7 @@ pub fn blame(repo_root: &Path, path: &str) -> Option<BlameModel> {
     // line number so the model is always in file order regardless.
     lines.sort_by_key(|l| l.lineno);
 
-    Some(BlameModel {
+    Ok(BlameModel {
         path: path.to_string(),
         lines,
         truncated,
@@ -220,8 +228,9 @@ mod tests {
         std::fs::write(root.join("f.txt"), "x\n").unwrap();
         run_git(&root, &["add", "f.txt"]);
         run_git(&root, &["commit", "-q", "-m", "c1"]);
-        // A path that doesn't exist at HEAD → None, not a panic.
-        assert!(blame(&root, "nope.txt").is_none());
+        // A path that doesn't exist at HEAD → said so, not a panic.
+        let why = blame(&root, "nope.txt").expect_err("nothing to blame");
+        assert_eq!(why.to_string(), super::NOT_TRACKED);
     }
 
     #[test]
