@@ -179,6 +179,92 @@ mod tests {
         assert_eq!(sources.jar.path, at.join("spyc-jar"));
     }
 
+    /// `scripts/release-targets`, which the release packs its archives by.
+    fn released() -> Vec<(String, String)> {
+        let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/release-targets");
+        let said = std::fs::read_to_string(at).expect("the release's targets");
+        said.lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| {
+                let (name, triple) = l.split_once(' ').expect("a name and a triple");
+                (name.to_string(), triple.trim().to_string())
+            })
+            .collect()
+    }
+
+    /// The targets a release packs are the ones spyc knows, by the same
+    /// names.
+    #[test]
+    fn a_release_packs_the_targets_spyc_knows() {
+        let mut known: Vec<_> = Target::ALL
+            .iter()
+            .map(|t| (t.to_string(), t.triple().to_string()))
+            .collect();
+        let mut released = released();
+        known.sort();
+        released.sort();
+        assert_eq!(released, known);
+    }
+
+    /// Each release archive, unpacked and installed as `INSTALL.md` says,
+    /// holds what spyc looks for: every other target's own two programs, and
+    /// the build its `spyc-jar` says it is. The archives are
+    /// `scripts/release_archives.py`'s, of stand-in programs.
+    #[test]
+    fn spyc_finds_every_other_target_in_an_unpacked_release_archive() {
+        use crate::fork_lock::Fork as _;
+        let dir = tempfile::tempdir().expect("a directory");
+        let d = dir.path();
+        let run = |program: &str, first: &[&str], args: &str| {
+            let out = std::process::Command::new(program)
+                .args(first)
+                .args(args.split_whitespace())
+                .current_dir(d)
+                .fork_output()
+                .expect("it starts");
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{program} {args}: {said}");
+        };
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/release_archives.py");
+        let commit = "--commit 0123456789abcdef0123456789abcdef01234567";
+        for target in Target::ALL {
+            for which in ["spyc", "spyc-jar"] {
+                let text =
+                    format!("#!/bin/sh\n# {which}\nprintf '%s\\n' 012345678 '{target} time'\n");
+                crate::fork_lock::write_program(d.join(format!("{target}-{which}")), text)
+                    .expect("a stand-in");
+            }
+            let programs = format!("--spyc {target}-spyc --jar {target}-spyc-jar");
+            let args = format!("stage {target} {programs} {commit} --out staged");
+            run("python3", &[script], &args);
+        }
+        let args = format!("pack --tag v9.9.9 {commit} --staged staged --out dist");
+        run("python3", &[script], &args);
+        for own in Target::ALL {
+            let prefix = d.join(format!("prefix-{own}"));
+            std::fs::create_dir_all(prefix.join("bin")).expect("a prefix");
+            let args = format!("xzf dist/spyc-v9.9.9-{own}.tar.gz -C prefix-{own}");
+            run("tar", &[], &args);
+            for program in ["spyc", "spyc-jar"] {
+                std::fs::rename(prefix.join(program), prefix.join("bin").join(program))
+                    .expect("install it");
+            }
+            let targets = targets_dir(&prefix.join("bin/spyc"));
+            for other in Target::ALL.into_iter().filter(|t| *t != own) {
+                let found = carried(other, &targets).expect("carried");
+                assert_eq!(
+                    found.build,
+                    ("012345678".to_string(), format!("{other} time"))
+                );
+                for (source, which) in [(&found.spyc, "spyc"), (&found.jar, "spyc-jar")] {
+                    let built = Source::open(d.join(format!("{other}-{which}"))).expect("built");
+                    assert_eq!(source.sha256(), built.sha256(), "{own}'s {other} {which}");
+                }
+            }
+            assert!(carried(own, &targets).is_err(), "its own is beside spyc");
+        }
+    }
+
     /// spyc's file is taken while it is the one spyc started from. One an
     /// install renamed into its place or wrote over it, one taken away, and
     /// one spyc can't tell are refused, each saying to restart spyc.
