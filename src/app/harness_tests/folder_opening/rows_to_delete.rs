@@ -120,3 +120,108 @@ fn no_row_stays_marked_under_another_question() {
         assert_eq!(warned(on), [""; 0]);
     });
 }
+
+/// The other column shows the inventory, or the graveyard, with an entry that
+/// came from the file: that stays, whatever is answered.
+#[test]
+fn an_entry_that_stays_is_not_marked() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    for view in [View::Inventory, View::Graveyard] {
+        with_loop(|on| {
+            let (here, file) = (on.here.clone(), on.here.join("z.txt"));
+            on.app
+                .file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+                    sources: vec![YankSource::plain(file.clone())],
+                }));
+            on.app.apply_inventory_outcomes();
+            crate::state::graveyard::Graveyard::write_entry(&file).unwrap();
+            on.app.open_second_commander_at(&here);
+            if view == View::Inventory {
+                on.app.state.toggle_inventory_view();
+            } else {
+                on.app.state.open_graveyard_view();
+            }
+            assert_eq!(on.app.state.cur().rows[0].path, file, "premise");
+            let vsplit = on.app.state.active_project_mut().vsplit.as_mut().unwrap();
+            vsplit.focus = Side::Left;
+            on.on(&file);
+            let marked = typed(on, "dd");
+            assert_eq!(marked.len(), 1, "{marked:?}");
+            assert!(marked[0].ends_with("z.txt"), "{marked:?}");
+        });
+    }
+}
+
+/// `R` in the inventory asks about the file its entry came from: the entry is
+/// what the user points at.
+#[test]
+fn an_entry_asked_about_is_marked() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    with_loop(|on| {
+        on.app
+            .file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+                sources: vec![YankSource::plain(on.here.join("z.txt"))],
+            }));
+        on.app.apply_inventory_outcomes();
+        on.app.state.toggle_inventory_view();
+        let marked = typed(on, "R");
+        assert_eq!(marked.len(), 1, "{marked:?}");
+        assert!(marked[0].contains("z.txt"), "{marked:?}");
+    });
+}
+
+/// In a filtered list, in one sorted the other way and past the last row.
+#[test]
+fn a_count_marks_the_rows_listed_from_the_cursor_on() {
+    with_loop(|on| {
+        on.app.state.cur_mut().temp_filter = Some("z.txt".into());
+        on.app.state.rebuild_rows();
+        assert_eq!(typed(on, "9dd"), ["z.txt"]);
+    });
+    with_loop(|on| {
+        on.app.state.cur_mut().sort_reversed = true;
+        on.app.state.apply_sort();
+        let col = on.app.state.cur();
+        let from = col.rows.iter().skip(col.cursor.index);
+        let listed: Vec<String> = from.map(|row| row.display.clone()).collect();
+        assert_eq!(typed(on, "9dd"), listed);
+    });
+}
+
+/// The same name in another folder, and one that differs by case.
+#[test]
+fn a_row_of_a_like_name_is_not_marked() {
+    with_loop(|on| {
+        let (here, other) = (on.here.clone(), on.other());
+        std::fs::write(other.join("z.txt"), "").unwrap();
+        on.app.open_second_commander_at(&other);
+        let vsplit = on.app.state.active_project_mut().vsplit.as_mut().unwrap();
+        vsplit.focus = Side::Left;
+        on.on(&here.join("z.txt"));
+        assert_eq!(typed(on, "dd"), ["z.txt"]);
+    });
+    with_loop(|on| {
+        on.app.seed_rows(&["Same.txt", "same.txt"]);
+        on.app.state.cur_mut().cursor.index = 1;
+        assert_eq!(typed(on, "dd"), ["same.txt"]);
+    });
+}
+
+/// Any key answers, `^d` too.
+#[test]
+fn no_row_stays_marked_after_any_answer() {
+    let answers: [(&str, fn(&mut Loop)); 5] = [
+        ("y", |on| on.keys("y")),
+        ("q", |on| on.keys("q")),
+        ("Enter", |on| on.keys("\n")),
+        ("Esc", |on| on.press(KeyCode::Esc)),
+        ("^d", |on| on.ctrl('d')),
+    ];
+    for (key, answer) in answers {
+        with_loop(|on| {
+            assert_eq!(typed(on, "2dd"), ["sub/", "z.txt"], "premise");
+            answer(on);
+            assert_eq!(warned(on), [""; 0], "{key}");
+        });
+    }
+}
