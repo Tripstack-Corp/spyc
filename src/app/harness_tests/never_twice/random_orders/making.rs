@@ -242,10 +242,20 @@ impl World {
         self.restart('y');
         self.settle();
         if crate::pane::launch::stops::made(&program) {
+            // One that ended before it noted its start is known by the tab alone.
+            let tab = jar_start::tabs(self.app()).active();
+            let told = (tab.host.forget.left_to_end()).and_then(|left| left.program);
             let slot = &self.slots[n];
-            wait("the program told to end to have gone", || {
-                slot.runs().is_none()
-            });
+            wait(
+                "the program told to end, and what it left, to have gone",
+                || {
+                    slot.runs().is_none()
+                        && told.is_none_or(|p| {
+                            (crate::proc_group::left_of_exactly(p.pid, p.started, p.exact).pids)
+                                .is_empty()
+                        })
+                },
+            );
         }
     }
 
