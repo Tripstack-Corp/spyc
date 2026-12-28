@@ -336,6 +336,13 @@ class LocalBuild(Case):
         self.ok(run(*args, "--read-build-info"))
         said = (self.d / "staged" / TRIPLES["linux-x86_64"] / "build-info").read_text(encoding="utf-8")
         self.assertEqual(said, f"{SHA[:9]}\n2026-12-28 11:12:13 UTC\n")
+        # The time follows the commit with nothing between, and its first digit
+        # may be the commit's next one.
+        commit = SHA[:9] + "2" * 31
+        args = tuple(commit if arg == SHA else arg for arg in args)
+        self.ok(run(*args, "--read-build-info"))
+        said = (self.d / "staged" / TRIPLES["linux-x86_64"] / "build-info").read_text(encoding="utf-8")
+        self.assertEqual(said, f"{SHA[:9]}\n2026-12-28 11:12:13 UTC\n")
         jar.write_bytes(b"\x7fELF 2026-12-28 11:12:13 UTC 2026-12-28 11:12:14 UTC " + SHA[:9].encode())
         self.refused(run(*args, "--read-build-info"), "build-info")
 
