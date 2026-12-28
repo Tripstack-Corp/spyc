@@ -35,7 +35,7 @@ use crate::app::state::ProjectId;
 use crate::app::state::worked_on::WorkedOn;
 use crate::app::unseen_ends::AnsweredBy;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind, View};
-use crate::fs::ops::{Copies, Look, May, Stopped};
+use crate::fs::ops::{Copies, Look, May, Stopped, is_new_form};
 use crate::keymap::Resolver;
 
 /// A copy or a move, and the files the user said it may replace.
@@ -249,6 +249,8 @@ fn replaced_by(op: &FileOp, count: &Count) -> Result<May, Stopped> {
                 look.at(path, dest, false)?;
             }
         }
+        // One to a new form of its own name is that file still.
+        FileOp::Move { paths, dest } if matches!(&paths[..], [one] if is_new_form(one, dest)) => {}
         FileOp::Move { paths, dest } => {
             for path in paths {
                 look.at(path, dest, true)?;
@@ -256,7 +258,9 @@ fn replaced_by(op: &FileOp, count: &Count) -> Result<May, Stopped> {
         }
         FileOp::RenameEach { pairs, is_move } => {
             for (path, dest) in pairs {
-                look.at(path, dest, *is_move)?;
+                if !(*is_move && is_new_form(path, dest)) {
+                    look.at(path, dest, *is_move)?;
+                }
             }
         }
         FileOp::CopyOut(copy) => copy.look_over(&mut look)?,

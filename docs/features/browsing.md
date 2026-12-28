@@ -112,6 +112,10 @@ file in it has changed, or ` ?` when it has only new files.
 In `git status -s`, `!!` is an ignored file, which needs nothing from you. In spyc it is a
 merge conflict, which does. An ignored file has no mark at all.
 
+A tracked file whose name you change only by case, `notes` to `Notes` on a Mac, keeps its
+marker, though Git still has it by the old name. Its diff and its blame (`gd`, `gu`, `gD`,
+`gm` and `gb`) are there too.
+
 - **`]g`** and **`[g`** go to the next and the previous file or directory
   with a marker, and round from the end to the start. With none, spyc says
   `no git changes in this directory`.
@@ -184,8 +188,8 @@ go straight to `b`, and `^a a` or `^a h` then takes you back to the pane.
 ### Preview a file
 
 The preview opens at half the width, with Markdown rendered. When the file is saved, in
-any editor or by an agent, the preview shows the new text and keeps your place. After you
-change its width, rendered Markdown wraps to the new width at the next save.
+any editor or by an agent, the preview shows the new text and keeps your place. A Markdown, JSON
+or CSV file that you turned to its source with `m` stays that way. After you change its width, rendered Markdown wraps to the new width at the next save.
 
 A directory has no preview. On one, `^s |` warns you, or closes an open preview.
 
@@ -260,6 +264,9 @@ copies of files, to put down somewhere else later.
 - **`]p`** and **`[p`** go to the next and the previous pick, and round from the end to the
   start. They pass over a pick that a filter or a mask hides. With none to go to, spyc
   says `no picks in this directory`.
+
+On a Mac, a file that another program renames only by case, `notes` to `Notes`, stays picked.
+If `Notes` is another file, which came where `notes` was, the pick ends.
 
 Picks end when you leave the directory. File operations act on them, and in a shell command
 `%` [stands for them](shell.md#shell-integration).
@@ -400,8 +407,24 @@ spyc refuses instead: `'b.txt' is there already`.
 
 A folder copied to where there is one of its name goes into that one, and leaves what only
 that one has. Where no file would be replaced, spyc doesn't ask. A file counts when it would
-be written again, though its text is the same. `M` on the same disk refuses to put a folder
-where one is, unless that is empty: `Directory not empty`.
+be written again, though its text is the same.
+
+**What is refused.** spyc puts no folder where a file is and no file where a folder is. `M` on
+the same disk puts no folder where one is, unless that is empty: `not moved: 'old/notes' is
+there already, not empty`. The name of a folder that is there means into that folder, also one
+the list leaves out.
+
+If a mask hides what is in the way, spyc says so and names your key for it: `not moved:
+'notes.o/notes' is there, hidden (o shows it), not empty`.
+
+- With two columns that key acts on the one you are in. So for what the other one hides spyc
+  says `hidden in column b (o there)`: go to that column and press it.
+- A key is named only where it shows the file. If a filter (`=`) leaves the file out, spyc says
+  `hidden by the filter`. While you look at the inventory or the graveyard it says `hidden in
+  the list by a mask`.
+- `p` says the same, and so does `c` or `M` of a file that is skipped for one there in another
+  case.
+- Where the message has no room for the whole path, `:events` has it.
 
 **While spyc counts,** in a large folder or on a slow disk, the prompt row says
 `counting (Esc stops it)`. `Esc` or `^c` in the list stops it, with nothing copied.
@@ -493,6 +516,13 @@ pipe on a disk that holds none, such as exFAT.
 
 On the same disk, `M` is a rename. It replaces a file of the same name there even if that is
 read-only, and a link itself rather than the file it leads to.
+
+To change only the case of a name, or how its accent is written, type the new one for `M`:
+`notes` to `Notes` renames the file or the folder. Linux may keep the old name on a disk that
+ignores case, such as a USB stick. spyc then says that the two are the same file.
+
+If the other column or another project has picked what you move, the pick follows it while that
+list shows it by its new name, and ends where it doesn't.
 
 To another disk, `M` is a copy, refused as above if a link there leads back, then a removal.
 spyc removes a file or a folder here only once all of it has arrived there. If something
@@ -654,6 +684,9 @@ Two masks hide files you seldom want to see. Both are on when spyc starts.
 - **`a`** switches the first, which hides dotfiles.
 - **`o`** switches the second, which hides what builds make, such as `target` and `*.o`,
   and `.git`. So to see `.git`, switch both.
+
+A file that a mask hides still has its name: a `c`, an `M` or a `p` that is refused for one
+says [which key shows it](#when-a-file-of-the-same-name-is-there).
 
 You can choose the patterns of each in `.spycrc.toml`
 ([CONFIGURATION.md](../../CONFIGURATION.md)).

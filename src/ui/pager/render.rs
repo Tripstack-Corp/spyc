@@ -17,7 +17,7 @@ use crate::ui::{display_width, hidden};
 
 use super::scroll_search::Shown;
 use super::tabs::{column, once_drawn, whole};
-use super::{PagerView, VisualKind, panel};
+use super::{PagerView, VisualKind, panel, table};
 
 use super::layout::{
     COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
@@ -93,9 +93,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
             .height
             .saturating_sub(2)
             .saturating_sub(u16::from(show_search_row));
-        let pos = match &multi_col_chunks {
-            Some(chunks) => view.position_indicator_multi(chunks, content_h),
-            None => view.position_indicator(content_h),
+        let pos = match (&view.table, &multi_col_chunks) {
+            (Some(table), _) => table.position(usize::from(inner_area.width.saturating_sub(6))),
+            (_, Some(chunks)) => view.position_indicator_multi(chunks, content_h),
+            _ => view.position_indicator(content_h),
         };
         let title_right = format!("  {pos}  ");
         Block::default()
@@ -134,10 +135,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     };
 
     let (content_area, panel_area) = view.part_for_the_outline(content_area);
-    if let Some(area) = panel_area {
-        panel::render(frame, area, view, theme);
-    }
-
     // Cache the viewport height the renderer is using *now* so the
     // tick-loop streaming-capture path can call scroll_to_bottom_auto
     // with a real number (instead of the v1.20-era hardcoded 40 that
@@ -148,10 +145,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     view.last_had_footer.set(show_search_row);
     view.last_content_area.set(content_area);
 
-    if let Some(chunks) = multi_col_chunks {
+    if let Some(table) = &view.table {
+        table::render(frame, content_area, view, table, theme);
+    } else if let Some(chunks) = multi_col_chunks {
         render_multi_column(frame, content_area, view, theme, ncols, &chunks);
     } else {
         render_single_column(frame, content_area, view, theme);
+    }
+    // After the text, whose height and width say whether it is at its end.
+    if let Some(area) = panel_area {
+        panel::render(frame, area, view, theme);
     }
 
     if let Some(rect) = search_area
@@ -184,7 +187,7 @@ fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -
         ]),
         Some(msg) => Line::from(Span::styled(format!("  {msg}  "), flash_style)),
         None => Line::from(Span::styled(
-            format!("  {title}   ({} lines{so_far})  ", view.lines.len()),
+            format!("  {title}   ({}{so_far})  ", view.size()),
             title_style,
         )),
     }

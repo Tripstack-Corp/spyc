@@ -27,6 +27,7 @@ pub mod markdown;
 pub mod pager;
 pub mod project_chips;
 pub mod prompt;
+pub mod room;
 pub mod scrollback;
 pub mod status;
 pub mod status_flags;

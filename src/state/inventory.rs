@@ -53,6 +53,31 @@ fn shown(name: &str) -> String {
     crate::ui::status::truncate_middle(name, 30)
 }
 
+/// Why an item wasn't put.
+#[derive(Debug)]
+pub struct NotPut {
+    pub why: String,
+    /// What has its name there, when that is why.
+    pub in_the_way: Option<PathBuf>,
+}
+
+/// Why the item `name` failed at `path`, which the system's own words don't name.
+fn failed_at(name: &str, e: &std::io::Error, path: &Path) -> String {
+    if e.get_ref().is_some() {
+        return format!("{name}: {e}");
+    }
+    format!("{name}: {e}: '{}'", path.display())
+}
+
+impl From<String> for NotPut {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            in_the_way: None,
+        }
+    }
+}
+
 /// File-backed inventory. Items live in the cache directory as
 /// `<id>.json` + `<id>.dat` pairs.
 #[derive(Debug, Clone)]
@@ -162,14 +187,15 @@ impl Inventory {
 
     /// Put a cached item to a destination directory. Copies the cached
     /// content with the original filename, which is there once all of it is. The error
-    /// starts with that name. The puts of one operation share `apart`.
-    pub fn put_item(&self, id: &str, dest_dir: &Path, apart: &mut Apart) -> Result<Put, String> {
+    /// starts with that name, or with the one its folder lists for it. The puts of one
+    /// operation share `apart`.
+    pub fn put_item(&self, id: &str, dest_dir: &Path, apart: &mut Apart) -> Result<Put, NotPut> {
         let item = self
             .items
             .get(id)
             .ok_or_else(|| "item not found".to_string())?;
         let Some(dir) = inventory_dir() else {
-            return Err("no state directory".into());
+            return Err("no state directory".to_string().into());
         };
         use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
         let src = dir.join(format!("{id}.dat"));
@@ -177,7 +203,7 @@ impl Inventory {
         let name = shown(&item.filename);
         // This user's own plain file, checked on the handle read from.
         let (mut from, was) =
-            crate::state::private::open_stored(&src).map_err(|e| format!("{name}: {e}"))?;
+            crate::state::private::open_stored(&src).map_err(|e| failed_at(&name, &e, &src))?;
         // An item 2.4.0 yanked records no mode: its copy kept the file's.
         let mode = item.mode.unwrap_or(was) & 0o7777;
         let refused = crate::fs::ops::new_file(&dst, apart, |made, there| {
@@ -193,8 +219,15 @@ impl Inventory {
             Ok(give_mode(&to, mode).err().filter(|_| !has_it()))
         });
         let refused = refused.map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => format!("{name} already exists"),
-            _ => format!("{name}: {e}"),
+            std::io::ErrorKind::AlreadyExists => {
+                let at = crate::fs::ops::as_listed(&dst, dest_dir);
+                let listed = at.file_name().unwrap_or_default().to_string_lossy();
+                NotPut {
+                    why: format!("{} already exists", shown(&listed)),
+                    in_the_way: Some(at),
+                }
+            }
+            _ => failed_at(&name, &e, &dst).into(),
         })?;
         let refused = refused.map(|e| Refused {
             name,
@@ -225,7 +258,7 @@ impl Inventory {
                 }
                 Err(e) => {
                     if first_err.is_none() {
-                        first_err = Some(e);
+                        first_err = Some(e.why);
                     }
                 }
             }
@@ -931,7 +964,7 @@ mod tests {
                     std::fs::create_dir(&dest).unwrap();
                     let id = &inv.selected_ids()[0];
                     let put = inv.put_item(id, &dest, &mut Apart::default());
-                    let err = put.unwrap_err();
+                    let err = put.unwrap_err().why;
                     assert!(
                         err.contains("refused") && err.contains(&*dat.to_string_lossy()),
                         "a {kind} copy's put says {err:?}"

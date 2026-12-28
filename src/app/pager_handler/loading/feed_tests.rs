@@ -12,11 +12,13 @@ use crate::app::Effect;
 
 #[cfg(test)]
 mod gone_back_to;
+mod tables;
 mod waiting_copies;
 
 const BIG: Limits = Limits {
     bytes: 1 << 30,
     lines: 1 << 30,
+    table: 1 << 30,
 };
 
 /// A load whose pieces wait to be handed over.
@@ -66,7 +68,9 @@ fn with_feed(
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let request = request(&path, limits);
         let mut pieces = VecDeque::new();
-        load(&request, part, &mut |piece| {
+        let wanted = Arc::new(());
+        let still_wanted = Arc::downgrade(&wanted);
+        load(&request, part, &still_wanted, &mut |piece| {
             pieces.push_back(piece);
             true
         })
@@ -76,10 +80,11 @@ fn with_feed(
         app.handle_resize(100, 30);
         let (tx, rx) = std::sync::mpsc::channel();
         app.set_pager(empty_view(&path, 7, request.other_side));
-        app.runtime
-            .project_mut()
-            .file_loads
-            .push(FileLoad { id: 7, pieces: rx });
+        app.runtime.project_mut().file_loads.push(FileLoad {
+            id: 7,
+            pieces: rx,
+            _wanted: wanted,
+        });
         draw(&mut app);
         let whole = load_whole(&request).unwrap();
         let mut feed = Feed { tx, pieces, whole };
@@ -200,7 +205,9 @@ fn a_file_changed_halfway_through_its_read_is_one_version_or_says_so() {
         std::fs::write(&path, &old).unwrap();
         let mut view = empty_view(&path, 0, false);
         let mut first = true;
-        let read = load(&request(&path, BIG), 64 * 1024, &mut |piece| {
+        let held = Arc::new(());
+        let (request, wanted) = (request(&path, BIG), Arc::downgrade(&held));
+        let read = load(&request, 64 * 1024, &wanted, &mut |piece| {
             take_in(&mut view, piece);
             if std::mem::take(&mut first) {
                 match what {
@@ -667,4 +674,104 @@ fn a_copy_asked_for_early_is_not_made_behind_the_users_back() {
         assert_eq!(flash(app), "nothing was copied: press y again");
         assert!(app.take_due_copy().is_empty());
     });
+}
+
+/// JSON that goes past its room only as it gets its colours, once its other
+/// side is on the screen, or both: it is plain text again, all of it, and the
+/// reader is in it.
+#[test]
+fn colours_past_the_room_leave_plain_text() {
+    let (mut on_the_side, mut on_the_source) = (0, 0);
+    for depth in (4..60).step_by(8) {
+        let deep = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let rows = vec![deep; 30_000 / (2 * depth)];
+        let text = format!("[{}]\n", rows.join(",\n"));
+        with_feed("a.json", text.as_bytes(), NEXT, BIG, |app, feed| {
+            let is_side = |piece: &Piece| matches!(piece, Piece::Side(Some(_)));
+            let has_side = feed.pieces.iter().any(is_side);
+            let source = |piece: &Piece| matches!(piece, Piece::Colours { other: false, .. });
+            let coloured = feed.pieces.iter().any(source);
+            if !has_side || !feed.whole.title.contains("plain text") {
+                return;
+            }
+            let kind = if coloured {
+                &mut on_the_source
+            } else {
+                &mut on_the_side
+            };
+            *kind += 1;
+            while !pager(app).markdown_rendered {
+                assert!(feed.next(app), "premise: it is laid out");
+            }
+            keys(app, "GVVk/[\n");
+            while feed.next(app) {}
+            let view = pager(app);
+            assert_eq!(view.title, feed.whole.title, "{depth} deep");
+            assert!(!view.markdown_rendered && view.alt_lines.is_none());
+            assert!(view.save_content() == text, "{depth} deep: not its text");
+            assert!(view.lines.iter().all(|line| line.spans.len() < 2));
+            assert!(view.scroll < view.lines.len(), "{depth} deep");
+            assert!(!view.is_visual(), "what was selected isn't there");
+            assert_eq!(view.lines, feed.whole.lines, "{depth} deep");
+            keys(app, "m");
+            assert!(pager(app).save_content() == text, "there is no other side");
+        });
+    }
+    assert!(
+        on_the_side > 0 && on_the_source > 0,
+        "premise: {on_the_side} went past it on the one side, {on_the_source} on the other"
+    );
+}
+
+/// Laid-out JSON whose text has room but whose lines don't is refused before
+/// one of them is made: only the plain text comes.
+#[test]
+fn json_whose_lines_have_no_room_is_never_laid_out() {
+    let deep = format!("{}{}", "[".repeat(100), "]".repeat(100));
+    let text = format!("[{}]\n", vec![deep; 2_000].join(","));
+    let mut room = Room::for_file(text.len());
+    let laid_out = json_laid_out(Path::new("a.json"), &text, &mut room);
+    assert!(
+        matches!(laid_out, Ok(Some(_))),
+        "premise: its text has room"
+    );
+    with_feed("a.json", text.as_bytes(), NEXT, BIG, |app, feed| {
+        let is_side = |piece: &Piece| matches!(piece, Piece::Side(Some(_)));
+        assert!(!feed.pieces.iter().any(is_side), "it was laid out first");
+        while feed.next(app) {}
+        assert!(pager(app).title.contains("plain text"));
+        assert!(pager(app).save_content() == text, "not its text");
+    });
+}
+
+/// A file whose view is dropped isn't laid out to its end, however much of that
+/// is one piece: its load holds what the worker looks at.
+#[test]
+fn a_file_nobody_wants_is_laid_out_no_further() {
+    let page = "Some *words* of `a page`.\n\n".repeat(20_000);
+    let json = format!("[{}1]", "1, ".repeat(100_000));
+    for (name, text) in [("a.md", &page), ("a.json", &json)] {
+        let (_, left) = ToLayOut::plain(request(Path::new(name), BIG), text.clone());
+        let mut held = Some(Arc::new(()));
+        let wanted = Arc::downgrade(held.as_ref().unwrap());
+        let mut sent = 0;
+        left.send(&wanted, &mut |_| {
+            drop(held.take());
+            sent += 1;
+            true
+        });
+        assert_eq!(sent, 1, "{name}, dropped at its first piece");
+        left.send(&wanted, &mut |_| panic!("{name}: a piece, though dropped"));
+    }
+
+    let mut app = App::test_app(std::env::temp_dir());
+    let (mut view, left) = ToLayOut::plain(request(Path::new("a.md"), BIG), page);
+    app.lay_out_behind(&mut view, left);
+    let FileLoad { _wanted: held, .. } = &app.runtime.project().file_loads[0];
+    let wanted = Arc::downgrade(held);
+    app.set_pager(view);
+    assert_eq!(wanted.strong_count(), 1, "it shows");
+    app.clear_pager();
+    app.drain_file_loads();
+    assert_eq!(wanted.strong_count(), 0, "it is gone");
 }

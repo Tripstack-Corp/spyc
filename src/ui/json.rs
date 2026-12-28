@@ -4,7 +4,10 @@
 //! Folding, path indicator, and search-within-structure follow in
 //! later versions and will grow this module.
 
+use std::io;
 use std::path::Path;
+
+use super::room::{Room, Stop};
 
 /// True when `path` should trigger the JSON pretty-print branch in
 /// `build_pager_view_for_file`. Matches `.json` (case-insensitive).
@@ -30,17 +33,57 @@ pub fn is_json_path(path: &Path) -> bool {
 ///
 /// Empty input is treated as a parse failure — there's nothing to
 /// pretty-print and the toggle would be a no-op.
-pub fn pretty_print(input: &str) -> Option<String> {
+///
+/// Each line starts with its indent, so nested JSON can grow many times over:
+/// what comes out is spent from `room`, and past its end this stops.
+pub fn pretty_print(input: &str, room: &mut Room) -> Result<Option<String>, Stop> {
     if input.trim().is_empty() {
-        return None;
+        return Ok(None);
     }
-    let value: serde_json::Value = serde_json::from_str(input).ok()?;
-    serde_json::to_string_pretty(&value).ok()
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(input) else {
+        return Ok(None);
+    };
+    let mut out = InRoom {
+        text: Vec::new(),
+        room,
+        stop: None,
+    };
+    let written = serde_json::to_writer_pretty(&mut out, &value);
+    if let Some(stop) = out.stop {
+        return Err(stop);
+    }
+    Ok(written.ok().and_then(|()| String::from_utf8(out.text).ok()))
+}
+
+/// Text written for as long as there is room.
+struct InRoom<'r> {
+    text: Vec<u8>,
+    room: &'r mut Room,
+    stop: Option<Stop>,
+}
+
+impl io::Write for InRoom<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if let Err(stop) = self.room.take(bytes.len()) {
+            self.stop = Some(stop);
+            return Err(io::Error::other("no more room"));
+        }
+        self.text.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pretty_print(input: &str) -> Option<String> {
+        super::pretty_print(input, &mut Room::endless()).unwrap()
+    }
 
     #[test]
     fn matches_json_extension() {

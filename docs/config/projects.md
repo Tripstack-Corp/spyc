@@ -140,6 +140,15 @@ yours.
 
 `:project config` opens the broken file. `:project name` refuses until you mend it.
 
+An `agent_hud` that is no mode makes a file of yours count as broken too. The strip would
+otherwise show if you mistyped `off`.
+
+Any other value of the wrong type costs you only that setting, and doesn't put the repo's in
+force. If you write `confirm = "true"` in this project's file and the repo says
+`confirm = false`, neither counts, and spyc goes by `~/.spycrc.toml` or else by its default.
+The repo's does count if you mistype the name of a setting, and so do its startup tabs, once
+you approve them, if yours have a mistake.
+
 ## What the file may set
 
 The file is yours, so spyc trusts it as it does `~/.spycrc.toml`. Key bindings

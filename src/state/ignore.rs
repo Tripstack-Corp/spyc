@@ -74,8 +74,15 @@ impl Default for IgnoreMasks {
 
 impl IgnoreMasks {
     pub fn hides(&self, name: &str) -> bool {
-        (self.mask1.enabled && self.mask1.matches(name))
-            || (self.mask2.enabled && self.mask2.matches(name))
+        self.hiding(name).next().is_some()
+    }
+
+    /// The masks that hide `name`, by number: each has to be off for it to show.
+    pub fn hiding(&self, name: &str) -> impl Iterator<Item = u8> {
+        [(1, &self.mask1), (2, &self.mask2)]
+            .into_iter()
+            .filter(move |(_, mask)| mask.enabled && mask.matches(name))
+            .map(|(n, _)| n)
     }
 
     pub const fn toggle_mask1(&mut self) {
@@ -151,6 +158,18 @@ mod tests {
         assert!(masks.hides("node_modules"));
         assert!(!masks.hides("README.md"));
         assert!(!masks.hides("Cargo.toml"));
+    }
+
+    #[test]
+    fn each_mask_that_hides_a_name_is_given() {
+        let mut masks = IgnoreMasks::default();
+        let hiding = |masks: &IgnoreMasks, name| masks.hiding(name).collect::<Vec<_>>();
+        assert_eq!(hiding(&masks, ".bashrc"), [1]);
+        assert_eq!(hiding(&masks, "foo.o"), [2]);
+        assert_eq!(hiding(&masks, ".git"), [1, 2]);
+        assert_eq!(hiding(&masks, "README"), [0; 0]);
+        masks.toggle_mask1();
+        assert_eq!(hiding(&masks, ".git"), [2]);
     }
 
     #[test]

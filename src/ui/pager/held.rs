@@ -3,13 +3,14 @@
 
 use ratatui::text::{Line, Span};
 
-use super::{DisplayOnly, PagerView, Search};
+use super::{DisplayOnly, OnHost, PagerView, Search};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a closed view whose text was let go of needs to be shown again.
 #[derive(Debug, Clone, Copy)]
 pub struct LetGo {
-    /// The line on the top row, from 0, and the byte in it.
+    /// The line on the top row, from 0, and the byte in it. In a table, the
+    /// line and the column of its cursor.
     pub place: (usize, usize),
     /// Whether it showed its other side (`m`).
     pub other_side: bool,
@@ -59,7 +60,9 @@ impl PagerView {
         let start = self.output.as_ref().map_or(0, |output| {
             of_lines(output.start_kept().len(), output.start_kept().iter())
         });
-        shown + start + other + folds + hits + kept + of_blocks(&self.mermaid_blocks)
+        let table = self.table.as_ref().map_or(0, |table| table.held());
+        let text = shown + start + other + folds;
+        text + table + hits + kept + of_blocks(&self.mermaid_blocks)
     }
 
     /// Whether the view is of a file that can be read again.
@@ -68,8 +71,9 @@ impl PagerView {
     }
 
     /// Take the view's text out of it and leave its row: a file is read again
-    /// when the row is shown, and what can't be read again says that it is
-    /// gone. Gives what was taken, which may take milliseconds to drop.
+    /// when the row is shown, one of a host's says how the user can, and what
+    /// can't be read again says that it is gone. Gives what was taken, which may
+    /// take milliseconds to drop.
     #[must_use]
     pub fn let_go(&mut self) -> Self {
         let mut row = Self::new_styled(self.title.clone(), Vec::new());
@@ -84,6 +88,14 @@ impl PagerView {
                 place: (self.md_kept.get(line).copied().unwrap_or(line), byte),
                 other_side: self.is_on_its_other_side(),
             });
+        } else if let Some(OnHost { host, path }) = &self.far {
+            row.far.clone_from(&self.far);
+            // The name is last, to be copied from there.
+            row.show_only(format!(
+                "[this was too large to keep once closed, and its text is gone. To read it \
+                 again, press `q`, then `J`, and type {host}:{}]",
+                path.display()
+            ));
         } else {
             row.show_only("[this was too large to keep once closed, and its text is gone]".into());
         }

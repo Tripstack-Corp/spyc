@@ -60,5 +60,14 @@ out when it is the host's name.
 - Don't map a directory the host can write to, such as one mounted from it. It could change
   what is there while spyc reads it, and what it writes into a `.git` there your own git obeys.
 
+## Files you open from a host: `map`
+
+The same `map` serves your own keys. When a tab on the host prints a path under a mapped
+directory and the file is here too, `gf`, `gF`, `J` and `^a u` open the one here. One that
+isn't here is [read from the host](../features/pane.md#files-on-a-host). `^a s` types the
+host's path for a file you selected here, and refuses one outside the mapped directories.
+Give this machine's side by its real path, not through a link, or `^a s` won't know the files
+under it. A path with `..` in it is always read from the host.
+
 [`docs/features/pane.md`](../features/pane.md#tabs-on-a-remote-host) has what a
 remote tab does.

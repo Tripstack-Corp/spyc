@@ -89,7 +89,7 @@ impl Closed {
     fn is_uncounted(&self) -> bool {
         self.held.is_none_or(|held| {
             held.lines.is_some_and(|lines| {
-                self.view.loading.is_none() || self.view.lines.len() > lines + lines / 2
+                self.view.loading.is_none() || self.view.line_count() > lines + lines / 2
             })
         })
     }
@@ -97,7 +97,11 @@ impl Closed {
     fn count(&mut self, next: &mut u64) {
         let order = self.held.map_or(*next, |held| held.order);
         *next = (*next).max(order + 1);
-        let lines = self.view.loading.is_some().then_some(self.view.lines.len());
+        let lines = self
+            .view
+            .loading
+            .is_some()
+            .then_some(self.view.line_count());
         self.held = Some(Held {
             bytes: self.view.held(),
             order,

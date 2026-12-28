@@ -527,3 +527,101 @@ fn a_large_file_left_loading_in_x_is_whole_on_return() {
         });
     }
 }
+
+/// The inventory is every project's. What was taken while `y` was out of view
+/// is marked in its list, and is in its view of the inventory, as soon as it
+/// is drawn: the read of its folder may be long in coming.
+#[test]
+fn what_was_taken_in_x_shows_in_the_first_frame_of_y() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    for (in_the_inventory, shown) in [(false, "+ one.txt"), (true, "one.txt  ←")] {
+        with_two(|t| {
+            let app = &mut t.app;
+            app.view.term_size = (100, 24);
+            let file = t.y_home.join("one.txt");
+            std::fs::write(&file, "").unwrap();
+            app.as_project(t.y, |app| {
+                app.state.refresh_listing();
+                if in_the_inventory {
+                    app.state.toggle_inventory_view();
+                }
+            });
+            let first_frame = |app: &mut App| {
+                app.switch_project(t.y);
+                let frame = super::clicks::drawn(app);
+                let cells = frame.content().iter().map(ratatui::buffer::Cell::symbol);
+                cells.collect::<String>()
+            };
+            let before = first_frame(app);
+            assert!(!before.contains(shown), "premise: {before}");
+            app.switch_project(t.x);
+            app.file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+                sources: vec![YankSource::plain(file)],
+            }));
+            app.apply_inventory_outcomes();
+            let after = first_frame(app);
+            assert!(after.contains(shown), "{after}");
+        });
+    }
+}
+
+/// The cells drawn in the colour of a row about to be deleted.
+fn warned_cells(app: &mut App) -> usize {
+    app.view.term_size = (100, 24);
+    let warning = app.view.theme.delete_warning;
+    let frame = super::clicks::drawn(app);
+    frame.content().iter().filter(|c| c.bg == warning).count()
+}
+
+/// A delete's question goes along with the user, to whichever project is in
+/// view: only the row it is about is marked, and only until the answer.
+#[test]
+fn a_delete_asked_in_x_marks_no_row_of_y() {
+    with_two(|t| {
+        let app = &mut t.app;
+        for (id, home) in [(t.x, &t.x_home), (t.y, &t.y_home)] {
+            std::fs::write(home.join("one.txt"), "").unwrap();
+            app.as_project(id, |app| app.state.refresh_listing());
+        }
+        assert_eq!(warned_cells(app), 0);
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        assert!(warned_cells(app) > 0, "asked");
+        app.switch_project(t.y);
+        assert_eq!(warned_cells(app), 0, "y's file of the same name");
+        app.switch_project(t.x);
+        assert!(warned_cells(app) > 0, "asked still");
+        app.switch_project(t.y);
+        assert_eq!(warned_cells(app), 0);
+        app.handle_key(key('n')).unwrap();
+        app.switch_project(t.x);
+        assert_eq!(warned_cells(app), 0, "answered in y");
+    });
+}
+
+/// What a switch draws first is as the user left it, and no folder is read on
+/// the loop for it.
+#[test]
+fn a_switch_keeps_the_place_the_picks_and_the_filter() {
+    with_two(|t| {
+        let app = &mut t.app;
+        for name in ["a.log", "b.txt", "c.txt", "d.txt"] {
+            std::fs::write(t.y_home.join(name), "").unwrap();
+        }
+        let (picked, under) = (t.y_home.join("b.txt"), t.y_home.join("c.txt"));
+        app.as_project(t.y, |app| {
+            app.state.refresh_listing();
+            app.state.cur_mut().temp_filter = Some("*.txt".into());
+            app.state.cur_mut().picks.insert(&picked);
+            app.state.rebuild_rows();
+            app.state.focus_on_path(&under);
+        });
+        let slow = crate::fs::read_watch::ReadWatch::holding(&t.y_home);
+        app.switch_project(t.y);
+        let col = app.state.cur();
+        let listed: Vec<&str> = col.rows.iter().map(|r| r.display.as_str()).collect();
+        assert_eq!(listed, ["b.txt", "c.txt", "d.txt"]);
+        assert_eq!(col.rows[col.cursor.index].path, under);
+        assert!(col.picks.contains(&picked));
+        assert_eq!(slow.reads_on_this_thread(), 0);
+    });
+}

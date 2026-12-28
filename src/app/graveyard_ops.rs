@@ -559,11 +559,19 @@ mod tests {
         }
     }
 
+    /// Held by each test that needs most of the places there are for opened folders: they
+    /// are the process's, so two such trees at once would leave each other none.
+    #[cfg(unix)]
+    static MOST_PLACES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Read-only folders one in another, each with a file, in one that isn't. More than can
     /// be open at once are left as they are, with all beside them.
     #[cfg(unix)]
     #[test]
     fn a_read_only_tree_too_deep_to_remove_loses_nothing() {
+        let _places = MOST_PLACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (depth, goes) in [(90, true), (140, false)] {
             let tmp = tempdir().unwrap();
             let folder = tmp.path().join("folder");
@@ -599,18 +607,22 @@ mod tests {
         }
     }
 
-    /// 128 closed folders one in another, as many as there are places. Each is held by more
-    /// than one handle, so what may be open at once in this process decides too.
+    /// 120 closed folders one in another, nearly as many as the 128 places: the rest are for
+    /// what other tests open meanwhile. Each is held by more than one handle, so what may be
+    /// open at once in this process decides too.
     #[cfg(unix)]
     #[test]
     fn a_read_only_tree_just_deep_enough_goes_whole_or_not_at_all() {
+        let _places = MOST_PLACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tmp = tempdir().unwrap();
         let folder = tmp.path().join("folder");
         let mut each = vec![folder.clone()];
-        for nth in 1..=128 {
+        for nth in 1..=120 {
             each.push(each[nth - 1].join("d"));
         }
-        std::fs::create_dir_all(&each[128]).unwrap();
+        std::fs::create_dir_all(&each[120]).unwrap();
         std::fs::create_dir(folder.join("open")).unwrap();
         let mut files = vec![folder.join("open/f")];
         files.extend(each.iter().map(|at| at.join("f")));

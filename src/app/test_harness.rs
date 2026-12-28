@@ -171,7 +171,8 @@ impl App {
     }
 
     /// Seed the listing with fake file rows (no real fs), mirroring the
-    /// `state_with_rows` pattern; clamps the cursor into range.
+    /// `state_with_rows` pattern, as a list drawn anew; clamps the cursor into
+    /// range.
     pub(crate) fn seed_rows(&mut self, names: &[&str]) {
         let dir = self.state.active_project().left.listing.dir.clone();
         let p = self.state.active_project_mut();
@@ -185,6 +186,7 @@ impl App {
                 entry_id: None,
             })
             .collect();
+        p.left.list_generation = p.left.list_generation.wrapping_add(1);
         let len = p.left.rows.len();
         p.left.cursor.clamp(len);
     }

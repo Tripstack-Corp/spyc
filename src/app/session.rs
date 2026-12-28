@@ -769,6 +769,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::App;
+    use crate::app::harness_tests::jar_start::end_stand_ins;
+    use crate::pane::jar::test_dir::TestDir;
     use std::time::Duration;
 
     /// A live codex tab must save the rollout uuid spyc pinned to it.
@@ -781,12 +783,12 @@ mod tests {
     #[test]
     fn a_live_codex_tab_saves_the_rollout_uuid_it_is_pinned_to() {
         const UUID: &str = "0198c2f4-1a2b-7c3d-8e4f-5a6b7c8d9e0f";
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = TestDir::new("ss");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             // `cat` gives a harmless long-lived pty; `agent::detect` keys on the
             // command string, so relabelling it is what makes this a codex tab.
-            app.open_pane_tab("cat");
+            app.open_landed_tab("cat");
             {
                 let info = &mut app
                     .runtime
@@ -829,11 +831,11 @@ mod tests {
     #[test]
     fn two_tabs_pinned_to_one_conversation_do_not_both_save_it() {
         const UUID: &str = "0198c2f4-1a2b-7c3d-8e4f-5a6b7c8d9e0f";
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = TestDir::new("ss");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
-            app.open_pane_tab("cat");
-            app.open_pane_tab("cat");
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            app.open_landed_tab("cat");
+            app.open_landed_tab("cat");
             for entry in app
                 .runtime
                 .project_mut()
@@ -886,11 +888,11 @@ mod tests {
     #[test]
     fn codex_homes_and_duplicate_ids_survive_a_session_roundtrip() {
         const UUID: &str = "0198c2f4-1a2b-7c3d-8e4f-5a6b7c8d9e0f";
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("ss");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
-            app.open_pane_tab("cat");
-            app.open_pane_tab("cat");
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            app.open_landed_tab("cat");
+            app.open_landed_tab("cat");
             for (index, entry) in app
                 .runtime
                 .project_mut()
@@ -920,10 +922,10 @@ mod tests {
 
     #[test]
     fn codex_save_before_home_capture_stays_unopened_on_restore() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("ss");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
-            app.open_pane_tab("cat");
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            app.open_landed_tab("cat");
             let entry = &mut app
                 .runtime
                 .project_mut()
@@ -936,8 +938,10 @@ mod tests {
             entry.info.codex_home = None;
             let saved = app.build_manifest().anchored_at(crate_root());
             let id = entry_id(&app).to_owned();
-            let restored = parse(&serde_json::to_string(&saved).unwrap());
+            let mut restored = parse(&serde_json::to_string(&saved).unwrap());
             assert!(restored.projects[0].tabs[0].codex_home_unresolved);
+            // The record of a program in no jar: one in a live jar is taken back.
+            restored.projects[0].tabs[0].jar_socket = None;
             app.restore_session(&restored);
             assert_eq!(entry_id(&app), id, "a refused restore keeps the live pane");
             assert!(
@@ -956,10 +960,10 @@ mod tests {
     #[test]
     fn the_agent_hud_choice_survives_a_session_roundtrip() {
         use crate::config::AgentHudMode;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("ss");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
-            app.open_pane_tab("cat");
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            app.open_landed_tab("cat");
             assert_eq!(app.build_manifest().projects[0].agent_hud, None);
             let before = app.session_fingerprint();
             app.cmd_agent_hud("compact");
@@ -970,10 +974,12 @@ mod tests {
             );
             let saved = app.build_manifest().anchored_at(crate_root());
             let json = serde_json::to_string(&saved).unwrap();
-            let restored = parse(&json);
-            let mut fresh = App::test_app(tmp.path().to_path_buf());
+            let mut restored = parse(&json);
+            end_stand_ins(app, &mut restored.projects[0].tabs);
+            let mut fresh = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             assert_eq!(fresh.agent_hud_asked(), None);
             fresh.restore_session(&restored);
+            fresh.land_starting_tabs();
             assert_eq!(fresh.agent_hud_asked(), Some(AgentHudMode::Compact));
             let mut older: serde_json::Value = serde_json::from_str(&json).unwrap();
             older["projects"][0]
@@ -1205,7 +1211,7 @@ mod tests {
 
     /// One claude tab in `cwd`, spawned at [`SPAWN`] and pinned to `pin`.
     fn claude_tab(app: &mut App, cwd: &std::path::Path, pin: Option<&str>) {
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let info = &mut app
             .runtime
             .project_mut()
@@ -1252,19 +1258,20 @@ mod tests {
             .expect("set mtime");
     }
 
-    /// Runs `body` with the state root pinned under a temp dir, handing it the
+    /// Runs `body` with the state root pinned under a temp dir, handing it that
+    /// dir, which its app's stand-in jars go in, the
     /// dir claude would run in and a fake Claude home for [`claude_app`].
-    fn with_claude_home(body: impl FnOnce(&std::path::Path, &std::path::Path)) {
-        let tmp = tempfile::tempdir().expect("tempdir");
+    fn with_claude_home(body: impl FnOnce(&TestDir, &std::path::Path, &std::path::Path)) {
+        let tmp = TestDir::new("ss");
         let root = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let (project, claude) = (root.join("project"), root.join("claude"));
         std::fs::create_dir_all(&project).expect("project");
-        crate::state::with_state_root(&root.join("state"), || body(&project, &claude));
+        crate::state::with_state_root(&root.join("state"), || body(&tmp, &project, &claude));
     }
 
     /// A test app in `project` whose own Claude home is `claude`.
-    fn claude_app(project: &std::path::Path, claude: &std::path::Path) -> App {
-        let mut app = App::test_app(project.to_path_buf());
+    fn claude_app(jars: &TestDir, project: &std::path::Path, claude: &std::path::Path) -> App {
+        let mut app = App::test_app_in_jars(project.to_path_buf(), jars);
         app.state.active_project_mut().pane.agent_hud.claude_home = Some(claude.to_path_buf());
         app
     }
@@ -1280,10 +1287,10 @@ mod tests {
     /// belongs to a conversation from before this tab existed.
     #[test]
     fn a_pinned_claude_tab_saves_its_own_conversation_before_claude_writes_it() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_transcript(claude, project, OTHER, SPAWN - 60);
             claude_record(claude, 4242, MINE, project, SPAWN + 1);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, Some(MINE));
             assert_eq!(saved_conversation(&mut app).as_deref(), Some(MINE));
         });
@@ -1294,10 +1301,10 @@ mod tests {
     /// is nothing to resume, not that the tab is someone else's.
     #[test]
     fn an_unpinned_claude_tab_never_borrows_another_conversation_before_its_own_exists() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_transcript(claude, project, OTHER, SPAWN - 60);
             claude_record(claude, 4242, MINE, project, SPAWN + 1);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app), None);
         });
@@ -1308,11 +1315,11 @@ mod tests {
     /// unwritten, the other one is still not this tab's.
     #[test]
     fn an_unpinned_claude_tab_never_takes_another_running_claudes_conversation() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_record(claude, 1111, OTHER, project, SPAWN - 3_600);
             claude_transcript(claude, project, OTHER, SPAWN + 50);
             claude_record(claude, 4242, MINE, project, SPAWN + 1);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app), None);
         });
@@ -1323,11 +1330,11 @@ mod tests {
     /// nearer one, and its unwritten conversation still isn't the other's.
     #[test]
     fn an_unpinned_claude_tab_matches_its_own_record_before_a_written_neighbour() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_record(claude, 4242, MINE, project, SPAWN + 1);
             claude_record(claude, 4343, OTHER, project, SPAWN + 3);
             claude_transcript(claude, project, OTHER, SPAWN + 20);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app), None);
         });
@@ -1337,10 +1344,10 @@ mod tests {
     /// can't take a conversation another running claude owns.
     #[test]
     fn the_last_resort_guess_skips_a_running_claudes_conversation() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_record(claude, 1111, OTHER, project, SPAWN - 3_600);
             claude_transcript(claude, project, OTHER, SPAWN + 50);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app), None);
         });
@@ -1350,9 +1357,9 @@ mod tests {
     /// started can't be the tab's conversation.
     #[test]
     fn a_transcript_older_than_the_tab_is_not_its_conversation() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_transcript(claude, project, OTHER, SPAWN - 60);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app), None);
         });
@@ -1362,9 +1369,9 @@ mod tests {
     /// started, for a claude that leaves no process record.
     #[test]
     fn with_no_record_a_conversation_written_since_the_tab_started_is_saved() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_transcript(claude, project, MINE, SPAWN + 30);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app).as_deref(), Some(MINE));
         });
@@ -1375,9 +1382,9 @@ mod tests {
     /// both tabs run claude in one directory, and the open one is in it.
     #[test]
     fn a_closing_projects_snapshot_leaves_another_tabs_matched_conversation() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_transcript(claude, project, MINE, SPAWN + 30);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             let other = project.parent().expect("the temp root").join("other");
             std::fs::create_dir_all(&other).expect("other");
@@ -1397,8 +1404,8 @@ mod tests {
     /// nothing to restore still writes nothing.
     #[test]
     fn once_saved_a_change_with_nothing_left_to_restore_is_saved() {
-        with_claude_home(|project, _| {
-            let mut app = App::test_app(project.to_path_buf());
+        with_claude_home(|jars, project, _| {
+            let mut app = App::test_app_in_jars(project.to_path_buf(), jars);
             app.state.session_id = Some(77);
             let mut ctx = crate::app::RunCtx::for_test();
             let now = std::time::Instant::now();
@@ -1409,7 +1416,7 @@ mod tests {
                 !crate::state::sessions::session_exists(77),
                 "a bare launch saved"
             );
-            app.open_pane_tab("cat");
+            app.open_landed_tab("cat");
             app.settle_autosave(now + Duration::from_secs(4), &mut ctx);
             app.settle_autosave(now + Duration::from_secs(7), &mut ctx);
             app.finish_autosave();
@@ -1431,12 +1438,12 @@ mod tests {
     /// older one in the same cwd once both are written.
     #[test]
     fn an_unpinned_claude_tab_saves_its_own_written_conversation() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_record(claude, 1111, OTHER, project, SPAWN - 3_600);
             claude_transcript(claude, project, OTHER, SPAWN + 50);
             claude_record(claude, 4242, MINE, project, SPAWN + 1);
             claude_transcript(claude, project, MINE, SPAWN + 40);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app).as_deref(), Some(MINE));
         });
@@ -1462,10 +1469,10 @@ mod tests {
     /// the tab the newest one in the folder instead.
     #[test]
     fn an_ended_claude_tab_saves_the_conversation_it_printed() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             claude_transcript(claude, project, MINE, SPAWN + 40);
             claude_transcript(claude, project, OTHER, SPAWN + 50);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(
                 saved_conversation(&mut app).as_deref(),
@@ -1487,12 +1494,12 @@ mod tests {
     /// printed, as its pin is the first one's.
     #[test]
     fn a_tab_whose_pin_is_an_earlier_tabs_saves_the_conversation_it_printed() {
-        with_claude_home(|project, claude| {
+        with_claude_home(|jars, project, claude| {
             for (sid, at) in [(MINE, 40), (OTHER, 50)] {
                 claude_transcript(claude, project, sid, SPAWN + at);
             }
             claude_transcript(claude, project, THIRD, SPAWN + 60);
-            let mut app = claude_app(project, claude);
+            let mut app = claude_app(jars, project, claude);
             claude_tab(&mut app, project, Some(MINE));
             claude_tab(&mut app, project, Some(MINE));
             prints(&mut app, &format!("claude --resume {OTHER}"));
@@ -1515,8 +1522,8 @@ mod tests {
     /// changes.
     #[test]
     fn a_pin_arriving_moves_the_autosave_fingerprint() {
-        with_claude_home(|project, _| {
-            let mut app = App::test_app(project.to_path_buf());
+        with_claude_home(|jars, project, _| {
+            let mut app = App::test_app_in_jars(project.to_path_buf(), jars);
             claude_tab(&mut app, project, None);
             let before = app.session_fingerprint();
             app.runtime
@@ -1566,13 +1573,13 @@ mod tests {
         writeln!(f, "{line}").expect("history line");
     }
 
-    fn with_agy_home(body: impl FnOnce(&std::path::Path, &std::path::Path)) {
-        let tmp = tempfile::tempdir().expect("tempdir");
+    fn with_agy_home(body: impl FnOnce(&TestDir, &std::path::Path, &std::path::Path)) {
+        let tmp = TestDir::new("ss");
         let root = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let (project, home) = (root.join("project"), root.join("home"));
         std::fs::create_dir_all(&project).expect("project");
         crate::state::with_state_root(&root.join("state"), || {
-            crate::state::sessions::with_agy_home(&home, || body(&project, &home));
+            crate::state::sessions::with_agy_home(&home, || body(&tmp, &project, &home));
         });
     }
 
@@ -1581,9 +1588,9 @@ mod tests {
     /// whatever it offers is not this tab's.
     #[test]
     fn an_unpinned_agy_tab_never_borrows_an_older_conversation() {
-        with_agy_home(|project, home| {
+        with_agy_home(|jars, project, home| {
             agy_history(home, project, OTHER, SPAWN - 60);
-            let mut app = App::test_app(project.to_path_buf());
+            let mut app = App::test_app_in_jars(project.to_path_buf(), jars);
             agy_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app), None);
         });
@@ -1593,9 +1600,9 @@ mod tests {
     /// what checks for the transcript.
     #[test]
     fn a_pinned_agy_tab_saves_its_pin_before_agy_writes_it() {
-        with_agy_home(|project, home| {
+        with_agy_home(|jars, project, home| {
             agy_history(home, project, OTHER, SPAWN - 60);
-            let mut app = App::test_app(project.to_path_buf());
+            let mut app = App::test_app_in_jars(project.to_path_buf(), jars);
             agy_tab(&mut app, project, Some(MINE));
             assert_eq!(saved_conversation(&mut app).as_deref(), Some(MINE));
         });
@@ -1606,8 +1613,8 @@ mod tests {
     /// and the respawned agent's hooks name a tab that isn't there.
     #[test]
     fn a_new_pane_id_moves_the_autosave_fingerprint() {
-        with_claude_home(|project, _| {
-            let mut app = App::test_app(project.to_path_buf());
+        with_claude_home(|jars, project, _| {
+            let mut app = App::test_app_in_jars(project.to_path_buf(), jars);
             claude_tab(&mut app, project, None);
             let before = app.session_fingerprint();
             app.runtime
@@ -1625,14 +1632,14 @@ mod tests {
     /// Two projects, each homed in its own directory under a temp dir, `a`
     /// active with a tab.
     fn two_projects(body: impl FnOnce(&mut App, crate::app::state::ProjectId, &std::path::Path)) {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = TestDir::new("ss");
         crate::state::with_state_root(tmp.path(), || {
             let base = std::fs::canonicalize(tmp.path()).expect("canonical");
             let (a, b) = (base.join("a"), base.join("b"));
             std::fs::create_dir_all(&a).expect("a");
             std::fs::create_dir_all(&b).expect("b");
-            let mut app = App::test_app(a.clone());
-            app.open_pane_tab_in("cat", &a);
+            let mut app = App::test_app_in_jars(a.clone(), &tmp);
+            app.open_landed_tab_in("cat", &a);
             let b_id = app.add_test_project(&b);
             body(&mut app, b_id, &b);
         });

@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use super::jar_start::short_dir;
 use super::*;
 
 const ID: u64 = 77;
@@ -12,9 +13,9 @@ const ID: u64 = 77;
 /// A spyc with one tab, its session `ID`, and a loop that has nothing armed,
 /// whose clock starts at `RunCtx::last_refresh`: before any time spyc reads.
 fn with_a_tab(test: impl FnOnce(&mut App, &mut RunCtx)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
-        let mut app = App::test_app(std::fs::canonicalize(tmp.path()).unwrap());
+        let mut app = App::test_app_in_jars(std::fs::canonicalize(tmp.path()).unwrap(), &tmp);
         app.state.session_id = Some(ID);
         open_a_tab(&mut app);
         test(&mut app, &mut RunCtx::for_test());
@@ -24,7 +25,7 @@ fn with_a_tab(test: impl FnOnce(&mut App, &mut RunCtx)) {
 /// Open a tab whose start isn't one to save at once (#2539), so its change
 /// waits out the debounce as any other does.
 fn open_a_tab(app: &mut App) {
-    app.open_pane_tab("cat");
+    app.open_landed_tab("cat");
     app.runtime.autosave.start_landed = false;
     app.state.flash = None;
 }

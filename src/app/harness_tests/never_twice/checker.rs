@@ -62,7 +62,7 @@ fn claude_in_y(t: &mut Three, dir: &Path) -> i32 {
 
 /// Hold the next start of the tab `tab` before it does anything, until the
 /// sender given back is dropped.
-fn hold_next_start(tab: &str) -> std::sync::mpsc::Sender<()> {
+pub(super) fn hold_next_start(tab: &str) -> std::sync::mpsc::Sender<()> {
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let held: crate::app::pane_tabs::Between = Box::new(move || {
         let _ = rx.recv();

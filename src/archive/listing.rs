@@ -67,6 +67,7 @@ pub fn listing_for(
             },
             size: stat.map_or(0, |s| s.size),
             mtime: stat.map_or(SystemTime::UNIX_EPOCH, |s| s.mtime),
+            id: None,
         });
     }
 
@@ -92,6 +93,7 @@ fn row(index: &ArchiveIndex, entry: &IndexEntry, shown: &str) -> Entry {
         kind: kind_of(entry),
         size: entry.size,
         mtime: entry.mtime.unwrap_or(SystemTime::UNIX_EPOCH),
+        id: None,
     }
 }
 
