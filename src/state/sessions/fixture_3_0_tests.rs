@@ -683,6 +683,10 @@ const ADDED_SINCE_3_0: &[(&str, &str)] = &[
         "SavedRemote.socket",
         "as `SavedRemote.host`; empty when the tab's jar has gone",
     ),
+    (
+        "SavedProject.remote_hosts",
+        "none: a project with no hosts on its list",
+    ),
 ];
 
 /// Fields 3.0 writes that the run which made the fixture could not, each
