@@ -410,7 +410,6 @@ pub struct AppState {
         std::collections::HashMap<String, crate::agent::codex_recovery::CodexRecovery>,
     pub user_host: String,
     pub pending_new_tab_cmd: Option<String>,
-    pub pending_worktrees: Option<Vec<PathBuf>>,
     /// The project switcher's rows (`Space j`), in the order they are numbered.
     pub pending_projects: Option<Vec<SwitcherRow>>,
     pub pending_sessions: Option<Vec<crate::state::sessions::Manifest>>,
@@ -955,7 +954,6 @@ impl AppState {
             codex_recovery: std::collections::HashMap::new(),
             user_host: "test@host".to_string(),
             pending_new_tab_cmd: None,
-            pending_worktrees: None,
             pending_projects: None,
             pending_sessions: None,
             session_verdicts: Vec::new(),

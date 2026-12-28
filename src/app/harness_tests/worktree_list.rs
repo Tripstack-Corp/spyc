@@ -119,7 +119,10 @@ impl Trees {
             &self.repo,
             &["worktree", "add", &path.display().to_string(), "-b", name],
         );
-        let admin = self.repo.join(".git/worktrees").join(name);
+        let admin = self
+            .repo
+            .join(".git/worktrees")
+            .join(path.file_name().unwrap());
         for record in ["HEAD", "index", "logs/HEAD"] {
             aged(&admin.join(record), records);
         }
@@ -151,7 +154,12 @@ impl Trees {
 
 /// The list's rows, as drawn; none while it isn't open.
 fn rows(app: &App) -> Vec<String> {
-    let pager = app.view.project().pager.as_ref();
+    rows_in(app, app.state.active)
+}
+
+/// [`rows`] of the list open in `project`, in view or not.
+fn rows_in(app: &App, project: state::ProjectId) -> Vec<String> {
+    let pager = app.view.projects[&project].pager.as_ref();
     pager
         .filter(|view| view.picker == Some(crate::ui::pager::PickerKind::Worktrees))
         .map_or_default(|view| view.lines.iter().map(ToString::to_string).collect())
@@ -394,12 +402,32 @@ fn a_list_in_another_project_keeps_its_own_rows() {
             rows(app).iter().all(|row| is_dated(row))
         });
         silent.answer(held);
+        land(app, "the first list's times, out of view", |app| {
+            rows_in(app, first).iter().all(|row| is_dated(row))
+        });
+        assert_eq!(branches(&rows(app)), ["main", "there"]);
         app.switch_project(first);
         assert_eq!(branches(&rows(app)), ["main", "here"]);
-        land(app, "the first list's times", |app| {
-            rows(app).iter().all(|row| is_dated(row))
-        });
         type_keys(app, "2\n");
         assert_eq!(app.state.cur().listing.dir, here.path("here"));
+    });
+}
+
+/// With no thread to be had to walk the trees, the list opens all the same,
+/// and says that no time is known and why.
+#[test]
+fn with_no_thread_to_be_had_the_list_opens_undated() {
+    let trees = Trees::new();
+    trees.add("a", 7_200, 7_200);
+    trees.driven(|app| {
+        app.worktree_list();
+        let landed = &mut app.runtime.worktree_rows.results;
+        assert!(landed.wait(Duration::from_secs(5)));
+        crate::app::landing::tests::with_no_threads(|| app.apply_worktree_rows());
+        assert!(row_of(app, "a").contains(" ? "), "{:#?}", rows(app));
+        let flash = app.flash_text().unwrap_or_default().to_owned();
+        assert!(flash.contains("no thread"), "{flash:?}");
+        type_keys(app, "2\n");
+        assert_eq!(app.state.cur().listing.dir, trees.path("a"));
     });
 }

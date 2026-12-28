@@ -231,6 +231,8 @@ pub(super) struct ProjectView {
     /// What the right column held, while the `b` opened over it hasn't opened.
     pub(super) before_b: Option<super::navigate::BeforeB>,
     pub(super) pager_history: PagerHistory,
+    /// The open `W l` list's rows, which its pager is numbered by.
+    pub(super) worktree_list: Option<super::worktree_picker::WorktreeList>,
     /// The view `?` was opened from, whose keys lead it: a resize builds it
     /// again while the help itself has the keyboard.
     pub(super) help_from: Option<crate::keymap::view_keys::KeyView>,
@@ -292,6 +294,7 @@ impl ProjectView {
             displaced_preview: None,
             before_b: None,
             pager_history: PagerHistory::new(),
+            worktree_list: None,
             help_from: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
@@ -853,6 +856,14 @@ impl ViewState {
     /// Mutable twin of [`Self::project`].
     pub(super) fn project_mut(&mut self) -> &mut ProjectView {
         Self::project_in(&mut self.projects, self.active)
+    }
+
+    /// The view of project `id`, in view or not, while it's open.
+    pub(super) fn project_by_id_mut(
+        &mut self,
+        id: super::state::ProjectId,
+    ) -> Option<&mut ProjectView> {
+        self.projects.get_mut(&id)
     }
 
     /// Every open project's context file.

@@ -224,6 +224,12 @@ worktree was last updated, in local time and how long ago. That is its newest co
 checkout or change to a file or directory that Git doesn't ignore. So a build into
 `target/` doesn't count. `← current` marks the worktree that the column is at the top of.
 
+The list opens at once, in an order that is only a first guess, and each time shows as `…`
+until it is known. Once the times are in, the rows take their true order, with the cursor
+still on the worktree it was on. After you press a key in the list or scroll it, no row moves
+and no number changes, while the times go on coming in. A worktree on a disk that doesn't
+answer keeps its `…`, and the others don't wait for it.
+
 An agent can do this too. It can make a worktree, open it in `b`, work there and remove it,
 while `a` stays on your main branch ([Worktree tools](agents.md)).
 

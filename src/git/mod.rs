@@ -15,6 +15,7 @@
 
 pub mod blame;
 pub mod branch;
+pub mod dating;
 pub mod diff_model;
 pub mod discovery;
 pub mod excludes;

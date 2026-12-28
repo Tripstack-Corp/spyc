@@ -39,6 +39,9 @@ pub struct Worktree {
     /// it holds a feature branch. False for a bare repo's entry: it has no
     /// working tree at all, and its row already reads `(bare)`.
     pub primary: bool,
+    /// Its own git directory, where its `HEAD` and index are: the repository's
+    /// for the main worktree, `<common_dir>/worktrees/<name>` for a linked one.
+    pub git_dir: PathBuf,
 }
 
 /// Short-7 commit prefix for a repo's HEAD, or empty if HEAD can't resolve
@@ -157,14 +160,16 @@ fn list_opening(
             head: head_short(&main),
             branch: head_branch_label(&main),
             primary: true,
+            git_dir: common_dir,
         }),
         // Bare repo: no main working tree, but git still lists the bare
         // entry first. Keep the "(bare)" label the callers expect.
         None => worktrees.push(Worktree {
-            path: common_dir,
+            path: common_dir.clone(),
             head: head_short(&repo),
             branch: "(bare)".to_string(),
             primary: false,
+            git_dir: common_dir,
         }),
     }
 
@@ -181,6 +186,7 @@ fn list_opening(
             head,
             branch,
             primary: false,
+            git_dir,
         });
     }
 

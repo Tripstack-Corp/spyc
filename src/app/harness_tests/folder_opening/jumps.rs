@@ -149,11 +149,7 @@ fn the_find_picker() {
 #[test]
 fn the_worktree_picker() {
     leaves_the_loop_free(|on, to| {
-        on.app.state.pending_worktrees = Some(vec![to.to_path_buf()]);
-        let mut view = crate::ui::pager::PagerView::new_plain("worktrees", vec!["other".into()]);
-        view.picker_cursor = Some(0);
-        view.picker = Some(crate::ui::pager::PickerKind::Worktrees);
-        on.app.view.project_mut().pager = Some(view);
+        on.app.open_test_worktrees(&[to]);
         on.app.snapshot_pane_routing();
         on.keys("\n");
         on.app.snapshot_pane_routing();

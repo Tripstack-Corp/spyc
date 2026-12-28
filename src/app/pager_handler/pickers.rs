@@ -3,6 +3,8 @@
 //! consumes the key, `None` to fall through. Split from `pager_handler`
 //! verbatim; `impl App` child reading App privates.
 
+use std::path::Path;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::session::EditedHistory;
@@ -213,7 +215,7 @@ impl App {
     /// would hand its keys.
     pub(crate) fn clear_pending_pickers(&mut self) {
         self.view.project_mut().pager_history.drop_pickers();
-        self.state.pending_worktrees = None;
+        self.view.project_mut().worktree_list = None;
         self.state.pending_projects = None;
         self.drop_pending_sessions();
         self.view.pending_history_pick = None;
@@ -232,7 +234,7 @@ impl App {
         key: KeyEvent,
         viewport: u16,
     ) -> Option<Vec<Effect>> {
-        self.state.pending_worktrees.as_ref()?;
+        self.view.project().worktree_list.as_ref()?;
         self.picker_in_view(PickerKind::Worktrees).then_some(())?;
         if let KeyCode::Char(c @ '1'..='9') = key.code {
             active_pager_mut!(self)?.jump_buf = Some(c.to_string());
@@ -244,7 +246,8 @@ impl App {
     /// The worktree list's number then `Enter`: switch to row `n`, counted
     /// from 1, or say there is no such row and keep the list open.
     pub(super) fn switch_to_numbered_worktree(&mut self, n: usize) {
-        let rows = self.state.pending_worktrees.as_ref().map_or(0, Vec::len);
+        let list = self.view.project().worktree_list.as_ref();
+        let rows = list.map_or(0, super::super::worktree_picker::WorktreeList::len);
         if (1..=rows).contains(&n) {
             self.switch_to_pending_worktree(n - 1);
         } else if let Some(view) = active_pager_mut!(self) {
@@ -252,20 +255,15 @@ impl App {
         }
     }
 
-    /// Switch the focused column to `pending_worktrees[idx]` and close the
+    /// Switch the focused column to the list's row `idx`, counted from 0, and close the
     /// picker. No-op (picker stays open) when `idx` is out of range.
     fn switch_to_pending_worktree(&mut self, idx: usize) {
-        let Some(path) = self
-            .state
-            .pending_worktrees
-            .as_ref()
-            .and_then(|w| w.get(idx))
-            .cloned()
-        else {
+        let list = self.view.project().worktree_list.as_ref();
+        let Some(path) = list.and_then(|list| list.path(idx)).map(Path::to_path_buf) else {
             return;
         };
         self.clear_pager();
-        self.state.pending_worktrees = None;
+        self.view.project_mut().worktree_list = None;
         self.view.needs_full_repaint = true;
         // The FOCUSED column goes there. To put a worktree in `b`, focus it (or
         // open it with `^s n`) first. The per-column tools follow this column's

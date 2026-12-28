@@ -1,0 +1,381 @@
+//! Dating many worktrees ([`super::last_updated`]) without waiting for any:
+//! the trees of a list are walked by a few threads, and each time is said as
+//! it is known.
+//!
+//! No system call says that a disk won't answer, so a walk that has come to
+//! nothing new for [`QUIET`] gives up its place, not its thread: another
+//! begins beside it, up to [`MOST`] threads in all, over every list one
+//! [`Dating`] was given. The clock decides only that. A walk's time is said
+//! whenever it ends, however late.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+use super::last_updated::last_updated_while;
+
+/// How many trees are walked at once while each walk goes on.
+const AT_ONCE: usize = 4;
+
+/// The most threads that walk, those a silent disk holds included.
+pub const MOST: usize = 16;
+
+/// How long a walk comes to nothing new before another may begin beside it.
+const QUIET: Duration = Duration::from_millis(500);
+
+/// A worktree to date.
+#[derive(Clone)]
+pub struct Tree {
+    pub path: PathBuf,
+    /// Its own git dir, read with it.
+    pub git_dir: PathBuf,
+}
+
+/// What a list being dated is told, from the threads that walk.
+pub enum Said {
+    /// When the tree at this path was last updated, as
+    /// [`super::last_updated::last_updated`] has it.
+    Updated(PathBuf, Option<SystemTime>),
+    /// The walk of the tree at this path stopped, and nothing is known.
+    Stopped(PathBuf),
+    /// Every tree is dated, or waits on a disk that doesn't answer.
+    Settled,
+}
+
+/// The walks of every list given to [`Self::start`].
+#[derive(Default)]
+pub struct Dating(Arc<Shared>);
+
+/// A list's hold on its walks: dropped, they end, and it is told no more.
+pub struct Wanted {
+    list: Arc<List>,
+    shared: Arc<Shared>,
+}
+
+impl Drop for Wanted {
+    fn drop(&mut self) {
+        self.list.wanted.store(false, Ordering::Relaxed);
+        self.shared.changed.notify_all();
+    }
+}
+
+struct List {
+    wanted: AtomicBool,
+    say: Box<dyn Fn(Said) + Send + Sync>,
+}
+
+impl List {
+    fn is_wanted(&self) -> bool {
+        self.wanted.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    /// A walk ended, or a list came or went.
+    changed: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Default)]
+struct State {
+    /// The trees no walk has begun, the next first.
+    queue: VecDeque<(Tree, Arc<List>)>,
+    /// The walks that haven't ended, one to a path.
+    walks: Vec<Walk>,
+    /// The lists yet to be told [`Said::Settled`].
+    unsettled: Vec<Arc<List>>,
+    /// Whether a thread runs [`manage`].
+    managed: bool,
+}
+
+struct Walk {
+    path: PathBuf,
+    list: Arc<List>,
+    /// How many files and directories it has come to.
+    seen: Arc<AtomicUsize>,
+    /// `seen` at the last look; `None` before the first, which finds no walk
+    /// quiet.
+    had_seen: Option<usize>,
+    quiet: bool,
+}
+
+impl State {
+    /// How many walks go on finding files.
+    fn going(&self) -> usize {
+        self.walks.iter().filter(|walk| !walk.quiet).count()
+    }
+
+    /// The tree to walk next, if one may be now. Those beside a quiet one come
+    /// last, since they are likely on its disk.
+    fn next(&mut self) -> Option<(Tree, Arc<List>)> {
+        self.queue.retain(|(_, list)| list.is_wanted());
+        if self.going() >= AT_ONCE || self.walks.len() >= MOST {
+            return None;
+        }
+        let free = |tree: &Tree| self.walks.iter().all(|walk| walk.path != tree.path);
+        let beside_quiet = |tree: &Tree| {
+            let mut quiet = self.walks.iter().filter(|walk| walk.quiet);
+            quiet.any(|walk| walk.path.parent() == tree.path.parent())
+        };
+        let find = |may: &dyn Fn(&Tree) -> bool| self.queue.iter().position(|(tree, _)| may(tree));
+        let at = find(&|tree| free(tree) && !beside_quiet(tree)).or_else(|| find(&free))?;
+        self.queue.remove(at)
+    }
+
+    /// Note which walks have come to nothing new since the last look.
+    fn look(&mut self) {
+        for walk in &mut self.walks {
+            let seen = walk.seen.load(Ordering::Relaxed);
+            walk.quiet = walk.had_seen == Some(seen);
+            walk.had_seen = Some(seen);
+        }
+    }
+
+    /// Take the lists to tell [`Said::Settled`]: those with no walk that goes
+    /// on, and no tree that one going on may yet make room for.
+    fn take_settled(&mut self) -> Vec<Arc<List>> {
+        let going = self.going() > 0;
+        let (walks, queue) = (&self.walks, &self.queue);
+        let settled = self.unsettled.extract_if(.., |list| {
+            let walked = walks
+                .iter()
+                .any(|walk| !walk.quiet && Arc::ptr_eq(&walk.list, list));
+            let queued = going && queue.iter().any(|(_, of)| Arc::ptr_eq(of, list));
+            !walked && !queued
+        });
+        settled.filter(|list| list.is_wanted()).collect()
+    }
+}
+
+impl Dating {
+    /// Date `trees`, in that order, telling `say` each time from the threads
+    /// that walk, until what this returns is dropped. The error is why no
+    /// thread could be had.
+    pub fn start(
+        &self,
+        trees: Vec<Tree>,
+        say: impl Fn(Said) + Send + Sync + 'static,
+    ) -> std::io::Result<Wanted> {
+        let list = Arc::new(List {
+            wanted: AtomicBool::new(true),
+            say: Box::new(say),
+        });
+        let wanted = Wanted {
+            list: Arc::clone(&list),
+            shared: Arc::clone(&self.0),
+        };
+        let mut state = self.0.lock();
+        let trees = trees.into_iter().map(|tree| (tree, Arc::clone(&list)));
+        state.queue.extend(trees);
+        state.unsettled.push(list);
+        if !state.managed {
+            let shared = Arc::clone(&self.0);
+            crate::threads::refusable(std::thread::Builder::new())
+                .spawn(move || manage(&shared))?;
+            state.managed = true;
+        }
+        drop(state);
+        self.0.changed.notify_all();
+        Ok(wanted)
+    }
+}
+
+/// Begin the walks as there is room for them, until none waits and none goes
+/// on.
+fn manage(shared: &Arc<Shared>) {
+    let mut look_at = Instant::now() + QUIET;
+    let mut state = shared.lock();
+    loop {
+        while let Some((tree, list)) = state.next() {
+            state = begin(shared, state, tree, list);
+        }
+        let settled = state.take_settled();
+        if !settled.is_empty() {
+            drop(state);
+            for list in settled {
+                (list.say)(Said::Settled);
+            }
+            state = shared.lock();
+            continue;
+        }
+        if state.going() > 0 {
+            let left = look_at.saturating_duration_since(Instant::now());
+            let waited = shared.changed.wait_timeout(state, left);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+            if Instant::now() >= look_at {
+                state.look();
+                look_at = Instant::now() + QUIET;
+            }
+        } else if state.queue.is_empty() {
+            state.managed = false;
+            return;
+        } else {
+            let waited = shared.changed.wait(state);
+            state = waited.unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// Walk `tree` on a thread of its own, or on this one with none to be had.
+fn begin<'a>(
+    shared: &'a Arc<Shared>,
+    mut state: MutexGuard<'a, State>,
+    tree: Tree,
+    list: Arc<List>,
+) -> MutexGuard<'a, State> {
+    let seen = Arc::new(AtomicUsize::new(0));
+    state.walks.push(Walk {
+        path: tree.path.clone(),
+        list: Arc::clone(&list),
+        seen: Arc::clone(&seen),
+        had_seen: None,
+        quiet: false,
+    });
+    drop(state);
+    let started = crate::threads::refusable(std::thread::Builder::new()).spawn({
+        let (shared, tree) = (Arc::clone(shared), tree.clone());
+        let (list, seen) = (Arc::clone(&list), Arc::clone(&seen));
+        move || walk(&shared, &tree, &list, &seen)
+    });
+    if started.is_err() {
+        walk(shared, &tree, &list, &seen);
+    }
+    shared.lock()
+}
+
+/// Date `tree` for `list`, counting in `seen` what the walk comes to.
+fn walk(shared: &Shared, tree: &Tree, list: &List, seen: &AtomicUsize) {
+    let mut walking = Walking {
+        shared,
+        tree,
+        list,
+        done: false,
+    };
+    let updated = last_updated_while(&tree.path, Some(&tree.git_dir), || {
+        seen.fetch_add(1, Ordering::Relaxed);
+        list.is_wanted()
+    });
+    walking.done = true;
+    if list.is_wanted() {
+        (list.say)(Said::Updated(tree.path.clone(), updated));
+    }
+}
+
+/// A walk's entry in [`State::walks`], gone when this is, a panic included.
+struct Walking<'a> {
+    shared: &'a Shared,
+    tree: &'a Tree,
+    list: &'a List,
+    done: bool,
+}
+
+impl Drop for Walking<'_> {
+    fn drop(&mut self) {
+        if !self.done && self.list.is_wanted() {
+            (self.list.say)(Said::Stopped(self.tree.path.clone()));
+        }
+        let mut state = self.shared.lock();
+        state.walks.retain(|walk| walk.path != self.tree.path);
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// `n` trees of one file each, in `root`.
+    fn trees(root: &std::path::Path, n: usize) -> Vec<Tree> {
+        (0..n)
+            .map(|i| {
+                let path = root.join(format!("t{i}"));
+                std::fs::create_dir(&path).unwrap();
+                std::fs::write(path.join("f"), "").unwrap();
+                let git_dir = path.join(".git");
+                Tree { path, git_dir }
+            })
+            .collect()
+    }
+
+    /// A hundred trees are each told of once, then that the list is settled,
+    /// by a few threads however many the trees, and none is left at the end.
+    #[test]
+    fn a_hundred_trees_are_dated_by_a_few_threads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dating = Dating::default();
+        let (tx, rx) = mpsc::channel();
+        let shared = Arc::clone(&dating.0);
+        let most = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&most);
+        let wanted = dating
+            .start(trees(tmp.path(), 100), move |said| {
+                seen.fetch_max(shared.lock().walks.len(), Ordering::Relaxed);
+                let _ = tx.send(said);
+            })
+            .unwrap();
+        let mut dated = std::collections::HashSet::new();
+        loop {
+            match rx.recv().unwrap() {
+                Said::Updated(path, at) => {
+                    assert!(at.is_some());
+                    assert!(dated.insert(path), "a tree told of twice");
+                }
+                Said::Stopped(path) => panic!("{} stopped", path.display()),
+                // A stall of the whole machine settles it early.
+                Said::Settled if dated.len() < 100 => {}
+                Said::Settled => break,
+            }
+            if dated.len() == 100 {
+                break;
+            }
+        }
+        let most = most.load(Ordering::Relaxed);
+        assert!((1..=MOST).contains(&most), "{most} walks at once");
+        crate::patience::until("the threads to end", Duration::from_millis(5), || {
+            let state = dating.0.lock();
+            !state.managed && state.walks.is_empty()
+        });
+        drop(wanted);
+    }
+
+    /// A walk that panics is told as stopped, and leaves its place.
+    #[test]
+    fn a_walk_cut_short_is_told_as_stopped() {
+        let (tx, rx) = mpsc::channel();
+        let shared = Shared::default();
+        let list = Arc::new(List {
+            wanted: AtomicBool::new(true),
+            say: Box::new(move |said| tx.send(said).unwrap()),
+        });
+        let tree = Tree {
+            path: "/t".into(),
+            git_dir: "/t/.git".into(),
+        };
+        shared.lock().walks.push(Walk {
+            path: tree.path.clone(),
+            list: Arc::clone(&list),
+            seen: Arc::default(),
+            had_seen: None,
+            quiet: false,
+        });
+        drop(Walking {
+            shared: &shared,
+            tree: &tree,
+            list: &list,
+            done: false,
+        });
+        assert!(matches!(rx.recv().unwrap(), Said::Stopped(path) if path == tree.path));
+        assert!(shared.lock().walks.is_empty());
+    }
+}

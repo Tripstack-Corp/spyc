@@ -90,6 +90,7 @@ impl App {
     /// the same relocation past `run_effects`, for a message an executor emits.
     pub fn handle_pager_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         self.view.input_went_to_pager = true;
+        self.touch_worktree_list();
         let effects = self.dispatch_pager_key(key);
         self.relocate_flash_into_pager();
         effects
@@ -597,6 +598,7 @@ impl App {
     /// Scroll the pager in `slot` by `delta` lines. Targets the slot the pointer is
     /// over, not the focused one, so the wheel scrolls what you are looking at.
     pub(super) fn scroll_pager_in_slot(&mut self, slot: PagerSlot, delta: i32) {
+        self.touch_worktree_list();
         let viewport = self.pager_viewport();
         // A wheel-down that can't move in a `^a v` scrollback exits it, the same as
         // the keyboard's `j` — see `exit_scrollback_past_the_end`. Decided against

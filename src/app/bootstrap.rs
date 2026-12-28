@@ -136,7 +136,6 @@ impl App {
             codex_recovery: std::collections::HashMap::new(),
             pending_new_tab_cmd: None,
             last_captured_cmd: None,
-            pending_worktrees: None,
             pending_projects: None,
             pending_sessions: None,
             session_verdicts: Vec::new(),
