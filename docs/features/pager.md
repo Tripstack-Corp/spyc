@@ -89,6 +89,12 @@ spyc.
   ` ```mermaid ` blocks as diagrams (`o` / `i`). Code fences resolve the
   language by name or extension, so ` ```rust ` and ` ```rs ` highlight alike,
   and an attribute suffix (` ```rust,ignore `) doesn't defeat it.
+  A nested list is indented up to a third of the width, and a deeper one is
+  drawn there too.
+- **A file too much to lay out** is shown as plain text, all of it, and its title
+  says `plain text: too much to lay out`. Some files grow many times over once they
+  are coloured or laid out, such as thousands of nested lists or brackets. Ordinary
+  ones, large ones included, are far from it.
 - **Markdown outline folding** — in a rendered view, `za` folds or unfolds the
   section you're reading, `zM` collapses everything and `zR` expands it again;
   `[[` / `]]` jump between headings. vim's own fold keys, so the muscle memory

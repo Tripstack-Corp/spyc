@@ -819,12 +819,6 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
-        "src/app/pager_handler/file_view.rs",
-        "build_far_view",
-        "writes what was read of another host's file to a temporary directory of its own, gone as \
-         it returns: no session, token or session jar's socket",
-    ),
-    (
         "src/mcp/far.rs",
         "open",
         "closes a remote tab's new door, its own socket here, to other users, which no other spyc reads: \

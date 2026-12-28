@@ -38,6 +38,8 @@ use syntect::{
     util::LinesWithEndings,
 };
 
+use super::room::{Room, Stop};
+
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(build_syntax_set);
 static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
@@ -96,7 +98,21 @@ fn syntax_of(filename: &str, first: Option<&str>) -> Option<&'static SyntaxRefer
 /// Highlight a file's content and return ratatui `Line`s.
 /// Returns `None` if the file type isn't recognized by syntect.
 pub fn highlight_to_lines(filename: &str, content: &str) -> Option<Vec<Line<'static>>> {
-    highlight_with(syntax_of(filename, content.lines().next())?, content)
+    highlight_in(filename, content, &mut Room::endless())
+        .ok()
+        .flatten()
+}
+
+/// [`highlight_to_lines`] in `room`, for a file of anyone's making.
+pub fn highlight_in(
+    filename: &str,
+    content: &str,
+    room: &mut Room,
+) -> Result<Option<Vec<Line<'static>>>, Stop> {
+    match syntax_of(filename, content.lines().next()) {
+        Some(syntax) => highlight_with(syntax, content, room),
+        None => Ok(None),
+    }
 }
 
 /// A file's highlighting, taken line by line from its first.
@@ -159,7 +175,7 @@ fn styled(lines: &mut HighlightLines<'static>, line: &str) -> Option<Line<'stati
 /// Highlight `content` as `lang`, a Markdown fence's info string
 /// (` ```rust `, ` ```py `, ` ```Bash `).
 ///
-/// A separate entry point from [`highlight_to_lines`] because a fence tag is a
+/// A separate entry point from [`highlight_in`] because a fence tag is a
 /// LANGUAGE, not a filename, and syntect looks the two up differently.
 /// Synthesizing `snippet.<lang>` and going through the extension table meant
 /// every full language name missed: ` ```rust `, ` ```python `, ` ```javascript `
@@ -172,20 +188,40 @@ fn styled(lines: &mut HighlightLines<'static>, line: &str) -> Option<Line<'stati
 /// does too. Only the first whitespace- or comma-separated word is used: mdBook
 /// and rustdoc write attributes into the info string (` ```rust,ignore `,
 /// ` ```rust no_run `), and those are not part of the language name.
-pub fn highlight_lang_to_lines(lang: &str, content: &str) -> Option<Vec<Line<'static>>> {
-    let token = lang
+pub fn highlight_lang_in(
+    lang: &str,
+    content: &str,
+    room: &mut Room,
+) -> Result<Option<Vec<Line<'static>>>, Stop> {
+    let syntax = lang
         .split(|c: char| c.is_whitespace() || c == ',')
-        .find(|t| !t.is_empty())?;
-    let ss = &*SYNTAX_SET;
-    highlight_with(ss.find_syntax_by_token(token)?, content)
+        .find(|t| !t.is_empty())
+        .and_then(|token| SYNTAX_SET.find_syntax_by_token(token));
+    match syntax {
+        Some(syntax) => highlight_with(syntax, content, room),
+        None => Ok(None),
+    }
 }
 
 /// The shared highlight loop: a resolved syntax + content -> styled lines.
-fn highlight_with(syntax: &SyntaxReference, content: &str) -> Option<Vec<Line<'static>>> {
-    let mut lines = Highlighter::new(syntax)?.lines;
-    LinesWithEndings::from(content)
-        .map(|line| styled(&mut lines, line))
-        .collect()
+/// `None` when syntect fails on a line.
+fn highlight_with(
+    syntax: &SyntaxReference,
+    content: &str,
+    room: &mut Room,
+) -> Result<Option<Vec<Line<'static>>>, Stop> {
+    let Some(mut highlighter) = Highlighter::new(syntax) else {
+        return Ok(None);
+    };
+    let mut lines = Vec::new();
+    for line in LinesWithEndings::from(content) {
+        let Some(line) = styled(&mut highlighter.lines, line) else {
+            return Ok(None);
+        };
+        room.take_line(&line)?;
+        lines.push(line);
+    }
+    Ok(Some(lines))
 }
 
 #[cfg(test)]

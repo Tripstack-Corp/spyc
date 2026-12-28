@@ -73,16 +73,24 @@ pub fn read_text(path: &Path, size: u64) -> io::Result<Option<FileText>> {
     if truncated {
         drop_cut_character(path, &mut bytes)?;
     }
+    Ok(as_text(bytes, truncated).ok())
+}
+
+/// `bytes`, which `shell::starts_as_text`, as text on [`read_text`]'s terms;
+/// the same bytes when they are binary after all.
+pub fn as_text(bytes: Vec<u8>, truncated: bool) -> Result<FileText, Vec<u8>> {
     let (text, not_utf8) = match String::from_utf8(bytes) {
         Ok(text) => (text, false),
-        Err(e) if e.as_bytes().contains(&0) || is_utf16(e.as_bytes()) => return Ok(None),
+        Err(e) if e.as_bytes().contains(&0) || is_utf16(e.as_bytes()) => {
+            return Err(e.into_bytes());
+        }
         Err(e) => (String::from_utf8_lossy_owned(e.into_bytes()), true),
     };
-    Ok(Some(FileText {
+    Ok(FileText {
         text,
         truncated,
         not_utf8,
-    }))
+    })
 }
 
 /// Whether `bytes` start with UTF-16's byte-order mark, in either order.

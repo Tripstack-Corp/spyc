@@ -39,7 +39,6 @@ const FUNCTION: Rule = Rule {
             133,
         ),
         ("src/app/mcp.rs::App::execute_mcp_command", 143),
-        ("src/app/pager_handler/file_view.rs::build_view_of", 151),
         (
             "src/app/pager_handler/motion.rs::App::handle_pager_motion",
             196,

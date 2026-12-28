@@ -9,8 +9,8 @@
 //!
 //! It is an opening of the list's like any other (`opening`), so the read is
 //! on a worker, the prompt row says what it waits for and `Esc` gives it up.
-//! Its `ssh` then ends too: the [`Opening`](crate::app::state::folder::Opening)
-//! holds what the read watches.
+//! Its `ssh` then ends too, or the building of the view once the file has come:
+//! the [`Opening`](crate::app::state::folder::Opening) holds what both watch.
 
 use std::cell::LazyCell;
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ pub(in crate::app) struct FarSeek {
 pub(in crate::app) struct FarWant {
     /// What is opening, as the user is told of it.
     pub shown: String,
-    /// The read ends once nobody holds this.
+    /// The read, and the building of the view, end once nobody holds this.
     _wanted: Arc<()>,
 }
 
@@ -162,7 +162,8 @@ impl FarSeek {
         Ok(match self.look_for(Ask::Bytes)? {
             Leads::Here(at) => FarPlace::Here(at, self.bases),
             Leads::There(at, Answer::File { bytes, more, .. }) => {
-                let view = build_far_view((&self.host, &at.path), &bytes, more, &self.look)?;
+                let named = (&*self.host, &*at.path);
+                let view = build_far_view(named, bytes, more, &self.look, &self.wanted)?;
                 let line = at.line;
                 FarPlace::There(Box::new(FarFile { view, line }))
             }

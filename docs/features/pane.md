@@ -844,8 +844,8 @@ there:
   shows here (a binary file's hex dump, and only the first part of a long one).
   spyc doesn't write to the host, and doesn't notice when the file changes: open it again.
 
-The prompt row says what it waits for and on which host, and `Esc` gives up. After 30 seconds
-spyc stops by itself. It reads the first 5 MB of a file, and the title says so when there is
+The prompt row says what it waits for and on which host, and `Esc` gives up, while the file
+comes or while spyc lays it out. After 30 seconds without the whole file spyc stops by itself. It reads the first 5 MB of a file, and the title says so when there is
 more. A link is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is
 named as that and not opened, and so is a path that isn't there. A path with characters that
 don't show isn't asked for. While the tab has no link to its host these keys say so, and work

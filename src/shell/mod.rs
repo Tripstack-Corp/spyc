@@ -235,7 +235,12 @@ pub fn looks_like_text(path: &Path) -> bool {
     let Ok(read) = f.read(&mut buf) else {
         return false;
     };
-    !buf[..read].contains(&0u8)
+    starts_as_text(&buf[..read])
+}
+
+/// [`looks_like_text`] of a file that starts with `bytes`.
+pub fn starts_as_text(bytes: &[u8]) -> bool {
+    !bytes[..bytes.len().min(8192)].contains(&0u8)
 }
 
 #[cfg(test)]
