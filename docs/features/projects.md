@@ -500,11 +500,13 @@ all such tabs of the project in view, also once you press `y`.
   a `case` or a `)` within `${…}` in it and for a `$((…))` over several lines.
 - **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
   `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
-  same way, for Codex too. It can't take the prompt out of such a command.
+  same way, for Codex too. So it does for an agent in a group or a loop that is given a
+  file or a pipe, as in `sh -c '(cd api && claude) < notes'`. It can't take the prompt out of such a command.
 - **When only the shell knows the program,** as in `$PYTHON run.py`, `$(which node) app.js`
   or `env $(cat .env) npm run dev`, the tab starts again like any other. spyc holds it only
   if something in the command makes it think of an agent:
-  - the command names one anywhere, as in `env $(cat .env) claude "fix it"`
+  - the command names one anywhere, as in `env $(cat .env) claude "fix it"` or
+    `${TOOL:-claude} fix`
   - the variable has an agent's name or `agent` in its own, as in `$MY_AGENT fix` or
     `$myAgent fix`
   - the first thing the program is given has a space in it, as a prompt has:

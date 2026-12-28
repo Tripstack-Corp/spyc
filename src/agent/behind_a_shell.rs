@@ -53,6 +53,9 @@ const NAME_NO_AGENT: &[&str] = &["BROWSER", "EDITOR", "PAGER", "VISUAL"];
 const SHOW_TEXT: &[&str] = &[
     "cat", "echo", "grep", "head", "less", "more", "printf", "sort", "tail", "true", "wc",
 ];
+/// Words that open a group of commands or a loop, and those that close one.
+const OPEN_A_GROUP: &[&str] = &["{", "case", "for", "if", "until", "while"];
+const CLOSE_A_GROUP: &[&str] = &["}", "done", "esac", "fi"];
 /// Options whose value is code, with a shell, Python and Node.
 const TAKE_CODE: &[&str] = &["-c", "-e", "-lc", "-uc", "-pe"];
 /// How far `sh -c` in `sh -c` is read. Past it a script may do anything.
@@ -135,17 +138,24 @@ fn in_script(script: &str, mut within: Within) -> Sends {
     let pieces = shell_pieces(script);
     // Whether the command before writes to this one.
     let mut piped = false;
+    // Whether a group is open that something writes to, and where the last one
+    // that reads a file ends: what is before that may be in it.
+    let (mut group, read_to) = (false, group_that_reads(script, &pieces));
     let simple = pieces.split_inclusive(|(piece, _)| *piece == Piece::Separator);
     let sends = simple.map(|part| {
         let (last, words) = part.split_last().expect("a split has a piece");
         let ends = last.0 == Piece::Separator;
         let words = if ends { words } else { part };
-        let fed = within.fed || piped;
+        let first = words.first().map_or("", |(_, span)| &script[span.clone()]);
+        group =
+            (group || (piped && OPEN_A_GROUP.contains(&first))) && !CLOSE_A_GROUP.contains(&first);
+        let fed = within.fed || piped || group || last.1.end <= read_to;
         let sends = in_simple(script, words, Within { fed, ..within });
         let ended_by = if ends { &script[last.1.clone()] } else { "" };
         // `(` after a pipe opens what it writes to.
         piped = ended_by.replace("||", "").contains('|')
             || (piped && words.is_empty() && ended_by.chars().all(|c| c == '('));
+        group = (group && !ended_by.contains(')')) || (piped && ended_by.ends_with('('));
         sends
     });
     let mut sends = sends.max().unwrap_or(Sends::Nothing);
@@ -165,6 +175,25 @@ fn in_script(script: &str, mut within: Within) -> Sends {
     documents.fold(sends, Sends::max)
 }
 
+/// Where the last group or loop of `script` that reads a file ends, as
+/// `(cd api && claude) < notes` does; 0 without one.
+fn group_that_reads(script: &str, pieces: &[(Piece, std::ops::Range<usize>)]) -> usize {
+    let (mut end, mut closed) = (0, false);
+    for part in pieces.split_inclusive(|(piece, _)| *piece == Piece::Separator) {
+        let (first, last) = (&part[0], &part[part.len() - 1]);
+        let closes = CLOSE_A_GROUP.contains(&&script[first.1.clone()])
+            || (closed && first.0 == Piece::Redirect);
+        let reads = |(piece, span): &(Piece, std::ops::Range<usize>)| {
+            *piece == Piece::Redirect && script[span.clone()].contains('<')
+        };
+        if closes && part.iter().any(reads) {
+            end = first.1.start;
+        }
+        closed = last.0 == Piece::Separator && script[last.1.clone()].ends_with(')');
+    }
+    end
+}
+
 impl Within {
     /// In a script within this one.
     const fn deeper(self) -> Self {
@@ -179,7 +208,8 @@ impl Within {
 fn names_an_agent(text: &str) -> bool {
     let between = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     text.split_inclusive(between).any(|word| {
-        let name = word.trim_end_matches(between);
+        // `${TOOL:-claude}`
+        let name = word.trim_end_matches(between).trim_start_matches('-');
         !word.ends_with('/') && super::REGISTRY.iter().any(|agent| agent.binary() == name)
     })
 }
