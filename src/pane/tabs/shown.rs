@@ -147,28 +147,28 @@ pub fn shown_label(label: &str) -> String {
 /// It is cut at its end, whatever path it names, but a program's path alone at
 /// its front, as a tab's is. The mark of an exit stays whole.
 fn shown_command(command: &str) -> String {
-    use spyc_jar::clean::{AT_LEAST, NAME_AT_MOST, shown, shown_path};
+    use spyc_jar::clean;
     use unicode_width::UnicodeWidthStr as _;
 
     let program = strip_exit_suffix(command);
-    let mark = shown(&command[program.len()..], NAME_AT_MOST);
+    let mark = clean::shown(&command[program.len()..], clean::NAME_AT_MOST);
     let marked = if mark.is_empty() { 0 } else { 1 + mark.width() };
     // Text too wide for a mark is the command's own.
-    let (program, mark, room) = match NAME_AT_MOST.checked_sub(marked) {
-        Some(room) if room >= CAPTURED.len() + AT_LEAST => (program.as_str(), mark, room),
-        _ => (command, String::new(), NAME_AT_MOST),
+    let (program, mark, room) = match clean::NAME_AT_MOST.checked_sub(marked) {
+        Some(room) if room >= CAPTURED.len() + clean::AT_LEAST => (program.as_str(), mark, room),
+        _ => (command, String::new(), clean::NAME_AT_MOST),
     };
     let program = crate::shell::assignments::without_values(program);
     let one_word = !program.trim().contains(char::is_whitespace);
     let label = if one_word && program.contains('/') {
-        CAPTURED.to_string() + &shown_path(&program, room - CAPTURED.len())
+        CAPTURED.to_string() + &clean::shown_path(&program, room - CAPTURED.len())
     } else {
-        shown(&(CAPTURED.to_string() + &program), room)
+        clean::shown(&(CAPTURED.to_string() + &program), room)
     };
     if mark.is_empty() {
         label
     } else {
-        format!("{label} {mark}")
+        label + " " + &mark
     }
 }
 
