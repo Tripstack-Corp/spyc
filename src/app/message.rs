@@ -290,7 +290,7 @@ pub enum Wake {
     /// channel (`LuaWorker::drain_outcomes`), not a `runtime.*_results` landing.
     Lua,
     /// An off-thread vertical-split preview reload (`kick_preview_reload`)
-    /// finished and landed its outcome on `runtime.preview_results`.
+    /// finished and landed its outcome on `runtime.preview.landed`.
     /// Payloadless wake — `apply_preview_reloads` drains it in the
     /// pre-recv scan. Same shape as `Image`.
     PreviewReload,

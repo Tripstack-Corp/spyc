@@ -197,7 +197,7 @@ fn a_preview_read_again_stays_on_its_record() {
             wrap_width: 80,
             outline: app.outline_look(),
         });
-        app.runtime.preview_results.land(again);
+        app.runtime.preview.landed.land(again);
         assert!(app.apply_preview_reloads());
         let view = app.view.project().right_pager.as_ref().unwrap();
         assert_eq!(view.table.as_ref().unwrap().row_as_written(), "2,Bob,");
@@ -217,7 +217,7 @@ fn a_preview_turned_to_text_stays_text_when_its_file_changes() {
         app.view.project_mut().right_pager = app.view.project_mut().pager.take();
         std::fs::write(path, format!("{TEXT}5,Eve,\n")).unwrap();
         app.kick_preview_reload();
-        app.runtime.preview_results.wait_for_one();
+        app.runtime.preview.landed.wait_for_one();
         assert!(app.apply_preview_reloads());
         let view = app.view.project().right_pager.as_ref().unwrap();
         assert!(view.table.is_none());
@@ -442,7 +442,7 @@ fn a_preview_read_again_drops_its_search() {
                 std::fs::create_dir(&path).unwrap();
             }
             app.kick_preview_reload();
-            app.runtime.preview_results.wait_for_one();
+            app.runtime.preview.landed.wait_for_one();
             assert!(app.apply_preview_reloads());
             app.settle_table_searches();
             let view = app.view.project().right_pager.as_ref().unwrap();

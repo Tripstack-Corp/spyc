@@ -55,7 +55,7 @@ fn settle(app: &mut App) {
     let mut quiet = 0;
     while quiet < 2 {
         drawn(app);
-        let works = |app: &App| app.runtime.cooking.any() || app.runtime.preview_reloading;
+        let works = |app: &App| app.runtime.cooking.any() || app.runtime.preview.reloading;
         let before = works(app);
         let changed =
             app.drain_pager_stream() | app.settle_outlines() | app.apply_preview_reloads();

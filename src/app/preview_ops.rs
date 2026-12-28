@@ -8,7 +8,7 @@
 //! detached worker.
 //!
 //! Shape mirrors `agent_status` (and the graveyard/mermaid ops): a landing
-//! (`runtime.preview_results`), an in-flight flag (`runtime.preview_reloading`)
+//! (`runtime.preview.landed`), an in-flight flag (`runtime.preview.reloading`)
 //! the drain clears, and a detached worker that wakes the loop with
 //! `Message::Wake(Wake::PreviewReload)` on completion. The pre-recv scan drains
 //! the landing via [`App::apply_preview_reloads`]. Bursts coalesce: while a reload is in flight,
@@ -88,11 +88,11 @@ impl App {
         }) else {
             return;
         };
-        if self.runtime.preview_reloading {
+        if self.runtime.preview.reloading {
             self.view.preview_dirty = true;
             return;
         }
-        self.runtime.preview_reloading = true;
+        self.runtime.preview.reloading = true;
         self.view.preview_dirty = false;
         let req = PreviewReloadReq {
             path,
@@ -103,7 +103,8 @@ impl App {
         };
         let results = self
             .runtime
-            .preview_results
+            .preview
+            .landed
             .sender(self.runtime.pane_wake_tx.clone(), Wake::PreviewReload);
         let stopped_path = req.path.clone();
         super::landing::spawn_worker(
@@ -124,10 +125,10 @@ impl App {
     /// Re-kicks once if `preview_dirty` was set while the worker ran. Returns
     /// whether a redraw is needed.
     pub(crate) fn apply_preview_reloads(&mut self) -> bool {
-        let Some(outcome) = self.runtime.preview_results.latest() else {
+        let Some(outcome) = self.runtime.preview.landed.latest() else {
             return false;
         };
-        self.runtime.preview_reloading = false;
+        self.runtime.preview.reloading = false;
         let current = self
             .view
             .project()
@@ -206,7 +207,7 @@ mod tests {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 10, 0);
         // Simulate an in-flight worker.
-        app.runtime.preview_reloading = true;
+        app.runtime.preview.reloading = true;
         app.view.preview_dirty = false;
 
         app.kick_preview_reload();
@@ -216,7 +217,7 @@ mod tests {
             "in-flight reload → mark dirty for one trailing re-render"
         );
         assert!(
-            app.runtime.preview_reloading,
+            app.runtime.preview.reloading,
             "flag untouched — no second worker was kicked"
         );
     }
@@ -227,13 +228,11 @@ mod tests {
     fn a_landed_reload_ends_the_one_in_flight() {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 3, 0);
-        app.runtime.preview_reloading = true;
+        app.runtime.preview.reloading = true;
         app.view.preview_dirty = false;
-        app.runtime
-            .preview_results
-            .land(reloaded("/repo/doc.md", 5));
+        app.runtime.preview.landed.land(reloaded("/repo/doc.md", 5));
         assert!(app.apply_preview_reloads());
-        assert!(!app.runtime.preview_reloading);
+        assert!(!app.runtime.preview.reloading);
     }
 
     /// A matching reload installs the fresh view and preserves the reader's
@@ -243,7 +242,8 @@ mod tests {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 3, 5);
         app.runtime
-            .preview_results
+            .preview
+            .landed
             .land(reloaded("/repo/doc.md", 20));
 
         assert!(app.apply_preview_reloads(), "a real install redraws");
@@ -258,9 +258,7 @@ mod tests {
     fn apply_clamps_scroll_when_file_shrank() {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 50, 40);
-        app.runtime
-            .preview_results
-            .land(reloaded("/repo/doc.md", 5));
+        app.runtime.preview.landed.land(reloaded("/repo/doc.md", 5));
 
         assert!(app.apply_preview_reloads());
         assert_eq!(
@@ -277,7 +275,8 @@ mod tests {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/current.md", 3, 0);
         app.runtime
-            .preview_results
+            .preview
+            .landed
             .land(reloaded("/repo/old.md", 20));
 
         assert!(!app.apply_preview_reloads(), "stale result → no redraw");
@@ -295,7 +294,7 @@ mod tests {
     fn apply_failed_keeps_last_good_and_flashes() {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 7, 2);
-        app.runtime.preview_results.land(PreviewOutcome::Failed {
+        app.runtime.preview.landed.land(PreviewOutcome::Failed {
             path: PathBuf::from("/repo/doc.md"),
             error: "read: no such file".to_string(),
         });
@@ -318,7 +317,7 @@ mod tests {
     fn saved(app: &mut App, path: &std::path::Path, text: &str) {
         std::fs::write(path, text).unwrap();
         app.kick_preview_reload();
-        app.runtime.preview_results.wait_for_one();
+        app.runtime.preview.landed.wait_for_one();
         assert!(app.apply_preview_reloads());
     }
 
