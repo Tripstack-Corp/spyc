@@ -87,3 +87,32 @@ fn esc_gives_up_a_list_that_is_still_read() {
         assert_eq!(on.dir(), trees.repo.join("sub"));
     });
 }
+
+/// A number begun before the list was drawn is as blind when its `Enter`
+/// comes after: it opens nothing. One begun since goes to the row it shows.
+#[test]
+fn a_number_begun_ahead_of_an_unsure_order_opens_nothing_either() {
+    for dropped in [false, true] {
+        let trees = two_trees();
+        let silent = trees.silence("by-its-files", 3_700);
+        in_trees(&trees, |on| {
+            on.keys("Wl2");
+            let _held = silent.until_reached_as(|| on.pass());
+            wait_is_over(on);
+            assert_eq!(rows(&on.app).len(), 3, "premise");
+            if dropped {
+                on.press(KeyCode::Esc);
+                on.keys("j");
+            } else {
+                on.keys("\n");
+                assert_eq!(on.dir(), trees.repo);
+                assert!(!on.app.state.a_folder_is_opening(), "it opens something");
+                let pager = on.app.view.project().pager.as_ref().unwrap();
+                assert_eq!(pager.picker_cursor, Some(1));
+            }
+            on.keys("\n");
+            on.land();
+            assert_eq!(on.dir(), trees.path("by-its-records"));
+        });
+    }
+}
