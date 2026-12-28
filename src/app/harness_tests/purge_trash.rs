@@ -2,7 +2,7 @@
 //! whatever disk the temporary directory is on, and nowhere when a restart would
 //! lose it (#2628).
 //!
-//! The `trash` crate reads the environment, so each purge runs in a copy of the test
+//! The environment says where the home trash is, so each purge runs in a copy of the test
 //! binary with one of its own. `/dev/shm` stands in for a `/tmp` in memory, and
 //! `/var/tmp` for the disk of a home directory.
 
@@ -234,6 +234,22 @@ fn a_purged_folder_and_a_link_arrive_whole() {
     let dangling = std::fs::read_link(files.join("dangling")).unwrap();
     assert_eq!(dangling, Path::new("nowhere"));
     disks.left_nothing(&disks.home().join(".local/share"));
+}
+
+/// With `.trashinfo` after it, the name would be longer than a disk takes.
+#[test]
+fn a_purged_file_with_the_longest_name_goes_to_the_trash() {
+    let disks = disks();
+    std::fs::create_dir_all(disks.home()).unwrap();
+    let name = "n".repeat(255);
+    std::fs::write(disks.disk.path().join(&name), "keep me\n").unwrap();
+    let said = disks.purge_what_is_there("x", &[]);
+    assert_eq!(disks.in_graveyard(), 0, "{said}");
+    let (trash, cut) = (disks.home_trash(), "n".repeat(245));
+    let there = std::fs::read_to_string(trash.join("files").join(&cut));
+    assert_eq!(there.unwrap(), "keep me\n");
+    let info = std::fs::read_to_string(trash.join(format!("info/{cut}.trashinfo")));
+    assert!(info.unwrap().contains(&name), "its own name is lost");
 }
 
 /// With the user's trash in memory a restart would lose what is in it: the file

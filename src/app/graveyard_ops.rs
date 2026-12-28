@@ -1,5 +1,5 @@
-//! The `R`-delete archive, `:undo` restore, and graveyard `Z` purge-all run
-//! their tar+zstd / trash IO OFF the input thread.
+//! The `R`-delete archive, `:undo` restore, and the graveyard's `dd`, `x` and
+//! `Z` purges run their tar+zstd / trash IO OFF the input thread.
 //!
 //! `handle_remove_confirm_key` / `undo_last_remove` /
 //! `handle_graveyard_purge_all_confirm` used to call `Graveyard::write_entry` +
@@ -24,7 +24,7 @@ use super::landing::{Landing, spawn_worker};
 use super::state::removal::Removal;
 use super::state::{ProjectId, Side};
 use super::{App, View, Wake};
-use crate::state::graveyard::{Entry, Graveyard};
+use crate::state::graveyard::{Entry, Graveyard, Purge};
 
 /// The graveyard's work off the loop.
 #[derive(Default)]
@@ -54,6 +54,8 @@ pub enum GraveyardOp {
     /// `:undo`: un-tar `entry` back to `dest`, then drop the entry on success.
     /// `Entry` is boxed so it isn't the enum's large variant.
     Restore { entry: Box<Entry>, dest: PathBuf },
+    /// graveyard `dd` and `x`: `entry` to the system trash.
+    Purge { entry: Box<Entry> },
     /// graveyard `Z`: cascade every entry to the system trash.
     PurgeAll { entries: Vec<Entry> },
     /// Startup cap enforcement: walk the graveyard once and, if it is over
@@ -80,9 +82,14 @@ pub enum GraveyardOutcome {
         dest: PathBuf,
         result: Result<(), String>,
     },
-    /// `why` is what the first that failed says.
+    PurgedOne {
+        filename: String,
+        result: Result<Purge, String>,
+    },
+    /// `why` is what the first that failed says, and `underway` how many another purge has.
     Purged {
         trashed: usize,
+        underway: usize,
         errors: usize,
         why: Option<String>,
     },
@@ -137,13 +144,18 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
                 result,
             }
         }
+        GraveyardOp::Purge { entry } => GraveyardOutcome::PurgedOne {
+            result: Graveyard::cascade_entry_to_trash(&entry).map_err(|e| format!("{e:#}")),
+            filename: entry.filename,
+        },
         GraveyardOp::PurgeAll { entries } => {
-            let mut trashed = 0usize;
-            let mut errors = 0usize;
+            let (mut trashed, mut underway, mut errors) = (0usize, 0usize, 0usize);
             let mut why = None;
             for entry in &entries {
                 match Graveyard::cascade_entry_to_trash(entry) {
-                    Ok(()) => trashed += 1,
+                    Ok(Purge::Moved) => trashed += 1,
+                    Ok(Purge::Underway) => underway += 1,
+                    Ok(Purge::Gone) => {}
                     Err(e) => {
                         errors += 1;
                         why.get_or_insert_with(|| e.to_string());
@@ -152,6 +164,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             }
             GraveyardOutcome::Purged {
                 trashed,
+                underway,
                 errors,
                 why,
             }
@@ -199,6 +212,10 @@ impl App {
             GraveyardOp::Restore { entry, .. } => {
                 let name = spyc_jar::clean::shown_name(&entry.filename);
                 Some(format!("the restore of {name}"))
+            }
+            GraveyardOp::Purge { entry } => {
+                let name = spyc_jar::clean::shown_name(&entry.filename);
+                Some(format!("the move of {name} to the system trash"))
             }
             GraveyardOp::PurgeAll { .. } => Some("the emptying of the graveyard".to_string()),
             // A count only reads. The trimming is spyc's own, at its start: the
@@ -293,19 +310,40 @@ impl App {
                     "undo: {e:#} — try `:graveyard` then `p` to restore to cwd"
                 )),
             },
+            GraveyardOutcome::PurgedOne { filename, result } => {
+                match result {
+                    Ok(Purge::Moved) => {
+                        self.state.flash_info(format!("→ system trash: {filename}"));
+                    }
+                    Ok(Purge::Underway) => self.state.flash_info(format!(
+                        "{filename} is on its way to the system trash already"
+                    )),
+                    Ok(Purge::Gone) => self
+                        .state
+                        .flash_info(format!("{filename} has left the graveyard already")),
+                    Err(e) => self.state.flash_error(format!("purge failed: {e:#}")),
+                }
+                self.reload_graveyard_rows();
+            }
             GraveyardOutcome::Purged {
                 trashed,
+                underway,
                 errors,
                 why,
             } => {
+                let already = if underway > 0 {
+                    format!(", {underway} on its way there already")
+                } else {
+                    String::new()
+                };
                 if errors > 0 {
                     let why = why.map_or_else(String::new, |why| format!(": {why}"));
                     self.state.flash_error(format!(
-                        "graveyard: trashed {trashed}, {errors} failed{why}"
+                        "graveyard: trashed {trashed}{already}, {errors} failed{why}"
                     ));
                 } else {
                     self.state
-                        .flash_info(format!("graveyard: trashed {trashed} item(s)"));
+                        .flash_info(format!("graveyard: trashed {trashed} item(s){already}"));
                 }
                 self.reload_graveyard_rows();
             }
@@ -561,6 +599,26 @@ mod tests {
             flash.contains("still over cap"),
             "should say the state persists: {flash}"
         );
+    }
+
+    /// `Z` while a `dd` is on its way: the entry stays, and spyc says why.
+    #[test]
+    fn a_purge_of_all_says_what_is_on_its_way_already() {
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let file = root.path().join("a.txt");
+            std::fs::write(&file, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&file).unwrap();
+            let _first = crate::state::graveyard::on_its_way(&entry);
+            let entries = vec![entry];
+            let mut app = App::test_app(root.path().to_path_buf());
+            app.file_graveyard_outcome(run_graveyard_op(GraveyardOp::PurgeAll { entries }));
+            app.apply_graveyard_outcomes();
+            assert_eq!(
+                app.flash_text(),
+                Some("graveyard: trashed 0 item(s), 1 on its way there already")
+            );
+        });
     }
 
     /// A successful cascade names what it moved, so the user can find the files

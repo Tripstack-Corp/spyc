@@ -21,7 +21,13 @@ mod one_name;
 mod own_source;
 mod special;
 
+#[cfg(target_os = "macos")]
+pub use apart::remove_tree as remove_unpacked;
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
+#[cfg(test)]
+pub use arrive::copy_over;
+#[cfg(any(not(target_os = "macos"), test))]
+pub use arrive::move_or_copy_new;
 #[cfg(not(target_os = "macos"))]
 pub use arrive::unpack_for;
 pub use arrive::{new_file, unpack_new};

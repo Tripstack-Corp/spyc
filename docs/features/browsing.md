@@ -521,13 +521,24 @@ In the graveyard view:
 - **`p`** restores the entry under the cursor into the current directory.
 - **`P`** restores it where it was. If something is there already, spyc says so and
   restores nothing. Then use `p`.
-- **`dd`** or **`x`** moves the entry to the system trash, without asking.
+- **`dd`** or **`x`** moves the entry to the system trash, without asking. It stays in the
+  list until the trash has it, and you can go on working meanwhile.
 - **`Z`** moves all of them there, after a `y`.
 - **`Esc`** closes the view.
 
 When spyc starts and the graveyard is over 500 MB, the oldest entries go to the system
 trash until it is under that. spyc says how many. They are uncompressed there, so you can
 look through them in Finder or your file manager.
+
+On macOS, spyc asks Finder to move them. If Finder refuses, as when your terminal has no
+permission to control it, spyc moves them itself. Finder may then have no "Put Back" for
+them. If neither works, the entry stays in the graveyard and spyc shows Finder's reason.
+If Finder doesn't answer, after about two minutes spyc says so and keeps the entry. Finder
+may still have moved it, so look in the trash before you try again.
+
+spyc doesn't ask Finder about a folder that is closed to writing, or when your temporary
+folder is on a disk with no trash, where Finder could delete at once. It moves those itself,
+or keeps the entry.
 
 On Linux, that is the trash in your home folder: `Trash` in `$XDG_DATA_HOME`, or else in
 `~/.local/share`. If it is in memory only (a tmpfs), a restart would empty it. So spyc moves

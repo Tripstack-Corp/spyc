@@ -10,7 +10,10 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
 - `inventory/` — file-backed yank cache; one `<uuid>.json`
   (metadata) + `<uuid>.dat` (content) pair per entry.
 - `graveyard/` — soft-delete cache; `<uuid>.json` +
-  `<uuid>.tar.zst` pairs, FIFO-pruned at 500 MB.
+  `<uuid>.tar.zst` pairs, FIFO-pruned at 500 MB into the system trash.
+  spyc's own module does that (`src/fs/trash.rs`), as the `trash` crate
+  has no maintainer. It only moves things there, and an entry is deleted
+  once the trash has it.
 - `harpoon/` — per-project pinned lists (`<basename>.<hash>.toml`).
 - `marks.toml` — vi-style `m{a-z}` marks.
 - `history` / `pane_history` — plain-text prompt history files

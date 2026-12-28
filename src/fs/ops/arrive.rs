@@ -4,6 +4,8 @@
 //! at the name meanwhile.
 
 use super::apart::{Apart, There, UntilEnding, is_beside_a_file};
+#[cfg(any(not(target_os = "macos"), test))]
+use super::{Copies, copy_tree_by, remove_tree};
 use super::{atomic, kept};
 use crate::signals_elsewhere::SignalsElsewhere;
 use std::fs::{self, File, Permissions};
@@ -87,6 +89,34 @@ pub fn unpack_for(
     unpack(from, name, &tree)?;
     let held = fs::read_dir(&tree)?.map(|entry| entry.map(|entry| entry.path()));
     take(&held.collect::<io::Result<Vec<_>>>()?)
+}
+
+/// Move `from` to `to`, where nothing is. To another disk it goes as a copy.
+#[cfg(any(not(target_os = "macos"), test))]
+pub fn move_or_copy_new(from: &Path, to: &Path) -> io::Result<()> {
+    match move_new(from, to, None) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            nothing_at(to)?;
+            // Of no kind: one that says a name is taken would be read as `to`'s.
+            copy_over(from, to).map_err(|e| io::Error::other(e.to_string()))
+        }
+        done => done,
+    }
+}
+
+/// Copy `from` to `to`, where nothing is, then remove it. One that can't be copied whole
+/// stays as it was, with nothing at `to`. After any other error the copy is whole.
+#[cfg(any(not(target_os = "macos"), test))]
+pub fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
+    let mut copies = Copies::begin(&[(from, to)], &[], "move")?;
+    let arrived = copy_tree_by(from, to, &mut copies).and_then(|()| copies.whole());
+    if let Err(e) = arrived {
+        let _ = remove_tree(to);
+        return Err(e);
+    }
+    let removed = (copies.sources).remove_moved(from, to, &mut copies.skipped);
+    copies.close();
+    removed.and_then(|()| copies.whole())
 }
 
 /// What `e` says at its root: `tar`'s errors name only the file.
