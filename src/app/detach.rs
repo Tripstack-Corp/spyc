@@ -777,7 +777,7 @@ impl App {
             crate::context::remove_context_file(path);
         }
         self.clean_all_staging();
-        self.runtime.capture_spill_dir.take();
+        self.runtime.capture_spills.dir.take();
     }
 
     /// `:upgrade`, and in spyc's own jar a `^d`: it writes the terminal's

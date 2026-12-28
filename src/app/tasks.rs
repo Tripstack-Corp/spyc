@@ -15,7 +15,7 @@ use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
 
 use super::session_restore::resumes;
-use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, state};
+use super::{App, Effect, PendingCapture, SigOk, state};
 use spyc_jar::proto::JarSignal;
 
 mod done_counts;
@@ -60,6 +60,9 @@ pub struct BackgroundTask {
     /// containers; the pty stays running).
     pub host: PtyHost,
     pub buffer: Vec<u8>,
+    /// Incrementally parsed lines mirroring `buffer` so opening or refreshing
+    /// the task viewer does not re-parse the full buffer.
+    pub lines: super::util::IncrementalAnsiLines,
     pub status: TaskStatus,
     pub started: std::time::Instant,
     pub finished_at: Option<std::time::Instant>,
@@ -212,6 +215,8 @@ impl App {
                 self.runtime.pending_capture = Some(PendingCapture {
                     host,
                     buffer: Vec::new(),
+                    lines: super::util::IncrementalAnsiLines::new(TASK_BUFFER_CAP),
+                    pager_sync: super::util::PagerSyncCursor::default(),
                     title,
                     cmd_display: cmd_display.to_string(),
                     started: std::time::Instant::now(),
@@ -231,7 +236,7 @@ impl App {
     /// append handle + path, or `None` if the dir / file couldn't be created —
     /// the capture then degrades to the front-trimmed in-memory `buffer`.
     fn new_capture_spill(&mut self) -> Option<super::capture::CaptureSpill> {
-        capture_spill_in(&mut self.runtime.capture_spill_dir)
+        capture_spill_in(&mut self.runtime.capture_spills.dir)
     }
 
     /// `^Z` from inside a streaming `!` capture pager. Move the running
@@ -251,6 +256,7 @@ impl App {
             cmd_display: capture.cmd_display.clone(),
             host: capture.host,
             buffer: capture.buffer,
+            lines: capture.lines,
             status: TaskStatus::Running,
             started: capture.started,
             finished_at: None,
@@ -641,12 +647,14 @@ impl App {
         let label = info.label.as_given(AsGiven::TaskTitle).to_owned();
         let was = was_tab::WasTab::of(&info);
         self.runtime.background_tasks.was_tabs.insert(id, was);
+        let lines = super::util::IncrementalAnsiLines::from_bytes(&buffer, TASK_BUFFER_CAP);
         let task = BackgroundTask {
             id,
             title: label.clone(),
             cmd_display: info.command,
             host,
             buffer,
+            lines,
             status: TaskStatus::Running,
             started: info.spawn_at,
             finished_at: None,
@@ -722,13 +730,16 @@ impl App {
                     ),
                     Vec::new(),
                 );
-                view.lines = buffer_to_lines(&task.buffer).into();
+                view.lines = task.lines.to_deque();
+                let pager_sync = task.lines.synced_cursor();
                 view.streaming = true;
                 view.scroll_to_bottom_auto();
                 self.set_pager(view);
                 self.runtime.pending_capture = Some(PendingCapture {
                     host: task.host,
                     buffer: task.buffer,
+                    lines: task.lines,
+                    pager_sync,
                     title: task.title,
                     cmd_display: task.cmd_display,
                     started: task.started,
@@ -760,7 +771,7 @@ impl App {
                     spyc_jar::clean::shown_name(&task.title)
                 );
                 let mut view = PagerView::new_plain(title, Vec::new());
-                view.lines = buffer_to_lines(&task.buffer).into();
+                view.lines = task.lines.into_deque();
                 view.saveable = true;
                 view.scroll_to_bottom_auto();
                 self.set_pager(view);
