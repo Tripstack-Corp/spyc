@@ -721,6 +721,27 @@ fn colours_past_the_room_leave_plain_text() {
     );
 }
 
+/// Laid-out JSON whose text has room but whose lines don't is refused before
+/// one of them is made: only the plain text comes.
+#[test]
+fn json_whose_lines_have_no_room_is_never_laid_out() {
+    let deep = format!("{}{}", "[".repeat(100), "]".repeat(100));
+    let text = format!("[{}]\n", vec![deep; 2_000].join(","));
+    let mut room = Room::for_file(text.len());
+    let laid_out = json_laid_out(Path::new("a.json"), &text, &mut room);
+    assert!(
+        matches!(laid_out, Ok(Some(_))),
+        "premise: its text has room"
+    );
+    with_feed("a.json", text.as_bytes(), NEXT, BIG, |app, feed| {
+        let is_side = |piece: &Piece| matches!(piece, Piece::Side(Some(_)));
+        assert!(!feed.pieces.iter().any(is_side), "it was laid out first");
+        while feed.next(app) {}
+        assert!(pager(app).title.contains("plain text"));
+        assert!(pager(app).save_content() == text, "not its text");
+    });
+}
+
 /// A file whose view is dropped isn't laid out to its end, however much of that
 /// is one piece: its load holds what the worker looks at.
 #[test]
