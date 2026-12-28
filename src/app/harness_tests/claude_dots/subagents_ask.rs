@@ -269,3 +269,46 @@ fn a_subagents_failed_turn_is_no_question_of_its_own() {
         assert_eq!(desk.hook(0, 3), Working);
     });
 }
+
+/// Without the strip, one number answers one question, the first asked.
+#[test]
+fn with_the_strip_off_a_number_answers_the_first_question_alone() {
+    on("approval", |desk| {
+        desk.app.cmd_agent_hud("off");
+        desk.hook(0, 0);
+        desk.hook(0, 1);
+        assert_eq!(asks(desk, "a1", INPUT), Blocked);
+        desk.press(digit('1'));
+        assert_eq!(stops(desk, &["a1"]), Blocked, "the subagent's waits");
+        desk.press(digit('1'));
+        assert_eq!(stops(desk, &["a1"]), Waiting);
+    });
+}
+
+/// A question whose hook has no hash is ended by a key alone, and not another
+/// agent's with it.
+#[test]
+fn enter_at_a_question_with_no_hash_leaves_a_subagents() {
+    on("approval", |desk| {
+        desk.hook(0, 0);
+        let bare = desk.tapes[0].hooks[1].replace("\"tool_input\"", "\"toolInput\"");
+        assert_eq!(desk.hook_line(0, &bare), Blocked);
+        assert_eq!(asks(desk, "a1", INPUT), Blocked);
+        assert_eq!(desk.press(KeyCode::Enter), Blocked);
+        assert_ne!(desk.press(KeyCode::Enter), Blocked);
+    });
+}
+
+/// A dismissed question of the main agent's ends its turn: it isn't shown at
+/// work once the subagent's is over too.
+#[test]
+fn a_dismissal_leaves_no_turn_at_work() {
+    on("approval", |desk| {
+        desk.hook(0, 0);
+        assert_eq!(asks(desk, "a1", INPUT), Blocked);
+        assert_eq!(desk.hook(0, 1), Blocked);
+        assert_eq!(desk.press(KeyCode::Enter), Blocked);
+        let dot = desk.press(KeyCode::Esc);
+        assert!(!matches!(dot, Blocked | Working), "{dot:?}");
+    });
+}
