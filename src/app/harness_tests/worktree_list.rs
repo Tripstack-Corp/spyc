@@ -477,7 +477,7 @@ fn a_silent_folder_holds_back_no_tree_elsewhere_however_often_the_list_opens() {
             // Until every tree is dated or waits on the silent folder.
             land(app, "the list to settle", |app| {
                 let list = app.view.project().worktree_list.as_ref();
-                list.is_some_and(|list| list.has_settled())
+                list.is_some_and(crate::app::worktree_picker::WorktreeList::has_settled)
             });
             type_keys(app, "q");
         }
