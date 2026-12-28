@@ -75,6 +75,10 @@ fn a_start_is_found_by_its_name_and_runs_once() {
     );
     // Its hold runs out, having started nothing.
     wait_word(&link, &at, name, &socket, |w| *w == Word::Gone);
+    assert!(
+        matches!(start(&link, &at, name, &input), Began::Refused(_)),
+        "a start by the name of one that has gone is refused"
+    );
     assert!(!made.exists(), "no owner came, so its program never ran");
 }
 

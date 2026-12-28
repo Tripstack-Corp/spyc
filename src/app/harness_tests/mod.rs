@@ -613,6 +613,7 @@ mod jar_kitty_owner;
 mod jar_lapse;
 mod jar_later_kind;
 mod jar_lost_restart;
+mod jar_names;
 mod jar_orphans;
 mod jar_paste;
 mod jar_queue;

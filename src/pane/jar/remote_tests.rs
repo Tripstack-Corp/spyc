@@ -171,14 +171,17 @@ fn a_remote_program_gets_no_variable_of_this_machines() {
     assert_eq!(names(Some("/run/user/1/spyc/m1/2")), with_tools);
 }
 
-/// A start's name says which boot of which machine it was sent to, and a save
-/// that saw its program end names none to ask after.
+/// A start's name says which boot of which machine it was sent to and which tab
+/// it is of, so a program there knows its own tab's jar, and a save that saw its
+/// program end names none to ask after.
 #[test]
 fn a_remote_starts_name_says_where_it_was_sent() {
-    let name = new_name("9e107d").expect("a name");
+    let name = new_name("9e107d", "tab").expect("a name");
     assert_eq!(name.len(), 16, "{name}");
     assert!(name.starts_with("9e107d"), "{name}");
-    assert_ne!(name, new_name("9e107d").expect("another"));
+    assert_ne!(name, new_name("9e107d", "tab").expect("another"));
+    assert!(far_name::named_for(&name, "tab"), "{name}");
+    assert!(!far_name::named_for(&name, "another"), "{name}");
     let saved = named().saved();
     let ended = FarTab::from_saved("tab", &saved, Path::new("~"), SavedProgramState::Ended);
     assert!(!ended.jar().may_run());
