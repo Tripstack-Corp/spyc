@@ -295,6 +295,14 @@ impl PagerView {
         self.clamp_scroll_auto();
     }
 
+    /// Whether the end is in view. The height is the last frame's: a fixed 40
+    /// under-shoots on a tall terminal, and an auto-tail would then leave the
+    /// top half with content and `~` markers in the rest until the user scrolls.
+    pub fn is_at_bottom(&self) -> bool {
+        let page = self.page_lines(self.height_or_a_guess());
+        self.scroll >= self.line_count().saturating_sub(page)
+    }
+
     /// Scroll-to-bottom using the viewport height the most recent
     /// render observed (cached in `last_viewport_h`). For
     /// streaming-capture auto-tail: the tick loop appends new

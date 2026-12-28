@@ -56,7 +56,10 @@ impl PagerView {
             _ => 0,
         };
         let kept = heap(self.md_kept.capacity() * size_of::<usize>());
-        shown + other + folds + hits + kept + of_blocks(&self.mermaid_blocks)
+        let start = self.output.as_ref().map_or(0, |output| {
+            of_lines(output.start_kept().len(), output.start_kept().iter())
+        });
+        shown + start + other + folds + hits + kept + of_blocks(&self.mermaid_blocks)
     }
 
     /// Whether the view is of a file that can be read again.

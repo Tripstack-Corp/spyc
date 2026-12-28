@@ -9,6 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 pub mod agent_board;
 pub mod agent_hud;
+pub mod ansi_lines;
 pub mod blame_render;
 pub mod color_depth;
 pub mod diff_render;
