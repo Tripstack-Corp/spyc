@@ -94,14 +94,9 @@ impl App {
 }
 
 /// Whether `view` shows a file that can be a table, as a table or as text.
-fn is_table_file(view: &PagerView) -> bool {
+pub(super) fn is_table_file(view: &PagerView) -> bool {
     let named = view.source_path.as_deref().is_some_and(is_table_path);
     view.table.is_some() || (named && view.stream_id.is_none())
-}
-
-/// Whether `view` shows the text of a file that can be a table, or will.
-pub(in crate::app) fn is_table_as_text(view: &PagerView) -> bool {
-    is_table_file(view) && !view.is_on_its_other_side()
 }
 
 /// Do what `key` does to the reader's place in `table`, on a screen `height`

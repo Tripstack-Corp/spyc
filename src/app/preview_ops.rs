@@ -24,14 +24,14 @@ use super::{App, Wake, pager_handler};
 
 /// A reload request handed to the worker. Carries everything the pure builder
 /// needs so the worker touches no `App` state: the file, a clone of the theme,
-/// the markdown open-mode, and the right column's wrap width (computed on the
-/// main thread, where the tty size query belongs).
+/// the side to show, and the right column's wrap width (computed on the main
+/// thread, where the tty size query belongs).
 pub struct PreviewReloadReq {
     pub path: PathBuf,
     pub theme: crate::ui::theme::Theme,
-    pub open_as_rendered: bool,
-    /// The reader turned a CSV file's table to its text.
-    pub table_as_text: bool,
+    /// The file's other side: its markdown rendered, its JSON laid out, its
+    /// rows as a table.
+    pub other_side: bool,
     pub wrap_width: u16,
     pub outline: crate::ui::pager::panel::Look,
 }
@@ -52,18 +52,11 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
     let PreviewReloadReq {
         path,
         theme,
-        open_as_rendered,
-        table_as_text,
+        other_side,
         wrap_width,
         outline,
     } = req;
-    let width = Some(wrap_width);
-    let built = if table_as_text {
-        pager_handler::build_pager_view_on(&path, &theme, false, width, outline)
-    } else {
-        pager_handler::build_pager_view_beside(&path, &theme, open_as_rendered, width, outline)
-    };
-    match built {
+    match pager_handler::build_pager_view_on(&path, &theme, other_side, Some(wrap_width), outline) {
         Ok(mut view) => {
             // The preview always rides the right column without a history entry;
             // stamp those here so the apply can install the view verbatim.
@@ -86,10 +79,12 @@ impl App {
     /// return — the in-flight worker's drain re-kicks, so a burst of saves
     /// collapses to at most one trailing re-render instead of a thread each.
     pub(crate) fn kick_preview_reload(&mut self) {
+        let rendered = self.state.active_project().config.markdown.open_as_rendered;
         let preview = self.view.project().right_pager.as_ref();
-        let Some((path, table_as_text)) = preview.and_then(|view| {
+        let Some((path, other_side)) = preview.and_then(|view| {
             let path = view.source_path.clone()?;
-            Some((path, pager_handler::is_table_as_text(view)))
+            let side = pager_handler::side_to_read_again(view, &path, rendered);
+            Some((path, side))
         }) else {
             return;
         };
@@ -102,8 +97,7 @@ impl App {
         let req = PreviewReloadReq {
             path,
             theme: self.view.theme.clone(),
-            open_as_rendered: self.state.active_project().config.markdown.open_as_rendered,
-            table_as_text,
+            other_side,
             wrap_width: self.right_preview_body_width(),
             outline: self.outline_look(),
         };

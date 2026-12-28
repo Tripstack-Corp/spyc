@@ -33,22 +33,27 @@ pub(in crate::app) fn build_pager_view(
     open_as_rendered: bool,
     wrap_width: Option<u16>,
 ) -> Result<PagerView, String> {
-    build_pager_view_beside(path, theme, open_as_rendered, wrap_width, Look::default())
-}
-
-/// [`build_pager_view`], its markdown laid out beside an `outline`.
-pub(in crate::app) fn build_pager_view_beside(
-    path: &Path,
-    theme: &Theme,
-    open_as_rendered: bool,
-    wrap_width: Option<u16>,
-    outline: Look,
-) -> Result<PagerView, String> {
     let other_side = opens_on_its_other_side(path, open_as_rendered);
-    build_pager_view_on(path, theme, other_side, wrap_width, outline)
+    build_pager_view_on(path, theme, other_side, wrap_width, Look::default())
 }
 
-/// [`build_pager_view_beside`], opened on the file's other side if `other_side`.
+/// Whether `view`, of the file at `path`, is to show the file's other side once
+/// it is read again: the side the reader is on, or for one that had no other
+/// the side it opens on.
+pub(in crate::app) fn side_to_read_again(
+    view: &PagerView,
+    path: &Path,
+    open_as_rendered: bool,
+) -> bool {
+    if view.alt_lines.is_some() || super::table::is_table_file(view) {
+        view.is_on_its_other_side()
+    } else {
+        opens_on_its_other_side(path, open_as_rendered)
+    }
+}
+
+/// [`build_pager_view`], opened on the file's other side if `other_side`, its
+/// markdown laid out beside an `outline`.
 pub(in crate::app) fn build_pager_view_on(
     path: &Path,
     theme: &Theme,
