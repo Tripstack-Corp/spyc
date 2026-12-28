@@ -114,9 +114,9 @@ pub fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
         let _ = remove_tree(to);
         return Err(e);
     }
-    (copies.sources).remove_moved(from, to, &mut copies.skipped)?;
+    let removed = (copies.sources).remove_moved(from, to, &mut copies.skipped);
     copies.close();
-    copies.whole()
+    removed.and_then(|()| copies.whole())
 }
 
 /// What `e` says at its root: `tar`'s errors name only the file.
