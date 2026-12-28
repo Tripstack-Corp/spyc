@@ -320,7 +320,15 @@ fn no_row_moves_once_drawn_whatever_lands() {
             );
             match touch {
                 "a key" => type_keys(app, "j"),
-                "the wheel" => app.scroll_pager_in_slot(app.active_pager_slot(), 1),
+                "the wheel" => {
+                    let turned = crossterm::event::MouseEvent {
+                        kind: crossterm::event::MouseEventKind::ScrollDown,
+                        column: 0,
+                        row: 0,
+                        modifiers: KeyModifiers::NONE,
+                    };
+                    app.wheel_over_pager(turned, app.active_pager_slot(), 1);
+                }
                 _ => {}
             }
             silent.answer(held);
