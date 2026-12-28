@@ -282,7 +282,7 @@ impl<'a> Reader<'a> {
                 }
                 b'\n' if arithmetic => self.sure = false,
                 b'\n' => {
-                    for (tabs, name) in begun.drain(..) {
+                    for (tabs, name) in std::mem::take(&mut begun) {
                         i = self.document_end(i, tabs, name.as_bytes())?;
                     }
                 }
