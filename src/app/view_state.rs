@@ -233,6 +233,8 @@ pub(super) struct ProjectView {
     pub(super) pager_history: PagerHistory,
     /// The open `W l` list's rows, which its pager is numbered by.
     pub(super) worktree_list: Option<super::worktree_picker::WorktreeList>,
+    /// The times its `W l` lists have found.
+    pub(super) worktree_times: super::worktree_picker::LastTimes,
     /// The view `?` was opened from, whose keys lead it: a resize builds it
     /// again while the help itself has the keyboard.
     pub(super) help_from: Option<crate::keymap::view_keys::KeyView>,
@@ -295,6 +297,7 @@ impl ProjectView {
             before_b: None,
             pager_history: PagerHistory::new(),
             worktree_list: None,
+            worktree_times: super::worktree_picker::LastTimes::default(),
             help_from: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build

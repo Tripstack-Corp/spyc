@@ -98,7 +98,6 @@ impl super::super::App {
     /// anchor — and, because claiming is what diverts drags away from the child,
     /// an unclaimed press leaves forwarding exactly as it was.
     pub(super) fn begin_pager_selection(&mut self, ev: MouseEvent, slot: PagerSlot) -> Vec<Effect> {
-        self.touch_worktree_list();
         let Some(view) = self.pager_in_slot_mut(slot) else {
             return Vec::new();
         };

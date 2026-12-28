@@ -9,6 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::session::EditedHistory;
 use crate::app::state::folder::{After, Seek, Want};
+use crate::app::worktree_picker::SORT_KEY;
 use crate::app::{App, Effect};
 use crate::ui::line_edit::{EditResult, Mode as LineMode};
 use crate::ui::pager::PickerKind;
@@ -227,8 +228,8 @@ impl App {
     /// row numbered, past 9 too (focus `a` → switch `a`; focus `b` → switch
     /// `b`): a digit starts the pager's number, which
     /// [`Self::switch_to_numbered_worktree`] picks. `/` search syncs the cursor
-    /// to its match (see `handle_pager_search_typing`). Other keys fall through
-    /// (so `q`/`Esc`/scroll still work via the motion handler).
+    /// to its match (see `handle_pager_search_typing`). `s` sorts the rows by
+    /// their times, which never move by themselves. Other keys fall through (so `q`/`Esc`/scroll still work via the motion handler).
     pub(super) fn handle_pager_worktree_pick(
         &mut self,
         key: KeyEvent,
@@ -238,6 +239,10 @@ impl App {
         self.picker_in_view(PickerKind::Worktrees).then_some(())?;
         if let KeyCode::Char(c @ '1'..='9') = key.code {
             active_pager_mut!(self)?.jump_buf = Some(c.to_string());
+            return Some(Vec::new());
+        }
+        if key.code == KeyCode::Char(SORT_KEY) && key.modifiers.is_empty() {
+            self.sort_worktrees();
             return Some(Vec::new());
         }
         self.numbered_picker_key(key, viewport, Self::switch_to_pending_worktree)
@@ -256,12 +261,25 @@ impl App {
     }
 
     /// Switch the focused column to the list's row `idx`, counted from 0, and close the
-    /// picker. No-op (picker stays open) when `idx` is out of range.
+    /// picker. No-op (picker stays open) when `idx` is out of range. One typed
+    /// before the list was drawn may only move the cursor there
+    /// ([`super::super::worktree_picker::WorktreeList::refuses_a_pick`]).
     fn switch_to_pending_worktree(&mut self, idx: usize) {
-        let list = self.view.project().worktree_list.as_ref();
-        let Some(path) = list.and_then(|list| list.path(idx)).map(Path::to_path_buf) else {
+        let Some(list) = self.view.project_mut().worktree_list.as_mut() else {
             return;
         };
+        let Some(path) = list.path(idx).map(Path::to_path_buf) else {
+            return;
+        };
+        if list.refuses_a_pick() {
+            let viewport = self.pager_viewport();
+            if let Some(view) = active_pager_mut!(self) {
+                let from = view.picker_cursor.unwrap_or(0);
+                view.picker_move(idx.cast_signed() - from.cast_signed(), viewport);
+                view.flash = Some("typed before the list was shown: Enter opens this row".into());
+            }
+            return;
+        }
         self.clear_pager();
         self.view.project_mut().worktree_list = None;
         self.view.needs_full_repaint = true;

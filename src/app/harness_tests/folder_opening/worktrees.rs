@@ -5,7 +5,8 @@ use super::*;
 
 /// The time `W l` waits for its list's times is over.
 fn wait_is_over(on: &mut Loop) {
-    on.pass();
+    on.app.end_worktrees_wait();
+    on.settle();
 }
 
 /// `test` with the column in the main worktree of `trees`, whose other ones are

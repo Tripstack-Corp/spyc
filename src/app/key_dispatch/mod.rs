@@ -301,14 +301,16 @@ impl App {
         Ok(Vec::new())
     }
 
-    /// A key held for a folder on its way in ([`Self::held_for_folder`]), or one
+    /// A key held for a folder on its way in ([`Self::held_for_folder`]) or for
+    /// a `W l`'s list ([`Self::held_for_worktrees`]), or one
     /// the inventory or graveyard view in the column takes itself: `Some`
     /// with its effects, `None` for the resolver. A chord's next key, and a
     /// prefix that arms one from the pane, are the resolver's, never a view's:
     /// the inventory's `x`, `p` and `Esc` also end `^a x`, `^a p` and `^a Esc`
     /// (#963).
     fn view_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
-        if self.held_for_folder(&crossterm::event::Event::Key(key)) {
+        let event = crossterm::event::Event::Key(key);
+        if self.held_for_folder(&event) || self.held_for_worktrees(&event) {
             return Some(Vec::new());
         }
         let views_own = !super::util::is_spyc_meta_when_pane_focused(
@@ -563,7 +565,8 @@ impl App {
                 Vec::new()
             }
             route::InputSink::Resolver => {
-                if self.held_for_folder(&crossterm::event::Event::Paste(text.clone())) {
+                let event = crossterm::event::Event::Paste(text.clone());
+                if self.held_for_folder(&event) || self.held_for_worktrees(&event) {
                     return Vec::new();
                 }
                 // File-list normal mode — nowhere sensible to send a paste.

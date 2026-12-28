@@ -3,26 +3,46 @@
 //! ([`crate::git::last_updated`]).
 //!
 //! The list opens on what the repository itself holds: each worktree's
-//! branch, commit and path, in the order of its git records' times. No
-//! worktree's folder is looked at for it. Dating a tree walks it, so
-//! [`Dating`] does that on a few threads and each time lands in its row. Until
-//! the user touches the list it settles into its true order once the times are
-//! in; from then on its rows stay where they are.
+//! branch, commit and path. No worktree's folder is looked at for it. Dating a
+//! tree walks it, so [`Dating`] does that on a few threads and each time lands
+//! in its row.
+//!
+//! Once drawn no row, number or column moves but by [`SORT_KEY`], so a number
+//! read off the list opens the tree it was read for. So the list is held back
+//! for [`WAIT`] at most ([`Coming`]): with every time in it is drawn in the true
+//! order, else in the order of what is known, a tree with no time yet placed by
+//! its git records and by the time the last list found. What the user types at
+//! the files meanwhile is for the list ([`App::held_for_worktrees`]).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
+
+use crossterm::event::{Event, KeyCode};
 
 use crate::git::dating::{Dating, Said, Tree, Wanted};
 use crate::git::worktree::Worktree;
 use crate::ui::pager::{self, PagerView, PickerKind};
 
 use super::landing::{Landing, spawn_worker};
-use super::state::ProjectId;
+use super::scheduler::Deadline;
+use super::state::folder::TypedAhead;
+use super::state::{ProjectId, Side};
 use super::view_state::ProjectView;
-use super::{App, Wake};
+use super::{App, RunCtx, Wake};
 
 const TITLE: &str =
     "git worktrees — j/k or a number, then Enter to switch; / to search, q to close";
+
+/// [`TITLE`] of a list whose rows aren't in the order of their times.
+const TITLE_UNSORTED: &str = "git worktrees — not by time: s to sort — j/k or a number, then \
+     Enter to switch; / to search, q to close";
+
+/// The key that puts the rows in the order of their times.
+pub(super) const SORT_KEY: char = 's';
+
+/// How long after `W l` its list may wait for its times.
+const WAIT: Duration = Duration::from_millis(150);
 
 /// The longest branch name a row shows whole; a longer one is cut to it with `…`.
 const BRANCH_MAX: usize = 40;
@@ -68,6 +88,23 @@ pub(super) struct RowReads {
     /// The `W l` pressed last; rows read for any other are stale.
     seq: u64,
     dating: Dating,
+    /// The list to be drawn, from its `W l` on.
+    coming: Option<Coming>,
+}
+
+/// A `W l`'s list that isn't drawn yet.
+struct Coming {
+    project: ProjectId,
+    side: Side,
+    /// The directory it was asked in.
+    dir: PathBuf,
+    asked: Instant,
+    /// Its rows, once they are read.
+    list: Option<WorktreeList>,
+    /// The keys and pastes typed at the files since, oldest first.
+    typed: Vec<Event>,
+    /// The prompt row says that it is still read.
+    shown: bool,
 }
 
 /// When a row's worktree was last updated, as far as is known.
@@ -85,6 +122,8 @@ struct Row {
     wt: Worktree,
     /// When git last wrote its records, never later than when it was updated.
     records: Option<SystemTime>,
+    /// When the last list found it was updated: a guess, never shown.
+    before: Option<SystemTime>,
     updated: Updated,
 }
 
@@ -92,16 +131,61 @@ impl Row {
     fn read(wt: Worktree) -> Self {
         Self {
             records: crate::git::last_updated::records_updated(&wt.git_dir),
+            before: None,
             updated: Updated::Awaited,
             wt,
         }
     }
 
-    /// The newest time known of it, which the list orders it by.
-    const fn newest(&self) -> Option<SystemTime> {
+    /// The time the list orders it by: its own, or the best guess at it.
+    fn newest(&self) -> Option<SystemTime> {
         match self.updated {
             Updated::Known(at) => at,
-            Updated::Awaited | Updated::Unknown => self.records,
+            Updated::Awaited | Updated::Unknown => self.records.max(self.before),
+        }
+    }
+
+    /// Whether `self`, listed above `below`, belongs under it for sure: its
+    /// time is known, and `below` has a later one or later git records.
+    fn belongs_under(&self, below: &Self) -> bool {
+        let Updated::Known(at) = self.updated else {
+            return false;
+        };
+        let at_least = match below.updated {
+            Updated::Known(at) => at,
+            Updated::Awaited | Updated::Unknown => below.records,
+        };
+        at_least > at
+    }
+}
+
+/// When each worktree a project listed was updated, by its git dir, as its
+/// last walk found: where the next list puts it until it is walked again.
+#[derive(Default)]
+pub(super) struct LastTimes(HashMap<PathBuf, SystemTime>);
+
+impl LastTimes {
+    /// Give `rows`, all the worktrees of one repository, the times found last,
+    /// and forget those of its worktrees that are gone.
+    fn guess(&mut self, rows: &mut [Row]) {
+        let Some(common_dir) = rows.first().map(|row| row.wt.git_dir.clone()) else {
+            return;
+        };
+        for row in &mut *rows {
+            row.before = self.0.get(&row.wt.git_dir).copied();
+        }
+        let linked = common_dir.join("worktrees");
+        self.0.retain(|git_dir, _| {
+            git_dir.parent() != Some(&linked) || rows.iter().any(|row| row.wt.git_dir == *git_dir)
+        });
+    }
+
+    fn note(&mut self, said: &Said) {
+        if let Said::Updated(git_dir, at) = said {
+            match at {
+                Some(at) => self.0.insert(git_dir.clone(), *at),
+                None => self.0.remove(git_dir),
+            };
         }
     }
 }
@@ -115,17 +199,20 @@ pub(super) struct WorktreeList {
     rows: Vec<Row>,
     now: SystemTime,
     tz: jiff::tz::TimeZone,
-    /// The user pressed a key in it, or scrolled it: no row moves from then on.
-    touched: bool,
     /// Every time is in, or waits on a disk that doesn't answer.
     settled: bool,
+    /// The keys it is given were typed before it was drawn.
+    typed_ahead: bool,
+    /// One of those keys would have opened a row nobody had seen.
+    refused: bool,
     /// Its walks, which end with it.
     dating: Option<Wanted>,
 }
 
 impl WorktreeList {
-    fn new(seq: u64, dir: PathBuf, found: Found) -> Self {
+    fn new(seq: u64, dir: PathBuf, found: Found, last: &mut LastTimes) -> Self {
         let Found { mut rows, now, tz } = found;
+        last.guess(&mut rows);
         // A bare repo's entry, git's first, has no working tree to date.
         if let Some(bare) = rows.first_mut().filter(|row| !row.wt.primary) {
             bare.updated = Updated::Known(None);
@@ -137,8 +224,9 @@ impl WorktreeList {
             rows,
             now,
             tz,
-            touched: false,
             settled: false,
+            typed_ahead: false,
+            refused: false,
             dating: None,
         }
     }
@@ -152,9 +240,42 @@ impl WorktreeList {
         self.rows.get(idx).map(|row| row.wt.path.as_path())
     }
 
-    /// The row of the worktree at `path`.
-    fn position(&self, path: &Path) -> Option<usize> {
-        self.rows.iter().position(|row| row.wt.path == path)
+    /// The row of the worktree whose git dir is `git_dir`.
+    fn position(&self, git_dir: &Path) -> Option<usize> {
+        self.rows.iter().position(|row| row.wt.git_dir == git_dir)
+    }
+
+    /// Whether every walk has ended.
+    fn is_whole(&self) -> bool {
+        let awaited = |row: &Row| matches!(row.updated, Updated::Awaited);
+        !self.rows.iter().any(awaited)
+    }
+
+    /// Whether some row is above one it belongs under.
+    fn is_out_of_order(&self) -> bool {
+        let linked = self.rows.get(1..).unwrap_or_default();
+        let mut each = linked.iter().enumerate();
+        each.any(|(i, row)| linked[i + 1..].iter().any(|below| row.belongs_under(below)))
+    }
+
+    /// Whether the rows are known to be in the order of their times.
+    fn is_sure(&self) -> bool {
+        let linked = self.rows.get(1..).unwrap_or_default();
+        let known = |row: &Row| matches!(row.updated, Updated::Known(_));
+        linked.iter().all(known) && !self.is_out_of_order()
+    }
+
+    /// Put the rows in the order of their times, as far as they are known.
+    fn sort(&mut self) {
+        main_then_newest(&mut self.rows);
+    }
+
+    /// Whether `Enter` may not open a row: it was typed before the list was
+    /// drawn, for an order that isn't sure to be the one it has. What is typed
+    /// after it is then for a folder that doesn't open.
+    pub(super) fn refuses_a_pick(&mut self) -> bool {
+        self.refused |= self.typed_ahead && !self.is_sure();
+        self.refused
     }
 
     /// The trees to walk, from the top.
@@ -179,8 +300,7 @@ impl WorktreeList {
                 return;
             }
         };
-        let is_it = |row: &Row| row.wt.git_dir == git_dir;
-        if let Some(at) = self.rows.iter().position(is_it) {
+        if let Some(at) = self.position(&git_dir) {
             self.rows[at].updated = updated;
         }
     }
@@ -204,21 +324,34 @@ impl WorktreeList {
         worktree_rows(&entries, &self.dir)
     }
 
-    /// Show what is known now in `view`, the list's own pager. The rows take
-    /// their true order once the times are in, the cursor going with its row,
-    /// unless the user has touched the list.
-    fn show_in(&mut self, view: &mut PagerView) {
-        let cursor = view.picker_cursor.unwrap_or(0);
-        if self.settled && !self.touched {
-            let on = self.path(cursor).map(Path::to_path_buf);
-            main_then_newest(&mut self.rows);
-            if let Some(now_at) = on.and_then(|path| self.position(&path)) {
-                let by = now_at.cast_signed() - cursor.cast_signed();
-                view.picker_move(by, view.last_viewport_h.get());
-            }
+    /// Its title. That the rows are out of order waits for the times that will
+    /// come, so that one [`SORT_KEY`] puts them right.
+    fn title(&self) -> &'static str {
+        if self.settled && self.is_out_of_order() {
+            TITLE_UNSORTED
+        } else {
+            TITLE
         }
+    }
+
+    /// Show what is known now in `view`, the list's own pager, each row where
+    /// it is.
+    fn show_in(&self, view: &mut PagerView) {
+        self.title().clone_into(&mut view.title);
         view.lines = PagerView::new_plain(TITLE, self.lines()).lines;
         view.find_matches_again();
+    }
+
+    /// Sort the rows in `view`, the list's own pager, the cursor going with its
+    /// tree.
+    fn sort_in(&mut self, view: &mut PagerView, viewport: u16) {
+        let cursor = view.picker_cursor.unwrap_or(0);
+        let on = self.rows.get(cursor).map(|row| row.wt.git_dir.clone());
+        self.sort();
+        if let Some(now_at) = on.and_then(|git_dir| self.position(&git_dir)) {
+            view.picker_move(now_at.cast_signed() - cursor.cast_signed(), viewport);
+        }
+        self.show_in(view);
     }
 }
 
@@ -312,7 +445,9 @@ fn updated_label(at: Option<SystemTime>, now: SystemTime, tz: &jiff::tz::TimeZon
         0..60 => "<1m".to_owned(),
         60..3_600 => format!("{}m", secs / 60),
         3_600..86_400 => format!("{}h", secs / 3_600),
-        _ => format!("{}d", secs / 86_400),
+        86_400..86_400_000 => format!("{}d", secs / 86_400),
+        // A day count past 999 would push the column over as it lands.
+        _ => format!("{}y", secs / 31_557_600),
     };
     format!("{local} {ago:>4} ago")
 }
@@ -350,13 +485,12 @@ fn worktree_row(i: usize, wt: &Worktree, updated: &str, cur_dir: &Path, widths: 
 
 impl App {
     /// W l — read the focused column's worktrees on a worker; the picker opens
-    /// when they land ([`App::apply_worktree_rows`]). A `W l` since supersedes
-    /// one still being read.
+    /// when they are dated, or [`WAIT`] after ([`App::settle_worktrees`]). A
+    /// `W l` since supersedes one still being read.
     pub fn worktree_list(&mut self) {
-        self.runtime.worktree_rows.seq += 1;
-        let seq = self.runtime.worktree_rows.seq;
-        let project = self.state.active;
         let dir = self.state.cur().listing.dir.clone();
+        let seq = self.expect_worktrees(dir.clone());
+        let project = self.state.active;
         let results = self
             .runtime
             .worktree_rows
@@ -388,30 +522,127 @@ impl App {
         });
     }
 
-    /// Open the picker on the rows read for the `W l` pressed last, and put
-    /// the times that landed in the rows of the lists open. Drained every
-    /// pre-recv scan. Returns whether the frame changed.
-    pub(crate) fn apply_worktree_rows(&mut self) -> bool {
-        let opened = self.open_worktree_rows();
-        self.apply_worktree_times() | opened
+    /// Expect the list of a `W l` in `dir`, where the focused column is, and
+    /// return its number.
+    fn expect_worktrees(&mut self, dir: PathBuf) -> u64 {
+        let coming = Coming {
+            project: self.state.active,
+            side: self.state.focused_side(),
+            dir,
+            asked: Instant::now(),
+            list: None,
+            typed: Vec::new(),
+            shown: false,
+        };
+        let reads = &mut self.runtime.worktree_rows;
+        reads.seq += 1;
+        reads.coming = Some(coming);
+        reads.seq
     }
 
-    /// Open the picker on the rows read for the `W l` pressed last, while its
-    /// project is in view and its column is still where it was asked, and have
-    /// its trees dated. Returns whether the frame changed.
-    fn open_worktree_rows(&mut self) -> bool {
+    /// Have the rows read for the `W l` pressed last dated, put the times that
+    /// landed in the rows they are for, and draw the list once it is whole.
+    /// Drained every pre-recv scan. Returns whether the frame changed.
+    pub(crate) fn apply_worktree_rows(&mut self) -> bool {
+        let said = self.date_worktree_rows();
+        let changed = self.apply_worktree_times() | said;
+        let coming = self.runtime.worktree_rows.coming.as_ref();
+        let whole = coming
+            .and_then(|c| c.list.as_ref())
+            .is_some_and(WorktreeList::is_whole);
+        (whole && self.draw_coming_list()) | changed
+    }
+
+    /// Draw the list whose wait is over by `now`, or say that it is still read,
+    /// and wake for that.
+    pub(super) fn settle_worktrees(&mut self, now: Instant, ctx: &mut RunCtx) {
+        match self.worktrees_due() {
+            Some(due) if now < due => {
+                ctx.scheduler.arm(Deadline::WorktreeList, due);
+                return;
+            }
+            Some(_) if self.end_worktrees_wait() => ctx.draw.mark(3),
+            _ => {}
+        }
+        ctx.scheduler.disarm(Deadline::WorktreeList);
+    }
+
+    /// When the list to come waits no longer, or is said to be still read.
+    fn worktrees_due(&self) -> Option<Instant> {
+        let coming = self.runtime.worktree_rows.coming.as_ref()?;
+        (coming.list.is_some() || !coming.shown).then(|| coming.asked + WAIT)
+    }
+
+    /// The list to come has waited for [`WAIT`]: draw it as far as it is known,
+    /// or say that it is still read. Returns whether the frame changed.
+    pub(super) fn end_worktrees_wait(&mut self) -> bool {
+        let Some(coming) = self.runtime.worktree_rows.coming.as_mut() else {
+            return false;
+        };
+        if coming.list.is_some() {
+            return self.draw_coming_list();
+        }
+        !std::mem::replace(&mut coming.shown, true)
+    }
+
+    /// The prompt row's line for a repository slow to say its worktrees.
+    pub(super) fn worktrees_notice(&self) -> Option<String> {
+        let coming = self.runtime.worktree_rows.coming.as_ref()?;
+        let here = coming.shown && coming.project == self.state.active;
+        here.then(|| "reading the worktrees (Esc gives up)".to_owned())
+    }
+
+    /// Whether the user is where the list to come was asked for.
+    fn is_where_asked(&self, coming: &Coming) -> bool {
+        coming.project == self.state.active
+            && coming.side == self.state.focused_side()
+            && coming.dir == self.state.cur().listing.dir
+    }
+
+    /// Hold a key or paste typed at the files while a `W l`'s list is on its
+    /// way: it is for the list. `Esc` gives the list up. A chord with `^a`
+    /// isn't the files', so it goes on.
+    pub(super) fn held_for_worktrees(&mut self, event: &Event) -> bool {
+        let coming = self.runtime.worktree_rows.coming.as_ref();
+        if !coming.is_some_and(|coming| self.is_where_asked(coming)) {
+            return false;
+        }
+        if let Event::Key(key) = event {
+            let chord = self.state.resolver.is_pending();
+            if super::util::is_spyc_meta_when_pane_focused(*key, chord, true) {
+                return false;
+            }
+            if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+                self.runtime.worktree_rows.coming = None;
+                self.state.flash_info("W l: given up");
+                return true;
+            }
+        }
+        if let Some(coming) = self.runtime.worktree_rows.coming.as_mut() {
+            coming.typed.push(event.clone());
+        }
+        true
+    }
+
+    /// Take the rows read for the `W l` pressed last, while the user is where
+    /// it was asked, and have its trees dated. Returns whether the frame
+    /// changed.
+    fn date_worktree_rows(&mut self) -> bool {
         let landed = self.runtime.worktree_rows.results.drain();
         let latest = self.runtime.worktree_rows.seq;
         let Some(read) = landed.into_iter().find(|read| read.seq == latest) else {
             return false;
         };
-        // Another project's `W l`: its column isn't in view to say anything.
+        // Given up, or another project's `W l`, whose column isn't in view to
+        // say anything.
+        let Some(mut coming) = self.runtime.worktree_rows.coming.take() else {
+            return false;
+        };
         if read.project != self.state.active {
             return false;
         }
         if read.dir != self.state.cur().listing.dir {
-            self.state
-                .flash_info("W l: the column moved while its worktrees were read; press W l again");
+            self.say_column_moved();
             return true;
         }
         let found = match read.found {
@@ -421,14 +652,17 @@ impl App {
                 return true;
             }
         };
-        self.open_worktree_list(WorktreeList::new(read.seq, read.dir, found));
-        true
+        let last = &mut self.view.project_mut().worktree_times;
+        let mut list = WorktreeList::new(read.seq, read.dir, found, last);
+        let refused = self.date_trees(&mut list);
+        coming.list = Some(list);
+        self.runtime.worktree_rows.coming = Some(coming);
+        refused
     }
 
-    /// Open the picker on `list` in the project in view, and have its trees
-    /// dated.
-    fn open_worktree_list(&mut self, mut list: WorktreeList) {
-        self.clear_pending_pickers();
+    /// Have `list`'s trees dated, in the project in view. Whether it is said
+    /// that none can be.
+    fn date_trees(&mut self, list: &mut WorktreeList) -> bool {
         let (seq, project) = (list.seq, self.state.active);
         let reads = &self.runtime.worktree_rows;
         let times = reads
@@ -439,8 +673,14 @@ impl App {
         };
         // git's first entry is the repository's own.
         let repo = list.rows.first().map(|row| row.wt.git_dir.clone());
-        match reads.dating.start(repo.unwrap_or_default(), list.trees(), say) {
-            Ok(dating) => list.dating = Some(dating),
+        match reads
+            .dating
+            .start(repo.unwrap_or_default(), list.trees(), say)
+        {
+            Ok(dating) => {
+                list.dating = Some(dating);
+                false
+            }
             Err(e) => {
                 for row in &mut list.rows {
                     if matches!(row.updated, Updated::Awaited) {
@@ -450,11 +690,55 @@ impl App {
                 let why = crate::threads::refused(&e);
                 self.state
                     .flash_error(format!("W l: no worktree is dated: {why}"));
+                true
             }
         }
+    }
+
+    fn say_column_moved(&mut self) {
+        self.state
+            .flash_info("W l: the column moved while its worktrees were read; press W l again");
+    }
+
+    /// Open the picker on the list to come, if the user is where it was asked,
+    /// and give it what they typed since. Returns whether the frame changed.
+    fn draw_coming_list(&mut self) -> bool {
+        let Some(mut coming) = self.runtime.worktree_rows.coming.take() else {
+            return false;
+        };
+        let Some(mut list) = coming.list.take() else {
+            return false;
+        };
+        if coming.project != self.state.active {
+            return false;
+        }
+        if !self.is_where_asked(&coming) {
+            self.say_column_moved();
+            return true;
+        }
+        list.typed_ahead = !coming.typed.is_empty();
+        self.open_worktree_list(list);
+        if !coming.typed.is_empty() {
+            self.state.folders.typed_ahead = Some(TypedAhead {
+                project: coming.project,
+                side: coming.side,
+                dir: coming.dir,
+                events: coming.typed,
+                to_pager: true,
+                after_a_chord: false,
+            });
+        }
+        true
+    }
+
+    /// Open the picker on `list` in the project in view.
+    fn open_worktree_list(&mut self, mut list: WorktreeList) {
+        self.clear_pending_pickers();
+        list.sort();
         // The cursor starts on the worktree the focused column is in, so the
         // highlight reflects "where I am", else on the first row.
-        let start = list.position(&list.dir).unwrap_or(0);
+        let here = |row: &Row| row.wt.path == list.dir;
+        let start = list.rows.iter().position(here).unwrap_or(0);
         let mut view = PagerView::new_plain(TITLE, list.lines());
         // A highlighted picker row (j/k move it, Enter switches to it); `/`
         // search syncs the cursor to its match (see
@@ -479,10 +763,19 @@ impl App {
     fn apply_worktree_times(&mut self) -> bool {
         let mut told = Vec::new();
         for time in self.runtime.worktree_rows.times.drain() {
-            let project = self.view.project_by_id_mut(time.project);
-            let list = project.and_then(|project| project.worktree_list.as_mut());
+            let Some(project) = self.view.project_by_id_mut(time.project) else {
+                continue;
+            };
+            project.worktree_times.note(&time.said);
+            let coming = self.runtime.worktree_rows.coming.as_mut();
+            let coming = coming.and_then(|coming| coming.list.as_mut());
+            if let Some(list) = coming.filter(|list| list.seq == time.seq) {
+                list.hear(time.said);
+                continue;
+            }
             // A list since closed, or replaced by a later `W l`'s, hears none.
-            if let Some(list) = list.filter(|list| list.seq == time.seq) {
+            let open = project.worktree_list.as_mut();
+            if let Some(list) = open.filter(|list| list.seq == time.seq) {
                 list.hear(time.said);
                 told.push(time.project);
             }
@@ -492,7 +785,7 @@ impl App {
             let Some(project) = self.view.project_by_id_mut(*id) else {
                 continue;
             };
-            let Some(mut list) = project.worktree_list.take() else {
+            let Some(list) = project.worktree_list.take() else {
                 continue;
             };
             if let Some(view) = pager_of_the_list(project) {
@@ -503,14 +796,31 @@ impl App {
         told.contains(&self.state.active) && self.picker_in_view(PickerKind::Worktrees)
     }
 
-    /// The user pressed a key in the pager in view, or scrolled it: a `W l`
-    /// list there keeps its rows where they are from now on.
-    pub(super) fn touch_worktree_list(&mut self) {
-        if self.picker_in_view(PickerKind::Worktrees)
-            && let Some(list) = &mut self.view.project_mut().worktree_list
-        {
-            list.touched = true;
+    /// [`SORT_KEY`] in the list in view.
+    pub(super) fn sort_worktrees(&mut self) {
+        let viewport = self.pager_viewport();
+        let project = self.view.project_mut();
+        let Some(mut list) = project.worktree_list.take() else {
+            return;
+        };
+        if let Some(view) = pager_of_the_list(project) {
+            list.sort_in(view, viewport);
         }
+        project.worktree_list = Some(list);
+    }
+
+    /// What was typed before the list was drawn has been given to it.
+    pub(super) fn worktrees_have_been_typed_at(&mut self) {
+        if let Some(list) = &mut self.view.project_mut().worktree_list {
+            list.typed_ahead = false;
+            list.refused = false;
+        }
+    }
+
+    /// Whether the list refused a key typed ahead, so that the rest is dropped.
+    pub(super) fn worktrees_refused(&self) -> bool {
+        let list = self.view.project().worktree_list.as_ref();
+        list.is_some_and(|list| list.refused)
     }
 }
 
@@ -529,9 +839,8 @@ mod tests {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             std::fs::create_dir(dir.join("elsewhere")).unwrap();
             let mut app = App::test_app(dir.clone());
-            app.runtime.worktree_rows.seq += 1;
             let rows = WorktreeRows {
-                seq: app.runtime.worktree_rows.seq,
+                seq: app.expect_worktrees(dir.clone()),
                 project: app.state.active,
                 dir: dir.clone(),
                 found: Ok(found(vec![wt(&dir.display().to_string(), "main", true)])),
@@ -583,6 +892,7 @@ mod tests {
         Row {
             wt,
             records: None,
+            before: None,
             updated: Updated::Known(at),
         }
     }
@@ -592,8 +902,16 @@ mod tests {
         pub(crate) fn open_test_worktrees(&mut self, paths: &[&Path]) {
             let at = |path: &&Path| wt(&path.display().to_string(), "b", false);
             let worktrees = paths.iter().map(at).collect();
-            let dir = self.state.cur().listing.dir.clone();
-            self.open_worktree_list(WorktreeList::new(0, dir, found(worktrees)));
+            self.open_undated(self.state.cur().listing.dir.clone(), worktrees);
+        }
+
+        /// Open the picker on `worktrees`, asked for in `dir`, before any time
+        /// is in.
+        fn open_undated(&mut self, dir: PathBuf, worktrees: Vec<Worktree>) {
+            let mut last = LastTimes::default();
+            let mut list = WorktreeList::new(0, dir, found(worktrees), &mut last);
+            self.date_trees(&mut list);
+            self.open_worktree_list(list);
         }
     }
 
@@ -718,6 +1036,27 @@ mod tests {
         assert!(rows[0].wt.primary, "{:?}", rows[0].wt.path);
     }
 
+    /// That a row belongs under another is said only of a time known: a tree
+    /// not dated yet may be newer than its records.
+    #[test]
+    fn rows_are_out_of_order_only_when_no_time_to_come_can_mend_it() {
+        let at = |secs| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
+        let awaited = |records| {
+            let mut row = dated(wt("/w", "w", false), None);
+            (row.records, row.before) = (at(records), at(900));
+            row.updated = Updated::Awaited;
+            row
+        };
+        let known = |secs| dated(wt("/k", "k", false), at(secs));
+        assert!(!known(200).belongs_under(&known(100)));
+        assert!(!known(200).belongs_under(&known(200)));
+        assert!(known(100).belongs_under(&known(200)));
+        assert!(!awaited(100).belongs_under(&known(200)), "it may be newer");
+        assert!(!known(200).belongs_under(&awaited(100)), "it may be older");
+        assert!(known(100).belongs_under(&awaited(200)));
+        assert!(dated(wt("/gone", "g", false), None).belongs_under(&known(1)));
+    }
+
     // ── The list as the user drives it (#2098) ──
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -761,19 +1100,7 @@ mod tests {
                 .map(|(i, (path, branch))| wt(&path.display().to_string(), branch, i == 0))
                 .collect();
             let mut app = App::test_app(dir.clone());
-            app.runtime.worktree_rows.seq += 1;
-            let tx = app
-                .runtime
-                .worktree_rows
-                .results
-                .sender(None, Wake::WorktreeRows);
-            let _ = tx.send(WorktreeRows {
-                seq: app.runtime.worktree_rows.seq,
-                project: app.state.active,
-                dir,
-                found: Ok(found(rows)),
-            });
-            assert!(app.apply_worktree_rows(), "the list opens");
+            app.open_undated(dir, rows);
             test(&mut app, &paths);
         });
     }
@@ -1040,6 +1367,8 @@ mod tests {
         assert_eq!(label(12 * 60), "2025-11-14 17:40  12m ago");
         assert_eq!(label(3 * 3_600), "2025-11-14 17:40   3h ago");
         assert_eq!(label(40 * 86_400), "2025-11-14 17:40  40d ago");
+        assert_eq!(label(999 * 86_400), "2025-11-14 17:40 999d ago");
+        assert_eq!(label(1_000 * 86_400), "2025-11-14 17:40   2y ago");
         assert_eq!(updated_label(None, at, &tz), "—");
     }
 }

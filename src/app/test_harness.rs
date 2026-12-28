@@ -447,8 +447,9 @@ impl App {
         true
     }
 
-    /// Wait, at most five seconds, for `W l`'s worktrees, read and dated off
-    /// the loop thread, to land as the loop lands them. Whether they did.
+    /// Wait, at most five seconds, for `W l`'s worktrees, read off the loop
+    /// thread, to land as the loop lands them, and draw their list as if its
+    /// wait for the times were over. Whether they did.
     pub(crate) fn land_worktree_rows(&mut self) -> bool {
         let landed = self
             .runtime
@@ -456,6 +457,7 @@ impl App {
             .results
             .wait(std::time::Duration::from_secs(5));
         self.apply_worktree_rows();
+        self.end_worktrees_wait();
         landed
     }
 
