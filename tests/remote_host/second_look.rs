@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::super::fork_lock::{self, Fork as _};
 use super::super::ssh_host::SshHost;
-use super::super::{Far, NAME, connect, names_in, patience, settled_entry, this_build};
+use super::super::{Far, NAME, connect, names_in, patience, running, settled_entry, this_build};
 use super::refuter::{EndsSshs, own_copy, spycs_pid, sshs_under};
 use super::{ENDED, Spyc, masters_under, scratch};
 use spyc::remote::Failure;
@@ -321,11 +321,7 @@ fn quitting_ends_an_ssh_asked_for_an_address() {
     spyc.type_keys(b"q");
     spyc.type_keys(b":q\r");
     spyc.wait_shown(ENDED);
-    let runs = |pid: &u32| {
-        let pid = i32::try_from(*pid).ok();
-        let pid = pid.and_then(rustix::process::Pid::from_raw);
-        pid.is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
-    };
+    let runs = |pid: &u32| running::runs(*pid);
     let left: Vec<u32> = pids.into_iter().filter(runs).collect();
     super::end_by_pid(&left);
     assert_eq!(left, Vec::<u32>::new(), "left running once spyc ended");
