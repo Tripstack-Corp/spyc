@@ -464,6 +464,8 @@ fn a_file_of_the_users_that_breaks_turns_the_question_on_again() {
             [None, Some(no_mode)],
         ),
         ("both", [no, bad], ["", ""], [None, Some(bad)]),
+        ("the repo's off too", [no, bad], [no, no], [None, None]),
+        ("a mode", ["", ""], ["", ""], [Some(no), Some(no_mode)]),
     ];
     let mut wrong = Vec::new();
     for (why, home, repo, own) in cases {
@@ -490,6 +492,23 @@ fn what_the_user_turned_off_stays_off_beside_a_broken_file() {
     for (why, home, repo, own) in cases {
         assert_eq!(asks_as_files_change(home, repo, own), [false; 2], "{why}");
     }
+}
+
+/// The file that turned it off names another project as it breaks. The settings it gave are
+/// kept, but not that one.
+#[test]
+fn a_file_that_breaks_and_names_another_project_turns_nothing_off() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            project_file(config, "work", &t.x_home, NO_QUESTION);
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [false, true], "premise");
+            project_file(config, "work", &t.z_home, NOT_TOML);
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, true]);
+            assert_eq!(t.app.state.active_project().label(), "work");
+        });
+    });
 }
 
 /// Out of view too. The line says so in 80 columns, and the mended file counts.

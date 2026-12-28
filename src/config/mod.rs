@@ -597,7 +597,8 @@ pub struct DeleteConfig {
     /// `dd` / `R`, no prompt, no warning highlight. The graveyard
     /// is still the destination either way, so `:graveyard` can recover.
     pub confirm: bool,
-    /// `confirm` is false by the repo's file, and by none of the user's own.
+    /// `confirm` is false by the repo's file, whatever `~/.spycrc.toml` says, and not by the
+    /// user's own for the project.
     pub off_by_repo: bool,
 }
 

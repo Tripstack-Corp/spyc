@@ -617,9 +617,7 @@ impl Config {
 
         // Delete: per-field merge.
         if let Some(b) = file.delete.confirm {
-            let before = &self.delete;
-            let may_be_repos = trust == Trust::Project && (before.confirm || before.off_by_repo);
-            self.delete.off_by_repo = !b && may_be_repos;
+            self.delete.off_by_repo = !b && trust == Trust::Project;
             self.delete.confirm = b;
         }
 
