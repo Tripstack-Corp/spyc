@@ -107,7 +107,17 @@ mod tests {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             ((seed >> 33) % below as u64) as usize
         };
-        let parts = [" ", "  ", "word", "a", "日本語", "e\u{301}", "👩\u{200d}👧", "-", ""];
+        let parts = [
+            " ",
+            "  ",
+            "word",
+            "a",
+            "日本語",
+            "e\u{301}",
+            "👩\u{200d}👧",
+            "-",
+            "",
+        ];
         let mut wrapped = 0;
         for turn in 0..60 {
             let spans: Vec<Span<'static>> = (0..next(40))

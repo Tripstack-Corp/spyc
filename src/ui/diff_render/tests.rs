@@ -1234,11 +1234,7 @@ fn laid_one_by_one(
                 out.push(Span::styled(content, style));
                 continue;
             }
-            let cuts = [
-                (start, lo, style),
-                (lo, hi, style.bg(bg)),
-                (hi, end, style),
-            ];
+            let cuts = [(start, lo, style), (lo, hi, style.bg(bg)), (hi, end, style)];
             for (from, to, style) in cuts.into_iter().filter(|(from, to, _)| from < to) {
                 out.push(Span::styled(
                     content[from - start..to - start].to_string(),

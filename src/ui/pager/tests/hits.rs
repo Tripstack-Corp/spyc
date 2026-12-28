@@ -127,7 +127,10 @@ fn a_search_lowercases_a_line_as_it_does_the_query() {
     let lines: Vec<Line<'static>> = texts.iter().map(|text| Line::from(*text)).collect();
     let rule = PagerView::new_plain("a", Vec::<String>::new()).tab_rule();
     for query in texts {
-        let found: Vec<usize> = hits_in(&lines, query, rule).iter().map(|h| h.line).collect();
+        let found: Vec<usize> = hits_in(&lines, query, rule)
+            .iter()
+            .map(|h| h.line)
+            .collect();
         let holds = |text: &&str| text.to_lowercase().contains(&query.to_lowercase());
         let want: Vec<usize> = (0..texts.len()).filter(|i| holds(&texts[*i])).collect();
         assert_eq!(found, want, "{query:?}");

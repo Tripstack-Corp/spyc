@@ -165,7 +165,11 @@ fn pager_scroll() -> Box<dyn FnMut()> {
 /// A search committed over a file of ASCII lines, few of which have it.
 fn pager_search() -> Box<dyn FnMut()> {
     let lines = (0..10_000)
-        .map(|i| Line::from(format!("{i:05} fn Example(argument: usize) -> Result<String>")))
+        .map(|i| {
+            Line::from(format!(
+                "{i:05} fn Example(argument: usize) -> Result<String>"
+            ))
+        })
         .collect();
     let mut view = PagerView::new_styled("example.rs", lines);
     Box::new(move || {
