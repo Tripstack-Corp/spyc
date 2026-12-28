@@ -23,7 +23,7 @@ use super::follow::{Outgoing, Upstream};
 use super::protocol::PANE_ID_META;
 use super::server::discover_spyc;
 use super::{PaneEnv, mcp_log, reach};
-use crate::pane::jar::{Whose, place};
+use crate::pane::jar::{Whose, far_name, place};
 
 /// How long a spyc asked whether it holds a pane has for each answer: past
 /// the 5 s its loop has to give one.
@@ -102,9 +102,11 @@ pub(super) fn isnt_the_panes(whose: Option<&Whose>, jar: &Path, pane: &str) -> b
         || (whose.is_none_or(Whose::tab_untold) && !named_for(jar, pane))
 }
 
-/// Whether the jar at `jar` is `pane`'s by its name, which a tab's id gives it.
+/// Whether the jar at `jar` is `pane`'s by its name, which a tab's id gives it
+/// here and on another host.
 fn named_for(jar: &Path, pane: &str) -> bool {
-    jar.file_stem().and_then(|name| name.to_str()) == Some(&*place::short_name(pane))
+    let name = jar.file_stem().and_then(|name| name.to_str());
+    name.is_some_and(|name| far_name::named_for(name, pane))
 }
 
 /// Whether `owner`, the spyc that owns the jar `env` names, which runs
@@ -323,9 +325,22 @@ mod tests {
     fn a_jar_not_told_its_tab_is_the_panes_by_its_name() {
         let own = format!("/j/{}.sock", place::short_name("named"));
         let other = "/j/0123456789abcdef.sock";
+        // On another host, and that of another tab started there.
+        let far = |tab| {
+            format!(
+                "/j/{}.sock",
+                far_name::far_name("9e107d", tab, "0123456789")
+            )
+        };
+        let (far, others) = (far("named"), far("other"));
         let pane = ("is", "pane");
         for (jar, told, isnt) in [
-            (&*own, &[][..], false),
+            (&*far, &[][..], false),
+            (&far, &[pane], false),
+            (&far, &[pane, ("pane_id", "other")], true),
+            (&far, &[("is", "capture")], true),
+            (&others, &[], true),
+            (&own, &[], false),
             (&own, &[pane], false),
             (&own, &[pane, ("pane_id", "other")], true),
             (other, &[], true),
@@ -337,7 +352,12 @@ mod tests {
             let found = isnt_the_panes(Some(&whose), Path::new(jar), "named");
             assert_eq!(found, isnt, "{jar} {told:?}");
         }
-        for (jar, isnt) in [(&*own, false), (other, true)] {
+        for (jar, isnt) in [
+            (&*own, false),
+            (other, true),
+            (&far, false),
+            (&others, true),
+        ] {
             let found = isnt_the_panes(None, Path::new(jar), "named");
             assert_eq!(found, isnt, "{jar}, silent");
         }

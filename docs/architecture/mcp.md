@@ -84,7 +84,8 @@ agent's directory or above, each only when it says it holds the pane, as a
 restored tab's does. A jar that says it holds another tab, or a capture, isn't
 the pane's (`pane::jar::whose`), nor is one not told its tab yet, its spyc having
 ended just after the start, or one that doesn't answer or has gone, when its socket
-isn't named by that pane's id (`place::short_name`): then a spyc that holds the pane, the
+isn't named by that pane's id (`far_name::named_for`; a tab's jar on another host has the
+id's first digits in a name of its own): then a spyc that holds the pane, the
 launching one or one found by its root, is taken only when it runs in that jar.
 While none has it,
 the proxy answers in place, reading only, refuses what would change something,

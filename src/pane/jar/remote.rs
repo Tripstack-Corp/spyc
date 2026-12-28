@@ -32,7 +32,7 @@ use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{Msg, reason};
 
 use super::take::{self, Holder};
-use super::{Jarred, Lost, Place, WRITE_STALL, Watch, link, place, quit_ended, tokens};
+use super::{Jarred, Lost, Place, WRITE_STALL, Watch, far_name, link, place, quit_ended, tokens};
 use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
@@ -593,7 +593,7 @@ impl Reached<'_> {
         let tab = self.start.tab;
         // Refused before anything is named or kept.
         let cwd = tab.far_dir(&self.at.home)?;
-        let name = new_name(&self.at.here)?;
+        let name = new_name(&self.at.here, &tab.id)?;
         let socket = format!("{}/{name}.sock", self.at.sockets.trim_end_matches('/'));
         forwards::fits_there(&tab.host, &self.at, &socket)?;
         self.forward_of(&socket)?;
@@ -981,11 +981,11 @@ fn far_env(tools: Option<&str>, tab: &str) -> Vec<(OsString, OsString)> {
 }
 
 /// A start's name: 16 hex digits no other start has, `here`, the boot of the
-/// machine it is sent to (`Ready::here`), first.
-fn new_name(here: &str) -> anyhow::Result<String> {
-    let mut random = tokens::new()?;
-    random.truncate(16 - here.len());
-    Ok(format!("{here}{}", String::from_utf8(random)?))
+/// machine it is sent to (`Ready::here`), first, and then what a program there
+/// knows its own tab's jar by ([`far_name::far_name`]).
+fn new_name(here: &str, tab: &str) -> anyhow::Result<String> {
+    let random = String::from_utf8(tokens::new()?)?;
+    Ok(far_name::far_name(here, tab, &random))
 }
 
 #[cfg(test)]
