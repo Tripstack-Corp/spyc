@@ -672,21 +672,21 @@ impl App {
         } else {
             waiting::Origin::Agent
         };
+        let hud = &self.state.active_project().pane.agent_hud;
+        let read = super::agent_status::session_file::facts_of(hud, &entry.info.id);
+        let held = waiting::held_for_turn_end(activity, origin, entry.info.turn_open);
+        if decision.is_ok() && !held && activity != crate::pane::AgentActivity::Blocked {
+            (entry.info).main_agent_went_on(hook_event.as_ref(), read.is_some());
+        }
         let (promoted, outside) = follow_turn(&mut entry.info, activity, origin);
-        if decision.is_ok() && waiting::held_for_turn_end(activity, origin, entry.info.turn_open) {
+        if decision.is_ok() && held {
             return hold_waiting(&mut entry.info, idx, ttl_ms, note, now);
         }
-        let verdict = waiting::meet(entry.info.reported.as_ref(), activity, origin, now);
-        let ignored = verdict
+        let ignored = meets(&mut entry.info, activity, origin, now)
             .ignored_because()
             .or(outside.then_some(waiting::OUTSIDE_A_TURN));
         let decision = decision.and_then(|a| ignored.map_or(Ok(a), Err));
-        if verdict == waiting::Verdict::AbsorbTurnEnd
-            && let Some(live) = entry.info.reported.as_mut()
-        {
-            live.turn_end_absorbed = true;
-        }
-        let live = entry.info.reported.as_ref();
+        let live = entry.info.met_by(activity);
         let mut received = ReportedStatus::new(activity, now, now + report_ttl(activity, ttl_ms));
         waiting::take_note(&mut received, live, note, hook_event.as_ref(), now);
         received.blocked_on = waiting::blocked_on(live, activity, hook_event.as_ref());
@@ -695,9 +695,7 @@ impl App {
         entry.info.last_reported = Some(received.clone());
         entry.info.last_report_ignored = decision.err();
         if decision.is_ok() {
-            let hud = &self.state.active_project().pane.agent_hud;
-            let facts = super::agent_status::session_file::facts_of(hud, &entry.info.id);
-            entry.info.land_report(received, hook_event.as_ref(), facts);
+            entry.info.land_report(received, hook_event.as_ref(), read);
         }
         if let Some(event) = hook_event {
             record_hook_event(&mut entry.info, event, activity, now);
@@ -705,7 +703,7 @@ impl App {
         // Apply immediately so this frame reflects it; `settle_agent_activity`
         // maintains it (and falls back to timing once it expires).
         if decision.is_ok() {
-            entry.info.activity = activity;
+            entry.info.activity = (entry.info.reported.as_ref()).map_or(activity, |r| r.status);
             let claude = (claude_home, claude_credential);
             pin_live_session(&mut entry.info, kind, session_id, claude);
         } else if promoted && let Some(live) = &entry.info.reported {
@@ -716,6 +714,24 @@ impl App {
         self.state.agent_hud_status_reported(&pane_id);
         report_answer(&status, idx + 1, &label, decision.err())
     }
+}
+
+/// How a report of `activity` meets the one before it, which is marked when
+/// this is its turn's end.
+fn meets(
+    info: &mut crate::pane::tabs::TabInfo,
+    activity: crate::pane::AgentActivity,
+    origin: crate::agent::waiting::Origin<'_>,
+    now: std::time::Instant,
+) -> crate::agent::waiting::Verdict {
+    let live = info.met_by(activity);
+    let verdict = crate::agent::waiting::meet(live, activity, origin, now);
+    if verdict == crate::agent::waiting::Verdict::AbsorbTurnEnd
+        && let Some(live) = info.own_report_mut()
+    {
+        live.turn_end_absorbed = true;
+    }
+    verdict
 }
 
 fn label_in_answer(info: &crate::pane::tabs::TabInfo) -> String {
@@ -774,14 +790,13 @@ pub(super) fn follow_turn(
         return (false, false);
     };
     let was_open = info.turn_open;
-    let outside =
-        crate::agent::waiting::failed_outside_a_turn(info.reported.as_ref(), was_open, event);
+    let outside = crate::agent::waiting::failed_outside_a_turn(info.own_report(), was_open, event);
     info.turn_open = crate::agent::waiting::turn_open_after(was_open, activity, event);
     if was_open
         && !info.turn_open
         && let Some(held) = info.held_waiting.take()
     {
-        info.reported = Some(held);
+        info.put_report(held);
         return (true, outside);
     }
     (false, outside)

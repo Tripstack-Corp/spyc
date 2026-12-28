@@ -376,6 +376,12 @@ still paused, and says so.
   ([Projects](projects.md)), spyc types nothing into the task, and gives it the `/resume`
   once it is a tab again.
 
+  A tab that comes back from the tasks is the same tab to its agent, wherever you make it a
+  tab: its reports set the tab's dot again, and the files it claimed are still its own. While
+  it is a task it has no dot to set. The files stay claimed until the program ends. After a
+  move to another spyc (`^d`, `:detach project`) the agent isn't known as the tab's any more:
+  restart it with `^a R`.
+
 ### Use the mouse
 
 Right-click a running capture to send it to the background, interrupt it or kill it. In the

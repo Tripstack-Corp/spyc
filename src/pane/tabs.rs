@@ -198,6 +198,9 @@ pub struct TabInfo {
     pub held_waiting: Option<ReportedStatus>,
     /// The questions a `blocked` report is live for. Never saved.
     pub questions: crate::agent::turn_facts::Questions,
+    /// What the main agent last said, while the live report is red for a
+    /// subagent's question. Never saved.
+    pub behind: Option<ReportedStatus>,
     /// Bounded reported lifecycle metadata, oldest first. No arguments or
     /// conversation content; reset on spawn, not persisted or proof of trust.
     pub recent_hook_events: std::collections::VecDeque<(
@@ -446,6 +449,7 @@ impl TabInfo {
             turn_open: false,
             held_waiting: None,
             questions: crate::agent::turn_facts::Questions::default(),
+            behind: None,
             recent_hook_events: std::collections::VecDeque::new(),
             status_hooks_at_spawn: false,
             conversation_saved: false,

@@ -12,7 +12,7 @@ use super::agent_readiness::agent_app;
 use super::claude_fixtures::{Recorded, configured_state, each, session_of};
 use super::jar_start::short_dir;
 use super::*;
-use crate::agent::claude_metrics::stream;
+use crate::agent::claude_metrics::{stream, subagents};
 use crate::agent::status_hook::{StatusHookEvent, read_payload};
 use crate::app::state::agent_hud::{Binding, Update};
 use crate::app::{PaneInput, PaneTarget};
@@ -23,6 +23,7 @@ use AgentActivity::{Blocked, Done, Idle, Waiting, Working};
 mod check;
 mod own_call;
 mod refute;
+mod subagents_ask;
 
 /// What names a line of the file: a turn's prompt, a call's start and result,
 /// a refusal, an interruption and a turn's end.
@@ -167,8 +168,8 @@ impl Desk {
         self.dot(tab)
     }
 
-    /// What the strip's collector does: the file of the tab in view is read
-    /// and lands, and no other tab's is.
+    /// What the strip's collector does: the files of the tab in view are read
+    /// and land, and no other tab's is.
     fn follow(&mut self) {
         let mut ctx = RunCtx::for_test();
         let now = self.app.view.started_at;
@@ -186,7 +187,8 @@ impl Desk {
         if tape.reader.as_ref().is_none_or(|(b, _)| *b != binding) {
             tape.reader = Some((binding, stream::Reader::new(bound, tape.path.clone())));
         }
-        let update = tape.reader.as_mut().unwrap().1.refresh();
+        let mut update = tape.reader.as_mut().unwrap().1.refresh();
+        update.snapshot.subagents = subagents::Reader::new(&tape.home, &tape.path).refresh();
         self.app.land_agent_hud_update(
             Update::Claude(Box::new(update)),
             (0, 0),

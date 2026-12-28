@@ -20,6 +20,7 @@ use spyc_jar::proto::JarSignal;
 
 mod done_counts;
 mod viewer;
+mod was_tab;
 pub use done_counts::DoneCounts;
 
 /// Lifecycle state of a backgrounded shell capture.
@@ -97,6 +98,8 @@ pub struct BackgroundTasks {
     /// By a task's id, the conversation of the agent's tab it was, for the tab
     /// it is again.
     pub resumes: std::collections::BTreeMap<u32, resumes::Kept>,
+    /// By a task's id, the ids of the tab it was, while its program runs.
+    pub was_tabs: std::collections::BTreeMap<u32, was_tab::WasTab>,
 }
 
 impl BackgroundTasks {
@@ -105,6 +108,7 @@ impl BackgroundTasks {
             tasks: Vec::new(),
             next_id: 1,
             resumes: std::collections::BTreeMap::new(),
+            was_tabs: std::collections::BTreeMap::new(),
         }
     }
 
@@ -494,6 +498,7 @@ impl App {
         let pane = Pane::adopt_on(thread, task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
         info.relabel(&label);
+        self.give_back_ids(id, &mut info);
         let kept = self.runtime.background_tasks.resumes.remove(&id);
         let to_do = kept.as_ref().map_or("", resumes::Kept::to_do);
         if let Some(kept) = kept {
@@ -634,6 +639,8 @@ impl App {
 
         let id = self.runtime.background_tasks.allocate_id();
         let label = info.label.as_given(AsGiven::TaskTitle).to_owned();
+        let was = was_tab::WasTab::of(&info);
+        self.runtime.background_tasks.was_tabs.insert(id, was);
         let task = BackgroundTask {
             id,
             title: label.clone(),

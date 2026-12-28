@@ -160,7 +160,8 @@ fn subagent_asks(desk: &mut Desk, input: &str) -> AgentActivity {
     desk.hook_line(0, &ask)
 }
 
-/// The fault the author names, as it is today: the main agent's own call, that
+/// The fault the author names, as it is where a hook doesn't say which agent
+/// asks (`subagents_ask` has those that do): the main agent's own call, that
 /// needed no approval, takes off a subagent's question about the same.
 #[test]
 fn s1_the_main_agents_very_call_hides_a_subagents_question() {

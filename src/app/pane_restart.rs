@@ -87,6 +87,18 @@ impl App {
         }
     }
 
+    /// The confirm for starting the active tab, which a restore left
+    /// unstarted, when its command may give its agent a prompt it had already.
+    pub(super) fn question_of_a_held_prompt(&self) -> Option<String> {
+        let info = self.active_tab_info().filter(|info| info.held())?;
+        let sends = info.held_for_its_prompt
+            || crate::agent::behind_a_shell::command_gives_a_prompt(&info.command);
+        (sends && matches!(self.state.mode, super::Mode::Normal)).then(|| {
+            let shown = info.shown_label();
+            format!("start '{shown}', which sends any prompt again? [y/N] ")
+        })
+    }
+
     /// `:hooks on!`, once claude is wired: **restart the claude tab `tab_id`**
     /// (fresh env + hooks present from launch) and auto-`/resume` its
     /// conversation. The forceful escape hatch for when a live reload doesn't

@@ -547,7 +547,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":start-held",
-                "start the tabs a copy of a session left unstarted (asks first)",
+                "start the tabs a restore left unstarted (asks first)",
             ),
             (
                 ":pane-info",

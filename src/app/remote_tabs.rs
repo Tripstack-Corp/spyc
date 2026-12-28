@@ -310,7 +310,7 @@ impl App {
                 .flash_info("fork: this tab hasn't started: press ^a R first");
             return true;
         }
-        if crate::agent::resume::command_gives_a_prompt(&info.command) {
+        if crate::agent::behind_a_shell::command_gives_a_prompt(&info.command) {
             self.state.flash_info(
                 "fork: another copy would be sent this tab's prompt again; :tab @<host> opens one",
             );
@@ -378,7 +378,7 @@ impl App {
                 Lost::Unstarted,
             );
         }
-        let prompted = crate::agent::resume::command_gives_a_prompt(&tab.command);
+        let prompted = crate::agent::behind_a_shell::command_gives_a_prompt(&tab.command);
         if prompted && nothing_there {
             info.held_for_its_prompt = true;
             return self.open_far_ended(info, HAS_ITS_PROMPT, Lost::Unstarted);

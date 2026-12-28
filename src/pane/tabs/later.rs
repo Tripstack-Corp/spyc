@@ -3,7 +3,7 @@
 
 use super::{AgentActivity, ReportedStatus, TabInfo};
 use crate::agent::status_hook::StatusHookEvent;
-use crate::agent::turn_facts::TurnFacts;
+use crate::agent::turn_facts::Followed;
 use crate::agent::waiting::says_something_new;
 use crate::pane::engine::ProgramEvent;
 
@@ -61,24 +61,37 @@ impl TabInfo {
     }
 
     /// Take `report`, from the hook's `event` if a hook sent it, as the live
-    /// one. `facts` is what has been read of the tab's session file, while it is
-    /// followed. A turn the agent itself called done finishes once: its end says
-    /// nothing new.
+    /// one, or behind a subagent's question that still waits. `read` is what
+    /// has been read of the tab's session, while it is followed. A turn the
+    /// agent itself called done finishes once: its end says nothing new.
     pub fn land_report(
         &mut self,
         report: ReportedStatus,
         event: Option<&StatusHookEvent>,
-        facts: Option<&TurnFacts>,
+        read: Option<Followed<'_>>,
     ) {
+        let blocked = report.status == AgentActivity::Blocked;
+        if !blocked {
+            self.main_agent_went_on(event, read.is_some());
+        }
         let done = report.status == AgentActivity::Done;
         let same_finish = self.later.done_early && done;
-        if !same_finish && says_something_new(self.reported.as_ref(), report.status, event) {
+        // One behind a question is news once that is answered.
+        let hidden = !blocked && self.waits_on_a_subagent();
+        if !same_finish
+            && !hidden
+            && says_something_new(self.reported.as_ref(), report.status, event)
+        {
             self.later.heard();
         }
         self.later.done_early = done && self.turn_open;
-        self.note_question(&report, event, facts);
         self.esc.reported();
-        self.reported = Some(report);
+        if blocked {
+            self.note_question(&report, event, read);
+            self.reported = Some(report);
+        } else {
+            self.put_report(report);
+        }
     }
 
     /// Keep what the tab's program said about itself (OSC 7501).

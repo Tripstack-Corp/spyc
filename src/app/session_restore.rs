@@ -61,8 +61,9 @@ impl App {
         only_back: bool,
     ) -> bool {
         let pane_id = tab.pane_id.as_str();
-        // Any project's: an MCP call finds its tab by id across them all.
-        let taken = self.runtime.project_of_pane(pane_id).is_some();
+        // Any project's: an MCP call finds its tab by id across them all. Or a
+        // task's, whose program has it.
+        let taken = self.runtime.pane_id_taken(pane_id);
         // A tab given a new id keeps its record of the jar, which a start
         // asks first (SPYC-TRAP `jar-never-twice`).
         let renamed;

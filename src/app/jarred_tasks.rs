@@ -199,6 +199,7 @@ impl App {
         let Some(task) = self.runtime.background_tasks.take(id) else {
             return;
         };
+        self.forget_was_tab(id);
         self.view.needs_full_repaint = true;
         if task.status.let_go() {
             self.state.flash_info(format!(

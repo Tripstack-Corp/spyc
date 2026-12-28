@@ -266,6 +266,8 @@ fn a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it() {
             "a fresh agent's tab says it continues a conversation: {screen}"
         );
         app.restart_active_tab();
+        assert!(unstarted(&mut app, 0), "it is asked about first");
+        press(&mut app, KeyCode::Char('y'));
         let argv = agent_argv(&row_dir(&dir, 0), "claude");
         assert_eq!(argv, vec![PROMPT.to_owned()], "^a R didn't send the prompt");
     });

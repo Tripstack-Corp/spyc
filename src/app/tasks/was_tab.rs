@@ -1,0 +1,55 @@
+//! The ids of the tab a background task was. Its program has the tab's id in
+//! its environment (`SPYC_PANE_ID`) and claims files as that tab's agent, so
+//! they are kept with the task, however it is shown, for the tab it is again.
+
+use crate::app::App;
+use crate::app::runtime::Runtime;
+use crate::pane::TabInfo;
+
+pub struct WasTab {
+    pane_id: String,
+    claim_owner: String,
+}
+
+impl WasTab {
+    pub fn of(info: &TabInfo) -> Self {
+        Self {
+            pane_id: info.id.clone(),
+            claim_owner: info.claim_owner.clone(),
+        }
+    }
+}
+
+impl Runtime {
+    /// Whether a live tab, or a program that is a task by now, has `pane_id`.
+    pub(in crate::app) fn pane_id_taken(&self, pane_id: &str) -> bool {
+        let mut kept = self.background_tasks.was_tabs.values();
+        self.project_of_pane(pane_id).is_some() || kept.any(|was| was.pane_id == pane_id)
+    }
+}
+
+impl App {
+    /// Give `info`, the tab made of task `id`, the ids of the tab that was,
+    /// but for one that is another tab's.
+    pub(super) fn give_back_ids(&mut self, id: u32, info: &mut TabInfo) {
+        let Some(was) = self.runtime.background_tasks.was_tabs.remove(&id) else {
+            return;
+        };
+        if self.runtime.project_of_pane(&was.pane_id).is_none() {
+            info.id = was.pane_id;
+        }
+        let mut tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        if !tabs.any(|tab| tab.info.claim_owner == was.claim_owner) {
+            info.claim_owner = was.claim_owner;
+        }
+    }
+
+    /// The program of task `id` is gone, or no longer this spyc's: the claims
+    /// of the tab it was go with it, as a closed tab's do.
+    pub(in crate::app) fn forget_was_tab(&mut self, id: u32) {
+        if let Some(was) = self.runtime.background_tasks.was_tabs.remove(&id) {
+            let owners = std::iter::once(was.claim_owner).collect();
+            self.drop_claims_of(&owners, "the agent's program ended");
+        }
+    }
+}

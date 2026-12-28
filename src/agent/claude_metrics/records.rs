@@ -31,7 +31,7 @@ pub struct ToolCall {
     pub in_script: bool,
     /// `TodoWrite`'s list, when this call is one.
     pub plan: Option<Plan>,
-    /// What it is to do, for the main thread's calls alone.
+    /// What it is to do.
     pub hash: Option<CallHash>,
 }
 
@@ -308,18 +308,9 @@ pub fn decode(line: &[u8], expected_session: &str) -> Option<Event> {
         "permission-mode" => label(record.permission_mode).map(Event::PermissionMode),
         "repl-mode" => record.repl_mode.map(Event::CodeMode),
         "queue-operation" => script_ended(&record),
-        "assistant" => {
-            let mut event = assistant(record)?;
-            if let Event::Assistant { calls, .. } = &mut event {
-                hash_calls(calls, line);
-            }
-            Some(event)
-        }
+        "assistant" => assistant(record, line),
         "user" => user(record, line),
-        "call-started" => Some(Event::CallStarted {
-            at: timestamp(&record)?,
-            id: bounded_id(record.tool_use_id)?,
-        }),
+        "call-started" => call_started(record),
         "system" if record.subtype.as_deref() == Some("turn_duration") => Some(Event::TurnEnded {
             at: timestamp(&record)?,
         }),
@@ -351,28 +342,40 @@ fn user(record: Record, line: &[u8]) -> Option<Event> {
 }
 
 /// The event a subagent's own record contributes to what that subagent is
-/// doing: its tool calls and their results, as [`decode`] reads the main
-/// thread's. Only a sidechain record counts.
+/// doing: its tool calls, their starts and their results.
+///
+/// Only a sidechain record counts, but a start's line doesn't say which it is.
 pub fn decode_sidechain(line: &[u8]) -> Option<Event> {
     let record: Record = read(line)?;
+    if record.kind.as_deref() == Some("call-started") {
+        return call_started(record);
+    }
     if record.sidechain != Some(true) {
         return None;
     }
     match record.kind.as_deref()? {
-        "assistant" => assistant(record),
+        "assistant" => assistant(record, line),
         "user" => results(record),
         _ => None,
     }
 }
 
-fn assistant(record: Record) -> Option<Event> {
+fn call_started(record: Record) -> Option<Event> {
+    Some(Event::CallStarted {
+        at: timestamp(&record)?,
+        id: bounded_id(record.tool_use_id)?,
+    })
+}
+
+fn assistant(record: Record, line: &[u8]) -> Option<Event> {
     let at = timestamp(&record)?;
     let message = record.message;
     let synthetic = message.model.as_deref() == Some(SYNTHETIC_MODEL);
-    let calls = blocks(message.content, "tool_use")
+    let mut calls: Vec<ToolCall> = blocks(message.content, "tool_use")
         .filter_map(|block| tool_call(block, synthetic))
         .take(MAX_BLOCKS)
         .collect();
+    hash_calls(&mut calls, line);
     Some(Event::Assistant {
         at,
         message_id: bounded_id(message.id)?,

@@ -67,6 +67,7 @@ fn forget_closed_agent(info: &mut crate::pane::tabs::TabInfo) {
     info.reported = None;
     info.held_waiting = None;
     info.questions.clear();
+    info.behind = None;
     info.turn_open = false;
     info.scrape_status = None;
     info.scrape_dirty = false;

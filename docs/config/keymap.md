@@ -193,7 +193,7 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `pane_toggle_suspend` | suspend the pane tab, or resume it |
 | `pane_to_task` | move the pane tab to the background tasks |
 | `pane_info` | show what the active tab runs (`:pane-info`) |
-| `pane_start_held` | start the project's tabs that a copy of a session left unstarted (`:start-held`) |
+| `pane_start_held` | start the project's tabs that a restore left unstarted (`:start-held`) |
 | `pane_pipe_content` | send the file's contents to the pane (your own files only) |
 | `pane_pipe_inventory` | send the contents of the inventory's files to the pane (your own files only) |
 | `pane_send_held` | send the lines that spyc holds for a shell (your own files only) |
