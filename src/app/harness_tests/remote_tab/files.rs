@@ -591,6 +591,44 @@ fn esc_ends_the_building_of_the_view() {
     });
 }
 
+/// A large file shows as soon as it has come: not one line has its colours by
+/// then, nor is its other side made. They come behind, as for a file here.
+#[test]
+fn a_large_file_shows_before_it_is_laid_out() {
+    let Some(scene) = Scene::new("rf-large") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        let mut early = Vec::new();
+        for (name, text) in [
+            ("a.rs", "fn a() -> u8 { 1 }\n".repeat(20_000)),
+            ("a.md", "# A\n\nSome *words*.\n\n".repeat(20_000)),
+        ] {
+            std::fs::write(src.join(name), &text).unwrap();
+            picked(&mut app, name);
+            let coloured = |app: &App| {
+                let pager = app.view.project().pager.as_ref().expect("it opened");
+                let lines = pager.lines.iter().chain(pager.alt_lines.iter().flatten());
+                lines.filter(|line| line.spans.len() > 1).count()
+            };
+            assert!(paged(&app).2 == text, "{name}: not its text");
+            early.push((name, coloured(&app)));
+            eventually("it to be laid out", || {
+                app.drain_file_loads();
+                let pager = app.view.project().pager.as_ref().expect("it stays open");
+                pager.loading.is_none()
+            });
+            assert!(coloured(&app) >= 20_000, "{name} has its colours");
+            let pager = app.view.project().pager.as_ref().unwrap();
+            assert_eq!(pager.markdown_rendered, name == "a.md");
+        }
+        assert_eq!(early, [("a.rs", 0), ("a.md", 0)], "lines laid out first");
+        scene.close(&mut app);
+    });
+}
+
 /// `gf` past a path that can't be shown, and so isn't asked for, says so as
 /// `^a u` on it does: beside the older one it opens, or alone.
 #[test]
