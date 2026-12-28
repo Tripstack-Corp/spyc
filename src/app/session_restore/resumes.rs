@@ -11,13 +11,15 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 /// What a background task keeps of the tab it was: its id, its claims'
-/// owner, its agent's conversation, and the `/resume` still to be typed.
+/// owner, its directory, its agent's conversation, and the `/resume` still to
+/// be typed.
 pub struct Kept {
     /// What its program knows as `SPYC_PANE_ID` for its whole life: an agent's
     /// reports and posts name its tab by it.
     pane: String,
     /// Its scope claims are held by this, a restart's and a restore's too.
     claim_owner: String,
+    cwd: PathBuf,
     conversation: Option<Conversation>,
     /// A codex's conversation, and the home its files are in.
     codex: (Option<String>, Option<PathBuf>),
@@ -27,7 +29,6 @@ pub struct Kept {
 /// An agent's conversation, and where that is kept.
 struct Conversation {
     sid: String,
-    cwd: PathBuf,
     claude_home: Option<PathBuf>,
 }
 
@@ -56,10 +57,10 @@ impl Kept {
     pub fn give(self, info: &mut TabInfo) {
         info.id = self.pane;
         info.claim_owner = self.claim_owner;
+        info.cwd = self.cwd;
         (info.codex_session_id, info.codex_home) = self.codex;
         if let Some(conversation) = self.conversation {
             info.live_session_id = Some(conversation.sid);
-            info.cwd = conversation.cwd;
             info.claude_home = conversation.claude_home;
         }
         info.pending_resume_send = self.send.map(again);
@@ -120,10 +121,10 @@ pub(in crate::app) fn kept(info: &mut TabInfo, pane: &Pane) -> Kept {
     Kept {
         pane: info.id.clone(),
         claim_owner: info.claim_owner.clone(),
+        cwd: info.cwd.clone(),
         codex: (info.codex_session_id.take(), info.codex_home.clone()),
         conversation: sid.map(|sid| Conversation {
             sid,
-            cwd: info.cwd.clone(),
             claude_home: info.claude_home.clone(),
         }),
         send,

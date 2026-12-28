@@ -479,10 +479,10 @@ impl App {
 
         let cmd = task.cmd_display.clone();
         // A `BackgroundTask` keeps no cwd, so the tab records the focused
-        // column's, a best effort for `^a R` and `-r` (but an agent whose
-        // conversation spyc knew has its own); inside an archive, the
-        // directory holding it, as a path in there names none. The child
-        // already runs in its own cwd regardless.
+        // column's, a best effort for `^a R` and `-r` (but a task that was a
+        // tab has that one's); inside an archive, the directory holding it,
+        // as a path in there names none. The child already runs in its own
+        // cwd regardless.
         let cwd = self.state.cur_real_dir().to_path_buf();
         let label = crate::pane::tabs::task_name(&task.title);
         let wake = self.make_pane_wake();
