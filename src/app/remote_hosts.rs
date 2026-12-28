@@ -518,7 +518,7 @@ impl App {
     }
 
     /// The columns the rows have: the pager's frame, less its border.
-    fn hosts_room(&self, view: &PagerView) -> usize {
+    pub(super) fn hosts_room(&self, view: &PagerView) -> usize {
         let (w, h) = self.view.term_size;
         let frame = pager_inner_area(ratatui::layout::Rect::new(0, 0, w, h), view);
         usize::from(frame.width.saturating_sub(2))

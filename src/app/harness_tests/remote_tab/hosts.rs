@@ -4,6 +4,7 @@
 use super::super::jar_orphans::run;
 use super::super::projects_close::leader_from_pane;
 use super::super::projects_open::leader;
+use super::files::{assert_nothing_opened, gf, jump, paged, prints, tab_in};
 use super::stall::turn;
 use super::*;
 
@@ -410,5 +411,73 @@ fn a_host_another_spyc_marked_is_not_forgotten() {
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(said.contains("isn't forgotten"), "{said}");
         assert!(crate::state::remote_hosts::load().contains_key("rt-mark"));
+    });
+}
+
+/// Connect host `name` as the user asks for it, by the test's own `ssh`.
+fn connects(name: &str) {
+    let hosts = crate::remote::ssh::hosts();
+    hosts.ask_for(name);
+    hosts.reach(name).expect("the host to connect");
+}
+
+/// A file opens over a connection that no tab has, on a host that was added in
+/// spyc, and over the next one once the first was ended.
+#[test]
+fn a_file_opens_on_a_connected_host_with_no_tab() {
+    let Some(scene) = Scene::new("rt-no-tab") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        (app.state.active_project_mut().config.remote.hosts).remove("rt-no-tab");
+        let alias = scene.ssh.client().host.to_string();
+        app.dispatch_command(&format!("remote add rt-no-tab {alias}"));
+        std::fs::write(scene.ssh.remote_dir().join("a.rs"), "one\n").unwrap();
+        for _ in 0..2 {
+            connects("rt-no-tab");
+            jump(&mut app, "rt-no-tab:~/a.rs");
+            assert_eq!(paged(&app).2, "one\n");
+            assert!(app.runtime.project().pane_tabs.is_none(), "it has a tab");
+
+            app.clear_pager();
+            let fx = app.dispatch_command("remote disconnect rt-no-tab");
+            run(&mut app, fx);
+            row_says(&mut app, "rt-no-tab", "not connected");
+            jump(&mut app, "rt-no-tab:~/a.rs");
+            assert_nothing_opened(&app, "you disconnected rt-no-tab");
+        }
+    });
+}
+
+/// `D`, then `c`: a tab's paths are read over the connection made last.
+#[test]
+fn a_tabs_file_opens_over_the_connection_made_last() {
+    let Some(scene) = Scene::new("rt-next") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        std::fs::write(src.join("a.rs"), "one\n").unwrap();
+        prints(&mut app, "a.rs:1");
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "one\n");
+
+        app.clear_pager();
+        asked(&mut app, "rt-next");
+        answer(&mut app, 'y');
+        says_disconnected(&mut app, "rt-next");
+        jump(&mut app, "rt-next:~/src/a.rs");
+        assert_nothing_opened(&app, "you disconnected rt-next");
+
+        std::fs::write(src.join("a.rs"), "two\n").unwrap();
+        connects("rt-next");
+        lands_jarred(&mut app);
+        shows(&mut app, "a.rs:1");
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "two\n");
+        app.clear_pager();
+        scene.close(&mut app);
     });
 }

@@ -12,7 +12,7 @@ use crate::config::remote_map::PathMap;
 
 /// `:tab @<host>` running [`Scene::noting`] in `~/<folder>`, which is made.
 /// The folder, as the program's own process knows it.
-fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
+pub(super) fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
     let dir = scene.ssh.remote_dir().join(folder);
     std::fs::create_dir_all(&dir).unwrap();
     let command = format!("tab @{} cd {folder}; {}", scene.name, scene.noting());
@@ -23,7 +23,7 @@ fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
 }
 
 /// Have the tab's program print `line`, which may wrap: its last word shows.
-fn prints(app: &mut App, line: &str) {
+pub(super) fn prints(app: &mut App, line: &str) {
     type_into(app, format!("{line}\r").as_bytes());
     shows(app, line.split_whitespace().next_back().unwrap());
 }
@@ -35,7 +35,7 @@ fn fresh(app: &mut App) {
     app.set_pane_focus(true);
 }
 
-fn gf(app: &mut App, open_at_line: bool) {
+pub(super) fn gf(app: &mut App, open_at_line: bool) {
     fresh(app);
     app.execute_pane_text(
         PaneTextKind::Pickable(200),
@@ -45,14 +45,14 @@ fn gf(app: &mut App, open_at_line: bool) {
 }
 
 /// `^a u`, then the uppercase label of `path`.
-fn picked(app: &mut App, path: &str) {
+pub(super) fn picked(app: &mut App, path: &str) {
     fresh(app);
     app.jump_to_pane_path(path);
     app.land_open_folders();
 }
 
 /// `J`, then `target` and `Enter`.
-fn jump(app: &mut App, target: &str) {
+pub(super) fn jump(app: &mut App, target: &str) {
     fresh(app);
     app.set_pane_focus(false);
     for effect in app.jump_to(target) {
@@ -69,13 +69,13 @@ fn said(app: &App) -> String {
 }
 
 /// The pager's title, its first line shown and its text.
-fn paged(app: &App) -> (String, usize, String) {
+pub(super) fn paged(app: &App) -> (String, usize, String) {
     let pager = app.view.project().pager.as_ref();
     let pager = pager.unwrap_or_else(|| panic!("no pager opened: {}", said(app)));
     (pager.title.clone(), pager.scroll, pager.save_content())
 }
 
-fn assert_nothing_opened(app: &App, why: &str) {
+pub(super) fn assert_nothing_opened(app: &App, why: &str) {
     assert!(app.view.project().pager.is_none(), "a pager opened");
     assert!(said(app).contains(why), "{why:?} isn't in {:?}", said(app));
 }

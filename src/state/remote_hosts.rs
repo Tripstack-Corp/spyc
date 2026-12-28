@@ -258,4 +258,27 @@ mod tests {
             assert_eq!(kept.len(), 2 * EACH, "{kept:?}");
         });
     }
+
+    /// One spyc marks a host while another adds some: every host is kept, and the
+    /// mark is as it was left.
+    #[test]
+    fn a_host_marked_as_others_are_added_loses_none() {
+        const EACH: usize = 40;
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(dir.path(), || {
+            add("shop", "shop").unwrap();
+            let adds = std::thread::spawn(crate::state::on_this_root(|| {
+                for n in 0..EACH {
+                    add(&format!("a{n}"), "x").unwrap();
+                }
+            }));
+            for n in 1..=EACH {
+                assert!(mark("shop", n % 2 == 0).unwrap());
+            }
+            adds.join().unwrap();
+            let kept = load();
+            assert_eq!(kept.len(), EACH + 1, "{kept:?}");
+            assert!(kept["shop"].production);
+        });
+    }
 }

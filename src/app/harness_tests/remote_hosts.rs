@@ -7,6 +7,7 @@ use super::agent_board::{highlighted, lines, press, under};
 use super::many_agents::{Many, with_projects};
 use super::projects_open::leader;
 use super::*;
+use crate::ui::remote_hosts::{Board, More, Row, State};
 
 const PROJECTS: &str = "This project's hosts";
 const OTHERS: &str = "Other hosts";
@@ -443,6 +444,87 @@ fn the_picker_and_what_it_asks_are_seen() {
             let seen = frame(t, width);
             assert!(seen.contains(":remote add "), "at {width}:\n{seen}");
             t.app.state.mode = Mode::Normal;
+        }
+    });
+}
+
+/// Two production hosts, one that failed for a long reason, a host with a long
+/// address and one that is lost.
+fn of_every_kind() -> Board {
+    let host = |host: &str, ours, address: &str, state| Row {
+        host: host.into(),
+        ours,
+        address: address.into(),
+        production: false,
+        state,
+        system: String::new(),
+        tabs: 0,
+        elsewhere: Vec::new(),
+        more: More::Unasked,
+    };
+    let long = "2001:db8:85a3:1111:2222:8a2e:370:7334";
+    Board::new(vec![
+        Row {
+            production: true,
+            system: "linux-x86_64".into(),
+            tabs: 2,
+            more: More::Runs(1),
+            ..host("shop", true, "192.0.2.14", State::Connected)
+        },
+        host("gpu", true, long, State::NotConnected),
+        Row {
+            production: true,
+            ..host("old", false, "198.51.100.7", State::Failed(REFUSED.into()))
+        },
+        Row {
+            elsewhere: vec![("web".into(), 1)],
+            ..host("staging", false, "2001:db8::1:7", State::Lost(Some(8)))
+        },
+    ])
+}
+
+const REFUSED: &str = "can't connect: Connection refused by the jump host on the way there";
+
+/// The picker and `:remote list` show each host's address, its production mark and
+/// that something was cut, at every width.
+#[test]
+fn a_row_has_its_address_its_mark_and_the_sign_of_a_cut() {
+    let board = of_every_kind();
+    with_hosts(&["build"], |t| {
+        for (width, list) in [60, 80, 120, 200]
+            .into_iter()
+            .flat_map(|width| [(width, false), (width, true)])
+        {
+            t.app.view.term_size = (width, 30);
+            if list {
+                listed(t);
+            } else {
+                picker(t);
+            }
+            let view = t.app.view.project().pager.as_ref().expect("the list");
+            let lines = board.lines(t.app.hosts_room(view), &t.app.view.theme);
+            let view = t.app.view.project_mut().pager.as_mut().expect("the list");
+            view.lines = lines.into();
+            view.remote_hosts = Some(board.clone());
+            let buf = super::projects_attention::draw(&mut t.app, width);
+            let drawn: Vec<String> = (0..30)
+                .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect())
+                .collect();
+            println!("{width} columns:\n{}", drawn.join("\n"));
+            let says = |host: &str, words: &[&str], last: &str| {
+                let of_host = |l: &&String| l.split_whitespace().any(|word| word == host);
+                let row = drawn.iter().find(of_host);
+                let row = row.unwrap_or_else(|| panic!("no {host} at {width}: {drawn:#?}"));
+                for word in words {
+                    assert!(row.contains(word), "{width}: no {word:?} in {row:?}");
+                }
+                assert!(row.contains(last) || row.contains('…'), "{width}: {row:?}");
+            };
+            let shop = ["192.0.2.14", "production", "connected"];
+            says("shop", &shop, "1 more running");
+            says("old", &["198.51.100.7", "production", "failed"], REFUSED);
+            says("staging", &["2001:db8::1:7", "lost"], "1 tab in web");
+            says("gpu", &["2001:db", ":7334", "not connected"], "");
         }
     });
 }

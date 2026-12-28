@@ -229,6 +229,22 @@ mod tests {
         said.lines().map(Into::into).collect()
     }
 
+    fn ready() -> Ready {
+        Ready {
+            target: Target::LinuxX86_64,
+            runtime: String::new(),
+            state: String::new(),
+            entry: String::new(),
+            jar: String::new(),
+            jar_sha256: String::new(),
+            spyc_sha256: String::new(),
+            sockets: String::new(),
+            home: String::new(),
+            here: String::new(),
+            pushed: false,
+        }
+    }
+
     /// Whether host `name` has a connection that isn't being ended.
     fn runs(hosts: &Hosts, name: &str) -> bool {
         let masters = hosts.masters.lock().unwrap();
@@ -256,9 +272,11 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             hosts.ask_for("a");
-            assert_eq!(hosts.master(&ssh, "a", "x").map(|_| ()), Ok(()));
+            let next = hosts.master(&ssh, "a", "x").unwrap();
+            hosts.note_ready("a", next.link(&ssh), ready());
             ends.join().unwrap();
         });
+        assert!(hosts.connected("a").is_some(), "the new one isn't found");
         let started = masters(dir.path());
         assert_eq!(started.len(), 2, "{started:?}");
         assert_eq!(started[0], started[1], "premise: they share a path");
