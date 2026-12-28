@@ -497,10 +497,14 @@ all such tabs of the project in view, also once you press `y`.
   `claude --new-option -c "fix it"`, even when it knows the conversation.
 - **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
   `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
-  same way, for Codex too. It can't take the prompt out of such a command. When a script or another
-  program starts the agent, as in `./fix.sh` or `make agent`, or a substitution does, as
-  in `echo "$(claude -p '…')"`, spyc doesn't see that. It starts the tab again and the
-  prompt is sent again.
+  same way, for Codex too. It can't take the prompt out of such a command.
+- **When a variable names the program,** as in `$AGENT "fix it"`, spyc can't tell whether
+  that is an agent, so it holds the tab. It knows that `$SHELL` is a shell, and that
+  `$EDITOR`, `$VISUAL`, `$PAGER` and `$BROWSER` aren't agents.
+- **What spyc doesn't see:** an agent that a script in a file or another program starts, as
+  in `./fix.sh`, `make agent` or `ssh host 'claude "fix it"'`; one in a substitution, as in
+  `echo "$(claude -p '…')"`; and one in text that a shell reads, as in
+  `echo 'claude "fix it"' | sh`. It starts such a tab again and the prompt is sent again.
 - **While the program still runs in its jar,** spyc takes the tab back as it is.
 - **A command of your own** that you told spyc is an agent is started again as you wrote
   it.

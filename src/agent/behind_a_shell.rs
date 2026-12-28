@@ -1,9 +1,12 @@
 //! An agent a command starts though it doesn't begin with one: `sh -c 'claude
-//! "fix it"'`, `cat notes | claude -p`, `cd x && claude "fix it"`. Only what the command line
-//! says is read. An agent that a script, a substitution or another program starts
-//! isn't seen.
+//! "fix it"'`, `cat notes | claude -p`, `cd x && claude "fix it"`. Only what the
+//! command line says is read. An agent that a script in a file, a substitution
+//! or another program starts isn't seen, nor one in text piped to a shell.
+//!
+//! A program named by a variable may be an agent, so a command that starts one
+//! counts as giving a prompt, but for `$SHELL`, `$EDITOR` and the like.
 
-use super::resume::{Piece, shell_pieces, unquoted};
+use super::resume::{Piece, matching, shell_pieces, unquoted};
 
 /// Words that run the command after them, options and values of their own
 /// between.
@@ -38,6 +41,12 @@ const RUN_THE_REST: &[&str] = &[
     "xargs",
 ];
 const SHELLS: &[&str] = &["bash", "dash", "fish", "ksh", "sh", "zsh"];
+/// Variables that name a program, and never an agent.
+const NAME_NO_AGENT: &[&str] = &["BROWSER", "EDITOR", "PAGER", "VISUAL"];
+/// Programs that run nothing of a here-document they are given.
+const SHOW_TEXT: &[&str] = &[
+    "cat", "echo", "grep", "head", "less", "more", "printf", "sort", "tail", "true", "wc",
+];
 /// How far `sh -c` in `sh -c` is read. Past it a script may do anything.
 const DEEPEST: u8 = 8;
 
@@ -63,11 +72,13 @@ fn in_script(script: &str, fed: bool, depth: u8) -> bool {
     if depth == DEEPEST {
         return true;
     }
+    let (script, documents) = without_text(script);
+    let script = script.as_str();
     let pieces = shell_pieces(script);
     // Whether the command before writes to this one.
     let mut piped = false;
     let mut simple = pieces.split_inclusive(|(piece, _)| *piece == Piece::Separator);
-    simple.any(|part| {
+    let gives = simple.any(|part| {
         let (last, words) = part.split_last().expect("a split has a piece");
         let ends = last.0 == Piece::Separator;
         let words = if ends { words } else { part };
@@ -77,14 +88,131 @@ fn in_script(script: &str, fed: bool, depth: u8) -> bool {
         piped = ended_by.replace("||", "").contains('|')
             || (piped && words.is_empty() && ended_by.chars().all(|c| c == '('));
         gives
-    })
+    });
+    // A shell may be what reads a here-document, or run the file it goes to.
+    gives
+        || (!only_shows_text(script, &pieces)
+            && (documents.iter()).any(|document| in_script(document, false, depth + 1)))
+}
+
+/// `script` without its comments and the lines of its here-documents, whose
+/// quotes are no quotes of the shell's, and those documents.
+fn without_text(script: &str) -> (String, Vec<&str>) {
+    let (mut out, mut documents) = (String::new(), Vec::new());
+    // The documents that begin at the end of this line: whether tabs may stand
+    // before the last line, and what that line is.
+    let mut begun: Vec<(bool, String)> = Vec::new();
+    let mut rest = script;
+    'read: loop {
+        let (mut opens, mut tabs) = (false, false);
+        for (piece, span) in shell_pieces(rest) {
+            let text = &rest[span.clone()];
+            match piece {
+                Piece::Redirect => {
+                    opens = text.ends_with("<<") && !text.ends_with("<<<");
+                    tabs = false;
+                }
+                Piece::Word if opens => {
+                    let named = text.strip_prefix('-');
+                    tabs |= named.is_some();
+                    let named = named.unwrap_or(text);
+                    // `<<- EOF`: the name is the next word.
+                    if !named.is_empty() {
+                        begun.push((tabs, unquoted(named)));
+                        opens = false;
+                    }
+                }
+                Piece::Word if text.starts_with('#') => {
+                    out.push_str(&rest[..span.start]);
+                    let comment = &rest[span.start..];
+                    rest = comment.find('\n').map_or("", |end| &comment[end..]);
+                    continue 'read;
+                }
+                Piece::Separator if !begun.is_empty() && text.contains('\n') => {
+                    let line_ends = text.find('\n').map_or(span.end, |at| span.start + at + 1);
+                    out.push_str(&rest[..line_ends]);
+                    rest = &rest[line_ends..];
+                    for (tabs, name) in begun.drain(..) {
+                        if let Some((document, after)) = document_to(rest, tabs, &name) {
+                            documents.push(document);
+                            rest = after;
+                        }
+                    }
+                    continue 'read;
+                }
+                Piece::Word | Piece::Separator => {}
+            }
+        }
+        out.push_str(rest);
+        return (out, documents);
+    }
+}
+
+/// `text` up to the line that is `name`, and what is after that line; `None`
+/// when no line is.
+fn document_to<'a>(text: &'a str, tabs: bool, name: &str) -> Option<(&'a str, &'a str)> {
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let next = at + line.len();
+        let line = line.trim_end_matches('\n');
+        let line = if tabs {
+            line.trim_start_matches('\t')
+        } else {
+            line
+        };
+        if line == name {
+            return Some((&text[..at], &text[next..]));
+        }
+        at = next;
+    }
+    None
+}
+
+/// Whether each command of `script` only shows text, and none in a file.
+fn only_shows_text(script: &str, pieces: &[(Piece, std::ops::Range<usize>)]) -> bool {
+    let to_a_file = pieces
+        .iter()
+        .any(|(piece, span)| *piece == Piece::Redirect && script[span.clone()].contains('>'));
+    let mut simple = pieces.split(|(piece, _)| *piece == Piece::Separator);
+    !to_a_file
+        && simple.all(|part| {
+            part.first()
+                .is_none_or(|(_, span)| SHOW_TEXT.contains(&&script[span.clone()]))
+        })
+}
+
+/// The last part of the path `word`, and whether `word` has a blank, neither
+/// looked for within an expansion.
+fn last_part(word: &str) -> (&str, bool) {
+    let bytes = word.as_bytes();
+    let (mut i, mut from, mut blank) = (0, 0, false);
+    while let Some(&b) = bytes.get(i) {
+        match (b, bytes.get(i + 1)) {
+            (b'$', Some(b'(')) => i = matching(bytes, i + 2, Some(b'('), b')'),
+            (b'$', Some(b'{')) => i = matching(bytes, i + 2, Some(b'{'), b'}'),
+            (b'`', _) => i = matching(bytes, i + 1, None, b'`'),
+            (b'/', _) => from = i + 1,
+            _ => blank |= b.is_ascii_whitespace(),
+        }
+        i += 1;
+    }
+    (&word[from..], blank)
+}
+
+/// The variable `name` begins with, empty for one such as `$@`; `None` for a
+/// substitution.
+fn variable(name: &str) -> Option<&str> {
+    let name = name.strip_prefix('$')?;
+    let name = name.strip_prefix('{').unwrap_or(name);
+    let end = name.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+    (!name.starts_with('(')).then(|| &name[..end.unwrap_or(name.len())])
 }
 
 /// One simple command of `script`, by its words and redirections.
 fn in_simple(
     script: &str,
     pieces: &[(Piece, std::ops::Range<usize>)],
-    fed: bool,
+    mut fed: bool,
     depth: u8,
 ) -> bool {
     let Some(end) = pieces.last().map(|(_, span)| span.end) else {
@@ -103,14 +231,32 @@ fn in_simple(
         if crate::shell::assignments::is_assignment(&word) {
             continue;
         }
-        let name = word.rsplit('/').next().unwrap_or_default();
-        // `eval 'claude "fix it"'`: a script in a word.
-        if name.contains(char::is_whitespace) {
-            return in_script(&word, fed, depth + 1);
-        }
-        if SHELLS.contains(&name) {
+        let (name, blank) = last_part(&word);
+        let expands = !blank && name.starts_with(['$', '`']);
+        let named_by = expands.then(|| variable(name)).flatten();
+        if SHELLS.contains(&name) || named_by == Some("SHELL") {
             return in_shell(words.map(|(_, word)| word), fed, depth);
         }
+        if expands {
+            return match named_by {
+                Some(variable) => !NAME_NO_AGENT.contains(&variable),
+                // Alone it is a script, as `eval "$(ssh-agent)"` has.
+                None => fed || words.next().is_some(),
+            };
+        }
+        if name == "eval" {
+            let script: Vec<String> = words.map(|(_, word)| word).collect();
+            return in_script(&script.join(" "), fed, depth + 1);
+        }
+        // A script in a word, or a program's path.
+        if blank && in_script(&word, fed, depth + 1) {
+            return true;
+        }
+        if name.contains(char::is_whitespace) {
+            return false;
+        }
+        // It gives its command words that nothing here says.
+        fed |= name == "xargs";
         // Quoted, so one word to `detect` too.
         let agent = super::detect(name);
         if agent.kind() != crate::state::sessions::AgentKind::Other {
@@ -136,10 +282,54 @@ fn in_shell(mut words: impl Iterator<Item = String>, fed: bool, depth: u8) -> bo
             .is_some_and(|flags| !flags.starts_with('-') && flags.contains('c'))
             || word == "--command"
     };
+    if !words.any(|word| runs(&word)) {
+        return false;
+    }
     // An option after `-c` comes before the script.
-    words.any(|word| runs(&word))
-        && (words.find(|word| !word.starts_with(['-', '+'])))
-            .is_some_and(|script| in_script(&script, fed, depth + 1))
+    let script = words.find(|word| !word.starts_with(['-', '+']));
+    let given: Vec<String> = words.collect();
+    script.is_some_and(|script| in_script(&with_words(&script, &given), fed, depth + 1))
+}
+
+/// `script` with `given`, the words after it, in place of `$0`, `$1` and `$@`.
+/// Without any, or where it may change them, it stays as it is: what `"$@"`
+/// starts there can't be told.
+fn with_words(script: &str, given: &[String]) -> String {
+    if given.is_empty() || script.contains("shift") || script.contains("set --") {
+        return script.to_owned();
+    }
+    let quoted = |word: &String| {
+        shlex::try_quote(word).map_or_else(|_| word.clone(), std::borrow::Cow::into_owned)
+    };
+    let mut out = String::new();
+    let mut rest = script;
+    while let Some((before, after)) = rest.split_once('$') {
+        out.push_str(before);
+        let first = after.chars().next().map_or(0, char::len_utf8);
+        let braced = after
+            .strip_prefix('{')
+            .and_then(|name| name.split_once('}'));
+        let (name, mut then) = braced.unwrap_or_else(|| after.split_at(first));
+        let words = match (name, name.parse::<usize>()) {
+            ("@" | "*", _) => given[1..].iter().map(quoted).collect::<Vec<_>>().join(" "),
+            (_, Ok(n)) => given.get(n).map(quoted).unwrap_or_default(),
+            (_, Err(_)) => {
+                out.push('$');
+                rest = after;
+                continue;
+            }
+        };
+        // Quoted by themselves, so the quotes around them go.
+        if out.ends_with('"')
+            && let Some(unquoted) = then.strip_prefix('"')
+        {
+            out.pop();
+            then = unquoted;
+        }
+        out.push_str(&words);
+        rest = then;
+    }
+    out + rest
 }
 
 #[cfg(test)]

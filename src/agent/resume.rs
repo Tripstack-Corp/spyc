@@ -797,7 +797,7 @@ fn shell_word_end(bytes: &[u8], mut i: usize) -> usize {
 
 /// Where the `close` is that ends what was opened just before `i`, past any
 /// pair nested in it; the end of `bytes` when nothing closes it.
-fn matching(bytes: &[u8], i: usize, open: Option<u8>, close: u8) -> usize {
+pub(super) fn matching(bytes: &[u8], i: usize, open: Option<u8>, close: u8) -> usize {
     let mut depth = 1_usize;
     let at = bytes.iter().skip(i).position(|b| {
         if *b == close {
