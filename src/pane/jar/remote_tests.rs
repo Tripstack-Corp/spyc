@@ -129,12 +129,11 @@ fn a_remote_start_is_kept_before_a_save_names_it() {
     let dir = TestDir::new("rtk");
     let place = place(dir.path());
     let later = SOCKET.replace("9e10", "aaaa");
-    let kept = SavedRemote {
-        host: "buildbox".into(),
-        instance: String::new(),
-        socket: later.clone(),
+    let keep = |id: &str, host: &str| {
+        let mark = mark::Mark::of_start(&FarTab::new(id, host, None), &later, "cat");
+        mark::keep(&place, &mark).unwrap();
     };
-    mark::keep(&place, "tab", &kept).unwrap();
+    keep("tab", "buildbox");
     let tab = named();
     tab.read_mark(&place);
     assert_eq!(tab.jar().socket, later);
@@ -145,12 +144,8 @@ fn a_remote_start_is_kept_before_a_save_names_it() {
         "a gone jar's mark"
     );
     // Another tab's, and another host's, aren't this one's.
-    mark::keep(&place, "other", &kept).unwrap();
-    let elsewhere = SavedRemote {
-        host: "elsewhere".into(),
-        ..kept
-    };
-    mark::keep(&place, "tab", &elsewhere).unwrap();
+    keep("other", "buildbox");
+    keep("tab", "elsewhere");
     let tab = named();
     tab.read_mark(&place);
     assert_eq!(tab.jar().socket, SOCKET);

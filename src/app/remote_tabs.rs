@@ -97,7 +97,7 @@ impl App {
         let runs = SavedProgramState::Running;
         let far = FarTab::from_saved(&info.id, &saved, Path::new(&jar.cwd), runs);
         info.far = Some(self.far_tab(far));
-        if self.open_far(info, Why::TakenOver, TabSlot::Append) {
+        if self.open_far(info, Why::Found, TabSlot::Append) {
             self.lists_host(host);
             if self.state.session_id.is_some() {
                 self.autosave_now();

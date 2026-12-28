@@ -57,6 +57,11 @@ fn cut_off(host: &str, may_run: bool) -> String {
 }
 
 impl Signals {
+    /// Whether this jar is on another host.
+    pub fn runs_far(&self) -> bool {
+        self.0.far.is_some()
+    }
+
     /// Whether the connection to a jar on another host ended, spyc not having
     /// ended it: its tab is to be taken back.
     pub fn link_lost(&self) -> bool {

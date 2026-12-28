@@ -302,15 +302,10 @@ impl FarTab {
 
     /// Name the jar at `socket` as its own, on disk and then here, unless the
     /// tab has closed.
-    fn names_far_jar(&self, place: &Place, socket: &str) -> anyhow::Result<()> {
+    fn names_far_jar(&self, place: &Place, socket: &str, command: &str) -> anyhow::Result<()> {
         let mut jar = self.lock();
         anyhow::ensure!(!jar.closed, "its tab closed, so nothing was started");
-        let named = SavedRemote {
-            host: self.host.clone(),
-            instance: String::new(),
-            socket: socket.to_string(),
-        };
-        mark::keep(place, &self.id, &named)?;
+        mark::keep(place, &mark::Mark::of_start(self, socket, command))?;
         *jar = FarJar {
             socket: socket.to_string(),
             ..FarJar::default()
@@ -431,6 +426,9 @@ pub enum Why {
     /// is started in its place once it has gone. A start the last spyc never
     /// got to is made.
     TakenOver,
+    /// One opened from what its host lists: taken back while it runs, and never
+    /// started, whatever its tab's mark names by now.
+    Found,
     /// A restored one whose command gives its agent a prompt: taken back while
     /// it runs, and never started, which would send the prompt again.
     OnlyBack,
@@ -473,7 +471,7 @@ impl FarStart<'_> {
         let (mut said, mut told) = (String::new(), 0);
         // Whether the jar asked about is one this start sent for.
         let mut own = false;
-        if self.reason != Why::New {
+        if !matches!(self.reason, Why::New | Why::Found) {
             self.tab.read_mark(&self.place);
         }
         if self.reason == Why::Back {
@@ -549,7 +547,7 @@ impl FarStart<'_> {
     /// `ran` when it is known to have run.
     fn instead_of_starting(&self, ran: bool) -> Option<Jarred> {
         match self.reason {
-            Why::TakenOver if ran => {
+            Why::Found | Why::TakenOver if ran || self.reason == Why::Found => {
                 let why = doubt::ended_before(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
@@ -641,7 +639,7 @@ impl Reached<'_> {
         let token_of = forwards::token_of(place, &tab.host, socket);
         tokens::save(place, &token_of, token)?;
         handover_fault::reached(Point::StartAsked);
-        let kept = tab.names_far_jar(place, socket);
+        let kept = tab.names_far_jar(place, socket, self.start.command);
         if kept.is_err() {
             tokens::forget(place, &token_of);
             handover_fault::reached(Point::StartForgotten);
@@ -880,6 +878,9 @@ impl Reached<'_> {
                 )));
             }
             if matches!(holder, Some(Holder::Other(_))) {
+                if self.start.reason == Why::Found {
+                    self.start.tab.is_anothers();
+                }
                 return Ok(self.done(&format!(
                     "Another spyc has this tab's program on {host}, so it was neither taken back \
                      nor started again.\n^a x closes this tab."
@@ -953,13 +954,6 @@ impl Reached<'_> {
             ask(ForwardRequest::Forward)?;
         }
         Ok(())
-    }
-}
-
-impl super::Signals {
-    /// Whether this jar is on another host.
-    pub fn runs_far(&self) -> bool {
-        self.0.far.is_some()
     }
 }
 

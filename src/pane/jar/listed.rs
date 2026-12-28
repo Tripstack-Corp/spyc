@@ -126,6 +126,7 @@ pub fn print() -> anyhow::Result<()> {
 /// The jars `reply` lists; why not, for one that isn't whole.
 pub fn read(reply: &str) -> Result<Vec<Listed>, String> {
     let mut jars = Vec::new();
+    let mut sockets = std::collections::HashSet::new();
     for line in reply.lines() {
         if let Some(said) = line.strip_prefix("end ") {
             return if said.trim().parse() == Ok(jars.len()) {
@@ -137,8 +138,16 @@ pub fn read(reply: &str) -> Result<Vec<Listed>, String> {
         if jars.len() == MOST {
             return Err(format!("it says more than {MOST} programs run there"));
         }
-        let jar = serde_json::from_str(line)
-            .map_err(|_| "its answer isn't one spyc can read".to_string())?;
+        let odd = || "its answer isn't one spyc can read".to_string();
+        let mut jar: Listed = serde_json::from_str(line).map_err(|_| odd())?;
+        // A row is its socket, so a second of one would hide those after it.
+        if !sockets.insert(jar.socket.clone()) {
+            return Err(odd());
+        }
+        // It is saved with the tab: nothing but what a jar's could be.
+        if jar.instance.len() > 16 || !jar.instance.bytes().all(|b| b.is_ascii_hexdigit()) {
+            jar.instance.clear();
+        }
         jars.push(jar);
     }
     Err("its answer isn't whole".into())

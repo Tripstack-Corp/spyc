@@ -309,10 +309,17 @@ lock and asks no host.
 What else runs on a host is its own `spyc --jars-json`, run from the checked store entry
 (`remote::programs`) through the connection that is there. The picker asks each connected
 host once, on a worker each. The `ssh` is ended after 15 s or 1 MiB, and that is no answer:
-nothing concludes from it that a program has gone. Each jar the reply names is matched to the
-token and the mark this machine keeps (`jar::remote::kept`), so a host's word alone opens
-nothing and gives no tab another's id. One that is opened is taken back as a handed-over tab
-is (`Why::TakenOver`): never started.
+nothing concludes from it that a program has gone. Each jar the reply names is matched, by
+its socket, to the token and the mark this machine keeps (`jar::remote::kept`), so a host's
+word alone opens nothing. The mark also keeps the tab's id, its command and its directory
+as they were sent, and those are what an opened tab has: `^a R` goes by them later, and
+would else run what the host said. One that is opened is taken back and never started
+(`Why::Found`), whatever its tab's mark names by then. One that proves to be another spyc's
+is ended by no close of the tab here.
+
+A jar with no owner isn't always free: a session that disconnected the host, or lost it,
+still has a tab waiting for it. So the last save of each other session running here is
+read too (`project_move::others`), and a jar one of them names is asked of that session.
 
 A start whose tab goes gives up the `ssh` it waits for at once (`src/remote/given_up.rs`):
 a script's, its own child, is ended, and says no more of the host than a lost answer does.
