@@ -320,8 +320,9 @@ impl PromptKind {
 
 impl App {
     /// Close the prompt without dispatching. Restores search cursor,
-    /// clears Tab-applied filters.
+    /// clears Tab-applied filters and leaves the history at its end.
     pub fn cancel_prompt(&mut self) {
+        self.history_for_prompt().reset_nav();
         let Mode::Prompting(p) = std::mem::replace(&mut self.state.mode, Mode::Normal) else {
             return;
         };

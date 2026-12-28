@@ -186,7 +186,7 @@ impl App {
         }
     }
 
-    const fn history_for_prompt(&mut self) -> &mut History {
+    pub(in crate::app) const fn history_for_prompt(&mut self) -> &mut History {
         let kind = match &self.state.mode {
             Mode::Prompting(p) => Some(&p.kind),
             Mode::Normal => None,
@@ -220,7 +220,6 @@ impl App {
         // vi muscle memory. Distinct from Esc only in keystroke,
         // identical in effect.
         if matches!(key.code, KeyCode::Char('c')) && key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.history_for_prompt().reset_nav();
             self.cancel_prompt();
             return Vec::new();
         }
@@ -341,10 +340,7 @@ impl App {
                 // Prompt submission is infallible (update wraps it in Ok).
                 return self.update(UiMsg::Prompt(p)).unwrap_or_default();
             }
-            EditResult::Cancel => {
-                self.history_for_prompt().reset_nav();
-                self.cancel_prompt();
-            }
+            EditResult::Cancel => self.cancel_prompt(),
             EditResult::HistoryPrev => {
                 // Path prompts (copy/move/mkdir) have a vi editor but
                 // share the shell-command history slot, which has
@@ -378,6 +374,9 @@ impl App {
                     return Vec::new();
                 }
                 let hist = self.history_for_prompt();
+                if !hist.is_browsing() {
+                    return Vec::new();
+                }
                 let replacement = match hist.next() {
                     Some(entry) => entry.to_string(),
                     None => hist.stashed().to_string(),

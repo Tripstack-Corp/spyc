@@ -111,6 +111,12 @@ impl History {
         }
     }
 
+    /// Whether an entry is shown, rather than what the user types. Only then is
+    /// there a stashed text.
+    pub const fn is_browsing(&self) -> bool {
+        self.nav.is_some()
+    }
+
     /// The stashed text from before the user started browsing.
     pub fn stashed(&self) -> &str {
         &self.stashed
