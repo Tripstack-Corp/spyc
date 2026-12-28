@@ -69,11 +69,32 @@ fn asked(on: &mut Loop) -> Option<String> {
     question(on)
 }
 
-/// A frame shows what is up, and the user presses `code`.
-fn answer(on: &mut Loop, code: KeyCode) {
+/// A frame shows what is up.
+fn seen(on: &mut Loop) {
     on.app.note_frame_drawn(on.app.runtime.inputs_handled);
-    on.app.runtime.inputs_handled += 1;
+}
+
+/// The next time at which the question takes keys it left out until then has come.
+/// Whether there was one.
+fn a_wait_ends(_on: &mut Loop) -> bool {
+    false
+}
+
+/// A frame shows what is up, and the user presses `code` when they have read it.
+fn answer(on: &mut Loop, code: KeyCode) {
+    seen(on);
+    while a_wait_ends(on) {}
     on.press(code);
+}
+
+/// Take the end of the copy's count, or of the copy, which is there: no later pass is
+/// needed for what it leads to.
+fn counted(on: &mut Loop) {
+    let results = &mut on.app.runtime.file_results;
+    crate::patience::until("the count's end", Duration::from_millis(1), || {
+        results.any(|(_, outcome)| !outcome.changes_nothing())
+    });
+    on.pass();
 }
 
 /// Take what lands until something is said of it.
@@ -412,6 +433,16 @@ fn a_question_waits_for_the_prompt_that_is_open() {
     });
 }
 
+/// Wait for the worker's end, whatever it is. Whether it is of a copy that wasn't begun.
+fn ends_not_begun(on: &mut Loop) -> bool {
+    let results = &mut on.app.runtime.file_results;
+    let not_begun = |outcome: &FileOutcome| matches!(outcome, FileOutcome::NotBegun);
+    crate::patience::until("the worker's end", Duration::from_millis(1), || {
+        results.any(|(_, outcome)| not_begun(outcome) || !outcome.changes_nothing())
+    });
+    results.any(|(_, outcome)| not_begun(outcome))
+}
+
 /// The count runs on a worker, and shows once it is slow. `Esc` or `^c` ends it at once,
 /// though the disk doesn't answer, and what it finds later changes nothing.
 #[test]
@@ -441,10 +472,7 @@ fn a_slow_count_shows_and_is_stopped() {
             assert_eq!(picks, [on.here.join("notes")]);
 
             slow.let_go();
-            let results = &mut on.app.runtime.file_results;
-            crate::patience::until("the worker's end", Duration::from_millis(1), || {
-                results.any(|(_, outcome)| matches!(outcome, FileOutcome::NotBegun))
-            });
+            assert!(ends_not_begun(on), "it went on");
             on.pass();
             assert_eq!(question(on), None);
             assert_eq!(all_in(&to), before);
@@ -543,6 +571,263 @@ fn a_yes_for_a_member_isnt_one_for_another_since() {
     });
 }
 
+/// A chord half typed as the copy begins, as it counts, or once it has: it is dropped with
+/// its popup and its timer, and the question comes up at once.
+#[test]
+fn a_half_typed_chord_never_holds_the_question_back() {
+    for picked in [false, true] {
+        for when in ["before", "during", "after"] {
+            for chord in ["y", "d", "3", " "] {
+                with_loop(|on| {
+                    let to = two_of_one_name(on);
+                    if picked {
+                        on.keys("t");
+                    }
+                    let notes = on.here.join("notes");
+                    let slow = ReadWatch::holding(&notes);
+                    if when == "before" {
+                        on.keys(chord);
+                        let paths = vec![notes];
+                        on.run(vec![Effect::FileOp(crate::app::file_ops::FileOp::Copy {
+                            paths,
+                            dest: to,
+                        })]);
+                    } else {
+                        on.keys("c../to\n");
+                    }
+                    slow.until_held();
+                    if when == "during" {
+                        on.keys(chord);
+                    }
+                    slow.let_go();
+                    let results = &mut on.app.runtime.file_results;
+                    crate::patience::until("the count's end", Duration::from_millis(1), || {
+                        results.any(|(_, outcome)| matches!(outcome, FileOutcome::Asks(_)))
+                    });
+                    if when == "after" {
+                        on.keys(chord);
+                    }
+                    if let Some(due) = on.app.view.chord_hint_due {
+                        on.app.settle_chord_hint(due, &mut on.ctx);
+                        assert!(on.app.view.chord_hint.is_some(), "premise: its popup");
+                    }
+                    on.pass();
+                    let how = format!("{chord:?} {when}, picked: {picked}");
+                    assert!(question(on).is_some(), "{how}: no question");
+                    let view = &on.app.view;
+                    assert!(view.chord_hint.is_none() && view.chord_hint_due.is_none());
+                    assert_eq!(on.app.state.resolver.pending_display(), None, "{how}");
+                });
+            }
+        }
+    }
+}
+
+/// `yy` with the question between its keys, before a frame shows it or just after. The
+/// second `y` was meant for the yank, and the one the user types next is their answer.
+#[test]
+fn the_second_key_of_a_chord_dropped_for_the_question_is_no_answer() {
+    for picked in [false, true] {
+        for shown in [false, true] {
+            for code in [KeyCode::Char('y'), KeyCode::Char('n'), KeyCode::Esc] {
+                with_loop(|on| {
+                    let to = two_of_one_name(on);
+                    if picked {
+                        on.keys("t");
+                    }
+                    let before = all_in(&to);
+                    let slow = ReadWatch::holding(&on.here.join("notes"));
+                    on.keys("c../to\n");
+                    slow.until_held();
+                    on.keys("y");
+                    slow.let_go();
+                    counted(on);
+                    if shown {
+                        seen(on);
+                    }
+                    on.press(code);
+                    let how = format!("{code:?}, shown: {shown}, picked: {picked}");
+                    assert!(question(on).is_some(), "{how}: it was answered");
+                    assert_eq!(all_in(&to), before, "{how}");
+                    answer(on, KeyCode::Char('y'));
+                    assert_eq!(question(on), None, "{how}");
+                    said(on);
+                    assert_eq!(read(to.join("notes/a.txt")), "new a", "{how}");
+                });
+            }
+        }
+    }
+}
+
+/// `y` held down, its repeats going on long after the half second in which no key answers.
+/// The question comes up in the middle of a chord or between two.
+#[test]
+fn a_key_held_down_never_answers() {
+    for ahead in ["y", "yy"] {
+        with_loop(|on| {
+            let to = two_of_one_name(on);
+            let before = all_in(&to);
+            let slow = ReadWatch::holding(&on.here.join("notes"));
+            on.keys("c../to\n");
+            slow.until_held();
+            on.keys(ahead);
+            slow.let_go();
+            counted(on);
+            seen(on);
+            for n in 0..4 {
+                on.keys("yyyyy");
+                assert!(question(on).is_some(), "{ahead}, {n}: it was answered");
+                // The half second is over first, then the wait for the next repeat.
+                if n == 0 && ahead == "y" {
+                    a_wait_ends(on);
+                }
+            }
+            while a_wait_ends(on) {}
+            let repeat = crossterm::event::KeyEventKind::Repeat;
+            let none = KeyModifiers::NONE;
+            on.send(Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Char('y'),
+                none,
+                repeat,
+            )));
+            assert!(question(on).is_some(), "the terminal calls it a repeat");
+            assert_eq!(all_in(&to), before);
+            answer(on, KeyCode::Char('y'));
+            assert_eq!(question(on), None);
+        });
+    }
+}
+
+/// A paste that has a `y` in it, in the middle of a chord and with the question up.
+#[test]
+fn a_paste_is_no_answer() {
+    with_loop(|on| {
+        let to = two_of_one_name(on);
+        let before = all_in(&to);
+        let slow = ReadWatch::holding(&on.here.join("notes"));
+        on.keys("c../to\n");
+        slow.until_held();
+        on.keys("y");
+        on.send(Event::Paste("y\ny".into()));
+        slow.let_go();
+        counted(on);
+        for shown in [false, true] {
+            if shown {
+                seen(on);
+            }
+            on.send(Event::Paste("y\ny".into()));
+            assert!(question(on).is_some(), "shown: {shown}: it was answered");
+        }
+        while a_wait_ends(on) {}
+        on.send(Event::Paste("y".into()));
+        assert!(question(on).is_some());
+        assert_eq!(all_in(&to), before);
+        answer(on, KeyCode::Char('y'));
+        assert_eq!(question(on), None);
+    });
+}
+
+/// `^a` typed in the pane: the pane keeps the screen, chord or not.
+#[test]
+fn a_question_waits_for_the_keys_to_leave_the_pane() {
+    with_loop(|on| {
+        two_of_one_name(on);
+        let here = on.here.clone();
+        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        on.app.state.active_project_mut().focus = crate::app::state::Focus::FileList;
+        on.keys("c../to\n");
+        on.app.state.active_project_mut().focus = crate::app::state::Focus::Pane;
+        on.app.snapshot_pane_routing();
+        on.ctrl('a');
+        assert!(on.app.state.resolver.is_pending(), "premise: a chord");
+        counted(on);
+        assert_eq!(question(on), None, "it asked over the pane");
+        assert!(on.app.state.resolver.is_pending(), "its chord was dropped");
+        on.app.state.resolver.cancel();
+        on.app.state.active_project_mut().focus = crate::app::state::Focus::FileList;
+        on.pass();
+        assert!(question(on).is_some());
+    });
+}
+
+/// The place in the question is where the copy goes, with no `..` in it. The one after a
+/// link is the folder above where the link leads.
+#[test]
+fn the_question_names_the_place_without_dots() {
+    with_loop(|on| {
+        let other = on.other();
+        write(&other.join("z.txt"), "old z");
+        write(&other.join("deep/x.txt"), "x");
+        std::os::unix::fs::symlink(other.join("deep"), on.here.join("link")).unwrap();
+        on.app.state.refresh_listing();
+        for to in ["../other", "link/..", "./sub/../../other/."] {
+            let z = on.here.join("z.txt");
+            on.on(&z);
+            on.keys(&format!("c{to}\n"));
+            let asks = asked(on);
+            assert_asks(asks.as_deref(), &["other? z.txt there would be replaced"]);
+            assert!(!asks.unwrap().contains(".."), "{to}");
+            answer(on, KeyCode::Char('n'));
+            on.app.state.flash = None;
+        }
+    });
+}
+
+/// `M` of an open archive over a file: only the move closes it, and a no leaves it open.
+#[test]
+fn an_archive_is_closed_only_by_its_move() {
+    for there in [true, false] {
+        with_loop(|on| {
+            let zip = open_zip(on);
+            let here = on.here.clone();
+            on.app.state.chdir(&here).unwrap();
+            let at = on.other().join("pkg.zip");
+            on.on(&zip);
+            let open = |on: &Loop| on.app.state.mounts.get(&zip).is_some();
+            if there {
+                write(&at, "old");
+                on.keys("M../other\n");
+                assert_asks(asked(on).as_deref(), &["pkg.zip there would be replaced"]);
+                assert!(open(on), "closed before it asked");
+                answer(on, KeyCode::Char('n'));
+                assert!(open(on), "a no closed it");
+                assert_eq!(read(&at), "old");
+                on.app.state.flash = None;
+            }
+            on.keys("M../other\n");
+            assert_eq!(asked(on).is_some(), there, "{:?}", on.said());
+            if there {
+                answer(on, KeyCode::Char('y'));
+                said(on);
+            }
+            assert!(!open(on), "it is still open");
+            assert!(!zip.exists(), "{:?}", on.said());
+            assert!(std::fs::metadata(&at).unwrap().len() > 3);
+        });
+    }
+}
+
+/// The user goes to another project before an open archive's move has counted: it is
+/// moved, and closed, in its own.
+#[test]
+fn an_archives_move_goes_on_in_its_own_project() {
+    with_loop(|on| {
+        let zip = open_zip(on);
+        let here = on.here.clone();
+        on.app.state.chdir(&here).unwrap();
+        let elsewhere = on.app.add_test_project(&on.other());
+        on.on(&zip);
+        on.keys("M../other\n");
+        on.app.switch_project(elsewhere);
+        crate::patience::until("the move", Duration::from_millis(2), || {
+            on.pass();
+            on.said().contains("moved 1 item")
+        });
+        assert!(!zip.exists() && on.other().join("pkg.zip").exists());
+        assert!(on.app.state.mounts.get(&zip).is_none(), "still open");
+    });
+}
+
 /// spyc ends as it counts: that is a no, though the count ends first.
 #[test]
 fn a_count_under_way_as_spyc_ends_copies_nothing() {
@@ -558,10 +843,7 @@ fn a_count_under_way_as_spyc_ends_copies_nothing() {
         slow.until_held();
         on.app.end_loop(&Ok(()));
         slow.let_go();
-        let results = &mut on.app.runtime.file_results;
-        crate::patience::until("the worker's end", Duration::from_millis(1), || {
-            results.any(|(_, outcome)| matches!(outcome, FileOutcome::NotBegun))
-        });
+        assert!(ends_not_begun(on), "it went on");
         assert!(!to.join("notes/a.txt").exists());
     });
 }
