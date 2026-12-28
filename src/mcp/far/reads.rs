@@ -191,7 +191,13 @@ pub(super) fn look(name: &str, read: &Read<'_>, reading: Arc<Reading>) -> Result
             let limit = read.limit(200, 5000);
             let lines = crate::fs::grep::Lines::AsFiled;
             let mut found = timed(name, reading, move || {
-                crate::fs::grep::search_to_vec_in(&root, &pattern, lines, limit, GitFolders::KeptBack)
+                crate::fs::grep::search_to_vec_in(
+                    &root,
+                    &pattern,
+                    lines,
+                    limit,
+                    GitFolders::KeptBack,
+                )
             })?
             .map_err(|why| pathless(name, &why))?;
             found.retain(|hit| hit.path.is_relative());
