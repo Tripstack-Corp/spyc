@@ -1832,6 +1832,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/remote_hosts.rs",
+        "lock",
+        "the empty file two spycs that change the hosts at once take turns by: it says nothing",
+    ),
+    (
+        "src/state/remote_hosts.rs",
         "write",
         "the hosts added in spyc: how ssh reaches each, and nothing of what runs there",
     ),
