@@ -54,7 +54,7 @@ impl Find {
     }
 }
 
-/// The most that is looked through on the loop: for a key, some 10 ms of work,
+/// The most that is looked through on the loop: for a key, some 20 ms of work,
 /// and for each part of a file being read. A byte looked through counts as one
 /// and a record taken apart as [`RECORD`]. A worker does the rest.
 const FOR_A_KEY: usize = 16 * 1024 * 1024;
