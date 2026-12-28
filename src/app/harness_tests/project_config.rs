@@ -742,6 +742,26 @@ fn a_reload_skips_an_unknown_key_and_applies_the_rest() {
     });
 }
 
+/// **A reload of a file with a `keymap` line that doesn't parse** (#2782) puts the rest
+/// in force, the lines beside it too, and the flash names the file and the line.
+#[test]
+fn a_reload_skips_a_bad_keymap_line_and_applies_the_rest() {
+    with_three(|t| {
+        with_config(t, |t, _config| {
+            let rc = "keymap = [\"map z no_such_action\", \"map y quit\"]\n\
+                      [pager]\ntab_width = 2\n";
+            std::fs::write(t.home.join(".spycrc.toml"), rc).unwrap();
+            let app = &mut t.app;
+            app.reload_config();
+            let config = &app.state.active_project().config;
+            assert_eq!(config.pager.tab_width, 2, "{:?}", app.flash_text());
+            assert_eq!(config.bindings.len(), 1);
+            let flash = app.flash_text().unwrap_or_default().to_owned();
+            assert!(flash.starts_with("config: ~/.spycrc.toml:1: "), "{flash}");
+        });
+    });
+}
+
 /// **A reload skips a repo rc that can't load** (#827): the user's own
 /// `~/.spycrc.toml` stays in force for the project, and the flash says the repo
 /// rc was skipped, rather than a `config error` and the old config.
