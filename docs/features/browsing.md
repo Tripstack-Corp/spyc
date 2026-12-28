@@ -241,8 +241,8 @@ same folder as many that don't answer.
 
 You can type on before the list is there: what you type after `W l` goes to it, so
 `W l 2 Enter` takes you to the worktree updated last. When not every time was in as the list
-opened, `Enter` opens nothing yet. The cursor goes to that row, and a second `Enter`
-opens it. `Esc` before the list is there gives it up.
+opened, a number begun before then opens nothing yet. The cursor goes to its row, and a
+second `Enter` opens it. `Esc` before the list is there gives it up.
 
 An agent can do this too. It can make a worktree, open it in `b`, work there and remove it,
 while `a` stays on your main branch ([Worktree tools](agents.md)).

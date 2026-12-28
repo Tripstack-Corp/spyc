@@ -237,6 +237,7 @@ impl App {
     ) -> Option<Vec<Effect>> {
         self.view.project().worktree_list.as_ref()?;
         self.picker_in_view(PickerKind::Worktrees).then_some(())?;
+        self.no_number_ahead();
         if let KeyCode::Char(c @ '1'..='9') = key.code {
             active_pager_mut!(self)?.jump_buf = Some(c.to_string());
             return Some(Vec::new());

@@ -190,6 +190,18 @@ impl LastTimes {
     }
 }
 
+/// What a list was given that was typed before it was drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ahead {
+    Nothing,
+    /// It is being given it.
+    Keys,
+    /// The last of it began a number that hasn't ended.
+    Number,
+    /// It would have opened a row nobody had seen, and what followed is dropped.
+    Refused,
+}
+
 /// An open `W l`'s rows, which its pager shows and picks from.
 pub(super) struct WorktreeList {
     seq: u64,
@@ -201,10 +213,7 @@ pub(super) struct WorktreeList {
     tz: jiff::tz::TimeZone,
     /// Every time is in, or waits on a disk that doesn't answer.
     settled: bool,
-    /// The keys it is given were typed before it was drawn.
-    typed_ahead: bool,
-    /// One of those keys would have opened a row nobody had seen.
-    refused: bool,
+    ahead: Ahead,
     /// Its walks, which end with it.
     dating: Option<Wanted>,
 }
@@ -225,8 +234,7 @@ impl WorktreeList {
             now,
             tz,
             settled: false,
-            typed_ahead: false,
-            refused: false,
+            ahead: Ahead::Nothing,
             dating: None,
         }
     }
@@ -270,12 +278,16 @@ impl WorktreeList {
         main_then_newest(&mut self.rows);
     }
 
-    /// Whether `Enter` may not open a row: it was typed before the list was
-    /// drawn, for an order that isn't sure to be the one it has. What is typed
+    /// Whether `Enter` may not open a row: it, or the number it ends, was typed
+    /// before the list was drawn, for an order that isn't sure to be the one it has. What is typed
     /// after it is then for a folder that doesn't open.
     pub(super) fn refuses_a_pick(&mut self) -> bool {
-        self.refused |= self.typed_ahead && !self.is_sure();
-        self.refused
+        let blind = matches!(self.ahead, Ahead::Keys | Ahead::Number);
+        let refused = blind && !self.is_sure();
+        if refused {
+            self.ahead = Ahead::Refused;
+        }
+        refused
     }
 
     /// The trees to walk, from the top.
@@ -716,7 +728,9 @@ impl App {
             self.say_column_moved();
             return true;
         }
-        list.typed_ahead = !coming.typed.is_empty();
+        if !coming.typed.is_empty() {
+            list.ahead = Ahead::Keys;
+        }
         self.open_worktree_list(list);
         if !coming.typed.is_empty() {
             self.state.folders.typed_ahead = Some(TypedAhead {
@@ -811,16 +825,29 @@ impl App {
 
     /// What was typed before the list was drawn has been given to it.
     pub(super) fn worktrees_have_been_typed_at(&mut self) {
-        if let Some(list) = &mut self.view.project_mut().worktree_list {
-            list.typed_ahead = false;
-            list.refused = false;
+        let project = self.view.project_mut();
+        let number = pager_of_the_list(project).is_some_and(|view| view.jump_buf.is_some());
+        if let Some(list) = &mut project.worktree_list {
+            list.ahead = if number && list.ahead == Ahead::Keys {
+                Ahead::Number
+            } else {
+                Ahead::Nothing
+            };
+        }
+    }
+
+    /// A key came to the list with no number under way: one typed ahead ended.
+    pub(super) fn no_number_ahead(&mut self) {
+        let list = self.view.project_mut().worktree_list.as_mut();
+        if let Some(list) = list.filter(|list| list.ahead == Ahead::Number) {
+            list.ahead = Ahead::Nothing;
         }
     }
 
     /// Whether the list refused a key typed ahead, so that the rest is dropped.
     pub(super) fn worktrees_refused(&self) -> bool {
         let list = self.view.project().worktree_list.as_ref();
-        list.is_some_and(|list| list.refused)
+        list.is_some_and(|list| list.ahead == Ahead::Refused)
     }
 }
 
