@@ -116,8 +116,11 @@ impl Spyc {
         }
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).expect("a directory for ssh");
+        // Beside it and then in its place: a spyc that an earlier one started may be
+        // running it, and a program that runs can't be written over.
+        let next = bin.join("ssh.next");
         fork_lock::write_program(
-            bin.join("ssh"),
+            &next,
             format!(
                 "#!/bin/sh\n{before}\nexec '{}' {} \"$@\"\n",
                 client.program.display(),
@@ -130,6 +133,7 @@ impl Spyc {
             ),
         )
         .expect("ssh as the harness runs it");
+        std::fs::rename(&next, bin.join("ssh")).expect("ssh in its place");
         let pair = openpty_unforked(PtySize {
             rows: 30,
             cols: 200,
