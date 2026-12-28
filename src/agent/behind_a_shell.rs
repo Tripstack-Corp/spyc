@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_prompt_is_seen_wherever_the_command_line_starts_the_agent() {
-        for command in [
+        let missed: Vec<_> = [
             r#"cd api && claude "fix it""#,
             "cd api; exec /opt/bin/claude 'fix it'",
             r#"cd api && FOO=1 claude "fix it" || true"#,
@@ -171,14 +171,38 @@ mod tests {
             "> out claude fix",
             "cat notes | xargs claude",
             "cd api && claude $NOTES",
-        ] {
-            assert!(gives_an_agent_a_prompt(command), "{command}");
-        }
+            "$SHELL -lc 'claude fix'",
+            "exec ${SHELL:-/bin/sh} -c 'claude fix'",
+            "sh -c '$AGENT fix'",
+            "sh -c \"$SCRIPT\"",
+            "cd api && $(which claude) fix",
+            "eval 'claude /init'",
+            "eval 'claude fix/it'",
+            "eval 'cd /api &&' claude fix",
+            "sh -c 'exec \"$@\"' _ claude \"don't stop\"",
+            "sh -c 'exec ${0} ${1}' claude fix",
+            "sh -c '$1 fix' _ claude",
+            "sh -c 'shift; \"$@\"' _ api claude fix",
+            "sh -c 'set -- claude \"$@\"; \"$@\"' _ fix",
+            "sh -c 'eval \"$*\"' _ claude fix",
+            "xargs -a notes sh -c 'claude \"$@\"' _",
+            "sh -c \"cd api # don't wait\nclaude fix\"",
+            "sh -c \"cat <<-'END' # don't\n\tdon't\n\tEND\nclaude fix\"",
+            "sh -c \"cat <<A <<B\ndon't\nA\nit's\nB\nclaude fix\"",
+            "sh <<EOF\nclaude fix\nEOF",
+            "cat <<EOF | sh\nclaude fix\nEOF",
+            "cat > run <<EOF\nclaude fix\nEOF\nsh run",
+            "cat <<EOF\nno end\nclaude fix",
+        ]
+        .into_iter()
+        .filter(|command| !gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
     }
 
     #[test]
     fn a_command_with_no_agent_or_no_prompt_gives_none() {
-        for command in [
+        let held: Vec<_> = [
             "",
             "zsh",
             "cat",
@@ -197,9 +221,51 @@ mod tests {
             "true || claude",
             "sh claude.sh",
             "claude-notes fix",
-        ] {
-            assert!(!gives_an_agent_a_prompt(command), "{command}");
-        }
+            "$SHELL",
+            "exec ${SHELL:-/bin/sh} -l",
+            "$SHELL -c 'claude'",
+            "$EDITOR claude notes.md",
+            "$HOME/bin/serve claude fix",
+            "$(brew --prefix)/bin/serve claude fix",
+            "eval \"$(ssh-agent -s)\"; claude",
+            "sh -c 'exec \"$@\"' _ grep claude notes.md",
+            "sh -c 'exec \"$0\" \"$@\"' claude",
+            "sh -c \"echo $# # claude, don't\ntrue\"",
+            "cat <<< 'claude fix'",
+            "echo $((1 << 2))",
+        ]
+        .into_iter()
+        .filter(|command| gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(held.is_empty(), "{held:#?}");
+    }
+
+    /// Commands a person may well run, none of which sends a prompt.
+    #[test]
+    fn a_command_that_sends_nothing_is_not_held() {
+        let held: Vec<_> = [
+            "grep claude x | sh",
+            "grep -r claude . | less",
+            "tail -f claude.log | grep fix",
+            "sh -c 'tail -f claude.log'",
+            "watch -n 5 'pgrep claude'",
+            "sh -c 'echo claude fix | cat'",
+            "sh -c 'while true; do date; sleep 5; done'",
+            "sh -c 'cat <<EOF\nclaude fix it\nEOF'",
+            "sh -c 'which claude && claude --version'",
+            "sh -c 'claude mcp list'",
+            "sh -c 'exec claude --resume'",
+            "sh -c 'exec claude --continue'",
+            "sh -c 'exec claude 2>/tmp/err'",
+            "env FOO=1 claude",
+            "caffeinate -i claude",
+            "sh -c 'claude; exec zsh'",
+            "sh -c 'claude || true'",
+        ]
+        .into_iter()
+        .filter(|command| super::command_gives_a_prompt(command))
+        .collect();
+        assert!(held.is_empty(), "{held:#?}");
     }
 
     /// Shells in shells end: past what is read, it may give one.
