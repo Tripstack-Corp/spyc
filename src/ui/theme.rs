@@ -23,6 +23,9 @@ pub const SPICE_HEAT: [(u8, u8, u8); 4] = [
     (0xFF, 0xC4, 0x36), // spark
 ];
 
+/// The mark of a tab or an agent on a production host ([`Theme::production`]).
+pub const PROD: &str = "PROD";
+
 /// Runtime colour theme. Every field corresponds to a named colour that can be
 /// overridden by the user's `.spycrc.toml` `[colors]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]

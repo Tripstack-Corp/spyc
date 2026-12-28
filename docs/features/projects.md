@@ -174,7 +174,8 @@ Each row has the agent's mark, its tab's name and where it is. Rows under **Noth
 new**, and rows that say `tab closed` or `ended`, have no mark. `web:2` is tab 2 of the
 project `web`, and with one project open you see `tab 2`. Then come how long it has been
 so, why, and the git branch it works on. An agent in a worktree other than the project's
-has that too: `feat/login in web-login`. In a narrow window the names are cut, then the
+has that too: `feat/login in web-login`. `PROD` before a name says that the tab is on a
+[production host](pane.md#production-hosts). In a narrow window the names are cut, then the
 worktree goes, then the branch. Last comes [what the agent says](#what-an-agent-says), if
 it has posted anything. It takes the room of the branch in a narrow window.
 

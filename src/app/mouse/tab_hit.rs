@@ -49,7 +49,7 @@ pub const HOST_CUT_OFF: &str = "disconnected";
 
 /// What stands before the number of a tab on a production host, never cropped. Where the
 /// bar has no room for every tab and its mark, the active tab alone keeps it.
-pub const PRODUCTION: &str = "PROD";
+pub const PRODUCTION: &str = crate::ui::theme::PROD;
 
 /// Fit every tab into `bar_width` display columns — the bar never overflows
 /// and never silently drops a tab.
