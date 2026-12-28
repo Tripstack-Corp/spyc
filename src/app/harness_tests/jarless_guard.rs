@@ -139,17 +139,6 @@ app::harness_tests::projects_reopen::a_reopened_project_is_no_longer_kept_as_clo
 app::harness_tests::projects_reopen::a_reopened_tab_whose_conversation_a_tab_here_is_in_starts_fresh
 app::harness_tests::projects_reopen::a_reopened_tab_whose_conversation_another_spyc_is_in_starts_fresh
 app::harness_tests::projects_reopen::reopened_tabs_whose_conversations_arent_known_start_fresh
-app::harness_tests::restore_prompts::a_command_with_options_and_no_prompt_starts_at_every_restore
-app::harness_tests::restore_prompts::a_restore_starts_an_agent_given_no_prompt
-app::harness_tests::restore_prompts::a_restore_with_no_known_conversation_sends_no_prompt_again
-app::harness_tests::restore_prompts::a_tab_held_for_its_prompt_is_saved_as_it_was
-app::harness_tests::restore_prompts::a_tab_whose_conversation_is_known_is_resumed_without_its_prompt
-app::harness_tests::restore_prompts::a_tab_whose_program_may_still_run_isnt_only_held_for_its_prompt
-app::harness_tests::restore_prompts::a_tab_whose_prompt_spyc_cant_leave_out_is_held
-app::harness_tests::restore_prompts::a_tab_whose_resume_spyc_cant_tell_is_held
-app::harness_tests::restore_prompts::a_wrapper_given_a_prompt_starts_as_written
-app::harness_tests::restore_prompts::an_agy_tab_whose_conversation_is_known_is_resumed_without_its_prompt
-app::harness_tests::restore_prompts::handed_over::an_ended_agents_tab_comes_back_ended_from_a_handover_alone
 app::harness_tests::saved_in_time::a_closed_terminal_gives_up_a_save_that_never_lands
 app::harness_tests::saved_in_time::a_closed_terminal_waits_for_the_autosave_in_flight
 app::harness_tests::saved_in_time::a_new_name_alone_is_saved
@@ -277,7 +266,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 256;
+const STILL_OUTSIDE: usize = 245;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
