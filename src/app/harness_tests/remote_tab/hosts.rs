@@ -232,6 +232,12 @@ fn a_program_no_tab_has_is_opened_in_one() {
         shows(&mut app, "typed after");
 
         leader_from_pane(&mut app, 'h');
+        picker_says(&mut app, "1 tab");
+        enter(&mut app);
+        picker_says(&mut app, "in a tab here");
+        // Back on the hosts, whose row counts what the host has now said.
+        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE))
+            .expect("q");
         let row = picker_says(&mut app, "1 tab");
         assert!(!row.contains("more running"), "{row}");
         enter(&mut app);
