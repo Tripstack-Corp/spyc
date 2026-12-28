@@ -328,6 +328,8 @@ fn a_restored_project_starts_its_tabs_with_its_variables() {
         saved["projects"][0]["env"] = serde_json::json!({ name: "back" });
         let mut manifest = crate::state::sessions::parse_manifest(saved).expect("parses");
         end_stand_ins(app, &mut manifest.projects[0].tabs);
+        // A restore reads the file again: one that differs is a newer save.
+        crate::state::sessions::save_session(&manifest).unwrap();
         let mut again = App::test_app_in_jars(dir.clone(), &tmp);
         again.restore_session(&manifest);
         again.land_starting_tabs();

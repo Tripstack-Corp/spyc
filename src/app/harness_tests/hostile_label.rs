@@ -381,6 +381,8 @@ fn a_restore_brings_the_label_back_as_given() {
                 .max_by_key(|m| m.epoch_secs)
                 .expect("saved");
             end_stand_ins(app, &mut newest.projects[0].tabs);
+            // A restore reads the file again: one that differs is a newer save.
+            crate::state::sessions::save_session(&newest).unwrap();
             let mut back = App::test_app_in_jars(dir.clone(), &tmp);
             back.restore_session(&newest);
             back.land_starting_tabs();

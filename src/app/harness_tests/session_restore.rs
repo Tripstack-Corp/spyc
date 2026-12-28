@@ -130,6 +130,8 @@ fn partial_restore_preserves_refused_metadata_on_save_and_second_restore() {
         assert!(text.contains("saved tab 1 (saved-0)"));
         assert!(text.contains("unsupported Codex option"));
         end_stand_ins(app, &mut first_save.projects[0].tabs);
+        // A restore reads the file again: one that differs is a newer save.
+        crate::state::sessions::save_session(&first_save).unwrap();
         let mut again = App::test_app_in_jars(dir, &tmp);
         again.restore_session(&first_save);
         again.land_starting_tabs();

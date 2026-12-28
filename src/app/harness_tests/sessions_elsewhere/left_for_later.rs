@@ -553,6 +553,8 @@ fn the_spyc_that_takes_the_session_on_holds_a_closed_projects_kept_jar() {
         // Nothing takes a tab back from a stand-in jar: the first spyc's ends.
         let tabs = session.projects.iter_mut().flat_map(|p| &mut p.tabs);
         super::super::jar_start::end_stand_ins(app, tabs);
+        // A restore reads the file again: one that differs is a newer save.
+        crate::state::sessions::save_session(&session).expect("save the session");
         let mut taker = App::test_app_in_jars(crate_root().to_path_buf(), tmp);
         let _ = taker.restore_session_judged(
             &session,
