@@ -78,37 +78,58 @@ pub(super) fn wrap_spans_to_width(
     if plain.is_empty() {
         return vec![Vec::new()];
     }
-    let ranges = word_wrap_ranges(&plain, max_w);
-    let mut rows = Vec::with_capacity(ranges.len());
-    let mut span_idx = 0usize;
-    let mut span_start = 0usize;
-    for (start, end) in ranges {
-        while span_idx < spans.len() && span_start + spans[span_idx].content.len() <= start {
-            span_start += spans[span_idx].content.len();
-            span_idx += 1;
+    // A row starts past the one before it, so the spans that end before it are
+    // passed over once, not again for each row.
+    let (mut first, mut before) = (0, 0);
+    word_wrap_ranges(&plain, max_w)
+        .into_iter()
+        .map(|(start, end)| {
+            while before + spans[first].content.len() <= start {
+                before += spans[first].content.len();
+                first += 1;
+            }
+            slice_spans(&spans[first..], start - before, end - before)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::{Color, Style};
+
+    /// The rows are what cutting all the spans anew for each row gives, at any
+    /// width, over spans of any length and characters of any width.
+    #[test]
+    fn a_cells_rows_are_as_cut_from_all_its_spans() {
+        let mut seed = 3_u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) % below as u64) as usize
+        };
+        let parts = [" ", "  ", "word", "a", "日本語", "e\u{301}", "👩\u{200d}👧", "-", ""];
+        let mut wrapped = 0;
+        for turn in 0..60 {
+            let spans: Vec<Span<'static>> = (0..next(40))
+                .map(|i| {
+                    let text: String = (0..next(6)).map(|_| parts[next(parts.len())]).collect();
+                    Span::styled(text, Style::default().fg(Color::Indexed(i as u8)))
+                })
+                .collect();
+            let plain: String = spans.iter().map(|s| s.content.as_ref()).collect();
+            if plain.is_empty() {
+                continue;
+            }
+            for width in 1..=200 {
+                let want: Vec<_> = word_wrap_ranges(&plain, width)
+                    .into_iter()
+                    .map(|(start, end)| slice_spans(&spans, start, end))
+                    .collect();
+                wrapped += usize::from(want.len() > 1);
+                let got = wrap_spans_to_width(&spans, width);
+                assert_eq!(got, want, "turn {turn} at {width}: {plain:?}");
+            }
         }
-        let mut row = Vec::new();
-        let mut idx = span_idx;
-        let mut pos = span_start;
-        while idx < spans.len() {
-            let span = &spans[idx];
-            let span_end = pos + span.content.len();
-            if pos >= end {
-                break;
-            }
-            let lo = floor_char_boundary(&span.content, start.saturating_sub(pos));
-            let hi = floor_char_boundary(&span.content, (end - pos).min(span.content.len()));
-            if hi > lo {
-                row.push(Span::styled(span.content[lo..hi].to_string(), span.style));
-            }
-            if span_end <= end {
-                pos = span_end;
-                idx += 1;
-            } else {
-                break;
-            }
-        }
-        rows.push(row);
+        assert!(wrapped > 1_000, "premise: {wrapped} of more than one row");
     }
-    rows
 }
