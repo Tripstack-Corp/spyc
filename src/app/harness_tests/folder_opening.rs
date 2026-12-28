@@ -125,6 +125,7 @@ impl Loop {
 /// with the column in `here` and its cursor on `sub`. The deletes ask.
 fn with_loop(test: impl FnOnce(&mut Loop)) {
     let tmp = tempfile::tempdir().unwrap();
+    let jars = super::jar_start::short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let (here, state_dir) = (root.join("here"), root.join("state"));
     let sub = here.join("sub");
@@ -140,7 +141,7 @@ fn with_loop(test: impl FnOnce(&mut Loop)) {
         std::fs::write(file, "text\n").unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(here.clone());
+        let mut app = App::test_app_in_jars(here.clone(), &jars);
         app.state.refresh_listing();
         let mut on = Loop {
             app,
@@ -163,6 +164,7 @@ fn with_loop(test: impl FnOnce(&mut Loop)) {
         };
         on.on(&sub);
         test(&mut on);
+        on.app.land_unlanded_capture();
     });
 }
 
@@ -355,7 +357,7 @@ fn a_worker_that_panics_lets_the_list_go() {
 fn the_pane_takes_keys_while_a_folder_opens() {
     with_loop(|on| {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.snapshot_pane_routing();
         let slow = ReadWatch::holding(&on.sub);
@@ -726,7 +728,7 @@ fn a_scripts_requests_wait_for_the_folder_it_opens() {
 fn the_old_folders_selection_is_not_sent_to_the_pane() {
     with_loop(|on| {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.snapshot_pane_routing();
         assert!(!on.app.send_selection_to_pane().is_empty(), "premise");

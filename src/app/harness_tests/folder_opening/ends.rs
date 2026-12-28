@@ -231,7 +231,7 @@ fn a_failed_jump_from_the_pane_leaves_a_user_who_went_to_the_other_column() {
         b_in_sub(on);
         focus_a(on);
         let (here, other) = (on.here.clone(), on.other());
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.state.active_project_mut().focus = Focus::Pane;
         let slow = ReadWatch::holding(&other);
         let lines = vec!["see ../other/o.txt".to_owned()];

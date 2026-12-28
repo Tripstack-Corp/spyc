@@ -332,7 +332,7 @@ fn an_agent_out_of_view_navigates_its_own_project() {
 fn a_jump_from_the_pane_that_finds_nothing_goes_back_to_it() {
     with_loop(|on| {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.state.active_project_mut().focus = Focus::Pane;
         let lines = vec!["nothing here".to_owned()];
         on.app.goto_file_navigate(lines, here.clone(), false);

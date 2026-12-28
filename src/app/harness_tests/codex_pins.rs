@@ -33,6 +33,17 @@ fn in_a_place(test: impl FnOnce(&Place)) {
     });
 }
 
+/// Run `test` in a place of its own with a spyc that runs its tabs in stand-in
+/// jars, as often as it asks for one.
+fn in_stand_ins(test: impl FnOnce(&Place, &dyn Fn() -> App)) {
+    let dir = short_dir();
+    crate::state::with_state_root(&dir.path().join("state"), || {
+        let place = Place::in_dir(dir.path());
+        let spyc = || App::test_app_in_jars(place.dir.clone(), &dir);
+        test(&place, &spyc);
+    });
+}
+
 /// Run `test` in a place of its own with a spyc that runs its tabs in jars,
 /// as often as it asks for one.
 pub(super) fn in_jars(test: impl FnOnce(&Place, &dyn Fn() -> App)) {
@@ -200,13 +211,15 @@ fn a_tab_left_alone_is_never_given_the_next_tabs() {
 /// The same after `^a R` of a tab whose conversation isn't known.
 #[test]
 fn a_restarted_tab_is_never_given_the_next_tabs() {
-    in_a_place(|place| {
+    in_stand_ins(|place, spyc| {
         let mine = place.an_old_conversation();
-        let mut app = App::test_app(place.dir.clone());
+        let mut app = spyc();
         place.open(&mut app, 1);
+        land(&mut app);
         // The loop's next pass.
         app.apply_codex_session_pins();
         app.restart_tab_now(0);
+        land(&mut app);
         app.apply_codex_session_pins();
         place.starts(2);
         another_second();
@@ -214,6 +227,7 @@ fn a_restarted_tab_is_never_given_the_next_tabs() {
         scan(&mut app);
         another_second();
         place.open(&mut app, 3);
+        land(&mut app);
         place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
         scan(&mut app);
         let want = [MINE, BESIDE].map(|id| Some(id.to_owned()));
@@ -247,14 +261,16 @@ fn a_tab_opened_by_hand_and_gone_back_is_saved_with_its_conversation() {
 /// no waiting tab's, which gets its own once that begins.
 #[test]
 fn a_review_in_a_known_tab_is_not_given_to_a_waiting_one() {
-    in_a_place(|place| {
-        let mut app = App::test_app(place.dir.clone());
+    in_stand_ins(|place, spyc| {
+        let mut app = spyc();
         place.open(&mut app, 1);
+        land(&mut app);
         another_second();
         place.conversation(MINE, &jiff::Timestamp::now().to_string());
         scan(&mut app);
         another_second();
         place.open(&mut app, 2);
+        land(&mut app);
         another_second();
         place.a_review(THIRD);
         scan(&mut app);
@@ -271,10 +287,11 @@ fn a_review_in_a_known_tab_is_not_given_to_a_waiting_one() {
 #[test]
 fn a_review_in_a_lone_tab_leaves_it_its_conversation() {
     for gone_back in [true, false] {
-        in_a_place(|place| {
+        in_stand_ins(|place, spyc| {
             let mine = place.an_old_conversation();
-            let mut app = App::test_app(place.dir.clone());
+            let mut app = spyc();
             place.open(&mut app, 1);
+            land(&mut app);
             another_second();
             place.a_review(THIRD);
             another_second();
@@ -295,7 +312,7 @@ fn a_review_in_a_lone_tab_leaves_it_its_conversation() {
 /// goes on in it: the copy's tab isn't given it, but does get its own.
 #[test]
 fn a_copys_tab_is_never_given_its_originals_conversation() {
-    in_a_place(|place| {
+    in_stand_ins(|place, spyc| {
         let mine = place.an_old_conversation();
         let mut original = session_of(&[SavedTab {
             agent_session_id: Some(MINE.into()),
@@ -304,8 +321,9 @@ fn a_copys_tab_is_never_given_its_originals_conversation() {
         let runs = std::os::unix::process::parent_id();
         original.pid = Some(runs);
         original.process_started = Some(super::manifest_v2::started_at(runs));
-        let mut app = App::test_app(place.dir.clone());
+        let mut app = spyc();
         app.restore_session(&original);
+        land(&mut app);
         let started = place.starts(1);
         assert!(!started[0].contains(MINE), "premise: a copy starts fresh");
         tabs(&mut app).active_info_mut().codex_home = Some(place.home.clone());
@@ -459,10 +477,11 @@ struct Desk<'a> {
 
 /// Run `test` at a desk whose first tabs were restored fresh at `0`.
 fn at_a_desk(restored: usize, test: impl FnOnce(&mut Desk)) {
-    in_a_place(|place| {
-        let mut app = App::test_app(place.dir.clone());
+    in_stand_ins(|place, spyc| {
+        let mut app = spyc();
         if restored > 0 {
             app.restore_session(&session_of(&vec![place.unknown(); restored]));
+            app.land_starting_tabs();
             place.starts(restored);
         }
         let zero = crate::sysinfo::epoch_secs() - 1_000;
@@ -483,6 +502,7 @@ impl Desk<'_> {
     fn open(&mut self, at: u64) {
         let count = self.place.starts(0).len() + 1;
         self.place.open(&mut self.app, count);
+        land(&mut self.app);
         tabs(&mut self.app).active_info_mut().spawn_epoch_secs = self.zero + at;
     }
 
@@ -726,7 +746,7 @@ fn a_codex_that_works_elsewhere_may_have_begun_it() {
         let elsewhere = desk.place.dir.join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         let command = format!("{} -C {}", desk.place.codex, desk.place.dir.display());
-        assert!(desk.app.open_pane_tab_in(&command, &elsewhere));
+        assert!(desk.app.open_landed_tab_in(&command, &elsewhere));
         desk.place.starts(1);
         let info = tabs(&mut desk.app).active_info_mut();
         info.spawn_epoch_secs = desk.zero;
