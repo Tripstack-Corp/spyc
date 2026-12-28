@@ -4,6 +4,7 @@
 use super::clicks::{click, drawn, listing, mouse};
 use super::*;
 use crate::app::file_ops::PagerDest;
+use crate::ui::pager::panel::TEXT_KEEPS;
 use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
 use std::path::{Path, PathBuf};
@@ -330,7 +331,7 @@ fn the_outline_is_as_wide_as_it_is_set() {
         mouse(app, MouseEventKind::Drag(MouseButton::Left), (5, y));
         mouse(app, MouseEventKind::Up(MouseButton::Left), (5, y));
         settle(app);
-        assert_eq!(edge(app).0 - 8, 60, "the text keeps 60 columns");
+        assert_eq!(edge(app).0 - 8, TEXT_KEEPS, "the text keeps its columns");
     });
 }
 
@@ -720,6 +721,7 @@ fn a_heading_that_wraps_is_one_heading() {
                 "    has room for"
             ]
         );
+        app.handle_resize(160, 30);
         press(app, ">>>>>>>>>>");
         assert_eq!(outline(app).len(), 4, "a row for each");
     });

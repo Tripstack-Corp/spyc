@@ -3,16 +3,17 @@ source: src/ui/pager/tests/panel.rs
 expression: "picture(&view, (100, 12))"
 ---
 ┌  guide.md   (23 lines)  ─────────────────────────────────────────────────────────────────────────┐
-│ 9 ### Tools you need and where they come from                       │ The guide                  │
-│10                                                                   │   Before you start         │
-│11 A few.                                                            │     Tools you need and     │
-│12                                                                   │       where they come from │
-│13 ###### As deep as it goes                                         │           As deep as it    │
-│14                                                                   │             goes           │
-│15 Deep.                                                             │   Café 漢 字  and `code`     │
-│16                                                                   │   A <U+202E>hidden<U+202C> │
-│17 ## Café 漢 字  and `code`                                           │     mark                   │
-│18                                                                   │                            │
+│ 9 ### Tools you need and where they come from                            │ The guide             │
+│10                                                                        │   Before you start    │
+│11 A few.                                                                 │     Tools you need and│
+│12                                                                        │       where they come │
+│13 ###### As deep as it goes                                              │       from            │
+│14                                                                        │           As deep as  │
+│15 Deep.                                                                  │             it goes   │
+│16                                                                        │   Café 漢 字  and `code`│
+│17 ## Café 漢 字  and `code`                                                │   A                   │
+│18                                                                        │     <U+202E>hidden<U+2│
 └───────────────────────────────────────────────────────────────────────────────────────────  57%  ┘
 cursor: row 3
 cursor: row 4
+cursor: row 5

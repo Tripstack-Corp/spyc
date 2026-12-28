@@ -171,9 +171,8 @@ What you change with `O`, `<`, `>` or the mouse holds for every file until you q
 start without the list, or with another width, see
 [`outline` and `outline_width`](../config/pager.md#the-outline-beside-a-markdown-file).
 
-The list takes 30% of the pager, less where the text would have under 60 columns with its line
-numbers. It shows only where it can have 24 columns beside those, so in a pager at least 86
-wide. A file without headings has none, and nor does the source that `m` shows. A folded section
+The list takes 30% of the pager, less where the text would have under 74 columns with its line
+numbers. It shows only in a pager at least 100 columns wide. A file without headings has none, and nor does the source that `m` shows. A folded section
 stays in the list, and `Enter` or a click on it unfolds what hides it.
 
 ### Fold a long page

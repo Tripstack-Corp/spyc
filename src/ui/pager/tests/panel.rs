@@ -180,8 +180,8 @@ fn a_wider_outline_shows_in_as_many_pagers() {
 /// in or past its number.
 #[test]
 fn a_long_heading_wraps() {
-    let view = page_of(LONG, 86);
-    let rows = listed(&view, (86, 40));
+    let view = page_of(LONG, 100);
+    let rows = listed(&view, (100, 40));
     let wide = "\u{6f22}\u{5b57}";
     let expected = [
         " The guide".to_string(),
@@ -204,7 +204,7 @@ fn a_long_heading_wraps() {
 #[test]
 fn nothing_of_a_heading_is_cut() {
     let solid = |text: &str| text.split_whitespace().collect::<String>();
-    for width in 86..240 {
+    for width in 100..240 {
         for text in [LONG, PAGE] {
             let view = page_of(text, width);
             let rows = listed(&view, (width, 60));
@@ -225,9 +225,9 @@ fn nothing_of_a_heading_is_cut() {
 /// of them is on that heading.
 #[test]
 fn all_rows_of_a_heading_are_its_own() {
-    let mut view = page_of(LONG, 86);
+    let mut view = page_of(LONG, 100);
     let entries = headings(&view).len();
-    let rows = listed(&view, (86, 40));
+    let rows = listed(&view, (100, 40));
     let on = |entry: usize| -> Vec<usize> {
         let spot = Some(Spot::Entry(entry));
         (0..rows.len()).filter(|y| rows[*y].spot == spot).collect()
@@ -248,7 +248,7 @@ fn all_rows_of_a_heading_are_its_own() {
     );
     assert_eq!(rows[listed_rows].spot, Some(Spot::Nothing));
     for entry in 0..entries {
-        let now = listed(&view, (86, 40));
+        let now = listed(&view, (100, 40));
         let marked: Vec<usize> = (0..now.len()).filter(|y| now[*y].marked).collect();
         assert_eq!(marked, on(entry), "heading {entry}");
         view.move_in_outline(1);
@@ -258,16 +258,16 @@ fn all_rows_of_a_heading_are_its_own() {
 /// The marked heading shows whole wherever it fits, else from its first row.
 #[test]
 fn the_whole_marked_heading_is_in_view() {
-    let all = listed(&page_of(LONG, 86), (86, 60));
-    let count = headings(&page_of(LONG, 86)).len();
+    let all = listed(&page_of(LONG, 100), (100, 60));
+    let count = headings(&page_of(LONG, 100)).len();
     for height in 3..20 {
-        let mut view = page_of(LONG, 86);
+        let mut view = page_of(LONG, 100);
         let down = (0..count).map(|entry| (entry, 1));
         let up = (0..count).rev().map(|entry| (entry, -1));
         for (entry, by) in down.chain(up) {
             let of_it = all.iter().filter(|r| r.spot == Some(Spot::Entry(entry)));
             let of_it: Vec<&str> = of_it.map(|row| row.text.as_str()).collect();
-            let rows = listed(&view, (86, height));
+            let rows = listed(&view, (100, height));
             let marked: Vec<&str> = rows
                 .iter()
                 .filter(|r| r.marked)
@@ -328,7 +328,7 @@ fn the_width_leaves_the_text_enough() {
     assert_eq!(look(None).width(least), Some(NARROWEST));
     assert_eq!(look(None).width(300), Some(45));
     assert_eq!(look(None).width(u16::MAX), Some(9830));
-    assert_eq!(look(Some(200)).width(120), Some(60));
+    assert_eq!(look(Some(200)).width(120), Some(120 - TEXT_KEEPS));
     assert_eq!(look(Some(1)).width(120), Some(NARROWEST));
     assert_eq!(Look::default().width(300), None, "closed");
 }

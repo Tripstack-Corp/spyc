@@ -26,8 +26,9 @@ pub use crate::ui::markdown::Heading as Entry;
 /// The narrowest the outline gets, its edge included.
 pub const NARROWEST: u16 = 24;
 
-/// The columns the text beside it keeps, its line numbers included.
-pub const TEXT_KEEPS: u16 = 60;
+/// The columns the text beside it keeps, its line numbers included: the outline
+/// shows from a pager of 100 columns up.
+pub const TEXT_KEEPS: u16 = 74;
 
 /// How wide the outline is where nothing says otherwise, in percent of the
 /// pager.

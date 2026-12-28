@@ -26,8 +26,8 @@ outline_width = 30              # how wide they are, in percent of the pager (5 
 - **`outline`** says whether a markdown file opens with its headings listed at the right. With
   `false`, press `O` in the pager to see them.
 - **`outline_width`** is how wide that list is, in percent of the pager. The text always keeps
-  60 columns, line numbers included: where the list would leave it less, the list gets
-  narrower, down to 24 columns. In a pager less than 86 columns wide it doesn't show, whatever
+  74 columns, line numbers included: where the list would leave it less, the list gets
+  narrower, down to 24 columns. In a pager less than 100 columns wide it doesn't show, whatever
   you set here.
 
 `O`, `<`, `>` and a drag of the list's edge change both for every file you open, until you

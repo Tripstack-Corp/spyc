@@ -3,28 +3,29 @@ source: src/ui/pager/tests/panel.rs
 expression: "picture(&view, (100, 24))"
 ---
 ┌  guide.md   (27 lines)  ─────────────────────────────────────────────────────────────────────────┐
-│ 5 ## 11. Where the jar keeps its files and why                      │ The guide                  │
-│ 6                                                                   │   11. Where the jar keeps  │
-│ 7 text                                                              │       its files and why    │
-│ 8                                                                   │     Tools you need and     │
-│ 9 ### Tools you need and where they come from                       │       where they come from │
-│10                                                                   │ Donaudampfschifffahrtsgesel│
-│11 text                                                              │   lschaft                  │
-│12                                                                   │ 漢 字 漢 字 漢 字 漢 字 漢 字 漢 字    │
-│13 # Donaudampfschifffahrtsgesellschaft                              │           Café 👨‍👩‍👧           │
-│14                                                                   │             ééééééééééééé  │
-│15 text                                                              │   3.1 The end of it, with a│
-│16                                                                   │       word more than there │
-│17 # 漢 字 漢 字 漢 字 漢 字 漢 字 漢 字                                         │       is room for          │
-│18                                                                   │                            │
-│19 text                                                              │                            │
-│20                                                                   │                            │
-│21 ###### Café 👨‍👩‍👧  ééééééééééééé                                      │                            │
-│22                                                                   │                            │
-│23 text                                                              │                            │
-│24                                                                   │                            │
-│25 ## 3.1 The end of it, with a word more than there is room for     │                            │
-│26                                                                   │                            │
+│ 5 ## 11. Where the jar keeps its files and why                           │ The guide             │
+│ 6                                                                        │   11. Where the jar   │
+│ 7 text                                                                   │       keeps its files │
+│ 8                                                                        │       and why         │
+│ 9 ### Tools you need and where they come from                            │     Tools you need and│
+│10                                                                        │       where they come │
+│11 text                                                                   │       from            │
+│12                                                                        │ Donaudampfschifffahrts│
+│13 # Donaudampfschifffahrtsgesellschaft                                   │   gesellschaft        │
+│14                                                                        │ 漢 字 漢 字 漢 字 漢 字 漢 字 漢 │
+│15 text                                                                   │   字                   │
+│16                                                                        │           Café 👨‍👩‍👧      │
+│17 # 漢 字 漢 字 漢 字 漢 字 漢 字 漢 字                                              │             éééééééééé│
+│18                                                                        │             ééé       │
+│19 text                                                                   │   3.1 The end of it,  │
+│20                                                                        │       with a word more│
+│21 ###### Café 👨‍👩‍👧  ééééééééééééé                                           │       than there is   │
+│22                                                                        │       room for        │
+│23 text                                                                   │                       │
+│24                                                                        │                       │
+│25 ## 3.1 The end of it, with a word more than there is room for          │                       │
+│26                                                                        │                       │
 └───────────────────────────────────────────────────────────────────────────────────────────  66%  ┘
 read: row 2
 read: row 3
+read: row 4

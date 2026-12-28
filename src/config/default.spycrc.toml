@@ -176,7 +176,7 @@
 # `outline` (default true): a markdown file opens with its headings
 # listed at the right. `O` shows and hides them.
 # `outline_width` (default 30, from 5 to 60): how wide that list is, in
-# percent of the pager. It leaves the text 60 columns, line numbers
+# percent of the pager. It leaves the text 74 columns, line numbers
 # included, and gets narrower for that, down to 24; with no room for both
 # the text is alone. A heading too long for the list wraps.
 [pager]
