@@ -192,7 +192,10 @@ fn a_program_no_tab_has_is_opened_in_one() {
         enter(&mut app);
         let row = picker_says(&mut app, "no tab has it");
         assert!(row.contains("rt-more"), "not named as its tab was: {row}");
-        assert!(app.runtime.project().pane_tabs.is_none(), "it was opened unasked");
+        assert!(
+            app.runtime.project().pane_tabs.is_none(),
+            "it was opened unasked"
+        );
         enter(&mut app);
         lands_jarred(&mut app);
         assert_eq!(scene.start(1), pid);

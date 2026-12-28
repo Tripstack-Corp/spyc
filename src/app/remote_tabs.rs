@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 
 use super::pane_tabs::TabSlot;
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
+use crate::pane::jar::remote::kept::Found;
 use crate::pane::jar::remote::{FarTab, HAS_ITS_PROMPT, Why};
 use crate::pane::tabs::strip_exit_suffix;
-use crate::state::sessions::{SavedProgramState, SavedTab};
+use crate::state::sessions::{SavedProgramState, SavedRemote, SavedTab};
 
 const USAGE: &str = "usage: :tab @<host> [command]";
 
@@ -72,6 +73,36 @@ impl App {
             self.autosave_now();
         }
         opened
+    }
+
+    /// Open a tab on what `host` said it runs, called `name` (`app::remote_hosts`):
+    /// taken back while it runs, and never started.
+    pub(super) fn open_far_program(&mut self, host: &str, found: &Found, name: &str) {
+        if !self.knows_host(host, true) {
+            return self.no_such_host(host);
+        }
+        let jar = &found.jar;
+        let mut info = TabInfo::new(&jar.command, Path::new(""));
+        if let Some(id) = &found.tab
+            && self.runtime.place_of_pane(id).is_none()
+        {
+            info.id.clone_from(id);
+        }
+        info.relabel(name);
+        let saved = SavedRemote {
+            host: host.to_string(),
+            instance: jar.instance.clone(),
+            socket: jar.socket.clone(),
+        };
+        let runs = SavedProgramState::Running;
+        let far = FarTab::from_saved(&info.id, &saved, Path::new(&jar.cwd), runs);
+        info.far = Some(self.far_tab(far));
+        if self.open_far(info, Why::TakenOver, TabSlot::Append) {
+            self.lists_host(host);
+            if self.state.session_id.is_some() {
+                self.autosave_now();
+            }
+        }
     }
 
     fn far_tab(&self, mut far: FarTab) -> FarTab {

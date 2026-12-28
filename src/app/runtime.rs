@@ -443,6 +443,8 @@ pub(super) struct Runtime {
     pub(super) remote_ended: Landing<(String, Option<String>)>,
     /// The remote hosts added in spyc, as last read (`state::remote_hosts`).
     pub(super) remote_added: crate::state::remote_hosts::Added,
+    /// What each connected host said it runs, for the picker in view.
+    pub(super) remote_programs: super::remote_hosts::programs::Heard,
     /// What each scope claim covers and where each open column is
     /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
     /// `apply_claim_looks`.
@@ -688,6 +690,7 @@ impl Runtime {
             board_places: super::agent_board::places::Places::default(),
             remote_ended: Landing::default(),
             remote_added: crate::state::remote_hosts::Added::new(),
+            remote_programs: super::remote_hosts::programs::Heard::default(),
             claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),

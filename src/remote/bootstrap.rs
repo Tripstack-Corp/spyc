@@ -94,6 +94,8 @@ pub struct Ready {
     pub jar: String,
     /// The SHA-256 `jar` must have to be run.
     pub jar_sha256: String,
+    /// The SHA-256 of the `spyc` beside it.
+    pub spyc_sha256: String,
     pub sockets: String,
     /// The far user's home, as its `$HOME` says it: empty when unset, and,
     /// as no script names it, no [`word`].
@@ -184,6 +186,7 @@ fn ready_host(
         entry: entry.clone(),
         jar: jar.clone(),
         jar_sha256: wanted.jar_sha256.clone(),
+        spyc_sha256: wanted.spyc_sha256.clone(),
         sockets: far.sockets.clone(),
         home: far.home.clone(),
         here: far.here.clone(),

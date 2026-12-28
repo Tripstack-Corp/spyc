@@ -711,7 +711,7 @@ const ANSWER: &str = "spyc-answers";
 
 /// What a far script said: all after its first [`ANSWER`] line. The whole
 /// output when there is none, for the failure to show.
-fn answer(out: &str) -> &str {
+pub(super) fn answer(out: &str) -> &str {
     let mut rest = out;
     while let Some((line, after)) = rest.split_once('\n') {
         if line == ANSWER {

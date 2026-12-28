@@ -302,6 +302,14 @@ it under the lock that ends the old one. So a tab's wait, a close and an agent's
 all refused, and only what the user asks for (`Hosts::ask_for`) takes the mark off. The
 picker's look at a host waits for no lock and asks no host.
 
+What else runs on a host is its own `spyc --jars-json`, run from the checked store entry
+(`remote::programs`) through the connection that is there. The picker asks each connected
+host once, on a worker each. The `ssh` is ended after 15 s or 1 MiB, and that is no answer:
+nothing concludes from it that a program has gone. Each jar the reply names is matched to the
+token and the mark this machine keeps (`jar::remote::kept`), so a host's word alone opens
+nothing and gives no tab another's id. One that is opened is taken back as a handed-over tab
+is (`Why::TakenOver`): never started.
+
 A start whose tab goes gives up the `ssh` it waits for at once (`src/remote/given_up.rs`):
 a script's, its own child, is ended, and says no more of the host than a lost answer does.
 A login is shared, so each who may use it is counted (`Wanting`): a tab that waits

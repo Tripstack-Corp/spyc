@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+pub(super) mod programs;
+
 use super::landing::spawn_worker;
 use super::remote_host::Work;
 use super::run::RunCtx;
@@ -28,9 +30,10 @@ use crate::pane::TabEntry;
 use crate::remote::{Failure, Standing, ssh};
 use crate::state::remote_hosts as kept;
 use crate::ui::pager::{PickerKind, pager_inner_area};
-use crate::ui::remote_hosts::{Board, More, Row, State};
+use crate::ui::remote_hosts::{Board, Row, State};
+use crate::ui::remote_programs::Programs;
 
-const TITLE: &str = "remote hosts — t tab, c connect, D disconnect, a add, x take off, q close";
+const TITLE: &str = "remote hosts — Enter what runs there, t tab, c connect, D disconnect, a add, x take off, q close";
 
 const USAGE: &str = "usage: :remote connect|disconnect|remove <host>, :remote add <host> \
                      [ssh alias] or :remote list";
@@ -387,6 +390,20 @@ impl App {
         })
     }
 
+    /// Every host the picker names, by name.
+    fn known_hosts(&self) -> BTreeSet<String> {
+        let project = self.state.active_project();
+        let tabs = self.runtime.every_tab_set();
+        let of_tabs = tabs.flat_map(|(_, tabs)| tabs.tabs());
+        let of_tabs = of_tabs.filter_map(|tab| Some(&tab.info.far.as_ref()?.host));
+        (project.config.remote.hosts.keys())
+            .chain(self.runtime.remote_added.keys())
+            .chain(&project.remote_hosts)
+            .chain(of_tabs)
+            .cloned()
+            .collect()
+    }
+
     /// The board at `now`, and when it next reads differently. A host that can't
     /// be looked at this moment keeps what `old` says of it.
     fn hosts_board(&self, old: Option<&Board>, now: Instant) -> (Board, Option<Instant>) {
@@ -394,16 +411,9 @@ impl App {
         let mut on = self.tabs_by_host();
         let named = &project.config.remote.hosts;
         let added = &self.runtime.remote_added;
-        let known: BTreeSet<&String> = named
-            .keys()
-            .chain(added.keys())
-            .chain(&project.remote_hosts)
-            .chain(on.keys())
-            .collect();
-        let known: Vec<String> = known.into_iter().cloned().collect();
         let mut next: Option<Instant> = None;
         let mut rows = Vec::new();
-        for host in known {
+        for host in self.known_hosts() {
             let on = on.remove(&host).unwrap_or_default();
             let stands = self.host_state(&host, on.waits, now);
             let stands = stands.unwrap_or_else(|| {
@@ -429,7 +439,7 @@ impl App {
                 system: stands.system,
                 tabs: on.here,
                 elsewhere: on.elsewhere,
-                more: More::Unasked,
+                more: self.more_on(&host),
                 host,
             });
         }
@@ -463,23 +473,35 @@ impl App {
     /// `Space h`: open the picker, the first of this project's hosts highlighted.
     pub(super) fn open_remote_hosts(&mut self) {
         self.clear_pending_pickers();
+        self.asks_hosts_anew();
+        self.show_remote_hosts(Instant::now());
+    }
+
+    fn show_remote_hosts(&mut self, now: Instant) {
         self.runtime.remote_added = kept::load();
         let mut view = Self::hosts_view(TITLE);
         view.picker = Some(PickerKind::Hosts);
         view.remote_hosts = Some(Board::default());
         self.set_pager(view);
-        self.refresh_hosts(Instant::now());
+        self.refresh_hosts(now);
     }
 
     /// Bring the picker in view up to date, and arm the wake for its next change;
     /// disarm it with none in view. Whether the frame changed.
     pub(super) fn settle_remote_hosts(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
+        self.settle_remote_programs();
         let (changed, next) = self.refresh_hosts(now);
         match next {
             Some(at) => ctx.scheduler.arm(Deadline::RemoteHosts, at),
             None => ctx.scheduler.disarm(Deadline::RemoteHosts),
         }
         changed
+    }
+
+    /// The picker redrawn from what is known, no host asked.
+    #[cfg(test)]
+    pub(super) fn settle_shown_hosts(&mut self) {
+        self.refresh_hosts(Instant::now());
     }
 
     /// The picker in view as its hosts are at `now`: whether that changed it, and
@@ -491,6 +513,10 @@ impl App {
         let Some(view) = self.view.project().pager.as_ref() else {
             return (false, None);
         };
+        if let Some(old) = view.remote_programs.as_ref() {
+            let host = old.host.clone();
+            return (self.refresh_programs(&host), None);
+        }
         let old = view.remote_hosts.as_ref();
         let (board, next) = self.hosts_board(old, now);
         let cursor = view.picker_cursor.unwrap_or(0);
@@ -514,6 +540,76 @@ impl App {
         (true, next)
     }
 
+    /// `Enter`: what runs on `host`, in the picker's place.
+    fn show_programs_on(&mut self, host: &str) {
+        let title = format!("programs on {} — Enter open in a tab, q back", shown(host));
+        let mut view = Self::hosts_view(&title);
+        view.picker = Some(PickerKind::Hosts);
+        view.remote_programs = Some(Programs::new(host.to_string(), Vec::new(), String::new()));
+        self.set_pager(view);
+        self.refresh_programs(host);
+    }
+
+    /// The list in view brought up to date with what runs on `host`, the
+    /// highlight staying on its program. Whether that changed it.
+    fn refresh_programs(&mut self, host: &str) -> bool {
+        let programs = self.programs_on(host);
+        let Some(view) = self.view.project().pager.as_ref() else {
+            return false;
+        };
+        let old = view.remote_programs.as_ref();
+        let cursor = view.picker_cursor.unwrap_or(0);
+        let on = old.and_then(|old| old.row_at(cursor));
+        let line = on.and_then(|row| programs.line_of(&row.socket));
+        let line = line.or_else(|| programs.row_at(0).map(|_| 0));
+        let lines = programs.lines(self.hosts_room(view), &self.view.theme);
+        if old == Some(&programs) && view.lines == lines && view.picker_cursor == line {
+            return false;
+        }
+        let viewport = view.last_viewport_h.get().max(1);
+        if let Some(view) = self.view.project_mut().pager.as_mut() {
+            view.lines = lines.into();
+            view.remote_programs = Some(programs);
+            view.picker_cursor = line;
+            view.find_matches_again();
+            view.clamp_state_to_lines();
+            view.picker_move(0, viewport);
+        }
+        true
+    }
+
+    /// The keys of what runs on a host. The rest fall through to the pager's.
+    fn handle_remote_programs(&mut self, key: KeyEvent, viewport: u16) -> Option<Vec<Effect>> {
+        let view = self.view.project_mut().pager.as_mut()?;
+        let cursor = view.picker_cursor.unwrap_or(0);
+        let programs = view.remote_programs.as_ref()?;
+        let host = programs.host.clone();
+        match key.code {
+            KeyCode::Char('j' | 'k') | KeyCode::Down | KeyCode::Up => {
+                let down = matches!(key.code, KeyCode::Char('j') | KeyCode::Down);
+                if let Some(to) = programs.step(cursor, down) {
+                    view.picker_move(to as isize - cursor as isize, viewport);
+                }
+                Some(Vec::new())
+            }
+            KeyCode::Enter => {
+                let socket = programs.row_at(cursor).map(|row| row.socket.clone())?;
+                let before = self.state.flash.take();
+                let fx = self.opens_program(&host, &socket);
+                self.says_in_the_picker();
+                if self.state.flash.is_none() {
+                    self.state.flash = before;
+                }
+                Some(fx)
+            }
+            KeyCode::Char('q') | KeyCode::Esc => {
+                self.back_to_hosts(&host);
+                Some(Vec::new())
+            }
+            _ => None,
+        }
+    }
+
     /// The picker's keys. The rest fall through to the pager's.
     pub(super) fn handle_pager_remote_hosts(
         &mut self,
@@ -526,6 +622,9 @@ impl App {
             return None;
         }
         let view = self.view.project_mut().pager.as_mut()?;
+        if view.remote_programs.is_some() {
+            return self.handle_remote_programs(key, viewport);
+        }
         let cursor = view.picker_cursor.unwrap_or(0);
         let board = view.remote_hosts.as_ref()?;
         if let KeyCode::Char('j' | 'k') | KeyCode::Down | KeyCode::Up = key.code {
@@ -547,6 +646,10 @@ impl App {
                 self.asks_for_a_host();
                 Vec::new()
             }
+            (KeyCode::Enter, Some(host)) => {
+                self.show_programs_on(&host);
+                Vec::new()
+            }
             (KeyCode::Char('t'), Some(host)) => {
                 self.clear_pager();
                 self.view.needs_full_repaint = true;
@@ -556,7 +659,7 @@ impl App {
             (KeyCode::Char('c'), Some(host)) => self.remote_connect(&host),
             (KeyCode::Char('D'), Some(host)) => self.disconnect_host(&host),
             (KeyCode::Char('x'), Some(host)) => self.remove_host(&host),
-            (KeyCode::Char('t' | 'c' | 'D' | 'x'), None) => Vec::new(),
+            (KeyCode::Char('t' | 'c' | 'D' | 'x') | KeyCode::Enter, None) => Vec::new(),
             _ => {
                 self.state.flash = before;
                 return None;

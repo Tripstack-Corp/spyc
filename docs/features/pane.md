@@ -1116,7 +1116,7 @@ others spyc knows. Opening it connects to nothing.
 
 ```
 This project's hosts
-  buildbox   connected                   linux-x86_64   2 tabs
+  buildbox   connected                   linux-x86_64   2 tabs        1 more running
   gpu        not connected
 Other hosts
   staging    lost, trying again in 8 s                  1 tab in web
@@ -1125,6 +1125,7 @@ Other hosts
 | Key | What it does |
 |---|---|
 | `j` and `k` | Move from host to host |
+| `Enter` | Lists what runs there |
 | `t` | Opens a tab there with your shell |
 | `c` | Connects to it |
 | `D` | Disconnects it |
@@ -1143,6 +1144,19 @@ and says how many tabs that cuts off. Each then says that you disconnected the h
 label says `[disconnected]`. Nothing connects the host again until you do, with `c`,
 `:remote connect`, `^a R` on one of its tabs or a new tab there. Then each tab has its
 program back. If you close such a tab meanwhile, spyc can't end its program and says so.
+
+**`Enter` on a connected host lists the programs spyc started there**, each with who has it.
+`q` goes back to the hosts. spyc asks each connected host once when you open the list. A
+host that doesn't answer in time says so on its own row, and holds up nothing else.
+
+| It says | What `Enter` does |
+|---|---|
+| `in a tab here` or `in a tab in web` | Goes to that tab |
+| `no tab has it` | Opens it in a tab: the same program, never a second one |
+| `open in another spyc` | Brings that session's tabs here, as `:attach tab` does. spyc asks first if a terminal has the session open |
+| `open on another machine` or `open in another terminal` | Nothing: leave it there first |
+| `started from elsewhere` | Nothing: only the machine that started it can open it |
+| `has ended` | Nothing |
 
 `:remote list`, `:remote connect`, `:remote disconnect`, `:remote add` and `:remote remove`
 do the same without the list.

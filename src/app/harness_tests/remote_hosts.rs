@@ -232,3 +232,91 @@ fn a_projects_list_is_saved_with_the_session() {
         assert_eq!(names(&under(&listed(t), PROJECTS)), ["gpu"]);
     });
 }
+
+/// A jar `host` lists, named `label`, `owner` its owner's word.
+fn found(label: &str, owner: Option<&str>, token: bool) -> crate::pane::jar::remote::kept::Found {
+    use crate::pane::jar::listed::Listed;
+    crate::pane::jar::remote::kept::Found {
+        jar: Listed {
+            socket: format!("/run/x/{:0>16}.sock", label.len()),
+            instance: "1".into(),
+            is: "pane".into(),
+            label: label.into(),
+            command: "cat".into(),
+            owner: owner.map(str::to_string),
+            ..Listed::default()
+        },
+        token,
+        tab: None,
+    }
+}
+
+/// `Enter` lists what a host said it runs, each with who has it, what it says
+/// shown as text. One that spyc can't take, or that another spyc has, stays where
+/// it is and says why, and `q` goes back to the hosts.
+#[test]
+fn what_cant_be_taken_is_listed_and_left() {
+    with_hosts(&["build", "gpu"], |t| {
+        let (_, here) = crate::pane::jar::own_spyc().split_once('@').unwrap();
+        let answer = vec![
+            found("a", Some(&format!("1#2@{here}")), true),
+            found("bb", None, false),
+            found("ccc\u{1b}[2J", Some("7#1@elsewhere"), true),
+        ];
+        t.app.runtime.remote_programs.hear("gpu", Ok(answer));
+        picker(t);
+        // Opening the picker asks each host anew: what it says lands after.
+        assert!(!lines(&t.app).unwrap().join("\n").contains("more running"));
+        press(t, KeyCode::Char('j'));
+        assert!(highlighted(t).contains("gpu"));
+        press(t, KeyCode::Enter);
+        let shown = lines(&t.app).expect("the list");
+        assert_eq!(shown, ["gpu isn't connected"]);
+        press(t, KeyCode::Enter);
+        press(t, KeyCode::Char('q'));
+
+        let answer = vec![
+            found("a", Some(&format!("1#2@{here}")), true),
+            found("bb", None, false),
+            found("ccc\u{1b}[2J", Some("7#1@elsewhere"), true),
+        ];
+        t.app.runtime.remote_programs.hear("gpu", Ok(answer));
+        press(t, KeyCode::Enter);
+        let shown = lines(&t.app).expect("the list");
+        assert!(shown[0].contains("open in another spyc"), "{shown:?}");
+        assert!(shown[1].contains("started from elsewhere"), "{shown:?}");
+        assert!(shown[2].contains("open on another machine"), "{shown:?}");
+        assert!(!shown.concat().contains('\u{1b}'), "{shown:?}");
+        for why in ["leave that spyc first", "no key to it", "detach it there"] {
+            t.app.state.flash = None;
+            press(t, KeyCode::Enter);
+            let said = t.app.flash_text().unwrap_or_default();
+            assert!(said.contains(why), "{said}");
+            let pager = t.app.view.project().pager.as_ref().expect("the list stays");
+            assert!(pager.flash.as_ref().is_some_and(|f| f.contains(why)));
+            press(t, KeyCode::Char('j'));
+        }
+        press(t, KeyCode::Char('q'));
+        assert!(highlighted(t).contains("gpu"), "not back on its host");
+        assert!(highlighted(t).contains("3 more running"));
+    });
+}
+
+/// A host that couldn't say leaves its own row without an answer, and says why
+/// on `Enter`; another's row has its own.
+#[test]
+fn a_host_that_cant_say_holds_up_no_other() {
+    with_hosts(&["build", "gpu"], |t| {
+        picker(t);
+        let heard = &mut t.app.runtime.remote_programs;
+        heard.hear("build", Err("no answer within 15 s".into()));
+        heard.hear("gpu", Ok(vec![found("a", None, true)]));
+        t.app.settle_shown_hosts();
+        let shown = lines(&t.app).unwrap();
+        assert!(shown[1].contains("can't tell what runs"), "{shown:?}");
+        assert!(shown[2].contains("1 more running"), "{shown:?}");
+        press(t, KeyCode::Enter);
+        let said = lines(&t.app).unwrap().concat();
+        assert!(said.contains("no answer within 15 s"), "{said}");
+    });
+}

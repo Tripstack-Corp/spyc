@@ -25,6 +25,7 @@ mod control;
 pub mod far_jar;
 pub mod given_up;
 pub mod own_session;
+pub mod programs;
 pub mod ssh;
 mod standing;
 pub mod target;

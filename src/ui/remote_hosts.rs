@@ -179,12 +179,6 @@ impl Board {
         self.line_of(&self.rows[to.min(self.rows.len() - 1)].host)
     }
 
-    /// Whether a row counts down.
-    pub fn counts_down(&self) -> bool {
-        let lost = |row: &Row| matches!(row.state, State::Lost(Some(_)));
-        self.rows.iter().any(lost)
-    }
-
     /// The board drawn for `room` columns, the name and the state cut first in a
     /// narrow terminal. A reason goes last, on what a row has left.
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {

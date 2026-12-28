@@ -160,6 +160,11 @@ pub fn own_spyc() -> &'static str {
     OWN.get_or_init(|| me().word())
 }
 
+/// Whose an owner's `word` is, to this spyc.
+pub(super) fn whose(word: &str) -> Read {
+    owner_word::read(word, me())
+}
+
 /// This spyc, as its word names it.
 fn me() -> Spyc<'static> {
     Spyc {

@@ -356,6 +356,24 @@ impl App {
             .map_or_default(crate::pane::jar::attach::running)
     }
 
+    /// The name of another session that runs and whose last save has a tab that
+    /// `holds` says is the one sought.
+    pub(super) fn running_session_with(
+        &self,
+        holds: &dyn Fn(&crate::state::sessions::SavedTab) -> bool,
+    ) -> Option<String> {
+        let running = self.running_sessions();
+        let saved = crate::state::sessions::load_manifests();
+        let has = |name: &str| {
+            let last = saved.iter().filter(|m| m.name == name);
+            (last.max_by_key(|m| m.epoch_secs))
+                .is_some_and(|m| m.projects.iter().flat_map(|p| &p.tabs).any(holds))
+        };
+        (running.into_iter())
+            .find(|r| has(&r.name) && !self.is_this_session(r))
+            .map(|r| r.name)
+    }
+
     /// `:attach`: the other sessions running, each with its projects.
     fn list_sessions(&mut self) {
         let others: Vec<_> = self
@@ -422,7 +440,7 @@ impl App {
     /// `:attach tab NAME`: ask session `name`'s spyc to let its session go,
     /// for its tabs to join the project in view. A session with more than one
     /// project is refused: `:attach project` takes those.
-    fn attach_tab(&mut self, name: &str) {
+    pub(super) fn attach_tab(&mut self, name: &str) {
         let Some((name, socket)) = self.session_to_take(name, Taking::Tabs) else {
             return;
         };
