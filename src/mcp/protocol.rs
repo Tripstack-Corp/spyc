@@ -2,6 +2,7 @@
 //! Split out of mcp.rs verbatim during the 800-LoC decomposition.
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -25,6 +26,7 @@ use super::framing::{
 use super::git_reads;
 use super::let_go::{self, DETACH_METHOD};
 use super::pane_spyc::Unfound;
+use super::parked::{Line, send_answer};
 use super::readers::{
     effective_root, grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
     read_cwd_from_context, read_file_content, read_inventory_from_context, read_member_content,
@@ -151,6 +153,8 @@ pub(super) struct Caller {
     /// spyc as the loop bound it (#2107), or a request read just before its
     /// pane left was (#2165): the connection closes.
     refused: bool,
+    /// Its connection's lock and waiting calls; `None` off a socket.
+    line: Option<Arc<Line>>,
     /// In the read-only fallback, why no spyc answers it.
     unfound: Unfound,
 }
@@ -204,10 +208,15 @@ impl Caller {
         }
     }
 
-    pub(super) fn connection(conn: u64, socket: Option<std::os::unix::net::UnixStream>) -> Self {
+    pub(super) fn connection(
+        conn: u64,
+        socket: Option<std::os::unix::net::UnixStream>,
+        line: Arc<Line>,
+    ) -> Self {
         Self {
             conn: Some(conn),
             socket,
+            line: Some(line),
             ..Self::default()
         }
     }
@@ -462,6 +471,7 @@ fn handle_initialize(
         *caller = Caller {
             conn: caller.conn,
             socket: caller.socket.take(),
+            line: caller.line.take(),
             initialized: caller.initialized,
             pane_id: Some(pane.to_owned()),
             refused: true,
@@ -803,24 +813,44 @@ fn handle_tools_call(
                 _ => unreachable!(),
             };
 
-            // Send command and block for reply with timeout.
-            let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-            if tx.send(caller.request(command, reply_tx)).is_err() {
-                return send_tool_error(w, id, "spyc is not running");
-            }
-            let reply_timeout = reply_budget(name, args);
-            match reply_rx.recv_timeout(reply_timeout) {
-                Ok(McpResponse::Ok { message }) => send_tool_result(w, id, &message),
-                Ok(McpResponse::Error { message }) => send_tool_error(w, id, &message),
-                Err(_) => send_tool_error(
-                    w,
-                    id,
-                    &format!("spyc did not respond within {}s", reply_timeout.as_secs()),
-                ),
-            }
+            ask_the_loop(w, id, command, reply_budget(name, args), tx, caller)
         }
         _ => send_tool_error(w, id, &format!("unknown tool: {name}")),
     }
+}
+
+/// Send the loop a tool's `command` and answer the call `id` with its reply,
+/// within `budget`. A wait on a connection gets a thread of its own for that,
+/// so the connection is read on (`super::parked`).
+fn ask_the_loop(
+    w: &mut impl Write,
+    id: &Value,
+    mut command: McpCommand,
+    budget: std::time::Duration,
+    tx: &std::sync::mpsc::Sender<McpRequest>,
+    caller: &Caller,
+) -> io::Result<()> {
+    const NOT_RUNNING: &str = "spyc is not running";
+    if let McpCommand::WaitForScopeClear { call, .. } = &mut command
+        && let Some(line) = &caller.line
+    {
+        let (number, reply) = match line.park(id, budget) {
+            Ok(parked) => parked,
+            Err(why) => return send_tool_error(w, id, &why),
+        };
+        *call = Some(number);
+        // The call's thread wakes as the refused request drops its reply, and
+        // may answer first: one of the two takes the call off the list.
+        if tx.send(caller.request(command, reply)).is_err() && line.take(number) {
+            return send_tool_error(w, id, NOT_RUNNING);
+        }
+        return Ok(());
+    }
+    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    if tx.send(caller.request(command, reply_tx)).is_err() {
+        return send_tool_error(w, id, NOT_RUNNING);
+    }
+    send_answer(w, id, reply_rx.recv_timeout(budget).ok(), budget)
 }
 
 /// Tell the live spyc which tool was called, so the `A` overlay can tally

@@ -188,6 +188,7 @@ fn answer_call(name: &str, args: Value, door: &Arc<Inside>) -> Result<Answer, St
                 pane: None,
                 paths,
                 timeout_ms: scope_wait_ms(args),
+                call: None,
             };
             let answer = door.send(command, reply_budget(name, args))?;
             let mut answer: Value =

@@ -182,7 +182,8 @@ claim**. It is advice: spyc never stops a merge itself.
 - **`wait_for_scope_clear(paths, [timeout_ms])`** waits until no other agent has a `merging`
   claim that matches, so that merges go one after the other. A claim matches if it has the
   same text, or if one is a pattern that fits the other. So `src` doesn't cover `src/a.rs`,
-  but `src/**` does. It waits 5 minutes at most, or up to 10 if the agent asks.
+  but `src/**` does. It waits 5 minutes at most, or up to 10 if the agent asks. The
+  agent can call other tools meanwhile, and the wait ends if the agent cancels it.
 - **`release_scope(id)`** ends a claim.
 
 spyc saves the claims with the session, so `spyc -r` brings them back. A claim ends when its

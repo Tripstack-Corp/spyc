@@ -517,6 +517,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "writes what an agent's MCP proxy sends a spyc, to its socket, in `spyc --mcp`, not in spyc",
     ),
     (
+        "src/mcp/parked.rs",
+        "start",
+        false,
+        "waits for the loop's answer to an agent's `wait_for_scope_clear` and writes it to the agent's socket: no file",
+    ),
+    (
         "src/mcp/protocol.rs",
         "call_with_timeout",
         false,

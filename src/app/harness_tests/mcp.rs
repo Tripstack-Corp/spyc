@@ -1177,7 +1177,7 @@ fn wait_for_scope_clear_immediate_when_no_conflict() {
         let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         app.open_landed_tab("cat");
         let (tx, rx) = std::sync::mpsc::channel();
-        app.handle_scope_wait(None, None, vec!["src/x.rs".to_string()], 5_000, tx);
+        app.handle_scope_wait(None, None, vec!["src/x.rs".to_string()], 5_000, tx, None);
         assert!(
             app.runtime.scope_waiters.is_empty(),
             "no conflict ⇒ not parked"
@@ -1202,7 +1202,7 @@ fn wait_for_scope_clear_parks_then_clears_on_release() {
             .scope_registry
             .push(other_merge_claim(&["src/x.rs"]));
         let (tx, rx) = std::sync::mpsc::channel();
-        app.handle_scope_wait(None, None, vec!["src/x.rs".to_string()], 60_000, tx);
+        app.handle_scope_wait(None, None, vec!["src/x.rs".to_string()], 60_000, tx, None);
         assert_eq!(app.runtime.scope_waiters.len(), 1, "conflict ⇒ parked");
         assert!(rx.try_recv().is_err(), "no reply while parked");
 
@@ -1235,7 +1235,7 @@ fn wait_for_scope_clear_times_out_when_conflict_persists() {
             .push(other_merge_claim(&["src/x.rs"]));
         let (tx, rx) = std::sync::mpsc::channel();
         // timeout_ms = 0 ⇒ deadline is "now"; the conflict is present so it parks.
-        app.handle_scope_wait(None, None, vec!["src/x.rs".to_string()], 0, tx);
+        app.handle_scope_wait(None, None, vec!["src/x.rs".to_string()], 0, tx, None);
         assert_eq!(app.runtime.scope_waiters.len(), 1);
         // Settle a hair later — deadline passed, conflict still stands ⇒ timed out.
         let mut ctx = RunCtx::for_test();
