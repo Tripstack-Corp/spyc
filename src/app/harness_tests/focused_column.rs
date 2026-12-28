@@ -490,6 +490,7 @@ fn a_restored_cursor_leaves_bs_graveyard_cursor_on_its_version() {
 /// that purge: `x` and `dd` take the version `b` shows under its cursor.
 #[test]
 fn a_restore_in_a_leaves_b_purging_the_version_it_shows() {
+    use crate::app::graveyard_ops::GraveyardOp;
     for keys in ["x", "dd"] {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
@@ -502,15 +503,14 @@ fn a_restore_in_a_leaves_b_purging_the_version_it_shows() {
             app.handle_key(key('p')).unwrap();
 
             keyboard_in(&mut app, state::Side::Right);
+            let mut effects = Vec::new();
             for k in keys.chars() {
-                app.handle_key(key(k)).unwrap();
+                effects.extend(app.handle_key(key(k)).unwrap());
             }
-            let left: Vec<_> = Graveyard::load()
-                .entries
-                .into_iter()
-                .map(|e| e.id)
-                .collect();
-            assert_eq!(left, [all[0].id.as_str()], "{keys}: {:?}", app.flash_text());
+            let [Effect::Graveyard(GraveyardOp::Purge { entry })] = &effects[..] else {
+                panic!("{keys}: {effects:?}, {:?}", app.flash_text());
+            };
+            assert_eq!(entry.id, all[1].id, "{keys}");
         });
     }
 }
@@ -610,6 +610,8 @@ fn a_delete_in_a_is_listed_in_bs_graveyard() {
 /// `b`'s rows with it.
 #[test]
 fn an_entry_taken_in_a_leaves_bs_graveyard_rows() {
+    use crate::app::graveyard_ops::GraveyardOp;
+    use crate::state::graveyard::Purge;
     for k in ["p", "P", "x", "dd"] {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
@@ -619,8 +621,19 @@ fn an_entry_taken_in_a_leaves_bs_graveyard_rows() {
             keyboard_in(&mut app, state::Side::Left);
             app.state.open_graveyard_view();
             for c in k.chars() {
-                app.handle_key(key(c)).unwrap();
+                for effect in app.handle_key(key(c)).unwrap() {
+                    let Effect::Graveyard(GraveyardOp::Purge { entry }) = effect else {
+                        panic!("{effect:?}");
+                    };
+                    // As its worker does, but for the trash, which is the user's.
+                    Graveyard::delete_entry(&entry);
+                    app.file_graveyard_outcome(GraveyardOutcome::PurgedOne {
+                        filename: entry.filename,
+                        result: Ok(Purge::Moved),
+                    });
+                }
             }
+            app.apply_graveyard_outcomes();
             assert_eq!(app.state.graveyard.len(), 1, "premise: {k} took one");
             assert_eq!(b_col(&app).rows.len(), 1, "{k}: b's rows");
         });

@@ -39,7 +39,9 @@
 #[cfg(not(target_os = "macos"))]
 mod home_trash;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -322,11 +324,18 @@ impl Graveyard {
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
     /// On success, the spyc artifacts are removed. On failure, the
-    /// entry stays put so the user can retry.
-    pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<()> {
+    /// entry stays put so the user can retry. One that is on its way
+    /// is not sent beside itself.
+    pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<Purge> {
+        let Some(_on_its_way) = OnItsWay::begin(entry) else {
+            return Ok(Purge::Underway);
+        };
+        if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(Purge::Gone);
+        }
         Self::unpack_to_trash(entry)?;
         Self::delete_entry(entry);
-        Ok(())
+        Ok(Purge::Moved)
     }
 
     /// On the home trash's own disk ([`home_trash`]).
@@ -379,19 +388,62 @@ impl Graveyard {
                 break;
             }
             match Self::cascade_entry_to_trash(&entry) {
-                Ok(()) => {
+                Ok(purge) => {
                     // Only a *successful* eviction frees bytes. A failed one
                     // leaves us over cap, so we move on to the next-oldest
                     // rather than stopping — matching the previous behaviour,
-                    // which re-read the unchanged total and kept going.
+                    // which re-read the unchanged total and kept going. What
+                    // the user purges meanwhile counts as freed, not as ours.
                     total = total.saturating_sub(entry.compressed_size);
-                    trashed += 1;
+                    trashed += usize::from(purge == Purge::Moved);
                 }
                 Err(_) => errors += 1,
             }
         }
         (trashed, errors)
     }
+}
+
+/// What came of a purge that didn't fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purge {
+    /// The entry is in the system trash.
+    Moved,
+    /// Another purge in this spyc has it, and hasn't ended.
+    Underway,
+    /// It had left the graveyard.
+    Gone,
+}
+
+/// The tarballs whose purge goes on in this spyc: `dd`, `Z` and the trim at the start
+/// each have a thread of their own, and one may wait on Finder for long.
+static ON_THEIR_WAY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// An entry's place in [`ON_THEIR_WAY`], until this drops.
+struct OnItsWay(PathBuf);
+
+impl OnItsWay {
+    /// None when another has it.
+    fn begin(entry: &Entry) -> Option<Self> {
+        let tarball = graveyard_dir()
+            .unwrap_or_default()
+            .join(format!("{}.tar.zst", entry.id));
+        // None is made when refused: its drop would take the other's place.
+        if !on_their_way().insert(tarball.clone()) {
+            return None;
+        }
+        Some(Self(tarball))
+    }
+}
+
+impl Drop for OnItsWay {
+    fn drop(&mut self) {
+        on_their_way().remove(&self.0);
+    }
+}
+
+fn on_their_way() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    ON_THEIR_WAY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Hand `paths` to the system trash.
@@ -983,6 +1035,27 @@ mod tests {
     }
 
     // ── the system trash ──────────────────────────────────────────
+
+    /// As with a second `dd` while Finder thinks about the first, and one after it. No
+    /// trash is reached: this spyc would try the archive, which can't be read.
+    #[test]
+    fn an_entry_on_its_way_to_the_trash_is_not_sent_again() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            plant_undeletable_entries(1, 10);
+            let entry = Graveyard::load().entries.remove(0);
+            let purge = || Graveyard::cascade_entry_to_trash(&entry);
+            let first = OnItsWay::begin(&entry).unwrap();
+            assert_eq!(purge().unwrap(), Purge::Underway);
+            assert_eq!(Graveyard::cascade_until_under(0), (0, 0), "the trim");
+            assert_eq!(purge().unwrap(), Purge::Underway, "it is the first's still");
+            drop(first);
+            assert!(purge().is_err(), "premise: it is tried");
+            assert!(purge().is_err(), "one that failed may be tried again");
+            Graveyard::delete_entry(&entry);
+            assert_eq!(purge().unwrap(), Purge::Gone);
+        });
+    }
 
     /// In a trash of the test's own. Linux has `harness_tests::purge_trash`.
     #[cfg(target_os = "macos")]

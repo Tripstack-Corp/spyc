@@ -496,7 +496,8 @@ In the graveyard view:
 - **`p`** restores the entry under the cursor into the current directory.
 - **`P`** restores it where it was. If something is there already, spyc says so and
   restores nothing. Then use `p`.
-- **`dd`** or **`x`** moves the entry to the system trash, without asking.
+- **`dd`** or **`x`** moves the entry to the system trash, without asking. It stays in the
+  list until the trash has it, and you can go on working meanwhile.
 - **`Z`** moves all of them there, after a `y`.
 - **`Esc`** closes the view.
 

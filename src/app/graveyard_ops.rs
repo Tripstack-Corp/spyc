@@ -1,5 +1,5 @@
-//! The `R`-delete archive, `:undo` restore, and graveyard `Z` purge-all run
-//! their tar+zstd / trash IO OFF the input thread.
+//! The `R`-delete archive, `:undo` restore, and the graveyard's `dd`, `x` and
+//! `Z` purges run their tar+zstd / trash IO OFF the input thread.
 //!
 //! `handle_remove_confirm_key` / `undo_last_remove` /
 //! `handle_graveyard_purge_all_confirm` used to call `Graveyard::write_entry` +
@@ -24,7 +24,7 @@ use super::landing::{Landing, spawn_worker};
 use super::state::removal::Removal;
 use super::state::{ProjectId, Side};
 use super::{App, View, Wake};
-use crate::state::graveyard::{Entry, Graveyard};
+use crate::state::graveyard::{Entry, Graveyard, Purge};
 
 /// The graveyard's work off the loop.
 #[derive(Default)]
@@ -54,6 +54,8 @@ pub enum GraveyardOp {
     /// `:undo`: un-tar `entry` back to `dest`, then drop the entry on success.
     /// `Entry` is boxed so it isn't the enum's large variant.
     Restore { entry: Box<Entry>, dest: PathBuf },
+    /// graveyard `dd` and `x`: `entry` to the system trash.
+    Purge { entry: Box<Entry> },
     /// graveyard `Z`: cascade every entry to the system trash.
     PurgeAll { entries: Vec<Entry> },
     /// Startup cap enforcement: walk the graveyard once and, if it is over
@@ -79,6 +81,10 @@ pub enum GraveyardOutcome {
         filename: String,
         dest: PathBuf,
         result: Result<(), String>,
+    },
+    PurgedOne {
+        filename: String,
+        result: Result<Purge, String>,
     },
     /// `why` is what the first that failed says.
     Purged {
@@ -137,13 +143,17 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
                 result,
             }
         }
+        GraveyardOp::Purge { entry } => GraveyardOutcome::PurgedOne {
+            result: Graveyard::cascade_entry_to_trash(&entry).map_err(|e| format!("{e:#}")),
+            filename: entry.filename,
+        },
         GraveyardOp::PurgeAll { entries } => {
             let mut trashed = 0usize;
             let mut errors = 0usize;
             let mut why = None;
             for entry in &entries {
                 match Graveyard::cascade_entry_to_trash(entry) {
-                    Ok(()) => trashed += 1,
+                    Ok(purge) => trashed += usize::from(purge == Purge::Moved),
                     Err(e) => {
                         errors += 1;
                         why.get_or_insert_with(|| e.to_string());
@@ -199,6 +209,10 @@ impl App {
             GraveyardOp::Restore { entry, .. } => {
                 let name = spyc_jar::clean::shown_name(&entry.filename);
                 Some(format!("the restore of {name}"))
+            }
+            GraveyardOp::Purge { entry } => {
+                let name = spyc_jar::clean::shown_name(&entry.filename);
+                Some(format!("the move of {name} to the system trash"))
             }
             GraveyardOp::PurgeAll { .. } => Some("the emptying of the graveyard".to_string()),
             // A count only reads. The trimming is spyc's own, at its start: the
@@ -293,6 +307,21 @@ impl App {
                     "undo: {e:#} — try `:graveyard` then `p` to restore to cwd"
                 )),
             },
+            GraveyardOutcome::PurgedOne { filename, result } => {
+                match result {
+                    Ok(Purge::Moved) => {
+                        self.state.flash_info(format!("→ system trash: {filename}"));
+                    }
+                    Ok(Purge::Underway) => self.state.flash_info(format!(
+                        "{filename} is on its way to the system trash already"
+                    )),
+                    Ok(Purge::Gone) => self
+                        .state
+                        .flash_info(format!("{filename} has left the graveyard already")),
+                    Err(e) => self.state.flash_error(format!("purge failed: {e:#}")),
+                }
+                self.reload_graveyard_rows();
+            }
             GraveyardOutcome::Purged {
                 trashed,
                 errors,

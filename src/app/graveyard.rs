@@ -7,6 +7,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::graveyard_ops::GraveyardOp;
 use super::state::{ProjectId, Side};
 use super::{App, Effect, Mode, Prompt, PromptKind};
 
@@ -111,16 +112,15 @@ impl App {
             KeyCode::Char('x') if bare => {
                 self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
-                self.graveyard_purge_cursor_entry();
+                return self.graveyard_purge_cursor_entry();
             }
             KeyCode::Char('d') if bare => {
                 self.view.graveyard_pending_g = false;
                 let half = self.half_purge();
                 if self.view.graveyard_pending_d.take().as_ref() == Some(&half) {
-                    self.graveyard_purge_cursor_entry();
-                } else {
-                    self.view.graveyard_pending_d = Some(half);
+                    return self.graveyard_purge_cursor_entry();
                 }
+                self.view.graveyard_pending_d = Some(half);
             }
             KeyCode::Char('Z') if bare => {
                 self.view.graveyard_pending_d = None;
@@ -205,27 +205,25 @@ impl App {
         }
     }
 
-    /// Purge the cursor entry to system trash. Used by `dd` and `x`.
-    fn graveyard_purge_cursor_entry(&mut self) {
+    /// Purge the cursor entry to system trash, on a worker. Used by `dd` and
+    /// `x`. Its row stays until the trash has it.
+    fn graveyard_purge_cursor_entry(&mut self) -> Vec<Effect> {
         let Some(entry) = self.graveyard_cursor_entry() else {
             self.state.flash_error("graveyard: no entry under cursor");
-            return;
+            return Vec::new();
         };
-        match crate::state::graveyard::Graveyard::cascade_entry_to_trash(&entry) {
-            Ok(()) => {
-                self.state
-                    .flash_info(format!("→ system trash: {}", entry.filename));
-                self.reload_graveyard_rows();
-            }
-            Err(e) => self.state.flash_error(format!("purge failed: {e:#}")),
-        }
+        self.state
+            .flash_info(format!("moving {} to the system trash…", entry.filename));
+        let entry = Box::new(entry);
+        vec![Effect::Graveyard(GraveyardOp::Purge { entry })]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::graveyard::Graveyard;
+    use crate::app::graveyard_ops::GraveyardOutcome;
+    use crate::state::graveyard::{Graveyard, Purge};
 
     /// The trash may take as long as it likes, a Finder that hangs for ever.
     #[test]
@@ -250,6 +248,41 @@ mod tests {
                 assert_eq!(Graveyard::load().entries.len(), 1, "{keys}");
             });
         }
+    }
+
+    /// The row goes when the entry has gone, and a purge that finds it on its way or gone
+    /// is no error.
+    #[test]
+    fn what_a_purge_came_to_is_said_and_its_row_goes_with_the_entry() {
+        let root = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let file = root.path().join("a.txt");
+            std::fs::write(&file, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&file).unwrap();
+            let mut app = App::test_app(root.path().to_path_buf());
+            app.toggle_graveyard_view();
+            let mut landed = |result: Result<Purge, String>| {
+                app.file_graveyard_outcome(GraveyardOutcome::PurgedOne {
+                    filename: "a.txt".into(),
+                    result,
+                });
+                app.apply_graveyard_outcomes();
+                let said = app.flash_text().unwrap().to_owned();
+                (said, app.state.cur().rows.len())
+            };
+            let (said, rows) = landed(Ok(Purge::Underway));
+            assert_eq!(said, "a.txt is on its way to the system trash already");
+            assert_eq!(rows, 1);
+            Graveyard::delete_entry(&entry);
+            let (said, rows) = landed(Ok(Purge::Moved));
+            assert_eq!(said, "→ system trash: a.txt");
+            assert_eq!(rows, 0);
+            let (said, _) = landed(Ok(Purge::Gone));
+            assert_eq!(said, "a.txt has left the graveyard already");
+            // Last, as nothing else is shown until an error has been drawn.
+            let (said, _) = landed(Err("trash: no".into()));
+            assert_eq!(said, "purge failed: trash: no");
+        });
     }
 
     fn bare(c: char) -> KeyEvent {
