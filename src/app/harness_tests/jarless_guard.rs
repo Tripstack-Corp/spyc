@@ -104,32 +104,6 @@ app::harness_tests::autosave::a_save_that_keeps_failing_is_tried_ever_more_rarel
 app::harness_tests::autosave_worker::a_quit_saves_over_an_autosave_the_disk_still_holds
 app::harness_tests::autosave_worker::a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it
 app::harness_tests::autosave_worker::a_tab_closed_while_an_autosave_reads_is_left_out_of_the_next
-app::harness_tests::manifest_v2::a_background_projects_tab_is_worth_saving
-app::harness_tests::manifest_v2::a_conversation_another_running_spyc_holds_starts_fresh
-app::harness_tests::manifest_v2::a_conversation_held_by_a_spyc_that_has_gone_resumes
-app::harness_tests::manifest_v2::a_copy_of_a_claude_tab_written_with_resume_equals_resumes_nothing
-app::harness_tests::manifest_v2::a_fresh_tab_drops_the_resume_its_command_saved
-app::harness_tests::manifest_v2::a_manifest_with_a_gone_project_restores_the_rest_as_a_copy
-app::harness_tests::manifest_v2::a_project_out_of_view_inside_an_archive_comes_back_beside_it
-app::harness_tests::manifest_v2::a_project_out_of_views_unopened_tabs_are_counted
-app::harness_tests::manifest_v2::a_restore_puts_column_a_back_where_it_was
-app::harness_tests::manifest_v2::a_restored_project_out_of_view_is_configured_by_its_file
-app::harness_tests::manifest_v2::a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings
-app::harness_tests::manifest_v2::a_restored_projects_config_error_is_named
-app::harness_tests::manifest_v2::a_running_copys_projects_out_of_view_start_their_agents_fresh
-app::harness_tests::manifest_v2::a_save_writes_a_manifest_of_this_version
-app::harness_tests::manifest_v2::a_saved_session_is_one_2_4_0_skips
-app::harness_tests::manifest_v2::a_second_project_at_the_same_home_stays_shut
-app::harness_tests::manifest_v2::a_two_project_manifest_restores_every_project
-app::harness_tests::manifest_v2::a_version_1_session_still_restores
-app::harness_tests::manifest_v2::every_open_project_is_saved
-app::harness_tests::manifest_v2::quoted_arguments_come_back_from_a_save_and_a_restore_as_given
-app::harness_tests::manifest_v2::restoring_a_running_manifest_makes_a_copy_whose_agents_start_fresh
-app::harness_tests::manifest_v2::restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it
-app::harness_tests::manifest_v2::restoring_a_version_1_session_says_2_x_can_no_longer_restore_it
-app::harness_tests::manifest_v2::restoring_every_project_adopts_the_file
-app::harness_tests::manifest_v2::unopened_tabs_stay_with_their_project
-app::harness_tests::manifest_v2::with_the_active_project_gone_the_rest_restore_as_a_copy
 app::harness_tests::projects_reopen::a_closed_project_is_listed_and_its_number_reopens_it
 app::harness_tests::projects_reopen::a_closed_project_is_saved_with_the_session
 app::harness_tests::projects_reopen::a_project_an_earlier_spyc_had_open_is_listed_and_reopens
@@ -266,7 +240,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 245;
+const STILL_OUTSIDE: usize = 219;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
