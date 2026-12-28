@@ -597,11 +597,16 @@ pub struct DeleteConfig {
     /// `dd` / `R`, no prompt, no warning highlight. The graveyard
     /// is still the destination either way, so `:graveyard` can recover.
     pub confirm: bool,
+    /// `confirm` is false by the repo's file, and by none of the user's own.
+    pub off_by_repo: bool,
 }
 
 impl Default for DeleteConfig {
     fn default() -> Self {
-        Self { confirm: true }
+        Self {
+            confirm: true,
+            off_by_repo: false,
+        }
     }
 }
 

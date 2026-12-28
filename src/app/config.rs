@@ -16,14 +16,22 @@ mod settle;
 pub(super) use settle::ConfigReads;
 
 /// What a reload read for each open project, the one in view last.
-type Reads = Vec<(ProjectId, anyhow::Result<Config>)>;
+type Reads = Vec<(ProjectId, Result<Config, Unread>)>;
+
+/// A project's config that couldn't be read, so that it keeps the one it has.
+struct Unread {
+    why: anyhow::Error,
+    /// The question before a delete is on all the same ([`Config::is_to_ask_again`]).
+    asks_again: bool,
+}
 
 impl App {
     /// Reload every open project's config from its own rc and rebuild its
     /// keymap, the project in view last, so its theme is the one in force;
     /// then re-run `init.lua` once. A project whose `~/.spycrc.toml` or
     /// `projects/` file fails keeps its old config, even where that file no
-    /// longer tells whose it is; a repo rc that fails is skipped, as a launch
+    /// longer tells whose it is, but for the question before a delete, which
+    /// may be on again; a repo rc that fails is skipped, as a launch
     /// skips it. A problem in another project's rc is the flash, named for it,
     /// over the "reloaded" note of the one in view; one in the project in view
     /// wins over both.
@@ -78,7 +86,7 @@ impl App {
     fn adopt_read_elsewhere(
         &mut self,
         id: ProjectId,
-        read: anyhow::Result<Config>,
+        read: Result<Config, Unread>,
         announce: bool,
     ) -> Option<super::FlashMessage> {
         let flash = self.in_project(id, |app| {
@@ -94,7 +102,7 @@ impl App {
     /// Take what [`read_config`] read for the active project: a config is put
     /// in force, a failure keeps the one it has. `announce` says "reloaded N";
     /// a problem is said either way.
-    fn adopt_read(&mut self, read: anyhow::Result<Config>, announce: bool) {
+    fn adopt_read(&mut self, read: Result<Config, Unread>, announce: bool) {
         let project = self.state.active_project_mut();
         project.config_key = Some(project.config_inputs());
         match read {
@@ -109,12 +117,16 @@ impl App {
                         .flash_error(format!("config: {}", warnings.join("; ")));
                 }
             }
-            Err(e) => {
+            Err(Unread { why, asks_again }) => {
+                let turned_on = asks_again && !project.config.delete.confirm;
+                project.config.delete.confirm |= asks_again;
                 let home = Config::agent_hud_of_home();
                 if project.config.pane.agent_hud_unread(home) {
                     self.home_agent_hud_edited();
                 }
-                self.state.flash_error(format!("config error: {e:#}"));
+                let changed = if turned_on { "deletes ask again: " } else { "" };
+                self.state
+                    .flash_error(format!("config error: {changed}{why:#}"));
             }
         }
     }
@@ -429,18 +441,20 @@ impl App {
 fn read_config(
     project: &super::state::Project,
     files: &[crate::config::project_file::Entry],
-) -> anyhow::Result<Config> {
+) -> Result<Config, Unread> {
     use crate::config::project_file::{broken, find};
     let inputs = project.config_inputs();
     let moved = project.config_key.as_ref().is_some_and(|k| *k != inputs);
     let (start_dir, anchor) = inputs;
-    if let Some(own) = project.config.project.as_ref().filter(|_| !moved)
-        && let Some(why) = broken(files, &own.path)
-        && find(files, &anchor).0.is_none()
-    {
-        anyhow::bail!("{why}");
-    }
-    Config::load_for_project(&start_dir, &anchor, files)
+    let own = project.config.project.as_ref().filter(|_| !moved);
+    let read = match own.and_then(|own| broken(files, &own.path)) {
+        Some(why) if find(files, &anchor).0.is_none() => Err(anyhow::anyhow!("{why}")),
+        _ => Config::load_for_project(&start_dir, &anchor, files),
+    };
+    read.map_err(|why| Unread {
+        why,
+        asks_again: project.config.is_to_ask_again(&anchor, files),
+    })
 }
 
 /// Per-column `is_listing_path` test: is `path` a listing-relevant event for a

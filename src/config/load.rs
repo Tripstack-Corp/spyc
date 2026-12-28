@@ -14,6 +14,8 @@
 //! `~/.spycrc.toml` says, or the default. One of the user's own that isn't TOML has every
 //! setting in doubt. So nothing is loaded where it is this project's, and where that can't
 //! be told the repo's may not turn the question before a delete off (`project_file::Found`).
+//! A project that keeps its config over such a file asks that question again too
+//! ([`Config::is_to_ask_again`]).
 
 use std::path::{Path, PathBuf};
 
@@ -178,6 +180,24 @@ impl Config {
         let of_own = own.and_then(|f| named(&f.path).ok().flatten());
         cfg.pane.agent_hud = of_own.or(cfg.pane.agent_hud_home);
         cfg
+    }
+
+    /// Whether the question before a delete is to be on again in the project at `anchor`,
+    /// which keeps this config as its files can't be loaded. It is when the repo's file turned
+    /// it off, and when one of the user's own that is or may be this project's is wrong,
+    /// unless one of theirs that can still be loaded turns it off.
+    pub fn is_to_ask_again(&self, anchor: &Path, files: &[super::project_file::Entry]) -> bool {
+        let mut users = Self::default();
+        let mut loads = |path: &Path| users.load_file(path, Trust::Trusted, true, &[]).is_ok();
+        if let Some(home) = home_dir() {
+            loads(&home.join(".spycrc.toml"));
+        }
+        let found = super::project_file::look(files, anchor);
+        let wrong = found.file.is_some_and(|own| !loads(&own.path));
+        // The one this config came from may no longer say whose it is.
+        let kept = self.project.as_ref();
+        let kept = kept.is_some_and(|own| super::project_file::broken(files, &own.path).is_some());
+        users.delete.confirm && (self.delete.off_by_repo || found.in_doubt || wrong || kept)
     }
 
     /// `home`'s `.spycrc.toml` alone, for a setting whose effect reaches every
@@ -597,6 +617,9 @@ impl Config {
 
         // Delete: per-field merge.
         if let Some(b) = file.delete.confirm {
+            let before = &self.delete;
+            let may_be_repos = trust == Trust::Project && (before.confirm || before.off_by_repo);
+            self.delete.off_by_repo = !b && may_be_repos;
             self.delete.confirm = b;
         }
 

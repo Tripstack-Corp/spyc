@@ -90,7 +90,8 @@ it and warns you. The other two still apply.
 
 If it can't load one of your own two files, it uses none of the three and names
 the mistake. When it is starting, you get spyc's defaults. When it is already
-running, it keeps the settings it had.
+running, it keeps the settings it had, except that it may
+[ask before a delete again](#if-your-own-file-is-broken).
 
 Three settings work differently:
 
@@ -117,6 +118,15 @@ which project the file is for:
 
 If a second file is for this project and has no such mistake, spyc uses that one.
 The repo still can't turn off the question until you mend the broken file.
+
+When a file of yours breaks while spyc is running, spyc asks before a delete again if:
+
+- the repo's file had turned the question off; or
+- the broken file is for this project, or may be.
+
+The message then says `deletes ask again`. If you turned the question off yourself, in
+`~/.spycrc.toml` or in this project's file, it stays off as long as spyc can read that
+file. Once you mend the broken file, spyc goes by your files as before.
 
 `:project config` opens the broken file. `:project name` refuses until you mend it.
 
