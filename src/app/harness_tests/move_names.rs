@@ -222,3 +222,198 @@ fn a_put_names_the_key_that_shows_what_is_in_the_way() {
         });
     }
 }
+
+/// What the lists show, column `a` first.
+fn listed(app: &App) -> Vec<Vec<String>> {
+    let columns = app.state.active_sides().map(|side| app.state.col(side));
+    columns
+        .map(|col| col.rows.iter().map(|row| row.display.clone()).collect())
+        .collect()
+}
+
+fn focus(app: &mut App, side: state::Side) {
+    app.state
+        .active_project_mut()
+        .vsplit
+        .as_mut()
+        .unwrap()
+        .focus = side;
+}
+
+/// With two columns `o` acts on the one with the keyboard. What the other hides is said
+/// to be hidden there, whichever of them it is and whatever the first one shows.
+#[test]
+fn what_the_other_column_hides_is_said_to_be_hidden_there() {
+    for (from, to, name) in [
+        (state::Side::Left, state::Side::Right, "b"),
+        (state::Side::Right, state::Side::Left, "a"),
+    ] {
+        for shows_its_own in [false, true] {
+            with_work(&[], |app, work| {
+                let other = work.with_file_name("other");
+                let (mine, theirs) = match from {
+                    state::Side::Left => (work, &*other),
+                    state::Side::Right => (&*other, work),
+                };
+                write(&mine.join("notes/a"), "mine");
+                write(&mine.join("own.o"), "mine");
+                write(&theirs.join("x.o/notes/b"), "theirs");
+                app.open_second_commander_at(&other);
+                focus(app, from);
+                if shows_its_own {
+                    app.handle_key(key('o')).unwrap();
+                }
+                let dest = format!("../{}/x.o", theirs.file_name().unwrap().display());
+                let said = asked(app, 'M', "notes", &dest);
+                let want = format!("/x.o/notes' is there, hidden in column {name} (`o` there)");
+                assert!(said.contains(&want), "{said}");
+
+                // The key does there what is said of it.
+                let nth = usize::from(to == state::Side::Right);
+                assert!(!listed(app)[nth].iter().any(|row| row.starts_with("x.o")));
+                focus(app, to);
+                app.handle_key(key('o')).unwrap();
+                let rows = listed(app);
+                assert!(
+                    rows[nth].iter().any(|row| row.starts_with("x.o")),
+                    "{rows:?}"
+                );
+            });
+        }
+    }
+}
+
+/// The folder both columns are in is the user's own column's.
+#[test]
+fn what_both_columns_hide_has_the_key_of_the_one_with_the_keyboard() {
+    with_work(&[], |app, work| {
+        write(&work.join("notes/a"), "mine");
+        write(&work.join("notes.o/notes/b"), "theirs");
+        app.open_second_commander_at(work);
+        for side in [state::Side::Left, state::Side::Right] {
+            focus(app, side);
+            let said = asked(app, 'M', "notes", "notes.o");
+            assert!(said.contains("is there, hidden (`o` shows it)"), "{said}");
+        }
+    });
+}
+
+/// A put lands in the column it was asked in, though the keyboard went to the other,
+/// which hides nothing.
+#[test]
+fn a_put_looks_at_the_column_it_was_put_into() {
+    with_work(&[], |app, work| {
+        let other = work.with_file_name("other");
+        std::fs::create_dir_all(&other).unwrap();
+        app.open_second_commander_at(&other);
+        focus(app, state::Side::Right);
+        app.handle_key(key('o')).unwrap();
+        let said = put(app, work, "b.o");
+        let want = "not put: b.o already exists, hidden in column a (`o` there)";
+        assert_eq!(said.trim(), want);
+    });
+}
+
+/// The path gives way to the keys, not they to it.
+#[test]
+fn every_key_is_whole_on_the_line() {
+    let long = "n".repeat(90);
+    for (bindings, to, how) in [
+        (&[][..], ".git", "hidden (`a` and `o` show it)"),
+        (
+            &["map <F12> ignoretoggle =2"],
+            "x.o",
+            "hidden (`<F12>` shows it)",
+        ),
+    ] {
+        for verb in ['c', 'M'] {
+            with_work(bindings, |app, work| {
+                write(&work.join(&long).join("a"), "mine");
+                write(&work.join(to).join(&long).join("b"), "theirs");
+                if verb == 'c' {
+                    std::fs::remove_dir_all(work.join(to).join(&long)).unwrap();
+                    write(&work.join(to).join(&long), "theirs");
+                }
+                let said = asked(app, verb, &long, to);
+                assert!(said.contains(&format!("nnn' is there, {how}")), "{said}");
+            });
+        }
+    }
+    for (name, how) in [
+        (format!("{long}.pyc"), "hidden (`o` shows it)"),
+        (format!(".{long}.o"), "hidden (`a` and `o` show it)"),
+    ] {
+        with_work(&[], |app, work| {
+            let said = put(app, work, &name);
+            assert!(
+                said.trim().ends_with(&format!("already exists, {how}")),
+                "{said}"
+            );
+        });
+    }
+}
+
+/// The other column's too, both keys of it.
+#[test]
+fn both_keys_of_the_other_column_are_whole_on_the_line() {
+    with_work(&[], |app, work| {
+        let other = work.with_file_name("other");
+        write(&work.join("notes"), "mine");
+        write(&other.join(".git/notes/b"), "theirs");
+        app.open_second_commander_at(&other);
+        focus(app, state::Side::Left);
+        let said = asked(app, 'c', "notes", "../other/.git");
+        let want = "/notes' is there, hidden in column b (`a` and `o` there)";
+        assert!(said.contains(want), "{said}");
+    });
+}
+
+#[test]
+fn the_event_log_has_the_whole_path() {
+    with_work(&[], |app, work| {
+        let long = "n".repeat(120);
+        write(&work.join(&long).join("a"), "mine");
+        write(&work.join("x.o").join(&long).join("b"), "theirs");
+        let _ = asked(app, 'M', &long, "x.o");
+        app.settle_events();
+        let events: Vec<_> = app.state.events.iter().map(|e| e.text.clone()).collect();
+        let want = format!("not moved: 'x.o/{long}' is there, hidden (`o` shows it), not empty");
+        assert!(events.contains(&want), "{events:#?}");
+    });
+}
+
+/// `.x` is hidden by one mask, and `y.o` in it by the other.
+#[test]
+fn each_folder_on_the_way_has_its_key_named() {
+    with_work(&[], |app, work| {
+        write(&work.join("notes/a"), "mine");
+        write(&work.join(".x/y.o/notes/b"), "theirs");
+        let said = asked(app, 'M', "notes", ".x/y.o");
+        let want = "'.x/y.o/notes' is there, hidden (`a` and `o` show it)";
+        assert!(said.contains(want), "{said}");
+    });
+}
+
+/// A mask is asked about the name in the list, not the one typed.
+#[test]
+fn a_name_typed_in_another_case_is_the_one_in_the_list() {
+    for (there, typed, how) in [
+        ("old.o", "OLD.O", "hidden (`o` shows it)"),
+        ("OLD.O", "old.o", "is there already"),
+    ] {
+        with_work(&[], |app, work| {
+            write(&work.join("notes/a"), "mine");
+            write(&work.join(there).join("notes/b"), "theirs");
+            if !work.join(typed).exists() {
+                // This disk has them for two names: nothing is in the way.
+                return;
+            }
+            let said = asked(app, 'M', "notes", typed);
+            assert!(
+                said.contains(&format!("'{there}/notes' is there")),
+                "{said}"
+            );
+            assert!(said.contains(how), "{said}");
+        });
+    }
+}
