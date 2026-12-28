@@ -569,6 +569,8 @@ mod board_news;
 mod board_places;
 mod branch_diff;
 mod broken_config;
+#[cfg(unix)]
+mod broken_config_ways;
 mod check_view_3;
 mod claim_marks;
 mod claimed_files;

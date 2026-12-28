@@ -807,6 +807,8 @@ mod broken_check_tests;
 mod broken_tests;
 #[cfg(test)]
 mod mistake_tests;
+#[cfg(all(test, unix))]
+mod reach_tests;
 #[cfg(test)]
 mod template_tests;
 #[cfg(test)]

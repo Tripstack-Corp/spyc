@@ -617,6 +617,71 @@ mod tests {
         assert!(said[0].contains("NOT removed"), "{said:?}");
     }
 
+    /// What is left is said on one row, whatever the name has in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_break_in_a_name_is_none_in_what_is_said() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let [folder, file] = ["fol\nder", "fi\nle"].map(|name| closed.join(name));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, "f").unwrap();
+        set_mode(&closed, 0o555);
+        let said = crate::state::with_state_root(&tmp.path().join("state"), || {
+            [&folder, &file].map(|at| remove(at).1.concat())
+        });
+        set_mode(&closed, 0o755);
+        for said in said {
+            assert!(!said.is_empty());
+            assert!(!said.contains(char::is_control), "{said:?}");
+        }
+    }
+
+    /// Ten picks, links that lead nowhere among them, where the fourth can't go: the other
+    /// nine are in the graveyard and gone, and the fourth is where it was and nowhere else.
+    #[cfg(unix)]
+    #[test]
+    fn the_one_of_ten_that_cant_go_is_the_one_that_is_said() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let mut paths = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"]
+            .map(|name| tmp.path().join(name));
+        paths[3] = closed.join("p3");
+        for (nth, path) in paths.iter().enumerate() {
+            match nth % 3 {
+                0 => {
+                    std::fs::create_dir_all(path.join("in")).unwrap();
+                    std::fs::write(path.join("in/f"), "f").unwrap();
+                }
+                1 => std::fs::write(path, "f").unwrap(),
+                _ => std::os::unix::fs::symlink("nowhere", path).unwrap(),
+            }
+        }
+        set_mode(&closed, 0o555);
+        let (out, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
+            let paths = paths.to_vec();
+            let out = run_graveyard_op(GraveyardOp::Archive { paths });
+            (out, Graveyard::load().entries)
+        });
+        set_mode(&closed, 0o755);
+        let GraveyardOutcome::Archived { archived, failures } = out else {
+            panic!("expected Archived");
+        };
+        let mut kept: Vec<_> = kept.into_iter().map(|entry| entry.filename).collect();
+        kept.sort();
+        let gone = ["p0", "p1", "p2", "p4", "p5", "p6", "p7", "p8", "p9"];
+        assert_eq!(archived, 9);
+        assert_eq!(kept, gone);
+        let there = paths.iter().filter(|at| at.symlink_metadata().is_ok());
+        assert_eq!(there.collect::<Vec<_>>(), [&paths[3]]);
+        assert!(paths[3].join("in/f").exists());
+        let [said] = &failures[..] else {
+            panic!("{failures:?}");
+        };
+        assert!(said.contains("closed/p3"), "{said}");
+        assert!(said.contains("NOT removed"), "{said}");
+    }
+
     /// What is removed goes to the graveyard first, and would go with a folder that
     /// has it: by its own path, through a link above it or by the link that leads to it.
     #[cfg(unix)]
