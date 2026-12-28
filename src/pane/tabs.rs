@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use super::{Closes, Pane};
 
 mod agent;
+mod esc;
 mod given;
 mod label;
 mod later;
@@ -17,6 +18,7 @@ mod report;
 mod resume;
 mod running;
 mod shown;
+pub use esc::EscWatch;
 pub use given::AsGiven;
 pub use label::TabLabel;
 pub use later::Later;
@@ -283,6 +285,8 @@ pub struct TabInfo {
     /// The latest statusline report from this tab's Claude Code or Antigravity
     /// (`spyc --statusline`), with when it arrived.
     pub statusline: Option<(crate::agent::claude_statusline::Statusline, jiff::Timestamp)>,
+    /// What the `Esc` guard knows beyond the reports.
+    pub esc: EscWatch,
     /// Which credential this tab's Claude Code sends its requests with, as its
     /// status hook last reported.
     pub claude_credential: Option<crate::agent::claude_credential::Credential>,
@@ -378,6 +382,9 @@ impl TabInfo {
                 {
                     last.retired_reason = Some(RetiredReason::PaneQuiet(window));
                 }
+                if expired && r.status == AgentActivity::Working && self.turn_open {
+                    self.esc.report_ran_out();
+                }
                 self.reported = None;
             }
         }
@@ -460,6 +467,7 @@ impl TabInfo {
             codex_home: None,
             claude_home: None,
             statusline: None,
+            esc: EscWatch::default(),
             claude_credential: None,
             live_session_id: None,
             scrape_status: None,
