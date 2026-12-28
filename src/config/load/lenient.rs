@@ -7,6 +7,8 @@
 //! - One in the startup tabs costs them all: without one tab, `^a 2` is another's.
 //! - A text that isn't TOML has no settings to tell apart, so the file fails.
 
+use std::cell::LazyCell;
+
 use serde::Deserialize as _;
 use toml::de::{DeTable, DeValue, Error};
 use toml::{Spanned, Table, Value};
@@ -57,6 +59,7 @@ impl Mistake {
 /// `text`'s settings. An error is its not being TOML.
 pub(super) fn parse(text: &str) -> Result<Parsed, Error> {
     let mut mistakes = Vec::new();
+    let keymap = LazyCell::new(|| keymap_lines(text));
     let (mut file, unknown) = match whole(toml::Deserializer::parse(text)?) {
         Ok(all) => all,
         Err(_) => whole(Value::Table(without_mistakes(text, &mut mistakes)?))?,
@@ -66,7 +69,7 @@ pub(super) fn parse(text: &str) -> Result<Parsed, Error> {
         match dsl::parse(line) {
             Ok(binding) => bindings.extend(binding),
             Err(why) => mistakes.push(Mistake {
-                line: DeTable::parse(text).map_or(0, |doc| keymap_line(text, doc.get_ref(), nth)),
+                line: keymap.get(nth).copied().unwrap_or(0),
                 at: format!("keymap[{nth}]"),
                 why,
             }),
@@ -93,11 +96,12 @@ fn whole<'de>(
 /// `text` without what can't be read as the setting it is.
 fn without_mistakes(text: &str, mistakes: &mut Vec<Mistake>) -> Result<Table, Error> {
     let doc = DeTable::parse(text)?;
+    let lines = Lines::of(text);
     let mut left_out = Vec::new();
     let kept = sound(&[], text.parse()?, &mut left_out);
     mistakes.extend(left_out.into_iter().map(|(path, nth, why)| {
         let at = nth.map_or_else(|| path.join("."), |n| format!("{}[{n}]", path.join(".")));
-        let line = line_of(text, doc.get_ref(), &path, nth);
+        let line = line_of(&lines, doc.get_ref(), &path, nth);
         Mistake { line, at, why }
     }));
     Ok(kept)
@@ -145,7 +149,7 @@ fn list_of(entry: Option<Value>) -> Value {
 }
 
 fn are_startup_tabs(path: &[String]) -> bool {
-    matches!(path, [pane, tabs] if pane == "pane" && (tabs == "tabs" || tabs == "tab"))
+    matches!(path, [pane, key] if pane == "pane" && (key == "tabs" || key == "tab"))
 }
 
 /// Whether a file with nothing but `value` at `path` can be read.
@@ -157,7 +161,7 @@ fn reads(path: &[String], value: Value) -> Result<(), Error> {
 }
 
 /// The line of the key at `path` in `doc`, or of the `nth` entry of the list there.
-fn line_of(text: &str, doc: &DeTable<'_>, path: &[String], nth: Option<usize>) -> usize {
+fn line_of(lines: &Lines, doc: &DeTable<'_>, path: &[String], nth: Option<usize>) -> usize {
     let Some((key, above)) = path.split_last() else {
         return 0;
     };
@@ -175,24 +179,37 @@ fn line_of(text: &str, doc: &DeTable<'_>, path: &[String], nth: Option<usize>) -
         (DeValue::Array(list), Some(nth)) => list.get(nth),
         _ => None,
     };
-    line_at(text, entry.map_or_else(|| key.span(), Spanned::span).start)
+    lines.at(entry.map_or_else(|| key.span(), Spanned::span).start)
 }
 
-/// The line of the `nth` text of `keymap`'s list: an entry that is something else was
-/// left out before.
-fn keymap_line(text: &str, doc: &DeTable<'_>, nth: usize) -> usize {
-    let Some(DeValue::Array(list)) = doc.get("keymap").map(Spanned::get_ref) else {
-        return 0;
+/// The line of each text of `keymap`'s list: an entry that is something else was left
+/// out before.
+fn keymap_lines(text: &str) -> Vec<usize> {
+    let Ok(doc) = DeTable::parse(text) else {
+        return Vec::new();
     };
-    let mut texts = list
-        .iter()
-        .filter(|entry| matches!(entry.get_ref(), DeValue::String(_)));
-    texts
-        .nth(nth)
-        .map_or(0, |entry| line_at(text, entry.span().start))
+    let Some(DeValue::Array(list)) = doc.get_ref().get("keymap").map(Spanned::get_ref) else {
+        return Vec::new();
+    };
+    let lines = Lines::of(text);
+    list.iter()
+        .filter(|entry| matches!(entry.get_ref(), DeValue::String(_)))
+        .map(|entry| lines.at(entry.span().start))
+        .collect()
 }
 
-fn line_at(text: &str, at: usize) -> usize {
-    let before = text.as_bytes().iter().take(at);
-    before.filter(|byte| **byte == b'\n').count() + 1
+/// Where the lines of a text end. A repo's file may have thousands of mistakes, so the
+/// text is read once for all of them.
+struct Lines(Vec<usize>);
+
+impl Lines {
+    fn of(text: &str) -> Self {
+        let ends = text.bytes().enumerate().filter(|(_, byte)| *byte == b'\n');
+        Self(ends.map(|(at, _)| at).collect())
+    }
+
+    /// The line, from 1, of what is at the byte `at`.
+    fn at(&self, at: usize) -> usize {
+        self.0.partition_point(|end| *end < at) + 1
+    }
 }
