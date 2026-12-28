@@ -199,10 +199,14 @@ Another target's binaries come from `<prefix>/lib/spyc/targets/<triple>/` beside
 since nothing here can run another target's binary. `scripts/release-targets.toml` names
 the targets for the release, and `scripts/release_archives.py` puts them there: a
 test in `src/remote/binaries.rs` packs an archive of stand-ins, unpacks it and looks
-them up. spyc doesn't compare that `build-info` with its own commit, so every way of
-installing keeps the two together: one archive, one Homebrew keg, a `spyc-targets`
-package that depends on one exact `spyc`, and a `make install` that takes another
-build's away.
+them up. Every way of installing keeps the two together: one archive, one Homebrew
+keg, a `spyc-targets` package that depends on one exact `spyc`, and a `make install`
+that takes another build's away. Where they still differ, as after a new `spyc` and
+`spyc-jar` alone were copied over a release's, spyc refuses: the commit in that
+`build-info` must be its own (`binaries::same_commit`). It compares no build time, as
+each target is built apart, and so can't tell two builds of one commit whose
+uncommitted changes differ. A spyc built outside git knows no commit, and sends no
+other target's.
 
 An upgrade may replace those files while spyc runs, and what it puts there would
 go into the entry named for this build. So spyc opens the file at its own path

@@ -665,7 +665,7 @@ CARRIED_DIR = $(PREFIX)/lib/spyc/targets
 .PHONY: install
 install: release ## Install spyc and spyc-jar to ~/.local/bin (builds release first; override with PREFIX=/usr/local)
 	install -d $(PREFIX)/bin
-	@# Another build's programs for remote hosts, which this spyc would send:
+	@# Another build's programs for remote hosts, which this spyc refuses:
 	@# `make install-targets` builds and installs this one's.
 	rm -rf $(CARRIED_DIR)
 	install -m 755 $(TARGET_DIR)/release/$(JAR) $(PREFIX)/bin/$(JAR)

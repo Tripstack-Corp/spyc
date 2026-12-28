@@ -104,8 +104,8 @@ a `spyc-jar`, and looks for it beside itself.
 `lib/spyc/targets` holds spyc's programs for the other systems, which it puts on a
 [remote host](docs/features/pane.md#remote-hosts). spyc looks for it beside the
 directory it is in: a spyc in `/usr/local/bin` looks in `/usr/local/lib/spyc/targets`.
-You can leave it out if you use no such host. Never keep an older release's there:
-spyc would put that release's programs on the host.
+You can leave it out if you use no such host. An older release's are no use there:
+spyc puts only its own build's programs on a host, and says so when it finds others.
 
 That directory has to be on your `PATH`. If your shell doesn't find `spyc`, add this
 to its startup file, which on macOS is `~/.zshrc` (or `~/.bash_profile`):

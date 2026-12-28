@@ -78,6 +78,9 @@ pub enum Failure {
     NoBuild { uname: String },
     /// This spyc carries no build for the far side's target.
     NotCarried { target: Target, looked: PathBuf },
+    /// The programs for the far side's target beside this spyc are another
+    /// build's. Nothing is sent.
+    OtherBuild { target: Target },
     /// The file at spyc's path `at` isn't the one this spyc runs, or there is
     /// none (`gone`): an install since it started. Nothing is sent.
     Replaced { at: PathBuf, gone: bool },
@@ -133,8 +136,15 @@ impl fmt::Display for Failure {
             }
             Self::NotCarried { target, looked } => write!(
                 f,
-                "this spyc carries no build for {target} (looked in {})",
+                "this spyc carries no build for {target} (looked in {}): \
+                 add the package spyc-targets where apt installed spyc, \
+                 else install spyc with Homebrew or from a release archive (INSTALL.md)",
                 looked.display()
+            ),
+            Self::OtherBuild { target } => write!(
+                f,
+                "the programs for {target} beside this spyc are of another build: \
+                 install spyc again (INSTALL.md)"
             ),
             Self::Replaced { at, gone } => write!(
                 f,

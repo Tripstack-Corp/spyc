@@ -8,7 +8,8 @@
 //! from elsewhere still finds them): `spyc`, `spyc-jar`, and `build-info`,
 //! the two lines that target's `spyc-jar build-info` printed where it was
 //! built, since nothing here can run another target's binary. A build
-//! without them carries no build for that target.
+//! without them carries no build for that target. Ones built from another
+//! commit than this spyc are refused ([`same_commit`]).
 //!
 //! An install may put another build at spyc's path while spyc runs. The file
 //! there is opened once and must be the one spyc runs ([`running`]), else
@@ -116,7 +117,18 @@ fn own(exe: &Path, spyc: Source) -> Result<Sources, Failure> {
     })
 }
 
-/// `target`'s binaries in `dir`'s `<triple>`, or that there are none.
+/// Whether two commits, each as `git rev-parse --short` wrote it (`build.rs`),
+/// are one. git writes more digits as a repository grows, so one may be the
+/// longer. Only the commit is compared: each target is built at a time of its
+/// own, and changes not committed show in neither. A spyc built outside git says
+/// `unknown`, which is no commit.
+fn same_commit(a: &str, b: &str) -> bool {
+    let commit = |c: &str| c.len() >= 7 && c.bytes().all(|b| b.is_ascii_hexdigit());
+    commit(a) && commit(b) && (a.starts_with(b) || b.starts_with(a))
+}
+
+/// `target`'s binaries in `dir`'s `<triple>`, or that there are none, or none
+/// of this build.
 pub fn carried(target: Target, dir: &Path) -> Result<Sources, Failure> {
     let at = dir.join(target.triple());
     let not_carried = || Failure::NotCarried {
@@ -130,11 +142,16 @@ pub fn carried(target: Target, dir: &Path) -> Result<Sources, Failure> {
     let said = std::fs::read_to_string(at.join("build-info")).map_err(|_| not_carried())?;
     let mut lines = said.lines().map(str::trim);
     match (lines.next(), lines.next()) {
-        (Some(commit), Some(built)) if !commit.is_empty() && !built.is_empty() => Ok(Sources {
-            jar: Source::open(jar)?,
-            spyc: Source::open(spyc)?,
-            build: (commit.to_string(), built.to_string()),
-        }),
+        (Some(commit), Some(built)) if !commit.is_empty() && !built.is_empty() => {
+            if !same_commit(commit, crate::pane::jar::store::OURS.commit) {
+                return Err(Failure::OtherBuild { target });
+            }
+            Ok(Sources {
+                jar: Source::open(jar)?,
+                spyc: Source::open(spyc)?,
+                build: (commit.to_string(), built.to_string()),
+            })
+        }
         _ => Err(not_carried()),
     }
 }
@@ -181,6 +198,22 @@ mod tests {
         let build = (OURS.commit.to_string(), "2026-12-19".to_string());
         assert_eq!(sources.build, build);
         assert_eq!(sources.jar.path, at.join("spyc-jar"));
+    }
+
+    /// A commit is the same however many digits git wrote, from seven on.
+    #[test]
+    fn a_commit_is_told_by_its_digits() {
+        assert!(same_commit("0123456", "0123456"));
+        assert!(same_commit("0123456", "01234567"));
+        assert!(same_commit("01234567", "0123456"));
+        for (a, b) in [
+            ("0123456", "0123457"),
+            ("0123456", "012345"),
+            ("0123456", ""),
+            ("unknown", "unknown"),
+        ] {
+            assert!(!same_commit(a, b), "{a:?} {b:?}");
+        }
     }
 
     /// Another build's programs beside this spyc, as an install of `spyc` and
