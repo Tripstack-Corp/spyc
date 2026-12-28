@@ -225,6 +225,32 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::graveyard::Graveyard;
+
+    /// The trash may take as long as it likes, a Finder that hangs for ever.
+    #[test]
+    fn dd_and_x_leave_the_purge_to_a_worker() {
+        for keys in ["dd", "x"] {
+            let root = tempfile::tempdir().unwrap();
+            crate::state::with_state_root(&root.path().join("state"), || {
+                let file = root.path().join("a.txt");
+                std::fs::write(&file, "alpha").unwrap();
+                Graveyard::write_entry(&file).unwrap();
+                let mut app = App::test_app(root.path().to_path_buf());
+                app.toggle_graveyard_view();
+                let mut effects = Vec::new();
+                for c in keys.chars() {
+                    effects.extend(app.handle_graveyard_view_key(bare(c)));
+                }
+                assert!(
+                    matches!(effects[..], [Effect::Graveyard(_)]),
+                    "{keys}: {effects:?}, {:?}",
+                    app.flash_text()
+                );
+                assert_eq!(Graveyard::load().entries.len(), 1, "{keys}");
+            });
+        }
+    }
 
     fn bare(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)

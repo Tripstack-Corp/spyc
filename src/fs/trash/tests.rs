@@ -299,7 +299,11 @@ fn a_copy_over_stays_when_its_source_cannot_go() {
     assert!(ops::copy_over(&place.at("from"), &place.at("to")).is_err());
     assert_eq!(place.read("from/closed/a"), "alpha");
     assert_eq!(place.read("to/closed/a"), "alpha");
-    close_to(&place.at("from/closed"), 0o700);
+    let closed = mode(&place.at("to/closed"));
+    for folder in ["from/closed", "to/closed"] {
+        close_to(&place.at(folder), 0o700);
+    }
+    assert_eq!(closed, 0o500, "the copy is open to its owner");
 }
 
 #[test]
@@ -336,6 +340,8 @@ mod macos {
         Lies,
         /// It moves the first and fails.
         Half,
+        /// It gives no answer, and may move them still.
+        Silent,
     }
 
     /// Which ways were asked, for two files, and what came of it.
@@ -350,12 +356,13 @@ mod macos {
                 let moved = match way {
                     Way::Moves => paths,
                     Way::Half => &paths[..1],
-                    Way::Refuses | Way::Lies => &[],
+                    Way::Refuses | Way::Lies | Way::Silent => &[],
                 };
                 moved.iter().try_for_each(fs::remove_file)?;
                 match way {
                     Way::Moves | Way::Lies => Ok(()),
                     Way::Refuses | Way::Half => Err(io::Error::other(name)),
+                    Way::Silent => Err(io::Error::new(io::ErrorKind::TimedOut, name)),
                 }
             }
         };
@@ -397,6 +404,15 @@ mod macos {
             asked(&new(), Way::Half, Way::Moves),
             (vec!["finder"], finders())
         );
+    }
+
+    /// Nothing says that Finder has let go of what it was handed.
+    #[test]
+    fn what_finder_may_still_be_moving_is_tried_no_other_way() {
+        let refuses = AtomicBool::new(false);
+        let done = asked(&refuses, Way::Silent, Way::Moves);
+        assert_eq!(done, (vec!["finder"], "finder".to_string()));
+        assert!(!refuses.load(Ordering::Relaxed), "it refused nothing");
     }
 
     #[test]
