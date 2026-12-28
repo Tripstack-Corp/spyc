@@ -206,12 +206,6 @@ impl ClaimMarks {
 }
 
 impl ClaimedFiles {
-    /// The rows of `side` that lead elsewhere, once a look at them has landed.
-    pub(super) fn elsewhere(&self, side: Side) -> Option<&HashMap<PathBuf, Place>> {
-        let known = &self.elsewhere[side as usize];
-        known.landed.then_some(&known.places)
-    }
-
     /// The claims that are `live`, each its agent and what it covers.
     pub(super) fn held<'a>(&'a self, live: &[bool]) -> Vec<Held<'a>> {
         let claims = self.claims.iter().zip(live).filter(|(_, live)| **live);

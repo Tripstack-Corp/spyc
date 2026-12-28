@@ -20,8 +20,8 @@ use crate::app::{App, EntryKind, RowData, View};
 /// Something an agent claimed in a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Item {
-    /// Below the row, or the whole path of one that is elsewhere, as another
-    /// worktree's.
+    /// Below the row, or what the row links to, or the whole path of one that is
+    /// elsewhere, as another worktree's.
     pub(super) path: PathBuf,
     pub(super) is_folder: bool,
 }
@@ -166,12 +166,12 @@ impl App {
         let live = (0..).zip(&key.live).filter(|(_, live)| **live);
         let held: Vec<(usize, Held<'_>)> = live.map(|(n, _)| n).zip(held).collect();
         let named = named(&held, &spots);
-        let agent = |agent| self.agent_on(agent, &held, &named, &listed.real, on_it);
+        let agent = |agent| self.agent_on(agent, &held, &named, &spots, on_it);
         agents.into_iter().filter_map(agent).collect()
     }
 
     /// What `agent`'s claims among `held` are on, of what is `named` in the row
-    /// listed at `row`. One whose claim is on the row, among `on_it`, has only
+    /// at each of `spots`. One whose claim is on the row, among `on_it`, has only
     /// what it names itself; any other, also what a glob or a folder's claim of
     /// its is on.
     fn agent_on(
@@ -179,7 +179,7 @@ impl App {
         agent: &str,
         held: &[(usize, Held<'_>)],
         named: &[Named<'_>],
-        row: &Path,
+        spots: &[Place],
         on_it: &[usize],
     ) -> Option<Agent> {
         let known = &self.view.claimed_files.claims;
@@ -200,7 +200,10 @@ impl App {
             claims.extend(on);
             let by = it.by.iter().find(|(n, _)| is_own(*n));
             let real = by.map_or(it.place.real.as_path(), |(_, real)| *real);
-            let path = real.strip_prefix(row).unwrap_or(real);
+            let mut below = spots
+                .iter()
+                .filter_map(|at| real.strip_prefix(&at.real).ok());
+            let path = below.next().unwrap_or(real);
             items.push(Item {
                 path: path.to_path_buf(),
                 is_folder: it.by.iter().any(|(n, at)| {

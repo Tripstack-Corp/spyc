@@ -704,8 +704,9 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   the claim is for (`merging` before `editing`, then the latest) and its age. An
   agent of another project is `web › claude`, and it and a tab past the ninth
   have no key. Under a directory's agent are up to three of the paths it
-  claimed there, and how many more; one in another worktree is shown whole. A
-  screen too short for those leaves them out.
+  claimed there, and how many more; one in another worktree is shown whole,
+  and one behind a link as the link shows it. A screen too short for those
+  leaves them out.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

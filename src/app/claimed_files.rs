@@ -545,9 +545,10 @@ impl App {
         let dir = &c.listing.dir;
         let by_name = || Some(place(dir)?.join(row.path.strip_prefix(dir).ok()?));
         // A folder's own look says which checkout it is in. Until it lands, as
-        // just after a click, the look at the list's rows does.
+        // just after a click, what its mark is drawn by does.
         let own = place(&row.path).cloned().or_else(|| {
-            let led = files.elsewhere(self.state.focused_side())?.get(&row.path);
+            let side = self.state.focused_side() as usize;
+            let led = files.elsewhere[side].places.get(&row.path);
             led.cloned().or_else(by_name)
         });
         let named = by_name().filter(|_| row.kind != EntryKind::Dir);
