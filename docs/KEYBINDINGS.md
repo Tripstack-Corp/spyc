@@ -166,7 +166,13 @@ have both `main` and `origin/main`, changes count from the one your branch left 
 
 The pane is a terminal with a tab for each program. Its keys start with `^a`, and `^w` does the
 same. With `[pane] ctrl_w_prefix = false`, `^w` goes to the pane's program while the pane has the
-keyboard. You can keep Ctrl down for the second key, except in `^a ^a` and `^w ^w`.
+keyboard.
+
+You can keep Ctrl down for the second key if it is a small letter. The exceptions are `^a ^a` and
+`^w ^w`, which have uses of their own, and `^a i`, since many terminals send `^i` as `Tab`. Before
+`[`, let Ctrl go: many terminals send `^[` as `Esc`, and `^a Esc` can interrupt an agent.
+
+`agy` is Antigravity's program, and zot is another agent that spyc knows.
 
 ### Tabs
 
@@ -467,7 +473,7 @@ The `W` keys work in the file list only.
 
 | Key | Action |
 |-----|--------|
-| `Q` / `ZZ` / `:q` | [Quit](#quit) |
+| `Q` / `ZZ` / `:q` / `:quit` | [Quit](#quit) |
 | `^d` / `Space d` / `:detach` | [Detach](#detach): spyc runs on, and `spyc attach` comes back |
 | `Space s` / `I` | About this session: its process, memory and number of files |
 | `:name <NEW>` | Rename the session. Refused if another one, running or saved, has the name |

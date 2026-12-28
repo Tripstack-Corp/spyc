@@ -251,10 +251,10 @@ Use one form in a file, with at most 9 tabs. If a `cwd` doesn't exist, the tab s
 then a directory there.
 
 The first tab is the active one, and the keyboard stays in the file list. A message sums up what
-opened and what didn't. With `spyc -r`, the tabs of the session you choose open instead, and
-none if you choose no session. With no
-list, no tab opens until you open one, with `^a c` for instance. If the names don't fit the
-divider, spyc shortens them, so a short `label` for each helps.
+opened and what didn't. With `spyc -r`, the tabs of the session you choose open instead, and none
+if you choose no session. With no list, no tab opens until you open one, with `^a c` for
+instance. If the names don't fit the divider, spyc shortens them, so a short `label` for each
+helps.
 
 ### A repo's tabs ask first
 
@@ -280,8 +280,8 @@ own files, each of these does.
 
 spyc knows an agent by the program a command starts. With `npx @openai/codex`, `env FOO=1
 claude`, `uv run agy` or a script of yours, name the `agent`. The tab then has that agent's
-activity dot, hooks, MCP tools and `^a v` transcript. For zot, spyc has only the dot. If the
-command names the agent already, `agent` changes nothing.
+activity dot, hooks, MCP tools and `^a v` transcript. `agy` is Antigravity. For zot, another agent,
+spyc has only the dot. If the command names the agent already, `agent` changes nothing.
 
 spyc runs such a command exactly as you wrote it. So a few things differ:
 

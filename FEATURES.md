@@ -179,7 +179,8 @@ the bar is plain text, with no pepper, branch or agent.
 ## See which part has the keyboard
 
 - The part without the keyboard is dimmed, and the pane's divider is brighter when the pane has
-  it. Text that a program dims itself looks the same. `^a d` turns the dimming off and on.
+  it. A program can dim some of its text too, and that text gets no dimmer. `^a d` turns the
+  dimming off and on.
 - The file list's cursor is duller while the pane has the keyboard.
 - The pane's cursor is a block. A full-screen program, such as vim, draws its own.
 
