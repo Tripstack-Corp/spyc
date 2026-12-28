@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 
@@ -47,23 +48,62 @@ pub fn load() -> Added {
     read().unwrap_or_default()
 }
 
+/// How long a change waits for another spyc's, which reads and writes one small
+/// file: past it nothing is changed.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// How often it asks for the lock meanwhile.
+const LOCK_RETRY: Duration = Duration::from_millis(2);
+
+/// The hosts' lock, held until the file drops: on a file beside theirs, which a
+/// write replaces.
+fn lock() -> anyhow::Result<std::fs::File> {
+    use rustix::fs::{FlockOperation, OFlags, flock};
+    let path = disk_path().context("spyc has no state directory")?;
+    let path = path.with_extension("lock");
+    let file = crate::state::private::open_file(&path, OFlags::empty())
+        .with_context(|| format!("open {}", path.display()))?;
+    let until = Instant::now() + LOCK_WAIT;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < until => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                anyhow::bail!("another spyc is changing the hosts; nothing was changed, try again")
+            }
+            Err(e) => return Err(e).with_context(|| format!("lock {}", path.display())),
+        }
+    }
+}
+
+/// Make `change` to the hosts as they are now, no other spyc changing them
+/// meanwhile, and keep them when it says that it changed any. A file that can't be
+/// read is left as it is.
+fn changing(change: impl FnOnce(&mut Added) -> bool) -> anyhow::Result<bool> {
+    let _held = lock()?;
+    let mut added = read()?;
+    let changed = change(&mut added);
+    if changed {
+        write(&added)?;
+    }
+    Ok(changed)
+}
+
 /// Keep `name`, which `ssh` is to reach as `alias`, in place of one of that name.
-/// A file that can't be read is left as it is.
 pub fn add(name: &str, alias: &str) -> anyhow::Result<()> {
     usable(name, alias).map_err(anyhow::Error::msg)?;
-    let mut added = read()?;
-    added.insert(name.to_string(), alias.to_string());
-    write(&added)
+    changing(|added| {
+        added.insert(name.to_string(), alias.to_string());
+        true
+    })?;
+    Ok(())
 }
 
 /// Forget `name`. Whether it was there.
 pub fn forget(name: &str) -> anyhow::Result<bool> {
-    let mut added = read()?;
-    let had = added.remove(name).is_some();
-    if had {
-        write(&added)?;
-    }
-    Ok(had)
+    changing(|added| added.remove(name).is_some())
 }
 
 #[cfg(test)]
