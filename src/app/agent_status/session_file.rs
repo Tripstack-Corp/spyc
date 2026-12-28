@@ -6,7 +6,7 @@ use jiff::Timestamp;
 
 use super::App;
 use crate::agent::claude_metrics::Availability;
-use crate::agent::turn_facts::{Followed, Said};
+use crate::agent::turn_facts::{Followed, Said, TurnState};
 use crate::agent::waiting::Origin;
 use crate::app::state::agent_hud::{AgentHudState, Binding, Update};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
@@ -36,7 +36,8 @@ pub(in crate::app) fn facts_of<'a>(hud: &'a AgentHudState, pane: &str) -> Option
 }
 
 impl App {
-    /// A read of the followed session file landed: put its tab's report right.
+    /// A read of the followed session file landed, or its tab did: put the
+    /// tab's report right.
     pub(in crate::app) fn hear_session_file(&mut self, wall: Timestamp) {
         let hud = &self.state.active_project().pane.agent_hud;
         let Some((pane, facts)) = followed(hud) else {
@@ -51,6 +52,10 @@ impl App {
 }
 
 fn hear(info: &mut TabInfo, read: Followed<'_>, wall: Timestamp) {
+    let turn = read.main.turn.as_ref();
+    if turn.is_some_and(|turn| turn.state != TurnState::Open) {
+        info.end_turn_as_saved();
+    }
     let red = |info: &TabInfo| {
         let live = info.reported.as_ref();
         live.is_some_and(|live| live.status == AgentActivity::Blocked)

@@ -1091,6 +1091,7 @@ mod tests {
                     copy_of: None,
                     built_by_spyc: false,
                     remote: None,
+                    vim: None,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1761,6 +1762,7 @@ mod tests {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -1841,6 +1843,7 @@ mod tests {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = crate::app::session_picker::picker_row(0, &one, "", false);

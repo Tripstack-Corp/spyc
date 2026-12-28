@@ -683,6 +683,18 @@ const ADDED_SINCE_3_0: &[(&str, &str)] = &[
         "SavedRemote.socket",
         "as `SavedRemote.host`; empty when the tab's jar has gone",
     ),
+    (
+        "SavedTab.vim",
+        "none: the `Esc` guard waits for Claude's next status line",
+    ),
+    (
+        "SavedVim.mode",
+        "a 3.0 file has no `SavedVim`; none is a mode this spyc can't read",
+    ),
+    (
+        "SavedVim.turn_open",
+        "as `SavedVim.mode`; `false` is not known",
+    ),
 ];
 
 /// Fields 3.0 writes that the run which made the fixture could not, each

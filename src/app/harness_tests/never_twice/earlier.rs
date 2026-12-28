@@ -381,6 +381,7 @@ fn a_tab_saved_before_jars_restores_and_restarts() {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         assert!(app.spawn_pane_tab(
             &saved.command,

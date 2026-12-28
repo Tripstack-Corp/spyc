@@ -20,6 +20,8 @@ use crate::pane::jar::test_dir::TestDir;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod handed_over;
+
 fn esc() -> KeyEvent {
     KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
 }
