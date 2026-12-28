@@ -98,7 +98,13 @@ fn without_mistakes(text: &str, mistakes: &mut Vec<Mistake>) -> Result<Table, Er
     let doc = DeTable::parse(text)?;
     let lines = Lines::of(text);
     let mut left_out = Vec::new();
-    let kept = sound(&[], text.parse()?, &mut left_out);
+    let mut kept = sound(&[], text.parse()?, &mut left_out);
+    if left_out.iter().any(|(path, ..)| are_startup_tabs(path))
+        && let Some(Value::Table(pane)) = kept.get_mut("pane")
+    {
+        // Nor those of the other form: a file has one or the other.
+        pane.retain(|key, _| !is_startup_tabs(key));
+    }
     mistakes.extend(left_out.into_iter().map(|(path, nth, why)| {
         let at = nth.map_or_else(|| path.join("."), |n| format!("{}[{n}]", path.join(".")));
         let line = line_of(&lines, doc.get_ref(), &path, nth);
@@ -149,7 +155,12 @@ fn list_of(entry: Option<Value>) -> Value {
 }
 
 fn are_startup_tabs(path: &[String]) -> bool {
-    matches!(path, [pane, key] if pane == "pane" && (key == "tabs" || key == "tab"))
+    matches!(path, [pane, key] if pane == "pane" && is_startup_tabs(key))
+}
+
+/// Whether `key` of `[pane]` is one of the two forms of them.
+fn is_startup_tabs(key: &str) -> bool {
+    matches!(key, "tabs" | "tab")
 }
 
 /// Whether a file with nothing but `value` at `path` can be read.
