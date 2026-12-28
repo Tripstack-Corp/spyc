@@ -64,12 +64,22 @@ fn run_by(mut command: std::process::Command, case: &str) -> Ran {
     }
 }
 
+/// Waits as it is dropped, as a harness that ends its jars does.
+struct WaitsAtTheEnd;
+
+impl Drop for WaitsAtTheEnd {
+    fn drop(&mut self) {
+        crate::patience::until("nothing", std::time::Duration::from_millis(1), || true);
+    }
+}
+
 /// An app whose tab runs `command` in a stand-in jar, waited for until the
 /// program has ended.
 fn a_tab_runs(command: &str, first: impl FnOnce(&mut App)) {
     if std::env::var_os(CASE).is_none() {
         return;
     }
+    let _waits = WaitsAtTheEnd;
     let jars = super::jar_start::short_dir();
     let dir = std::fs::canonicalize(jars.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
@@ -107,7 +117,7 @@ fn users_path() -> String {
 
 /// `case`, a test that starts `claude --resume`, fails, `saying` so, and the
 /// user's `claude` never runs.
-fn fails(case: &str, saying: &str) {
+fn fails(case: &str, saying: &str) -> Ran {
     let ran = run(case);
     assert_eq!(ran.reached, None, "the user's claude ran: {}", ran.said);
     assert!(!ran.passed, "the test passed: {}", ran.said);
@@ -116,15 +126,18 @@ fn fails(case: &str, saying: &str) {
         "it doesn't say {saying:?}: {}",
         ran.said
     );
+    ran
 }
 
 /// [`fails`] by the panic of the test's own wait, at once: a wait that ran out
-/// has other words, and the runner's have a tab between the two names.
+/// has other words, and the runner's have a tab between the two names. A second
+/// panic, from a wait as the test unwinds, would abort the whole test binary.
 fn fails_by_name(case: &str) {
-    fails(
+    let ran = fails(
         case,
         &format!("no_agents_guard::{case} started claude --resume"),
     );
+    assert!(ran.said.contains("test result: FAILED"), "{}", ran.said);
 }
 
 #[test]
