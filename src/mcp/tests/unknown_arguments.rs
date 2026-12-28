@@ -22,6 +22,10 @@ fn a_name_the_tool_doesnt_take_is_refused_with_those_it_does() {
     let mut faults = Vec::new();
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
+        // With no tab of its own a caller of it is a status hook.
+        if name == "report_status" {
+            continue;
+        }
         let none = serde_json::Map::new();
         let takes = tool["inputSchema"]["properties"]
             .as_object()

@@ -247,6 +247,9 @@ git tools a `root` below a worktree's top means that whole worktree, and
 the names in the answer go by its top. A `root` in no git repository is an
 error.
 
+A call that names an argument the tool doesn't take does nothing and is an
+error that lists the names it does take, the closest first.
+
 Flash messages (`[mcp] navigated to src/`) tell the user when an
 agent changes the workspace. The `gf`/`gF` keys complete the loop:
 jump from Claude's output back to the file list.

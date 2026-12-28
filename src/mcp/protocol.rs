@@ -514,6 +514,12 @@ fn handle_tools_call(
     let args = &super::answer::handed_back(&params["arguments"]);
 
     note_called(name, cmd_tx, caller);
+    // A status hook's one-shot, which names no tab, carries more than an agent
+    // may, and one of a later install more than this spyc knows.
+    let is_hook = name == "report_status" && caller.own_tab().is_none();
+    if !is_hook && let Some(why) = super::arguments::refusal(name, args) {
+        return send_tool_error(w, id, &why);
+    }
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
         "get_file_content" => {
