@@ -380,8 +380,7 @@ pub(super) fn clear_blocked_for_input(
 ) {
     let leaves_insert = super::esc_guard::follow_prompt(info, input);
     if !input.settles_prompt() {
-        // The mouse comes as bytes.
-        if matches!(input, PaneInput::Key(_) | PaneInput::Paste { .. }) {
+        if input.may_answer() {
             info.questions.typed();
         }
         return;
@@ -520,6 +519,25 @@ impl PaneInput {
                 _ => false,
             },
             Self::Bytes(bytes) => matches!(bytes.as_slice(), b"\x1b" | b"\x03"),
+            _ => false,
+        }
+    }
+
+    /// Whether this input, which settles nothing by itself, may have answered a
+    /// question: a digit or a letter, `Shift-Tab`, which allows edits, or a
+    /// paste. An arrow, a page key or a `^` chord only moves, and the mouse and
+    /// focus reports come as bytes.
+    const fn may_answer(&self) -> bool {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        match self {
+            Self::Key(key) => match key.code {
+                KeyCode::Char(_) => !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL.union(KeyModifiers::ALT)),
+                KeyCode::BackTab => true,
+                _ => false,
+            },
+            Self::Paste { .. } => true,
             _ => false,
         }
     }

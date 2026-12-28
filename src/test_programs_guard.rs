@@ -97,6 +97,7 @@ const PRODUCTION_WRITES: &[(&str, &[&str])] = &[(
 const SHARED: &[&str] = &[
     "src/test_jars.rs",
     "src/test_programs.rs",
+    "src/test_programs/jar_stand_ins.rs",
     "src/test_programs/over_ssh.rs",
 ];
 

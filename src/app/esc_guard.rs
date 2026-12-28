@@ -21,6 +21,13 @@
 //! ends it: a statusline has no time by which it must have come. And a
 //! `working` report runs out in a long silent tool, though the turn goes on.
 //!
+//! A handover saves the mode and that the turn runs (`SavedTab::vim`), and the
+//! next spyc goes by them for a Claude that ran on, until its first statusline
+//! or report. No other save has them: after a crash, or in a Claude started
+//! again, neither is known. A `Stop` sent while no spyc listens is lost, so the
+//! session file, where the strip has it read, ends such a turn too
+//! (`TabInfo::end_turn_as_saved`).
+//!
 //! `Esc` right after an `i` is still held back. Which keys go to INSERT mode
 //! depends on what the prompt was in the middle of (`fi` finds an `i`), and a
 //! wrong guess there would interrupt the turn.

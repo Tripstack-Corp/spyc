@@ -227,7 +227,8 @@ seen, as the request doesn't say what was; it is told where its session went.
 <!-- SPYC-TRAP: handover-ready-before-release -->
 `^d` in a plain spyc and `:upgrade` (`src/app/detach.rs`) do the same before
 they let a jar go: the session is saved as no running spyc's, synced to disk
-and with each tab's last status report, and for `^d` the session's own jar is
+and with each tab's last status report and Claude's vim mode (`SavedTab::live`
+and `SavedTab::vim`), and for `^d` the session's own jar is
 started, on a worker so the loop runs on while a slow `spyc-jar` starts
 (`jar-off-the-loop`). Meanwhile keys and what a Lua script asks for are dropped, nothing saves the session as
 this spyc's again (the autosave, an `:attach` landing), and a quit, `spyc

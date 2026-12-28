@@ -170,13 +170,17 @@ subagent's ends with the first of these:
 - the subagent finished, by its file, while the strip follows it
 - a `Stop` of the main agent whose list of background work leaves it out, or has
   no list. This needs no strip, and every subagent that ends wakes the main agent
-  to a turn that has a `Stop`
+  to a turn that has a `Stop`. It takes the `id` in that list for the hook's
+  `agent_id`; no recording of a subagent's question has shown that they are the
+  same. If they differ, the question's red ends too early, at that `Stop`
 - **Enter**, **Esc** or **`^c`**, when it is in front: the first asked. **Esc** or
   **`^c`** at a question of the main agent's own ends its turn, and so all of its
   own
 - the main agent's next hook, or the next of those three keys, when a key that may
-  have answered it was pressed and no file is followed that would say so. A key
-  counts for the first question that none has yet
+  have answered it was pressed and no file is followed that would say so: a digit,
+  a letter, **Shift-Tab** or a paste. An arrow, a page key, a `^` chord, the mouse
+  or a focus report isn't one. A key counts for the first question that none has
+  yet
 - the program ends
 
 So a question answered where spyc sees neither a key nor the file, by the mouse

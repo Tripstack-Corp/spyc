@@ -15,6 +15,8 @@ fn start_held_leaves_a_tab_whose_program_may_still_run_and_counts_it() {
         let _ = app.dispatch_command("start-held");
         let asked = matches!(app.state.mode, Mode::Prompting(_));
         if asked {
+            app.note_frame_drawn(app.runtime.inputs_handled);
+            app.runtime.inputs_handled += 1;
             app.handle_key(key('y')).unwrap();
         }
         let said = app.flash_text().unwrap_or_default().to_owned();

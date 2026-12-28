@@ -124,8 +124,8 @@ codex_mcp = true               # give codex spyc's MCP tools (~/.spycrc.toml onl
 codex_daemon = false           # true: codex tabs share codex's background server, and their dots and
                                # spyc's tools can go wrong; false: they run with `--no-daemon`
 preview_pasted_images = true   # keep a copy of an image you paste to an agent, for `^a g`
-claude_esc_guard = true        # stop an `Esc` that would interrupt a working Claude in vim NORMAL mode
-                               # (`^a Esc` still sends one); see docs/features/agents.md
+claude_esc_guard = true        # with Claude's `/vim` on, stop an `Esc` that would interrupt a working
+                               # Claude in NORMAL mode (`^a Esc` still sends one)
 ctrl_w_prefix = true           # `^w` works as `^a` does, and `^w ^w` sends one to the program;
                                # false: the program gets each `^w` you type in the pane
 agent_hud = "full"             # the strip below an agent: "full", "compact" or "off". With no such line,
@@ -175,6 +175,13 @@ The strip below a Codex, Claude Code or Antigravity tab shows its model, usage a
 
 `:agent hud off|compact|full` changes it for the session. See
 [the agent HUD](docs/config/agent-hud.md).
+
+### Claude's vim mode — `[pane] claude_esc_guard`
+
+This is only for you if you use Claude Code's `/vim`. There, `Esc` in NORMAL mode stops what
+Claude is doing, so spyc holds back an `Esc` that would. `^a Esc` still sends one. Set
+`claude_esc_guard = false` to have every `Esc` go through. With `/vim` off, every `Esc` does
+anyway. See [Claude's vim mode and `Esc`](docs/features/agents.md#claudes-vim-mode-and-esc).
 
 ### Colour depth — `[layout] color_depth`
 

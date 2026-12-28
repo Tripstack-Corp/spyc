@@ -168,7 +168,7 @@ impl App {
             process_table: crate::proc_group::table::here(),
             active_project: Some(users),
             projects,
-            scope_claims: self.state.scope_registry.clone(),
+            scope_claims: self.saved_claims(),
             closed_projects: self.state.closed_projects.clone(),
             tasks: self.saved_tasks(),
         };
@@ -425,7 +425,7 @@ impl App {
     /// or kept unopened) or split, scope claims, or a capture or task in a
     /// jar. A cwd alone doesn't count.
     fn has_restorable_state(&mut self) -> bool {
-        !self.state.scope_registry.is_empty()
+        !self.saved_claims().is_empty()
             || !self.saved_tasks().is_empty()
             || self
                 .open_project_ids()
@@ -1091,6 +1091,7 @@ mod tests {
                     copy_of: None,
                     built_by_spyc: false,
                     remote: None,
+                    vim: None,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1761,6 +1762,7 @@ mod tests {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -1841,6 +1843,7 @@ mod tests {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = crate::app::session_picker::picker_row(0, &one, "", false);

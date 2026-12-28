@@ -25,6 +25,7 @@ mod resume_token;
 mod saved_path;
 mod spared;
 mod started_since;
+mod vim;
 mod words;
 pub use forget::{forget_if_only_tasks, forget_tasks};
 pub use judged::{Around, Judged, Taken};
@@ -42,6 +43,7 @@ pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
 pub use spared::kept_from_the_prune;
+pub use vim::SavedVim;
 pub use words::{format_relative_time, short_id};
 
 pub const MAX_SESSIONS: usize = 20;
@@ -201,6 +203,15 @@ pub struct SavedTab {
         skip_serializing_if = "Option::is_none"
     )]
     pub remote: Option<SavedRemote>,
+    /// A Claude tab's vim prompt, saved only as the session is handed over and
+    /// only while `/vim` is on. A restore of any other save doesn't go by it:
+    /// the mode may have changed since.
+    #[serde(
+        default,
+        deserialize_with = "vim::record",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub vim: Option<SavedVim>,
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the
