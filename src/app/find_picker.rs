@@ -103,25 +103,42 @@ pub struct FindPicker {
     /// True once the walker thread has finished. Drives the title
     /// suffix ("scanning..." vs final count).
     pub walk_complete: bool,
+    /// Incremental top-K state for streaming walk batches.
+    pub top: crate::fs::finder::TopK,
 }
 
 impl FindPicker {
     /// Re-rank `candidates` against the current `query` and store in
     /// `filtered`, keeping the cursor on the same path if it survives the
-    /// re-rank. The walker streams candidates in batches and re-ranks on
-    /// each; resetting `selected` to 0 every batch (the old behaviour) yanked
-    /// the cursor back to the top under the user, so a batch arriving just
-    /// before Enter opened the wrong file. On a query change the previously
-    /// selected path usually isn't in the new results, so it falls back to 0.
-    pub fn refilter(&mut self) {
+    /// re-rank. While the query is unchanged and candidates only grow, scores
+    /// only the newly arrived slice into `top` rather than re-scoring the
+    /// whole set. Returns `true` when `filtered` changed.
+    pub fn refilter(&mut self) -> bool {
+        if !self.top.rank_top(&self.candidates, &self.query, self.limit) {
+            return false;
+        }
         let prev = self.filtered.get(self.selected).cloned();
-        self.filtered = crate::fs::finder::rank(&self.candidates, &self.query, self.limit)
-            .into_iter()
-            .map(|(p, _score)| p)
-            .collect();
+        self.filtered = self.top.paths(&self.candidates);
         self.selected = prev
             .and_then(|p| self.filtered.iter().position(|q| *q == p))
             .unwrap_or(0);
+        true
+    }
+
+    /// Format the picker's pager title (query, cursor position and walk state).
+    pub(crate) fn title(&self) -> String {
+        let total = self.candidates.len();
+        let shown = self.filtered.len();
+        let pos = if shown == 0 { 0 } else { self.selected + 1 };
+        let scan_suffix = if self.walk_complete {
+            ""
+        } else {
+            " — scanning…"
+        };
+        format!(
+            "find — \"{}\" — {pos}/{shown} of {total}{scan_suffix}",
+            self.query
+        )
     }
 
     /// Drain any batches that have arrived since the last tick.
@@ -190,6 +207,7 @@ impl App {
             limit: 200,
             walk_rx: Some(rx),
             walk_complete: false,
+            top: crate::fs::finder::TopK::default(),
         };
         picker.refilter();
         self.runtime.find_picker = Some(picker);
@@ -197,26 +215,60 @@ impl App {
         self.view.needs_full_repaint = true;
     }
 
+    /// Drain any newly arrived candidate batches from the F-finder walker,
+    /// re-ranking incrementally and rebuilding pager lines only when the top
+    /// results changed. Returns `true` when the picker received a batch or
+    /// finished walking.
+    pub(super) fn drain_find_picker(&mut self) -> bool {
+        let Some(picker) = self.runtime.find_picker.as_mut() else {
+            return false;
+        };
+        if !picker.drain_walk() {
+            return false;
+        }
+        if picker.refilter() {
+            self.render_find_picker();
+        } else {
+            self.sync_find_picker_chrome();
+        }
+        true
+    }
+
+    /// Update the open finder pager's title, cursor and streaming flag in place
+    /// without rebuilding its `lines` buffer. Falls back to a full rebuild if
+    /// no pager is mounted yet.
+    pub(crate) fn sync_find_picker_chrome(&mut self) {
+        let Some(picker) = self.runtime.find_picker.as_ref() else {
+            return;
+        };
+        let title = picker.title();
+        let cursor = (!picker.filtered.is_empty()).then_some(picker.selected);
+        let streaming = !picker.walk_complete;
+        let Some(view) = self.view.project_mut().pager.as_mut() else {
+            self.render_find_picker();
+            return;
+        };
+        view.title = title;
+        view.picker_cursor = cursor;
+        view.streaming = streaming;
+        if let Some(sel) = cursor {
+            let vh = usize::from(view.last_viewport_h.get());
+            if sel < view.scroll {
+                view.scroll = sel;
+            } else if vh > 0 && sel >= view.scroll + vh {
+                view.scroll = sel + 1 - vh;
+            }
+        }
+    }
+
     /// Rebuild the pager view from current `find_picker` state.
-    /// Called on open, after each keystroke that mutates the query
-    /// or selection, and after each tick where the streaming walk
-    /// produced new candidates (title shows progress).
+    /// Called on open and whenever `filtered` changes.
     pub fn render_find_picker(&mut self) {
         let Some(picker) = self.runtime.find_picker.as_ref() else {
             return;
         };
-        let total = picker.candidates.len();
         let shown = picker.filtered.len();
-        let pos = if shown == 0 { 0 } else { picker.selected + 1 };
-        let scan_suffix = if picker.walk_complete {
-            String::new()
-        } else {
-            " — scanning…".to_string()
-        };
-        let title = format!(
-            "find — \"{}\" — {pos}/{shown} of {total}{scan_suffix}",
-            picker.query
-        );
+        let title = picker.title();
         let lines: Vec<String> = picker
             .filtered
             .iter()
@@ -274,13 +326,13 @@ impl App {
                 if let Some(picker) = self.runtime.find_picker.as_mut() {
                     picker.selected = picker.selected.saturating_sub(1);
                 }
-                self.render_find_picker();
+                self.sync_find_picker_chrome();
             }
             FindPickerAction::MoveDown => {
                 if let Some(picker) = self.runtime.find_picker.as_mut() {
                     picker.selected += 1;
                 }
-                self.render_find_picker();
+                self.sync_find_picker_chrome();
             }
             FindPickerAction::Backspace => {
                 if let Some(picker) = self.runtime.find_picker.as_mut() {
@@ -335,6 +387,7 @@ mod tests {
             limit: 200,
             walk_rx: None,
             walk_complete: false,
+            top: crate::fs::finder::TopK::default(),
         }
     }
 
@@ -365,6 +418,98 @@ mod tests {
         p.query = "alpha".to_string();
         p.refilter();
         assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn streaming_batches_score_each_candidate_once_and_match_full_rank() {
+        let mut p = picker(&[]);
+        p.query = "mod42".to_string();
+        let batches = 40;
+        let batch_size = 256;
+        let scored = crate::fs::finder::scored_during(|| {
+            for batch in 0..batches {
+                let paths = (0..batch_size).map(|i| {
+                    PathBuf::from(format!(
+                        "src/dir_{batch:03}/module_{:05}.rs",
+                        batch * batch_size + i
+                    ))
+                });
+                p.candidates.extend(paths);
+                p.refilter();
+            }
+        });
+        assert_eq!(
+            scored,
+            batches * batch_size,
+            "streaming refilter must score each candidate once, not quadratically across batches"
+        );
+        let expected: Vec<PathBuf> = crate::fs::finder::rank(&p.candidates, &p.query, p.limit)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(p.filtered, expected);
+    }
+
+    #[test]
+    fn query_change_and_empty_query_streaming_match_full_rank() {
+        let mut p = picker(&[]);
+        p.limit = 10;
+        for batch in 0..4 {
+            let paths = (0..20).map(|i| PathBuf::from(format!("src/b{batch}/f{i:02}.rs")));
+            p.candidates.extend(paths);
+            let changed = p.refilter();
+            assert_eq!(changed, batch == 0, "empty query stops changing once full");
+        }
+        let expected_empty: Vec<PathBuf> = crate::fs::finder::rank(&p.candidates, "", p.limit)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(p.filtered, expected_empty);
+
+        for q in ["f05", "b2/f05", "f05", ""] {
+            p.query = q.to_string();
+            p.refilter();
+            let expected: Vec<PathBuf> = crate::fs::finder::rank(&p.candidates, q, p.limit)
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
+            assert_eq!(p.filtered, expected, "query={q:?}");
+        }
+    }
+
+    #[test]
+    fn cursor_move_updates_pager_in_place_without_rebuilding_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = crate::app::App::test_app(tmp.path().to_path_buf());
+            let mut p = picker(&["a.rs", "b.rs", "c.rs"]);
+            p.walk_complete = true;
+            p.refilter();
+            app.runtime.find_picker = Some(p);
+            app.render_find_picker();
+            let before_ptr = app
+                .view
+                .project()
+                .pager
+                .as_ref()
+                .unwrap()
+                .lines
+                .as_slices()
+                .0
+                .as_ptr();
+
+            app.handle_find_picker_key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Down,
+            ));
+            let view = app.view.project().pager.as_ref().unwrap();
+            assert_eq!(view.picker_cursor, Some(1));
+            assert!(view.title.contains("2/3"), "title={}", view.title);
+            assert_eq!(
+                view.lines.as_slices().0.as_ptr(),
+                before_ptr,
+                "MoveDown must mutate picker_cursor in place without rebuilding pager lines"
+            );
+        });
     }
 }
 
