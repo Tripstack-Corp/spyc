@@ -23,7 +23,8 @@ host = "buildbox"
 cwd = "~/src/app"
 ```
 
-Only your own config files may name a host. A repository's `.spycrc.toml` with a
+Only you can name a host: in your own config files, or
+[in spyc](#hosts-added-in-spyc). A repository's `.spycrc.toml` with a
 `[remote.hosts]` has it ignored, and one whose startup tab has a `host` has its
 startup tabs ignored, each with a warning.
 
