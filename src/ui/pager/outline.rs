@@ -154,8 +154,8 @@ impl PagerView {
     /// heading back under the top of the viewport.
     ///
     /// Everything that indexes `lines` is rebuilt in the same pass — the kept-line
-    /// map, the mermaid ranges, and the scroll. Doing any of them lazily is how a
-    /// fold would leave the diagram hit-test pointing at the wrong rows.
+    /// map, the mermaid ranges, the search's hits and the scroll. Doing any of them
+    /// lazily is how a fold would leave the diagram hit-test pointing at the wrong rows.
     fn reapply_folds(&mut self, anchor: Option<usize>, viewport: u16) {
         let Some(fold) = self.md_fold.as_ref() else {
             return;
@@ -181,5 +181,8 @@ impl PagerView {
         self.scroll = anchor_row
             .unwrap_or(self.scroll)
             .min(self.scroll_max(viewport));
+        (self.visual, self.placement) = (None, None);
+        let folded = (self.md_fold.as_ref()).is_some_and(|fold| !fold.folded.is_empty());
+        self.find_matches_among_folds(folded);
     }
 }

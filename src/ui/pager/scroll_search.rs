@@ -529,22 +529,43 @@ impl PagerView {
     /// the nearest match in the search's direction. With no match left the
     /// search ends.
     pub fn find_matches_again(&mut self) {
+        if !self.has_hits_in_the_new_lines() {
+            self.search = Search::Off;
+        }
+    }
+
+    /// [`Self::find_matches_again`] after a fold. While something is `folded`
+    /// a search with no hit left stays, to have its hits again once they are
+    /// unfolded.
+    pub fn find_matches_among_folds(&mut self, folded: bool) {
+        if !self.has_hits_in_the_new_lines() && !folded {
+            self.search = Search::Off;
+        }
+    }
+
+    /// Search the lines again, and whether anything matches.
+    fn has_hits_in_the_new_lines(&mut self) -> bool {
         let rule = self.tab_rule();
         let Search::Active { query, matches, .. } = &mut self.search else {
-            return;
+            return true;
         };
         *matches = hits_in(&self.lines, query, rule);
         if matches.is_empty() {
-            self.search = Search::Off;
-            return;
+            return false;
         }
         self.put_search_before_the_reader();
+        true
     }
 
     /// Step the active-search cursor by one match in match-index order
     /// (wraps). `forward` true → next index, false → previous. No-op unless a
     /// search is active.
     fn step_match(&mut self, forward: bool, viewport_height: u16) {
+        if let Search::Active { matches, .. } = &self.search
+            && (matches.last()).is_some_and(|hit| hit.line >= self.lines.len())
+        {
+            self.find_matches_again();
+        }
         let Search::Active {
             matches, cursor, ..
         } = &mut self.search
@@ -796,7 +817,12 @@ impl PagerView {
                 backward,
                 ..
             } if matches.is_empty() => {
-                Some(format!("{}{query}  0 so far", search_sigil(*backward)))
+                let none = if self.streaming || self.more_below() {
+                    "0 so far"
+                } else {
+                    "0 shown"
+                };
+                Some(format!("{}{query}  {none}", search_sigil(*backward)))
             }
             Search::Active {
                 query,
