@@ -679,6 +679,7 @@ mod remote_tab;
 mod restart_resume;
 mod restore_prompts;
 mod saved_in_time;
+mod script_work;
 mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
