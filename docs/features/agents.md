@@ -304,14 +304,18 @@ which is what lets it tell "spyc's copy moved on" from "you edited this." A
 is by `--install-skill`, `:skill update` and `:skill remove`: they say so, and
 `:skill` opens a page with its folder and what to do. Move it away, or type
 `:skill update replace claude` (or `codex`, or `agy`) to have spyc's in the
-place of that agent's copy. `Tab` completes the agent's name. Without a name it
-replaces your copy if you have only one; with more it does nothing and asks you
-whose. Then it says which folder it replaced your copy in. The whole folder, as
-it was, goes to the [graveyard](browsing.md#graveyard--soft-delete-recovery) first:
-`:graveyard` lists it. If the graveyard
-can't take it, your copy stays. A `y` to the question at startup replaces edits
-only when that question said so, and they go to the graveyard too. Notes you
-keep beside spyc's files are never replaced or removed.
+place of that agent's copy. `Tab` completes the agent's name. Without a name it replaces your copy if you have only one;
+with more it does nothing and asks you whose. Then it says which folder it
+replaced your copy in. The whole folder, as it was, goes to the
+[graveyard](browsing.md#graveyard--soft-delete-recovery) first: `:graveyard` lists it. If the graveyard
+can't take it, your copy stays. If the `references` folder in it is a link, as a
+dotfiles manager can make it, nothing is replaced and spyc names the link: the
+graveyard would keep the link and not the files it leads to. Move the link away
+and ask again. The whole `spyc` folder may be a link.
+
+A `y` to the question at startup replaces edits only when that question said so.
+They go to the graveyard too, and a linked `references` is
+left alone in the same way. Notes you keep beside spyc's files are never replaced or removed.
 
 Manage it in-app with `:skill`:
 

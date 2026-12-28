@@ -451,6 +451,19 @@ pub fn install_in(dir: &Path) -> std::io::Result<()> {
     )
 }
 
+/// The first folder on the way from `dir` to one of its files `rels` that is a
+/// link. Written through, the file would be outside the copy, where the
+/// graveyard doesn't reach: an archive of `dir` keeps the link alone.
+fn linked_folder<'a>(dir: &Path, rels: impl IntoIterator<Item = &'a str>) -> Option<PathBuf> {
+    rels.into_iter().find_map(|rel| {
+        let mut at = dir.to_path_buf();
+        Path::new(rel).parent()?.components().find_map(|folder| {
+            at.push(folder);
+            at.is_symlink().then(|| at.clone())
+        })
+    })
+}
+
 /// Which copies [`install_to`] writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Install {
@@ -480,8 +493,27 @@ pub struct Outcome {
     pub notes: bool,
 }
 
+impl Install {
+    /// Whether it writes to the folder `dir`, given that it is to keep nothing.
+    fn takes(self, dir: &Path) -> bool {
+        !matches!(self, Self::Installed { .. })
+            || !matches!(status_in(dir), Status::NotInstalled | Status::NotOurs)
+    }
+
+    /// Whether it replaces what is to keep.
+    const fn replaces(self) -> bool {
+        match self {
+            Self::All => false,
+            Self::Replacing(_) => true,
+            Self::Installed { over_edits } => over_edits,
+        }
+    }
+}
+
 /// Write the skill to each of `targets` that `which` takes. A copy to keep that
-/// it replaces goes to the graveyard first, and stays if that fails.
+/// it replaces goes to the graveyard first, and stays if that fails. If one has
+/// a [`linked_folder`], nothing is written anywhere: spyc neither writes over
+/// what a link leads to nor takes the link away.
 pub fn install_to(mut targets: Vec<(Host, PathBuf)>, which: Install) -> anyhow::Result<Outcome> {
     if targets.is_empty() {
         anyhow::bail!("cannot resolve $HOME — no place to install the skill");
@@ -508,19 +540,23 @@ pub fn install_to(mut targets: Vec<(Host, PathBuf)>, which: Install) -> anyhow::
         }
         Install::All | Install::Installed { .. } => {}
     }
+    if which.replaces() {
+        let replaced = (targets.iter())
+            .filter(|(_, dir)| which.takes(dir) && Kept::of(dir).is_some())
+            .find_map(|(_, dir)| linked_folder(dir, ASSETS.iter().map(|asset| asset.rel)));
+        if let Some(link) = replaced {
+            anyhow::bail!(
+                "{} is a link: move it away first; nothing changed",
+                crate::paths::display_tilde(&link)
+            );
+        }
+    }
     for (host, dir) in targets {
-        let replaces = match which {
-            Install::All => false,
-            Install::Replacing(_) => true,
-            Install::Installed { over_edits } => {
-                if matches!(status_in(&dir), Status::NotInstalled | Status::NotOurs) {
-                    continue;
-                }
-                over_edits
-            }
-        };
+        if !which.takes(&dir) {
+            continue;
+        }
         if let Some(why) = Kept::of(&dir) {
-            if !replaces {
+            if !which.replaces() {
                 outcome.kept.push((host, dir, why));
                 continue;
             }
@@ -670,6 +706,27 @@ mod tests {
             }
             assert_eq!(super::Kept::of(tmp.path()), Some(super::Kept::Edited));
         }
+    }
+
+    /// The outermost link on the way to a file, however far down it is, and
+    /// none that no file is reached through.
+    #[test]
+    fn a_link_on_the_way_to_a_file_is_found_at_any_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, out) = (tmp.path().join("copy"), tmp.path().join("out"));
+        std::fs::create_dir_all(dir.join("one/two")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let link = |at: &str| std::os::unix::fs::symlink(&out, dir.join(at)).unwrap();
+        let found = || super::linked_folder(&dir, ["top.md", "one/two/three/a.md"]);
+        link("top.md");
+        link("one/other");
+        link("one/two/a.md");
+        assert_eq!(found(), None);
+        link("one/two/three");
+        assert_eq!(found(), Some(dir.join("one/two/three")));
+        std::fs::rename(dir.join("one"), out.join("one")).unwrap();
+        std::os::unix::fs::symlink(out.join("one"), dir.join("one")).unwrap();
+        assert_eq!(found(), Some(dir.join("one")));
     }
 
     /// Where the skill's folder is a link, as one into a user's dotfiles,
