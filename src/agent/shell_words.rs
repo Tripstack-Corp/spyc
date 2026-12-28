@@ -39,39 +39,52 @@ pub(super) fn count_read(bytes: usize) {
 /// `cmd`'s words and operators, in order, by their bytes in it. Every split is
 /// at an ASCII byte, so each range is a slice of `cmd`.
 pub(super) fn shell_pieces(cmd: &str) -> Vec<(Piece, std::ops::Range<usize>)> {
-    count_read(cmd.len());
-    let bytes = cmd.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
+    let next = |at: usize| next_piece(cmd, piece_start(cmd, at));
+    std::iter::successors(next(0), |(_, last)| next(last.end)).collect()
+}
+
+/// Where in `cmd` the first piece at `i` or after it starts.
+pub(super) fn piece_start(cmd: &str, mut i: usize) -> usize {
+    let (bytes, from) = (cmd.as_bytes(), i);
     while let Some(&b) = bytes.get(i) {
-        let start = i;
-        if is_shell_operator(b) {
-            let run = bytes[i..].iter().take_while(|b| is_shell_operator(**b));
-            i += run.count();
-            let piece = if cmd[start..i].contains(['<', '>']) {
-                Piece::Redirect
-            } else {
-                Piece::Separator
-            };
-            out.push((piece, start..i));
-        } else if b.is_ascii_whitespace() {
+        if b.is_ascii_whitespace() && !is_shell_operator(b) {
             i += 1;
         } else if b == b'\\' && bytes.get(i + 1) == Some(&b'\n') {
             // The line goes on.
             i += 2;
         } else {
-            i = shell_word_end(bytes, i);
-            let descriptor = matches!(bytes.get(i), Some(b'<' | b'>'))
-                && bytes[start..i].iter().all(u8::is_ascii_digit);
-            let piece = if descriptor {
-                Piece::Redirect
-            } else {
-                Piece::Word
-            };
-            out.push((piece, start..i));
+            break;
         }
     }
-    out
+    count_read(i - from);
+    i
+}
+
+/// The piece of `cmd` that starts at `start` ([`piece_start`]); `None` at its
+/// end.
+pub(super) fn next_piece(cmd: &str, start: usize) -> Option<(Piece, std::ops::Range<usize>)> {
+    let bytes = cmd.as_bytes();
+    let b = *bytes.get(start)?;
+    let (piece, end) = if is_shell_operator(b) {
+        let run = bytes[start..].iter().take_while(|b| is_shell_operator(**b));
+        let end = start + run.count();
+        if cmd[start..end].contains(['<', '>']) {
+            (Piece::Redirect, end)
+        } else {
+            (Piece::Separator, end)
+        }
+    } else {
+        let end = shell_word_end(bytes, start);
+        let descriptor = matches!(bytes.get(end), Some(b'<' | b'>'))
+            && bytes[start..end].iter().all(u8::is_ascii_digit);
+        if descriptor {
+            (Piece::Redirect, end)
+        } else {
+            (Piece::Word, end)
+        }
+    };
+    count_read(end - start);
+    Some((piece, start..end))
 }
 
 const fn is_shell_operator(b: u8) -> bool {

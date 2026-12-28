@@ -6,7 +6,9 @@
 //! A program named by a variable may be an agent, so a command that starts one
 //! counts as giving a prompt, but for `$SHELL`, `$EDITOR` and the like.
 
-use super::shell_words::{Piece, count_read, matching, shell_pieces, unquoted};
+use super::shell_words::{
+    Piece, count_read, matching, next_piece, piece_start, shell_pieces, unquoted,
+};
 
 /// Words that run the command after them, options and values of their own
 /// between.
@@ -96,77 +98,93 @@ fn in_script(script: &str, fed: bool, depth: u8) -> bool {
 }
 
 /// `script` without its comments and the lines of its here-documents, whose
-/// quotes are no quotes of the shell's, and those documents.
+/// quotes are no quotes of the shell's, and those documents. It goes through
+/// `script` once.
 fn without_text(script: &str) -> (String, Vec<&str>) {
     let (mut out, mut documents) = (String::new(), Vec::new());
     // The documents that begin at the end of this line: whether tabs may stand
     // before the last line, and what that line is.
     let mut begun: Vec<(bool, String)> = Vec::new();
-    let mut rest = script;
-    'read: loop {
-        let (mut opens, mut tabs) = (false, false);
-        for (piece, span) in shell_pieces(rest) {
-            let text = &rest[span.clone()];
-            match piece {
-                Piece::Redirect => {
-                    opens = text.ends_with("<<") && !text.ends_with("<<<");
-                    tabs = false;
-                }
-                Piece::Word if opens => {
-                    let named = text.strip_prefix('-');
-                    tabs |= named.is_some();
-                    let named = named.unwrap_or(text);
-                    // `<<- EOF`: the name is the next word.
-                    if !named.is_empty() {
-                        begun.push((tabs, unquoted(named)));
-                        opens = false;
-                    }
-                }
-                Piece::Word if text.starts_with('#') => {
-                    out.push_str(&rest[..span.start]);
-                    let comment = &rest[span.start..];
-                    rest = comment.find('\n').map_or("", |end| &comment[end..]);
-                    continue 'read;
-                }
-                Piece::Separator if !begun.is_empty() && text.contains('\n') => {
-                    let line_ends = text.find('\n').map_or(span.end, |at| span.start + at + 1);
-                    out.push_str(&rest[..line_ends]);
-                    rest = &rest[line_ends..];
-                    for (tabs, name) in std::mem::take(&mut begun) {
-                        if let Some((document, after)) = document_to(rest, tabs, &name) {
-                            documents.push(document);
-                            rest = after;
-                        }
-                    }
-                    continue 'read;
-                }
-                Piece::Word | Piece::Separator => {}
-            }
+    let mut lines = None;
+    let (mut opens, mut tabs) = (false, false);
+    // How far `script` is read, and how far it is in `out`.
+    let (mut at, mut copied) = (0, 0);
+    loop {
+        let start = piece_start(script, at);
+        // Before its words are read: a quote in it may have no end.
+        if !opens && script[start..].starts_with('#') {
+            out.push_str(&script[copied..start]);
+            let comment = script[start..].find('\n');
+            at = comment.map_or(script.len(), |end| start + end);
+            count_read(at - start);
+            copied = at;
+            continue;
         }
-        out.push_str(rest);
-        return (out, documents);
+        let Some((piece, span)) = next_piece(script, start) else {
+            out.push_str(&script[copied..]);
+            return (out, documents);
+        };
+        at = span.end;
+        let text = &script[span];
+        match piece {
+            Piece::Redirect => {
+                opens = text.ends_with("<<") && !text.ends_with("<<<");
+                tabs = false;
+            }
+            Piece::Word if opens => {
+                let named = text.strip_prefix('-');
+                tabs |= named.is_some();
+                let named = named.unwrap_or(text);
+                // `<<- EOF`: the name is the next word.
+                if !named.is_empty() {
+                    begun.push((tabs, unquoted(named)));
+                    opens = false;
+                }
+            }
+            Piece::Separator if !begun.is_empty() && text.contains('\n') => {
+                at = start + text.find('\n').map_or(text.len(), |end| end + 1);
+                out.push_str(&script[copied..at]);
+                let lines = lines.get_or_insert_with(|| Lines::of(script));
+                for (tabs, name) in begun.drain(..) {
+                    if let Some(last) = lines.next_that_is(at, tabs, &name) {
+                        documents.push(&script[at..last.start]);
+                        at = last.end;
+                    }
+                }
+                (copied, opens) = (at, false);
+            }
+            Piece::Word | Piece::Separator => {}
+        }
     }
 }
 
-/// `text` up to the line that is `name`, and what is after that line; `None`
-/// when no line is.
-fn document_to<'a>(text: &'a str, tabs: bool, name: &str) -> Option<(&'a str, &'a str)> {
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        let next = at + line.len();
-        count_read(line.len());
-        let line = line.trim_end_matches('\n');
-        let line = if tabs {
-            line.trim_start_matches('\t')
-        } else {
-            line
-        };
-        if line == name {
-            return Some((&text[..at], &text[next..]));
+/// Where each line of a script is, by what it says, as written and without the
+/// tabs before it.
+struct Lines<'a>(std::collections::HashMap<(bool, &'a str), Vec<std::ops::Range<usize>>>);
+
+impl<'a> Lines<'a> {
+    fn of(script: &'a str) -> Self {
+        count_read(script.len());
+        let mut lines = std::collections::HashMap::<_, Vec<_>>::new();
+        let mut at = 0;
+        for line in script.split_inclusive('\n') {
+            let span = at..at + line.len();
+            at = span.end;
+            let line = line.trim_end_matches('\n');
+            let without_tabs = line.trim_start_matches('\t');
+            lines.entry((false, line)).or_default().push(span.clone());
+            lines.entry((true, without_tabs)).or_default().push(span);
         }
-        at = next;
+        Self(lines)
     }
-    None
+
+    /// The first line at `at` or after it that is `name`, `tabs` before it or
+    /// not.
+    fn next_that_is(&self, at: usize, tabs: bool, name: &str) -> Option<std::ops::Range<usize>> {
+        let lines = self.0.get(&(tabs, name))?;
+        let next = lines.partition_point(|line| line.start < at);
+        lines.get(next).cloned()
+    }
 }
 
 /// Whether each command of `script` only shows text, and none in a file.
