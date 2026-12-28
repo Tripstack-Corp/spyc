@@ -447,4 +447,65 @@ mod tests {
         assert!(!all.all[0].has(&odd));
         assert_eq!(claims.on(&odd), None);
     }
+
+    /// `src` of a second worktree, at `/w`.
+    fn src_of_another() -> Place {
+        Place {
+            real: "/w/src".into(),
+            root: Some("/w".into()),
+            repo: Some(("/r/.git".into(), "src".into())),
+        }
+    }
+
+    /// The mark of the row at `path`, in `dir`, with `src` claimed by one agent
+    /// in the first worktree and all in the second's by another, who works in
+    /// the checkout `root`.
+    fn mark_beside_a_glob(
+        root: Option<&str>,
+        dir: &Place,
+        elsewhere: &HashMap<PathBuf, Place>,
+        path: PathBuf,
+    ) -> Vec<Option<ClaimMark>> {
+        let src = Covers {
+            all: vec![Cover::Under(place("src"))],
+            named: vec![Cover::Under(place("src"))],
+            ..Covers::default()
+        };
+        let all_in_it = Covers {
+            all: vec![Cover::Glob {
+                root: root.map(PathBuf::from),
+                real: glob::Pattern::new("/w/src/*").unwrap(),
+                repo: None,
+            }],
+            ..Covers::default()
+        };
+        let row = RowData {
+            path,
+            display: String::new(),
+            kind: EntryKind::Symlink,
+            deleted: false,
+            entry_id: None,
+        };
+        marks(&[("a", &src), ("b", &all_in_it)], dir, elsewhere, &[row])
+    }
+
+    /// In a folder claimed in another worktree, a glob on what is in it doesn't
+    /// count for a name that isn't UTF-8, which it isn't on.
+    #[test]
+    fn a_glob_in_a_folder_is_not_on_its_odd_names() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = src_of_another();
+        let odd = dir.real.join(OsStr::from_bytes(b"\xff"));
+        let got = mark_beside_a_glob(Some("/w"), &dir, &HashMap::new(), odd);
+        assert_eq!(got, [Some(ClaimMark::One)]);
+    }
+
+    /// Nor is a glob claimed outside any checkout on a link to the folder.
+    #[test]
+    fn a_glob_in_a_folder_is_not_on_a_link_to_it() {
+        let link = PathBuf::from("/r/link");
+        let led = HashMap::from([(link.clone(), src_of_another())]);
+        let got = mark_beside_a_glob(None, &place(""), &led, link);
+        assert_eq!(got, [Some(ClaimMark::One)]);
+    }
 }
