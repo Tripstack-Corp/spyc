@@ -134,4 +134,38 @@ mod tests {
         let reason = "Timeout, server box not responding.";
         assert_eq!(why_ended(&format!("{note}{reason}\r\n{keys}")), reason);
     }
+
+    /// A reason is flashed and kept in the event log, so an address in `ssh`'s own
+    /// words is left out of it. A name, a port, a time or a version is not one.
+    #[test]
+    fn a_reason_holds_no_address() {
+        for (said, reason) in [
+            (
+                "ssh: connect to host 192.0.2.14 port 22: Connection refused",
+                "ssh: connect to host (address) port 22: Connection refused",
+            ),
+            (
+                "Received disconnect from 2001:db8::1:7 port 22:2: Too many failures",
+                "Received disconnect from (address) port 22:2: Too many failures",
+            ),
+            (
+                "me@192.0.2.14: Permission denied (publickey).",
+                "me@(address): Permission denied (publickey).",
+            ),
+            (
+                "No ED25519 host key is known for [192.0.2.14]:2222 and you asked.",
+                "No ED25519 host key is known for [(address)]:2222 and you asked.",
+            ),
+            (
+                "Timeout, server fe80::1%en0 not responding.",
+                "Timeout, server (address) not responding.",
+            ),
+            (
+                "box.example: OpenSSH_10.5 at 12:30:07, port 22: refused",
+                "box.example: OpenSSH_10.5 at 12:30:07, port 22: refused",
+            ),
+        ] {
+            assert_eq!(why_ended(&format!("{said}\r\n")), reason);
+        }
+    }
 }
