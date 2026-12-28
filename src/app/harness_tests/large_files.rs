@@ -454,6 +454,44 @@ fn a_closed_view_of_no_file_goes_last_and_says_that_it_is_gone() {
     });
 }
 
+/// The text of a host's file isn't read again behind the user's back, so its
+/// row says which keys do, and the file by the name `J` takes.
+#[test]
+fn a_closed_file_of_a_host_says_how_to_read_it_again() {
+    use crate::app::pager_handler::{FarLook, build_far_view};
+    with_file("here.log", b"here\n", |app, _| {
+        let look = FarLook {
+            theme: crate::ui::theme::Theme::default(),
+            rendered: false,
+            wrap: 80,
+        };
+        let named = ("buildbox", Path::new("/srv/a b.log"));
+        let held = std::sync::Arc::new(());
+        let wanted = std::sync::Arc::downgrade(&held);
+        let text = numbered(20_000).into_bytes();
+        let view = build_far_view(named, text, true, &look, &wanted).unwrap();
+        let room = Room {
+            all: 0,
+            small: 1000,
+        };
+        with_room(room, || {
+            app.set_pager(view);
+            press(app, "q");
+            assert!(closed(app).0 < 1000, "premise: its text is let go of");
+            app.dispatch_command("bprev");
+            land(app);
+            let row = text_of(pager(app), 1);
+            assert!(
+                row.contains("`J`") && row.contains("buildbox:/srv/a b.log]"),
+                "{row}"
+            );
+            let effects = press(app, "v");
+            assert!(effects.is_empty(), "an editor opens: {effects:?}");
+            assert!(flash(app).contains("on buildbox"), "{}", flash(app));
+        });
+    });
+}
+
 /// A file closed while it loads goes past the limit only then, and is let go
 /// of: its worker stops, and it opens where the reader was to be.
 #[test]
