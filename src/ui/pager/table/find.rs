@@ -138,7 +138,7 @@ impl Looker<'_> {
     fn look(&self, left: &mut VecDeque<Range<usize>>, work: usize, stop: &AtomicBool) -> Looked {
         let mut done = 0;
         while let Some(range) = left.front_mut() {
-            if range.is_empty() {
+            if range.start >= range.end {
                 left.pop_front();
                 continue;
             }
@@ -235,7 +235,7 @@ impl Looker<'_> {
     }
 }
 
-fn first_of(cols: &[usize], backward: bool) -> Option<usize> {
+const fn first_of(cols: &[usize], backward: bool) -> Option<usize> {
     if backward { cols.last() } else { cols.first() }.copied()
 }
 
@@ -281,7 +281,7 @@ impl Table {
 
     /// Look for the first hit from row `row` on, whose rows have just come.
     pub(super) fn seek_from(&mut self, row: usize) -> Sought {
-        let left = VecDeque::from([row + 1..self.records]);
+        let left = std::iter::once(row + 1..self.records).collect();
         self.seek = Some(self.new_seek(false, left, None));
         self.go_on_seeking(FOR_NEW_ROWS)
     }
