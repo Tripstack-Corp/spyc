@@ -13,10 +13,12 @@
 
 use super::{about, of};
 use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask, NSURL};
+use rustix::fs::{FlockOperation, flock};
 use std::ffi::OsStr;
 use std::fs::{self, Permissions};
 use std::io::{self, Read as _, Seek as _};
 use std::ops::Deref;
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -176,9 +178,22 @@ pub(super) fn file_manager(paths: &[PathBuf]) -> io::Result<()> {
     Ok(())
 }
 
+/// This spyc's turn among all that share its graveyard, until what this gives drops. The
+/// system looks for a free name in the trash and then moves there, over what another
+/// process put there meanwhile, and tells both that it worked. None where the disk has no
+/// `flock`: an item goes all the same.
+fn turn() -> Option<OwnedFd> {
+    let graveyard = crate::state::state_root()?.join("graveyard");
+    let graveyard = crate::state::private::dir_fd(&graveyard, true).ok()?;
+    let lock = || flock(&graveyard, FlockOperation::LockExclusive);
+    rustix::io::retry_on_intr(lock).ok()?;
+    Some(graveyard)
+}
+
 /// Move `at`, whose URL is `url`. A folder's `..` changes with that, for which its owner
 /// has to be let write in it.
 fn move_one(at: &Path, url: &NSURL) -> io::Result<()> {
+    let _turn = turn();
     let closed = closed(at);
     let set = |at: &Path, mode| fs::set_permissions(at, Permissions::from_mode(mode));
     if let Some(mode) = closed {
