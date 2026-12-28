@@ -842,6 +842,7 @@ mod tests {
                 put: Vec::new(),
                 failed: 1,
                 err: Some("File too large".into()),
+                in_the_way: None,
                 lost: 0,
                 refused: None,
                 archive: None,

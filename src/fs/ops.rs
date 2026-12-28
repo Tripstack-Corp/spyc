@@ -14,6 +14,7 @@
 mod again;
 mod apart;
 mod arrive;
+mod in_the_way;
 mod kept;
 mod moved;
 mod named;
@@ -23,6 +24,7 @@ mod special;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 pub use arrive::{new_file, unpack_new};
+pub use in_the_way::InTheWay;
 pub use one_name::{Skipped, Why};
 pub use own_source::Copies;
 
@@ -227,7 +229,10 @@ fn copy_tree_recursive(
                 if !free && fs::read_link(dst).is_ok_and(|there| there == target) {
                     return Ok(());
                 }
-                std::os::unix::fs::symlink(target, dst).at(copies.apart.named(src, dst))
+                let verb = copies.sources.verb();
+                std::os::unix::fs::symlink(target, dst)
+                    .map_err(|e| in_the_way::or_what_is(e, src, dst, verb))
+                    .at(copies.apart.named(src, dst))
             })?;
         }
         #[cfg(not(unix))]
@@ -272,13 +277,18 @@ fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -
     copies.sources.not_a_folder(dst)?;
     let made_as_it_was = copies.sources.moves() && !dst.exists();
     let new = if made_as_it_was {
-        moved::make_folder(md, dst).at(dst)?;
+        moved::make_folder(md, dst)
+            .map_err(|e| in_the_way::or_what_is(e, src, dst, "move"))
+            .at(dst)?;
         true
     } else {
         fs::create_dir(dst).is_ok()
     };
     if !new {
-        fs::create_dir_all(dst).at(dst)?;
+        let verb = copies.sources.verb();
+        fs::create_dir_all(dst)
+            .map_err(|e| in_the_way::or_what_is(e, src, dst, verb))
+            .at(dst)?;
     }
     let brought = copy_entries(src, dst, new, copies);
     if made_as_it_was {
@@ -375,11 +385,16 @@ fn copy_file(
             return Ok(());
         }
         opened.map_err(|e| {
+            let verb = if was.is_some() { "move" } else { "copy" };
+            let e = in_the_way::or_what_is(e, src, dst, verb);
+            if InTheWay::in_error(&e).is_some() {
+                return e;
+            }
             let why = format!("'{}' can't be replaced: {e}", brief(&at));
             io::Error::new(e.kind(), why)
         })?;
     }
-    let (made, there) = apart.file_for(&at, Some(src))?;
+    let (made, there) = apart.file_for(&at, Some(src)).at(&place)?;
     let copied = copy_bytes(src, &made, &there).map_err(|e| named::copying(e, src, &place));
     if copied.is_ok() {
         crate::pause::at_once_made("copy.made");
@@ -678,7 +693,7 @@ fn dispatch_selection(
     dest: &Path,
     copies: &mut Copies,
     one: fn(&Path, &Path, &mut Copies) -> io::Result<()>,
-    verb: &str,
+    verb: &'static str,
 ) -> io::Result<()> {
     if sources.is_empty() {
         return Ok(());
@@ -696,20 +711,21 @@ fn dispatch_selection(
         }
         return Ok(());
     }
-    let why = match sources {
+    let it = match sources {
         [only] if !dest_exists => return one(only, dest, copies),
         [only] => {
             reject_self_or_nested(only, dest, verb)?;
-            let (name, at) = (in_brief(only.file_name().unwrap_or_default()), brief(dest));
-            format!("cannot {verb} '{name}': '{at}' is there already")
+            InTheWay::of(only, dest, verb)
         }
-        several => format!(
-            "cannot {verb} {} files to '{}': it isn't a folder",
-            several.len(),
-            brief(dest)
-        ),
+        several if dest_exists => Some(InTheWay::of_several(several.len(), dest, verb)),
+        several => {
+            let why = in_the_way::several_to(several.len(), dest, verb);
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        }
     };
-    Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+    let gone = || io::Error::from(io::ErrorKind::NotFound);
+    let refused = |it| io::Error::new(io::ErrorKind::InvalidInput, it);
+    Err(it.map_or_else(gone, refused)).at(dest)
 }
 
 /// `name` for a message, which is one line of the screen: at most 36 columns, its end

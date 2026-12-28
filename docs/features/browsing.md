@@ -341,6 +341,12 @@ Picks feed into file operations and shell commands, where they become
   onto its own source`, with both paths.
   Only a file of the same name in a folder is replaced: to type the name of a file
   that is there, for `c` or `M`, is refused, `'b.txt' is there already`.
+  So is a folder where a file is, a file where a folder is and, for `M` on one disk, a
+  folder where one of its name has something in it: `not moved: 'old/notes' is there
+  already, not empty`. A folder's name goes into that folder, also one the list leaves
+  out. If a mask hides what is in the way, spyc says so and names your key for it:
+  `not moved: 'notes.o/notes' is there, hidden (o shows it), not empty`. `p` does the
+  same. Where the message has no room for the whole path, `:events` has it.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
   shows them). One that can't be removed doesn't stop the copy: `:events` names it, and the
@@ -492,6 +498,9 @@ Two toggle-able filter masks to hide clutter:
 
 - **a** toggle mask 1 (dotfiles by default)
 - **o** toggle mask 2 (build artifacts by default)
+
+A file that a mask hides still has its name: a `c`, an `M` or a `p` that is refused
+for one says [which key shows it](#file-operations).
 
 Masks are configurable in `.spycrc.toml` — you can define custom glob
 patterns for each group.

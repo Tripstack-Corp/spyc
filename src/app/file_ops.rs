@@ -18,6 +18,7 @@ use crate::state::inventory::Inventory;
 use crate::ui::pager::PagerView;
 
 pub mod copying;
+mod in_sight;
 mod skips;
 
 use copying::{copied, copies_to, run_copy_in};
@@ -601,6 +602,7 @@ impl App {
             FileOutcome::Copied {
                 count,
                 dest,
+                skips,
                 result,
                 ..
             } => {
@@ -610,7 +612,7 @@ impl App {
                         self.state
                             .flash_info(format!("copied {count} item(s) to {}", dest.display()));
                     }
-                    Err(e) => self.state.flash_error(format!("error: {e:#}")),
+                    Err(e) => self.flash_refused(&e, &skips),
                 }
                 // A copy-in lands in staging, which is where an addition's row
                 // gets its size — before the listing is rebuilt, not after.
@@ -621,6 +623,7 @@ impl App {
             FileOutcome::Moved {
                 count,
                 dest,
+                skips,
                 result,
                 ..
             } => {
@@ -628,20 +631,21 @@ impl App {
                     Ok(()) => self
                         .state
                         .flash_info(format!("moved {count} item(s) to {}", dest.display())),
-                    Err(e) => self.state.flash_error(format!("error: {e:#}")),
+                    Err(e) => self.flash_refused(&e, &skips),
                 }
                 self.state.refresh_listing();
             }
             FileOutcome::RenamedEach {
                 count,
                 is_move,
+                skips,
                 result,
                 ..
             } => {
                 let verb = if is_move { "renamed" } else { "copied" };
                 match result {
                     Ok(()) => self.state.flash_info(format!("{verb} {count} item(s)")),
-                    Err(e) => self.state.flash_error(format!("error: {e:#}")),
+                    Err(e) => self.flash_refused(&e, &skips),
                 }
                 // Files copied into an archive come this way too, when one goes
                 // over a member whose copy isn't at its name.

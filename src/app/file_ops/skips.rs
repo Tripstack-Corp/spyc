@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::FileOutcome;
 use crate::archive::taking::Left;
-use crate::fs::ops::{Copies, Skipped, Why};
+use crate::fs::ops::{Copies, InTheWay, Skipped, Why};
 
 /// The most files a message names.
 const NAMED: usize = 3;
@@ -23,6 +23,8 @@ pub struct Skips {
     pub(in crate::app) left: Vec<Left>,
     /// The hidden folders of the copies that couldn't be removed, each with why.
     stays: Vec<(PathBuf, std::io::Error)>,
+    /// What it was refused for, when that is what is where it was to go.
+    pub(super) in_the_way: Option<InTheWay>,
     /// How many files there were to come out of an archive.
     pub(in crate::app) of: usize,
 }
@@ -36,6 +38,12 @@ impl Skips {
             stays: copies.take_stays(),
             ..Self::default()
         }
+    }
+
+    /// The same of one that failed with `e`.
+    pub(super) fn refused(mut self, e: Option<&std::io::Error>) -> Self {
+        self.in_the_way = e.and_then(InTheWay::in_error).cloned();
+        self
     }
 
     /// The same, each path as `named` says.

@@ -36,7 +36,7 @@ fn said(app: &mut App) -> String {
     let cells: Vec<&str> = (terminal.backend().buffer().content().iter())
         .map(ratatui::buffer::Cell::symbol)
         .collect();
-    let rows = cells.chunks(80).map(|row| row.concat());
+    let rows = cells.chunks(80).map(<[&str]>::concat);
     let mut rows = rows.filter(|row| row.contains("error: ") || row.contains("not put"));
     let row = rows
         .next()

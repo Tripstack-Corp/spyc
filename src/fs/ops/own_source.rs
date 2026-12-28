@@ -145,6 +145,10 @@ impl Sources {
         })
     }
 
+    pub(super) const fn verb(&self) -> &'static str {
+        self.verb
+    }
+
     /// Whether what is copied is then removed.
     pub(super) fn moves(&self) -> bool {
         self.verb == "move"
