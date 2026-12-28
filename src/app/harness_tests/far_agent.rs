@@ -393,15 +393,16 @@ fn a_far_agents_claims_are_bounded() {
 fn without_a_map_a_far_agent_reads_nothing() {
     with_far(|far| {
         let app = far.base.join("app").display().to_string();
-        for tool in [
-            "search_paths",
-            "search_content",
-            "git_status",
-            "git_log",
-            "git_diff",
+        for (tool, args) in [
+            ("search_paths", json!({ "query": "a" })),
+            ("search_content", json!({ "pattern": "needle" })),
+            ("git_status", json!({})),
+            ("git_log", json!({})),
+            ("git_diff", json!({})),
         ] {
             for root in [json!(null), json!("/srv/app"), json!("/"), json!(app)] {
-                let args = json!({ "root": root, "query": "a", "pattern": "needle" });
+                let mut args = args.clone();
+                args["root"] = root.clone();
                 let reply = far.reply(tool, args);
                 let why = text_of(&reply);
                 assert_eq!(reply["result"]["isError"], true, "{tool} {root}: {why}");
