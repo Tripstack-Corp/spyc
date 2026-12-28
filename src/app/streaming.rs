@@ -84,6 +84,9 @@ impl App {
                     }
                     _ => None,
                 };
+                if let (None, Some(id)) = (&let_go, capture.original_id) {
+                    self.forget_was_tab(id);
+                }
                 // A menu open over the capture offers what only a running
                 // capture has.
                 if self
@@ -157,6 +160,7 @@ impl App {
                         (format!("error: {msg}"), TaskStatus::Crashed(msg))
                     }
                 };
+                let gone = !status_val.let_go();
                 task.status = status_val;
                 task.finished_at = Some(std::time::Instant::now());
                 let secs = task.started.elapsed().as_secs();
@@ -165,6 +169,9 @@ impl App {
                 );
                 self.state
                     .flash_info(format!("task #{id}: {shown} — {status_text} ({secs}s)"));
+                if gone {
+                    self.forget_was_tab(id);
+                }
             }
         }
     }

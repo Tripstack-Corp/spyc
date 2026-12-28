@@ -303,7 +303,7 @@ impl App {
         // Its own id, as any restored tab's: a part restore takes the tabs it
         // has out of the session's record by it (`Self::leave_the_rest_of`).
         let id = Some(tab.pane_id.as_str())
-            .filter(|id| !id.is_empty() && self.runtime.project_of_pane(id).is_none());
+            .filter(|id| !id.is_empty() && !self.runtime.pane_id_taken(id));
         let tabs = self.runtime.project_mut().pane_tabs.as_mut();
         let info = &mut tabs?.tabs_mut().last_mut()?.info;
         if let Some(id) = id {

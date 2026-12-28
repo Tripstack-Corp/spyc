@@ -357,6 +357,9 @@ impl App {
         // host is shut down, not just reaped: what the program printed and
         // nobody read would keep its exit from spyc (#2467).
         if let Some(capture) = self.runtime.pending_capture.take() {
+            if let Some(id) = capture.original_id {
+                self.forget_was_tab(id);
+            }
             let what = capture_name(&shown(&capture.cmd_display));
             let host = capture.host.into();
             self.closes()
