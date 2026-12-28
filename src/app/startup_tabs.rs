@@ -174,9 +174,11 @@ impl App {
                         .flash_info(format!("startup tabs: no answer recorded for {shown}"));
                 }
             }
-            (other, _) => self
-                .state
-                .flash_error(format!("usage: :startup-tabs [forget]  (got `{other}`)")),
+            (other, _) => {
+                let got = crate::shell::assignments::without_values(other);
+                self.state
+                    .flash_error(format!("usage: :startup-tabs [forget]  (got `{got}`)"));
+            }
         }
         Vec::new()
     }

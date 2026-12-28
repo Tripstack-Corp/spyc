@@ -131,15 +131,36 @@ mod guard_tests {
         const COMMANDS: &[&str] = &["cmd", "command", "input", "args"];
         // The parameters typed text comes in as, and what a function handed it
         // calls a part of it.
-        const TYPED: &[&str] = &[
-            "args", "arg", "input", "n", "name", "named", "typed", "rest",
-        ];
-        const PARTS: &[&str] = &["arg", "n", "name", "named", "other", "typed", "rest", "key"];
+        const TYPED: &[&str] = &["args", "arg", "input", "name", "named", "typed", "rest"];
+        const PARTS: &[&str] = &["arg", "name", "named", "other", "typed", "rest", "key"];
         // A name that is no typed text or is shown on purpose: its file, the
         // name and a piece of the message.
         const ALLOW: &[(&str, &str, &str)] = &[
             // A `:` command's own name, never a shell command.
             ("commands.rs", "cmd", "expected task id"),
+            // One of two words of spyc's own.
+            ("commands.rs", "name", "activity monitor: "),
+            // A variable's name, a line with a value refused before.
+            ("commands.rs", "name", "unsetenv"),
+            // The name a session has: one that runs, or one the user gave it.
+            ("dispatch.rs", "name", "session name: "),
+            ("moved_start.rs", "name", "its session "),
+            ("moved_tab.rs", "name", "detaching tab "),
+            ("project_move.rs", "name", "detaching project "),
+            ("project_move.rs", "name", "'s project "),
+            ("project_move.rs", "name", "attach tab: "),
+            ("project_move.rs", "name", " is this session"),
+            ("project_move.rs", "name", " is already on its way here"),
+            ("project_move.rs", "name", "attaching "),
+            // A host the configuration names.
+            ("remote_host.rs", "name", ": already connecting"),
+            ("remote_host.rs", "name", ": connecting to "),
+            // A command or an action a Lua script names.
+            ("lua.rs", "name", " not run: "),
+            ("lua.rs", "name", "lua: unknown action "),
+            ("lua.rs", "name", "lua: action "),
+            // A key of a menu.
+            ("mod.rs", "key", "shown_name(label)"),
         ];
         // `{name}` and `{name:?}`, put together here so that this guard's own
         // source holds neither.

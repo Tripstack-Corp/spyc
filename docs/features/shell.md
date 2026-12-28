@@ -352,6 +352,9 @@ a capture runs, as it is for a tab.
   (`setenv NAME`, which Up still finds and which sets nothing until
   `=VALUE` is added), and the bare prompt's answer is
   kept in no history, so a plain `:setenv` writes its value to no file.
+  A line mistyped, `:setnv NAME=VALUE` or `:setenv NAME VALUE`, is refused,
+  and the status line and the event log name it without its value too. The
+  `:` line's history keeps a `:setnv` line whole, for you to mend.
   A tab in a jar never gets `COLUMNS`, `LINES`, `NOTIFY_SOCKET`,
   `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES` or `INVOCATION_ID`, set this
   way or not: they describe another terminal, or the service spyc runs in.

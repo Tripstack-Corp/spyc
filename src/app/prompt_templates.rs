@@ -147,8 +147,9 @@ impl App {
             return Vec::new();
         }
         let Some(template) = self.state.active_project().config.prompts.get(name) else {
+            let shown = crate::shell::assignments::without_values(name);
             self.state.flash_error(format!(
-                "no prompt named '{name}' in [prompts] (:prompt lists them)"
+                "no prompt named '{shown}' in [prompts] (:prompt lists them)"
             ));
             return Vec::new();
         };

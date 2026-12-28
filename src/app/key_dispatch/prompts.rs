@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::state::History;
 
+use crate::app::command_table::setenv_name;
 use crate::app::session::EditedHistory;
 use crate::app::update::UiMsg;
 use crate::app::{
@@ -16,16 +17,9 @@ use crate::app::{
 /// finds it, the value is written to no history file, and Enter on the line
 /// recalled sets nothing until `=VALUE` is added.
 fn history_entry(text: &str) -> String {
-    let Some(rest) = text.strip_prefix("setenv").filter(|r| r.starts_with(' ')) else {
-        return text.to_string();
-    };
-    let (flag, rest) = match rest.trim_start().strip_prefix("-p") {
-        Some(r) if r.is_empty() || r.starts_with(' ') => (" -p", r.trim_start()),
-        _ => ("", rest.trim_start()),
-    };
-    match rest.split_once('=') {
-        Some((name, _)) => format!("setenv{flag} {}", name.trim()),
-        None => text.to_string(),
+    match text.strip_prefix("setenv") {
+        Some(rest) if rest.starts_with(' ') => format!("setenv {}", setenv_name(rest)),
+        _ => text.to_string(),
     }
 }
 

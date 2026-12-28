@@ -383,9 +383,12 @@ impl App {
             }
             "off" | "disable" | "no" | "n" => self.set_wiring(kind, Some(false), None),
             "ask" => self.set_wiring(kind, None, None),
-            other => self.state.flash_error(format!(
-                "usage: :hooks [on|on!|off|ask] [claude|codex|agy]  (got `{other}`)"
-            )),
+            other => {
+                let got = crate::shell::assignments::without_values(other);
+                self.state.flash_error(format!(
+                    "usage: :hooks [on|on!|off|ask] [claude|codex|agy]  (got `{got}`)"
+                ));
+            }
         }
     }
 
