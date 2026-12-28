@@ -43,6 +43,8 @@ struct Model<'a> {
     thief: Option<(OtherSpyc, PathBuf)>,
     /// The jar was another spyc's since this one last started or had it.
     stolen: bool,
+    /// The program the thief took.
+    theirs: Option<i32>,
     may: usize,
     words: usize,
     /// Lines typed for the focused program, by start, that it is owed.
@@ -206,6 +208,8 @@ impl Model<'_> {
                 }
                 let socket = tabs(self.app).active().jar_socket().unwrap().to_path_buf();
                 let token = token_of(self.app, &socket);
+                let pid = tabs(self.app).active().host.process_id();
+                self.theirs = pid.and_then(|p| i32::try_from(p).ok());
                 self.lapse();
                 eventually("the jar to have let it go", || owner_none(&socket));
                 self.thief = Some((OtherSpyc::owning(&socket, &token), socket));
@@ -331,6 +335,15 @@ impl Model<'_> {
                     return Err(format!("a program read {line:?}, never typed at it"));
                 }
             }
+        }
+        // Nothing done to the tab here ends what another spyc has.
+        if let (Some((thief, _)), Some(pid)) = (&self.thief, self.theirs)
+            && !runs(pid)
+        {
+            return Err(format!(
+                "{pid} was ended, and another spyc, {}, has it",
+                thief.pid()
+            ));
         }
         if !self.open() {
             let run = self.running();
@@ -459,6 +472,7 @@ fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
             x,
             thief: None,
             stolen: false,
+            theirs: None,
             may: 1,
             words: 0,
             typed: Vec::new(),
@@ -542,6 +556,21 @@ fn a_checkers_random_orders_hold() {
     }
     println!("{n} orders, {steps} steps made, {} broke", broke.len());
     assert!(steps > 0, "nothing was played");
+    assert!(broke.is_empty(), "{}", broke.join("\n"));
+}
+
+/// Seeds that broke once on a busy machine, the end of each connection a step
+/// cuts now found as late as it can be: a tab isn't taken for this spyc's again
+/// before it has heard that its jar let it go.
+#[test]
+fn seeds_that_broke_hold_when_the_end_is_found_late() {
+    let mut broke = Vec::new();
+    for seed in [12, 91_999] {
+        match play(Order::seeded(seed, 14), true) {
+            Ok(made) => println!("seed {seed}, late: {made:?}"),
+            Err(why) => broke.push(format!("seed {seed}, late: {why}")),
+        }
+    }
     assert!(broke.is_empty(), "{}", broke.join("\n"));
 }
 
