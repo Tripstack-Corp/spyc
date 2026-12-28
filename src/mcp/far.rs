@@ -66,8 +66,8 @@ pub struct FarCaller {
 pub struct Door {
     path: PathBuf,
     inside: Arc<Inside>,
-    /// Hung up to end the accepting thread.
-    _bell: UnixStream,
+    /// Shut down to end the accepting thread, whoever else holds a copy.
+    bell: UnixStream,
 }
 
 /// What a door's threads share.
@@ -114,7 +114,7 @@ impl Door {
         let door = Self {
             path: path.to_path_buf(),
             inside: Arc::clone(&inside),
-            _bell: bell,
+            bell,
         };
         std::thread::Builder::new()
             .name("far-agent-door".into())
@@ -132,11 +132,12 @@ impl Drop for Door {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         drop(open);
+        let _ = self.bell.shutdown(std::net::Shutdown::Both);
         let _ = std::fs::remove_file(&self.path);
     }
 }
 
-/// Take what arrives at `listener` until the door's end hangs up `rung`.
+/// Take what arrives at `listener` until the door's end shuts `rung` down.
 fn accept(listener: &UnixListener, rung: &UnixStream, inside: &Arc<Inside>) {
     use rustix::event::{PollFd, PollFlags, poll};
     let arrivals = Pace::new(REQUEST_BURST, REQUEST_EVERY);

@@ -12,7 +12,7 @@
 //! connection (`MaxSessions`). A host that allows no second one gets no
 //! directory, as nothing else could be run there beside it.
 
-use std::io::{BufRead as _, BufReader, Read as _};
+use std::io::Read as _;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Stdio};
@@ -26,7 +26,10 @@ use super::{Failure, Ready};
 /// How long the far side has to make the directory.
 const MADE_WITHIN: Duration = Duration::from_secs(20);
 /// The most of the far side's answer read.
-const ANSWER_MOST: u64 = 64 * 1024;
+const ANSWER_MOST: usize = 64 * 1024;
+/// How often the wait for the directory looks whether the script's `ssh` has
+/// ended.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// What the script says once the directory is there.
 const MADE: &str = "spyc-tools-ready";
 
@@ -34,8 +37,9 @@ const MADE: &str = "spyc-tools-ready";
 pub(super) struct ToolsDir {
     path: String,
     script: Child,
-    /// The script's standard input and output, by `ssh`: closed, it ends.
-    _held: UnixStream,
+    /// The script's standard input and output, by `ssh`: shut down, it ends,
+    /// whoever else holds a copy.
+    held: UnixStream,
 }
 
 /// The script that makes `dir` in spyc's runtime directory `runtime` there and
@@ -57,7 +61,6 @@ impl ToolsDir {
         word(&path)?;
         let other = |e: std::io::Error| Failure::Other(format!("a socket for ssh: {e}"));
         let (held, theirs) = UnixStream::pair().map_err(other)?;
-        held.set_read_timeout(Some(MADE_WITHIN)).map_err(other)?;
         let said = held.try_clone().map_err(other)?;
         let input = theirs.try_clone().map_err(other)?;
         let mut command = link
@@ -69,15 +72,11 @@ impl ToolsDir {
             .stderr(Stdio::null());
         let script = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::Other(format!("run {}: {e}", link.program.display())))?;
-        // The command's own copies of the script's ends, or its end would
-        // never be read.
         drop(command);
-        let dir = Self {
-            path,
-            script,
-            _held: held,
-        };
-        made(said, MADE_WITHIN)?;
+        let mut dir = Self { path, script, held };
+        made(said, MADE_WITHIN, || {
+            !matches!(dir.script.try_wait(), Ok(None))
+        })?;
         // Dropped when this fails, the one session is free again.
         link.run_script("true", b"", "looking for a second session")
             .map_err(super::ssh::Unrun::into_failure)?;
@@ -91,26 +90,56 @@ impl ToolsDir {
 }
 
 /// Wait for the far script to say that its directory is there, `within` at
-/// most.
-fn made(said: UnixStream, within: Duration) -> Result<(), Failure> {
+/// most. The clock is looked at between bytes, as the host sends them when it
+/// likes, and `ended` says that nothing more can come.
+fn made(
+    mut said: UnixStream,
+    within: Duration,
+    mut ended: impl FnMut() -> bool,
+) -> Result<(), Failure> {
     let until = Instant::now() + within;
-    let mut last = String::new();
-    let mut lines = BufReader::new(said.take(ANSWER_MOST));
-    loop {
-        let mut line = String::new();
-        let read = lines.read_line(&mut line);
-        let line = line.trim();
-        if line == MADE {
+    let (mut last, mut line) = (String::new(), Vec::new());
+    let lost = |said: String| Err(Failure::Lost { step: MAKING, said });
+    for _ in 0..ANSWER_MOST {
+        while !readable(&said, Duration::ZERO) {
+            // Asked before the look, so what it said first is still read.
+            let over = ended();
+            let left = until.saturating_duration_since(Instant::now());
+            let wait = if over {
+                Duration::ZERO
+            } else {
+                left.min(LOOK_EVERY)
+            };
+            if !readable(&said, wait) && (over || left.is_zero()) {
+                return lost(last);
+            }
+        }
+        let mut byte = [0];
+        if Instant::now() >= until || !matches!(said.read(&mut byte), Ok(1..)) {
+            return lost(last);
+        }
+        if byte != *b"\n" {
+            line.push(byte[0]);
+            continue;
+        }
+        let whole = String::from_utf8_lossy(&line).trim().to_string();
+        if whole == MADE {
             return Ok(());
         }
-        if !matches!(read, Ok(1..)) || Instant::now() >= until {
-            return Err(Failure::Lost {
-                step: MAKING,
-                said: last,
-            });
-        }
-        last = line.to_string();
+        last = whole;
+        line.clear();
     }
+    lost(last)
+}
+
+/// Whether `said` has a byte, or its end, to read within `wait`.
+fn readable(said: &UnixStream, wait: Duration) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let wait = Timespec {
+        tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: wait.subsec_nanos().into(),
+    };
+    poll(&mut [PollFd::new(said, PollFlags::IN)], Some(&wait)).is_ok_and(|n| n > 0)
 }
 
 const MAKING: &str = "making a directory for spyc's tools";
@@ -121,6 +150,7 @@ impl Drop for ToolsDir {
     fn drop(&mut self) {
         let _ = self.script.kill();
         let _ = self.script.wait();
+        let _ = self.held.shutdown(std::net::Shutdown::Both);
     }
 }
 
@@ -150,6 +180,11 @@ impl Hosts {
             return Err(gone());
         }
         Ok(path)
+    }
+
+    /// The directory there is on host `name` now, with nothing asked of it.
+    pub fn tools_dir_now(&self, name: &str) -> Option<String> {
+        self.running(name)?.tools_dir()
     }
 
     fn running(&self, name: &str) -> Option<Arc<Master>> {
@@ -207,7 +242,7 @@ mod tests {
             }
             false
         });
-        assert!(made(said, Duration::from_millis(50)).is_err());
+        assert!(made(said, Duration::from_millis(50), || false).is_err());
         assert!(dribble.join().unwrap(), "it waited for the last byte");
     }
 

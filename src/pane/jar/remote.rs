@@ -755,7 +755,7 @@ impl Reached<'_> {
         };
         self.forward(&forward, &jar.socket)
             .map_err(Unsettled::Unknown)?;
-        let tools = self.tools();
+        let tools = if own { self.tools_open() } else { self.tools() };
         tab.asks()?;
         let (place, waits) = (&self.start.place, self.waits_for_its_jar());
         let (mut client, welcome) =

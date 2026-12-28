@@ -9,9 +9,10 @@
 //! the tab, its program or its passing to another pane or spyc, and from then
 //! on nothing that still reaches the far socket is answered.
 //!
-//! No tab waits for this or fails by it: with no socket to be had there, as
-//! where sshd forwards none, the tab starts with no tools and spyc's MCP log
-//! says why.
+//! No tab fails by this: with no socket to be had there, as where sshd allows no
+//! second session, the tab starts with no tools and spyc's MCP log says why. It is
+//! tried once in a start, before the jar there is sent for, and again when the
+//! tab is next taken back.
 
 use std::path::Path;
 use std::sync::mpsc::Sender;
@@ -117,6 +118,14 @@ impl Reached<'_> {
                 None
             }
         }
+    }
+
+    /// The tab's socket for spyc's tools, when the start that has just sent for
+    /// its jar opened one: no new try, however long that would take, as the jar
+    /// waits for its tab only so long before it goes.
+    pub(super) fn tools_open(&self) -> Option<String> {
+        let tab = self.start.tab;
+        tab.tools.open_in(&ssh::hosts().tools_dir_now(&tab.host)?)
     }
 
     fn open_tools(&self, to_loop: Sender<McpRequest>) -> anyhow::Result<String> {
