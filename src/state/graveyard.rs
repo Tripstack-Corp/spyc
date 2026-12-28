@@ -163,13 +163,15 @@ impl Graveyard {
     /// can decide what to do on failure (don't unlink if archiving
     /// fails).
     pub fn write_entry(src: &Path) -> std::io::Result<Entry> {
-        let basename = src
+        let name = src
             .file_name()
-            .ok_or_else(|| std::io::Error::other("path has no filename"))?
-            .to_string_lossy()
-            .into_owned();
-        let orig_path = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
-        Self::write_entry_as(src, &basename, orig_path)
+            .ok_or_else(|| std::io::Error::other("path has no filename"))?;
+        // Of the folder alone: `src` may be a link, whose place isn't that of what it
+        // leads to.
+        let folder = src.parent().filter(|at| !at.as_os_str().is_empty());
+        let folder = std::fs::canonicalize(folder.unwrap_or(Path::new(".")));
+        let orig_path = folder.map_or_else(|_| src.to_path_buf(), |folder| folder.join(name));
+        Self::write_entry_as(src, &name.to_string_lossy(), orig_path)
     }
 
     /// Like `write_entry` but with caller-supplied display name (the
@@ -668,6 +670,30 @@ mod tests {
         set_mode(&proj, 0o755);
         set_mode(&proj.join("sub"), 0o755);
         (entry, tempdir().unwrap())
+    }
+
+    /// Its place is its own, not that of what it leads to.
+    #[test]
+    fn a_link_that_was_removed_comes_back_where_it_was() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let tmp = tempdir().unwrap();
+            let work = std::fs::canonicalize(tmp.path()).unwrap();
+            for folder in ["here", "far/folder"] {
+                std::fs::create_dir_all(work.join(folder)).unwrap();
+            }
+            std::fs::write(work.join("far/file"), "far").unwrap();
+            let link = work.join("here/link");
+            for target in ["file", "folder", "nowhere"] {
+                std::os::unix::fs::symlink(format!("../far/{target}"), &link).unwrap();
+                let entry = Graveyard::write_entry(&link).unwrap();
+                std::fs::remove_file(&link).unwrap();
+                assert_eq!(entry.orig_path, link, "{target}");
+                Graveyard::restore(&entry, entry.orig_path.parent().unwrap()).unwrap();
+                assert!(link.is_symlink(), "{target}");
+                std::fs::remove_file(&link).unwrap();
+            }
+            assert_eq!(names(&work.join("far")), ["file", "folder"]);
+        });
     }
 
     /// Modes, a read-only folder's too, times and links are as they were.

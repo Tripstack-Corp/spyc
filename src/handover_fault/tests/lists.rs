@@ -1244,6 +1244,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
     (
+        "src/archive/read/take_out.rs",
+        "make_folders",
+        "the folder a copy out of an archive makes its files in",
+    ),
+    (
         "src/fs/ops.rs",
         "remove_tree",
         "the file commander's copy, move, remove or chmod of the user's files",
@@ -1251,6 +1256,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/fs/ops.rs",
         "copy_tree_recursive",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "copy_folder",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
@@ -1289,6 +1299,31 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
+        "src/fs/ops/moved.rs",
+        "file",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/moved.rs",
+        "make_folder",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/moved.rs",
+        "folder",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/moved.rs",
+        "close",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/special.rs",
+        "make_pipe",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
         "src/fs/ops/apart.rs",
         "remove",
         "the folder a copy makes its files in, beside the user's",
@@ -1296,6 +1331,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/fs/ops/apart.rs",
         "for_a_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "given_back",
         "the folder a copy makes its files in, beside the user's",
     ),
     (

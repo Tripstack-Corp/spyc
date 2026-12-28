@@ -30,10 +30,13 @@
 //! room for more, one file is made hidden beside its place ([`Loose`]). It goes with its
 //! copy and with a spyc that ends. One a killed spyc left stays: it has no mark, so
 //! nothing says that it isn't the user's.
+//!
+//! Nor is there one for a file that the system makes whole at its place in one step
+//! ([`super::clone_new`]).
 
 use super::kept;
 use std::collections::HashSet;
-use std::ffi::{CString, OsStr};
+use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
@@ -57,6 +60,8 @@ const NEW: &str = "new";
 const BESIDE: &str = "._new";
 /// The folder a restore unpacks into.
 const TREE: &str = "tree";
+/// What is in it is named so to go, where the name it has doesn't do.
+const PLAIN: &str = "going";
 const MARK: &str = "spyc-copies-here";
 
 /// Where a copy makes its files: one folder at a time, on the disk each file goes
@@ -69,8 +74,12 @@ pub struct Apart {
     looked: HashSet<PathBuf>,
     /// Folders a killed spyc left that are copied, or copied from: device and inode.
     spared: HashSet<(u64, u64)>,
+    /// Each folder it made that couldn't be removed, and why.
+    stays: Vec<(PathBuf, io::Error)>,
     /// A copy is left without what [`kept`] takes off: for spyc's own use.
     pub(super) unlocked: bool,
+    /// The disk makes no clones, or not of files on the one they come from.
+    pub(super) no_clones: bool,
 }
 
 impl Apart {
@@ -97,6 +106,12 @@ impl Apart {
                 }
             }
         }
+    }
+
+    /// What a failure to copy `from` to `at` is said of: a place in a folder of spyc's
+    /// own tells the user nothing.
+    pub(super) const fn named<'a>(&self, from: &'a Path, at: &'a Path) -> &'a Path {
+        if self.unlocked { from } else { at }
     }
 
     /// Where to make the file that goes to `at`, a copy of `from` if that is one, and
@@ -142,11 +157,47 @@ impl Apart {
         self.loose = None;
     }
 
+    /// Have the folder the last file was made in go now, rather than with the next.
+    pub(super) fn folder_goes(&mut self) {
+        if let Some(mut folder) = self.now.take()
+            && let Err(e) = folder.goes()
+        {
+            self.stays.push((folder.at.clone(), e));
+        }
+    }
+
+    /// The folders it made that are still there, and why, once the last has gone too.
+    pub(super) fn take_stays(&mut self) -> Vec<(PathBuf, io::Error)> {
+        self.folder_goes();
+        std::mem::take(&mut self.stays)
+    }
+
+    /// The name that the disk `folder` is on gives back for a file made as `name`, found
+    /// by making one, empty, where a killed spyc's is found and removed.
+    pub(super) fn given_back(&mut self, folder: &Path, name: &OsStr) -> io::Result<OsString> {
+        // As with a tree, no handler can remove it: it waits for this thread to.
+        let _elsewhere = SignalsElsewhere::now();
+        let mut tree = self.inside(folder)?.join(TREE);
+        if fs::symlink_metadata(&tree).is_ok() {
+            // An earlier one's, that couldn't go: this one is made in a folder of its own.
+            self.folder_goes();
+            tree = self.inside(folder)?.join(TREE);
+        }
+        fs::DirBuilder::new().mode(0o700).create(&tree)?;
+        let made = tree.join(name);
+        let given = File::create_new(&made).and_then(|_| only_name_in(&tree, name));
+        // By the name it was made with, the only one exFAT removes it by. What can't go
+        // is tried again as the folder goes, and is said then.
+        let _ = remove_file(&made);
+        let _ = remove_tree(&tree);
+        given
+    }
+
     /// The folder to make a file in that goes to `folder`.
     fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
         unless_ending()?;
         if self.now.as_ref().is_none_or(|now| now.of != folder) {
-            self.now = None;
+            self.folder_goes();
             if self.looked.insert(folder.to_path_buf()) {
                 take_what_was_left(folder, &self.spared);
             }
@@ -170,6 +221,18 @@ impl Apart {
         kept::gives_as(folder, &tree);
         Ok(tree)
     }
+}
+
+/// The name of the one file in `folder`, which was made as `name`.
+fn only_name_in(folder: &Path, name: &OsStr) -> io::Result<OsString> {
+    for entry in fs::read_dir(folder)? {
+        let given = entry?.file_name();
+        // The other is where macOS keeps its attributes on a disk with none.
+        if is_beside_a_file(name) || !is_beside_a_file(&given) {
+            return Ok(given);
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
 }
 
 /// What is where a file is to be made.
@@ -216,6 +279,8 @@ struct Folder {
     place: Place,
     /// The lock on its mark, held until it is gone.
     _mark: Option<File>,
+    /// Whether its removal was tried.
+    went: bool,
 }
 
 impl Folder {
@@ -249,14 +314,23 @@ impl Folder {
             place: place.expect("taken for the folder that was made"),
             _mark: marked(&at),
             at,
+            went: false,
         })
+    }
+
+    /// Remove it, once.
+    fn goes(&mut self) -> io::Result<()> {
+        if std::mem::replace(&mut self.went, true) {
+            return Ok(());
+        }
+        reached("copy.folder-going");
+        remove(&self.at)
     }
 }
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        reached("copy.folder-going");
-        let _ = remove(&self.at);
+        let _ = self.goes();
     }
 }
 
@@ -360,7 +434,7 @@ fn new_mark(at: &Path) -> io::Result<File> {
     options.open(at.join(MARK))
 }
 
-fn what_a_mark_says() -> Vec<u8> {
+pub(super) fn what_a_mark_says() -> Vec<u8> {
     let machine = rustix::system::uname();
     [b"spyc on ", machine.nodename().to_bytes(), b"\n"].concat()
 }
@@ -401,7 +475,8 @@ fn removed(at: &Path, tried: io::Result<()>) -> Option<io::Result<()>> {
 }
 
 /// Remove what a restore unpacked at `at`, if anything: a folder may have the mode
-/// already that keeps its owner from what is in it.
+/// already that keeps its owner from what is in it. exFAT lists an accent in another form
+/// than it was given and may not remove the file by that one, but renames it.
 fn remove_tree(at: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(at).is_ok_and(|there| there.is_dir()) {
         return remove_file(at);
@@ -409,7 +484,19 @@ fn remove_tree(at: &Path) -> io::Result<()> {
     let _ = kept::let_go(at, None);
     fs::set_permissions(at, fs::Permissions::from_mode(0o700))?;
     for entry in fs::read_dir(at)? {
-        remove_tree(&entry?.path())?;
+        let listed = entry?.path();
+        let gone = remove_tree(&listed);
+        if fs::symlink_metadata(&listed).is_err() {
+            continue;
+        }
+        if let Err(e) = gone
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
+        let plain = at.join(PLAIN);
+        fs::rename(&listed, &plain)?;
+        remove_tree(&plain)?;
     }
     fs::remove_dir(at)
 }
@@ -475,7 +562,7 @@ fn take_if_left(at: &Path, spared: &HashSet<(u64, u64)>) -> io::Result<()> {
 /// Set as spyc ends: no copy makes another folder.
 static ENDING: AtomicBool = AtomicBool::new(false);
 
-fn unless_ending() -> io::Result<()> {
+pub(super) fn unless_ending() -> io::Result<()> {
     if ENDING.load(Ordering::SeqCst) {
         return Err(io::Error::other("spyc is ending"));
     }

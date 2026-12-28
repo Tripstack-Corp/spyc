@@ -11,19 +11,26 @@
 //! rather than every BSD flag; `std::fs::copy` carries Unix permissions but not
 //! xattrs / ACLs / reflinks.
 
+mod again;
 mod apart;
 mod arrive;
 mod kept;
+mod moved;
+mod named;
+mod one_name;
 mod own_source;
+mod special;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 #[cfg(not(target_os = "macos"))]
 pub use arrive::unpack_for;
 pub use arrive::{new_file, unpack_new};
+pub use one_name::{Skipped, Why};
 pub use own_source::Copies;
 
 use super::atomic;
 use apart::There;
+use named::Named as _;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -55,29 +62,61 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// directories it just created and descends until `ENAMETOOLONG`), and when a
 /// link in `dst` leads back into `src` ([`own_source`]).
 ///
-/// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
-/// what arrived before a failure stays.
+/// Each file arrives whole or not at all ([`copy_file`], [`clone_new`]). A folder isn't
+/// one step: what arrived before a failure stays. A socket or a device in it is left out,
+/// which is an error once all else has arrived ([`special`]). So is the second of two that
+/// have one name at `dst`, and one that another there has the place of, each skipped with
+/// all it holds ([`one_name`]).
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    copy_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "copy"))
+    let mut copies = Copies::of(&[src], Apart::default(), "copy");
+    copy_tree_by(src, dst, &mut copies)?;
+    copies.whole()
 }
 
-/// [`copy_tree`], one of an operation's `copies`.
+/// [`copy_tree`], one of an operation's `copies`, which say what was left out.
 pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    // First: what is there may be a link that was just brought, and lead back.
+    if copies.is_taken(src, dst)? {
+        return Ok(());
+    }
     reject_self_or_nested(src, dst, "copy")?;
     copies.sources.look_through(src, dst)?;
-    copies.one_each(src, dst, |copies| copy_tree_recursive(src, dst, copies))
+    copies.brings(src, dst, |copies| {
+        copy_tree_recursive(src, dst, false, copies)
+    })
 }
 
-fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
-    let md = fs::symlink_metadata(src)?;
+/// With `in_new`, `dst` is in a folder that this copy has made.
+fn copy_tree_recursive(
+    src: &Path,
+    dst: &Path,
+    in_new: bool,
+    copies: &mut Copies,
+) -> io::Result<()> {
+    let md = fs::symlink_metadata(src).at(src)?;
+    // Most often nothing is, and then there is nothing more to ask of it.
+    let there = fs::symlink_metadata(dst);
+    let free = (there.as_ref()).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    if let Ok(there) = there
+        && copies.is_taken_within((src, &md), dst, there)?
+    {
+        return Ok(());
+    }
     if !md.is_dir() {
         copies.sources.copies_next(src, &md);
     }
+    let moves = copies.sources.moves();
     if md.file_type().is_symlink() {
         #[cfg(unix)]
         {
-            let target = fs::read_link(src)?;
-            copies.one_each(src, dst, |_| std::os::unix::fs::symlink(target, dst))?;
+            let target = fs::read_link(src).at(src)?;
+            copies.brings(src, dst, |copies| {
+                // An earlier copy brought it.
+                if !free && fs::read_link(dst).is_ok_and(|there| there == target) {
+                    return Ok(());
+                }
+                std::os::unix::fs::symlink(target, dst).at(copies.apart.named(src, dst))
+            })?;
         }
         #[cfg(not(unix))]
         {
@@ -85,21 +124,101 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
             // Linux and macOS, so this branch should be unreachable.
             fs::copy(src, dst)?;
         }
-        return Ok(());
-    }
-    if md.is_dir() {
-        copies.sources.not_a_folder(dst)?;
-        fs::create_dir_all(dst)?;
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            let child_src = entry.path();
-            let child_dst = dst.join(entry.file_name());
-            copy_tree_recursive(&child_src, &child_dst, copies)?;
+        if moves {
+            moved::times(&md, dst);
         }
         return Ok(());
     }
-    copies.sources.not_at(src, dst)?;
-    copies.one_each(src, dst, |copies| copy_file(src, dst, &mut copies.apart))
+    if md.is_dir() {
+        return copies.brings_within((src, &md), dst, |copies| copy_folder(src, dst, &md, copies));
+    }
+    // A new file is made at `dst` itself, in a folder that was looked at.
+    if !free {
+        copies.sources.not_at(src, dst)?;
+    }
+    if let Some(what) = special::what(md.file_type()) {
+        return special::bring(src, dst, (what, &md), copies);
+    }
+    apart::reached("copy.looked");
+    if in_new && free && !moves {
+        match clone_new(src, dst, &mut copies.apart)? {
+            Cloned::Whole => return copies.brings_within((src, &md), dst, |_| Ok(())),
+            // By another program since: it is asked of as one that was there.
+            Cloned::Taken => return copy_tree_recursive(src, dst, false, copies),
+            Cloned::Not => {}
+        }
+    }
+    let was = moves.then_some(&md);
+    copies.brings_within((src, &md), dst, |copies| {
+        copy_file(src, dst, (free, was), &mut copies.apart)
+    })
+}
+
+/// Copy the folder `src`, which is as `md` says, to `dst`. One that is there stays as it
+/// is, and takes what `src` holds.
+fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -> io::Result<()> {
+    copies.sources.not_a_folder(dst)?;
+    let made_as_it_was = copies.sources.moves() && !dst.exists();
+    let new = if made_as_it_was {
+        moved::make_folder(md, dst).at(dst)?;
+        true
+    } else {
+        fs::create_dir(dst).is_ok()
+    };
+    if !new {
+        fs::create_dir_all(dst).at(dst)?;
+    }
+    let brought = copy_entries(src, dst, new, copies);
+    if made_as_it_was {
+        // What spyc made the files in goes first, as that changes the folder's time.
+        copies.apart.folder_goes();
+        // After a failure too: the next move finds the folder there, and leaves it.
+        moved::folder(src, md, dst, copies);
+    }
+    brought
+}
+
+/// Copy what the folder `src` holds into the folder `dst`, which this copy has made if it
+/// is `new`.
+fn copy_entries(src: &Path, dst: &Path, new: bool, copies: &mut Copies) -> io::Result<()> {
+    for entry in fs::read_dir(src).at(src)? {
+        let entry = entry.at(src)?;
+        copy_tree_recursive(&entry.path(), &dst.join(entry.file_name()), new, copies)?;
+    }
+    Ok(())
+}
+
+/// What came of [`clone_new`].
+enum Cloned {
+    Whole,
+    /// Something is at its place.
+    Taken,
+    /// Nothing was made.
+    Not,
+}
+
+/// Make the file `src` at `dst` in one step, a clone, where the disk can. The system makes
+/// it whole or not at all, and only where nothing is, so it needs neither a folder of
+/// spyc's own nor a rename. It has its flags and what its folder's ACL gives at once.
+///
+/// For a folder this copy has made: in another, [`Apart`] is to look for what a killed
+/// spyc left there.
+fn clone_new(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<Cloned> {
+    use rustix::io::Errno;
+    if apart.unlocked || apart.no_clones {
+        return Ok(Cloned::Not);
+    }
+    apart::unless_ending()?;
+    Ok(match kept::clone(src, dst) {
+        Ok(()) => Cloned::Whole,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Cloned::Taken,
+        // Why it can't be is for the copy that is made then to say.
+        Err(e) => {
+            let never = [Errno::NOTSUP, Errno::XDEV];
+            apart.no_clones = Errno::from_io_error(&e).is_some_and(|e| never.contains(&e));
+            Cloned::Not
+        }
+    })
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
@@ -113,27 +232,43 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
 ///
 /// But for its time, its number and who holds it open, the copy is then as one written
 /// into the old file, or made in the folder it goes to. On macOS it has its flags and
-/// its ACL only once it is in place: some refuse the rename.
-fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
-    let at = led_to(dst)?;
-    let old = match fs::metadata(&at) {
-        Ok(old) => Some(old),
+/// its ACL only once it is in place: some refuse the rename. One of a file that is moved,
+/// which `was` so, has that one's time and attributes too. With `dst` free, nothing is
+/// asked of what is there.
+fn copy_file(
+    src: &Path,
+    dst: &Path,
+    (free, was): (bool, Option<&fs::Metadata>),
+    apart: &mut Apart,
+) -> io::Result<()> {
+    let at = if free {
+        dst.to_path_buf()
+    } else {
+        led_to(dst).at(dst)?
+    };
+    let place = apart.named(src, &at).to_path_buf();
+    let old = match (!free).then(|| fs::metadata(&at)).transpose() {
+        Ok(old) => old,
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
+        Err(e) => return Err(e).at(&place),
     };
     if let Some(old) = &old {
         if !old.is_file() && !old.is_dir() {
             // A device or a FIFO is written into.
-            return copy_bytes(src, &at, &There::Nothing);
+            let copied = copy_bytes(src, &at, &There::Nothing);
+            return copied.map_err(|e| named::copying(e, src, &at));
         }
         let opened = fs::OpenOptions::new().write(true).open(&at);
+        if opened.is_err() && again::is_brought(src, was, &at, old) {
+            return Ok(());
+        }
         opened.map_err(|e| {
-            let why = format!("{} can't be replaced: {e}", at.display());
+            let why = format!("'{}' can't be replaced: {e}", brief(&at));
             io::Error::new(e.kind(), why)
         })?;
     }
     let (made, there) = apart.file_for(&at, Some(src))?;
-    let copied = copy_bytes(src, &made, &there);
+    let copied = copy_bytes(src, &made, &there).map_err(|e| named::copying(e, src, &place));
     if copied.is_ok() {
         crate::pause::at_once_made("copy.made");
     }
@@ -142,9 +277,16 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
         let old = old.as_ref().map(|_| at.as_path());
         kept = kept::as_if_written_into(old, src, &made, kept);
     }
+    let replaces = old.is_some();
     let copied = copied
-        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
-        .and_then(|()| take_its_place(&made, &at));
+        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old, &at)))
+        .inspect(|()| {
+            if let Some(was) = was {
+                moved::file(src, was, &made, replaces);
+            }
+        })
+        .and_then(|()| take_its_place(&made, &at))
+        .at(&place);
     apart.done(&made, copied.is_ok());
     copied?;
     atomic::did(atomic::Step::Renamed);
@@ -167,14 +309,14 @@ fn take_its_place(made: &Path, at: &Path) -> io::Result<()> {
     fs::rename(made, at).inspect_err(|_| had.put_back())
 }
 
-/// Give `made`, whole and about to replace `old`, that one's owner and group, and
-/// have its bytes on the disk: one that fills up may say so only then.
-fn as_the_old_one(made: &Path, old: &fs::Metadata) -> io::Result<()> {
+/// Give `made`, whole and about to replace `old` at `at`, that one's owner and group,
+/// and have its bytes on the disk: one that fills up may say so only then.
+fn as_the_old_one(made: &Path, old: &fs::Metadata, at: &Path) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, chown};
     let new = fs::metadata(made)?;
     if new.uid() != old.uid() {
         chown(made, Some(old.uid()), None).map_err(|e| {
-            let why = format!("the file there is another user's, and is kept: {e}");
+            let why = format!("'{}' is another user's, and is kept: {e}", brief(at));
             io::Error::new(e.kind(), why)
         })?;
     }
@@ -250,22 +392,46 @@ pub fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
 /// destination-exists error with a sneaky copy.
 #[cfg(test)]
 pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    move_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "move"))
+    let mut copies = Copies::of(&[src], Apart::default(), "move");
+    move_tree_by(src, dst, &mut copies)?;
+    copies.whole()
 }
 
 fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    if copies.is_taken(src, dst)? {
+        return Ok(());
+    }
     // Refuse same-file / dir-into-itself up front, matching `mv(1)`.
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
     reject_self_or_nested(src, dst, "move")?;
-    copies.one_each(src, dst, |copies| match fs::rename(src, dst) {
+    copies.brings(src, dst, |copies| match fs::rename(src, dst) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            copy_tree_by(src, dst, copies)?;
-            copies.sources.remove_moved(src, dst)
-        }
-        Err(e) => Err(e),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => move_by_copying(src, dst, copies),
+        Err(e) => Err(named::moving(e, src, dst)),
     })
+}
+
+/// Move `src` to `dst` on another disk. What can't be copied, or was skipped, keeps all of
+/// it: the second is no error.
+fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    copies.closes.clear();
+    let skipped = copies.skipped.len();
+    copy_tree_by(src, dst, copies)?;
+    copies.none_left_out().map_err(|e| {
+        let name = in_brief(src.file_name().unwrap_or_default());
+        io::Error::new(e.kind(), format!("'{name}' is kept, {e}"))
+    })?;
+    if copies.skipped.len() > skipped {
+        copies.kept.push(src.to_path_buf());
+        return Ok(());
+    }
+    (copies.sources).remove_moved(src, dst, &mut copies.skipped)?;
+    // One that stays is copied again by the next move, into the same folders.
+    if copies.skipped.len() == skipped {
+        copies.close();
+    }
+    Ok(())
 }
 
 /// Refuse a copy/move whose destination is the same file as the source,
@@ -276,7 +442,7 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
 /// and a dir-into-its-own-subtree copy keeps re-discovering the directories
 /// it just created until the path exceeds `PATH_MAX`.
 fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
-    if same_file(src, dst) {
+    if same_file(src, dst) && !two_links_alike(src, dst) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
@@ -300,6 +466,16 @@ fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether `a` and `b` are links of their own with one text, as a link and its copy
+/// are: they lead to one file, and neither is it.
+fn two_links_alike(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |at: &Path| fs::symlink_metadata(at).map(|there| (there.dev(), there.ino()));
+    let text = |at: &Path| fs::read_link(at).ok();
+    text(a).is_some_and(|text_a| Some(text_a) == text(b))
+        && id(a).is_ok_and(|id_a| id(b).is_ok_and(|id_b| id_a != id_b))
 }
 
 /// True when `a` and `b` resolve to the same on-disk file. Uses a `dev`+`ino`
@@ -357,9 +533,11 @@ fn canonical_target(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
     let mut copies = Copies::begin(&each_to(sources, dest), &[], "copy")?;
-    copy_selection_by(sources, dest, &mut copies)
+    copy_selection_by(sources, dest, &mut copies)?;
+    copies.whole()
 }
 
+#[cfg(test)]
 fn each_to<'a>(sources: &[&'a Path], dest: &'a Path) -> Vec<(&'a Path, &'a Path)> {
     sources.iter().map(|src| (*src, dest)).collect()
 }
@@ -371,9 +549,11 @@ pub fn copy_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) ->
 
 /// Move semantics, same dispatch as `copy_selection_to` but using
 /// `move_tree` underneath.
+#[cfg(test)]
 pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
     let mut copies = Copies::begin(&each_to(sources, dest), &[], "move")?;
-    move_selection_by(sources, dest, &mut copies)
+    move_selection_by(sources, dest, &mut copies)?;
+    copies.whole()
 }
 
 /// [`move_selection_to`], some of an operation's moves.
@@ -404,15 +584,31 @@ fn dispatch_selection(
         }
         return Ok(());
     }
-    if !dest_exists && sources.len() == 1 {
-        return one(sources[0], dest, copies);
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!(
-            "cannot {verb}: destination must be an existing directory when moving multiple sources"
+    let why = match sources {
+        [only] if !dest_exists => return one(only, dest, copies),
+        [only] => {
+            reject_self_or_nested(only, dest, verb)?;
+            let (name, at) = (in_brief(only.file_name().unwrap_or_default()), brief(dest));
+            format!("cannot {verb} '{name}': '{at}' is there already")
+        }
+        several => format!(
+            "cannot {verb} {} files to '{}': it isn't a folder",
+            several.len(),
+            brief(dest)
         ),
-    ))
+    };
+    Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+}
+
+/// `name` for a message, which is one line of the screen: at most 36 columns, its end
+/// kept.
+fn in_brief(name: impl AsRef<Path>) -> String {
+    spyc_jar::clean::shown_path(&name.as_ref().to_string_lossy(), 36)
+}
+
+/// `path` for a message with no other whole path in it: at most 80 columns, its end kept.
+fn brief(path: &Path) -> String {
+    spyc_jar::clean::shown_path(&path.to_string_lossy(), 80)
 }
 
 /// OR the given bits into every path's permission mode. Pure-Rust
@@ -562,12 +758,23 @@ mod any_tree_tests;
 #[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
+mod disk_tests;
+#[cfg(test)]
 mod ending_tests;
 #[cfg(test)]
 mod given_tests;
 #[cfg(target_os = "linux")]
 #[cfg(test)]
 mod moving_tests;
+#[cfg(target_os = "macos")]
+#[cfg(test)]
+mod new_folder_tests;
+#[cfg(test)]
+mod one_name_tests;
+#[cfg(test)]
+mod other_name_tests;
+#[cfg(test)]
+mod small_faults_tests;
 
 #[cfg(test)]
 mod tests {
@@ -746,7 +953,7 @@ mod tests {
                 copy_selection_to(&picked, &dest)
             };
             let why = did.expect_err("the second has no place").to_string();
-            assert!(why.contains("was just put there"), "{why}");
+            assert!(why.contains("one/a is in its place"), "{why}");
             let held = |at: &Path| fs::read_to_string(at.join("a")).unwrap();
             assert_eq!(held(&dest), one.to_str().unwrap(), "moves {moves}");
             assert_eq!(held(&two), two.to_str().unwrap(), "moves {moves}");
@@ -765,7 +972,7 @@ mod tests {
         fs::write(from.join("b"), "b").unwrap();
         std::os::unix::fs::symlink("a", to.join("b")).unwrap();
         let why = copy_tree(&from, &to).expect_err("one has no place");
-        assert!(why.to_string().contains("was just put there"), "{why}");
+        assert!(why.to_string().contains("is in its place"), "{why}");
     }
 
     #[test]

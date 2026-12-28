@@ -414,6 +414,45 @@ mod on_a_mac {
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 
+    /// The same of one in a folder that the copy makes, its flags too: as the system's
+    /// own copy has it there.
+    #[test]
+    fn a_file_in_a_new_folder_has_what_that_gives() {
+        const TO_BOTH: &[&[&str]] = &[
+            &[],
+            &["everyone allow read,file_inherit,directory_inherit"],
+            &["everyone deny delete,file_inherit,directory_inherit"],
+            &["everyone deny delete_child,file_inherit,directory_inherit"],
+        ];
+        let mut failed = Vec::new();
+        let flags = ["nouchg", "uchg", "hidden"];
+        for ((given, own), flag) in (TO_BOTH.iter())
+            .flat_map(|given| OWN.iter().map(move |own| (given, own)))
+            .flat_map(|both| flags.map(|flag| (both, flag)))
+        {
+            let tmp = tempdir().unwrap();
+            let _let_go = LetGo(tmp.path().to_path_buf());
+            let (from, dest) = over_another(tmp.path());
+            give(&from, own);
+            run("xattr", &["-w", "its.own", "the source's"], &from);
+            run("chflags", &[flag], &from);
+            give(&dest, given);
+            let done = copy_selection_to(&[from.parent().unwrap()], &dest);
+            let new = dest.join("from");
+            fs::copy(&from, new.join("plain")).unwrap();
+            let of = format!("{given:?} {own:?} {flag}");
+            if done.is_err() || names(&new) != ["a.txt", "plain"] {
+                failed.push(format!("{of}: {done:?}, {:?}", names(&new)));
+                continue;
+            }
+            let (it, plain) = (has(&new.join("a.txt")), has(&new.join("plain")));
+            if it != plain {
+                failed.push(format!("{of}: {it:?}, not {plain:?}"));
+            }
+        }
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
     #[test]
     fn a_file_put_has_what_its_folder_gives() {
         let mut failed = Vec::new();

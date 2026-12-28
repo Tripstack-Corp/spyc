@@ -325,6 +325,11 @@ const OVER_A_LINK: &str = "archive: a link has that name";
 const BUT_FOR_CASE: &str =
     "archive: two members share that name but for case or an accent's form — rename one first";
 
+/// The refusal for a copy into a directory of files from several folders that have
+/// one place there: the last would be all that was left.
+const TWO_OF_ONE_NAME: &str =
+    "archive: two of the files have one name — copy one, rename it, then copy the other";
+
 /// The refusal for a put to a name already listed, as a put on disk refuses.
 const TAKEN: &str = "archive: that name is taken — a put doesn't overwrite";
 
@@ -474,6 +479,10 @@ fn into_dir(paths: &[PathBuf], mount: &ArchiveMount, shown: &str) -> Verdict {
         .collect();
     if landings.is_empty() {
         return Verdict::Refuse("archive: nothing to copy in");
+    }
+    let mut names = std::collections::HashSet::new();
+    if !landings.iter().all(|(_, landing)| names.insert(landing)) {
+        return Verdict::Refuse(TWO_OF_ONE_NAME);
     }
     let mut changes = Vec::new();
     // A file's bytes may be at another name than its own (`Places`).

@@ -367,7 +367,7 @@ them, and `za` the directory at the top of the view.
 
 **`c` and `M` don't ask before they replace a file.** Copied or moved into a directory, a
 file replaces one of the same name there. If you type the path of a file that exists, spyc
-refuses instead.
+refuses instead: `'b.txt' is there already`.
 
 A folder copied to where there is one of its name goes into that one. It replaces each file
 that both have, without asking, and leaves the others. `M` on the same disk refuses, unless
@@ -378,12 +378,15 @@ leaves the old file as it was and no part of the new one.
 
 - A link there stays a link, and the file it leads to is replaced.
 - A read-only file, another user's file and a file in a folder you can't write to are not
-  replaced, and spyc says why.
+  replaced, and spyc says why. But a read-only file of yours that is already the same is
+  left as it is. So when a `c` or an `M` fails partway, you can make it again.
 - The file's other hard links keep the old text.
 - If a link there leads back to what you copy, nothing is copied. spyc says
   `are the same file` or `cannot copy onto its own source`, with both paths.
-- On a disk that ignores case, `Case` and `case` are one name. spyc brings the first and
-  stops at the second, with `M` too, and in a folder.
+- A link that you copy is made again as a link, and replaces nothing. If the same link is
+  there, it stays. spyc refuses to put it where anything else is.
+
+A `c` or an `M` that fails names the file it failed at.
 
 **Access rules.** Some folders have an ACL, a list of who may do what that goes beyond the
 usual permissions. A new file gets the ACL entries its folder gives to files, as any file
@@ -391,6 +394,30 @@ made there. One that replaces a file has what that one would have with the new t
 written into it. On macOS that is the attributes, flags and ACL entries of the file you
 copied and the entries the old one had from its folder. On Linux it is the old one's
 attributes and ACL.
+
+### What a copy leaves out
+
+spyc goes on past what it can't bring, and names it. What had it stays picked.
+
+**Two names that are one.** On a disk that ignores case, `Case` and `case` are one name. On
+most disks, so are the two ways to write an accent. spyc brings the first and skips the
+second, with all that is in it if it is a folder. It does the same with two files of one
+name that you picked in different folders. It says how many it skipped and names the first
+three: `1 not copied: src/case (Case is in its place)`. With more than three, `:events`
+lists them all.
+
+- **A file that is there under another such name is never replaced.** `case` doesn't replace
+  `Case`, also when you make the same `M` again. Give it another name there.
+- With two files of exactly the same name, a second `M` of the one that was skipped replaces
+  the first.
+- HFS+ writes accents its own way. spyc still knows a file that you copy there twice.
+- In a folder that you may write to but not list, such as a drop box, spyc can't tell under
+  which name a file is there. It brings what is new and skips a file whose place is taken:
+  `one is there, in a folder you can't list`.
+
+**Pipes, sockets and devices.** A named pipe is made anew, and spyc never reads it. A socket
+or a device can't be copied: `not copied: 'run/app.sock' (a socket)`. The same goes for a
+pipe on a disk that holds none, such as exFAT.
 
 ### What a move does
 
@@ -401,6 +428,17 @@ To another disk, `M` is a copy, refused as above if a link there leads back, the
 spyc removes a file or a folder here only once all of it has arrived there. If something
 didn't, it all stays, and spyc says which file and why. A file that another program changes
 or adds meanwhile isn't removed.
+
+- **The copy keeps** each file's and folder's mode, group, times and extended attributes, as
+  far as the other disk can hold them and you may set them. On macOS, a folder's ACL entries
+  and flags aren't kept. A folder that was there already keeps what it has, also when you
+  make a failed `M` again.
+- **What was left out stays here,** and so does all of the folder it is in:
+  `all of src is kept`. The rest of that folder is on the other disk too.
+- **An exFAT disk,** as many USB sticks are, may refuse to remove a file with an accent in
+  its name that was made since you plugged it in. The file is copied and stays there too,
+  and spyc names it: `it is copied, but its disk didn't remove it`. To remove it, plug the
+  disk in again.
 
 ### When spyc ends during a copy
 
@@ -425,6 +463,12 @@ restore of a file into the same directory removes it, except:
   next copy there and no spyc is running, you can delete it.
 - one that another spyc is still copying into
 - one you copy a file out of
+
+One that can't be removed doesn't stop the copy. `:events` names it, and the next copy there
+tries again.
+
+On a Mac's own disk (APFS), a file in a folder that `c` has just made needs no hidden
+folder: the system makes the whole file in one step, or none of it.
 
 Some places can't have that folder: a directory that takes files and no folders, as an ACL
 can say, or a path nearly as long as the system takes. There the new file itself is hidden
@@ -470,8 +514,8 @@ moves the entry.
 
 The permissions, with the executable bit, and the time of the last change come back.
 Extended attributes, ACLs and macOS resource forks don't, and the file belongs to whoever
-restores it. A folder that has the graveyard itself in it, such as `~/.local`, is not
-removed.
+restores it. A link comes back as a link. A folder that has the graveyard itself in it, such
+as `~/.local`, is not removed.
 
 A restore brings all of a file or a folder back, or none of it. One that fails, as on a
 full disk, or is cut short, as when the terminal closes, leaves nothing, and the entry stays

@@ -115,8 +115,15 @@ there, as it is now:
 
 If a member can't come, such as an encrypted one or one with an unsafe name, spyc
 copies the rest. It names what it didn't copy: `1 of 12 files not copied:
-in/key.txt (encrypted or unsupported compression)`. When the archive is damaged,
-or spyc cut its index short, spyc says that some of the folder may be missing.
+in/key.txt (encrypted or unsupported compression)`. With more than three, `:events`
+lists them all.
+
+On a disk that ignores case, two members whose names differ only by case are one name.
+One comes out, and spyc names the other as not copied, with all that is in it if it is a
+folder. It does the same when the disk already has a file of that name in another case.
+
+When the archive is damaged, or spyc cut its index short, spyc says that some of the
+folder may be missing.
 
 The inventory remembers a yanked member by its path inside the archive, such as
 `pkg.zip/src/main.rs`. So the member's row shows as taken, and yanking it again
@@ -164,6 +171,8 @@ saved, however many members the archive has.
 As on disk, `c` over a file of the same name replaces it. spyc refuses:
 
 - `c` over a directory or a link
+- `c` of two files with the same name, picked in different folders
+- `c` of a folder, a named pipe, a socket or a device
 - `p` over any name already there
 - `c` or `p` under a name that a pending rename or delete still holds, until
   `:archive write`

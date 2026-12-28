@@ -12,7 +12,7 @@ use std::time::Duration;
 use super::jar_start::short_dir;
 use super::*;
 use crate::app::View;
-use crate::app::file_ops::{FileOp, FileOutcome};
+use crate::app::file_ops::{FileOp, FileOutcome, Skips};
 use crate::app::pager_handler::with_limits;
 
 struct Two {
@@ -471,17 +471,20 @@ fn a_copy_that_fails_after_its_project_closed_says_so() {
                 count: 1,
                 dest: dest(),
                 arrived: Vec::new(),
+                skips: Skips::default(),
                 result: full(),
             },
             FileOutcome::Moved {
                 count: 1,
                 dest: dest(),
+                skips: Skips::default(),
                 result: full(),
             },
             FileOutcome::RenamedEach {
                 count: 1,
                 is_move: true,
                 arrived: Vec::new(),
+                skips: Skips::default(),
                 result: full(),
             },
             FileOutcome::Restored {

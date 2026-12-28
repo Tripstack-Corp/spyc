@@ -2,11 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+use super::skips::Skips;
 use super::{FileOp, FileOutcome, run_file_op};
 use crate::app::archive::CopyIn;
 use crate::fs::ops;
 
 /// Run `op`, a copy, unless it would write to one of `also` or to what it copies.
+/// What it skipped is in the outcome, and not yet in its result.
 pub(in crate::app) fn run_copy(op: FileOp, also: &[&Path]) -> FileOutcome {
     match op {
         FileOp::Copy { paths, dest } => copy(&paths, dest, also),
@@ -15,7 +17,8 @@ pub(in crate::app) fn run_copy(op: FileOp, also: &[&Path]) -> FileOutcome {
     }
 }
 
-/// Copy `paths` to `dest`, up to the first that fails.
+/// Copy `paths` to `dest`, up to the first that fails. One whose place is taken by
+/// another of them is skipped.
 pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutcome {
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
@@ -26,6 +29,7 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutc
                 count: paths.len(),
                 dest,
                 arrived: Vec::new(),
+                skips: Skips::default(),
                 result: Err(e.to_string()),
             };
         }
@@ -39,21 +43,54 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutc
     let mut arrived = Vec::new();
     let mut result = Ok(());
     for some in sources.chunks(at_once) {
+        let missed = copies.missed();
         if let Err(e) = ops::copy_selection_by(some, &dest, &mut copies) {
             result = Err(e.to_string());
             break;
         }
-        arrived.extend(some.iter().map(|path| path.to_path_buf()));
+        if copies.missed() == missed {
+            arrived.extend(some.iter().map(|path| path.to_path_buf()));
+        }
     }
     FileOutcome::Copied {
         count: paths.len(),
         dest,
         arrived,
-        result,
+        skips: Skips::of(&mut copies),
+        result: with_what_was_left(result, &mut copies),
     }
 }
 
-/// Copy or move each of `pairs` to its own place, up to the first that fails.
+/// Move `paths` to `dest`, up to the first that fails. One whose place is taken by
+/// another of them stays where it is.
+pub(super) fn move_all(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
+    let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
+    let mut skips = Skips::default();
+    let result = ops::Copies::begin(&pairs, &[], "move").and_then(|mut copies| {
+        let moved = ops::move_selection_by(&sources, &dest, &mut copies);
+        skips = Skips::of(&mut copies);
+        moved
+    });
+    FileOutcome::Moved {
+        count: paths.len(),
+        dest,
+        skips,
+        result: result.map_err(|e| e.to_string()),
+    }
+}
+
+/// `result`, an error too when `copies` left something out.
+fn with_what_was_left(result: Result<(), String>, copies: &mut ops::Copies) -> Result<(), String> {
+    match (result, copies.whole()) {
+        (result, Ok(())) => result,
+        (Ok(()), Err(left)) => Err(left.to_string()),
+        (Err(e), Err(left)) => Err(format!("{e}; {left}")),
+    }
+}
+
+/// Copy or move each of `pairs` to its own place, up to the first that fails. One whose
+/// place is taken by another of them is skipped.
 pub(super) fn rename_each(
     pairs: &[(PathBuf, PathBuf)],
     is_move: bool,
@@ -73,31 +110,44 @@ pub(super) fn rename_each(
                 count,
                 is_move,
                 arrived,
+                skips: Skips::default(),
                 result: Err(e.to_string()),
             };
         }
     };
-    for (src, dest) in pairs {
+    // Those that were there before take what goes to them. One that came since is an
+    // earlier source, under a name that is one with this one's.
+    let folders: Vec<bool> = pairs.iter().map(|(_, dest)| dest.is_dir()).collect();
+    for ((src, dest), was_folder) in pairs.iter().zip(folders) {
         // `dispatch_selection` with a single source + non-existent dest
         // renames; with an existing dir it moves into it — either is a
         // sensible outcome for a per-file target.
         let one = [src.as_path()];
-        let r = if is_move {
-            ops::move_selection_by(&one, dest, &mut copies)
+        let missed = copies.missed();
+        let taken = if was_folder {
+            Ok(false)
         } else {
-            ops::copy_selection_by(&one, dest, &mut copies)
+            copies.is_taken(src, dest)
         };
+        let r = taken.and_then(|taken| match (taken, is_move) {
+            (true, _) => Ok(()),
+            (false, true) => ops::move_selection_by(&one, dest, &mut copies),
+            (false, false) => ops::copy_selection_by(&one, dest, &mut copies),
+        });
         if let Err(e) = r {
-            result = Err(format!("{}: {e}", src.display()));
+            result = Err(e.to_string());
             break;
         }
-        arrived.push(src.clone());
+        if copies.missed() == missed {
+            arrived.push(src.clone());
+        }
     }
     FileOutcome::RenamedEach {
         count,
         is_move,
         arrived,
-        result,
+        skips: Skips::of(&mut copies),
+        result: with_what_was_left(result, &mut copies),
     }
 }
 
@@ -137,6 +187,7 @@ pub(super) fn run_copy_in(op: &FileOp, copy_in: &CopyIn) -> FileOutcome {
         count: files.len(),
         dest: copies_to(op).map_or_default(Path::to_path_buf),
         arrived,
+        skips: Skips::default(),
         result,
     }
 }

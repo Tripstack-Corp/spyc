@@ -364,3 +364,74 @@ fn a_copy_that_fails_part_way_keeps_the_picks_of_the_rest() {
         });
     }
 }
+
+/// `n` files, of which each but the first goes to the first's place, and one after them.
+/// They go to a folder where a link stands for each that is one name with the first.
+fn one_place(on: &mut Loop, n: usize) -> (Vec<PathBuf>, PathBuf) {
+    let to = on.here.parent().unwrap().join("to");
+    std::fs::create_dir(&to).unwrap();
+    let mut paths: Vec<_> = (0..n).map(|i| on.here.join(format!("a{i}.txt"))).collect();
+    for path in &paths[1..] {
+        std::os::unix::fs::symlink("a0.txt", to.join(path.file_name().unwrap())).unwrap();
+    }
+    paths.push(on.here.join("after.txt"));
+    for path in &paths {
+        std::fs::write(path, path.file_name().unwrap().as_encoded_bytes()).unwrap();
+    }
+    on.app.state.refresh_listing();
+    (paths, to)
+}
+
+/// Two names that are one there: the second is skipped, said and stays picked, and what
+/// is after it is brought.
+#[test]
+fn a_copy_goes_past_a_name_that_is_taken_and_keeps_it_picked() {
+    use crate::app::file_ops::FileOp;
+    for way in ["to a folder", "each to a name"] {
+        with_loop(|on| {
+            let (paths, to) = one_place(on, 3);
+            let pairs = paths.iter().map(|path| (path.clone(), to.clone()));
+            let op = match way {
+                "to a folder" => FileOp::Copy {
+                    paths: paths.clone(),
+                    dest: to.clone(),
+                },
+                _ => FileOp::RenameEach {
+                    pairs: pairs.collect(),
+                    is_move: false,
+                },
+            };
+            copy_picks(on, &paths, op);
+            says(on, "2 not copied: ");
+            for name in ["a1.txt", "a2.txt", "a0.txt"] {
+                assert!(on.said().contains(name), "{way}: {:?}", on.said());
+            }
+            assert_eq!(picked_now(on), paths[1..3], "{way}: {:?}", on.said());
+            assert_eq!(std::fs::read(to.join("a0.txt")).unwrap(), b"a0.txt");
+            assert_eq!(std::fs::read(to.join("after.txt")).unwrap(), b"after.txt");
+        });
+    }
+}
+
+/// The message names a few, and the event log all of them, by their whole paths.
+#[test]
+fn all_that_a_copy_skipped_can_be_read_in_the_event_log() {
+    use crate::app::file_ops::FileOp;
+    with_loop(|on| {
+        let (paths, dest) = one_place(on, 9);
+        let op = FileOp::Copy {
+            paths: paths.clone(),
+            dest,
+        };
+        copy_picks(on, &paths, op);
+        says(on, "and 5 more");
+        let log = &mut on.app.state.events;
+        let pending = log.take_pending();
+        log.keep(pending);
+        let noted: Vec<_> = log.iter().map(|e| e.text.as_str()).collect();
+        for path in &paths[1..9] {
+            let path = path.display().to_string();
+            assert!(noted.iter().any(|text| text.contains(&path)), "{noted:?}");
+        }
+    });
+}
