@@ -159,7 +159,12 @@ fn on_path(name: &str) -> Option<PathBuf> {
 struct Said(Arc<Mutex<String>>);
 
 impl Said {
-    fn hear(&self, from: impl std::io::Read + Send + 'static, who: &'static str) {
+    /// Keep what `who` says on `from`, on a thread that ends with the stream.
+    fn hear(
+        &self,
+        from: impl std::io::Read + Send + 'static,
+        who: &'static str,
+    ) -> std::thread::JoinHandle<()> {
         let said = self.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(from).lines().map_while(Result::ok) {
@@ -169,7 +174,7 @@ impl Said {
                 s.push_str(&line);
                 s.push('\n');
             }
-        });
+        })
     }
 
     fn text(&self) -> String {
@@ -869,7 +874,7 @@ fn start_sshd(tools: &Tools, root: &Path, said: &Said, far: &FarSide) -> (Child,
             .fork_spawn()
             .expect("start sshd");
         let from = said.text().len();
-        said.hear(sshd.stderr.take().expect("its stderr"), "sshd");
+        let mut hearing = Some(said.hear(sshd.stderr.take().expect("its stderr"), "sshd"));
         let heard = || said.text()[from..].to_string();
         let mut patience = Patience::new("sshd to listen");
         let listening = loop {
@@ -877,6 +882,10 @@ fn start_sshd(tools: &Tools, root: &Path, said: &Said, far: &FarSide) -> (Child,
                 break true;
             }
             if let Ok(Some(status)) = sshd.try_wait() {
+                // It has said why, but that may still be on its way here.
+                if let Some(hearing) = hearing.take() {
+                    hearing.join().expect("the thread that hears sshd");
+                }
                 let text = heard();
                 // OpenSSH 10 says "Address in use", earlier ones "Address
                 // already in use".
