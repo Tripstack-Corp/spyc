@@ -480,3 +480,28 @@ fn a_wait_with_no_loop_left_is_answered_once() {
     let rest = client.rest();
     assert!(rest.is_empty(), "a wait was answered twice: {rest:?}");
 }
+
+/// An answer that can't be written whole, as its agent stopped reading, ends
+/// the connection: part of it went out, and no other message may follow.
+#[test]
+fn an_answer_cut_short_is_the_last_thing_on_its_connection() {
+    use crate::mcp::parked::Line;
+
+    let (mut client, server) = UnixStream::pair().expect("a socket pair");
+    let short = Some(Duration::from_millis(50));
+    server.set_write_timeout(short).expect("a write timeout");
+    let line = Line::new(server);
+    let (_, reply) = line.admit_wait(&json!(1), HANG_GUARD).expect("room");
+    let message = "x".repeat(4 * 1024 * 1024);
+    reply.send(McpResponse::Ok { message }).expect("it waits");
+    // The call leaves the list under the lock the write is made with.
+    crate::patience::until("the write to end", Duration::from_millis(5), || {
+        send_message(&mut line.writer(), "after").is_err()
+    });
+    let mut read = Vec::new();
+    client
+        .set_read_timeout(Some(HANG_GUARD))
+        .expect("a timeout");
+    client.read_to_end(&mut read).expect("the connection ended");
+    assert!(!read.ends_with(b"after"), "a message followed the cut one");
+}
