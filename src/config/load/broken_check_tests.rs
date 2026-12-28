@@ -34,9 +34,10 @@ impl At {
     }
 
     fn load_at(&self, repo: &Path) -> anyhow::Result<Config> {
-        let files = project_file::scan_dir(&self.base.join("projects"));
-        let load = || Config::load_for_project(repo, repo, &files);
-        with_home_root(&self.base.join("home"), load)
+        with_home_root(&self.base.join("home"), || {
+            let files = project_file::scan_dir(&self.base.join("projects"));
+            Config::load_for_project(repo, repo, &files)
+        })
     }
 
     fn load(&self) -> anyhow::Result<Config> {
