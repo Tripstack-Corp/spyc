@@ -674,6 +674,30 @@ fn the_second_key_of_a_chord_dropped_for_the_question_is_no_answer() {
     }
 }
 
+/// The user goes on in the list while the copy counts, and the question's first frame comes
+/// just before their `yy`. No chord was half typed then. The first `y` was the list's.
+#[test]
+fn a_key_that_comes_with_the_questions_first_frame_is_no_answer() {
+    for ahead in ["", "j", "jk"] {
+        with_loop(|on| {
+            let to = two_of_one_name(on);
+            let before = all_in(&to);
+            let slow = ReadWatch::holding(&on.here.join("notes"));
+            on.keys("c../to\n");
+            slow.until_held();
+            on.keys(ahead);
+            slow.let_go();
+            counted(on);
+            seen(on);
+            on.keys("yy");
+            assert!(question(on).is_some(), "{ahead:?}: it was answered");
+            assert_eq!(all_in(&to), before, "{ahead:?}");
+            answer(on, KeyCode::Char('y'));
+            assert_eq!(question(on), None);
+        });
+    }
+}
+
 /// `y` held down, its repeats going on long after the half second in which no key answers.
 /// The question comes up in the middle of a chord or between two.
 #[test]
