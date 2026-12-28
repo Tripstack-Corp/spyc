@@ -7,6 +7,8 @@ use crate::app::Deadline;
 use crate::app::file_ops::FileOutcome;
 use std::sync::atomic::Ordering;
 
+mod elsewhere;
+
 /// The files and links under `at`, each with what it holds and its inode, sorted.
 fn all_in(at: &Path) -> Vec<(PathBuf, String, u64)> {
     use std::os::unix::fs::MetadataExt as _;
@@ -717,7 +719,7 @@ fn one_who_types_on_in_the_list_answers_nothing() {
         on.keys("c../to\n");
         counted(on);
         seen(on);
-        for key in "jkyyjyG:".chars() {
+        for key in "jkyyjyGl".chars() {
             on.press(KeyCode::Char(key));
             assert!(question(on).is_some(), "{key:?} answered it");
             assert_eq!(all_in(&to), before, "{key:?}");
@@ -758,29 +760,6 @@ fn a_no_is_taken_at_once() {
             });
         }
     }
-}
-
-/// A `y` left out is said, so that nobody waits for a copy that hasn't begun.
-#[test]
-fn a_yes_left_out_shows_that_the_question_is_open() {
-    with_loop(|on| {
-        let to = two_of_one_name(on);
-        on.keys("c../to\n");
-        counted(on);
-        seen(on);
-        on.keys("j");
-        assert!(!drawn(&mut on.app).contains("pause,"), "no yes yet");
-        on.keys("y");
-        // "still open: pause, then y", which the prompt row may wrap.
-        let shows = drawn(&mut on.app);
-        for word in ["still", "open:", "pause,", "then y"] {
-            assert!(shows.contains(word), "{word}: {shows}");
-        }
-        answer(on, KeyCode::Char('y'));
-        said(on);
-        assert!(!drawn(&mut on.app).contains("pause,"));
-        assert_eq!(read(to.join("notes/a.txt")), "new a");
-    });
 }
 
 /// A click on the drawn `y` waits as the key does, but is no key that begins the wait anew.
@@ -1009,5 +988,75 @@ fn a_count_under_way_as_spyc_ends_copies_nothing() {
         slow.let_go();
         assert!(ends_not_begun(on), "it went on");
         assert!(!to.join("notes/a.txt").exists());
+    });
+}
+
+/// Below the size floor the frame is one line of notice, with no question in it. The first
+/// frame that shows the question is the one after the window has grown back.
+#[test]
+fn a_question_no_frame_had_room_for_waits_as_it_first_shows() {
+    with_loop(|on| {
+        let to = two_of_one_name(on);
+        let before = all_in(&to);
+        on.keys("c../to\n");
+        on.send(Event::Resize(9, 2));
+        assert!(on.app.frame_too_small(), "premise: no room for a question");
+        counted(on);
+        assert!(question(on).is_some(), "premise: it is up");
+        seen(on);
+        while a_wait_ends(on) {}
+        on.send(Event::Resize(100, 32));
+        seen(on);
+        on.keys("y");
+        assert!(question(on).is_some(), "it was answered as it first showed");
+        assert_eq!(all_in(&to), before);
+        answer(on, KeyCode::Char('y'));
+        assert_eq!(question(on), None);
+    });
+}
+
+/// The user goes to the pane as the question comes up, and answers the pane's program there
+/// a while later.
+#[test]
+fn a_y_for_the_pane_the_user_went_to_is_no_answer() {
+    with_loop(|on| {
+        two_of_one_name(on);
+        let here = on.here.clone();
+        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        on.app.state.active_project_mut().focus = crate::app::state::Focus::FileList;
+        on.app.snapshot_pane_routing();
+        on.keys("c../to\n");
+        counted(on);
+        seen(on);
+        on.ctrl('a');
+        on.keys("j");
+        let went = question(on).is_none();
+        while a_wait_ends(on) {}
+        on.keys("y");
+        assert!(
+            went || question(on).is_some(),
+            "a `y` typed after `^a j` answered it"
+        );
+    });
+}
+
+/// A paste is no answer, and what it held isn't drawn as one, nor hides the word that a `y`
+/// after it was left out.
+#[test]
+fn a_paste_leaves_the_question_as_it_was_drawn() {
+    with_loop(|on| {
+        two_of_one_name(on);
+        on.keys("c../to\n");
+        counted(on);
+        let asked = drawn(&mut on.app);
+        seen(on);
+        on.send(Event::Paste("y".into()));
+        let pasted = drawn(&mut on.app);
+        on.keys("y");
+        let left_out = drawn(&mut on.app);
+        assert!(
+            pasted == asked && left_out.contains("pause,"),
+            "pasted:\n{pasted}\nthen a `y` too soon:\n{left_out}"
+        );
     });
 }
