@@ -228,6 +228,19 @@ pub(in crate::app) fn end_stand_ins<'a>(
     }
 }
 
+/// See the stand-in jars `saved` names go, their programs ended or ending, and
+/// name them no more: nothing takes a tab back from a stand-in, so a restore
+/// of `saved` then starts its programs again.
+pub(super) fn stand_ins_gone<'a>(
+    saved: impl IntoIterator<Item = &'a mut crate::state::sessions::SavedTab>,
+) {
+    for tab in saved {
+        if let Some(jar) = tab.jar_socket.take() {
+            eventually("a tab's stand-in jar to go", || !jar.exists());
+        }
+    }
+}
+
 /// Test 5 of the timer brief: a jar slow to start gives the tab a stand-in
 /// at once, the loop free meanwhile; the tab goes live when the jar answers,
 /// its program run once.

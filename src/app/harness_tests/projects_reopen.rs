@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::jar_start::eventually;
+use super::jar_start::stand_ins_gone;
 use super::manifest_v2::{
     crate_root, dead_pid, in_temp_home, manifest, project, read_manifest, started_at, tab,
     write_manifest,
@@ -40,13 +40,9 @@ fn with_three(test: impl FnOnce(&mut Three)) {
 /// Wait for the stand-in jars of the projects just closed to go. Nothing takes
 /// a tab back from a stand-in, so for reopening them to start their programs
 /// again, the closed projects name no jar from here on.
-fn closed_jars_gone(app: &mut App) {
+pub(super) fn closed_jars_gone(app: &mut App) {
     let closed = app.state.closed_projects.iter_mut();
-    for tab in closed.flat_map(|closed| &mut closed.project.tabs) {
-        if let Some(jar) = tab.jar_socket.take() {
-            eventually("a closed tab's stand-in jar to go", || !jar.exists());
-        }
-    }
+    stand_ins_gone(closed.flat_map(|closed| &mut closed.project.tabs));
 }
 
 /// `manifest` as written by a spyc that has quit: a pid no process holds.

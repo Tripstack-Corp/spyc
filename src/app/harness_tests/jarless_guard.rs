@@ -65,6 +65,7 @@ app::harness_tests::project_move::a_detach_is_refused_while_a_tab_of_the_project
 app::harness_tests::project_move::a_session_with_a_tab_outside_a_jar_isnt_released
 app::harness_tests::project_move::a_tab_outside_a_jar_or_past_the_last_isnt_detached
 app::harness_tests::project_move::a_taken_tab_whose_conversation_isnt_known_starts_fresh_and_says_so
+app::harness_tests::sessions_elsewhere::left_for_later::a_part_restore_without_jars_takes_its_tabs_out_of_the_record_too
 app::harness_tests::unseen_ends::a_detach_by_name_looks_at_the_project_named
 app::harness_tests::unseen_ends::a_detach_is_refused_for_a_program_that_may_still_run
 app::harness_tests::unseen_ends::a_detach_with_a_program_seen_to_end_is_not_refused
@@ -83,92 +84,10 @@ app::harness_tests::unseen_ends::the_first_press_of_a_quit_names_a_program_that_
 app::harness_tests::upgrade_answers::an_upgrade_in_place_is_refused_for_what_runs_outside_a_jar
 app::jarless::tests::a_tab_whose_jar_may_still_run_is_not_started_without_one
 app::mouse::confirm_click_tests::a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run
-
-# They save or restore a tab, whose record names its jar: a stand-in is taken
-# back by nobody, so each is to be read first.
-app::harness_tests::sessions_elsewhere::a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command
-app::harness_tests::sessions_elsewhere::a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command
-app::harness_tests::sessions_elsewhere::a_restart_starts_the_program_a_copy_left_unstarted
-app::harness_tests::sessions_elsewhere::a_session_saved_before_a_restart_is_taken_over_on_t
-app::harness_tests::sessions_elsewhere::a_session_whose_taker_died_mid_take_can_be_taken_over
-app::harness_tests::sessions_elsewhere::a_take_claims_past_the_highest_claim_never_into_a_gap
-app::harness_tests::sessions_elsewhere::a_take_over_after_another_spyc_took_the_session_is_refused
-app::harness_tests::sessions_elsewhere::a_take_over_writes_the_takers_pid_and_start_at_the_take
-app::harness_tests::sessions_elsewhere::a_version_2_session_restores_and_resumes_with_no_question
-app::harness_tests::sessions_elsewhere::held::a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation
-app::harness_tests::sessions_elsewhere::held::a_copy_holds_every_command_spyc_didnt_build_and_starts_what_it_did
-app::harness_tests::sessions_elsewhere::held::a_copy_of_a_session_running_here_starts_its_tabs_in_the_projects_environment
-app::harness_tests::sessions_elsewhere::held::a_copy_starts_a_built_agent_as_this_machines_path_finds_it
-app::harness_tests::sessions_elsewhere::held::a_copy_starts_its_tabs_through_this_machines_shell_never_the_saved_one
-app::harness_tests::sessions_elsewhere::held::a_copy_starts_only_a_tab_marked_with_a_json_true
-app::harness_tests::sessions_elsewhere::held::a_copy_starts_only_the_exact_text_of_the_shell
-app::harness_tests::sessions_elsewhere::held::a_copy_starts_the_users_own_shell_and_holds_everything_else
-app::harness_tests::sessions_elsewhere::held::a_copys_own_starts_leave_out_the_saved_env_and_zdotdir
-app::harness_tests::sessions_elsewhere::held::a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell
-app::harness_tests::sessions_elsewhere::held::a_copys_own_tab_restarts_through_this_machines_shell_without_the_saved_env
-app::harness_tests::sessions_elsewhere::held::a_copys_own_zsh_never_reads_the_saved_zdotdir
-app::harness_tests::sessions_elsewhere::held::a_copys_project_attached_keeps_its_held_program_unstarted
-app::harness_tests::sessions_elsewhere::held::a_copys_project_reopened_keeps_its_held_program_unstarted
-app::harness_tests::sessions_elsewhere::held::a_copys_shell_is_this_machines_shell_whatever_the_saved_path_finds
-app::harness_tests::sessions_elsewhere::held::a_copys_tabs_attached_keep_the_held_program_unstarted
-app::harness_tests::sessions_elsewhere::held::a_fork_and_a_hooks_restart_keep_the_mark_they_had
-app::harness_tests::sessions_elsewhere::held::a_held_agent_tab_restarts_as_its_saved_command_argument_for_argument
-app::harness_tests::sessions_elsewhere::held::a_held_program_started_by_a_restart_is_started_by_a_later_restore
-app::harness_tests::sessions_elsewhere::held::a_held_tab_restarts_as_saved_in_the_saved_environment
-app::harness_tests::sessions_elsewhere::held::a_held_tab_restarts_through_the_saved_shell
-app::harness_tests::sessions_elsewhere::held::a_held_tab_restarts_with_the_saved_env_and_zdotdir
-app::harness_tests::sessions_elsewhere::held::a_held_tab_restarts_with_the_saved_shell_as_shell
-app::harness_tests::sessions_elsewhere::held::a_restore_of_a_copys_own_record_keeps_its_held_program_unstarted
-app::harness_tests::sessions_elsewhere::held::a_session_jars_own_restore_of_a_copys_record_keeps_its_held_program_unstarted
-app::harness_tests::sessions_elsewhere::held::only_a_command_spyc_built_is_saved_as_built
-app::harness_tests::sessions_elsewhere::held::own_env::a_bare_shell_is_found_on_spycs_own_path
-app::harness_tests::sessions_elsewhere::held::own_env::a_copy_saves_this_machines_environment_and_its_record_brings_none_back
-app::harness_tests::sessions_elsewhere::held::own_env::a_copys_agent_never_finds_its_interpreter_on_the_saved_path
-app::harness_tests::sessions_elsewhere::held::own_env::a_copys_bash_never_runs_the_saved_bash_env_or_prompt_command
-app::harness_tests::sessions_elsewhere::held::own_env::a_copys_own_starts_get_none_of_the_saved_variables
-app::harness_tests::sessions_elsewhere::held::own_env::a_copys_zsh_never_reads_the_saved_homes_start_up_files
-app::harness_tests::sessions_elsewhere::held::own_env::a_fork_of_a_copys_shell_gets_none_of_the_saved_variables
-app::harness_tests::sessions_elsewhere::held::own_env::a_held_tab_keeps_every_saved_variable_at_each_ctrl_a_r
-app::harness_tests::sessions_elsewhere::held::own_env::a_persons_own_restored_tab_and_its_ctrl_a_r_keep_the_shell_its_project_saved
-app::harness_tests::sessions_elsewhere::held::own_env::a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_its_own
-app::harness_tests::sessions_elsewhere::held::own_env::ctrl_a_r_on_a_copys_own_tabs_gets_none_of_the_saved_variables
-app::harness_tests::sessions_elsewhere::held::own_env::hooks_on_restart_of_a_copys_claude_gets_none_of_the_saved_variables
-app::harness_tests::sessions_elsewhere::held::with_no_shell_here_a_copys_own_tab_never_has_the_saved_shell
-app::harness_tests::sessions_elsewhere::left_for_later::a_jar_a_running_spyc_starts_is_left_to_it
-app::harness_tests::sessions_elsewhere::left_for_later::a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended
-app::harness_tests::sessions_elsewhere::left_for_later::a_later_restore_takes_the_task_a_running_spyc_only_kept
-app::harness_tests::sessions_elsewhere::left_for_later::a_part_restore_keeps_the_oldest_session_it_left_a_project_in
-app::harness_tests::sessions_elsewhere::left_for_later::a_part_restore_without_jars_takes_its_tabs_out_of_the_record_too
-app::harness_tests::sessions_elsewhere::left_for_later::a_pick_asks_again_of_a_task_a_running_spyc_names
-app::harness_tests::sessions_elsewhere::left_for_later::a_restore_saves_the_task_and_the_closed_project_whose_jars_it_kept
-app::harness_tests::sessions_elsewhere::left_for_later::a_restore_that_leaves_a_project_gives_its_claim_up
-app::harness_tests::sessions_elsewhere::left_for_later::a_restore_that_leaves_a_project_keeps_its_claim_while_its_copy_is_unsaved
-app::harness_tests::sessions_elsewhere::left_for_later::a_restore_that_takes_the_session_keeps_its_claim
-app::harness_tests::sessions_elsewhere::left_for_later::a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore
-app::harness_tests::sessions_elsewhere::left_for_later::a_tab_a_running_spyc_runs_no_more_comes_back
-app::harness_tests::sessions_elsewhere::left_for_later::reopening_a_closed_project_takes_its_kept_jar_back
-app::harness_tests::sessions_elsewhere::left_for_later::session_info_names_a_task_whose_jar_a_restore_kept
-app::harness_tests::sessions_elsewhere::left_for_later::the_spyc_that_takes_the_session_on_holds_a_closed_projects_kept_jar
-app::harness_tests::sessions_elsewhere::of_two_spycs_taking_one_session_over_only_one_does
-app::harness_tests::sessions_elsewhere::of_two_spycs_taking_over_a_dead_takers_session_only_one_does
-app::harness_tests::sessions_elsewhere::prompts::a_copy_of_a_session_running_here_holds_agents_given_a_prompt
-app::harness_tests::sessions_elsewhere::prompts::a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it
-app::harness_tests::sessions_elsewhere::prompts::a_tab_held_for_its_session_says_so
-app::harness_tests::sessions_elsewhere::saved_since::a_jar_another_spyc_held_as_the_picker_asked_is_named_ended_once_gone
-app::harness_tests::sessions_elsewhere::saved_since::a_session_its_gone_spyc_saved_again_comes_back_as_saved_last
-app::harness_tests::sessions_elsewhere::saved_since::a_session_its_gone_spyc_saved_twice_in_a_second_comes_back_as_saved_last
-app::harness_tests::sessions_elsewhere::start_held::a_tab_gone_since_the_question_is_not_started_again
-app::harness_tests::sessions_elsewhere::start_held::a_y_typed_before_the_question_is_drawn_starts_none
-app::harness_tests::sessions_elsewhere::start_held::another_projects_held_tabs_stay_held
-app::harness_tests::sessions_elsewhere::start_held::only_a_held_tabs_menu_offers_it
-app::harness_tests::sessions_elsewhere::start_held::start_held_asks_naming_each_command_and_only_y_starts_them
-app::harness_tests::sessions_elsewhere::start_held::start_held_starts_every_held_tab_once
-app::harness_tests::sessions_elsewhere::t_asks_again_naming_a_claim_made_after_the_question
-app::harness_tests::sessions_elsewhere::t_takes_over_a_session_whose_claim_the_question_showed
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 147;
+const STILL_OUTSIDE: usize = 69;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {

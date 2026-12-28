@@ -12,7 +12,7 @@ const COPY: u64 = 77;
 /// Session 1, its spyc gone: a project that opens and, when `away`, one
 /// whose directory has gone. Restored in the spyc this returns, which can't
 /// save its own session when `unsaved`.
-fn restored_here(dir: &std::path::Path, away: bool, unsaved: bool) -> App {
+fn restored_here(tmp: &TestDir, dir: &std::path::Path, away: bool, unsaved: bool) -> App {
     let tabs = vec![elsewhere::plain_tab("cat", crate_root())];
     let path = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs);
     if away {
@@ -26,9 +26,10 @@ fn restored_here(dir: &std::path::Path, away: bool, unsaved: bool) -> App {
     let session = (crate::state::sessions::load_manifests().into_iter())
         .find(|m| m.id == 1)
         .expect("premise: `-r` reads the session");
-    let mut app = App::test_app(dir.to_path_buf());
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
     app.state.session_id = Some(COPY);
     let _ = app.restore_session(&session);
+    app.land_starting_tabs();
     assert!(restored(&app), "premise: the session was restored");
     app
 }
@@ -52,19 +53,26 @@ fn copy_saved() -> bool {
     (crate::state::sessions::load_manifests().iter()).any(|m| m.id == COPY)
 }
 
-fn in_a_home(test: impl FnOnce(&std::path::Path)) {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
-        test(&std::fs::canonicalize(tmp.path()).expect("canonical tempdir"));
+fn in_a_home_with_jars(test: impl FnOnce(&TestDir, &std::path::Path)) {
+    let tmp = short_dir();
+    super::super::manifest_v2::in_temp_home_with_jars(tmp.path(), |_| {
+        test(
+            &tmp,
+            &std::fs::canonicalize(tmp.path()).expect("canonical tempdir"),
+        );
     });
+}
+
+fn in_a_home(test: impl FnOnce(&std::path::Path)) {
+    in_a_home_with_jars(|_, dir| test(dir));
 }
 
 /// The restore opens one project of two: it is saved as a copy at once, and
 /// claims nothing from then on.
 #[test]
 fn a_restore_that_leaves_a_project_gives_its_claim_up() {
-    in_a_home(|dir| {
-        let app = restored_here(dir, true, false);
+    in_a_home_with_jars(|tmp, dir| {
+        let app = restored_here(tmp, dir, true, false);
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert_eq!(
             app.state.session_id,
@@ -81,8 +89,8 @@ fn a_restore_that_leaves_a_project_gives_its_claim_up() {
 /// starting the same tabs again.
 #[test]
 fn a_restore_that_leaves_a_project_keeps_its_claim_while_its_copy_is_unsaved() {
-    in_a_home(|dir| {
-        let _app = restored_here(dir, true, true);
+    in_a_home_with_jars(|tmp, dir| {
+        let _app = restored_here(tmp, dir, true, true);
         assert!(!copy_saved(), "premise: the copy couldn't be saved");
         assert_eq!(claims().len(), 1, "it gave its claim up: {:?}", claims());
     });
@@ -92,8 +100,8 @@ fn a_restore_that_leaves_a_project_keeps_its_claim_while_its_copy_is_unsaved() {
 /// that read it before this spyc's first save of it is refused.
 #[test]
 fn a_restore_that_takes_the_session_keeps_its_claim() {
-    in_a_home(|dir| {
-        let app = restored_here(dir, false, false);
+    in_a_home_with_jars(|tmp, dir| {
+        let app = restored_here(tmp, dir, false, false);
         assert_eq!(
             app.state.session_id,
             Some(1),
@@ -108,7 +116,7 @@ fn a_restore_that_takes_the_session_keeps_its_claim() {
 /// jar isn't there to be asked: it is still starting, or has ended.
 fn tabs_opened_beside(theirs: impl FnOnce(&mut crate::state::sessions::SavedTab)) -> usize {
     let mut opened = 0;
-    in_a_home(|dir| {
+    in_a_home_with_jars(|tmp, dir| {
         let socket = dir.join("a.sock");
         let jarred = elsewhere::tab("cat", crate_root(), "a-pane", &socket);
         let tabs = vec![jarred.clone(), elsewhere::plain_tab("cat", crate_root())];
@@ -129,8 +137,9 @@ fn tabs_opened_beside(theirs: impl FnOnce(&mut crate::state::sessions::SavedTab)
                 .expect("premise: it is read")
         };
         assert!(by_id(2).running(), "premise: the copy's spyc runs");
-        let mut app = App::test_app(dir.to_path_buf());
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
         let _ = app.restore_session(by_id(1));
+        app.land_starting_tabs();
         assert!(restored(&app), "premise: the session was restored");
         opened = super::super::jar_start::tabs(&mut app).len();
     });
@@ -330,8 +339,8 @@ fn record(id: u64) -> crate::state::sessions::Manifest {
 /// that of a tab in a project closed there. A second project closed there
 /// names no jar. Then `test` on the restoring spyc and the two sockets, the
 /// task's first.
-fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2])) {
-    in_a_home(|dir| {
+fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2], &TestDir)) {
+    in_a_home_with_jars(|tmp, dir| {
         let jars = ["task", "shut"].map(|name| silent_jar(dir, name));
         let tabs = vec![elsewhere::plain_tab("cat", crate_root())];
         let path = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs);
@@ -359,7 +368,7 @@ fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2])) 
             unanswered: jars.iter().cloned().collect(),
             ..Default::default()
         };
-        let mut app = App::test_app(dir.to_path_buf());
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
         app.state.session_id = Some(COPY);
         let _ = app.restore_session_judged(
             &record(1),
@@ -367,8 +376,9 @@ fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2])) 
             &std::collections::HashSet::new(),
             crate::pane::jar::start_mark::AskedMarks::default(),
         );
+        app.land_starting_tabs();
         assert!(restored(&app), "premise: the session was restored");
-        test(app, jars);
+        test(app, jars, tmp);
     });
 }
 
@@ -379,7 +389,7 @@ fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2])) 
 /// restored session's.
 #[test]
 fn a_restore_saves_the_task_and_the_closed_project_whose_jars_it_kept() {
-    restored_beside_silent_jars(|app, jars| {
+    restored_beside_silent_jars(|app, jars, _| {
         for (id, whose) in [(COPY, "the restoring spyc's"), (1, "the restored")] {
             let saved = record(id);
             let named: Vec<_> = saved.jar_sockets().collect();
@@ -401,7 +411,7 @@ fn a_restore_saves_the_task_and_the_closed_project_whose_jars_it_kept() {
 /// a tab: no other list of that spyc's has it.
 #[test]
 fn session_info_names_a_task_whose_jar_a_restore_kept() {
-    restored_beside_silent_jars(|mut app, _| {
+    restored_beside_silent_jars(|mut app, _, _| {
         app.show_session_info();
         let shown = app.view.project().pager.as_ref().expect("session info");
         let lines: Vec<String> = (shown.lines.iter())
@@ -446,7 +456,7 @@ fn tasks_a_running_spyc_names(jars: &[std::path::PathBuf]) {
 /// nothing.
 #[test]
 fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
-    in_a_home(|dir| {
+    in_a_home_with_jars(|tmp, dir| {
         let jars = ["free", "silent", "theirs", "taken"].map(|name| silent_jar(dir, name));
         tasks_a_running_spyc_names(&jars);
         let [free, silent, theirs, taken] = jars;
@@ -457,7 +467,7 @@ fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
             on_its_way: std::iter::once(taken).collect(),
             ..Default::default()
         };
-        let mut app = App::test_app(dir.to_path_buf());
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
         app.state.session_id = Some(COPY);
         let _ = app.restore_session_judged(
             &record(1),
@@ -465,6 +475,7 @@ fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
             &std::collections::HashSet::new(),
             crate::pane::jar::start_mark::AskedMarks::default(),
         );
+        app.land_starting_tabs();
         assert!(restored(&app), "premise: the session was restored");
         let here = app.runtime.background_tasks.tasks.iter();
         let here: Vec<_> = here.filter_map(|t| t.host.jar_socket()).collect();
@@ -480,7 +491,7 @@ fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
 /// (#2360).
 #[test]
 fn a_pick_asks_again_of_a_task_a_running_spyc_names() {
-    in_a_home(|dir| {
+    in_a_home_with_jars(|tmp, dir| {
         for named in [true, false] {
             let jar = silent_jar(dir, "task");
             tasks_a_running_spyc_names(std::slice::from_ref(&jar));
@@ -494,7 +505,7 @@ fn a_pick_asks_again_of_a_task_a_running_spyc_names() {
                 answered: std::iter::once(jar).collect(),
                 ..Default::default()
             };
-            let mut app = App::test_app(dir.to_path_buf());
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
             app.open_session_picker("sessions", vec![record(1)], vec![Some(judged)]);
             let _ = app.pick_session(0);
             assert_eq!(
@@ -503,6 +514,7 @@ fn a_pick_asks_again_of_a_task_a_running_spyc_names() {
                 "named by a running spyc: {named}; restored, and asking again"
             );
             settle_pick(&mut app);
+            app.land_starting_tabs();
         }
     });
 }
@@ -536,16 +548,19 @@ fn a_pick_asks_again_of_a_jar_that_was_on_its_way_to_another_spyc() {
 /// too: no look offers it, to be ended there.
 #[test]
 fn the_spyc_that_takes_the_session_on_holds_a_closed_projects_kept_jar() {
-    restored_beside_silent_jars(|app, jars| {
-        let session = record(COPY);
-        drop(app);
-        let mut taker = App::test_app(crate_root().to_path_buf());
+    restored_beside_silent_jars(|app, jars, tmp| {
+        let mut session = record(COPY);
+        // Nothing takes a tab back from a stand-in jar: the first spyc's ends.
+        let tabs = session.projects.iter_mut().flat_map(|p| &mut p.tabs);
+        super::super::jar_start::end_stand_ins(app, tabs);
+        let mut taker = App::test_app_in_jars(crate_root().to_path_buf(), tmp);
         let _ = taker.restore_session_judged(
             &session,
             &crate::state::sessions::Judged::default(),
             &std::collections::HashSet::new(),
             crate::pane::jar::start_mark::AskedMarks::default(),
         );
+        taker.land_starting_tabs();
         assert_eq!(taker.state.session_id, Some(COPY), "premise: it took it");
         assert_eq!(taker.holds_jars(&jars), [true, true]);
     });
@@ -555,7 +570,7 @@ fn the_spyc_that_takes_the_session_on_holds_a_closed_projects_kept_jar() {
 /// its tab is there, its jar being taken back, never kept unopened again.
 #[test]
 fn reopening_a_closed_project_takes_its_kept_jar_back() {
-    restored_beside_silent_jars(|mut app, jars| {
+    restored_beside_silent_jars(|mut app, jars, _| {
         let closed = app.state.closed_projects.first().cloned();
         let closed = closed.expect("the closed project was kept");
         app.state.pending_projects = Some(vec![crate::app::state::SwitcherRow::Closed(Box::new(
@@ -580,7 +595,7 @@ fn reopening_a_closed_project_takes_its_kept_jar_back() {
 /// tab's program as ended.
 #[test]
 fn a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended() {
-    in_a_home(|dir| {
+    in_a_home_with_jars(|tmp, dir| {
         let jar = dir.join("theirs.sock");
         let theirs = elsewhere::tab("cat", crate_root(), "their-pane", &jar);
         let tabs = vec![elsewhere::plain_tab("cat", crate_root()), theirs];
@@ -589,7 +604,7 @@ fn a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended() {
             held: std::iter::once(jar).collect(),
             ..Default::default()
         };
-        let mut app = App::test_app(dir.to_path_buf());
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
         app.state.session_id = Some(COPY);
         let _ = app.restore_session_judged(
             &record(1),
@@ -597,6 +612,7 @@ fn a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended() {
             &std::collections::HashSet::new(),
             crate::pane::jar::start_mark::AskedMarks::default(),
         );
+        app.land_starting_tabs();
         assert!(restored(&app), "premise: the session was restored");
         let flash = app.flash_text().unwrap_or_default();
         assert!(
@@ -611,12 +627,12 @@ fn a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended() {
 /// starts nothing of theirs: each is kept for a later restore.
 #[test]
 fn a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore() {
-    in_a_home(|dir| {
+    in_a_home_with_jars(|tmp, dir| {
         let jar = silent_jar(dir, "unasked");
         let unasked = elsewhere::tab("cat", crate_root(), "unasked-pane", &jar);
         let tabs = vec![elsewhere::plain_tab("cat", crate_root()), unasked];
         elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs);
-        let mut app = App::test_app(dir.to_path_buf());
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
         app.state.session_id = Some(COPY);
         app.runtime.sessions_judged.workers_stop = true;
         let judged = app.judge_sessions(&[record(1)]);
@@ -630,6 +646,7 @@ fn a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore() {
         assert_eq!(row, "no answer", "the picker's row");
         let _ = app.pick_session(0);
         settle_pick(&mut app);
+        app.land_starting_tabs();
         assert!(restored(&app), "premise: the session was restored");
         let flash = app.flash_text().unwrap_or_default();
         assert!(
@@ -645,7 +662,7 @@ fn a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore() {
 /// project the restore left.
 #[test]
 fn a_part_restore_keeps_the_oldest_session_it_left_a_project_in() {
-    in_a_home(|dir| {
+    in_a_home_with_jars(|tmp, dir| {
         let tab = || vec![elsewhere::plain_tab("cat", crate_root())];
         let path = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tab());
         add_a_project_away(&path, &dir.join("away"));
@@ -658,9 +675,10 @@ fn a_part_restore_keeps_the_oldest_session_it_left_a_project_in() {
             .expect("open the session")
             .set_modified(std::time::SystemTime::now() - std::time::Duration::from_hours(1))
             .expect("date it");
-        let mut app = App::test_app(dir.to_path_buf());
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
         app.state.session_id = Some(COPY);
         let _ = app.restore_session(&record(1));
+        app.land_starting_tabs();
         assert!(copy_saved(), "premise: the copy is saved");
         let saved = crate::state::sessions::load_manifests();
         let left = saved.iter().find(|m| m.id == 1);
