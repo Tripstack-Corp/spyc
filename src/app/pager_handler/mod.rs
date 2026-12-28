@@ -63,9 +63,9 @@ mod pointer;
 
 use file_view::build_pager_view_on;
 pub(super) use file_view::{FarLook, build_far_view, build_pager_view, build_pager_view_beside};
-pub(super) use loading::FileLoad;
 #[cfg(test)]
 pub(super) use loading::with_limits;
+pub(super) use loading::{FileLoad, ToLayOut};
 pub(super) use outline::{LaidOut, OutlineByHand};
 pub(super) use pager_action::{PagerAction, pager_menu};
 

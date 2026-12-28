@@ -1252,9 +1252,10 @@ there:
   spyc doesn't write to the host, and doesn't notice when the file changes: open it again.
 
 The prompt row says what it waits for and on which host, and `Esc` gives up, while the file
-comes or while spyc lays it out. After 30 seconds without the whole file, spyc stops by
-itself. It reads the first 5 MB of a file, and the title says so when there is more. A link
-is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is named as
+comes. After 30 seconds without the whole file, spyc stops by itself. It reads the first 5 MB
+of a file, and the title says so when there is more. A large file shows as soon as it has
+come, and gets its colours or its laid-out view behind, as
+[one here does](pager.md#a-large-file). A link is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is named as
 that and not opened, and so is a path that isn't there. If a start-up file of your login
 shell there (`.zshenv`, `.bashrc`) reads all of its input, it takes what spyc asks too: spyc
 then says so and opens nothing. A path with characters that don't show isn't asked for.

@@ -556,41 +556,6 @@ fn gf_says_which_newer_path_it_couldnt_place() {
     });
 }
 
-/// `Esc` once the file has come ends the building of its view too.
-#[test]
-fn esc_ends_the_building_of_the_view() {
-    let Some(scene) = Scene::new("rf-build") else {
-        return;
-    };
-    scene.run(|scene| {
-        let mut app = scene.app();
-        let src = tab_in(scene, &mut app, "src");
-        // Far longer to lay out than the pause below.
-        let text = "Some *words* of `a page`, and [a link](https://example.com).\n\n";
-        std::fs::write(src.join("page.md"), text.repeat(3 << 14)).unwrap();
-        let sent = scene.ssh.remote_dir().join("sent");
-        far_head(scene, &format!("cat; echo sent > '{}'", sent.display()));
-        fresh(&mut app);
-        app.jump_to_pane_path("page.md");
-        eventually("the file to be sent", || sent.exists());
-        // For the answer to be read: it can't be seen from here.
-        std::thread::sleep(Duration::from_millis(400));
-        let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert!(app.held_for_folder(&esc), "{}", said(&app));
-        let mut ended = Vec::new();
-        eventually("the worker to end", || {
-            ended = app.runtime.file_results.drain();
-            !ended.is_empty()
-        });
-        let why = ended.iter().find_map(|(_, outcome)| match outcome {
-            FileOutcome::FolderOpened { read, .. } => read.as_ref().err().cloned(),
-            _ => None,
-        });
-        assert_eq!(why.as_deref(), Some("given up"), "it was built to its end");
-        scene.close(&mut app);
-    });
-}
-
 /// A large file shows as soon as it has come: not one line has its colours by
 /// then, nor is its other side made. They come behind, as for a file here.
 #[test]

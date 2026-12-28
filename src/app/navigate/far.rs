@@ -9,8 +9,10 @@
 //!
 //! It is an opening of the list's like any other (`opening`), so the read is
 //! on a worker, the prompt row says what it waits for and `Esc` gives it up.
-//! Its `ssh` then ends too, or the building of the view once the file has come:
-//! the [`Opening`](crate::app::state::folder::Opening) holds what both watch.
+//! Its `ssh` then ends too: the [`Opening`](crate::app::state::folder::Opening)
+//! holds what it watches. A large file shows as soon as it has come, and gets
+//! its colours and its other side behind, as one here does
+//! (`pager_handler::loading`).
 
 use std::cell::{LazyCell, RefCell};
 use std::collections::HashSet;
@@ -20,7 +22,7 @@ use std::sync::{Arc, Weak};
 use anyhow::{Result, anyhow, bail};
 
 use super::{After, Bases, Seek, Want};
-use crate::app::pager_handler::{FarLook, build_far_view};
+use crate::app::pager_handler::{FarLook, ToLayOut, build_far_view};
 use crate::app::{App, PagerView};
 use crate::config::remote_map::PathMap;
 use crate::pane::jar::remote::folder::{FarFolder, whole_there};
@@ -129,6 +131,8 @@ pub(in crate::app) struct FarWant {
 pub(in crate::app) struct FarFile {
     pub view: PagerView,
     pub line: Option<usize>,
+    /// What is still to be done for a large one, once it shows.
+    pub left: Option<ToLayOut>,
 }
 
 /// Where a path of a host's leads.
@@ -320,10 +324,11 @@ impl FarSeek {
             },
             Leads::There(at, Answer::File { bytes, more, .. }) => {
                 let named = (&*self.host, &*at.path);
-                let mut view = build_far_view(named, bytes, more, &self.look, &self.wanted)?;
+                let (mut view, left) =
+                    build_far_view(named, bytes, more, &self.look, &self.wanted)?;
                 view.flash = passed;
                 let line = at.line;
-                FarPlace::There(Box::new(FarFile { view, line }))
+                FarPlace::There(Box::new(FarFile { view, line, left }))
             }
             Leads::There(..) => bail!("{} sent no file", self.host),
         })

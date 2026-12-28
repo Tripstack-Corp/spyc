@@ -352,8 +352,9 @@ give it up, and bounded by time, by the bytes that came and by whether anyone st
 end of each being the end of its `ssh`. The view is built from the bytes in memory, so no copy is
 left on this machine however spyc ends. What it takes is bounded too, for a file here as well: a
 page or JSON can grow many times over as it is laid out, so it is laid out in a room that is a
-share of its size, and shown as plain text when it takes more (`ui::room`). `Esc` ends that
-work as it ends the read. The folder a relative path starts from is the one the tab's jar says
+share of its size, and shown as plain text when it takes more (`ui::room`). A large file is
+shown as plain text first and laid out behind (`pager_handler::loading`), which ends once its
+view is gone. The folder a relative path starts from is the one the tab's jar says
 its program is in (`program_cwd`, which `describe` has always answered), so neither the wire
 nor the save says anything new. A path that can't be shown as itself is never asked about.
 

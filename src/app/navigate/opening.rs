@@ -506,11 +506,14 @@ impl App {
     /// Show the file read on another host at its line, on the terms of
     /// [`Self::open_landed`].
     fn far_file_landed(&mut self, file: Option<Box<FarFile>>, here: bool) {
-        let Some(file) = file else { return };
+        let Some(mut file) = file else { return };
         self.leave_scrollback(here);
         if !here || self.keys_go_to() != InputSink::Resolver {
             self.say_not_opened(Path::new(&file.view.title));
             return;
+        }
+        if let Some(left) = file.left {
+            self.lay_out_behind(&mut file.view, left);
         }
         let scroll = file.line.map(|line| line.saturating_sub(1));
         self.install_pager_at_dest(file.view, PagerDest::Overlay { scroll });

@@ -66,7 +66,9 @@ fn with_feed(
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let request = request(&path, limits);
         let mut pieces = VecDeque::new();
-        load(&request, part, &mut |piece| {
+        let wanted = Arc::new(());
+        let still_wanted = Arc::downgrade(&wanted);
+        load(&request, part, &still_wanted, &mut |piece| {
             pieces.push_back(piece);
             true
         })
@@ -76,10 +78,11 @@ fn with_feed(
         app.handle_resize(100, 30);
         let (tx, rx) = std::sync::mpsc::channel();
         app.set_pager(empty_view(&path, 7, request.other_side));
-        app.runtime
-            .project_mut()
-            .file_loads
-            .push(FileLoad { id: 7, pieces: rx });
+        app.runtime.project_mut().file_loads.push(FileLoad {
+            id: 7,
+            pieces: rx,
+            _wanted: wanted,
+        });
         draw(&mut app);
         let whole = load_whole(&request).unwrap();
         let mut feed = Feed { tx, pieces, whole };
@@ -200,7 +203,9 @@ fn a_file_changed_halfway_through_its_read_is_one_version_or_says_so() {
         std::fs::write(&path, &old).unwrap();
         let mut view = empty_view(&path, 0, false);
         let mut first = true;
-        let read = load(&request(&path, BIG), 64 * 1024, &mut |piece| {
+        let held = Arc::new(());
+        let (request, wanted) = (request(&path, BIG), Arc::downgrade(&held));
+        let read = load(&request, 64 * 1024, &wanted, &mut |piece| {
             take_in(&mut view, piece);
             if std::mem::take(&mut first) {
                 match what {
@@ -714,4 +719,36 @@ fn colours_past_the_room_leave_plain_text() {
         on_the_side > 0 && on_the_source > 0,
         "premise: {on_the_side} went past it on the one side, {on_the_source} on the other"
     );
+}
+
+/// A file whose view is dropped isn't laid out to its end, however much of that
+/// is one piece: its load holds what the worker looks at.
+#[test]
+fn a_file_nobody_wants_is_laid_out_no_further() {
+    let page = "Some *words* of `a page`.\n\n".repeat(20_000);
+    let json = format!("[{}1]", "1, ".repeat(100_000));
+    for (name, text) in [("a.md", &page), ("a.json", &json)] {
+        let (_, left) = ToLayOut::plain(request(Path::new(name), BIG), text.clone());
+        let mut held = Some(Arc::new(()));
+        let wanted = Arc::downgrade(held.as_ref().unwrap());
+        let mut sent = 0;
+        left.send(&wanted, &mut |_| {
+            drop(held.take());
+            sent += 1;
+            true
+        });
+        assert_eq!(sent, 1, "{name}, dropped at its first piece");
+        left.send(&wanted, &mut |_| panic!("{name}: a piece, though dropped"));
+    }
+
+    let mut app = App::test_app(std::env::temp_dir());
+    let (mut view, left) = ToLayOut::plain(request(Path::new("a.md"), BIG), page);
+    app.lay_out_behind(&mut view, left);
+    let FileLoad { _wanted: held, .. } = &app.runtime.project().file_loads[0];
+    let wanted = Arc::downgrade(held);
+    app.set_pager(view);
+    assert_eq!(wanted.strong_count(), 1, "it shows");
+    app.clear_pager();
+    app.drain_file_loads();
+    assert_eq!(wanted.strong_count(), 0, "it is gone");
 }

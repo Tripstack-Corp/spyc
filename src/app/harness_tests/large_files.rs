@@ -469,7 +469,8 @@ fn a_closed_file_of_a_host_says_how_to_read_it_again() {
         let held = std::sync::Arc::new(());
         let wanted = std::sync::Arc::downgrade(&held);
         let text = numbered(20_000).into_bytes();
-        let view = build_far_view(named, text, true, &look, &wanted).unwrap();
+        let (mut view, left) = build_far_view(named, text, true, &look, &wanted).unwrap();
+        app.lay_out_behind(&mut view, left.expect("a large one"));
         let room = Room {
             all: 0,
             small: 1000,

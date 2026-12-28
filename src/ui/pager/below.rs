@@ -98,6 +98,18 @@ impl PagerView {
         });
     }
 
+    /// Mark a view that has all its text as the one load `id` gives its colours
+    /// and its other side. `side` says whether that is the one to show.
+    pub const fn start_laying_out(&mut self, id: u32, side: bool) {
+        self.loading = Some(Loading {
+            id,
+            more: false,
+            side,
+            wanted: None,
+            copy: None,
+        });
+    }
+
     /// Whether lines are still to come below the last one.
     pub fn more_below(&self) -> bool {
         self.loading.as_ref().is_some_and(|loading| loading.more)

@@ -8,13 +8,13 @@ use std::sync::Weak;
 
 use ratatui::text::Line;
 
-use super::loading::{Limits, Request, load_whole, opens_on_its_other_side};
+use super::loading::{Limits, Request, ToLayOut, load_whole, opens_on_its_other_side};
 use crate::fs::ops::FileText;
 use crate::shell;
 use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::Look;
-use crate::ui::pager::{OnHost, PagerView, TOO_MUCH, TabStops, tabs_as_spaces};
+use crate::ui::pager::{OnHost, PagerView, TabStops, tabs_as_spaces};
 use crate::ui::plain_line;
 use crate::ui::room::{Room, Stop};
 use crate::ui::theme::Theme;
@@ -230,15 +230,17 @@ fn name_of(path: &Path) -> String {
 }
 
 /// The view of `named`, a file on `host` whose first `bytes` were read, by its
-/// host's name. It has no file on this side, not for a moment. It is built for
-/// as long as somebody holds `wanted`.
+/// host's name. It has no file on this side, not for a moment. A large one is
+/// plain text at first, and what is left to do for it comes with it, for
+/// [`App::lay_out_behind`](crate::app::App::lay_out_behind). A small one is
+/// laid out here, for as long as somebody holds `wanted`.
 pub(in crate::app) fn build_far_view(
     (host, named): (&str, &Path),
     mut bytes: Vec<u8>,
     more: bool,
     look: &FarLook,
     wanted: &Weak<()>,
-) -> anyhow::Result<PagerView> {
+) -> anyhow::Result<(PagerView, Option<ToLayOut>)> {
     if more {
         bytes.truncate(whole_part(&bytes).len());
     }
@@ -247,16 +249,34 @@ pub(in crate::app) fn build_far_view(
     } else {
         Err(bytes)
     };
-    let mut view = match text {
-        Ok(file) => {
-            let room = Room::for_file(file.text.len()).while_held(wanted);
-            view_of(&file, named, look, room)?
+    let (mut view, mut left) = match text {
+        Ok(FileText { text, not_utf8 }) => {
+            let request = Request {
+                path: named.to_path_buf(),
+                theme: look.theme.clone(),
+                other_side: opens_on_its_other_side(named, look.rendered),
+                width: look.wrap,
+                // It is asked for as the view is drawn, as for a file here.
+                outline: Look::default(),
+                limits: Limits::current(),
+            };
+            let (mut view, left) = ToLayOut::plain(request, text);
+            if not_utf8 {
+                view.title.push_str(crate::ui::pager::NOT_UTF8);
+                view.not_utf8 = true;
+            }
+            (view, Some(left))
         }
         Err(bytes) => {
             let lines = crate::ui::hex::hex_lines(&bytes, more, &look.theme);
-            PagerView::new_styled(format!("{} [hex]", name_of(named)), lines)
+            let view = PagerView::new_styled(format!("{} [hex]", name_of(named)), lines);
+            (view, None)
         }
     };
+    if let Some(small) = left.take_if(|left| left.is_small()) {
+        small.finish(&mut view, wanted);
+        anyhow::ensure!(wanted.strong_count() > 0, "given up");
+    }
     let mut title = format!("{host}:{}", named.display());
     // What the builder adds: a hex dump, text that isn't UTF-8 or is plain.
     title.push_str(view.title.strip_prefix(&name_of(named)).unwrap_or_default());
@@ -269,7 +289,7 @@ pub(in crate::app) fn build_far_view(
         host: host.to_string(),
         path: named.to_path_buf(),
     });
-    Ok(view)
+    Ok((view, left))
 }
 
 /// `bytes`, cut off a longer file, up to its last whole line, or in a file of
@@ -290,64 +310,6 @@ pub(in crate::app) struct FarLook {
     pub theme: crate::ui::theme::Theme,
     pub rendered: bool,
     pub wrap: u16,
-}
-
-/// The view of `file`, the one `named`, laid out in `room`. One that takes more
-/// is shown as plain text, all of it, and its title says so.
-fn view_of(
-    file: &FileText,
-    named: &Path,
-    look: &FarLook,
-    mut room: Room,
-) -> anyhow::Result<PagerView> {
-    let name = name_of(named);
-    let mut view = match laid_out(&name, named, &file.text, look, &mut room) {
-        Ok(view) => view,
-        Err(Stop::GivenUp) => anyhow::bail!("given up"),
-        Err(Stop::Full) => {
-            PagerView::new_styled(format!("{name}{TOO_MUCH}"), plain_lines(&file.text))
-        }
-    };
-    view.tab_stops = Some(TAB_STOPS);
-    if file.not_utf8 {
-        view.title.push_str(crate::ui::pager::NOT_UTF8);
-        view.not_utf8 = true;
-    }
-    Ok(view)
-}
-
-/// `text`, all of the file `named`, in its colours, and for JSON and Markdown
-/// laid out too (`m` toggles).
-fn laid_out(
-    name: &str,
-    named: &Path,
-    text: &str,
-    look: &FarLook,
-    room: &mut Room,
-) -> Result<PagerView, Stop> {
-    let coloured = |text: &str, room: &mut Room| -> Result<Vec<Line<'static>>, Stop> {
-        let lines = crate::ui::syntax::highlight_in(name, text, room)?;
-        Ok(lines.unwrap_or_else(|| plain_lines(text)))
-    };
-    let pretty = json_laid_out(named, text, room)?.filter(|pretty| pretty != text);
-    let mut view = PagerView::new_styled(name, coloured(text, room)?);
-    if let Some(pretty) = pretty {
-        view.add_other_side(OtherSide {
-            lines: coloured(&pretty, room)?,
-            mermaid_blocks: Vec::new(),
-            fold: None,
-        });
-        view.open_on_its_other_side();
-    } else if crate::ui::markdown::is_markdown_path(named) {
-        // The outline is asked for as the view is drawn, as for a file here.
-        let outline = Look::default();
-        let side = markdown_side(text, &look.theme, look.wrap, outline, room)?;
-        view.add_other_side(side);
-        if look.rendered {
-            view.open_on_its_other_side();
-        }
-    }
-    Ok(view)
 }
 
 #[cfg(test)]
@@ -652,17 +614,16 @@ mod tests {
             rendered: false,
             wrap: 80,
         };
-        let wanted = std::sync::Arc::new(());
+        let held = std::sync::Arc::new(());
         let named = std::path::Path::new("/").join(name);
         let host = ("host", named.as_path());
-        super::build_far_view(
-            host,
-            bytes.to_vec(),
-            false,
-            &look,
-            &std::sync::Arc::downgrade(&wanted),
-        )
-        .unwrap_or_else(|e| panic!("{name} opens: {e}"))
+        let wanted = std::sync::Arc::downgrade(&held);
+        let built = super::build_far_view(host, bytes.to_vec(), false, &look, &wanted);
+        let (mut view, left) = built.unwrap_or_else(|e| panic!("{name} opens: {e}"));
+        if let Some(left) = left {
+            left.finish(&mut view, &wanted);
+        }
+        view
     }
 
     /// What the rows of `view` take: their text and the spans that hold it.
