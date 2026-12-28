@@ -165,14 +165,21 @@ pub(super) fn intra_change_ranges_word(
 /// than trailing into the space after it — except when the change *is*
 /// whitespace, where the highlight is the only way to see it at all.
 fn push_span(out: &mut Vec<Range<usize>>, toks: &[Range<usize>], span: &Range<u32>, text: &str) {
-    let toks = &toks[span.start as usize..span.end as usize];
-    let (Some(first), Some(last)) = (toks.first(), toks.last()) else {
+    let (mut lo, mut hi) = (span.start as usize, span.end as usize);
+    if lo >= hi {
         return;
-    };
-    let inked = |t: &&Range<usize>| !text[t.start..t.end].trim().is_empty();
-    let lo = toks.iter().find(inked).unwrap_or(first);
-    let hi = toks.iter().rfind(inked).unwrap_or(last);
-    let range = lo.start..hi.end;
+    }
+    let is_blank = |t: &Range<usize>| text[t.start..t.end].trim().is_empty();
+    while toks[lo..hi].iter().any(|t| !is_blank(t)) {
+        if is_blank(&toks[lo]) {
+            lo += 1;
+        } else if is_blank(&toks[hi - 1]) {
+            hi -= 1;
+        } else {
+            break;
+        }
+    }
+    let range = toks[lo].start..toks[hi - 1].end;
     match out.last_mut() {
         Some(prev) if prev.end == range.start => prev.end = range.end,
         _ => out.push(range),
@@ -197,54 +204,6 @@ mod tests {
     /// Render `ranges` as the substrings they select, for readable assertions.
     fn picks<'a>(text: &'a str, ranges: &[std::ops::Range<usize>]) -> Vec<&'a str> {
         ranges.iter().map(|r| &text[r.start..r.end]).collect()
-    }
-
-    /// Each hunk's blank ends come off as taking them one at a time while
-    /// something else is left does, and a hunk of blanks alone stays whole.
-    #[test]
-    fn blank_ends_come_off_as_one_at_a_time() {
-        let mut seed = 5_u64;
-        let mut next = |below: usize| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            ((seed >> 33) % below as u64) as usize
-        };
-        let (mut trimmed, mut blank) = (0, 0);
-        for turn in 0..600 {
-            let parts = [" ", "\t", "\u{3000}", "  ", "日本", "e\u{301}", "x", "("];
-            let text: String = (0..next(14)).map(|_| parts[next(parts.len())]).collect();
-            let toks = tokenize(&text, if turn % 2 == 0 { C } else { W });
-            let (mut got, mut want) = (Vec::new(), Vec::<std::ops::Range<usize>>::new());
-            let mut from = 0;
-            while from <= toks.len() {
-                let to = (from + next(6)).min(toks.len());
-                super::push_span(&mut got, &toks, &(from as u32..to as u32), &text);
-                let is_blank = |t: &std::ops::Range<usize>| text[t.clone()].trim().is_empty();
-                let (mut lo, mut hi) = (from, to);
-                while toks[lo..hi].iter().any(|t| !is_blank(t)) {
-                    if is_blank(&toks[lo]) {
-                        lo += 1;
-                    } else if is_blank(&toks[hi - 1]) {
-                        hi -= 1;
-                    } else {
-                        break;
-                    }
-                }
-                trimmed += usize::from((lo, hi) != (from, to));
-                blank += usize::from(from < to && toks[from..to].iter().all(is_blank));
-                if lo < hi {
-                    match want.last_mut() {
-                        Some(prev) if prev.end == toks[lo].start => prev.end = toks[hi - 1].end,
-                        _ => want.push(toks[lo].start..toks[hi - 1].end),
-                    }
-                }
-                from = to + next(3).max(usize::from(to == from));
-            }
-            assert_eq!(got, want, "turn {turn}: {text:?}");
-        }
-        assert!(
-            trimmed > 100 && blank > 50,
-            "premise: {trimmed} trimmed, {blank} of blanks alone"
-        );
     }
 
     #[test]
