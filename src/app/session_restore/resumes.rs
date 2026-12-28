@@ -28,6 +28,11 @@ struct Conversation {
 }
 
 impl Kept {
+    /// Whether the tab it was had the id `pane`.
+    pub fn was(&self, pane: &str) -> bool {
+        self.pane == pane
+    }
+
     /// Whether it still waits for its `/resume`.
     pub const fn waits(&self) -> bool {
         self.send.is_some()

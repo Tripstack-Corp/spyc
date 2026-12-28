@@ -36,7 +36,7 @@ use unsent::{BackFrom, ComesBack};
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
     /// agent hint, taking back its saved `pane_id` (see `TabInfo::id`) unless
-    /// it is empty or a live tab in any project already holds it, in the
+    /// it is empty or a tab in any project, or a task, already holds it, in the
     /// environment `start` names (`Self::spawn_tab_for`).
     pub(super) fn open_restored_pane_tab(
         &mut self,
@@ -62,7 +62,7 @@ impl App {
     ) -> bool {
         let pane_id = tab.pane_id.as_str();
         // Any project's: an MCP call finds its tab by id across them all.
-        let taken = self.runtime.project_of_pane(pane_id).is_some();
+        let taken = self.runtime.pane_id_taken(pane_id);
         // A tab given a new id keeps its record of the jar, which a start
         // asks first (SPYC-TRAP `jar-never-twice`).
         let renamed;

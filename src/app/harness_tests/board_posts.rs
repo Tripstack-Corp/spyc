@@ -468,6 +468,26 @@ fn a_restored_tab_never_gets_the_id_of_a_tab_made_a_task() {
     });
 }
 
+/// A task that has gone holds no id: its jar's tab, taken back, is the one its
+/// agent names.
+#[test]
+fn a_task_that_has_gone_gives_up_its_tabs_id() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let tab = t.agent(0);
+        let own = pane_id(t, 0, tab);
+        assert!(t.app.runtime.pane_id_taken(&own), "a tab's");
+        t.app.demote_pane_to_task();
+        assert!(t.app.runtime.pane_id_taken(&own), "a task's");
+        t.app.foreground_task(None);
+        assert!(t.app.runtime.pane_id_taken(&own), "one in front");
+        t.app.background_capture();
+        let id = t.app.runtime.background_tasks.most_recent().unwrap();
+        drop(t.app.runtime.background_tasks.take(id).expect("the task"));
+        assert!(!t.app.runtime.pane_id_taken(&own), "nobody's");
+    });
+}
+
 /// What an agent claimed before its tab was a task is its own after: its wait
 /// for others isn't for itself.
 #[test]

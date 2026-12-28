@@ -802,6 +802,17 @@ impl Runtime {
         })
     }
 
+    /// Whether a program here knows its tab as `pane_id`: a live tab's, or one
+    /// made a task, which takes the id back as a tab. No other tab may have it.
+    pub(super) fn pane_id_taken(&self, pane_id: &str) -> bool {
+        let tasks = &self.background_tasks;
+        let in_front = self.pending_capture.as_ref().and_then(|c| c.original_id);
+        let runs = |id: u32| in_front == Some(id) || tasks.tasks.iter().any(|t| t.id == id);
+        let mut kept = tasks.resumes.iter();
+        self.project_of_pane(pane_id).is_some()
+            || kept.any(|(id, kept)| kept.was(pane_id) && runs(*id))
+    }
+
     /// Where the tab `pane_id` is: its project, and its index there.
     pub(super) fn place_of_pane(&self, pane_id: &str) -> Option<(super::state::ProjectId, usize)> {
         let (number, _) = self.tab_of_pane(pane_id)?;
