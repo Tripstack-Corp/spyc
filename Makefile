@@ -659,10 +659,15 @@ _deb:
 # ---------- Install ----------------------------------------------------------
 
 PREFIX ?= $(HOME)/.local
+# Where a spyc in $(PREFIX)/bin looks for the other targets' programs.
+CARRIED_DIR = $(PREFIX)/lib/spyc/targets
 
 .PHONY: install
 install: release ## Install spyc and spyc-jar to ~/.local/bin (builds release first; override with PREFIX=/usr/local)
 	install -d $(PREFIX)/bin
+	@# Another build's programs for remote hosts, which this spyc would send:
+	@# `make install-targets` builds and installs this one's.
+	rm -rf $(CARRIED_DIR)
 	install -m 755 $(TARGET_DIR)/release/$(JAR) $(PREFIX)/bin/$(JAR)
 	install -m 755 $(TARGET_DIR)/release/$(BINARY) $(PREFIX)/bin/$(BINARY)
 ifeq ($(shell uname),Darwin)
@@ -676,6 +681,25 @@ endif
 		   echo "        export PATH=\"$(PREFIX)/bin:\$$PATH\"" ;; \
 	esac
 
+# A release archive carries the other targets' programs; a local build has them
+# only from here. A Linux machine can't build the Mac's. The far programs can't
+# run here, so their build is read out of the file, and the host checks it by
+# running them.
+INSTALL_TARGETS := $(if $(filter Darwin,$(shell uname -s)),linux-x86_64 linux-aarch64,$(if $(filter x86_64,$(shell uname -m)),linux-aarch64,linux-x86_64))
+
+.PHONY: install-targets
+install-targets: $(if $(filter linux-x86_64,$(INSTALL_TARGETS)),release-linux-x86) $(if $(filter linux-aarch64,$(INSTALL_TARGETS)),release-linux-arm) ## After `make install`: build the other Linux targets and install them for remote hosts
+	@head=$$(git rev-parse HEAD); said=$$($(PREFIX)/bin/$(JAR) build-info | head -1); \
+	case "$$head" in "$${said:-none}"*) ;; *) echo "$(PREFIX)/bin/$(JAR) is another build's ($$said, not $$head): run make install first"; exit 1 ;; esac
+	rm -rf $(CARRIED_DIR)
+	@for name in $(INSTALL_TARGETS); do \
+		triple=$$(awk -v n="$$name" '$$1 == n { print $$2 }' scripts/release-targets); \
+		built="$(TARGET_DIR)/$$triple/release"; \
+		python3 scripts/release_archives.py stage "$$name" --spyc "$$built/$(BINARY)" --jar "$$built/$(JAR)" \
+			--commit "$$(git rev-parse HEAD)" --out "$(CARRIED_DIR)" --read-build-info || exit 1; \
+		rm "$(CARRIED_DIR)/$$triple/SHA256SUMS"; \
+	done
+
 .PHONY: install-debug
 install-debug: release-debug ## Install symbolicated build as $(PREFIX)/bin/spyc.debug (for profiling)
 	install -d $(PREFIX)/bin
@@ -688,8 +712,9 @@ endif
 	@echo "  Rust symbols are kept so the profiler can resolve function names."
 
 .PHONY: uninstall
-uninstall: ## Remove spyc and spyc-jar from $(PREFIX)/bin
+uninstall: ## Remove spyc, spyc-jar and the other targets' programs from $(PREFIX)
 	rm -f $(PREFIX)/bin/$(BINARY) $(PREFIX)/bin/$(JAR)
+	rm -rf $(CARRIED_DIR)
 
 .PHONY: uninstall-debug
 uninstall-debug: ## Remove spyc.debug from $(PREFIX)/bin
