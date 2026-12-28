@@ -1,5 +1,6 @@
 //! A file whose name changed case by another program (`mv notes Notes` in a pane), on a
-//! disk that takes the two names for one. Where they are two files, nothing here changes.
+//! disk that takes the two names for one: its pick, its diff and its blame. Where they are
+//! two files, nothing here changes.
 
 use super::*;
 use crate::fs::{Entry, Listing};
@@ -256,4 +257,150 @@ fn a_copy_that_fails_in_the_other_column_too() {
         app.state.refresh_listing();
         assert_eq!(picked(app, Side::Right), ["Notes"]);
     });
+}
+
+mod in_git {
+    use super::*;
+    use crate::git::test_support::run_git;
+
+    /// A repository with `names` committed, each then changed.
+    fn committed(work: &Path, names: &[&str]) {
+        for name in names {
+            write(&work.join(name), "one\n");
+        }
+        run_git(work, &["init", "-q", "--initial-branch=main"]);
+        run_git(work, &["add", "."]);
+        run_git(work, &["commit", "-q", "-m", "c1"]);
+        for name in names {
+            write(&work.join(name), &format!("one\nmore of {name}\n"));
+        }
+    }
+
+    /// What `keys` show with the cursor on `name`: the pager's text, or what is flashed.
+    fn shown(app: &mut App, name: &str, keys: &str) -> String {
+        app.view.project_mut().pager = None;
+        let dir = app.state.cur().listing.dir.clone();
+        app.state.chdir(&dir).unwrap();
+        let col = app.state.cur_mut();
+        let at = col.rows.iter().position(|row| row.path.ends_with(name));
+        col.cursor.index = at.unwrap_or_else(|| panic!("no row {name}"));
+        typed(app, keys);
+        match app.land_git_view() {
+            Some((_, text)) => text,
+            None => app.flash_text().unwrap_or_default().to_owned(),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_shows_its_changes_and_its_blame() {
+        with_work(|app, work| {
+            committed(work, &["notes", "z"]);
+            rename(work, "notes", "Notes");
+            for keys in ["gd", "gu"] {
+                let text = shown(app, "Notes", keys);
+                assert!(text.contains("more of notes"), "{keys}: {text}");
+                assert!(!text.contains("more of z"), "{keys}: {text}");
+            }
+            let blame = shown(app, "Notes", "gb");
+            assert!(blame.contains("one"), "{blame}");
+            // Git stages nothing for `add Notes`.
+            run_git(work, &["add", "-u"]);
+            let staged = shown(app, "Notes", "gD");
+            assert!(staged.contains("more of notes"), "{staged}");
+        });
+    }
+
+    /// The folder's own row, and a file in it whose name changed too.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn so_does_a_folder_and_what_is_in_it() {
+        with_work(|app, work| {
+            committed(work, &["sub/in/notes", "sub/z", "z"]);
+            rename(work, "sub", "Sub");
+            rename(work, "Sub/in/notes", "Sub/in/Notes");
+            write(&work.join("Sub/fresh"), "a new one\n");
+            for keys in ["gd", "gu"] {
+                let text = shown(app, "Sub", keys);
+                for has in ["more of sub/in/notes", "more of sub/z", "a new one"] {
+                    assert!(text.contains(has), "{keys}, {has}: {text}");
+                }
+                assert!(!text.contains("more of z"), "{keys}: {text}");
+            }
+            app.state.chdir(&work.join("Sub/in")).unwrap();
+            for (keys, has) in [("gd", "more of sub/in/notes"), ("gb", "one")] {
+                let text = shown(app, "Notes", keys);
+                assert!(text.contains(has), "{keys}: {text}");
+            }
+        });
+    }
+
+    /// Every pick has its own name asked for.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn so_do_several_picks() {
+        with_work(|app, work| {
+            committed(work, &["a", "notes", "z"]);
+            rename(work, "notes", "Notes");
+            app.state.chdir(work).unwrap();
+            pick(app, Side::Left, &work.join("Notes"));
+            pick(app, Side::Left, &work.join("a"));
+            typed(app, "gd");
+            let (_, text) = app.land_git_view().unwrap();
+            assert!(text.contains("more of notes") && text.contains("more of a"));
+            assert!(!text.contains("more of z"), "{text}");
+        });
+    }
+
+    /// The marker of a link stays with the link, whatever it leads to.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_link_is_asked_for_by_its_own_name() {
+        with_work(|app, work| {
+            write(&work.join("to"), "text\n");
+            std::os::unix::fs::symlink("to", work.join("link")).unwrap();
+            run_git(work, &["init", "-q", "--initial-branch=main"]);
+            run_git(work, &["add", "."]);
+            run_git(work, &["commit", "-q", "-m", "c1"]);
+            std::fs::remove_file(work.join("link")).unwrap();
+            std::os::unix::fs::symlink("elsewhere", work.join("link")).unwrap();
+            rename(work, "link", "Link");
+            let text = shown(app, "Link", "gd");
+            assert!(text.contains("elsewhere"), "{text}");
+        });
+    }
+
+    /// Where the two are two files each has its own changes.
+    #[test]
+    fn two_files_have_each_their_own() {
+        with_work(|app, work| {
+            if takes_two_for_one(work) {
+                return;
+            }
+            committed(work, &["notes", "Notes"]);
+            for (name, other) in [("notes", "Notes"), ("Notes", "notes")] {
+                let text = shown(app, name, "gd");
+                assert!(text.contains(&format!("more of {name}")), "{text}");
+                assert!(!text.contains(&format!("more of {other}")), "{text}");
+            }
+            // One that git doesn't have isn't taken for the other.
+            std::fs::remove_file(work.join("notes")).unwrap();
+            write(&work.join("NOTES"), "one\n");
+            assert_eq!(shown(app, "NOTES", "gb"), "git blame: not tracked at HEAD");
+        });
+    }
+
+    /// What git doesn't have by any form of its name, and what didn't change.
+    #[test]
+    fn a_name_git_does_not_have_is_said_to_be_so() {
+        with_work(|app, work| {
+            committed(work, &["notes"]);
+            write(&work.join("notes"), "one\n");
+            write(&work.join("fresh"), "new\n");
+            assert_eq!(shown(app, "fresh", "gb"), "git blame: not tracked at HEAD");
+            assert!(shown(app, "fresh", "gd").contains("new"));
+            assert_eq!(shown(app, "notes", "gd"), "no changes");
+            assert_eq!(shown(app, "notes", "gD"), "no changes");
+        });
+    }
 }
