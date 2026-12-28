@@ -232,3 +232,111 @@ fn a_commit_shows_a_file_that_cant_be_read() {
         );
     });
 }
+
+/// How a repository is made unusual, from `repo` and a free path beside it.
+type Make = fn(&Path, &Path) -> std::path::PathBuf;
+
+/// Each view of the repository `make` gives shows it, or is one of `lacks` and
+/// says so in those words. One with no changes to show may say that.
+fn says_what_it_lacks(make: Make, lacks: &[(&str, &str)]) {
+    with_harm(("nothing", |_| String::new()), |repo, _| {
+        let at = make(repo, &repo.with_file_name("odd"));
+        let mut wrong = Vec::new();
+        for key in VIEWS {
+            let shown = shown(&at, key);
+            println!("{key}: {shown:?}");
+            let lack = lacks.iter().find(|(view, _)| *view == key);
+            let right = match (&shown, lack) {
+                (Ok(_), None) => true,
+                (Err(why), None) => why.contains("no changes"),
+                (Err(why), Some((_, words))) => why.contains(words),
+                (Ok(_), Some(_)) => false,
+            };
+            if !right {
+                wrong.push(format!("{key}: {shown:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}
+
+#[test]
+fn a_view_of_a_bare_repository_says_it_has_no_working_tree() {
+    let bare: Make = |repo, to| {
+        let (from, at) = (repo.display().to_string(), to.display().to_string());
+        run_git(repo, &["clone", "-q", "--bare", &from, &at]);
+        to.to_path_buf()
+    };
+    let none = "no working tree";
+    says_what_it_lacks(bare, &[("gd", none), ("gu", none), ("gm", none)]);
+}
+
+#[test]
+fn a_view_before_the_first_commit_says_there_is_none() {
+    let unborn: Make = |repo, _| {
+        run_git(repo, &["checkout", "-q", "--orphan", "new"]);
+        repo.to_path_buf()
+    };
+    let lacks = [
+        ("gm", "no commit yet"),
+        ("gb", "not tracked"),
+        ("show", "no commit yet"),
+    ];
+    says_what_it_lacks(unborn, &lacks);
+}
+
+#[test]
+fn a_view_in_a_conflict_is_shown() {
+    use crate::fork_lock::Fork as _;
+    let conflict: Make = |repo, _| {
+        run_git(repo, &["commit", "-q", "-a", "-m", "ours"]);
+        run_git(repo, &["checkout", "-q", "-b", "theirs", "HEAD~1"]);
+        std::fs::write(repo.join("f.txt"), "theirs\n").unwrap();
+        run_git(repo, &["commit", "-q", "-a", "-m", "theirs"]);
+        let merged = crate::git::test_support::git_command(repo)
+            .args(["merge", "-q", "main"])
+            .fork_output()
+            .expect("git runs");
+        assert!(!merged.status.success(), "premise: a conflict");
+        repo.to_path_buf()
+    };
+    says_what_it_lacks(conflict, &[]);
+}
+
+#[test]
+fn a_view_of_a_shallow_clone_is_shown() {
+    let shallow: Make = |repo, to| {
+        run_git(repo, &["commit", "-q", "-a", "-m", "two"]);
+        let (from, at) = (format!("file://{}", repo.display()), to.display());
+        run_git(repo, &["clone", "-q", "--depth=1", &from, &at.to_string()]);
+        std::fs::write(to.join("f.txt"), "here\n").unwrap();
+        to.to_path_buf()
+    };
+    says_what_it_lacks(shallow, &[]);
+}
+
+#[test]
+fn a_view_of_a_sparse_checkout_is_shown() {
+    let sparse: Make = |repo, _| {
+        std::fs::create_dir(repo.join("out")).unwrap();
+        std::fs::write(repo.join("out/o.txt"), "out\n").unwrap();
+        run_git(repo, &["add", "."]);
+        run_git(repo, &["commit", "-q", "-m", "two"]);
+        run_git(repo, &["sparse-checkout", "set", "--sparse-index", "in"]);
+        std::fs::write(repo.join("f.txt"), "here\n").unwrap();
+        repo.to_path_buf()
+    };
+    says_what_it_lacks(sparse, &[]);
+}
+
+/// The worktree is named, which still leads to where its repository was.
+#[test]
+fn a_view_of_a_worktree_whose_repository_moved_names_it() {
+    let moved: Make = |repo, to| {
+        let at = to.display().to_string();
+        run_git(repo, &["worktree", "add", "-q", "-b", "side", &at]);
+        std::fs::rename(repo, repo.with_extension("moved")).unwrap();
+        to.to_path_buf()
+    };
+    says_what_it_lacks(moved, &VIEWS.map(|key| (key, "odd")));
+}

@@ -117,7 +117,7 @@ fn write_files(repo: &Path, files: &[(&str, &str)]) {
 }
 
 /// A fresh repo at `root/repo` on `main`, canonical so gix's paths line up.
-fn fresh_repo(root: &Path) -> std::path::PathBuf {
+pub fn fresh_repo(root: &Path) -> std::path::PathBuf {
     let repo = std::fs::canonicalize(root)
         .expect("root exists")
         .join("repo");

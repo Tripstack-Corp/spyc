@@ -710,6 +710,7 @@ mod vsplit;
 mod why_status;
 mod worktree_delete;
 mod worktree_list;
+mod worktree_unread;
 mod writes_to_pane;
 mod yank_dir;
 mod yank_lines;
