@@ -668,3 +668,50 @@ fn a_copy_asked_for_early_is_not_made_behind_the_users_back() {
         assert!(app.take_due_copy().is_empty());
     });
 }
+
+/// JSON that goes past its room only as it gets its colours, once its other
+/// side is on the screen, or both: it is plain text again, all of it, and the
+/// reader is in it.
+#[test]
+fn colours_past_the_room_leave_plain_text() {
+    let (mut on_the_side, mut on_the_source) = (0, 0);
+    for depth in (4..60).step_by(4) {
+        let deep = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let rows = vec![deep; 30_000 / (2 * depth)];
+        let text = format!("[{}]\n", rows.join(",\n"));
+        with_feed("a.json", text.as_bytes(), NEXT, BIG, |app, feed| {
+            let is_side = |piece: &Piece| matches!(piece, Piece::Side(Some(_)));
+            let has_side = feed.pieces.iter().any(is_side);
+            let source = |piece: &Piece| matches!(piece, Piece::Colours { other: false, .. });
+            let coloured = feed.pieces.iter().any(source);
+            if !has_side || !feed.whole.title.contains("plain text") {
+                return;
+            }
+            let kind = if coloured {
+                &mut on_the_source
+            } else {
+                &mut on_the_side
+            };
+            *kind += 1;
+            while !pager(app).markdown_rendered {
+                assert!(feed.next(app), "premise: it is laid out");
+            }
+            keys(app, "GVVk/[\n");
+            while feed.next(app) {}
+            let view = pager(app);
+            assert_eq!(view.title, feed.whole.title, "{depth} deep");
+            assert!(!view.markdown_rendered && view.alt_lines.is_none());
+            assert!(view.save_content() == text, "{depth} deep: not its text");
+            assert!(view.lines.iter().all(|line| line.spans.len() < 2));
+            assert!(view.scroll < view.lines.len(), "{depth} deep");
+            assert!(!view.is_visual(), "what was selected isn't there");
+            assert_eq!(view.lines, feed.whole.lines, "{depth} deep");
+            keys(app, "m");
+            assert!(pager(app).save_content() == text, "there is no other side");
+        });
+    }
+    assert!(
+        on_the_side > 0 && on_the_source > 0,
+        "premise: {on_the_side} went past it on the one side, {on_the_source} on the other"
+    );
+}

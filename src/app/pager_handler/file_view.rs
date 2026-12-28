@@ -728,6 +728,21 @@ mod tests {
         }
     }
 
+    /// The view of a file here, and of one of a host's, that holds `bytes`: how
+    /// its title starts, then the view.
+    fn paged_here_and_far(name: &str, bytes: &[u8]) -> [(String, PagerView); 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let here = super::build_pager_view(&path, &theme, false, Some(80)).expect("it opens");
+        assert_eq!(here.source_path, Some(path));
+        [
+            (name.to_owned(), here),
+            (format!("host:/{name}"), far_paged(name, bytes)),
+        ]
+    }
+
     /// The view of a file of a host's that holds `bytes`.
     fn far_paged(name: &str, bytes: &[u8]) -> PagerView {
         let look = super::FarLook {
@@ -773,26 +788,34 @@ mod tests {
     ];
 
     /// A file that would fill the memory once laid out is shown as plain text,
-    /// all of it, and its title says so.
+    /// all of it, and its title says so, here as on a host.
     #[test]
     fn a_file_that_grows_too_much_as_it_is_laid_out_is_shown_as_plain_text() {
         let mut wrong = Vec::new();
         for (name, make) in HOSTILE {
-            let mut grew = Vec::new();
+            let mut grew = [Vec::new(), Vec::new()];
             for size in [50_000, 100_000, 200_000] {
                 let text = make(size);
-                let view = far_paged(name, text.as_bytes());
-                grew.push(held(&view) / text.len());
-                // A list isn't too much once its indent is held.
-                if name == "deep.json" && !view.title.contains("plain text") {
-                    wrong.push(format!("{name}, {size} bytes: {}", view.title));
-                }
-                if view.title.contains("plain text") {
-                    assert!(view.save_content() == text, "{name}: not its own text");
+                let views = paged_here_and_far(name, text.as_bytes());
+                for ((title, view), grew) in views.iter().zip(&mut grew) {
+                    grew.push(held(view) / text.len());
+                    // A list isn't too much once its indent is held.
+                    let plain = view.title.contains("plain text: too much to lay out");
+                    if name == "deep.json" && !plain {
+                        wrong.push(format!("{title}, {size} bytes: {}", view.title));
+                    }
+                    if plain {
+                        assert!(view.save_content() == text, "{title}: not its own text");
+                        assert!(view.alt_lines.is_none(), "{title} has another side");
+                        let coloured = view.lines.iter().any(|line| line.spans.len() > 1);
+                        assert!(!coloured, "{title} has colours");
+                    }
                 }
             }
-            if grew[2] > 2 * grew[0].max(1) || grew[2] > 110 {
-                wrong.push(format!("{name}: {grew:?} times the file"));
+            for ((title, _), grew) in paged_here_and_far(name, b"").iter().zip(grew) {
+                if grew[2] > 2 * grew[0].max(1) || grew[2] > 110 {
+                    wrong.push(format!("{title}: {grew:?} times the file"));
+                }
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -841,11 +864,46 @@ mod tests {
             files.push(("page.md", std::fs::read_to_string(repo.join(page)).unwrap()));
         }
         for (name, text) in files {
-            let view = far_paged(name, text.as_bytes());
-            assert_eq!(view.title, format!("host:/{name}"));
-            let laid_out = view.alt_lines.is_some() || name == "package-lock.json";
-            assert!(laid_out, "{name}");
+            for (title, view) in paged_here_and_far(name, text.as_bytes()) {
+                assert_eq!(view.title, title);
+                let laid_out = view.alt_lines.is_some() || name == "package-lock.json";
+                assert!(laid_out, "{title}");
+            }
         }
+    }
+
+    /// A long page and a 4 MB lock file look as they do with no bound on what
+    /// they take: every row, each in its colours, on both sides.
+    #[test]
+    fn a_long_ordinary_file_has_all_its_rows_and_colours() {
+        use crate::ui::syntax::highlight_to_lines;
+        let theme = crate::ui::theme::Theme::default();
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let page = std::fs::read_to_string(repo.join("docs/features/pane.md")).unwrap();
+        let page = page.repeat(3_000_000 / page.len() + 1);
+        let (_dir, _path, view) = paged("page.md", page.as_bytes());
+        assert_eq!(view.title, "page.md");
+        let width = view.md_fold.as_ref().expect("it has headings").laid_for;
+        let laid_out = super::markdown_laid_out(&page, &theme, width);
+        let alt = view.alt_lines.expect("it is laid out");
+        assert!(alt == laid_out.lines, "the page's rows");
+        let source = highlight_to_lines("page.md", &page).expect("it has colours");
+        assert!(view.lines.iter().eq(&source), "the page's source");
+
+        let lock = package_lock(4_000_000);
+        // As it is written but for its first line, so both sides are as long.
+        let lock = lock.replacen("{\n", "{", 1);
+        let (_dir, _path, view) = paged("package-lock.json", lock.as_bytes());
+        assert_eq!(view.title, "package-lock.json");
+        let value: serde_json::Value = serde_json::from_str(&lock).expect("premise: JSON");
+        let pretty = serde_json::to_string_pretty(&value).unwrap();
+        let laid_out = highlight_to_lines("a.json", &pretty).expect("it has colours");
+        assert!(view.lines.iter().eq(&laid_out), "laid out");
+        let source = highlight_to_lines("a.json", &lock).expect("it has colours");
+        assert!(
+            view.alt_lines.expect("it is laid out") == source,
+            "as written"
+        );
     }
 
     /// What the last of `keys` asks for, pressed in a pager on the file `path`.
