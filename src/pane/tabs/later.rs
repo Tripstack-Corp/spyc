@@ -62,8 +62,8 @@ impl TabInfo {
 
     /// Take `report`, from the hook's `event` if a hook sent it, as the live
     /// one, or behind a subagent's question that still waits. `read` is what
-    /// has been read of the tab's session, while it is followed. A turn the agent itself called done finishes once: its end says
-    /// nothing new.
+    /// has been read of the tab's session, while it is followed. A turn the
+    /// agent itself called done finishes once: its end says nothing new.
     pub fn land_report(
         &mut self,
         report: ReportedStatus,
