@@ -225,3 +225,20 @@ fn no_row_stays_marked_after_any_answer() {
         });
     }
 }
+
+/// Both columns list the folder: a file taken from one is marked in the other.
+#[test]
+fn what_is_taken_in_one_column_shows_in_both() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    with_loop(|on| {
+        let here = on.here.clone();
+        on.app.open_second_commander_at(&here);
+        warned(on);
+        on.app
+            .file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+                sources: vec![YankSource::plain(here.join("z.txt"))],
+            }));
+        on.app.apply_inventory_outcomes();
+        assert_eq!(drawn(&mut on.app).matches("+ z.txt").count(), 2);
+    });
+}
