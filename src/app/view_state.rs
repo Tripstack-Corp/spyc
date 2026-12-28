@@ -238,9 +238,13 @@ pub(super) struct ProjectView {
     /// The view `?` was opened from, whose keys lead it: a resize builds it
     /// again while the help itself has the keyboard.
     pub(super) help_from: Option<crate::keymap::view_keys::KeyView>,
-    /// Cached `build_rows()` output; invalidated by `list_generation`.
+    /// Cached `build_rows()` output; invalidated by `list_generation`, and
+    /// both columns' by `cached_rows_removal`.
     pub(super) cached_rows: Vec<Row>,
     pub(super) cached_rows_gen: u64,
+    /// The question before a delete that was up as the rows were built
+    /// (`AppState::removal_up`).
+    pub(super) cached_rows_removal: Option<u64>,
     /// Page settle cache key: (list_gen, view_top, cursor, width, height,
     /// marker prefix).
     pub(super) cached_grid_key: (u64, usize, usize, u16, u16, u16),
@@ -301,6 +305,7 @@ impl ProjectView {
             help_from: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
+            cached_rows_removal: None,
             cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
             pages: crate::ui::list_view::Pages::default(),
             right_cached_rows: Vec::new(),
