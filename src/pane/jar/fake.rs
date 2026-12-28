@@ -75,9 +75,9 @@ impl FakeJar {
     }
 
     /// The jar goes, as when it is killed with what the owner sent unread:
-    /// the owner hears its end, it reads nothing more, and once its reading
-    /// thread has let go, every end of the connection is closed, so a write
-    /// the owner makes then fails: no process another test started holds an
+    /// it reads nothing more, and once its reading thread has let go, every
+    /// end of the connection is closed at once, so the owner hears its end and
+    /// a write it makes then fails: no process another test started holds an
     /// end, since the jar accepted it through
     /// [`crate::fork_lock::accept_unforked`]. Never a shutdown of the reading
     /// half, which macOS answers by taking every later write without a word
@@ -89,10 +89,10 @@ impl FakeJar {
     /// [`Self::vanish`], its files left in what this returns, for the owner to
     /// look at.
     pub fn vanish_leaving_files(mut self) -> test_dir::TestDir {
-        let _ = self.to_owner.shutdown(std::net::Shutdown::Write);
         self.reading.end();
         let _ = self.wake.write_all(&[1]);
         let _ = self.reader.join();
+        let _ = self.to_owner.shutdown(std::net::Shutdown::Write);
         self.dir
     }
 
