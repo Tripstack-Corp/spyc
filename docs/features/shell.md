@@ -435,9 +435,12 @@ the project's tabs start. **The session file holds the value as plain text**, so
 
 A plain `:setenv` writes its value to no file. The prompt row, the [event
 log](#the-sessions-event-log) and the history of `:` keep only `setenv NAME`. You can find
-that line again with `Up`, but it sets nothing until you add `=VALUE`. Don't forget the `=`:
-spyc keeps a line without one whole in the history. **`:setenv`** alone asks for
-`NAME=VALUE`, and keeps your answer in no history.
+that line again with `Up`, but it sets nothing until you add `=VALUE`. **`:setenv`** alone
+asks for `NAME=VALUE`, and keeps your answer in no history.
+
+spyc refuses `:setenv NAME VALUE` and a misspelled `:setnv NAME=VALUE`. Its message and the
+event log leave the value out. But the history of `:` keeps a misspelled line whole, so that
+you can mend it.
 
 A value you type in front of a command, such as `!FOO=token npm run dev`, is in the history of
 your commands. The event log leaves it out where it [can](#the-sessions-event-log).
@@ -502,8 +505,17 @@ Either way the programs run on.
 
 A command that sets variables, such as `FOO=token claude`, is kept as `FOO=… claude`, and so
 is a background task's when it ends. A tab made of a task with `:task-to-pane` goes by the
-name of its program alone. Don't count on this for a password: spyc can miss a value in a
-longer command, such as `FOO=token; claude` or `env 'FOO=two words' claude`.
+name of its program alone.
+
+- Where spyc can't tell where a value ends, as in `sh -c 'FOO=token claude'`, it leaves out
+  the rest of the command too.
+- If it can't tell a setting from the program after it, as in `FOO=token; claude`, the tab
+  goes by the setting's name, `FOO=…`.
+- A command that you type at `:` and spyc doesn't know, such as `FOO=token make` without its
+  `!`, is named without the value too.
+
+Don't count on this for a password: the value of a program's own option, such as
+`--key=token`, is kept.
 
 ### What a line shows
 

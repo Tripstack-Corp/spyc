@@ -277,7 +277,8 @@ absolute path as **`root`**, as `create_worktree` and `list_worktrees` return it
 directory is in no repository, they say so.
 
 A call with a value of the wrong type, such as `limit: "5"` or `open: "true"`, is refused, and
-the refusal names it.
+the refusal names it. So is a call whose `arguments` are a string or a list. A whole number
+can be written `5` or `5.0`, and is 0 or more.
 
 ### Text that spyc didn't write
 

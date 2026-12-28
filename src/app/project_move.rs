@@ -79,7 +79,7 @@ pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
         ("tab", n) => app.detach_tab(n),
         _ => app.state.flash_error(format!(
             "detach {}: `:detach`, `:detach project [name]` or `:detach tab [N]`",
-            args.trim()
+            crate::shell::assignments::without_values(args.trim())
         )),
     }
     Vec::new()
@@ -139,8 +139,9 @@ impl App {
                 .map(|p| p.id)
         };
         let Some(id) = id else {
+            let shown = crate::shell::assignments::without_values(named);
             self.state
-                .flash_error(format!("detach project: no open project is named {named}"));
+                .flash_error(format!("detach project: no open project is named {shown}"));
             return None;
         };
         if self.state.open_projects().nth(1).is_none() {
@@ -286,7 +287,7 @@ pub(super) fn cmd_attach(app: &mut App, args: &str) -> Vec<Effect> {
         ("tab", name) if !name.is_empty() => app.attach_tab(name),
         _ => app.state.flash_error(format!(
             "attach {}: `:attach`, `:attach project NAME` or `:attach tab NAME`",
-            args.trim()
+            crate::shell::assignments::without_values(args.trim())
         )),
     }
     Vec::new()
@@ -464,8 +465,9 @@ impl App {
             return None;
         }
         if session.is_none() {
+            let shown = crate::shell::assignments::without_values(name);
             self.state.flash_error(format!(
-                "attach {word}: no session named {name} runs; `:attach` lists them"
+                "attach {word}: no session named {shown} runs; `:attach` lists them"
             ));
         }
         session.map(|s| (s.name, s.socket))

@@ -817,7 +817,7 @@ fn holder(pid: u32, answered: bool) -> String {
 /// wrapper.
 fn named(o: &Orphan) -> String {
     let told = [
-        crate::pane::tabs::shown_label(&o.label),
+        crate::pane::tabs::shown_label(&crate::pane::tabs::restored_label(&o.label, &o.command)),
         super::capture_starts::at_quit::shown(&o.command),
     ]
     .into_iter()

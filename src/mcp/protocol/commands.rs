@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::super::deadline::scope_wait_ms;
-use super::{Caller, ask};
+use super::{Caller, ask, whole_number};
 use crate::mcp_cmd::{McpCommand, McpRequest};
 
 /// `create_worktree`'s arguments, carrying the connection's own pane and cwd,
@@ -168,7 +168,7 @@ fn named_target(args: &Value) -> Result<(Option<&str>, Option<usize>), String> {
     let pane = match &args["pane"] {
         Value::Null => None,
         given => Some(
-            whole_number(given)
+            tab_number(given)
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or("`pane` must be a tab's number, a whole number such as 1, or left out")?,
         ),
@@ -176,14 +176,10 @@ fn named_target(args: &Value) -> Result<(Option<&str>, Option<usize>), String> {
     Ok((pane_id, pane))
 }
 
-/// `value` as a whole number, `2.0` being one as `2` is: JSON Schema's
-/// `integer` takes both.
-pub(super) fn whole_number(value: &Value) -> Option<u64> {
-    let pointed = || {
-        let n = value.as_f64()?;
-        (n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n)).then_some(n as u64)
-    };
-    value.as_u64().or_else(pointed)
+/// `value` as a tab's number, a [`whole_number`]. A float too great to be one
+/// is none, not the greatest there is.
+pub(super) fn tab_number(value: &Value) -> Option<u64> {
+    whole_number(value).filter(|n| value.is_u64() || u32::try_from(*n).is_ok())
 }
 
 /// The number (`[N]`) `caller`'s own tab has now, as the loop reads it.

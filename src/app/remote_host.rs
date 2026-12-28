@@ -51,8 +51,9 @@ impl App {
             .get(name)
             .cloned();
         let Some(alias) = alias else {
+            let shown = crate::shell::assignments::without_values(name);
             self.state
-                .flash_error(format!("remote: no host named {name} in [remote.hosts]"));
+                .flash_error(format!("remote: no host named {shown} in [remote.hosts]"));
             return Vec::new();
         };
         if !self

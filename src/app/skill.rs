@@ -212,10 +212,12 @@ impl App {
                 self.state
                     .flash_info("skill update will be offered again on next launch");
             }
-            _ => self.state.flash_error(format!(
-                "unknown :skill arg '{}' — status | update [replace] | remove | ask",
-                arg.trim()
-            )),
+            _ => {
+                let got = crate::shell::assignments::without_values(arg.trim());
+                self.state.flash_error(format!(
+                    "unknown :skill arg '{got}' — status | update [replace] | remove | ask"
+                ));
+            }
         }
         Vec::new()
     }

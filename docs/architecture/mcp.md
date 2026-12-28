@@ -300,9 +300,12 @@ The server answers within `reply_budget`, either with its result or with its
 own timed-out error:
 
 - 5 s for a loop command;
-- 15 s for the read tools that walk the filesystem or git;
+- 15 s for the read tools that walk the filesystem or git, finding the root to
+  read included, since that opens repositories (`read_at_root`);
 - 60 s for a worktree mutation;
-- the requested wait plus 2 s for `wait_for_scope_clear`.
+- the requested wait plus 2 s for `wait_for_scope_clear`. A wait written as a
+  float (`1000.0`) is held to the default, 5 min: a 3.0.0 proxy reads no float
+  there and waits the default out.
 
 The proxy waits that budget plus a margin, and never less than
 `PROXY_IO_TIMEOUT` (20 s). A proxy runs as long as its agent, so after an

@@ -14,6 +14,7 @@ mod control;
 mod git_reads;
 mod pane_info;
 mod worktree_claims;
+pub(super) use arguments::whole_number;
 use commands::{
     create_worktree_command, register_scope_command, report_status_command,
     wait_for_scope_clear_command,
@@ -71,6 +72,34 @@ where
     });
     rx.recv_timeout(timeout)
         .map_err(|_| "timed out".to_string())
+}
+
+/// What `read` finds at the root `tool`'s `args` name, or why it can't say, in
+/// `limit` at most. Finding the root is within it too: that opens repositories,
+/// and one may be on a disk that doesn't answer.
+pub(super) fn read_at_root<T, F>(
+    limit: std::time::Duration,
+    tool: &str,
+    args: &Value,
+    ctx_path: &Path,
+    read: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(PathBuf) -> Result<T, String> + Send + 'static,
+{
+    let (name, args, ctx_path) = (tool.to_string(), args.clone(), ctx_path.to_path_buf());
+    let find_and_read = move || {
+        let root = effective_root(&args, &ctx_path)?;
+        if name.starts_with("search_")
+            && let Some(why) = mount_refusal(&root, &ctx_path, &name)
+        {
+            return Err(why);
+        }
+        read(root)
+    };
+    call_with_timeout(limit, find_and_read)
+        .unwrap_or_else(|why| Err(format!("{tool} timed out: {why}")))
 }
 
 /// Why a call that would change something isn't run where only the context
@@ -537,7 +566,6 @@ fn handle_tools_call(
     caller: &Caller,
 ) -> io::Result<()> {
     let name = params["name"].as_str().unwrap_or("");
-    let args = &super::answer::handed_back(&params["arguments"]);
 
     // Telemetry: tell the live spyc which tool was called so the `A` overlay
     // can tally per-tool usage. Fire-and-forget (dummy reply) and only when a
@@ -560,9 +588,10 @@ fn handle_tools_call(
         });
     }
 
-    if let Some(why) = arguments::wrong_type(name, args) {
-        return send_tool_error(w, id, &why);
-    }
+    let args = &match arguments::checked(name, super::answer::handed_back(&params["arguments"])) {
+        Ok(args) => args,
+        Err(why) => return send_tool_error(w, id, &why),
+    };
 
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
@@ -633,24 +662,17 @@ fn handle_tools_call(
         "search_paths" => {
             let query = args["query"].as_str().unwrap_or("").to_string();
             let limit = args["limit"].as_u64().map_or(100, |n| n.min(1000) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            if let Some(e) = mount_refusal(&root, ctx_path, "search_paths") {
-                return send_tool_error(w, id, &e);
-            }
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || {
-                crate::fs::finder::find_paths(&root, &query, limit)
-            }) {
-                Ok(paths) => {
-                    let arr: Vec<Value> = paths
-                        .iter()
-                        .map(|p| Value::String(p.to_string_lossy().into_owned()))
-                        .collect();
-                    send_tool_result(w, id, &Value::Array(arr).to_string())
-                }
-                Err(msg) => send_tool_error(w, id, &format!("search_paths timed out: {msg}")),
+            let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
+                let paths = crate::fs::finder::find_paths(&root, &query, limit);
+                let arr: Vec<Value> = paths
+                    .iter()
+                    .map(|p| Value::String(p.to_string_lossy().into_owned()))
+                    .collect();
+                Ok(Value::Array(arr).to_string())
+            });
+            match found {
+                Ok(text) => send_tool_result(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
             }
         }
         "search_content" => {
@@ -660,19 +682,13 @@ fn handle_tools_call(
             }
             let pattern = pattern.to_string();
             let limit = args["limit"].as_u64().map_or(200, |n| n.min(5000) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            if let Some(e) = mount_refusal(&root, ctx_path, "search_content") {
-                return send_tool_error(w, id, &e);
-            }
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || {
+            let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
                 crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit)
-            }) {
-                Ok(Ok(hits)) => send_tool_result(w, id, &grep_matches_to_json(&hits).to_string()),
-                Ok(Err(e)) => send_tool_error(w, id, &e),
-                Err(msg) => send_tool_error(w, id, &format!("search_content timed out: {msg}")),
+                    .map(|hits| grep_matches_to_json(&hits).to_string())
+            });
+            match found {
+                Ok(text) => send_tool_result(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
             }
         }
         "search_picks" => {
@@ -712,15 +728,12 @@ fn handle_tools_call(
         "get_pane_info" => pane_info::get_pane_info(w, id, args, cmd_tx, caller),
         "git_status" | "git_log" => git_reads::answer(w, id, name, args, ctx_path),
         "git_diff" => {
-            let root = match git_reads::worktree_root(name, args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            let args = args.clone();
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_diff_reply(&root, &args)) {
-                Ok(Ok(text)) => send_file_bytes(w, id, &text),
-                Ok(Err(e)) => send_tool_error(w, id, &e),
-                Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
+            let asked = args.clone();
+            match read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
+                git_diff_reply(&git_reads::worktree_top("git_diff", &root)?, &asked)
+            }) {
+                Ok(text) => send_file_bytes(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
             }
         }
         "claim_worktree" | "release_worktree" => {

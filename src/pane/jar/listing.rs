@@ -100,7 +100,8 @@ fn described(id: &str, socket: &Path, fields: &[(String, String)], now: u64) -> 
     // what it was told, else by where its program ran, else by its id alone.
     // Never by its program, which for a tab is spyc's launch wrapper.
     let name = |key: &str| spyc_jar::clean::shown_name(field(key));
-    let label = crate::pane::tabs::shown_label(field("label"));
+    let label = crate::pane::tabs::restored_label(field("label"), field("command"));
+    let label = crate::pane::tabs::shown_label(&label);
     let command = crate::shell::assignments::without_values(field("command"));
     let command = spyc_jar::clean::shown_name(&command);
     let what = match (label, command, field("cwd")) {
@@ -225,6 +226,13 @@ mod tests {
             assert!(!line.contains("spyc-launch"), "{line}");
             assert!(line.starts_with(&format!("SAGE  {name}  pid ")), "{line}");
         }
+        // A spyc of before 3.1 told its jar the setting the command opens with.
+        let line = said(&[
+            ("label", "KEY=hunter2;"),
+            ("command", "KEY=hunter2; cat"),
+            ("is", "pane"),
+        ]);
+        assert!(line.starts_with("SAGE  KEY=… (pane"), "{line}");
         let long = "x".repeat(200);
         let line = said(&[("label", long.as_str()), ("is", "pane")]);
         assert!(!line.contains(&"x".repeat(61)), "{line}");

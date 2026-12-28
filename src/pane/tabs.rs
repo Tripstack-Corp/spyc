@@ -28,7 +28,7 @@ pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 pub use running::RunningAgent;
 use shown::exit_suffix;
 pub(super) use shown::signal_number;
-pub use shown::{CAPTURED, shown_label, strip_exit_suffix, task_name};
+pub use shown::{CAPTURED, restored_label, shown_label, strip_exit_suffix, task_name};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -415,8 +415,8 @@ impl TabInfo {
 
     pub fn new(command: impl Into<String>, cwd: impl Into<PathBuf>) -> Self {
         let command = command.into();
-        let label =
-            TabLabel::new(crate::shell::assignments::program_word(&command).unwrap_or("???"));
+        let program = crate::shell::assignments::program_name(&command);
+        let label = TabLabel::new(if program.is_empty() { "???" } else { &program });
         let cwd = cwd.into();
         let uid = uuid::Uuid::now_v7();
         // Phase seed = the UUID's low 64 bits. v7's high bits are a millisecond

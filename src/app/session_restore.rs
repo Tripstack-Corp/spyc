@@ -566,7 +566,8 @@ impl App {
             .iter()
             .enumerate()
             .partition(|(i, _)| restored.contains(&(first + i)));
-        let label = |(_, t): (usize, &SavedTab)| crate::pane::tabs::strip_exit_suffix(&t.label);
+        let label =
+            |(_, t): (usize, &SavedTab)| crate::pane::tabs::restored_label(&t.label, &t.command);
         (
             opened.into_iter().map(label).collect(),
             unopened.into_iter().map(label).collect(),
@@ -701,11 +702,11 @@ impl App {
             // Setting labels inline (rather than zipping tabs ↔
             // session.tabs after the loop) keeps them aligned even
             // when an earlier tab's spawn failed and the two vectors
-            // diverge. Defensive `strip_exit_suffix` heals older
-            // session files saved before the save-side strip landed.
+            // diverge. Defensive: `restored_label` heals older
+            // session files, saved with an exit mark or a setting in it.
             entry
                 .info
-                .relabel(&crate::pane::tabs::strip_exit_suffix(&tab.label));
+                .relabel(&crate::pane::tabs::restored_label(&tab.label, &tab.command));
             // Re-bind this respawned tab to its pre-restore scope-claim owner
             // key (empty on an older save, or a tab that never had one) — leave
             // the fresh one `TabInfo::new` just assigned rather than overwrite

@@ -777,8 +777,9 @@ pub(super) fn cmd_lua(app: &mut App, args: &str) -> Vec<Effect> {
             app.reload_init_lua(true);
         }
         other => {
+            let got = crate::shell::assignments::without_values(other);
             app.state.flash_error(format!(
-                "lua: unknown subcommand '{other}' (status|on|off|reload)"
+                "lua: unknown subcommand '{got}' (status|on|off|reload)"
             ));
         }
     }
