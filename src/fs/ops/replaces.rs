@@ -303,17 +303,17 @@ impl Copies {
         why.is_some_and(|why| self.skips(src, why))
     }
 
-    /// Skip `src`, for `why`.
-    pub(super) fn skips(&mut self, src: &Path, why: Why) -> bool {
+    /// Skip `src`, for `because`.
+    pub(super) fn skips(&mut self, src: &Path, because: Why) -> bool {
         let at = src.to_path_buf();
-        self.skipped.push(Skipped { at, why });
+        self.skipped.push(Skipped { at, because });
         true
     }
 
     /// Whether `src` was the last skipped, for what came or changed at its place.
     pub(super) fn just_skipped(&self, src: &Path) -> bool {
         let last = self.skipped.last();
-        last.is_some_and(|last| last.at == src && matches!(last.why, Why::Came | Why::Changed))
+        last.is_some_and(|last| last.at == src && matches!(last.because, Why::Came | Why::Changed))
     }
 
     /// Put `made` at `at`, by `replace` where a file it may replace is. `old` when there

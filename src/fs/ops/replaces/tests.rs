@@ -109,8 +109,8 @@ fn a_file_that_may_not_be_replaced_is_skipped_and_the_rest_goes() {
         let (_work, src, dest) = both(&["f"], &["f", "changed"]);
         let file = src.join("f");
         let skipped = bring(&file, &dest, May::default(), verb);
-        let (at, why) = (file.clone(), Why::Came);
-        assert_eq!(skipped, [Skipped { at, why }], "{verb}");
+        let (at, because) = (file.clone(), Why::Came);
+        assert_eq!(skipped, [Skipped { at, because }], "{verb}");
         assert_eq!(
             (text(&file), text(dest.join("f"))),
             ("d".into(), "to".into())
@@ -119,7 +119,7 @@ fn a_file_that_may_not_be_replaced_is_skipped_and_the_rest_goes() {
         let may = found(&file, &dest, verb == "move");
         fs::write(dest.join("f"), "changed since").unwrap();
         let skipped = bring(&file, &dest, may, verb);
-        assert_eq!(skipped[0].why, Why::Changed, "{verb}");
+        assert_eq!(skipped[0].because, Why::Changed, "{verb}");
         assert_eq!(text(dest.join("f")), "changed since");
 
         let may = found(&file, &dest, verb == "move");
@@ -142,8 +142,8 @@ fn what_comes_or_changes_while_a_file_is_copied_stays() {
             move || fs::write(at, "theirs, meanwhile")
         });
         let skipped = bring(&file, &dest, may, "copy");
-        let why = if there { Why::Changed } else { Why::Came };
-        assert_eq!(skipped, [Skipped { at: file, why }]);
+        let because = if there { Why::Changed } else { Why::Came };
+        assert_eq!(skipped, [Skipped { at: file, because }]);
         assert_eq!(text(at), "theirs, meanwhile");
         let left = fs::read_dir(&dest).unwrap().count();
         assert_eq!(left, 1, "the copy's own folder stays");
@@ -201,7 +201,7 @@ fn a_yes_is_for_the_file_itself() {
         .set_modified(time)
         .unwrap();
     fs::rename(&other, &at).unwrap();
-    assert_eq!(bring(&file, &dest, may, "copy")[0].why, Why::Changed);
+    assert_eq!(bring(&file, &dest, may, "copy")[0].because, Why::Changed);
     assert_eq!(text(at), "ot");
 }
 

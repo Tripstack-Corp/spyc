@@ -37,7 +37,7 @@ use unicode_normalization::UnicodeNormalization as _;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
     pub at: PathBuf,
-    pub why: Why,
+    pub because: Why,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +58,7 @@ impl Skipped {
     /// Why, in words: by the other's name, and its folder's where the two names are the
     /// same.
     pub fn why(&self) -> String {
-        let taken_by = match &self.why {
+        let taken_by = match &self.because {
             Why::TakenBy(taken_by) => taken_by,
             Why::NotListed => return "one is there, in a folder you can't list".to_owned(),
             Why::Came => return "one came there since spyc looked".to_owned(),
@@ -212,17 +212,17 @@ impl Copies {
         at: Metadata,
         followed: bool,
     ) -> io::Result<bool> {
-        let why = match self.brought_to(dst, &at, followed) {
+        let because = match self.brought_to(dst, &at, followed) {
             Some(first) if first == src => None,
             Some(first) => Some(Why::TakenBy(first.clone())),
             None if self.came_with_its_file(src, dst) => None,
             None => self.another_at(dst, &at)?,
         };
-        let Some(why) = why else {
+        let Some(because) = because else {
             return Ok(false);
         };
         let at = src.to_path_buf();
-        let skipped = Skipped { at, why };
+        let skipped = Skipped { at, because };
         if self.apart.unlocked {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, skipped.why()));
         }

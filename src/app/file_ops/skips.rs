@@ -42,7 +42,7 @@ impl Skips {
     pub(in crate::app) fn named(mut self, named: impl Fn(&Path) -> PathBuf) -> Self {
         for skipped in &mut self.taken {
             skipped.at = named(&skipped.at);
-            if let Why::TakenBy(taken_by) = &mut skipped.why {
+            if let Why::TakenBy(taken_by) = &mut skipped.because {
                 *taken_by = named(taken_by);
             }
         }
@@ -169,7 +169,7 @@ mod tests {
     fn taken(n: usize) -> Skips {
         let one = |n| Skipped {
             at: PathBuf::from(format!("/from/F{n}")),
-            why: Why::TakenBy(PathBuf::from(format!("/from/f{n}"))),
+            because: Why::TakenBy(PathBuf::from(format!("/from/f{n}"))),
         };
         Skips {
             taken: (0..n).map(one).collect(),
