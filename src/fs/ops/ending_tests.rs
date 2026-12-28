@@ -209,6 +209,17 @@ fn end_it(case: &str, dest: PathBuf) {
                 unsafe { libc::_exit(0) }
             });
         }),
+        "a quit, halfway" => halfway(|| {
+            // Not on this thread, whose file is still to be copied.
+            std::thread::spawn(|| {
+                end_running();
+                // SAFETY: `_exit` runs nothing more.
+                unsafe { libc::_exit(0) }
+            });
+            std::thread::sleep(crate::patience::HANG_GUARD);
+            Ok(())
+        }),
+        "opened, itself" => meanwhile("folder.opened", || signal_here(SIGHUP)),
         IN_NEW => meanwhile("copy.looked", end_running),
         "restoring" => meanwhile("restore.halfway", || {
             signal(SIGHUP);
@@ -355,6 +366,11 @@ fn left_by_a_copy_in(tmp: &Path, case: &str) -> (Vec<PathBuf>, Option<i32>) {
     fs::create_dir_all(tmp.join(there)).unwrap();
     fs::write(from.join("a.txt"), "all of it\n").unwrap();
     fs::write(from.join("sub/b.txt"), "all of it\n").unwrap();
+    ended_by(tmp, case)
+}
+
+/// [`left_by_a_copy_in`], with the folders there already.
+fn ended_by(tmp: &Path, case: &str) -> (Vec<PathBuf>, Option<i32>) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "fs::ops::ending_tests::a_copying_process"])
         .args(["--nocapture", "--test-threads=1"])
@@ -474,6 +490,39 @@ fn a_quit_in_a_new_folder_has_no_more_files_made() {
     assert!(new.is_dir(), "premise");
     for file in ["a.txt", "sub/b.txt"] {
         assert!(!new.join(file).exists(), "{file}");
+    }
+}
+
+/// A read-only folder copied again onto its copy is open to its owner for that long, and
+/// spyc ends before it is done.
+#[test]
+fn a_second_copy_cut_short_keeps_the_folders_mode() {
+    for (case, status) in [
+        ("copied, itself", BY_HANGUP),
+        ("made, itself", BY_HANGUP),
+        ("opened, itself", BY_HANGUP),
+        ("a quit, halfway", Some(0)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let all = ["from/sub", "from", "dest/from/sub", "dest/from"].map(|at| tmp.path().join(at));
+        for folder in [&all[1], &all[3]] {
+            fs::create_dir_all(folder.join("sub")).unwrap();
+            for file in ["a.txt", "sub/b.txt"] {
+                fs::write(folder.join(file), "all of it\n").unwrap();
+            }
+        }
+        let set = |at: &Path, mode| {
+            fs::set_permissions(at, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        all.iter().for_each(|at| set(at, 0o555));
+        let left = ended_by(tmp.path(), case);
+        let modes = [&all[2], &all[3]].map(|at| {
+            let there = fs::metadata(at).unwrap();
+            there.permissions().mode() & 0o7777
+        });
+        all.iter().rev().for_each(|at| set(at, 0o755));
+        assert_eq!(left, (vec![], status), "{case}");
+        assert_eq!(modes, [0o555; 2], "{case}");
     }
 }
 

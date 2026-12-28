@@ -410,6 +410,39 @@ mod tests {
         });
     }
 
+    /// `R` on a read-only folder, a copy of one say, and its undo.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_is_removed_and_comes_back_read_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempdir().unwrap();
+        let folder = tmp.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a"), "a").unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(0o555);
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let out = run_graveyard_op(GraveyardOp::Archive {
+                paths: vec![folder.clone()],
+            });
+            let there = folder.exists();
+            if there {
+                set(0o755);
+            }
+            let GraveyardOutcome::Archived { archived, failures } = out else {
+                panic!("expected Archived");
+            };
+            assert_eq!((archived, there), (1, false), "{failures:?}");
+            let entry = Graveyard::load().entries.remove(0);
+            Graveyard::restore(&entry, tmp.path()).unwrap();
+        });
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+        set(0o755);
+        assert_eq!(mode & 0o777, 0o555);
+    }
+
     /// What is removed goes to the graveyard first, and would go with a folder that
     /// has it: by its own path, through a link above it or by the link that leads to it.
     #[cfg(unix)]

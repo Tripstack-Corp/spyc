@@ -775,6 +775,8 @@ mod new_folder_tests;
 #[cfg(test)]
 mod one_name_tests;
 #[cfg(test)]
+mod opened_tests;
+#[cfg(test)]
 mod other_name_tests;
 #[cfg(test)]
 mod small_faults_tests;
