@@ -159,9 +159,7 @@ impl App {
         let led = elsewhere.get(&row.path);
         let spots: Vec<Place> = match led {
             Some(at) if at.is_checkout() => vec![at.clone()],
-            led => std::iter::once(listed.clone())
-                .chain(led.cloned())
-                .collect(),
+            led => std::iter::once(listed).chain(led.cloned()).collect(),
         };
         let live = (0..).zip(&key.live).filter(|(_, live)| **live);
         let held: Vec<(usize, Held<'_>)> = live.map(|(n, _)| n).zip(held).collect();
