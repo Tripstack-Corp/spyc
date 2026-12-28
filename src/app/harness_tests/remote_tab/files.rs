@@ -541,6 +541,17 @@ fn gf_says_which_newer_path_it_couldnt_place() {
             why.contains("new.rs") && why.contains("which folder"),
             "{why:?}"
         );
+
+        // The older whole one is no file, so nothing opens.
+        std::fs::remove_file(src.join("old.rs")).unwrap();
+        for old in ["gone", "a folder"] {
+            gf(&mut app, true);
+            assert_nothing_opened(&app, "which folder");
+            assert!(said(&app).contains("new.rs"), "{old}: {}", said(&app));
+            if old == "gone" {
+                std::fs::create_dir(src.join("old.rs")).unwrap();
+            }
+        }
         scene.close(&mut app);
     });
 }
