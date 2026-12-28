@@ -21,7 +21,7 @@ pub use given::AsGiven;
 pub use label::TabLabel;
 pub use later::Later;
 pub use program_status::ProgramRecords;
-pub use report::{Away, ReportedStatus, RetiredReason};
+pub use report::{Away, FarNotices, ReportedStatus, RetiredReason};
 pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 pub use running::RunningAgent;
 use shown::exit_suffix;
@@ -139,6 +139,9 @@ pub struct TabInfo {
     /// sees it (→ no notification). `settle_agent_activity` owns this field, so
     /// the pre-set can't hide the transition. Starts `Unknown`.
     pub notified: AgentActivity,
+    /// For a tab on another host, the notices held back so its reports can't
+    /// flood the user's screen. Never saved.
+    pub far_notices: FarNotices,
     /// When a `Done` landed on this tab while it was out of view, kept until
     /// the user brings the tab into view (`App::in_view_tab`). It outlives the
     /// done report's decay to idle, so the tab's dot stays a teal `■`. Never
@@ -423,6 +426,7 @@ impl TabInfo {
             last_output_at: None,
             activity: AgentActivity::Unknown,
             notified: AgentActivity::Unknown,
+            far_notices: FarNotices::default(),
             unseen_done: None,
             program: ProgramRecords::default(),
             away: None,
