@@ -945,6 +945,7 @@ impl Hosts {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(name);
         }
+        drop(masters);
     }
 
     /// End every master, each by its own pid, and start none after.
