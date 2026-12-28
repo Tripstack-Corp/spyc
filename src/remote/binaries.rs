@@ -179,30 +179,18 @@ mod tests {
         assert_eq!(sources.jar.path, at.join("spyc-jar"));
     }
 
-    /// `scripts/release-targets`, which the release packs its archives by.
-    fn released() -> Vec<(String, String)> {
-        let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/release-targets");
-        let said = std::fs::read_to_string(at).expect("the release's targets");
-        said.lines()
-            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-            .map(|l| {
-                let (name, triple) = l.split_once(' ').expect("a name and a triple");
-                (name.to_string(), triple.trim().to_string())
-            })
-            .collect()
-    }
-
-    /// The targets a release packs are the ones spyc knows, by the same
-    /// names.
+    /// The targets a release packs, by `scripts/release-targets.toml`, are the
+    /// ones spyc knows, by the same names.
     #[test]
     fn a_release_packs_the_targets_spyc_knows() {
-        let mut known: Vec<_> = Target::ALL
+        use std::collections::BTreeMap;
+        let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/release-targets.toml");
+        let said = std::fs::read_to_string(at).expect("the release's targets");
+        let released: BTreeMap<String, String> = toml::from_str(&said).expect("names and triples");
+        let known: BTreeMap<_, _> = Target::ALL
             .iter()
             .map(|t| (t.to_string(), t.triple().to_string()))
             .collect();
-        let mut released = released();
-        known.sort();
-        released.sort();
         assert_eq!(released, known);
     }
 

@@ -693,7 +693,7 @@ install-targets: $(if $(filter linux-x86_64,$(INSTALL_TARGETS)),release-linux-x8
 	case "$$head" in "$${said:-none}"*) ;; *) echo "$(PREFIX)/bin/$(JAR) is another build's ($$said, not $$head): run make install first"; exit 1 ;; esac
 	rm -rf $(CARRIED_DIR)
 	@for name in $(INSTALL_TARGETS); do \
-		triple=$$(awk -v n="$$name" '$$1 == n { print $$2 }' scripts/release-targets); \
+		triple=$$(awk -F'[ ="]+' -v n="$$name" '$$1 == n { print $$2 }' scripts/release-targets.toml); \
 		built="$(TARGET_DIR)/$$triple/release"; \
 		python3 scripts/release_archives.py stage "$$name" --spyc "$$built/$(BINARY)" --jar "$$built/$(JAR)" \
 			--commit "$$(git rev-parse HEAD)" --out "$(CARRIED_DIR)" --read-build-info || exit 1; \

@@ -12,7 +12,7 @@ DIR/<triple>, writes what that spyc-jar's own `build-info` printed beside them,
 and a SHA256SUMS of the three. `pack` builds nothing: it takes every target's
 staged directory, checks each file against that SHA256SUMS, and packs the
 archives. `check` reads the archives back, and fails unless there is one for
-each target in scripts/release-targets, each holds exactly the files it should,
+each target in scripts/release-targets.toml, each holds exactly the files it should,
 a target's programs are the same bytes in all of them, and every build-info
 names the commit SHA. `pack` ends with it too.
 
@@ -43,8 +43,9 @@ SUMS = "SHA256SUMS"
 
 def targets():
     """Every target a release ships: its triple by its name."""
-    lines = (ROOT / "scripts/release-targets").read_text(encoding="utf-8").splitlines()
-    return dict(line.split() for line in lines if line.strip() and not line.startswith("#"))
+    # A pattern, not `tomllib`: that needs Python 3.11, and macOS ships 3.9.
+    text = (ROOT / "scripts/release-targets.toml").read_text(encoding="utf-8")
+    return dict(re.findall(r'^([\w-]+) = "([\w-]+)"$', text, re.M))
 
 
 def archive_name(tag, target):
@@ -82,7 +83,7 @@ def read_build(jar, commit):
 
 
 def stage(args):
-    triple = targets().get(args.target) or fail(f"{args.target} is not in scripts/release-targets")
+    triple = targets().get(args.target) or fail(f"{args.target} is not in scripts/release-targets.toml")
     at = Path(args.out) / triple
     shutil.rmtree(at, ignore_errors=True)
     at.mkdir(parents=True)

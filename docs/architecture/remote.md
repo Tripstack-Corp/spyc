@@ -196,7 +196,7 @@ quote of a path is never swallowed.
 
 Another target's binaries come from `<prefix>/lib/spyc/targets/<triple>/` beside
 `<prefix>/bin/spyc`, with that target's `build-info` written where it was built,
-since nothing here can run another target's binary. `scripts/release-targets` names
+since nothing here can run another target's binary. `scripts/release-targets.toml` names
 the targets for the release, and `scripts/release_archives.py` puts them there: a
 test in `src/remote/binaries.rs` packs an archive of stand-ins, unpacks it and looks
 them up. spyc doesn't compare that `build-info` with its own commit, so every way of
