@@ -942,9 +942,8 @@ mod tests {
     /// at startup (`getcwd`), and under the suite's parallel global-CWD thrash
     /// (a sibling test's `set_current_dir` + tempdir-drop) that CWD can be
     /// *deleted*, breaking git ~1/9 of the time regardless of
-    /// `current_dir`/`-C`/`GIT_DIR`. gix tolerates a deleted CWD (it's how
-    /// `add()` itself opens the repo every run), so gix-based checks are
-    /// reliable. Real-`git` acceptance is still cross-checked via
+    /// `current_dir`/`-C`/`GIT_DIR`. `gix::open` asks for the CWD too, but
+    /// once and not at each start of a program. Real-`git` acceptance is still cross-checked via
     /// `git worktree list` against the MAIN repo (a real `.git` directory,
     /// which never raced).
     fn gix_head_sha(dir: &Path) -> String {
@@ -1534,6 +1533,26 @@ mod tests {
         );
         // The worktree dir is still there.
         assert!(target.is_dir(), "dirty worktree was deleted!");
+    }
+
+    /// A look that stops at a file it can't open has told nothing of the rest.
+    #[test]
+    fn remove_refuses_a_worktree_it_cant_look_all_through() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, main) = init_repo();
+        let target = add(&main, "feature", None).expect("add");
+        let file = target.join("f.txt");
+        // As long as it was, so that git has to read it to tell.
+        let len = std::fs::read(&file).unwrap().len();
+        std::fs::write(&file, "x".repeat(len)).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if crate::git::test_support::opens_anything(&target) {
+            return;
+        }
+
+        let why = remove(&target).expect_err("it can't be read").to_string();
+        assert!(why.contains("f.txt"), "{why}");
+        assert!(file.exists(), "the worktree was deleted");
     }
 
     #[test]
