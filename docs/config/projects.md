@@ -127,9 +127,9 @@ When a file of yours breaks while spyc is running, spyc asks before a delete aga
 - the repo's file had turned the question off; or
 - the broken file is for this project, or may be.
 
-The message then says `deletes ask again`. If you turned the question off yourself, in
-`~/.spycrc.toml` or in this project's file, it stays off as long as spyc can read that
-file. Once you mend the broken file, spyc goes by your files as before.
+If the question was off until then, a `config error` message says `deletes ask again`. If
+you turned it off yourself, in `~/.spycrc.toml` or in this project's file, it stays off as
+long as spyc can read that file. Once you mend the broken file, spyc goes by your files as before.
 
 `:project config` opens the broken file. `:project name` refuses until you mend it.
 
