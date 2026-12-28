@@ -135,6 +135,9 @@ long as spyc can read that file. Once you mend the broken file, spyc goes by you
 While spyc is running, this project's file also counts as broken if you edit it so that its
 `home` is missing, isn't an absolute path or isn't there. To stop using the file, delete it.
 
+spyc skips a file whose name starts with `.#` or `._`: Emacs and macOS put those beside
+yours.
+
 `:project config` opens the broken file. `:project name` refuses until you mend it.
 
 ## What the file may set

@@ -97,7 +97,7 @@ pub fn scan_dir(dir: &Path) -> Vec<Entry> {
     };
     paths.retain(|p| {
         let is_toml = p.extension().is_some_and(|x| x == "toml");
-        is_toml && (p.is_file() || out_of_reach(p).is_some())
+        is_toml && !is_beside_another(p) && (p.is_file() || out_of_reach(p).is_some())
     });
     paths.sort();
     paths
@@ -126,6 +126,14 @@ fn leads_nowhere(path: &Path) -> bool {
 pub(super) fn out_of_reach(path: &Path) -> Option<std::io::Error> {
     let why = std::fs::metadata(path).err()?;
     (why.kind() != std::io::ErrorKind::NotFound || leads_nowhere(path)).then_some(why)
+}
+
+/// Whether `path` is no file of the user's but stands beside one: the link that leads nowhere
+/// by which Emacs marks a file with unsaved changes (`.#work.toml`), or what macOS keeps of a
+/// file's attributes on a disk that has no room for them (`._work.toml`).
+fn is_beside_another(path: &Path) -> bool {
+    let name = path.file_name().map(|name| name.to_string_lossy());
+    name.is_some_and(|name| name.starts_with(".#") || name.starts_with("._"))
 }
 
 /// Just the `home` key: the rest of the file is read by the load proper.
