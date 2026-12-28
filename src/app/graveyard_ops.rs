@@ -105,29 +105,13 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             let mut archived = 0usize;
             let mut failures = Vec::new();
             for p in &paths {
-                if Graveyard::is_in(p) {
-                    failures.push(format!(
-                        "{}: spyc's own graveyard is in it — NOT removed",
-                        p.display()
-                    ));
-                    continue;
-                }
-                if crate::fs::ops::too_deep_to_remove(p) {
-                    failures.push(format!(
-                        "{}: too many read-only folders, one in another — NOT removed",
-                        p.display()
-                    ));
-                    continue;
-                }
-                match Graveyard::write_entry(p) {
-                    Ok(_entry) => match crate::fs::ops::remove_tree(p) {
-                        Ok(()) => archived += 1,
-                        Err(e) => failures.push(half_done(p, &e)),
-                    },
-                    Err(e) => failures.push(format!(
-                        "{}: graveyard archive failed: {e} — file NOT removed",
-                        p.display()
-                    )),
+                let done = match left_alone(p) {
+                    Some(why) => Err(format!("{}: {why} — NOT removed", p.display())),
+                    None => bury(p),
+                };
+                match done {
+                    Ok(()) => archived += 1,
+                    Err(said) => failures.push(said),
                 }
             }
             GraveyardOutcome::Archived { archived, failures }
@@ -167,6 +151,27 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             GraveyardOutcome::Cascaded { trashed, errors }
         }
     }
+}
+
+/// Why `path` isn't to be removed at all, as far as that can be told before.
+fn left_alone(path: &std::path::Path) -> Option<String> {
+    use crate::fs::ops::{kept_where_it_is, too_deep_to_remove};
+    if Graveyard::is_in(path) {
+        return Some("spyc's own graveyard is in it".into());
+    }
+    if let Some(why) = kept_where_it_is(path) {
+        return Some(format!("it can't go from the folder it is in: {why}"));
+    }
+    too_deep_to_remove(path).then(|| "too many read-only folders, one in another".into())
+}
+
+/// Put `path` in the graveyard and remove it, or what is said when either fails.
+fn bury(path: &std::path::Path) -> Result<(), String> {
+    Graveyard::write_entry(path).map_err(|e| {
+        let at = path.display();
+        format!("{at}: graveyard archive failed: {e} — file NOT removed")
+    })?;
+    crate::fs::ops::remove_tree(path).map_err(|e| half_done(path, &e))
 }
 
 /// What is said of `path`, which is in the graveyard whole, and which `why` kept from being
@@ -482,7 +487,8 @@ mod tests {
         }
     }
 
-    /// In a folder that lets nothing go, a folder is emptied and stays, and a file stays.
+    /// In a folder that lets nothing go any more once it was asked, a folder is emptied and
+    /// stays, and a file stays.
     #[cfg(unix)]
     #[test]
     fn a_removal_that_stops_half_way_says_what_is_where() {
@@ -495,7 +501,7 @@ mod tests {
         }
         set_mode(&closed, 0o555);
         let (done, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
-            let done = [&folder, &file].map(|at| remove(at));
+            let done = [&folder, &file].map(|at| super::bury(at));
             (done, Graveyard::load().entries.len())
         });
         set_mode(&closed, 0o755);
@@ -506,12 +512,8 @@ mod tests {
              is left is still in ",
             "the file could not be removed: a copy is in the graveyard, and it is still at ",
         ];
-        for ((archived, said), (at, starts)) in done.iter().zip([&folder, &file].iter().zip(starts))
-        {
-            let [said] = &said[..] else {
-                panic!("{said:?}");
-            };
-            assert_eq!(*archived, 0);
+        for (done, (at, starts)) in done.iter().zip([&folder, &file].iter().zip(starts)) {
+            let said = done.as_ref().unwrap_err();
             assert!(said.starts_with(starts), "{said}");
             assert!(said.contains(&at.display().to_string()), "{said}");
             assert!(!said.contains('\n'), "{said}");

@@ -48,7 +48,7 @@ pub const MAX_PAGER_LINES: usize = 1_000_000;
 ///
 /// A read-only folder goes too, as the copy of one is, unless the folder it is in lets
 /// nothing go. When something in it can't go, it keeps the folder's mode, and the rest may
-/// be gone: ask [`too_deep_to_remove`] first.
+/// be gone: ask [`too_deep_to_remove`] and [`kept_where_it_is`] first.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
     let md = fs::symlink_metadata(path)?;
     if !md.is_dir() {
@@ -66,6 +66,19 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// opens at once, so that [`remove_tree`] would leave a part of it.
 pub fn too_deep_to_remove(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|md| md.is_dir()) && opened::is_too_deep(path)
+}
+
+/// Why the folder `path` can't go from the one it is in, which lets this user change no name
+/// in it, so that [`remove_tree`] would only empty it. `None` for what is no folder.
+pub fn kept_where_it_is(path: &Path) -> Option<io::Error> {
+    use rustix::fs::Access;
+    fs::symlink_metadata(path)
+        .ok()
+        .filter(fs::Metadata::is_dir)?;
+    let around = path.parent().filter(|at| !at.as_os_str().is_empty());
+    let around = around.unwrap_or(Path::new("."));
+    let asked = rustix::fs::access(around, Access::WRITE_OK | Access::EXEC_OK);
+    asked.err().map(io::Error::from)
 }
 
 /// Recursively copy `src` to `dst`. Symlinks are re-created as symlinks

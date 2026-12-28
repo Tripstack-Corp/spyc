@@ -344,7 +344,8 @@ many earlier counts still wait on a disk that doesn't answer, it says
 
 What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:undo` and
 `:graveyard` bring it back. A read-only folder of yours goes too, and comes back read-only. What
-is in a folder you can't write to stays.
+is in a folder you can't write to stays. A folder there keeps all that is in it: spyc asks before
+it takes anything out, says `NOT removed` and why.
 
 If something in a folder can't be removed, the rest of it may be gone by then. spyc says so and
 names the folder. All of it is in the graveyard. `:undo` can't put it back while that folder is
