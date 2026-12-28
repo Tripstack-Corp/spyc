@@ -468,6 +468,32 @@ fn a_restored_tab_never_gets_the_id_of_a_tab_made_a_task() {
     });
 }
 
+/// What an agent claimed before its tab was a task is its own after: its wait
+/// for others isn't for itself.
+#[test]
+fn a_tab_made_a_task_and_back_still_owns_its_claims() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        let own = pane_id(t, 0, tab);
+        let ask = |t: &mut Many, tool: &'static str, args: Value| {
+            let pane = own.clone();
+            let reply = wire(&mut t.app, move |c| {
+                c.initialize(Some(&pane));
+                c.call("tools/call", json!({"name": tool, "arguments": args}))
+            });
+            said(&reply.0)
+        };
+        let claim = json!({"paths": ["src"], "intent": "merging"});
+        ask(t, "register_scope", claim);
+        assert_eq!(t.app.state.scope_registry.len(), 1, "premise");
+        a_task_and_back(t);
+        let owner = t.edit(0, tab, |info| info.claim_owner.clone());
+        assert_eq!(t.app.state.scope_registry[0].owner, owner);
+        let waited = ask(t, "wait_for_scope_clear", json!({"paths": ["src"]}));
+        assert!(waited.contains("cleared"), "{waited}");
+    });
+}
+
 /// Wide letters, marks that pile up and a text with spyc's own words are the
 /// agent's at every width: nothing goes past the edge, and what is shown of a
 /// post comes after `says:`.
