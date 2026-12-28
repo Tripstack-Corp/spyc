@@ -100,7 +100,8 @@ fn described(id: &str, socket: &Path, fields: &[(String, String)], now: u64) -> 
     // what it was told, else by where its program ran, else by its id alone.
     // Never by its program, which for a tab is spyc's launch wrapper.
     let name = |key: &str| spyc_jar::clean::shown_name(field(key));
-    let label = crate::pane::tabs::shown_label(field("label"));
+    let label = crate::pane::tabs::restored_label(field("label"), field("command"));
+    let label = crate::pane::tabs::shown_label(&label);
     let command = crate::shell::assignments::without_values(field("command"));
     let command = spyc_jar::clean::shown_name(&command);
     let what = match (label, command, field("cwd")) {
