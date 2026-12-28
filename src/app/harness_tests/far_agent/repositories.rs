@@ -350,7 +350,15 @@ fn a_far_agents_diff_reads_paths_by_its_root() {
             let whole = patch.contains("beside");
             assert_eq!(whole, paths != json!(["."]), "{args}: {patch}");
         }
-        for path in ["", "..", "../secret/key", "/srv/other", "/srv/app/../b", "/etc"] {
+        for path in [
+            "",
+            "..",
+            "../secret/key",
+            "../app/src/a.rs",
+            "/srv/other",
+            "/srv/app/../b",
+            "/etc",
+        ] {
             let why = far.refused("git_diff", json!({ "paths": [path] }));
             assert!(why.contains(&format!("`{path}`")), "{path}: {why}");
         }

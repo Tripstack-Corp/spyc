@@ -147,9 +147,54 @@ impl Read<'_> {
 
     /// `git_diff`: the patch.
     pub(super) fn diff(&self, reading: Arc<Reading>) -> Result<String, String> {
-        let (repo, args) = (self.repository()?, self.args.clone());
+        let (repo, mut args) = (self.repository()?, self.args.clone());
+        args["paths"] = self.paths_by_top(&repo.top)?.into();
         timed("git_diff", reading, move || repo.diff(&args))?
             .map_err(|why| pathless("git_diff", &why))
+    }
+
+    /// `git_diff`'s `paths`, each by `top`, the repository's: `.` for `top`
+    /// itself. One is written by `root`, or by `top` with none given, or is a
+    /// whole path there. Only its text is looked at, and one that climbs above
+    /// `top` is refused, so nothing is told of what is outside.
+    fn paths_by_top(&self, top: &Path) -> Result<Vec<String>, String> {
+        let from = if self.args["root"].is_null() {
+            PathBuf::new()
+        } else {
+            let root = self.root()?.here;
+            root.strip_prefix(top).unwrap_or(&root).to_path_buf()
+        };
+        let by_top = |there: &str| {
+            let mut below = from.clone();
+            if Path::new(there).is_absolute() {
+                let (within, here) = self.map.holding(there)?;
+                let real = std::fs::canonicalize(within).ok()?;
+                let here = real.join(here.strip_prefix(within).ok()?);
+                below = here.strip_prefix(top).ok()?.to_path_buf();
+            } else {
+                for part in Path::new(there).components() {
+                    match part {
+                        Component::ParentDir if !below.pop() => return None,
+                        Component::Normal(name) => below.push(name),
+                        _ => {}
+                    }
+                }
+            }
+            let below = below.to_str()?;
+            Some(if below.is_empty() { "." } else { below }.to_string())
+        };
+        let paths = super::super::arguments::paths("git_diff", &self.args["paths"])?;
+        let each = paths.iter().map(|there| {
+            let found = by_top(there).filter(|_| !there.is_empty());
+            found.ok_or_else(|| {
+                format!(
+                    "refused: `{there}` in `paths` is nowhere in the repository. Write a path by \
+                     `root`, by the repository's top if you give no `root`, or whole as it is on {}",
+                    self.host
+                )
+            })
+        });
+        each.collect()
     }
 
     fn limit(&self, usual: usize, most: usize) -> usize {
