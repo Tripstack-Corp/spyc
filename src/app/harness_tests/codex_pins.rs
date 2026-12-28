@@ -746,7 +746,7 @@ fn a_codex_made_a_task_and_back_keeps_its_conversation() {
         in_a_place(|place| {
             let mut app = App::test_app(place.dir.clone());
             place.open(&mut app, 1);
-            place.conversation(MINE, &jiff::Timestamp::now().to_string());
+            let mine = place.conversation(MINE, &jiff::Timestamp::now().to_string());
             scan(&mut app);
             assert_eq!(ids(&mut app), [Some(MINE.to_owned())], "premise");
             let own = tabs(&mut app).active_info().id.clone();
@@ -762,16 +762,13 @@ fn a_codex_made_a_task_and_back_keeps_its_conversation() {
             let back = tabs(&mut app).active_info_mut();
             assert_eq!(back.id, own);
             back.codex_home = Some(place.home.clone());
+            // Its conversation is looked for again, and found once it writes.
+            another_second();
+            goes_on(&mine);
             scan(&mut app);
-            for (tab, id) in tabs(&mut app)
-                .tabs()
-                .iter()
-                .zip([if waits { BESIDE } else { MINE }, MINE])
-            {
-                let known = tab.info.codex_session_id.as_deref();
-                assert!(known.is_none_or(|known| known == id), "{waits}: {known:?}");
-            }
-            println!("waits {waits}: {:?}", ids(&mut app));
+            let beside = waits.then(|| Some(BESIDE.to_owned()));
+            let want: Vec<_> = beside.into_iter().chain([Some(MINE.to_owned())]).collect();
+            assert_eq!(ids(&mut app), want, "{waits}");
         });
     }
 }

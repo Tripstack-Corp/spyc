@@ -548,12 +548,17 @@ fn a_post_is_marked_and_inside_the_edge_at_every_width() {
             for wide in [40, 60, 61, 80, 81, 120, 200] {
                 t.app.view.term_size = (wide, 30);
                 board(t);
-                let row = row(t, "bproj:1", 1);
+                // The place is cut in a narrow window, the agent isn't.
+                let row = row(t, "claude", 1);
                 let width = crate::ui::display_width(&row);
                 assert!(width <= usize::from(wide), "{wide}: {width}: {row}");
-                if let Some(at) = row.find(&start) {
-                    let marked = row[..at].trim_end().ends_with("says:");
-                    assert!(marked || !row.contains("says:"), "{wide}: {row}");
+                let said = row.split_once("says: ");
+                assert!(said.is_some() || wide < 80, "{wide}: {row}");
+                let before = said.map_or(row.as_str(), |(before, _)| before);
+                assert!(!before.contains(&start), "{wide}: {row}");
+                if let Some((_, said)) = said {
+                    assert!(said.starts_with(&start), "{wide}: {row}");
+                    assert!(said.ends_with(" (answer in its tab)"), "{wide}: {row}");
                 }
                 press(t, KeyCode::Char('q'));
             }
