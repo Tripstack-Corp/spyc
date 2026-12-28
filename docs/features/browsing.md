@@ -184,7 +184,8 @@ go straight to `b`, and `^a a` or `^a h` then takes you back to the pane.
 ### Preview a file
 
 The preview opens at half the width, with Markdown rendered. When the file is saved, in
-any editor or by an agent, the preview shows the new text and keeps your place. After you
+any editor or by an agent, the preview shows the new text and keeps your place, and a CSV file
+you turned to text with `m` stays text. After you
 change its width, rendered Markdown wraps to the new width at the next save.
 
 A directory has no preview. On one, `^s |` warns you, or closes an open preview.

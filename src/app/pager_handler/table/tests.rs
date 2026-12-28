@@ -194,6 +194,7 @@ fn a_preview_read_again_stays_on_its_record() {
             path: PathBuf::from(path),
             theme: app.view.theme.clone(),
             open_as_rendered: true,
+            table_as_text: false,
             wrap_width: 80,
             outline: app.outline_look(),
         });

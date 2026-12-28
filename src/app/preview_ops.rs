@@ -30,6 +30,8 @@ pub struct PreviewReloadReq {
     pub path: PathBuf,
     pub theme: crate::ui::theme::Theme,
     pub open_as_rendered: bool,
+    /// The reader turned a CSV file's table to its text.
+    pub table_as_text: bool,
     pub wrap_width: u16,
     pub outline: crate::ui::pager::panel::Look,
 }
@@ -51,11 +53,17 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
         path,
         theme,
         open_as_rendered,
+        table_as_text,
         wrap_width,
         outline,
     } = req;
     let width = Some(wrap_width);
-    match pager_handler::build_pager_view_beside(&path, &theme, open_as_rendered, width, outline) {
+    let built = if table_as_text {
+        pager_handler::build_pager_view_on(&path, &theme, false, width, outline)
+    } else {
+        pager_handler::build_pager_view_beside(&path, &theme, open_as_rendered, width, outline)
+    };
+    match built {
         Ok(mut view) => {
             // The preview always rides the right column without a history entry;
             // stamp those here so the apply can install the view verbatim.
@@ -78,13 +86,11 @@ impl App {
     /// return — the in-flight worker's drain re-kicks, so a burst of saves
     /// collapses to at most one trailing re-render instead of a thread each.
     pub(crate) fn kick_preview_reload(&mut self) {
-        let Some(path) = self
-            .view
-            .project()
-            .right_pager
-            .as_ref()
-            .and_then(|v| v.source_path.clone())
-        else {
+        let preview = self.view.project().right_pager.as_ref();
+        let Some((path, table_as_text)) = preview.and_then(|view| {
+            let path = view.source_path.clone()?;
+            Some((path, pager_handler::is_table_as_text(view)))
+        }) else {
             return;
         };
         if self.runtime.preview_reloading {
@@ -97,6 +103,7 @@ impl App {
             path,
             theme: self.view.theme.clone(),
             open_as_rendered: self.state.active_project().config.markdown.open_as_rendered,
+            table_as_text,
             wrap_width: self.right_preview_body_width(),
             outline: self.outline_look(),
         };

@@ -99,6 +99,11 @@ fn is_table_file(view: &PagerView) -> bool {
     view.table.is_some() || (named && view.stream_id.is_none())
 }
 
+/// Whether `view` shows the text of a file that can be a table, or will.
+pub(in crate::app) fn is_table_as_text(view: &PagerView) -> bool {
+    is_table_file(view) && !view.is_on_its_other_side()
+}
+
 /// Do what `key` does to the reader's place in `table`, on a screen `height`
 /// rows high. Whether it is a key that moves.
 fn moved(table: &mut Table, key: KeyEvent, height: u16) -> bool {

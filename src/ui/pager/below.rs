@@ -353,7 +353,7 @@ impl PagerView {
     }
 
     /// Whether the view shows its other side, or will once that is in.
-    pub(super) fn is_on_its_other_side(&self) -> bool {
+    pub fn is_on_its_other_side(&self) -> bool {
         self.markdown_rendered
             || self.table.is_some()
             || self.loading.as_ref().is_some_and(|loading| loading.side)

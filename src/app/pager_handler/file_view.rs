@@ -49,7 +49,7 @@ pub(in crate::app) fn build_pager_view_beside(
 }
 
 /// [`build_pager_view_beside`], opened on the file's other side if `other_side`.
-pub(super) fn build_pager_view_on(
+pub(in crate::app) fn build_pager_view_on(
     path: &Path,
     theme: &Theme,
     other_side: bool,

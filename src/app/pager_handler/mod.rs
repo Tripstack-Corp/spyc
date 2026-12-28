@@ -62,8 +62,8 @@ mod pickers;
 mod pointer;
 mod table;
 
-use file_view::build_pager_view_on;
-pub(super) use file_view::{build_pager_view, build_pager_view_beside};
+pub(super) use file_view::{build_pager_view, build_pager_view_beside, build_pager_view_on};
+pub(super) use table::is_table_as_text;
 pub(super) use loading::FileLoad;
 #[cfg(test)]
 pub(super) use loading::with_limits;
