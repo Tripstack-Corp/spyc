@@ -1,6 +1,7 @@
 //! Reading a directory into a sorted [`Listing`], capped at [`MAX_ENTRIES`], and
 //! telling a macOS privacy denial apart from an ordinary permission error.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -154,6 +155,34 @@ impl Listing {
             truncated: false,
             as_of: None,
         }
+    }
+
+    /// Bring a listing read before a move up to it: each entry that `moved` has, by its
+    /// path, gets the path it was moved to, or goes where that is in another folder.
+    pub fn move_entries(&mut self, moved: &HashMap<&Path, &Path>) {
+        let places: HashSet<&Path> = moved.values().copied().collect();
+        let stays = |entry: &Entry| !moved.contains_key(entry.path.as_path());
+        // It may have been read since, with some there by their new names.
+        let there: HashSet<PathBuf> = (self.entries.iter())
+            .filter(|entry| stays(entry) && places.contains(entry.path.as_path()))
+            .map(|entry| entry.path.clone())
+            .collect();
+        let dir = &self.dir;
+        self.entries.retain_mut(|entry| {
+            let Some(to) = moved.get(entry.path.as_path()) else {
+                return true;
+            };
+            if to.parent() != Some(dir.as_path()) || there.contains(*to) {
+                return false;
+            }
+            entry.path = to.to_path_buf();
+            entry.name = to
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            true
+        });
     }
 
     pub fn read<P: AsRef<Path>>(dir: P) -> Result<Self> {

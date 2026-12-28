@@ -183,7 +183,7 @@ impl AppState {
     /// Ghosts are interleaved via the listing's own sort so a deleted file sorts
     /// into place — e.g. the source of an unstaged rename sits right next to its
     /// new name under name order.
-    fn build_dir_rows(&self, side: Side) -> Vec<RowData> {
+    pub(super) fn build_dir_rows(&self, side: Side) -> Vec<RowData> {
         use std::collections::HashSet;
 
         let masks = &self.col(side).masks;
@@ -303,6 +303,26 @@ impl AppState {
                 .filter(|r| matcher.matches(&r.display))
                 .collect()
         }
+    }
+
+    /// Whether the filter of the column `side` leaves out `at`, which is in the folder it
+    /// lists, whatever the masks do.
+    pub fn filter_leaves_out(&self, side: Side, at: &Path, is_folder: bool) -> bool {
+        let col = self.col(side);
+        let listed = col.listing.entries.iter().find(|entry| entry.path == at);
+        let row = listed.map_or_else(
+            || {
+                // It came since the folder was read.
+                let name = at.file_name().unwrap_or_default().to_string_lossy();
+                let mut entry = Entry::deleted_placeholder(&col.listing.dir, &name);
+                if is_folder {
+                    entry.kind = crate::fs::EntryKind::Dir;
+                }
+                row_from_entry(&entry)
+            },
+            row_from_entry,
+        );
+        self.apply_temp_filter(side, vec![row]).is_empty()
     }
 
     pub fn refresh_listing(&mut self) {

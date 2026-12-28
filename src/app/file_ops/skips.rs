@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::FileOutcome;
 use crate::archive::taking::Left;
-use crate::fs::ops::{Copies, Skipped, Why};
+use crate::fs::ops::{Copies, InTheWay, Skipped, Why};
 
 /// The most files a message names.
 const NAMED: usize = 3;
@@ -23,6 +23,8 @@ pub struct Skips {
     pub(in crate::app) left: Vec<Left>,
     /// The hidden folders of the copies that couldn't be removed, each with why.
     stays: Vec<(PathBuf, std::io::Error)>,
+    /// What it was refused for, when that is what is where it was to go.
+    pub(super) in_the_way: Option<InTheWay>,
     /// How many files there were to come out of an archive.
     pub(in crate::app) of: usize,
 }
@@ -38,12 +40,18 @@ impl Skips {
         }
     }
 
+    /// The same of one that failed with `e`.
+    pub(super) fn refused(mut self, e: Option<&std::io::Error>) -> Self {
+        self.in_the_way = e.and_then(InTheWay::in_error).cloned();
+        self
+    }
+
     /// The same, each path as `named` says.
     pub(in crate::app) fn named(mut self, named: impl Fn(&Path) -> PathBuf) -> Self {
         for skipped in &mut self.taken {
             skipped.at = named(&skipped.at);
-            if let Why::TakenBy(taken_by) = &mut skipped.because {
-                *taken_by = named(taken_by);
+            if let Why::TakenBy(at) | Why::ThereAs(at) = &mut skipped.because {
+                *at = named(at);
             }
         }
         self
@@ -65,11 +73,28 @@ impl Skips {
         spyc_jar::clean::shown_path(at, 60)
     }
 
+    /// Those a message may name that were skipped for a file there before, each with that
+    /// file and as the message says it.
+    pub(super) fn places(&self) -> impl Iterator<Item = (&Skipped, &Path, String)> {
+        self.taken.iter().take(NAMED).filter_map(|one| {
+            let Why::ThereAs(there) = &one.because else {
+                return None;
+            };
+            let at = Self::shown(&one.at.display().to_string());
+            Some((one, &**there, Self::with_why(&at, &one.why())))
+        })
+    }
+
+    /// One in a list of them.
+    pub(super) fn with_why(at: &str, why: &str) -> String {
+        format!("{at} ({why})")
+    }
+
     /// How many and which, the first few by name. `None` for none.
     fn in_words(&self, verb: &str) -> Option<String> {
         let all = self.all();
         let mut names: Vec<String> = (all.iter().take(NAMED))
-            .map(|(at, why)| format!("{} ({why})", Self::shown(at)))
+            .map(|(at, why)| Self::with_why(&Self::shown(at), why))
             .collect();
         if all.len() > NAMED {
             names.push(format!("{} more", all.len() - NAMED));
