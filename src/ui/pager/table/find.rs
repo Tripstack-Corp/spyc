@@ -390,3 +390,185 @@ impl Table {
         Some(format!("{sigil}{}", find.query))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::rows::Splitter;
+    use super::*;
+
+    /// Numbers that look like chance, the same ones each run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005);
+            self.0 = self.0.wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) as usize % n
+        }
+    }
+
+    /// A file of rows of any length: quotes, line ends in fields, blank lines
+    /// and byte-order marks, and here and there a row much longer than the rest.
+    /// Few of them have an `@`.
+    fn text(dice: &mut Dice) -> String {
+        const FIELDS: [&str; 9] = [
+            "",
+            "7",
+            "a name",
+            "5\" pipe",
+            "\"x, y\"",
+            "\"a \"\"b\"\"\"",
+            "\"one\r\ntwo\"",
+            "\u{feff}",
+            "é漢",
+        ];
+        let mut text = "id,name\n".to_owned();
+        for _ in 0..4000 {
+            for i in 0..=dice.below(6) {
+                if i > 0 {
+                    text.push(',');
+                }
+                match dice.below(2000) {
+                    0 => text.push_str("\"A, @\"\"\""),
+                    1 => text.push('@'),
+                    2 if dice.below(20) == 0 => text.push_str(&"long ".repeat(30_000)),
+                    3 if dice.below(10) == 0 => text.push_str("\"Rare, @\""),
+                    n => text.push_str(FIELDS[n % FIELDS.len()]),
+                }
+            }
+            text.push_str(["\n", "\n", "\r\n", "\n\n"][dice.below(4)]);
+        }
+        if dice.below(2) == 0 {
+            text.push_str("8,\"open, @\n9,@");
+        }
+        text
+    }
+
+    /// The first rows of `text`, read in parts of any size, as a table, and the
+    /// ones that are still to come.
+    fn table(text: &str, dice: &mut Dice) -> (Table, Vec<Rows>) {
+        let mut splitter = Splitter::new(b',');
+        let (mut rows, mut rest) = (Vec::new(), text);
+        while !rest.is_empty() {
+            let part = rest.ceil_char_boundary(dice.below(200_000).min(rest.len()));
+            rows.extend(splitter.feed(&rest[..part]));
+            rest = &rest[part..];
+        }
+        rows.extend(splitter.finish());
+        let late = rows.split_off(1 + dice.below(rows.len()));
+        let mut table = Table::new(b',');
+        rows.into_iter().for_each(|rows| table.append(rows));
+        (table, late)
+    }
+
+    /// Every cell that has `query`, by taking each record apart.
+    fn all_hits(table: &Table, query: &str) -> Vec<(usize, usize)> {
+        let has = |field: &str| field.to_lowercase().contains(query);
+        let in_row = |row: usize| {
+            let fields = table.fields(row + 1);
+            let cols = fields.iter().enumerate().filter(|(_, f)| has(f));
+            cols.map(|(col, _)| (row, col)).collect::<Vec<_>>()
+        };
+        (0..table.rows()).flat_map(in_row).collect()
+    }
+
+    /// Bring a search that `sought` says goes on to its end, `work` at a time
+    /// on the loop or in a worker, `late` rows coming meanwhile.
+    fn finish(
+        table: &mut Table,
+        mut sought: Sought,
+        dice: &mut Dice,
+        late: &mut Vec<Rows>,
+    ) -> Sought {
+        while sought == Sought::GoesOn {
+            if !late.is_empty() && dice.below(3) == 0 {
+                table.append(late.remove(0));
+            }
+            sought = if dice.below(2) == 0 {
+                table.go_on_seeking(1 + dice.below(300_000))
+            } else {
+                let found = table.search_work(1).expect("work").run();
+                if !late.is_empty() && dice.below(2) == 0 {
+                    table.append(late.remove(0));
+                }
+                table.land_search(found).expect("no one moved").0
+            };
+        }
+        sought
+    }
+
+    /// However a search is cut up, between the loop and workers, at the ends of
+    /// the file's parts and in a row longer than a piece, it goes where one that
+    /// takes every record apart does, forward and back.
+    #[test]
+    fn a_search_in_pieces_goes_to_the_same_cells() {
+        for seed in 0..8 {
+            let mut dice = Dice(seed);
+            let text = text(&mut dice);
+            for query in ["@", ", @\"", "rare, @", "none"] {
+                let (mut table, mut late) = table(&text, &mut dice);
+                late.drain(..).for_each(|rows| table.append(rows));
+                let hits = all_hits(&table, query);
+                for backward in [false, true] {
+                    table.find = Find::new(query, backward).map(Arc::new);
+                    table.go_to(dice.below(table.rows()), 0);
+                    for step in 0..12 {
+                        let at = table.cell();
+                        // Whether a key's own share of the work is done first
+                        // is no matter: begin with none.
+                        let sought = begin(&mut table, backward);
+                        let sought = finish(&mut table, sought, &mut dice, &mut Vec::new());
+                        let next = if backward {
+                            hits.iter().rev().find(|hit| **hit < at).or(hits.last())
+                        } else {
+                            hits.iter().find(|hit| **hit > at).or(hits.first())
+                        };
+                        let case =
+                            format!("{query:?}, seed {seed}, back {backward}, {step}, {at:?}");
+                        assert_eq!(sought == Sought::Found, next.is_some(), "{case}");
+                        assert_eq!(table.cell(), *next.unwrap_or(&at), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Table::seek`], with next to nothing done on the loop.
+    fn begin(table: &mut Table, backward: bool) -> Sought {
+        let find = table.find.clone().expect("a search");
+        let (at, col) = (table.row + 1, table.col);
+        let in_row = find.hits_among(&table.fields(at));
+        let ahead = |hit: &&usize| if backward { **hit < col } else { **hit > col };
+        if in_row.iter().any(|hit| ahead(&hit)) {
+            return table.seek(backward, false);
+        }
+        let (after, before) = (at + 1..table.records, 1..at);
+        let left = if backward {
+            [before, after]
+        } else {
+            [after, before]
+        };
+        table.seek = Some(table.new_seek(backward, left.into(), first_of(&in_row, backward)));
+        Sought::GoesOn
+    }
+
+    /// Rows that come while it looks are looked through too: it ends on a hit
+    /// if any row has one, and says that none has it only when none does.
+    #[test]
+    fn a_search_misses_no_row_that_comes_meanwhile() {
+        for seed in 0..40 {
+            let mut dice = Dice(seed);
+            let text = text(&mut dice);
+            for (query, backward) in [("@", false), ("rare, @", false), ("rare, @", true)] {
+                let (mut table, mut late) = table(&text, &mut dice);
+                table.find = Find::new(query, backward).map(Arc::new);
+                let sought = begin(&mut table, backward);
+                let sought = finish(&mut table, sought, &mut dice, &mut late);
+                let hits = all_hits(&table, query);
+                let case = format!("{query:?}, seed {seed}, back {backward}");
+                assert_eq!(sought == Sought::Found, !hits.is_empty(), "{case}");
+                assert!(hits.is_empty() || hits.contains(&table.cell()), "{case}");
+            }
+        }
+    }
+}

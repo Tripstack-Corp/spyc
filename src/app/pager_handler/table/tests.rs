@@ -333,3 +333,124 @@ fn a_table_that_closes_ends_its_search() {
         assert!(!app.settle_table_searches());
     });
 }
+
+/// Every worker started so far has landed its answer, `count` of them.
+fn answers_are_in(app: &mut App, count: usize) {
+    while app.runtime.table_finds.len() < count {
+        app.runtime.table_finds.wait_for_one();
+    }
+}
+
+/// The answer to a search that another took the place of moves no one, whether
+/// it lands before the other's or with it.
+#[test]
+fn an_old_searchs_answer_never_moves_the_new_one() {
+    with_a_long_table(|app| {
+        for together in [false, true] {
+            press(app, "g0/\"\n");
+            app.settle_table_searches();
+            if !together {
+                answers_are_in(app, 1);
+            }
+            press(app, "/t, first\"\n");
+            assert_eq!(said(app), "searching…");
+            if together {
+                app.settle_table_searches();
+                answers_are_in(app, 2);
+            }
+            finish_searches(app);
+            assert_eq!((said(app), cell(app)), ("no matches", (0, 0)), "{together}");
+        }
+    });
+}
+
+/// `n` held down while it looks begins again at each key, and one answer is
+/// gone to in the end.
+#[test]
+fn n_held_down_goes_to_one_hit() {
+    with_a_long_table(|app| {
+        press(app, "/\"\n");
+        for _ in 0..20 {
+            app.settle_table_searches();
+            press(app, "n");
+            assert_eq!((said(app), cell(app)), ("searching…", (0, 0)));
+        }
+        finish_searches(app);
+        assert_eq!((said(app), cell(app)), ("", (LONG, 1)));
+    });
+}
+
+/// `m`, `q` and the chord to the view before end a search, and its answer then
+/// moves nothing.
+#[test]
+fn a_key_that_leaves_the_table_ends_its_search() {
+    for keys in ["m", "q", "[b", "\n", "/"] {
+        with_a_long_table(|app| {
+            press(app, "/\"\n");
+            app.settle_table_searches();
+            press(app, keys);
+            answers_are_in(app, 1);
+            assert!(
+                !app.settle_table_searches(),
+                "{keys:?} leaves it unanswered"
+            );
+            let view = app.view.project().pager.as_ref();
+            assert_eq!(view.is_none(), keys == "q");
+            assert!(view.is_none_or(|view| view.flash.as_deref() != Some("searching…")));
+            assert!(view.is_none_or(|view| view.reading_line() == 0), "{keys:?}");
+        });
+    }
+}
+
+/// The wheel moves the reader while it looks: the answer is dropped, and it is
+/// said no more that it looks. Where the reader's cell stays, it is gone to.
+#[test]
+fn the_wheel_takes_the_reader_from_a_search() {
+    with_a_long_table(|app| {
+        for (by, at) in [(50, (50, 0)), (0, (LONG, 1))] {
+            press(app, "g0/\"\n");
+            app.settle_table_searches();
+            let view = app.view.project_mut().pager.as_mut().unwrap();
+            view.table.as_mut().unwrap().scroll(by, 20);
+            finish_searches(app);
+            assert_eq!((said(app), cell(app)), ("", at));
+        }
+    });
+}
+
+/// A preview's file changes while a search in it goes on: the new rows aren't
+/// the ones it looked in, so its answer is dropped. Where a folder took the
+/// file's place the old rows stay and it is gone to.
+#[test]
+fn a_preview_read_again_drops_its_search() {
+    let grown = |text: &str| Some(format!("{text}9,\"more \"\"\"\n"));
+    let shrunk = |_: &str| Some("id,name\n1,a\n2,b\n".to_owned());
+    let folder = |_: &str| None;
+    let cases: [(&str, &dyn Fn(&str) -> Option<String>); 3] =
+        [("grown", &grown), ("shrunk", &shrunk), ("folder", &folder)];
+    for (what, change) in cases {
+        with_a_long_table(|app| {
+            let path = pager(app).source_path.clone().unwrap();
+            press(app, "jjj/\"\n");
+            app.view.project_mut().right_pager = app.view.project_mut().pager.take();
+            app.settle_table_searches();
+            answers_are_in(app, 1);
+            if let Some(text) = change(&std::fs::read_to_string(&path).unwrap()) {
+                std::fs::write(&path, text).unwrap();
+            } else {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+            }
+            app.kick_preview_reload();
+            app.runtime.preview_results.wait_for_one();
+            assert!(app.apply_preview_reloads());
+            app.settle_table_searches();
+            let view = app.view.project().right_pager.as_ref().unwrap();
+            let at = view.table.as_ref().unwrap().cell();
+            let wanted = [("grown", (3, 0)), ("shrunk", (1, 0)), ("folder", (LONG, 1))];
+            assert!(wanted.contains(&(what, at)), "{what}: {at:?}");
+            assert!(!view.is_searching_a_table(), "{what}");
+            assert_ne!(view.flash.as_deref(), Some("searching…"), "{what}");
+        });
+    }
+}
