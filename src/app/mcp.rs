@@ -672,21 +672,29 @@ impl App {
         } else {
             waiting::Origin::Agent
         };
+        let blocked = activity == crate::pane::AgentActivity::Blocked;
+        let held = waiting::held_for_turn_end(activity, origin, entry.info.turn_open);
+        if decision.is_ok() && !blocked && !held {
+            entry.info.main_agent_went_on(hook_event.as_ref());
+        }
         let (promoted, outside) = follow_turn(&mut entry.info, activity, origin);
-        if decision.is_ok() && waiting::held_for_turn_end(activity, origin, entry.info.turn_open) {
+        if decision.is_ok() && held {
             return hold_waiting(&mut entry.info, idx, ttl_ms, note, now);
         }
-        let verdict = waiting::meet(entry.info.reported.as_ref(), activity, origin, now);
+        // A subagent's question hides what the main agent last said.
+        let own = entry.info.own_report().filter(|_| !blocked);
+        let verdict = waiting::meet(own.or(entry.info.reported.as_ref()), activity, origin, now);
         let ignored = verdict
             .ignored_because()
             .or(outside.then_some(waiting::OUTSIDE_A_TURN));
         let decision = decision.and_then(|a| ignored.map_or(Ok(a), Err));
         if verdict == waiting::Verdict::AbsorbTurnEnd
-            && let Some(live) = entry.info.reported.as_mut()
+            && let Some(live) = entry.info.own_report_mut()
         {
             live.turn_end_absorbed = true;
         }
-        let live = entry.info.reported.as_ref();
+        let own = entry.info.own_report().filter(|_| !blocked);
+        let live = own.or(entry.info.reported.as_ref());
         let mut received = ReportedStatus::new(activity, now, now + report_ttl(activity, ttl_ms));
         waiting::take_note(&mut received, live, note, hook_event.as_ref(), now);
         received.blocked_on = waiting::blocked_on(live, activity, hook_event.as_ref());
@@ -696,8 +704,8 @@ impl App {
         entry.info.last_report_ignored = decision.err();
         if decision.is_ok() {
             let hud = &self.state.active_project().pane.agent_hud;
-            let facts = super::agent_status::session_file::facts_of(hud, &entry.info.id);
-            entry.info.land_report(received, hook_event.as_ref(), facts);
+            let read = super::agent_status::session_file::facts_of(hud, &entry.info.id);
+            entry.info.land_report(received, hook_event.as_ref(), read);
         }
         if let Some(event) = hook_event {
             record_hook_event(&mut entry.info, event, activity, now);
@@ -705,7 +713,7 @@ impl App {
         // Apply immediately so this frame reflects it; `settle_agent_activity`
         // maintains it (and falls back to timing once it expires).
         if decision.is_ok() {
-            entry.info.activity = activity;
+            entry.info.activity = (entry.info.reported.as_ref()).map_or(activity, |r| r.status);
             let claude = (claude_home, claude_credential);
             pin_live_session(&mut entry.info, kind, session_id, claude);
         } else if promoted && let Some(live) = &entry.info.reported {
@@ -781,7 +789,7 @@ pub(super) fn follow_turn(
         && !info.turn_open
         && let Some(held) = info.held_waiting.take()
     {
-        info.reported = Some(held);
+        info.put_report(held);
         return (true, outside);
     }
     (false, outside)

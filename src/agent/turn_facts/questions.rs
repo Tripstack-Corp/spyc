@@ -1,37 +1,70 @@
-//! The questions a tab is red for, each tied to its own call in the session
-//! file by the hash its hook sent ([`CallHash`]).
+//! The questions a tab is red for, each kept by the agent that asked it and
+//! tied to its own call in that agent's file by the hash its hook sent
+//! ([`CallHash`]).
 //!
 //! A question is off once its call has started, ended or been refused. Calls
-//! that do the same have the same hash, so for each of those still waiting one
-//! question stays open, whichever of them it is about. A question whose call
-//! isn't in the file, a subagent's say, or whose hook sent no hash, is ended by
-//! the next hook or key alone.
+//! that do the same have the same hash, so for each of an agent's still waiting
+//! one of its questions stays open, whichever of them it is about. A question
+//! whose call isn't in the file, or whose hook sent no hash, is ended by the
+//! next hook or key alone.
 //!
-//! The file is read some time after it is written, so what is known of a call
+//! What the main agent does next ends its own questions, never a subagent's
+//! that may still wait ([`Questions::main_went_on`]). A hook that names no
+//! subagent is the main agent's, though an older Claude Code's may be from one.
+//!
+//! A file is read some time after it is written, so what is known of a call
 //! as the question is asked counts: one that had started by then is another
 //! ([`Question::others`]), and a question that Enter settled still takes its
 //! own call's lines when they come.
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 
-use super::TurnFacts;
+use super::{Followed, TurnFacts};
 use crate::agent::call_hash::CallHash;
+use crate::pane::ReportedStatus;
 
-/// Oldest first.
+/// What a hook says of the question it asks.
+#[derive(Clone, Debug, Default)]
+pub struct Asking {
+    /// The subagent that asks; `None` for the main agent.
+    pub agent: Option<String>,
+    /// The call it is about, when the hook said.
+    pub call: Option<CallHash>,
+    /// The report the tab shows for it.
+    pub report: Option<ReportedStatus>,
+}
+
+/// By the agent that asked.
 #[derive(Clone, Debug, Default)]
 pub struct Questions {
+    main: Asked,
+    subagents: BTreeMap<String, Asked>,
+    count: u64,
+}
+
+/// One agent's, oldest first.
+#[derive(Clone, Debug, Default)]
+struct Asked {
     asked: Vec<Question>,
     read: Read,
+    /// The subagent was seen running since it asked.
+    ran: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Question {
-    /// The call it is about, when its hook said.
+    /// Its place among all agents' questions.
+    n: u64,
     call: Option<CallHash>,
     /// The ids of calls that do the same and aren't the one asked about.
     others: Vec<String>,
     /// A key took the red off, and the file hasn't said so yet.
     settled: bool,
+    /// Something was typed since it was asked, which may have answered it.
+    typed_at: bool,
+    report: Option<ReportedStatus>,
 }
 
 /// How far the file had been read when the questions were last held against it.
@@ -49,31 +82,153 @@ impl Questions {
         *self = Self::default();
     }
 
-    /// A key ended every open one.
+    fn all(&mut self) -> impl Iterator<Item = &mut Asked> {
+        std::iter::once(&mut self.main).chain(self.subagents.values_mut())
+    }
+
+    fn open(&self) -> impl Iterator<Item = &Question> {
+        std::iter::once(&self.main)
+            .chain(self.subagents.values())
+            .flat_map(|asked| &asked.asked)
+            .filter(|question| !question.settled)
+    }
+
+    /// Every open one is over.
     pub fn settle(&mut self) {
-        for question in &mut self.asked {
+        for asked in self.all() {
+            for question in &mut asked.asked {
+                question.settled = true;
+            }
+        }
+    }
+
+    /// Something was typed that settles nothing by itself: a number, say.
+    pub fn typed(&mut self) {
+        for asked in self.all() {
+            for question in &mut asked.asked {
+                question.typed_at = true;
+            }
+        }
+    }
+
+    /// Enter, Esc or `^c` ended the question in front, the first asked. With
+    /// it go those no file will end: each that names no call, and, of an agent
+    /// whose file isn't followed, each that something was typed at, which may
+    /// have been its answer. A main agent's question that is dismissed
+    /// (`interrupts`) ends its turn, and so every other of its own.
+    pub fn settle_front(&mut self, interrupts: bool) {
+        let over = |asked: &Asked, q: &Question| {
+            q.call.is_none() || (asked.read == Read::Not && q.typed_at)
+        };
+        let mut front = None;
+        for asked in self.all() {
+            for at in 0..asked.asked.len() {
+                if !asked.asked[at].settled && over(asked, &asked.asked[at]) {
+                    asked.asked[at].settled = true;
+                } else if !asked.asked[at].settled {
+                    let n = asked.asked[at].n;
+                    front = Some(front.map_or(n, |front: u64| front.min(n)));
+                }
+            }
+        }
+        let first = (self.all().flat_map(|asked| &mut asked.asked)).find(|q| Some(q.n) == front);
+        if let Some(question) = first {
             question.settled = true;
+        }
+        let mains = self.main.asked.iter().any(|q| Some(q.n) == front);
+        if interrupts && mains {
+            for question in &mut self.main.asked {
+                question.settled = true;
+            }
         }
     }
 
     /// Whether none is open.
     pub fn none_open(&self) -> bool {
-        self.asked.iter().all(|question| question.settled)
+        self.open().next().is_none()
     }
 
-    /// Whether one about `call` is open.
-    pub fn has(&self, call: Option<&CallHash>) -> bool {
+    /// The report of the open question in front.
+    pub fn front(&self) -> Option<&ReportedStatus> {
+        self.open().min_by_key(|q| q.n)?.report.as_ref()
+    }
+
+    /// Whether `agent` has one open about `call`.
+    pub fn has(&self, agent: Option<&str>, call: Option<&CallHash>) -> bool {
+        let asked = agent.map_or(Some(&self.main), |agent| self.subagents.get(agent));
         let same = |q: &Question| call.is_some() && !q.settled && q.call.as_ref() == call;
-        self.asked.iter().any(same)
+        asked.is_some_and(|asked| asked.asked.iter().any(same))
     }
 
-    /// One more, about `call`, asked while `facts` is what has been read.
-    pub fn ask(&mut self, call: Option<CallHash>, facts: Option<&TurnFacts>) {
-        self.asked.push(Question {
-            call,
+    /// One more, while `read` is what has been read of the session.
+    pub fn ask(&mut self, asking: Asking, read: Option<Followed<'_>>) {
+        let agent = asking.agent;
+        let facts = read.and_then(|read| read.calls_of(agent.as_deref()));
+        self.count += 1;
+        let question = Question {
+            n: self.count,
+            call: asking.call,
             others: Vec::new(),
             settled: false,
+            typed_at: false,
+            report: asking.report,
+        };
+        match agent {
+            None => self.main.ask(question, facts),
+            Some(agent) => {
+                let asked = self.subagents.entry(agent).or_default();
+                asked.ask(question, facts);
+            }
+        }
+    }
+
+    /// Take off the questions that `read` says are over, and return when the
+    /// last of them was. A subagent's go with it, too, once it is seen to
+    /// finish: one that had finished as it asked was sent more since.
+    pub fn answer(&mut self, read: Followed<'_>) -> Option<Timestamp> {
+        let mut last = self.main.answer(read.main);
+        for subagent in read.subagents {
+            let Some(asked) = self.subagents.get_mut(&subagent.id) else {
+                continue;
+            };
+            let mut over = asked.answer(&subagent.calls);
+            match subagent.ended {
+                None => asked.ran = true,
+                Some(end) if asked.ran => {
+                    if asked.asked.iter().any(|question| !question.settled) {
+                        over = Some(end);
+                    }
+                    asked.asked.clear();
+                }
+                Some(_) => {}
+            }
+            last = last.max(over);
+        }
+        self.subagents.retain(|_, asked| !asked.asked.is_empty());
+        last
+    }
+
+    /// The main agent's turn began, went on or ended, so none of its own waits.
+    /// Nor does one of a subagent that isn't in `running`, those its `Stop`
+    /// lists. The others wait on, but for those a number may have answered and
+    /// no file will say so.
+    pub fn main_went_on(&mut self, running: Option<&[String]>) {
+        self.main = Asked::default();
+        self.subagents.retain(|agent, asked| {
+            if running.is_some_and(|ids| !ids.contains(agent)) {
+                return false;
+            }
+            let followed = asked.read != Read::Not;
+            let waits = |q: &Question| !q.typed_at || (followed && q.call.is_some());
+            asked.asked.retain(waits);
+            !asked.asked.is_empty()
         });
+    }
+}
+
+impl Asked {
+    fn ask(&mut self, question: Question, facts: Option<&TurnFacts>) {
+        self.asked.push(question);
         match facts {
             Some(facts) if self.goes_on(facts) => {
                 if let Some(question) = self.asked.last_mut() {
@@ -88,9 +243,7 @@ impl Questions {
         }
     }
 
-    /// Take off the questions whose calls `facts` says have been answered, and
-    /// return when the last of them was.
-    pub fn answer(&mut self, facts: &TurnFacts) -> Option<Timestamp> {
+    fn answer(&mut self, facts: &TurnFacts) -> Option<Timestamp> {
         if !self.goes_on(facts) {
             self.start_over(facts);
             return None;

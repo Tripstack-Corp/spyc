@@ -86,7 +86,9 @@ one that fails on its first request turns the tab from `waiting` to `blocked`.
 
 Semantically reported `blocked` is **latched**: it stays red until you settle the prompt in that pane —
 **Enter** to answer it, **Esc** or **`^c`** to dismiss it — or the agent files a
-newer report. No timer or stray output bounces it off. The dismissal keys count
+newer report. In a Claude Code tab each question waits by itself: a key ends the
+one in front, and what the main agent does next ends its own, not a subagent's
+([below](#each-question-waits-by-itself)). No timer or stray output bounces it off. The dismissal keys count
 because no hook reports one: Claude Code ends a declined turn as a user
 interrupt, and `Stop` doesn't fire on an interrupt, so by the hooks alone the
 keystroke is the only signal spyc gets.
@@ -103,25 +105,29 @@ mends the dot by it (`src/agent/turn_facts.rs`):
 |---|---|
 | a turn began that no hook has named (`turnPromptId`) | `done`, `idle` or `waiting` turns to `working`: a queued prompt's turn. Its `Stop` hook ends it, or the file's `turn_duration` |
 | the turn was interrupted | `working` turns to `idle`, though spyc saw no key |
-| the call a question is about started, ended or was refused | that question is off. With the last one `blocked` turns to `working` |
+| the call a question is about started, ended or was refused | that question is off. With the last one `blocked` turns to `working`, or to what the main agent said since |
+| a subagent that asked has finished | its questions are off, in the same way |
 | the turn was interrupted, as when a tool is refused with no reason given | the questions of every call this file has are off. With the last one `blocked` turns to `idle` |
 
 **Each question is tied to its own call.** A question's hook names no call, but
-it has the call's tool and input, and so has the call's line in the file. The
+it has the call's tool and input, and so has the call's line in the file. A
+subagent has a file of its own beside the session's, which spyc follows too. Its
+hook names it (`agent_id`), so its question is held against that file alone. The
 reporter sends spyc a hash of the two, never the command, and spyc makes the same
 hash of each call it reads (`src/agent/call_hash.rs`). So another call takes no
-question off, nor does a number: **pressing one changes nothing by itself**,
-since it may be typed into a text the question takes. **Enter**, **Esc** and
-**`^c`** settle the dot at once, as above. A question of the agent's own
+question off, though another agent's does the very same, nor does a number:
+**pressing one changes nothing by itself**, since it may be typed into a text the
+question takes. **Enter**, **Esc** and **`^c`** settle the question in front at
+once, as above. A question of the agent's own
 (`AskUserQuestion`, a plan) needs its result: its call may start as it is
 shown.
 
 **Calls that do the same can't be told apart**, so while one of them hasn't
 started, one question about them stays open, whichever it is about.
 
-**A question that is tied to no call stays red until the next hook that isn't a
-question, or one of those three keys.** That is every question of a subagent,
-whose calls are in a file of its own; one whose hook sent no hash, from an older
+**A question that is tied to no call stays red until the main agent's next hook
+that isn't a question, or one of those three keys.** That is every question of a
+subagent whose hook doesn't name it; one whose hook sent no hash, from an older
 `spyc`; one whose call is over 256 KB, a longer line than spyc reads; and one
 whose call had started before the file was first read or when it was replaced, or
 came before the last 32 calls.
@@ -129,13 +135,14 @@ came before the last 32 calls.
 A turn is matched by its prompt's id, which the hooks carry too; no time is
 compared. What can't be placed leaves the dot as it was. It can still be wrong:
 
-- **Red while the agent works:** until the file's line is read; after the answer
-  to a question tied to no call, a subagent's above all.
-- **Not red while the agent waits:** a subagent asks about a call, and the main
-  agent makes one with the same tool and input. The same for a call of the main
-  agent's own that needed no approval, when its lines are read after the question
-  was asked and before those of the call asked about. Enter in
-  a question's text, or at the first of two questions, as before.
+- **Red while the agent works:** until the file's line is read, which for a
+  subagent's call may be its result alone; after the answer to a question tied to
+  no call; at a second question, answered by its number with the strip off.
+- **Not red while the agent waits:** a call of an agent's own that needed no
+  approval does what the one it asks about does, and its lines are read after the
+  question was asked and before those of that call. The main agent's does the
+  same as a subagent's whose hook doesn't name it. Enter typed into a question's
+  text, before its last answer.
 - **Done while a queued turn works:** until the file's line is read.
 - **Working after the end:** a queued turn whose `Stop` hook didn't run, until the
   file's own end of the turn; and a resumed conversation whose last turn was cut
@@ -148,6 +155,32 @@ session whose file isn't there yet when a hook reports, until the next report; a
 remote tab; another agent; and, for its turns, a Claude Code whose hooks name no
 `prompt_id`. There a tool allowed or refused by its number stays red until the
 next hook, and a queued prompt's turn reads `done`.
+
+#### Each question waits by itself
+
+The main agent and its subagents each keep their own questions, and the dot is
+red while any of them waits. The main agent may stop, be prompted or be woken
+meanwhile: what it says is kept, and shows once the last question is over. A
+question of the main agent's own ends with its next hook that isn't one. A
+subagent's ends with the first of these:
+
+- its call started or ended, by its file, while the strip follows it
+- the subagent finished, by its file, while the strip follows it
+- a `Stop` of the main agent whose list of background work leaves it out, or has
+  no list. This needs no strip, and every subagent that ends wakes the main agent
+  to a turn that has a `Stop`
+- **Enter**, **Esc** or **`^c`**, when it is in front: the first asked. **Esc** or
+  **`^c`** at a question of the main agent's own ends its turn, and so all of its
+  own
+- the main agent's next hook, or the next of those three keys, when something was
+  typed into the tab since it was asked and no file is there to say whether that
+  answered it
+- the program ends
+
+So a question answered where spyc sees neither a key nor the file, by the mouse
+with the strip off, say, is red until its subagent ends, or you press Enter. A
+hook that names no agent is taken for the main agent's, so with an older Claude
+Code any question ends with the next hook.
 
 `:why-status` names the source as `session file` and says how long after the
 line's own time it was read.
@@ -271,7 +304,7 @@ in `/hooks`; spyc neither approves them nor edits trust records. See the
 `:activity dump` also retains up to eight bounded hook-event summaries per
 pane, oldest first, after status expiry or dismissal. A restart clears them.
 The reporter forwards only event/tool names, notification subtype and available
-turn/prompt/call ids; it excludes arguments, prompts, response text and tool output.
+turn/prompt/call/subagent ids; it excludes arguments, prompts, response text and tool output.
 A question's report also has the hash of its call, which spyc keeps in memory
 while the question is open: no dump, trace or saved file has it, since a short
 command can be guessed from its hash.

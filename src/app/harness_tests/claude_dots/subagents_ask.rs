@@ -126,13 +126,19 @@ fn enter_at_the_first_of_two_questions_leaves_the_second() {
         assert_eq!(desk.file_to(0, STARTED), Blocked, "that was the first");
         assert_ne!(desk.press(KeyCode::Enter), Blocked);
     });
-    // The main agent's own two, and a dismissal.
+    // The main agent's own two. A dismissal ends its turn, and so both.
     on("approval", |desk| {
         desk.hook(0, 0);
         desk.hook(0, 1);
         let other = desk.tapes[0].hooks[1].replace(INPUT, r#"{"command":"make"}"#);
         assert_eq!(desk.hook_line(0, &other), Blocked);
-        assert_eq!(desk.press(KeyCode::Esc), Blocked);
+        assert_eq!(desk.press(KeyCode::Enter), Blocked);
+        assert_ne!(desk.press(KeyCode::Enter), Blocked);
+        desk.hook(0, 3);
+        desk.hook(0, 1);
+        assert_eq!(desk.hook_line(0, &other), Blocked);
+        assert_eq!(asks(desk, "a1", r#"{"command":"make"}"#), Blocked);
+        assert_eq!(desk.press(KeyCode::Esc), Blocked, "the subagent's");
         assert_ne!(desk.press(KeyCode::Esc), Blocked);
     });
 }
@@ -210,6 +216,14 @@ fn a_question_ends_with_its_subagent() {
         assert_eq!(asks(desk, "a2", INPUT), Blocked);
         assert_eq!(stops(desk, &["a2"]), Blocked);
         assert_eq!(stops(desk, &[]), Done);
+    });
+    // A `Stop` with no list, an older Claude Code's.
+    on("approval", |desk| {
+        desk.hook(0, 0);
+        assert_eq!(asks(desk, "a1", INPUT), Blocked);
+        let stop = desk.tapes[0].hooks[2].replace("\"background_tasks\"", "\"tasks\"");
+        assert_ne!(stop, desk.tapes[0].hooks[2]);
+        assert_eq!(desk.hook_line(0, &stop), Done);
     });
     // One that had finished and was sent more may ask again.
     on("approval", |desk| {

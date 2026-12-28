@@ -269,9 +269,11 @@ mod tests {
             background_tasks: tasks,
             background_shells: None,
             background_helpers: None,
+            helper_ids: None,
             session_crons: crons,
             error: None,
             detail: None,
+            agent_id: None,
             call: None,
         }
     }

@@ -380,6 +380,9 @@ pub(super) fn clear_blocked_for_input(
 ) {
     let leaves_insert = super::esc_guard::follow_prompt(info, input);
     if !input.settles_prompt() {
+        if !matches!(input, PaneInput::KeyRelease(_)) {
+            info.questions.typed();
+        }
         return;
     }
     // The user has seen the tab and answered it: the program's blocked, done
@@ -410,7 +413,13 @@ pub(super) fn clear_blocked_for_input(
     }
     let blocked = |status| status == crate::pane::AgentActivity::Blocked;
     if !question_waiting && reported(info, crate::pane::AgentActivity::Blocked) {
-        info.reported = None;
+        // Only Claude Code's hooks tell its questions apart.
+        if info.agent().kind() == crate::state::sessions::AgentKind::Claude {
+            info.questions.settle_front(input.interrupts_agent());
+        } else {
+            info.questions.settle();
+        }
+        info.after_a_question();
         // Retire the same ordinary latch in the correlation model. Otherwise a
         // later question completion would inherit an already answered approval.
         if let Some(recovery) = recovery {

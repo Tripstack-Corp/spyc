@@ -16,18 +16,37 @@
 
 mod questions;
 
-pub use questions::Questions;
+pub use questions::{Asking, Questions};
 
 use std::collections::VecDeque;
 
 use jiff::Timestamp;
 
 use crate::agent::call_hash::CallHash;
+use crate::agent::claude_metrics::subagents::Subagent;
 use crate::agent::status_hook::asks_itself;
 use crate::pane::{AgentActivity, ReportedStatus};
 
 /// The most calls kept, the latest to begin.
 const MAX_CALLS: usize = 32;
+
+/// What has been read of a followed session.
+#[derive(Clone, Copy)]
+pub struct Followed<'a> {
+    /// Its main agent's file.
+    pub main: &'a TurnFacts,
+    pub subagents: &'a [Subagent],
+}
+
+impl<'a> Followed<'a> {
+    fn calls_of(self, agent: Option<&str>) -> Option<&'a TurnFacts> {
+        let Some(agent) = agent else {
+            return Some(self.main);
+        };
+        let found = self.subagents.iter().find(|sub| sub.id == agent);
+        found.map(|sub| &sub.calls)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnState {

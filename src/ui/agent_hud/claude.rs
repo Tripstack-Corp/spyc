@@ -440,6 +440,8 @@ mod tests {
     fn an_ended_subagent_leaves_the_row_a_minute_after_by_the_strips_clock() {
         use crate::agent::claude_metrics::subagents::Subagent;
         let agent = |kind: &str, ended: Option<Timestamp>| Subagent {
+            id: kind.to_owned(),
+            calls: crate::agent::turn_facts::TurnFacts::default(),
             agent_type: Some(kind.to_owned()),
             call: None,
             tool: None,
