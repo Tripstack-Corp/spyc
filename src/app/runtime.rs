@@ -438,6 +438,11 @@ pub(super) struct Runtime {
     /// The branch and worktree of each agent on the board in view, landed with
     /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
     pub(super) board_places: super::agent_board::places::Places,
+    /// The hosts whose connection the user ended, and what stopped that, if
+    /// anything did. Woken by `Wake::Remote`; `apply_remote_ends` drains it.
+    pub(super) remote_ended: Landing<(String, Option<String>)>,
+    /// The remote hosts added in spyc, as last read (`state::remote_hosts`).
+    pub(super) remote_added: crate::state::remote_hosts::Added,
     /// What each scope claim covers and where each open column is
     /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
     /// `apply_claim_looks`.
@@ -681,6 +686,8 @@ impl Runtime {
             cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             board_places: super::agent_board::places::Places::default(),
+            remote_ended: Landing::default(),
+            remote_added: crate::state::remote_hosts::Added::new(),
             claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),

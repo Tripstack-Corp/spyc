@@ -312,6 +312,7 @@ impl Action {
                 | ProjectAction::Close
                 | ProjectAction::List
                 | ProjectAction::Board
+                | ProjectAction::Hosts
                 | ProjectAction::Last
                 | ProjectAction::Next
                 | ProjectAction::Prev

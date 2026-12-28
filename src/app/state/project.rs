@@ -54,6 +54,8 @@ pub struct Project {
     pub config_key: Option<(PathBuf, PathBuf)>,
     /// What `:setenv` set here, for every program the project starts.
     pub env: crate::envset::ProjectEnv,
+    /// The remote hosts on its list (`app::remote_hosts`), by name.
+    pub remote_hosts: Vec<String>,
 }
 
 impl Project {
@@ -87,6 +89,7 @@ impl Project {
             deferred_tabs: Vec::new(),
             config_key: None,
             env: crate::envset::ProjectEnv::default(),
+            remote_hosts: Vec::new(),
         }
     }
 

@@ -63,6 +63,30 @@ fn an_unknown_hud_mode_reads_as_none_and_the_session_loads() {
     assert_eq!(session.projects[0].agent_hud, None);
 }
 
+/// A project's remote hosts are read back, less any that names none. A session
+/// without them has none, one with something else there still loads, and a 3.0
+/// spyc reads the project they are saved in.
+#[test]
+fn a_projects_remote_hosts_cost_no_session() {
+    let hosts = |file: &Value| {
+        the_session(file, "its remote hosts").projects[0]
+            .remote_hosts
+            .clone()
+    };
+    let mut file = saved();
+    assert!(file["projects"][0].get("remote_hosts").is_none());
+    assert!(hosts(&file).is_empty());
+    file["projects"][0]["remote_hosts"] = json!(["box", 3, "a b", "", "gpu"]);
+    assert_eq!(hosts(&file), ["box", "gpu"]);
+    let old: super::frozen_v3::SavedProject =
+        serde_json::from_value(file["projects"][0].clone()).expect("a 3.0 spyc reads it");
+    assert_eq!(old.tabs.len(), 1);
+    for odd in [json!("box"), json!({"box": 1}), json!(null)] {
+        file["projects"][0]["remote_hosts"] = odd;
+        assert!(hosts(&file).is_empty());
+    }
+}
+
 /// The same in a version 1 session, whose one project is flat.
 #[test]
 fn an_unknown_hud_mode_in_a_version_1_session_reads_as_none() {
@@ -455,6 +479,10 @@ const NOT_SOCKETS: &[(&str, &str)] = &[
     ("SavedProject.home", "the project's `PROJECT_HOME`"),
     ("SavedProject.label", "the project's label"),
     ("SavedProject.left_cwd", "column `a`'s directory"),
+    (
+        "SavedProject.remote_hosts",
+        "the names of the hosts on the project's list",
+    ),
     (
         "SavedProject.start_dir",
         "the directory the project opened in",
@@ -953,6 +981,8 @@ const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[
     ("SavedRemote.host", Same, 3),
     ("SavedRemote.instance", Same, 3),
     ("SavedRemote.socket", Same, 3),
+    // The hosts `Space h` lists as the project's: nothing starts by them.
+    ("SavedProject.remote_hosts", Same, 3),
 ];
 
 /// An unknown field is dropped (#1438, #1449), so each field of each struct a

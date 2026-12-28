@@ -185,10 +185,13 @@ fn a_host_is_added_from_the_picker() {
         let shown = picker(t).join("\n");
         assert!(shown.contains("a adds one"), "{shown}");
         press(t, KeyCode::Char('a'));
-        let Mode::Prompting(prompt) = &mut t.app.state.mode else {
-            panic!("a asked nothing");
-        };
-        prompt.buffer = "box me@box.example".into();
+        assert!(
+            matches!(t.app.state.mode, Mode::Prompting(_)),
+            "a asked nothing"
+        );
+        for c in "box me@box.example".chars() {
+            press(t, KeyCode::Char(c));
+        }
         press(t, KeyCode::Enter);
         let shown = lines(&t.app).expect("the picker stays");
         assert_eq!(names(&under(&shown, PROJECTS)), ["box"]);

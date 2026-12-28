@@ -85,9 +85,14 @@ impl App {
                         }
                     } else if matches!(
                         view.picker,
-                        Some(PickerKind::Worktrees | PickerKind::Projects | PickerKind::Agents)
+                        Some(
+                            PickerKind::Worktrees
+                                | PickerKind::Projects
+                                | PickerKind::Agents
+                                | PickerKind::Hosts
+                        )
                     ) {
-                        // Worktree, project or agent list: land the highlighted
+                        // Worktree, project, agent or host list: land the highlighted
                         // cursor on the search match so Enter then goes there.
                         if let Some(line) = view.current_match_line() {
                             view.picker_cursor = Some(line);

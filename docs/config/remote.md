@@ -27,6 +27,17 @@ Only your own config files may name a host. A repository's `.spycrc.toml` with a
 `[remote.hosts]` has it ignored, and one whose startup tab has a `host` has its
 startup tabs ignored, each with a warning.
 
+## Hosts added in spyc
+
+You can also add a host without a config file: press `a` in [`Space
+h`](../features/pane.md#your-hosts-space-h), or type
+`:remote add staging me@staging.example`. The second word is what `ssh` is given, held to
+the same rules as an alias here.
+
+spyc keeps these hosts in a file of its own, `~/.local/state/spyc/remote_hosts.json`, for
+every session and project. It never writes your `.spycrc.toml`. If both name a host,
+`.spycrc.toml` wins. A host added this way has no `map`.
+
 ## Files an agent there may read: `map`
 
 An agent in a tab on the host can use some of [spyc's

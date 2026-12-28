@@ -55,15 +55,17 @@ impl App {
     /// Open a tab running `command` on `host`, in `cwd` there, else in the
     /// home directory there. Whether one opened.
     pub(super) fn open_remote_tab(&mut self, host: &str, command: &str, cwd: Option<&str>) -> bool {
-        if !self.knows_host(host) {
-            self.state
-                .flash_error(format!("remote: no host named {host} in [remote.hosts]"));
+        if !self.knows_host(host, true) {
+            self.no_such_host(host);
             return false;
         }
         let mut info = TabInfo::new(command, Path::new(""));
         info.relabel(&label_of(command, host));
         info.far = Some(self.far_tab(FarTab::new(&info.id, host, cwd)));
         let opened = self.open_far(info, Why::New, TabSlot::Append);
+        if opened {
+            self.lists_host(host);
+        }
         // Before the program runs there: a spyc killed ahead of its next
         // save would leave nothing here that names the tab.
         if opened && self.state.session_id.is_some() {
@@ -77,20 +79,25 @@ impl App {
         far.with_tools(self.runtime.mcp.far_tools.clone())
     }
 
-    /// Whether the active project's configuration names `host`: the way there
-    /// is then noted for whatever reaches it, which the user has just asked
-    /// for, so tabs that wait for the host have it tried at once.
-    fn knows_host(&self, host: &str) -> bool {
-        let hosts = &self.state.active_project().config.remote.hosts;
-        let Some(alias) = hosts.get(host) else {
+    /// Whether spyc knows `host` ([`Self::alias_of`]): the way there is then
+    /// noted for whatever reaches it, and tabs that wait for the host have it
+    /// tried at once. One the user disconnected is connected again only when
+    /// they have `asked` for it.
+    fn knows_host(&self, host: &str, asked: bool) -> bool {
+        let Some(alias) = self.alias_of(host) else {
             return false;
         };
-        crate::remote::ssh::hosts().hurry(host);
+        let hosts = crate::remote::ssh::hosts();
+        if asked {
+            hosts.ask_for(host);
+        } else {
+            hosts.hurry(host);
+        }
         #[cfg(test)]
-        if crate::remote::ssh::hosts().has_way(host) {
+        if hosts.has_way(host) {
             return true;
         }
-        crate::remote::ssh::hosts().note_way(host, crate::remote::Way::system(alias));
+        hosts.note_way(host, crate::remote::Way::system(&alias));
         true
     }
 
@@ -153,7 +160,7 @@ impl App {
         info.when_started = vec![(said, true)];
         info.far = Some(far.pass_on());
         // A host no longer in the configuration is said by the start.
-        self.knows_host(&host);
+        self.knows_host(&host, true);
         self.open_far(info, Why::Again, TabSlot::Replace(idx));
         self.prune_orphaned_pager_streams();
         true
@@ -171,8 +178,8 @@ impl App {
         // `ssh` would ask for something there, so the tab waits for this key.
         if pane.starting() && crate::remote::ssh::hosts().waits_for_user(&far.host) {
             let host = far.host.clone();
-            if !self.knows_host(&host) {
-                crate::remote::ssh::hosts().hurry(&host);
+            if !self.knows_host(&host, true) {
+                crate::remote::ssh::hosts().ask_for(&host);
             }
             self.state.flash_info(format!("trying {host} again"));
             return Some(true);
@@ -388,7 +395,7 @@ impl App {
             (false, true) => Why::OnlyBack,
             (false, false) => Why::Restored,
         };
-        self.knows_host(&saved.host);
+        self.knows_host(&saved.host, false);
         self.open_far(info, why, TabSlot::Append)
     }
 

@@ -253,6 +253,7 @@ impl App {
             active_tab,
             agent_hud: project.pane.agent_hud.choice,
             env: project.env.saved(),
+            remote_hosts: project.remote_hosts.clone(),
         };
         let reads = draft::ProjectReads {
             tabs: tab_reads,

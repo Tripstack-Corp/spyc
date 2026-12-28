@@ -150,7 +150,7 @@ See [Archives](docs/features/archives.md).
 
 You can have several projects open, each with its own columns and tabs. `Space n` opens one,
 `Space x` closes it, and `Space j` lists them and those you closed. `Space b` lists every
-project's agents. From the pane, press `^a` before `Space`.
+project's agents, and `Space h` its remote hosts. From the pane, press `^a` before `Space`.
 
 spyc saves your session as you go. Quit with `Q` twice, and `spyc -r` later brings back the
 projects, tabs and conversations. `^d` detaches: spyc runs on without your terminal, and

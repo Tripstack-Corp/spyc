@@ -143,6 +143,10 @@ pub enum Deadline {
     /// once a minute. Armed only while the board is in view, so a closed one
     /// costs nothing. PRE-recv (`settle_agent_board`).
     AgentBoard,
+    /// The remote hosts picker: wake to look at its hosts again, at most once a
+    /// second. Armed only while it is in view and a host on it is connected, or on
+    /// its way to be. PRE-recv (`settle_remote_hosts`).
+    RemoteHosts,
 }
 
 /// Run()-local deadline scheduler. **Advisory** — it only computes the

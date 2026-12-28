@@ -102,6 +102,7 @@ impl App {
             PromptKind::JarlessFallback => Self::handle_jarless_fallback_key,
             PromptKind::OlderUpgrade => Self::handle_older_upgrade_key,
             PromptKind::TakeSession => Self::handle_take_session_key,
+            PromptKind::DisconnectHost(_) => Self::handle_disconnect_host_key,
             PromptKind::StartHeld { .. } => Self::handle_start_held_key,
             PromptKind::OrphanJars => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard { .. } => Self::handle_orphan_jars_discard_key,

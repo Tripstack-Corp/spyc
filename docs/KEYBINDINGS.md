@@ -350,7 +350,10 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 | `:make [target…]` | Run Makefile targets from this directory, each word its own argument (`:make check V=1`). Alone, open the make menu |
 | `:exec` | Run the program under the cursor and show its output in the pager |
 | `:setenv [-p] NAME=VALUE` / `:unsetenv NAME` | Set an environment variable for this project, or take one back. `-p` keeps it, as plain text, so not for a secret |
-| `:remote connect <host>` | Connect to a host named in `[remote.hosts]`, and put this spyc there if it isn't. A message says how it went |
+| `:remote connect <host>` | Connect to a remote host, and put this spyc there if it isn't. A message says how it went |
+| `:remote disconnect <host>` | End the connection. The tabs there stay and their programs run on. Asks first when there are any |
+| `:remote add <host> [ssh alias]` / `:remote remove <host>` | Put a host on this project's list, or take it off. With an alias, a host your configuration doesn't name |
+| `:remote list` | This project's remote hosts and the others, as `Space h` shows them |
 | `:tab @<host> [command]` | Open a tab whose program runs on that host, in your home directory there. Without a command, your shell |
 | `:` | Type one of spyc's own commands. They are in the tables of this page |
 
@@ -457,6 +460,7 @@ lists its keys.
 | `Space ]` / `Space [` | Next / previous project; goes round at the end |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: first the one that waits longest, then one that failed, then one that finished and you haven't seen. Again, for the next |
 | `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
+| `Space h` | The remote hosts, this project's first (`j`/`k` move, `t` opens a shell tab there, `c` connects, `D` disconnects, `a` adds a host, `x` takes one off the list, `/` searches, `q` closes) |
 | `:order [N]` | Move this project to place N. Alone, show the order |
 
 ### Project home

@@ -271,9 +271,9 @@ pub enum Wake {
     /// `pane_info` flight. Payloadless, same shape as `Makefile`;
     /// `apply_pane_info_reads` drains it in the pre-recv scan.
     PaneInfo,
-    /// A remote host's connect (`Effect::RemoteConnect`) landed on
-    /// the asking project's `remote_results`. Payloadless, as `Makefile`;
-    /// `apply_remote_outcomes` drains every project's in the pre-recv scan.
+    /// A remote host's connect or disconnect (`Effect::Remote`) landed on
+    /// the asking project's `remote_results` or on `runtime.remote_ended`;
+    /// `apply_remote_outcomes` and `apply_remote_ends` drain them.
     Remote,
     /// An off-thread inventory op (`Effect::Inventory`) finished.
     Inventory,
