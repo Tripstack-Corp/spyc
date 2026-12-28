@@ -91,8 +91,8 @@ fn only_an_answer_in(view: View) {
         answer(on, KeyCode::Char('n'));
         assert_eq!(on.said(), "nothing copied");
         let has = |on: &Loop| {
-            let state = &on.app.state;
-            (state.inventory.len(), state.graveyard.len())
+            let buried = Graveyard::load().entries.len();
+            (on.app.state.inventory.len(), buried)
         };
         let (after_a_no, had) = (drawn(&mut on.app), has(on));
         let is_yes = |key: &KeyEvent| {
@@ -155,7 +155,7 @@ fn a_key_typed_on_takes_nothing_away() {
                     && on.said() == "nothing copied"
                     && !half_purged
                     && on.app.state.inventory.len() == 1
-                    && on.app.state.graveyard.len() == 1
+                    && Graveyard::load().entries.len() == 1
                     && all_in(&on.here) == had;
                 if !stays {
                     does_more.push((view, key, on.said().to_owned()));
