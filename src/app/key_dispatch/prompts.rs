@@ -507,6 +507,56 @@ mod tests {
         );
     }
 
+    fn arrow(app: &mut App, code: KeyCode) {
+        app.handle_vi_prompt_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn typed(app: &App) -> String {
+        match &app.state.mode {
+            Mode::Prompting(p) => p.buffer.clone(),
+            Mode::Normal => panic!("the prompt closed"),
+        }
+    }
+
+    /// `Down` with nothing newer to go to (#2783), in each prompt with a history: at
+    /// first, and again once `Up` and `Down` have brought back what was typed.
+    #[test]
+    fn down_keeps_what_is_typed() {
+        for kind in [
+            PromptKind::ShellCmdCaptured,
+            PromptKind::ShellCmd,
+            PromptKind::Command,
+        ] {
+            let mut app = shell_prompt_app(kind);
+            app.history_for_prompt().push("older");
+            app.handle_vi_prompt_key(key('a'));
+            arrow(&mut app, KeyCode::Down);
+            assert_eq!(typed(&app), "a");
+            arrow(&mut app, KeyCode::Up);
+            assert_eq!(typed(&app), "older");
+            arrow(&mut app, KeyCode::Down);
+            assert_eq!(typed(&app), "a");
+            app.handle_vi_prompt_key(key('b'));
+            arrow(&mut app, KeyCode::Down);
+            assert_eq!(typed(&app), "ab");
+        }
+    }
+
+    /// A prompt left for its history's list while it showed an older line: the next
+    /// prompt starts at its own text.
+    #[test]
+    fn down_keeps_what_is_typed_after_a_prompt_left_for_its_list() {
+        let mut app = shell_prompt_app(PromptKind::ShellCmdCaptured);
+        app.state.history.push("older");
+        arrow(&mut app, KeyCode::Up);
+        esc_space(&mut app);
+        assert!(matches!(app.state.mode, Mode::Normal), "premise");
+        app.state.mode = Mode::Prompting(Prompt::shell(PromptKind::ShellCmdCaptured, "!"));
+        app.handle_vi_prompt_key(key('a'));
+        arrow(&mut app, KeyCode::Down);
+        assert_eq!(typed(&app), "a");
+    }
+
     fn esc_space(app: &mut App) {
         app.handle_vi_prompt_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         app.handle_vi_prompt_key(key(' '));
