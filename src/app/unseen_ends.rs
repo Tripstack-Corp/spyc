@@ -174,6 +174,27 @@ impl App {
         self.runtime.orphan_jars.shown_after = None;
     }
 
+    /// A frame was written to the terminal, after which the reader had sent
+    /// `inputs_seen`. A question that waits to be drawn, or a pop-up about jars
+    /// no spyc owns (`orphan_jars`), is answered only by input sent after the
+    /// first frame that showed it. A frame below the size floor shows none.
+    pub(super) fn note_frame_drawn(&mut self, inputs_seen: u64) {
+        if self.frame_too_small() {
+            return;
+        }
+        let Mode::Prompting(p) = &mut self.state.mode else {
+            return;
+        };
+        p.answered_by.note_drawn(inputs_seen);
+        if matches!(
+            p.kind,
+            PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
+        ) {
+            let shown_after = &mut self.runtime.orphan_jars.shown_after;
+            shown_after.get_or_insert(inputs_seen);
+        }
+    }
+
     /// Let the question that replaces files take what is typed from now on, if the user's
     /// hands were still. Otherwise wake the loop when they may have been.
     pub(super) fn settle_question_waits(&mut self, now: Instant, ctx: &mut RunCtx) {
