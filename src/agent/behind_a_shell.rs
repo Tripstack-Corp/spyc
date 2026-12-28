@@ -885,6 +885,39 @@ mod tests {
         }
     }
 
+    /// An agent in a group reads what the group is given.
+    #[test]
+    fn an_agent_in_a_group_that_reads_a_file_is_given_a_prompt() {
+        let missed: Vec<_> = [
+            "(cd api && claude) < notes",
+            "(cd api && claude; true) < notes",
+            "((cd api && claude) ) < notes",
+            "(cd api && claude) <<< 'fix it'",
+            "(cd api && claude) <<EOF\nfix it\nEOF",
+            "{ claude; } < notes",
+            "{ cd api; claude; } 2> log < notes",
+            "if true; then claude; fi < notes",
+            "while true; do claude; done < notes",
+            "sh -c '(cd api && claude) < notes'",
+        ]
+        .into_iter()
+        .filter(|command| !gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        let held: Vec<_> = [
+            "(cd api && claude) > log",
+            "{ claude; } 2> log",
+            "{ sort; } < notes; claude",
+            "(cd api && sort) < notes; claude",
+            "while read -r x; do echo \"$x\"; done < notes; claude",
+            "sort < notes; (cd api && claude)",
+        ]
+        .into_iter()
+        .filter(|command| gives_an_agent_a_prompt(command))
+        .collect();
+        assert!(held.is_empty(), "{held:#?}");
+    }
+
     /// `-lc` and `-uc` take code as `-c` does.
     #[test]
     fn code_after_a_bundled_option_holds_nothing() {
