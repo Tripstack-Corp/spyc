@@ -473,7 +473,9 @@ impl App {
                 Stands {
                     state: before.map_or(State::Connecting, |r| r.state.clone()),
                     system: before.map_or_else(String::new, |r| r.system.clone()),
-                    address: before.map(|r| r.address.clone()),
+                    address: before
+                        .map(|r| r.address.clone())
+                        .filter(|at| !at.is_empty()),
                     next: Some(now + LOOK_AGAIN),
                 }
             });
