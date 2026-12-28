@@ -225,6 +225,13 @@ mod tests {
             assert!(!line.contains("spyc-launch"), "{line}");
             assert!(line.starts_with(&format!("SAGE  {name}  pid ")), "{line}");
         }
+        // A spyc of before 3.1 told its jar the setting the command opens with.
+        let line = said(&[
+            ("label", "KEY=hunter2;"),
+            ("command", "KEY=hunter2; cat"),
+            ("is", "pane"),
+        ]);
+        assert!(line.starts_with("SAGE  KEY=… (pane"), "{line}");
         let long = "x".repeat(200);
         let line = said(&[("label", long.as_str()), ("is", "pane")]);
         assert!(!line.contains(&"x".repeat(61)), "{line}");

@@ -114,8 +114,10 @@ mod guard_tests {
     /// user meant to keep in memory must not be in it (#1434): a tab's command
     /// goes through `crate::shell::assignments::without_values`, and `:setenv`
     /// names the variable without its value. What is typed at `:` may be such a
-    /// command with its `!` forgotten. The scan reads each call whole, across
-    /// rustfmt's line breaks.
+    /// command with its `!` forgotten, or have one where an argument belongs: a
+    /// function handed it (`TYPED`) names no part of it raw. The scan reads each
+    /// call whole, across rustfmt's line breaks; it doesn't see what a message
+    /// put together before the call holds.
     #[test]
     fn no_command_or_setenv_value_is_noted_raw() {
         const CALLS: &[&str] = &[
@@ -125,25 +127,50 @@ mod guard_tests {
             "note_error(",
             ".note(EventKind::",
         ];
-        // Split so this guard's own source can't match its needles.
-        let needles = [
-            format!("{}{}", "{c", "md"),
-            format!("{}{}", "{com", "mand"),
-            format!("{}{}", "{in", "put"),
-            format!("{}{}", "={val", "ue"),
+        // Names a message never gives raw, wherever it is made.
+        const COMMANDS: &[&str] = &["cmd", "command", "input", "args"];
+        // The parameters typed text comes in as, and what a function handed it
+        // calls a part of it.
+        const TYPED: &[&str] = &[
+            "args", "arg", "input", "n", "name", "named", "typed", "rest",
         ];
-        // `{cmd}` here is a `:` command's own name, never a shell command.
-        const ALLOW: &[(&str, &str)] = &[("commands.rs", "expected task id")];
+        const PARTS: &[&str] = &["arg", "n", "name", "named", "other", "typed", "rest", "key"];
+        // A name that is no typed text or is shown on purpose: its file, the
+        // name and a piece of the message.
+        const ALLOW: &[(&str, &str, &str)] = &[
+            // A `:` command's own name, never a shell command.
+            ("commands.rs", "cmd", "expected task id"),
+        ];
+        // `{name}` and `{name:?}`, put together here so that this guard's own
+        // source holds neither.
+        let shows = |span: &str, name: &str| {
+            ['}', ':']
+                .iter()
+                .any(|end| span.contains(&format!("{}{name}{end}", '{')))
+        };
+        // `{cmd_display}` is a command too, as is any name that starts as one.
+        let opens = |name: &str| format!("{}{name}", '{');
+        let value = format!("{}{}", "={val", "ue");
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let (mut calls, mut offenders) = (0usize, Vec::new());
+        let (mut calls, mut handed_calls, mut offenders) = (0usize, 0usize, Vec::new());
         scan_rs(&src, &mut |path, text| {
             let prod = crate::guard_support::production_half(text);
             let lines: Vec<&str> = prod.lines().collect();
+            let mut handed = false;
             for (i, line) in lines.iter().enumerate() {
+                if line.contains("fn ") {
+                    let ends = |l: &&str| l.trim_end().ends_with(['{', ';', '}']);
+                    let last = lines[i..].iter().position(ends).unwrap_or(0);
+                    let signature = lines[i..=i + last].join(" ");
+                    handed = TYPED
+                        .iter()
+                        .any(|t| signature.contains(&format!("{t}: &str")));
+                }
                 if !CALLS.iter().any(|c| line.contains(c)) || line.contains("fn ") {
                     continue;
                 }
                 calls += 1;
+                handed_calls += usize::from(handed);
                 let mut depth = 0i32;
                 let mut span = String::new();
                 for next in &lines[i..] {
@@ -154,26 +181,43 @@ mod guard_tests {
                         break;
                     }
                 }
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-                if needles.iter().any(|n| span.contains(n.as_str()))
-                    && !ALLOW.iter().any(|(f, s)| name == *f && span.contains(s))
-                {
+                let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+                let raw = |name: &&&str| {
+                    let allowed = |(f, n, piece): &(&str, &str, &str)| {
+                        file == *f && **name == *n && span.contains(piece)
+                    };
+                    (shows(&span, name) || COMMANDS.contains(name) && span.contains(&opens(name)))
+                        && !ALLOW.iter().any(allowed)
+                };
+                let parts = PARTS.iter().filter(|_| handed);
+                let mut named: Vec<&str> =
+                    COMMANDS.iter().chain(parts).filter(raw).copied().collect();
+                if span.contains(&value) {
+                    named.push("value");
+                }
+                let trimmed = |t: &&&str| span.contains(&format!("{t}.trim()"));
+                if !span.contains("without_values(") {
+                    named.extend(TYPED.iter().filter(|_| handed).filter(trimmed));
+                }
+                if !named.is_empty() {
                     offenders.push(format!(
-                        "{}:{}",
+                        "{}:{}: {}",
                         path.strip_prefix(&src).unwrap_or(path).display(),
-                        i + 1
+                        i + 1,
+                        named.join(", ")
                     ));
                 }
             }
         });
         assert!(
-            calls > 100,
-            "found only {calls} flash and note calls to check"
+            calls > 100 && handed_calls > 20,
+            "found only {calls} flash and note calls to check, {handed_calls} of them in \
+             functions handed typed text"
         );
         assert!(
             offenders.is_empty(),
-            "these flashes or notes write a command or a `:setenv` value to the \
-             event log; elide it (`without_values`, or name the variable alone):\n  {}",
+            "these flashes or notes write a command, what was typed or a `:setenv` value to \
+             the event log; elide it (`without_values`, or name the variable alone):\n  {}",
             offenders.join("\n  ")
         );
     }

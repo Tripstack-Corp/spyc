@@ -149,3 +149,93 @@ fn an_unknown_command_is_named_without_its_settings() {
         log(app);
     });
 }
+
+/// What spyc says of `typed` at `:`, the log checked to hold no value.
+fn said_of(typed: &str) -> String {
+    let mut said = String::new();
+    in_jars(|app| {
+        app.dispatch_command(typed);
+        said = app.flash_text().unwrap_or_default().to_string();
+        let noted = log(app);
+        assert!(noted.contains(&said), "{typed:?}: {noted:?}");
+    });
+    said
+}
+
+/// A command typed after a `:` command that takes something else.
+#[test]
+fn a_refused_argument_is_named_without_its_settings() {
+    for (typed, said) in [
+        ("fg", "fg: expected task id (got \"TOKEN=… claude\")"),
+        ("pause", "pause: expected task id (got \"TOKEN=… claude\")"),
+        (
+            "pane-to-task",
+            "pane-to-task: expected tab number (got \"TOKEN=… claude\")",
+        ),
+        (
+            "sort",
+            "unknown sort mode: TOKEN=… claude (name|size|mtime|ext|reverse)",
+        ),
+        ("mouse", "usage: :mouse on|off|auto  (got `TOKEN=… claude`)"),
+        (
+            "startup-tabs",
+            "usage: :startup-tabs [forget]  (got `TOKEN=… claude`)",
+        ),
+    ] {
+        assert_eq!(said_of(&format!("{typed} TOKEN=hunter2 claude")), said);
+    }
+    for typed in [
+        "activity TOKEN=hunter2 x",
+        "archive TOKEN=hunter2",
+        "attach TOKEN=hunter2",
+        "detach TOKEN=hunter2",
+        "detach project TOKEN=hunter2",
+        "detach tab TOKEN=hunter2",
+        "hooks TOKEN=hunter2 claude",
+        "lua TOKEN=hunter2",
+        "remote connect TOKEN=hunter2",
+        "skill TOKEN=hunter2",
+    ] {
+        said_of(typed);
+    }
+}
+
+/// `:unsetenv` takes a name alone, and says so where a value follows it.
+#[test]
+fn unsetenv_names_no_value() {
+    for typed in ["unsetenv TOKEN=hunter2", "unsetenv TOKEN hunter2"] {
+        assert_eq!(said_of(typed), "unsetenv: expected NAME, with no value");
+    }
+    let said = said_of("unsetenv TOKEN");
+    assert_eq!(said, "unsetenv: :setenv set no TOKEN in this project");
+}
+
+/// A mistyped `:setenv` takes the rest of the line for its value, as `:setenv`
+/// does.
+#[test]
+fn a_mistyped_setenv_is_named_up_to_its_variable() {
+    for (typed, said) in [
+        ("setnv TOKEN=hunter2", "setnv TOKEN"),
+        ("setnv TOKEN=my hunter2 pass", "setnv TOKEN"),
+        ("setnv TOKEN hunter2", "setnv TOKEN"),
+        ("setnv -p TOKEN my hunter2", "setnv -p TOKEN"),
+        ("SETENV TOKEN=my hunter2", "SETENV TOKEN"),
+        ("setenv\tTOKEN=my hunter2", "setenv TOKEN"),
+        ("unsetnv TOKEN hunter2", "unsetnv TOKEN"),
+        ("export TOKEN=my hunter2", "export TOKEN"),
+        ("nosuch some words", "nosuch some words"),
+    ] {
+        assert_eq!(said_of(typed), format!("unknown command: {said}"));
+    }
+}
+
+/// A `=` in a value typed after the name alone, as base64 ends in, doesn't make
+/// the value part of the name.
+#[test]
+fn a_setenv_with_no_equals_sign_after_its_name_is_refused() {
+    let expected = "setenv: expected NAME=VALUE";
+    for typed in ["setenv TOKEN hunter2==", "setenv -p TOKEN hunter2=="] {
+        assert_eq!(said_of(typed), expected);
+    }
+    assert_eq!(said_of("set TOKEN hunter2=="), "unknown setting: TOKEN");
+}

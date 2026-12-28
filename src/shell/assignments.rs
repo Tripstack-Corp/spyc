@@ -323,6 +323,7 @@ mod tests {
             ("A=1 make B=tok all", "A=… make B=… all"),
             ("curl https://x/?key=tok -s", "curl https://x/?key=… -s"),
             ("A=\"$(echo \"t k\")\" cat", "A=… cat"),
+            ("A=$'t k\\\\' B=x cat", "A=… B=… cat"),
             ("A=\"${B:-\"t k\"}\" cat", "A=… cat"),
             ("env A=\"`echo \"t k\"`\" cat", "env A=… cat"),
             ("env A=t\\ k cat", "env A=… cat"),
@@ -353,6 +354,7 @@ mod tests {
             ("cat <<E\nA=t k\nE", "cat <<E\nA=…"),
             ("cat <<E\nit's\nA=t k\nE", "cat <<E\nit's\nA=…"),
             ("A=$'x\\'y k' cat", "A=…"),
+            ("A=$'x\\\\\\'y k' cat", "A=…"),
             ("A=(t k) cat", "A=…"),
             ("A=$(case x in x) echo t k;; esac) cat", "A=…"),
         ] {

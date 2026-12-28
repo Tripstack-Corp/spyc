@@ -225,6 +225,9 @@ fn user_shell_invocation_for(
 }
 
 #[cfg(test)]
+mod exec_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::fork_lock::Fork;

@@ -440,6 +440,8 @@ mod tests {
         assert_eq!(history_entry("setenv FOO=tok"), "setenv FOO");
         assert_eq!(history_entry("setenv -p  FOO=a=b"), "setenv -p FOO");
         assert_eq!(history_entry("setenv FOO"), "setenv FOO");
+        assert_eq!(history_entry("setenv FOO tok"), "setenv FOO");
+        assert_eq!(history_entry("setenv -p FOO tok=="), "setenv -p FOO");
         for kept in [
             "setenvx FOO=1",
             "unsetenv FOO",
