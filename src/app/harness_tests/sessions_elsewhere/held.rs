@@ -541,6 +541,7 @@ fn only_a_command_spyc_built_is_saved_as_built() {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let mut app = App::test_app(dir.clone());
         app.apply(&Action::ResumePane).expect("apply ok");
+        assert_eq!(agent_argv(&dir, "claude"), ["--resume"], "not the stand-in");
         assert!(app.open_pane_tab_in("cat", &dir), "the typed tab opens");
         assert!(
             app.open_pane_tab_as("cat", &dir, None),
@@ -1553,6 +1554,7 @@ fn a_fork_and_a_hooks_restart_keep_the_mark_they_had() {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let mut app = App::test_app(dir.clone());
         app.apply(&Action::ResumePane).expect("apply ok");
+        assert_eq!(agent_argv(&dir, "claude"), ["--resume"], "not the stand-in");
         assert!(app.open_pane_tab_in("cat", &dir), "the typed tab opens");
         super::super::jar_start::tabs(&mut app).switch_to(1);
         app.fork_active_tab();
