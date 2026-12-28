@@ -39,7 +39,8 @@ struct Model<'a> {
     dir: PathBuf,
     /// The other project: the tab's gets a new id each time it opens.
     x: crate::app::state::ProjectId,
-    thief: Option<OtherSpyc>,
+    /// The other spyc, and the socket of the jar it has.
+    thief: Option<(OtherSpyc, PathBuf)>,
     /// The jar was another spyc's since this one last started or had it.
     stolen: bool,
     may: usize,
@@ -204,10 +205,17 @@ impl Model<'_> {
                 let token = token_of(self.app, &socket);
                 self.lapse();
                 eventually("the jar to have let it go", || owner_none(&socket));
-                self.thief = Some(OtherSpyc::owning(&socket, &token));
+                self.thief = Some((OtherSpyc::owning(&socket, &token), socket));
                 self.stolen = true;
             }
-            ThiefGoes if self.thief.is_some() => drop(self.thief.take()),
+            ThiefGoes => {
+                let Some((thief, socket)) = self.thief.take() else {
+                    return false;
+                };
+                drop(thief);
+                // Until then the jar refuses this spyc for one that has gone.
+                eventually("the jar to have seen it go", || owner_none(&socket));
+            }
             Settle => {}
             _ => return false,
         }
