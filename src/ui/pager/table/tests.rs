@@ -317,3 +317,16 @@ fn a_table_takes_little_more_memory_than_its_file() {
     let held = view(&text).held();
     assert!((text.len()..text.len() * 3 / 2).contains(&held), "{held}");
 }
+
+/// One who wants only the text is told the key for it where there is room.
+#[test]
+fn the_edge_names_the_key_for_the_text() {
+    let mut view = view(&many(1200));
+    view.full_width = false;
+    assert!(draw(&view, 80, 20).join("\n").contains("m: as text"));
+    let narrow = draw(&view, 40, 20).join("\n");
+    assert!(
+        narrow.contains("row 1/1200 · col 1/2") && !narrow.contains("m: as"),
+        "{narrow}"
+    );
+}

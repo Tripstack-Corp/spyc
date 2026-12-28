@@ -203,3 +203,27 @@ fn a_preview_read_again_stays_on_its_record() {
         assert_eq!(view.table.as_ref().unwrap().row_as_written(), "2,Bob,");
     });
 }
+
+/// Text that `m` asked for in the preview is still text once its file has been
+/// saved again.
+#[test]
+fn a_preview_turned_to_text_stays_text_when_its_file_changes() {
+    opened("a.csv", TEXT, |app, path| {
+        press(app, "q");
+        assert!(app.load_right_preview(path));
+        let preview = app.view.project_mut().right_pager.take();
+        app.set_pager(preview.expect("a preview"));
+        press(app, "m");
+        app.view.project_mut().right_pager = app.view.project_mut().pager.take();
+        std::fs::write(path, format!("{TEXT}5,Eve,\n")).unwrap();
+        app.kick_preview_reload();
+        let start = std::time::Instant::now();
+        while !app.apply_preview_reloads() {
+            assert!(start.elapsed().as_secs() < 60, "the reload lands");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let view = app.view.project().right_pager.as_ref().unwrap();
+        assert!(view.table.is_none());
+        assert_eq!(view.line_count(), 7);
+    });
+}
