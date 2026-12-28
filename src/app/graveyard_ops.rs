@@ -558,6 +558,59 @@ mod tests {
         }
     }
 
+    /// 128 closed folders one in another, as many as there are places. Each is held by more
+    /// than one handle, so what may be open at once in this process decides too.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_tree_just_deep_enough_goes_whole_or_not_at_all() {
+        let tmp = tempdir().unwrap();
+        let folder = tmp.path().join("folder");
+        let mut each = vec![folder.clone()];
+        for nth in 1..=128 {
+            each.push(each[nth - 1].join("d"));
+        }
+        std::fs::create_dir_all(&each[128]).unwrap();
+        std::fs::create_dir(folder.join("open")).unwrap();
+        let mut files = vec![folder.join("open/f")];
+        files.extend(each.iter().map(|at| at.join("f")));
+        for file in &files {
+            std::fs::write(file, "f").unwrap();
+        }
+        for at in each[1..].iter().rev() {
+            set_mode(at, 0o555);
+        }
+        let (archived, said) =
+            crate::state::with_state_root(&tmp.path().join("state"), || remove(&folder));
+        let left = files.iter().filter(|file| file.exists()).count();
+        for at in each.iter().filter(|at| at.exists()) {
+            set_mode(at, 0o755);
+        }
+        let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile).current;
+        let all = files.len();
+        let whole = (archived, left) == (1, 0) || (archived, left) == (0, all);
+        assert!(whole, "{left} of {all} left, limit {limit:?}: {said:?}");
+        if limit.is_none_or(|limit| limit > 1024) {
+            assert_eq!(archived, 1, "{said:?}");
+        }
+    }
+
+    /// The folder it is in lets nothing go, which can be told before: nothing in it goes.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cant_go_from_where_it_is_keeps_what_it_holds() {
+        let tmp = tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        let folder = closed.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a"), "a").unwrap();
+        set_mode(&closed, 0o555);
+        let (archived, said) =
+            crate::state::with_state_root(&tmp.path().join("state"), || remove(&folder));
+        set_mode(&closed, 0o755);
+        assert_eq!(archived, 0);
+        assert!(folder.join("a").exists(), "{said:?}");
+    }
+
     /// What is removed goes to the graveyard first, and would go with a folder that
     /// has it: by its own path, through a link above it or by the link that leads to it.
     #[cfg(unix)]

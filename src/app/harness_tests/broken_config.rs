@@ -373,6 +373,62 @@ fn a_launch_on_a_projects_own_file_that_isnt_toml_says_so() {
     });
 }
 
+/// spyc runs in a project whose repo turns the question before a delete off, and the user
+/// makes a file of their own for it to turn it on again, with a mistake. The repo's no
+/// longer counts, as it wouldn't at a launch.
+#[test]
+fn a_file_of_its_own_made_broken_as_spyc_runs_ends_what_the_repo_turned_off() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let x = t.x_home.clone();
+            std::fs::write(x.join(".spycrc.toml"), "[delete]\nconfirm = false\n").unwrap();
+            t.app.reload_config();
+            let asks = |app: &App| app.state.active_project().config.delete.confirm;
+            assert!(!asks(&t.app), "premise");
+            project_file(config, "work", &x, "[delete]\nconfirm = True\n");
+            t.app.reload_config();
+            let said = problem(&mut t.app);
+            assert!(asks(&t.app), "the repo's holds; said: {said}");
+        });
+    });
+}
+
+/// The control: beside a file that may be anyone's, a reload turns the question on and says
+/// so each time, and `:project config` and `:project name` make a file of the project's own.
+#[test]
+fn beside_a_file_of_no_known_project_the_project_gets_its_own() {
+    for names in [false, true] {
+        with_three(|t| {
+            with_config(t, |t, config| {
+                let x = t.x_home.clone();
+                std::fs::write(x.join(".spycrc.toml"), "[delete]\nconfirm = false\n").unwrap();
+                let broken = config.join("projects/zz.toml");
+                std::fs::write(&broken, "[delete]\nconfirm = True\n").unwrap();
+                for _ in 0..2 {
+                    t.app.reload_config();
+                    assert!(t.app.state.active_project().config.delete.confirm);
+                    let said = problem(&mut t.app);
+                    assert!(said.contains("projects/zz.toml"), "{said}");
+                }
+                if names {
+                    t.app.name_project(&x, "mine");
+                } else {
+                    crate::shell::with_editor("cat", || {
+                        t.app.edit_project_config(&x, "xproj", None);
+                    });
+                    assert!(t.app.runtime.project().top_overlay.is_some(), "no editor");
+                }
+                let files = std::fs::read_dir(config.join("projects")).unwrap().count();
+                assert_eq!(files, 2, "names: {names}");
+                let kept = std::fs::read_to_string(broken).unwrap();
+                assert_eq!(kept, "[delete]\nconfirm = True\n");
+                assert!(t.app.state.active_project().config.project.is_some());
+                assert!(t.app.state.active_project().config.delete.confirm);
+            });
+        });
+    }
+}
+
 /// A project that gets a home whose own file is broken, its start directory the same.
 #[test]
 fn a_project_moved_to_the_home_of_a_broken_file_says_so() {
