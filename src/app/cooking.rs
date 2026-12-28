@@ -33,6 +33,8 @@ pub const COOKING_FRAME: Duration = Duration::from_millis(100);
 pub struct Cooking {
     held: Arc<AtomicUsize>,
     files: FileWork,
+    /// The copies and moves that look at what they would replace, or wait to ask.
+    pub(super) replacing: super::file_ops::Replacing,
     /// When the loop saw cooking start; `None` while nothing cooks.
     since: Option<Instant>,
 }
@@ -83,6 +85,7 @@ impl Cooking {
         Self {
             held: Arc::clone(&self.held),
             files: self.files.clone(),
+            replacing: super::file_ops::Replacing::default(),
             since: None,
         }
     }

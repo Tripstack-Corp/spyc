@@ -125,7 +125,8 @@ impl App {
         // focus of *now* — see `apply_clipboard_pastes`.
         // A clipboard write that landed (woke us via
         // `Message::Wake(Wake::ClipboardCopy)`). It says how it went.
-        if self.apply_clipboard_writes() {
+        // And what a copy or a move would replace, asked once the list has the keys.
+        if self.apply_clipboard_writes() | self.offer_to_replace() {
             ctx.draw.mark(3);
         }
 
@@ -246,7 +247,9 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
-        if self.apply_agent_hud_updates() | self.apply_claim_looks() {
+        // The long searches in tables come after the rows they may go on in.
+        if self.apply_agent_hud_updates() | self.apply_claim_looks() | self.settle_table_searches()
+        {
             ctx.draw.mark(3);
         }
     }
@@ -310,6 +313,7 @@ impl App {
         // Session-restore: deferred `/resume` sends (see
         // `handle_restore_resumes`).
         self.handle_restore_resumes(now_pre, ctx);
+        self.settle_question_waits(now_pre, ctx);
 
         // Each tab's jar told what it holds, where that changed.
         self.settle_jar_info();

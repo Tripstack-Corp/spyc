@@ -494,6 +494,8 @@ pub struct ViewState {
     /// The answer to the question whether to connect an agent, while its key
     /// may still be down, and when it was last pressed.
     pub(super) held_answer: Option<(super::key_dispatch::HeldAnswer, std::time::Instant)>,
+    /// The last keys typed, for a question that takes a yes only from still hands.
+    pub(super) last_keys: super::file_ops::still::LastKeys,
     /// Keys whose press spyc took (a chord's keys, a binding's), not yet let
     /// go: their releases are spyc's too, never a program's.
     pub(super) keys_spyc_took: Vec<KeyCode>,
@@ -798,6 +800,7 @@ impl ViewState {
             // writes client configs, so the default is fine there.
             focus_chord_completed: None,
             held_answer: None,
+            last_keys: super::file_ops::still::LastKeys::default(),
             keys_spyc_took: Vec::new(),
             show_activity: false,
             activity_style: activity::HudStyle::default(),

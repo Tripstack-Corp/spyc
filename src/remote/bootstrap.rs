@@ -33,6 +33,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use crate::pane::jar::{far_name, place};
+
 use super::ssh::{Hosts, Master, Ran, Ssh};
 use super::{Failure, Source, Target};
 
@@ -265,7 +267,7 @@ impl Far {
         };
         let uid: u32 = uid.trim().parse().map_err(|_| odd(said))?;
         let set = |v: &str| (!v.is_empty()).then(|| std::ffi::OsString::from(v));
-        let dirs = crate::pane::jar::place::socket_dirs(set(runtime), set(tmpdir), uid);
+        let dirs = place::socket_dirs(set(runtime), set(tmpdir), uid);
         let shown =
             |p: Option<&PathBuf>| p.map(|p| p.display().to_string()).ok_or_else(|| odd(said));
         let (runtime, sockets) = (shown(dirs.first())?, shown(dirs.last())?);
@@ -289,7 +291,7 @@ impl Far {
             uname: uname.trim().to_string(),
             runtime,
             sockets,
-            here: crate::pane::jar::place::short_name(&format!("{boot} {uid} {state}"))[..6]
+            here: place::short_name(&format!("{boot} {uid} {state}"))[..far_name::HERE_DIGITS]
                 .to_string(),
             state,
             home: home.to_string(),
@@ -374,8 +376,15 @@ fn plain(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphanumeric() || "/._-+,:@=".contains(c)
     } else {
-        !c.is_control() && !hidden(c) && c != char::REPLACEMENT_CHARACTER
+        !unshown(c)
     }
+}
+
+/// Whether a path holding `c` can't be shown as itself: a control character,
+/// a [`hidden`] one or U+FFFD, where spyc's reading met bytes that weren't
+/// UTF-8.
+pub(super) const fn unshown(c: char) -> bool {
+    c.is_control() || hidden(c) || c == char::REPLACEMENT_CHARACTER
 }
 
 /// Whether `c` is drawn as nothing, changes how the text around it is drawn

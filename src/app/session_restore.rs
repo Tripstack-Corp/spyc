@@ -718,6 +718,8 @@ impl App {
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
+            // Any other save may be older than the prompt's mode.
+            entry.info.carried_vim = tab.vim.filter(|_| matches!(from, BackFrom::Handover));
             (entry.info.carried_session).clone_from(&tab.agent_session_id);
             if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume
                 && !far

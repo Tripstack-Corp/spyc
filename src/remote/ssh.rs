@@ -707,7 +707,7 @@ impl Link {
 }
 
 /// The line a far script says before its answer.
-const ANSWER: &str = "spyc-answers";
+pub(super) const ANSWER: &str = "spyc-answers";
 
 /// What a far script said: all after its first [`ANSWER`] line. The whole
 /// output when there is none, for the failure to show.

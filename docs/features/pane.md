@@ -474,7 +474,11 @@ and `Esc` or scrolling down past the end goes back to the live tab.
 ## Open a path that the pane shows
 
 - **`gf`** goes to the file that the pane's output last named.
-- **`gF`** also opens it in the pager at the line the output gave.
+- **`gF`** also opens it in the pager at the line the output gave. That line is counted in
+  the rows the pager shows, so in rendered Markdown or laid-out JSON it isn't the file's
+  own line. `m` shows the file as it is written.
+
+In a tab on another host, both show [the host's file](#files-on-a-host) in the pager.
 
 spyc looks through the last 200 lines of output, those that scrolled away included.
 While `^a v` is open, it looks only at the part of the live tab that fits the pane. The
@@ -1123,7 +1127,8 @@ true colour.
 
 Some things don't work for a remote tab:
 
-- Its paths are the host's, so `gf`, `gF` and `J` don't read them here.
+- Its paths are the host's, so the keys that open one [show the host's file](#files-on-a-host),
+  which you can only read.
 - An agent there has only [a part of spyc's tools](#spycs-tools-for-an-agent-on-a-host).
 - It can't become a background task.
 
@@ -1221,6 +1226,50 @@ A 3.0 spyc that opens the session leaves the tab unstarted and says where its pr
 may run. If it then saves the session, the tab's host is lost. After that `^a R`, there
 or in a later spyc, starts the command on this machine.
 
+### Files on a host
+
+The paths a remote tab prints are its host's, and the keys that act on a path act on the file
+there:
+
+- **`gf`**, **`gF`** and a path picked with **`^a u`** read the file from the host and show it
+  in the pager as `buildbox:/srv/app/src/a.rs`, at the line printed with it. A relative path
+  starts from the folder the tab's program is in, and from no other: when that can't be told, as
+  once the program has ended, only a path from `/` or `~/` can be read. `gf` and `gF` do the same
+  here, as the list can't show a folder on a host, and take the newest path that is a file, so
+  the folder in a shell's prompt doesn't get in the way. When a newer file there can't be read
+  by your user, they open the older one and say which they passed by. They say so too when
+  they pass by a newer relative path whose folder can't be told, or one with characters that
+  don't show, such as a name that isn't UTF-8.
+- **`J`** offers the tab's newest path as `buildbox:/srv/app/src/a.rs:12`. You can type one too,
+  for any host in `[remote.hosts]` that spyc is connected to: `buildbox:/etc/hosts`,
+  `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home
+  there when the tab isn't on that host). A path with no host is this machine's.
+- **With a [`map`](../config/remote.md#files-you-open-from-a-host-map)** that names a file here
+  which is there, that file opens instead, as at a local tab, so you can edit it. Without one,
+  spyc never opens a file here that only has the same path.
+- **The file is only read.** `v` and `p` in the pager are refused, and `s` saves the text it
+  shows here (a binary file's hex dump, and only the first part of a long one).
+  spyc doesn't write to the host, and doesn't notice when the file changes: open it again.
+
+The prompt row says what it waits for and on which host, and `Esc` gives up, while the file
+comes. After 30 seconds without the whole file, spyc stops by itself. It reads the first 5 MB
+of a file, and the title says so when there is more. A large file shows as soon as it has
+come, and gets its colours or its laid-out view behind, as
+[one here does](pager.md#a-large-file). A link is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is named as
+that and not opened, and so is a path that isn't there. If a start-up file of your login
+shell there (`.zshenv`, `.bashrc`) reads all of its input, it takes what spyc asks too: spyc
+then says so and opens nothing. A path with characters that don't show isn't asked for.
+While the tab has no link to its host these keys say so, and work again once it is back.
+
+Other keys at a remote tab:
+
+- **`^a s`** types the host's path for what you selected in the list, by the `map`. A file the
+  map doesn't cover has no path there, so it is refused. A prompt template (`:prompt`) does the
+  same.
+- **`^a F`** opens another tab on the same host, in the folder the first was started in.
+- **`!`** runs in the list's folder on this machine, and the previews and `e` are of the list's
+  files, whichever tab is active. To run something on the host, use a tab there.
+
 ### spyc's tools for an agent on a host
 
 An agent in a remote tab can use a part of spyc's tools. It needs spyc's entry in its own
@@ -1262,7 +1311,8 @@ IPv4 address that the pane shows. Type a label to use what it is on. The idea co
 - **An uppercase label** opens it:
   - a **URL** in your system's handler (`open` on macOS, `xdg-open` on Linux)
   - a **path** in the file list: spyc opens a directory, and for a file goes to its
-    directory with the cursor on it
+    directory with the cursor on it. In a tab on another host, [the host's
+    file](#files-on-a-host) opens in the pager
   - a **commit** in the pager, in the view that `gd` uses, where `|` changes the layout
   - text from a **pattern of your own**, through the `url` you gave that pattern
   - anything else, such as an IPv4 address, is copied, and a message says so

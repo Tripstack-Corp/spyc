@@ -149,6 +149,39 @@ fn an_unknown_program_state_reads_as_running_and_the_session_loads() {
     );
 }
 
+/// A vim mode this build doesn't know, or a record of another shape, is not
+/// known, and the session loads.
+#[test]
+fn an_unknown_vim_mode_reads_as_not_known_and_the_session_loads() {
+    use crate::agent::claude_statusline::VimMode;
+    use crate::state::sessions::SavedVim;
+    let vim = |value: serde_json::Value| {
+        let mut file = saved();
+        file["projects"][0]["tabs"][0]["vim"] = value;
+        the_session(&file, "a vim prompt").projects[0].tabs[0].vim
+    };
+    let known = SavedVim {
+        mode: Some(VimMode::VisualLine),
+        turn_open: true,
+    };
+    assert_eq!(
+        vim(json!({"mode": "VISUAL LINE", "turn_open": true})),
+        Some(known),
+        "premise: a known mode reads as itself"
+    );
+    let unknown = SavedVim {
+        mode: None,
+        ..known
+    };
+    let later = json!({"mode": LATER, "turn_open": true, "more": 1});
+    assert_eq!(vim(later), Some(unknown));
+    let mistyped = json!({"mode": 7, "turn_open": "yes"});
+    assert_eq!(vim(mistyped), Some(SavedVim::default()));
+    for shape in [json!(null), json!("NORMAL"), json!(7)] {
+        assert_eq!(vim(shape.clone()), None, "{shape}");
+    }
+}
+
 /// The files that define the types a manifest holds. A type the walk meets
 /// in none of them, and not in [`LEAVES`], fails it: its file goes here.
 const FILES: &[&str] = &[
@@ -156,6 +189,8 @@ const FILES: &[&str] = &[
     "src/state/sessions/mod.rs",
     "src/state/sessions/program_state.rs",
     "src/state/sessions/remote.rs",
+    "src/state/sessions/vim.rs",
+    "src/agent/claude_statusline.rs",
     "src/state/scope_registry.rs",
     "src/config/agent_hud.rs",
     "src/project_id.rs",
@@ -242,10 +277,13 @@ fn scope_intent_reads_a_later_value() -> bool {
 }
 
 /// The enums strict as a type (`AgentHudMode`: the config file's typo is an
-/// error), each with the reader that degrades a value this build doesn't
+/// error; `VimMode`), each with the reader that degrades a value this build doesn't
 /// know. Every field a manifest holds one in names that reader as its
 /// `deserialize_with`.
-const FIELD_READERS: &[(&str, &str)] = &[("AgentHudMode", "known_hud_mode")];
+const FIELD_READERS: &[(&str, &str)] = &[
+    ("AgentHudMode", "known_hud_mode"),
+    ("VimMode", "known_vim_mode"),
+];
 
 /// Each enum a manifest reaches, with the test that a value of it this
 /// build doesn't know reads, degraded, and the session loads.
@@ -265,6 +303,10 @@ const PROBES: &[(&str, fn())] = &[
     (
         "SavedProgramState",
         an_unknown_program_state_reads_as_running_and_the_session_loads,
+    ),
+    (
+        "VimMode",
+        an_unknown_vim_mode_reads_as_not_known_and_the_session_loads,
     ),
 ];
 
@@ -953,6 +995,11 @@ const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[
     ("SavedRemote.host", Same, 3),
     ("SavedRemote.instance", Same, 3),
     ("SavedRemote.socket", Same, 3),
+    // The `Esc` guard's: without it every `Esc` goes through until Claude's next
+    // status line.
+    ("SavedTab.vim", Same, 3),
+    ("SavedVim.mode", Same, 3),
+    ("SavedVim.turn_open", Same, 3),
 ];
 
 /// An unknown field is dropped (#1438, #1449), so each field of each struct a

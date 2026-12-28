@@ -8,7 +8,7 @@ use std::rc::Rc;
 use tempfile::{TempDir, tempdir};
 
 /// A folder `from` with `a` and `sub/b`, both folders of the mode `mode`, and `dest`.
-fn from_and_dest(mode: u32) -> (TempDir, PathBuf, PathBuf) {
+pub(super) fn from_and_dest(mode: u32) -> (TempDir, PathBuf, PathBuf) {
     let tmp = tempdir().unwrap();
     let (from, dest) = (tmp.path().join("from"), tmp.path().join("dest"));
     fs::create_dir_all(from.join("sub")).unwrap();
@@ -22,11 +22,11 @@ fn from_and_dest(mode: u32) -> (TempDir, PathBuf, PathBuf) {
     (tmp, from, dest)
 }
 
-fn mode(at: &Path) -> u32 {
+pub(super) fn mode(at: &Path) -> u32 {
     fs::symlink_metadata(at).unwrap().mode() & 0o7777
 }
 
-fn set_mode(at: &Path, mode: u32) {
+pub(super) fn set_mode(at: &Path, mode: u32) {
     fs::set_permissions(at, fs::Permissions::from_mode(mode)).unwrap();
 }
 

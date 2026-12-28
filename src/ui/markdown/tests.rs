@@ -570,3 +570,33 @@ fn table_columns_honor_the_delimiter_rows_alignment() {
         "`:--:` splits the slack both sides: lead={lead} trail={trail} in {mid:?}"
     );
 }
+
+/// A list nested without end is drawn no further in than a third of the width,
+/// so its words stay in view and a row's blanks don't grow with the depth.
+#[test]
+fn a_deep_items_indent_stops_at_a_third_of_the_width() {
+    use unicode_width::UnicodeWidthStr as _;
+    let source = format!("{}{}", "- ".repeat(300), "word ".repeat(60));
+    for width in [40, 100, 200] {
+        let rows = render(&source, &Theme::default(), Some(width));
+        let rows: Vec<String> = (rows.iter())
+            .map(|row| row.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let widest = rows.iter().map(|row| row.width()).max().unwrap();
+        assert!(widest <= width, "a row of {widest} in a width of {width}");
+        // Where the words of each row start, bullet or none.
+        let starts: Vec<usize> = (rows.iter())
+            .filter_map(|row| Some(row[..row.find("word")?].width()))
+            .collect();
+        assert!(starts.len() > 1, "{rows:?}");
+        let in_line = starts.iter().all(|&at| at == starts[0]);
+        assert!(in_line, "the words don't line up: {starts:?}");
+        assert!(
+            (width / 4..=width / 3 + 2).contains(&starts[0]),
+            "{starts:?}"
+        );
+    }
+    let rows = render_plain("- a\n  - b\n    - c\n");
+    let nested = ["\u{2022} a", "  \u{2022} b", "    \u{2022} c"];
+    assert_eq!(rows[..3], nested, "an ordinary list");
+}

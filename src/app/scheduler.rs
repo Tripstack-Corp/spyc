@@ -131,6 +131,10 @@ pub enum Deadline {
     /// When a `W l`'s list waits no longer for its times
     /// (`app/worktree_picker.rs`). Armed only while one does. PRE-recv.
     WorktreeList,
+    /// When the question before a copy replaces files may take a yes, as no key came for a
+    /// while (`App::settle_question_waits`). Armed only while it is up and leaves keys out.
+    /// PRE-recv, and as a frame is drawn.
+    QuestionWait,
     /// #1865: wake every 12 hours to make the running tabs' SSH-agent links
     /// again, before a cleaner of the temporary directory takes them. Armed
     /// only while there is an agent and a running tab; it draws nothing.
@@ -168,6 +172,13 @@ impl Scheduler {
     /// Disarm a deadline (its timer is no longer relevant).
     pub fn disarm(&mut self, which: Deadline) {
         self.armed.retain(|(_, d)| *d != which);
+    }
+
+    /// When `which` is armed for.
+    #[cfg(test)]
+    pub fn at(&self, which: Deadline) -> Option<Instant> {
+        let armed = self.armed.iter().find(|(_, d)| *d == which);
+        armed.map(|(t, _)| *t)
     }
 
     /// Earliest armed instant, or `None` when nothing is armed.

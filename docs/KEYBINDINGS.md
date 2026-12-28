@@ -53,7 +53,7 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `Esc` | While a directory is slow to open, give up and stay where you are |
 | `~` / `Home` | Go to your home directory |
 | `gw` | Go to the root of the column's worktree or repo |
-| `J` | Go to a path you type. Type nothing, and `Enter` takes the newest path the pane printed |
+| `J` | Go to a path you type. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host) |
 | `/` | Search the names here as you type. Takes a glob, and `^` and `$` for the start and end |
 | `n` / `N` | Next / previous match |
 | `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it |
@@ -66,8 +66,8 @@ Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches
 
 | Key | Action |
 |-----|--------|
-| `c` | Copy the selection; asks where |
-| `M` | Move or rename the selection; asks where |
+| `c` | Copy the selection; asks where, and again before it replaces files |
+| `M` | Move or rename the selection; asks where, and again before it replaces files |
 | `R` / `dd` | Remove the selection to the graveyard; asks first |
 | `Ndd` | Remove `N` entries from the cursor down, picked or not: `4dd`. Asks first |
 | `+` | Make a directory; asks its name |
@@ -81,6 +81,12 @@ Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches
 
 When `c` or `M` asks where, `%` is each file's own name and `%%` a plain `%`. So `M`, then
 `%.bak`, adds `.bak` to each name. `[delete] confirm = false` stops the question of `R` and `dd`.
+
+The question before files are replaced takes a `y` only once you have typed nothing for half a
+second. Until then `Enter` and the keys that move the cursor answer nothing. Any other key is a
+no at once, and then does what it does in the list, unless it would remove or move something.
+After the half second a no does nothing more, but `^d`, a count, the first key of any chord, such as
+`^a`, `g` or `d`, and the keys that open a prompt, such as `:` and `!`, go on as in the list.
 
 ## Picks & inventory
 
@@ -223,7 +229,7 @@ of the pane's height.
 
 | Key | Action |
 |-----|--------|
-| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/` |
+| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/`. For a tab on another host, the paths there, by its `map` |
 | `^a P` | The text in the selected files |
 | `^a i` | The text in the inventory's tagged files, or in all of them |
 | `^a >` | Send the lines spyc holds. It holds what you paste into a shell that [would run each line at once](features/pane.md#paste-lines-into-a-shell). Later pastes then go straight in |
@@ -240,7 +246,7 @@ of the pane's height.
 |-----|--------|
 | `^a v` | Scroll back, search and copy, in [the pager](#pager) |
 | `^a u` | Quick Select: a letter on each URL, path, SHA and IP address. The small letter copies, the capital opens and `Esc` leaves |
-| `gf` | (from the file list) Go to the file whose path the pane printed last |
+| `gf` | (from the file list) Go to the file whose path the pane printed last. In a tab on another host, show it in the pager |
 | `gF` | (from the file list) Open that file, at the line it names |
 | `^a t` | An `agy` tab's thinking, in the pager (`r` reads it again) |
 | `^a g` / `:images` | (`:images` from the file list) The images the agent received, and those you pasted and haven't sent (`j`/`k` and `g`/`G` move, `Enter` opens, `q` closes) |
@@ -261,7 +267,7 @@ The pager shows files, and the output of commands and git. `H` or `F1` lists its
 | `y` / `Y` | Copy all of it: the source / as shown |
 | `V` | Select lines: move to the first line, press `V` again, move to the last, `y` copies |
 | `^v` | Select a block: move to a corner, press `^v` again (or `V` for lines), move, `y` copies |
-| `m` | Markdown or JSON: formatted, or its source |
+| `m` | Markdown or JSON: formatted, or its source. CSV or TSV: a [table](#csv-table), or the file as written |
 | `l` / `w` / `W` / `f` | Line numbers / spaces and tabs shown / long lines wrapped / full width: on or off |
 | `v` / `p` | Open the file in your editor / in `$PAGER` |
 | `s` | Save output to a file |
@@ -300,13 +306,27 @@ The pager can also open in part of the screen:
 
 In the last two, `Esc` goes back to the program, and so does scrolling down past the end.
 
+### CSV table
+
+A `.csv` or `.tsv` file opens as a table:
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | A row down / up. The page keys, `g`, `G` and `:N` go by rows too |
+| `h` / `l` (`←` / `→`) | Previous / next column |
+| `0` / `$` | First / last column |
+| `/` / `?`, `n` / `N` | Find a cell, or a column by its name. While it says `searching…`, any key ends the search |
+| `Enter` | The row on its side, one field on each line, and back. There, `j` / `k` go by field and `h` / `l` by row |
+| `y` / `Y` | Copy the cell / the row as the file has it |
+| `m` | The file as written, and back |
+
 ### Markdown outline
 
 In a formatted Markdown file (`m` changes to it from the source):
 
 | Key | Action |
 | --- | --- |
-| `za` | Fold or unfold the section you are reading: the nearest heading at or above the top of the view. With none there, as under front matter, the first folded section in view, or else the first one |
+| `za` | Fold or unfold the section you are reading: the one the outline marks, or with no outline beside the text the nearest heading at or above the top of the view. With none there, as under front matter, the first folded section in view, or else the first one |
 | `zM` | Fold every section |
 | `zR` | Unfold everything |
 | `[[` / `]]` | Previous / next heading |

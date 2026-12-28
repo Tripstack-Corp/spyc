@@ -955,6 +955,31 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a tab's launch record, in a private temporary directory",
     ),
     (
+        "src/fs/trash/freedesktop.rs",
+        "at",
+        "the folders of a system trash, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/freedesktop.rs",
+        "own",
+        "the folders of a system trash, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/freedesktop.rs",
+        "take",
+        "what says where an item in the system trash was, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/freedesktop.rs",
+        "write_new",
+        "what says where an item in the system trash was, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/macos.rs",
+        "move_one",
+        "the mode of a folder on its way to the system trash, purged from the graveyard",
+    ),
+    (
         "src/state/graveyard.rs",
         "unpack_to_trash",
         "a graveyard entry restored into a temporary directory and handed to the trash",
@@ -1155,11 +1180,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a pager's output, saved where the user said",
     ),
     (
-        "src/app/effect/executor.rs",
-        "save_pager_output",
-        "a pager's output, saved where the user said",
-    ),
-    (
         "src/app/image_ops.rs",
         "viewer_scratch_path",
         "a scratch or chosen file for viewing or saving what is shown",
@@ -1322,7 +1342,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops.rs",
-        "move_tree_by",
+        "rename_to",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "take_new_form",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
@@ -1653,9 +1678,9 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the store of spyc-jar binaries, and the copies beside the sockets",
     ),
     (
-        "src/pane/scroll.rs",
-        "save_to_file",
-        "a scratch or chosen file for viewing or saving what is shown",
+        "src/fs/saved.rs",
+        "save_as",
+        "a pager's output or a pane's text the user saves, in their own directory",
     ),
     (
         "src/pane/ssh_agent.rs",

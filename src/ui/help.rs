@@ -190,11 +190,12 @@ const SECTIONS: &[Section] = &[
         rows: &[
             (
                 "c",
-                "copy selection to a destination (prompt; % = filename)",
+                "copy selection to a destination (% = filename); asks before replacing, and takes \
+                 a y once no key came for half a second",
             ),
             (
                 "M",
-                "move/rename selection (prompt; % = filename, e.g. %.bak)",
+                "move/rename selection (e.g. %.bak); asks before replacing, as c does",
             ),
             ("R  /  dd", "remove selection (confirm with y)"),
             ("Ndd", "remove cursor + N-1 entries below (e.g. 4dd)"),
@@ -295,6 +296,10 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("g f", "jump to file path in pane output"),
             ("g F", "jump + open pager at line number"),
+            (
+                "J <host>:<path>",
+                "show a remote host's file (g f, g F and ^a u do in its tab)",
+            ),
         ],
     },
     Section {

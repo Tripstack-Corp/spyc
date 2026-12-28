@@ -226,6 +226,11 @@ fn user_shell_invocation_for(
     (shell, args)
 }
 
+/// Whether a file that starts with `bytes` is text: no NUL in the first 8 KiB.
+pub fn starts_as_text(bytes: &[u8]) -> bool {
+    !bytes[..bytes.len().min(8192)].contains(&0u8)
+}
+
 #[cfg(test)]
 mod exec_tests;
 

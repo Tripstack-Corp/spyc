@@ -8,13 +8,15 @@
 use std::path::PathBuf;
 
 use super::landing::spawn_worker;
+use super::navigate::Sought;
 use super::{App, Mode, PromptKind, Wake};
 
 /// What one `J` default request found.
 pub(super) struct JumpDefaultAnswer {
     /// Which request this answers (`Latest::jump_default`).
     seq: u64,
-    /// The path to offer, `~`-abbreviated; `None` when the pane named none
+    /// The path to offer, `~`-abbreviated, or `<host>:<path>` for one on
+    /// another host; `None` when the pane named none
     /// that exists. An error when the worker stopped, or none could be started.
     path: Result<Option<String>, String>,
 }
@@ -34,7 +36,19 @@ impl App {
             .runtime
             .jump_default_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::JumpDefault);
+        // In a tab on another host the path is that host's, and so is the look.
+        let (far, wanted, lines) = if self.active_far_host().is_some() {
+            let (seek, wanted) = self.far_seek(Sought::Newest(lines)).unzip();
+            (seek, wanted, Vec::new())
+        } else {
+            (None, None, lines)
+        };
+        self.runtime.latest.jump_wanted = wanted;
         let work = move || {
+            if let Some(seek) = far {
+                let path = Ok(seek.offer());
+                return JumpDefaultAnswer { seq, path };
+            }
             let bases = super::navigate::path_ref_bases(
                 &pane_cwd,
                 &column_dir,
@@ -58,6 +72,9 @@ impl App {
     /// open. Drained every pre-recv scan, so the landing never holds a stale
     /// answer for a later prompt. Returns whether the frame changed.
     pub(crate) fn apply_jump_defaults(&mut self) -> bool {
+        if !matches!(&self.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::Jump)) {
+            self.runtime.latest.jump_wanted = None;
+        }
         let landed = self.runtime.jump_default_results.drain();
         let latest = self.runtime.latest.jump_default;
         let Some(answer) = landed.into_iter().find(|a| a.seq == latest) else {

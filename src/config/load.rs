@@ -8,6 +8,14 @@
 //! one, or one in the startup tabs more than the tabs (`lenient`). A file fails
 //! when it can't be read or isn't TOML, and the user's own when `pane.agent_hud`
 //! is wrong: the strip would show for someone who mistyped `off`.
+//!
+//! A setting that the user's own file for a project has a mistake in was to win over the
+//! repo's, so the repo's doesn't count either: what is in force is what the user's
+//! `~/.spycrc.toml` says, or the default. One of the user's own that isn't TOML has every
+//! setting in doubt. So nothing is loaded where it is this project's, and where that can't
+//! be told the repo's may not turn the question before a delete off (`project_file::Found`).
+//! A project that keeps its config over such a file asks that question again too
+//! ([`Config::is_to_ask_again`]).
 
 use std::path::{Path, PathBuf};
 
@@ -17,8 +25,12 @@ use super::{
     FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, home_dir,
 };
 use crate::keymap::user::UserBinding;
+use spyc_jar::clean::{shown, shown_name};
 
 mod lenient;
+
+/// The most columns of why something in a file is wrong, which quotes the file.
+pub(super) const WHY_AT_MOST: usize = 160;
 
 /// Trust level of a config file. A `Project` (`<cwd>/.spycrc.toml`) file is
 /// attacker-controllable, so its executing keymap bindings, `[prompts]` and
@@ -45,6 +57,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
             (std::fs::canonicalize(a), std::fs::canonicalize(b)),
             (Ok(x), Ok(y)) if x == y
         )
+}
+
+fn read(path: &Path) -> anyhow::Result<String> {
+    std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))
 }
 
 /// Where a project's config is looked for besides its own directory. The loop
@@ -119,12 +135,24 @@ impl Config {
         anchor: &Path,
         files: &[super::project_file::Entry],
     ) -> anyhow::Result<Self> {
-        let (file, warnings) = super::project_file::find(files, anchor);
+        let found = super::project_file::look(files, anchor);
+        if let Some((_, why)) = found.broken {
+            anyhow::bail!("{why}");
+        }
+        let file = found.file;
         let user = home.map(|h| h.join(".spycrc.toml"));
-        let mut cfg = Self::load_layered(user.as_deref(), &start_dir.join(".spycrc.toml"))?;
-        cfg.warnings.extend(warnings);
-        if let Some(file) = file {
-            cfg.load_file(&file.path, Trust::Trusted, true)?;
+        // Read once, before the repo's: one that has gone since it was listed fails the load,
+        // and what is mistyped is of the text that counts.
+        let own = file.map(|f| read(&f.path).map(|text| (f, text)));
+        let own = own.transpose()?;
+        let mistyped = own
+            .as_ref()
+            .map_or_default(|(_, text)| lenient::left_out_of(text));
+        let repo = start_dir.join(".spycrc.toml");
+        let mut cfg = Self::load_layered_but(user.as_deref(), &repo, &mistyped, found.in_doubt)?;
+        cfg.warnings.extend(found.warnings);
+        if let Some((file, text)) = own {
+            cfg.load_text(&text, &file.path, Trust::Trusted, true, &[])?;
             cfg.project = Some(file);
         }
         Ok(cfg)
@@ -160,6 +188,25 @@ impl Config {
         cfg
     }
 
+    /// Whether the question before a delete is to be on again in the project at `anchor`,
+    /// which keeps this config as its files can't be loaded. It is when the repo's file turned
+    /// it off, and when one of the user's own that is or may be this project's is wrong,
+    /// unless one of theirs that can still be loaded turns it off.
+    pub fn is_to_ask_again(&self, anchor: &Path, files: &[super::project_file::Entry]) -> bool {
+        let mut users = Self::default();
+        let mut loads = |path: &Path| users.load_file(path, Trust::Trusted, true, &[]).is_ok();
+        if let Some(home) = home_dir() {
+            loads(&home.join(".spycrc.toml"));
+        }
+        let found = super::project_file::look(files, anchor);
+        let wrong = found.file.is_some_and(|own| !loads(&own.path));
+        // The one this config came from may no longer say whose it is.
+        let kept = self.project.as_ref();
+        let lost = |path: &Path| super::project_file::lost(files, path, anchor).is_some();
+        let kept = kept.is_some_and(|own| lost(&own.path));
+        users.delete.confirm && (self.delete.off_by_repo || found.in_doubt || wrong || kept)
+    }
+
     /// `home`'s `.spycrc.toml` alone, for a setting whose effect reaches every
     /// project, which a project's rc must not decide.
     pub fn load_home(home: &Path) -> anyhow::Result<Self> {
@@ -178,17 +225,38 @@ impl Config {
     /// `load_default`'s trust assignment, over explicit paths, so tests
     /// exercise the production layering without reading the real `$HOME`.
     pub(super) fn load_layered(user: Option<&Path>, project: &Path) -> anyhow::Result<Self> {
+        Self::load_layered_but(user, project, &[], false)
+    }
+
+    /// [`Self::load_layered`], without the settings of the repo's file at the paths `but`.
+    /// `in_doubt`, that file can't turn the question before a delete off either, nor can it
+    /// where `user` is out of reach.
+    fn load_layered_but(
+        user: Option<&Path>,
+        project: &Path,
+        but: &[Vec<String>],
+        mut in_doubt: bool,
+    ) -> anyhow::Result<Self> {
+        use super::project_file::{KEPT_ON, out_of_reach};
         let mut cfg = Self::default();
         if let Some(u) = user {
             cfg.load_one(u, Trust::Trusted)?;
             cfg.pane.agent_hud_home = cfg.pane.agent_hud;
+            if let Some(why) = out_of_reach(u) {
+                in_doubt = true;
+                let at = crate::paths::display_tilde(u);
+                let said = format!("{at} is skipped: {KEPT_ON}: reading it: {why}");
+                cfg.warnings.push(said);
+            }
         }
+        let asks = cfg.delete.confirm;
         if !user.is_some_and(|u| same_file(u, project)) {
             // One that fails has set nothing: it is merged once all of it is read.
-            if let Err(e) = cfg.load_one(project, Trust::Project) {
+            if let Err(e) = cfg.load_file(project, Trust::Project, false, but) {
                 cfg.warnings.push(format!("skipped: {e:#}"));
             }
         }
+        cfg.delete.confirm |= in_doubt && asks;
         Ok(cfg)
     }
 
@@ -226,23 +294,40 @@ impl Config {
     /// Read + parse + merge one config file at the given trust level.
     /// Missing files are a no-op.
     pub(super) fn load_one(&mut self, path: &Path, trust: Trust) -> anyhow::Result<()> {
-        self.load_file(path, trust, false)
+        self.load_file(path, trust, false, &[])
     }
 
     /// [`Self::load_one`], for a file that may name the project it configures
-    /// (`home`) when `names_home`: only one under `projects/` does.
-    fn load_file(&mut self, path: &Path, trust: Trust, names_home: bool) -> anyhow::Result<()> {
+    /// (`home`) when `names_home`: only one under `projects/` does. Its settings
+    /// at the paths `but` are left out.
+    fn load_file(
+        &mut self,
+        path: &Path,
+        trust: Trust,
+        names_home: bool,
+        but: &[Vec<String>],
+    ) -> anyhow::Result<()> {
         if !path.is_file() {
             return Ok(());
         }
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+        self.load_text(&read(path)?, path, trust, names_home, but)
+    }
+
+    /// [`Self::load_file`], for the one at `path` whose text is `text`.
+    fn load_text(
+        &mut self,
+        text: &str,
+        path: &Path,
+        trust: Trust,
+        names_home: bool,
+        but: &[Vec<String>],
+    ) -> anyhow::Result<()> {
         let Parsed {
             mut file,
             bindings,
             unknown,
             mistakes,
-        } = lenient::parse(&text)
+        } = lenient::parse(text, but)
             .map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
         if trust == Trust::Trusted
             && let Some(wrong) = mistakes.iter().find(|m| m.at == "pane.agent_hud")
@@ -357,9 +442,10 @@ impl Config {
                     // Also surface it to the user (flash), not only under
                     // --debug: a silently-dropped pattern just looks broken.
                     self.warnings.push(format!(
-                        "{}: scan pattern {:?}: bad regex — {e}",
+                        "{}: scan pattern \"{}\": bad regex — {}",
                         source.display(),
-                        p.name
+                        shown_name(&p.name),
+                        shown(&e.to_string(), WHY_AT_MOST)
                     ));
                     continue;
                 }
@@ -367,9 +453,9 @@ impl Config {
             let url_template = match p.url {
                 Some(url) if trust == Trust::Project && !opens_a_web_page(&url) => {
                     self.warnings.push(format!(
-                        "{}: scan pattern {:?}: url ignored — a project file's may open only http(s) pages",
+                        "{}: scan pattern \"{}\": url ignored — a project file's may open only http(s) pages",
                         source.display(),
-                        p.name
+                        shown_name(&p.name)
                     ));
                     None
                 }
@@ -560,10 +646,7 @@ impl Config {
             self.diff.intraline = g;
         }
 
-        // Delete: per-field merge.
-        if let Some(b) = file.delete.confirm {
-            self.delete.confirm = b;
-        }
+        self.delete.merge(&file.delete, trust == Trust::Project);
 
         // Archive: per-field merge.
         if let Some(b) = file.archive.enable {
@@ -630,8 +713,9 @@ fn agent_named(name: &str, source: &Path) -> anyhow::Result<crate::state::sessio
         .ok_or_else(|| {
             let known: Vec<&str> = crate::agent::REGISTRY.iter().map(|p| p.name()).collect();
             anyhow::anyhow!(
-                "{}: [[pane.tab]] agent = \"{name}\" is not an agent spyc knows ({})",
+                "{}: [[pane.tab]] agent = \"{}\" is not an agent spyc knows ({})",
                 source.display(),
+                shown_name(name),
                 known.join(", ")
             )
         })
@@ -730,7 +814,8 @@ fn mistakes_warnings(path: &Path, mistakes: &[Mistake]) -> Vec<String> {
 /// list, or a repo rc's thousands, can't fill the flash.
 fn unknown_keys_warning(path: &Path, keys: &[String]) -> String {
     const NAMED: usize = 3;
-    let names: Vec<String> = keys.iter().take(NAMED).map(|k| format!("`{k}`")).collect();
+    let named = keys.iter().take(NAMED);
+    let names: Vec<String> = named.map(|k| format!("`{}`", shown_name(k))).collect();
     let more = match keys.len().saturating_sub(NAMED) {
         0 => String::new(),
         n => format!(" and {n} more"),
@@ -747,6 +832,14 @@ fn unknown_keys_warning(path: &Path, keys: &[String]) -> String {
     )
 }
 
+#[cfg(test)]
+mod broken_check_tests;
+#[cfg(test)]
+mod broken_tests;
+#[cfg(test)]
+mod mistake_tests;
+#[cfg(test)]
+mod reach_tests;
 #[cfg(test)]
 mod template_tests;
 #[cfg(test)]

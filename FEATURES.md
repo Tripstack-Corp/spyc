@@ -119,7 +119,7 @@ See [Mouse](docs/features/mouse.md).
 ## The pager and git views
 
 The pager is spyc's viewer for files and command output. It has search, line numbers, colours for
-code, formatted Markdown with its headings listed beside it, and a hex view. Changes, commits
+code, formatted Markdown with its headings listed beside it, CSV files as tables, and a hex view. Changes, commits
 and blame open in it too: `gd` shows what changed in a file, and `|` puts old and new side by
 side or together. `gp` opens the last view you closed. In the pager, `[b` and `]b` go through the last ten.
 

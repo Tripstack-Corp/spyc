@@ -16,6 +16,7 @@ use crossterm::event::Event;
 
 use super::seek::Place;
 use super::{AskedOn, FolderRead, FolderRequest, Seek};
+use crate::app::navigate::{FarFile, FarWant};
 use crate::app::route::InputSink;
 use crate::app::state::worked_on::{Work, WorkedOn};
 use crate::app::state::{AppState, Focus, ProjectId, Side};
@@ -38,6 +39,8 @@ pub(in crate::app) struct Want {
     pub after: After,
     /// An agent asked, not the user: it takes none of their keys.
     pub agents: bool,
+    /// It is looked for on another host.
+    pub far: Option<FarWant>,
 }
 
 impl Want {
@@ -51,6 +54,7 @@ impl Want {
             err_prefix: err_prefix.into(),
             after: After::Stay,
             agents: false,
+            far: None,
         }
     }
 }
@@ -115,6 +119,9 @@ impl Opening {
 
     /// The folder, as the user is told of it.
     pub fn shown_as(&self) -> String {
+        if let Some(far) = &self.want.far {
+            return far.shown.clone();
+        }
         match self.want.after {
             After::Printed { .. } => "the path the pane printed".into(),
             After::SentHome => "home, since this folder has gone".into(),
@@ -186,6 +193,8 @@ pub struct Found {
     pub printed: Option<PathRef>,
     /// What to say of it.
     pub said: Option<String>,
+    /// The file it is on another host.
+    pub(in crate::app) far: Option<Box<FarFile>>,
 }
 
 impl Found {
@@ -195,6 +204,7 @@ impl Found {
             row: None,
             printed: None,
             said: None,
+            far: None,
         }
     }
 }
@@ -239,15 +249,22 @@ impl FolderOpen {
                 self.request.path = path;
                 (row, printed, said)
             }
-            Place::Same { row, printed } => {
+            Place::Same { row, printed, said } => {
                 return Ok(Found {
                     read: FolderRead::Same,
                     row: Some(row),
                     printed: Some(printed),
-                    said: None,
+                    said,
+                    far: None,
                 });
             }
             Place::NotAFolder => return Ok(Found::only(FolderRead::NotAFolder)),
+            Place::Far(file) => {
+                return Ok(Found {
+                    far: Some(file),
+                    ..Found::only(FolderRead::NotAFolder)
+                });
+            }
             Place::Project(found) => return Ok(Found::only(FolderRead::Project(found))),
         };
         let read = self.request.read()?;
@@ -256,6 +273,7 @@ impl FolderOpen {
             row,
             printed,
             said,
+            far: None,
         })
     }
 }

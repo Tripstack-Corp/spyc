@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::jar_start::short_dir;
+use super::jar_start::{end_stand_ins, short_dir};
 use super::manifest_v2::read_manifest;
 use super::projects_open::with_three;
 use super::*;
@@ -301,17 +301,17 @@ fn spycs_own_reads_follow_the_project_in_view() {
 /// saved program left (#2034).
 #[test]
 fn a_restored_project_starts_its_tabs_with_its_variables() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let name = "SPYC_SETENV_RESTORED_TEST";
         let seen = dir.join(format!("{name}.seen"));
         let hold = hold_in(&dir);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.state.session_id = Some(9312);
         let command = crate::test_programs::writes_a_variable_leaving_a_job(name, &seen, &hold);
-        assert!(app.open_pane_tab_in(&command, &dir));
+        assert!(app.open_landed_tab_in(&command, &dir));
         assert_eq!(read_when_written(&seen), "unset");
         let program = first_program(&app);
         std::fs::remove_file(&hold).unwrap();
@@ -322,14 +322,17 @@ fn a_restored_project_starts_its_tabs_with_its_variables() {
             "premise: nothing of the first program runs"
         );
         app.save_session();
-        drop(app);
         std::fs::remove_file(&seen).unwrap();
 
         let mut saved = read_manifest(&state_root, 9312);
         saved["projects"][0]["env"] = serde_json::json!({ name: "back" });
-        let manifest = crate::state::sessions::parse_manifest(saved).expect("parses");
-        let mut again = App::test_app(dir.clone());
+        let mut manifest = crate::state::sessions::parse_manifest(saved).expect("parses");
+        end_stand_ins(app, &mut manifest.projects[0].tabs);
+        // A restore reads the file again: one that differs is a newer save.
+        crate::state::sessions::save_session(&manifest).unwrap();
+        let mut again = App::test_app_in_jars(dir.clone(), &tmp);
         again.restore_session(&manifest);
+        again.land_starting_tabs();
         assert_eq!(read_when_shown(&mut again, &seen), "back");
         again.save_session();
         assert_eq!(

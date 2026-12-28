@@ -17,8 +17,9 @@
 //!
 //! What a save doesn't keep goes with the project too: its tabs' scope claims,
 //! and each tab's last status report (`SavedTab::live`), since an agent
-//! blocked on a prompt reports nothing until it's answered. An agent's MCP
-//! proxy follows its jar to the new spyc (`JAR_PROTOCOL.md` R30a): this spyc
+//! blocked on a prompt reports nothing until it's answered, and a Claude's vim
+//! prompt (`SavedTab::vim`), which its next status line would say too late.
+//! An agent's MCP proxy follows its jar to the new spyc (`JAR_PROTOCOL.md` R30a): this spyc
 //! answers the moved panes' next request "not run" and closes their connections
 //! (`mcp::panes_moved`), and the proxy sends that request on (#2107). It does
 //! so from the moment the move starts, so no call is answered here as a moving
@@ -63,7 +64,7 @@ use crate::pane::jar::attach::who_has;
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::handover_lock;
 use crate::state::scope_registry::ScopeClaim;
-use crate::state::sessions::{AgentKind, Held, MANIFEST_VERSION, Manifest, SavedLive};
+use crate::state::sessions::{AgentKind, Held, MANIFEST_VERSION, Manifest, SavedLive, SavedVim};
 pub(super) use moved_start::{MovedStart, MovedWait, Moving};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
@@ -227,7 +228,9 @@ impl App {
         manifest
     }
 
-    /// Give each tab `manifest` saves the status its agent last reported here.
+    /// Give each tab `manifest` saves the status its agent last reported here,
+    /// and, when it hands the session over, its vim prompt: a save this spyc
+    /// keeps may be restored long after the mode has changed.
     pub(super) fn carry_live(&self, manifest: &mut Manifest) {
         let now = Instant::now();
         let live: HashMap<String, SavedLive> = self
@@ -236,8 +239,16 @@ impl App {
             .flat_map(|(_, tabs)| tabs.tabs())
             .filter_map(|e| Some((e.info.id.clone(), saved_live(&e.info, now)?)))
             .collect();
+        let vim: HashMap<String, SavedVim> = self
+            .runtime
+            .every_tab_set()
+            .filter(|_| manifest.handed_over())
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .filter_map(|e| Some((e.info.id.clone(), e.info.vim_to_carry()?)))
+            .collect();
         for tab in manifest.projects.iter_mut().flat_map(|p| &mut p.tabs) {
             tab.live = live.get(&tab.pane_id).cloned();
+            tab.vim = vim.get(&tab.pane_id).copied();
         }
     }
 
@@ -917,12 +928,15 @@ fn saved_live(info: &TabInfo, now: Instant) -> Option<SavedLive> {
 }
 
 /// A tab of a moved project, landed: one taken back from its jar takes the
-/// status its agent last reported in the spyc it came from; one started again
-/// drops it.
+/// status its agent last reported in the spyc it came from, unless it has
+/// reported here since; one started again drops it.
 pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     let Some(live) = info.carried_live.take().filter(|_| adopted) else {
         return;
     };
+    if info.reported.is_some() {
+        return;
+    }
     // A state a later spyc knows and this one doesn't lands as working, as a
     // report of it would (#1449).
     let Some(status) =

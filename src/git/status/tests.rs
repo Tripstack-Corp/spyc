@@ -464,6 +464,36 @@ mod parity_tests {
         );
     }
 
+    /// Git goes on by the name its index has, on a disk that takes the two for one. The
+    /// list has the disk's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_marker_is_by_the_name_the_disk_has() {
+        let (_t, root) = repo_with_commit();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        for at in ["notes", "sub/deep", "gone", "same"] {
+            std::fs::write(root.join(at), "one\n").unwrap();
+        }
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "c2"]);
+        for (from, to) in [("notes", "Notes"), ("sub", "Sub")] {
+            std::fs::rename(root.join(from), root.join(to)).unwrap();
+        }
+        for at in ["Notes", "Sub/deep", "same"] {
+            std::fs::write(root.join(at), "one\ntwo\n").unwrap();
+        }
+        std::fs::remove_file(root.join("gone")).unwrap();
+        std::fs::write(root.join("new"), "new\n").unwrap();
+        let entries = repo_status_stable(&root).0.expect("walks");
+        let mut top: Vec<_> = map_to_listing(&entries, "").into_keys().collect();
+        top.sort();
+        assert_eq!(top, ["Notes", "Sub/", "gone", "new", "same"]);
+        let sub = map_to_listing(&entries, "Sub");
+        assert!(sub.contains_key("deep"), "{sub:?}");
+        // What git itself says is told as git says it.
+        assert_parity(&root, "sub");
+    }
+
     /// Set a file's mtime to a fixed instant (no wall-clock dependence, so the
     /// assertions below don't flake under the parallel suite's timing).
     fn set_mtime(path: &Path, t: SystemTime) {

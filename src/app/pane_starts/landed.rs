@@ -62,6 +62,7 @@ pub(super) fn settle_landed_tab(
             .and_then(|env| crate::agent::codex_home::from_launch(&env, &info.cwd));
     }
     let said = resumes::settle(info, pane, started, retake);
+    info.land_carried_vim(pane.adopted());
     project_move::land_carried_status(info, pane.adopted());
     project_move::land_carried_session(info, pane.adopted());
     said

@@ -3,8 +3,6 @@
 
 use super::disk_tests::plain_names;
 use super::one_name_tests::{BOTH, Brings, Three, refs};
-#[cfg(target_os = "macos")]
-use super::tests::names;
 use super::*;
 use tempfile::tempdir;
 
@@ -23,6 +21,7 @@ pub(super) fn ways() -> [(&'static str, Brings); 3] {
 /// Real names on a disk that takes two for one, as most Macs' own does.
 #[cfg(target_os = "macos")]
 mod on_a_macs_disk {
+    use super::super::tests::names;
     use super::*;
     use std::os::unix::fs::symlink;
 

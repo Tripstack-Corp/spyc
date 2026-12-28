@@ -283,17 +283,6 @@ impl App {
         Some(tabs.active_info().far.as_ref()?.host.as_str())
     }
 
-    /// Whether the paths the active tab shows are another host's, said when
-    /// they are: read here they would name something else.
-    pub(super) fn paths_are_far(&mut self) -> bool {
-        let Some(host) = self.active_far_host() else {
-            return false;
-        };
-        let said = format!("this tab's paths are on {host}, and spyc reads this machine's");
-        self.state.flash_error(said);
-        true
-    }
-
     /// `^a F` on a tab on another host: another tab there, running the same
     /// command in the directory it started in, unless that sends a prompt again.
     /// Whether the active tab is one.

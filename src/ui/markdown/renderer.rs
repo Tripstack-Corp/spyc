@@ -10,17 +10,22 @@ use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::wrap::{slice_spans, spans_visual_width, wrap_spans_to_width};
+use super::wrap::{Slicer, spans_visual_width, wrap_spans_to_width};
 use super::{
     CONTENT_WIDTH, CodeBlockState, Heading, MarkdownDoc, MermaidBlock, PROSE_WRAP_MIN, Renderer,
     StyleMods, TABLE_MAX_COL_WIDTH_CEILING, TABLE_MAX_COL_WIDTH_FALLBACK, TableBuilder,
     heading_depth,
 };
+use crate::ui::room::{Room, Rows, Stop};
 use crate::ui::theme::Theme;
 use crate::ui::wrap::word_wrap_ranges;
 
 impl<'t> Renderer<'t> {
-    pub(super) fn new(theme: &'t Theme, table_width_hint: Option<usize>) -> Self {
+    pub(super) fn new(
+        theme: &'t Theme,
+        table_width_hint: Option<usize>,
+        room: &'t mut Room,
+    ) -> Self {
         // Prose and tables take the hinted width alike, so a table is never
         // wider than the text around it.
         let hint = table_width_hint.unwrap_or(CONTENT_WIDTH);
@@ -28,7 +33,7 @@ impl<'t> Renderer<'t> {
         let table_width = prose_width;
         Self {
             theme,
-            lines: Vec::new(),
+            lines: Rows::new(room),
             current: Vec::new(),
             style_mods: StyleMods::default(),
             list_indent: 0,
@@ -46,10 +51,11 @@ impl<'t> Renderer<'t> {
         }
     }
 
-    pub(super) fn finish_doc(mut self) -> MarkdownDoc {
+    pub(super) fn finish_doc(mut self) -> Result<MarkdownDoc, Stop> {
         if !self.current.is_empty() {
             self.flush_line();
         }
+        self.lines.stopped()?;
         // Every block end emits its separator blank unconditionally (two for a
         // blockquote), leaving trailing rows with nothing after them to separate.
         // The pager reads `lines.len()` as the document length, so those rows
@@ -73,11 +79,11 @@ impl<'t> Renderer<'t> {
         // document can be left pointing past the end for the same reason a
         // mermaid range could.
         self.headings.retain(|h| h.line < len);
-        MarkdownDoc {
-            lines: self.lines,
+        Ok(MarkdownDoc {
+            lines: self.lines.into_lines(),
             mermaid_blocks: self.mermaid_blocks,
             headings: self.headings,
-        }
+        })
     }
 
     fn flush_line(&mut self) {
@@ -106,8 +112,12 @@ impl<'t> Renderer<'t> {
         }
         let plain: String = spans.iter().map(|s| s.content.as_ref()).collect();
         let ranges = word_wrap_ranges(&plain, wrap_w);
+        let mut pieces = Slicer::new(&spans);
         for (piece_idx, (start, end)) in ranges.into_iter().enumerate() {
-            let chunk_spans = slice_spans(&spans, start, end);
+            if self.lines.stopped().is_err() {
+                return;
+            }
+            let chunk_spans = pieces.slice(start, end);
             let mut row: Vec<Span<'static>> = Vec::new();
             if let Some(p) = bq_prefix.as_ref() {
                 row.push(p.clone());
@@ -131,11 +141,18 @@ impl<'t> Renderer<'t> {
         if self.list_indent == 0 {
             String::new()
         } else {
-            // Each list level adds 2 cols of indent; the bullet itself
-            // takes 2 ("• "). Continuation should align under the text
-            // start = (list_indent - 1) * 2 + 2 = list_indent * 2.
-            " ".repeat(self.list_indent * 2)
+            // The bullet itself takes 2 ("• "), and the text starts there.
+            " ".repeat(self.bullet_indent() + 2)
         }
+    }
+
+    /// Columns before the bullet of the list being read: 2 for each list it is
+    /// in, up to a third of the width. A deeper one is drawn there too: past
+    /// half the width a row has no place for its words, and a file of nothing
+    /// but nested lists would take the square of its size.
+    fn bullet_indent(&self) -> usize {
+        let most = self.prose_width / 3;
+        (self.list_indent.saturating_sub(1) * 2).min(most - most % 2)
     }
 
     fn push_blank(&mut self) {
@@ -333,7 +350,7 @@ impl<'t> Renderer<'t> {
                 if !self.current.is_empty() {
                     self.flush_line();
                 }
-                let indent = "  ".repeat(self.list_indent.saturating_sub(1));
+                let indent = " ".repeat(self.bullet_indent());
                 self.current.push(Span::styled(
                     format!("{indent}\u{2022} "),
                     Style::default().fg(self.theme.status_path),
@@ -562,6 +579,11 @@ impl<'t> Renderer<'t> {
         for w in &mut widths {
             *w = (*w).clamp(3, per_col_cap);
         }
+        if 6 * n_cols + 1 >= self.table_width {
+            // No room for more than the floor: the trim below would come to
+            // the same, a column and a scan of them all at a time.
+            widths.fill(3);
+        }
         // Proportional trim if total > table_width. Each cell takes
         // `width + 2` columns of frame (space-content-space) plus one
         // border char between cells (`│`) plus the two outer borders.
@@ -614,6 +636,9 @@ impl<'t> Renderer<'t> {
             // run-together block. Skipped before the first body row (the header
             // separator already sits there; for a headerless table the top
             // border does).
+            if self.lines.stopped().is_err() {
+                return;
+            }
             if i > 0 {
                 self.lines
                     .push(Line::from(Span::styled(mid.clone(), frame_style)));
@@ -674,6 +699,9 @@ impl<'t> Renderer<'t> {
         let empty_row: Vec<Span<'static>> = Vec::new();
 
         for vr in 0..row_h {
+            if self.lines.stopped().is_err() {
+                return;
+            }
             let mut line_spans: Vec<Span<'static>> = Vec::new();
             line_spans.push(Span::styled("\u{2502} ".to_string(), frame_style));
             for (i, w) in widths.iter().enumerate() {
@@ -725,17 +753,16 @@ impl<'t> Renderer<'t> {
         }
         // Try syntect highlighting if a language is given; fall back to plain
         // dim text otherwise. The fence tag is a LANGUAGE, so it goes through
-        // the language lookup — see `syntax::highlight_lang_to_lines`.
-        let highlighted = crate::ui::syntax::highlight_lang_to_lines(&state.lang, body);
+        // the language lookup — see `syntax::highlight_lang_in`.
         let dim = Style::default()
             .fg(self.theme.status_suffix)
             .add_modifier(Modifier::DIM);
         // Top fence line (dim ───).
         self.lines
             .push(Line::from(Span::styled("\u{2500}".repeat(40), dim)));
-        if let Some(lines) = highlighted {
-            self.lines.extend(lines);
-        } else {
+        let highlighted = (self.lines)
+            .extend_with(|room| crate::ui::syntax::highlight_lang_in(&state.lang, body, room));
+        if highlighted.is_none() {
             for raw in body.lines() {
                 self.lines.push(Line::from(Span::styled(
                     raw.to_string(),

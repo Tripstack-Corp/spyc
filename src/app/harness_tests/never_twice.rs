@@ -163,6 +163,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         copy_of: None,
         built_by_spyc: false,
         remote: None,
+        vim: None,
     }
 }
 
@@ -2118,6 +2119,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         assert!(app.spawn_pane_tab(
             &command,

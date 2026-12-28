@@ -518,7 +518,7 @@ enum Unbuilt {
 
 /// Read what `kind` asks for, and the title it decides.
 fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), Unbuilt> {
-    use crate::git::{blame, diff_model};
+    use crate::git::{blame, diff_model, names};
     let some = |model: DiffModel| {
         if model.files.is_empty() {
             Err(Unbuilt::Empty)
@@ -533,6 +533,7 @@ fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), 
             paths,
             scope,
         } => {
+            let paths = names::in_index(&repo_root, paths);
             let model = match scope {
                 DiffScope::Cached => diff_model::diff_cached(&repo_root, &paths),
                 DiffScope::IndexToWorktree => {
@@ -548,6 +549,7 @@ fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), 
             paths,
             base,
         } => {
+            let paths = names::in_index(&repo_root, paths);
             let diff = diff_model::diff_since_base(&repo_root, base.as_deref(), &paths)
                 .map_err(|e| Unbuilt::Error(format!("git diff: {e:#}")))?;
             let title = since_base_title(&diff.fork);
@@ -560,6 +562,7 @@ fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), 
             Ok((None, GitViewContent::Show(show)))
         }
         GitViewKind::Blame { repo_root, path } => {
+            let path = names::one_in_index(&repo_root, path);
             let model = blame::blame(&repo_root, &path)
                 .ok_or_else(|| not("git blame: not tracked at HEAD"))?;
             Ok((None, GitViewContent::Blame(model)))

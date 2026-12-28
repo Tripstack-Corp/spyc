@@ -6,7 +6,7 @@
 //! Each skips, saying why, where OpenSSH can't run; on CI's Linux jobs it fails
 //! instead.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -25,10 +25,12 @@ mod back;
 mod checker;
 mod copies;
 mod dropped;
+mod files;
 mod joined;
 mod leaving;
 mod lost_start;
 mod moved_on;
+mod name_taken;
 mod no_record;
 mod pressed;
 mod prompts;
@@ -87,6 +89,16 @@ impl Scene {
         let relay = true;
         let setup = Setup {
             relay,
+            ..Setup::default()
+        };
+        Self::set_up(name, &setup)
+    }
+
+    /// A scene whose host's login shell runs `~/start-up` before each command.
+    fn with_a_start_up_file(name: &'static str) -> Option<Self> {
+        let start_up = true;
+        let setup = Setup {
+            start_up,
             ..Setup::default()
         };
         Self::set_up(name, &setup)

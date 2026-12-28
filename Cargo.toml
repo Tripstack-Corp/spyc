@@ -211,7 +211,6 @@ zip = { version = "9", default-features = false, features = [
 # gzip streaming for `.tar.gz` mounts, on the same `zlib-rs` backend as `zip`'s
 # deflate (already in the tree) rather than pulling a second inflate impl.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-trash = "5"
 # tempfile is a runtime dep (not just dev-deps) because the
 # graveyard's cascade-to-trash and legacy-migration paths stage
 # files into a TempDir before handing them to the system trash.
@@ -247,6 +246,8 @@ mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # guarantee behind Lua's `spyc.action(name)`). Already in the tree transitively,
 # so no new download / `cargo deny` concern; `derive` is the only feature we use.
 strum = { version = "0.28", features = ["derive"] }
+# CSV and TSV files as tables (#288): the crate xan and csvlens parse with.
+csv = "1"
 
 # macOS thread count: sysinfo's `tasks()` is Linux-only, so on macOS we read
 # it from `proc_pidinfo(PROC_PIDTASKINFO).pti_threadnum` via the small,
@@ -254,6 +255,9 @@ strum = { version = "0.28", features = ["derive"] }
 # manual thread-array alloc/dealloc). macOS-only target dep.
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.15"
+# `NSFileManager`'s `trashItemAtURL` by its safe binding, for
+# `src/fs/trash/macos.rs`. Already in the tree through arboard.
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSPathUtilities", "NSString", "NSURL"] }
 
 [dev-dependencies]
 insta = "1"

@@ -183,7 +183,9 @@ impl PagerView {
     }
 
     pub fn line_count(&self) -> usize {
-        self.lines.len()
+        self.table
+            .as_ref()
+            .map_or(self.lines.len(), |table| table.rows())
     }
 
     /// Lines visible per "page" — viewport_height * columns.
@@ -237,6 +239,18 @@ impl PagerView {
         self.columns <= 1 && few && self.end_in(rows, true).place == (0, 0)
     }
 
+    /// Whether the view was scrolled as far down as it goes. A page that is all
+    /// in view is at its top.
+    pub(super) fn is_at_its_end(&self) -> bool {
+        let (top, rows) = (self.top_place(), self.height_or_a_guess());
+        // A line takes a row at least, so the text is measured near the end only.
+        let near = self.lines.len().saturating_sub(top.0) <= usize::from(rows);
+        self.columns <= 1
+            && near
+            && top != (0, 0)
+            && top >= self.end_in(rows, self.wants_marker_row()).place
+    }
+
     fn clamp_scroll(&mut self, viewport_height: u16) {
         if self.columns > 1 {
             self.scroll = self.scroll.min(self.scroll_max(viewport_height));
@@ -249,6 +263,10 @@ impl PagerView {
     }
 
     pub fn scroll_by(&mut self, delta: i32, viewport_height: u16) {
+        if let Some(table) = &mut self.table {
+            table.scroll(delta as isize, viewport_height.into());
+            return;
+        }
         // The wheel moves the view under a selection, not the selection.
         if !self.is_visual() {
             self.stop_wanting();
@@ -453,6 +471,9 @@ impl PagerView {
                 return true;
             }
         };
+        if self.table.is_some() {
+            return self.commit_table_search(&query, backward);
+        }
         if query.is_empty() {
             return true;
         }
@@ -848,7 +869,10 @@ impl PagerView {
             });
         }
         match &self.search {
-            Search::Off => self.top_so_far().map(str::to_owned),
+            Search::Off => match &self.table {
+                Some(table) => table.find_status(),
+                None => self.top_so_far().map(str::to_owned),
+            },
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
             }

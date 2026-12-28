@@ -234,6 +234,10 @@ pub struct Setup<'a> {
     /// Whether the host refuses every forward, of a port and of a Unix
     /// socket, both ways: `sshd` has an option for each kind.
     pub refuses_forwarding: bool,
+    /// Whether the far side's login shell runs `~/start-up`, while there is
+    /// one, before each command. A stand-in for `.zshenv` or `.bashrc` that
+    /// needs no certain shell: busybox's reads no such file for a command.
+    pub start_up: bool,
 }
 
 /// How a client reaches the far side ([`SshHost::client`]): its program,
@@ -387,6 +391,7 @@ impl SshHost {
             home,
             env: far_env,
             forwards: !setup.refuses_forwarding,
+            start_up: setup.start_up,
             relay: door
                 .as_ref()
                 .map(|l| l.local_addr().expect("the relay's address").port()),
@@ -886,6 +891,8 @@ struct FarSide {
     env: String,
     /// Whether it lets a client forward.
     forwards: bool,
+    /// Whether its login shell runs `~/start-up` first.
+    start_up: bool,
     /// The port clients go to in place of `sshd`'s.
     relay: Option<u16>,
 }
@@ -974,6 +981,13 @@ fn helper_paths(sshd: &Path) -> String {
 fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
     let FarSide { home, env, .. } = far;
     let forwards = if far.forwards { "yes" } else { "no" };
+    // The login shell reads this line itself, on the command's own input. A `.`
+    // of no file would end it.
+    let start_up = if far.start_up {
+        "ForceCommand [ ! -f ~/start-up ] || . ~/start-up; eval \"$SSH_ORIGINAL_COMMAND\"\n"
+    } else {
+        ""
+    };
     let client_port = far.relay.unwrap_or(port);
     let at = |name: &str| root.join(name).display().to_string();
     let profile = std::env::var("LLVM_PROFILE_FILE")
@@ -995,7 +1009,7 @@ fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
          AcceptEnv XDG_STATE_HOME XDG_RUNTIME_DIR\n\
          SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{env}{profile}\n\
          LogLevel VERBOSE\n\
-         {helpers}",
+         {start_up}{helpers}",
         host_key = at("host_key"),
         authorized = at("authorized_keys"),
         far_bin = at("far-bin"),

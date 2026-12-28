@@ -12,6 +12,8 @@ pub mod ops;
 pub mod picture;
 #[cfg(test)]
 pub mod read_watch;
+pub mod saved;
+pub mod trash;
 pub mod waking_sender;
 
 pub use atomic::{write_atomic, write_atomic_unsynced, write_atomic_with_permissions};

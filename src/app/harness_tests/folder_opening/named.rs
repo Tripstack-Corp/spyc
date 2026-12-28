@@ -506,9 +506,9 @@ fn open_graveyard(on: &mut Loop) {
     assert_eq!(on.app.state.cur().view, View::Graveyard, "premise");
 }
 
-/// Whether a purge was tried.
+/// Whether a purge was begun, by what spyc says until its worker lands.
 fn purged(on: &Loop) -> bool {
-    on.said().contains("purge") && on.said().contains("failed")
+    on.said().contains("to the system trash")
 }
 
 /// The graveyard's first `d` ends with its view, however that ends.

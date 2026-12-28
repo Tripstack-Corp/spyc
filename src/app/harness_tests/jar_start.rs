@@ -205,6 +205,42 @@ pub(super) fn end(app: &mut App) {
     tabs(app).active_mut().shutdown_reporting(END, || {});
 }
 
+/// End every tab of `app`, which ran them in stand-in jars, and see those jars
+/// go. Nothing takes a tab back from a stand-in, so for a restore to start
+/// their programs again, `saved`, the tabs as saved, name no jar from here on.
+pub(in crate::app) fn end_stand_ins<'a>(
+    mut app: App,
+    saved: impl IntoIterator<Item = &'a mut crate::state::sessions::SavedTab>,
+) {
+    let mut jars = Vec::new();
+    for (_, tabs) in app.runtime.every_tab_set_mut() {
+        for tab in tabs.tabs_mut().iter_mut() {
+            jars.extend(tab.pane.jar_socket().map(Path::to_path_buf));
+            tab.pane.shutdown_reporting(END, || {});
+        }
+    }
+    drop(app);
+    eventually("the stand-in jars to go", || {
+        jars.iter().all(|jar| !jar.exists())
+    });
+    for tab in saved {
+        tab.jar_socket = None;
+    }
+}
+
+/// See the stand-in jars `saved` names go, their programs ended or ending, and
+/// name them no more: nothing takes a tab back from a stand-in, so a restore
+/// of `saved` then starts its programs again.
+pub(super) fn stand_ins_gone<'a>(
+    saved: impl IntoIterator<Item = &'a mut crate::state::sessions::SavedTab>,
+) {
+    for tab in saved {
+        if let Some(jar) = tab.jar_socket.take() {
+            eventually("a tab's stand-in jar to go", || !jar.exists());
+        }
+    }
+}
+
 /// Test 5 of the timer brief: a jar slow to start gives the tab a stand-in
 /// at once, the loop free meanwhile; the tab goes live when the jar answers,
 /// its program run once.
@@ -514,6 +550,7 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         assert!(app.spawn_pane_tab(
             &program,
@@ -1120,6 +1157,7 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         app.spawn_pane_tab(
             &program,
