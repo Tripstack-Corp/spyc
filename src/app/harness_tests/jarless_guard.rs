@@ -92,15 +92,6 @@ app::harness_tests::attach_asks::a_session_no_live_terminal_has_is_taken_unasked
 app::harness_tests::attach_asks::a_yes_holds_once_the_terminal_has_gone
 app::harness_tests::attach_asks::attach_tab_asks_and_a_yes_brings_its_tabs
 app::harness_tests::attach_asks::the_question_waits_for_an_open_prompt_and_for_its_frame
-app::harness_tests::autosave::a_change_held_back_by_a_detach_is_saved_once_it_stays
-app::harness_tests::autosave::a_change_while_saves_fail_is_tried_within_the_debounce
-app::harness_tests::autosave::a_failed_autosave_is_said_once_and_tried_again_with_no_change
-app::harness_tests::autosave::a_failed_save_of_a_session_with_nothing_left_isnt_tried_for_ever
-app::harness_tests::autosave::a_kept_release_that_cant_be_saved_says_why_and_is_saved_later
-app::harness_tests::autosave::a_landed_starts_save_that_fails_waits_to_be_tried_again
-app::harness_tests::autosave::a_retry_that_fails_as_keys_are_typed_is_no_first_failure
-app::harness_tests::autosave::a_save_in_place_that_fails_waits_to_be_tried_again
-app::harness_tests::autosave::a_save_that_keeps_failing_is_tried_ever_more_rarely_to_once_a_minute
 app::harness_tests::autosave_worker::a_quit_saves_over_an_autosave_the_disk_still_holds
 app::harness_tests::autosave_worker::a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it
 app::harness_tests::autosave_worker::a_tab_closed_while_an_autosave_reads_is_left_out_of_the_next
@@ -223,7 +214,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 202;
+const STILL_OUTSIDE: usize = 193;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
