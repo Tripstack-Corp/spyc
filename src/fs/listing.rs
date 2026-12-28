@@ -213,6 +213,30 @@ impl Listing {
         });
         self.entries = decorated.into_iter().map(|(_, e)| e).collect();
     }
+
+    /// Compare two entries using the exact same order as [`Self::sort`],
+    /// without allocating lowercase `String`s. Used to linearly merge a small
+    /// sorted list of deleted ghost placeholders into an already-sorted
+    /// directory listing.
+    #[must_use]
+    pub fn cmp_entries(a: &Entry, b: &Entry, mode: SortMode, reversed: bool) -> std::cmp::Ordering {
+        kind_rank(a.kind).cmp(&kind_rank(b.kind)).then_with(|| {
+            let primary = match mode {
+                SortMode::Name => cmp_ascii_case_insensitive(&a.name, &b.name),
+                SortMode::Size => b.size.cmp(&a.size),
+                SortMode::Mtime => b.mtime.cmp(&a.mtime),
+                SortMode::Ext => cmp_ascii_case_insensitive(ext_of(&a.name), ext_of(&b.name))
+                    .then_with(|| cmp_ascii_case_insensitive(&a.name, &b.name)),
+            };
+            if reversed { primary.reverse() } else { primary }
+        })
+    }
+}
+
+fn cmp_ascii_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    a.bytes()
+        .map(|byte| byte.to_ascii_lowercase())
+        .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()))
 }
 
 /// A precomputed per-entry sort key. Built once per entry (so the

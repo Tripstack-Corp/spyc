@@ -237,9 +237,12 @@ pub(super) struct ProjectView {
     /// Cached `build_rows()` output; invalidated by `list_generation`.
     pub(super) cached_rows: Vec<Row>,
     pub(super) cached_rows_gen: u64,
-    /// Page settle cache key: (list_gen, view_top, cursor, width, height,
+    pub(super) cached_picks_gen: u64,
+    /// Page settle cache key: (geometry_gen, view_top, cursor, width, height,
     /// marker prefix).
     pub(super) cached_grid_key: (u64, usize, usize, u16, u16, u16),
+    /// Cached `Grid` for the current left page, reused by `ListView::render`.
+    pub(super) cached_grid: Option<crate::ui::list_view::Grid>,
     /// Where the left column's fixed pages start, measured over `cached_rows`.
     pub(super) pages: crate::ui::list_view::Pages,
     /// The same row cache, grid key and page starts for the **right** column's
@@ -247,7 +250,9 @@ pub(super) struct ProjectView {
     /// `MAX` gen) while no second commander is open.
     pub(super) right_cached_rows: Vec<Row>,
     pub(super) right_cached_rows_gen: u64,
+    pub(super) right_cached_picks_gen: u64,
     pub(super) right_cached_grid_key: (u64, usize, usize, u16, u16, u16),
+    pub(super) right_cached_grid: Option<crate::ui::list_view::Grid>,
     pub(super) right_pages: crate::ui::list_view::Pages,
     /// The marks of the claimed files among each column's cached rows, by
     /// [`super::state::Side`] (`app::claimed_files`).
@@ -295,11 +300,15 @@ impl ProjectView {
             help_from: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
+            cached_picks_gen: u64::MAX,
             cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
+            cached_grid: None,
             pages: crate::ui::list_view::Pages::default(),
             right_cached_rows: Vec::new(),
             right_cached_rows_gen: u64::MAX, // force first build
+            right_cached_picks_gen: u64::MAX,
             right_cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
+            right_cached_grid: None,
             right_pages: crate::ui::list_view::Pages::default(),
             claim_marks: <[super::claimed_files::ClaimMarks; 2]>::default(),
             claim_cells: <[super::claimed_files::ClaimCell; 2]>::default(),

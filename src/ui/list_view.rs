@@ -171,7 +171,7 @@ pub struct PageSpan {
 
 impl PageSpan {
     /// The row after the page's last, in a list of `len` rows.
-    const fn end(&self, len: usize) -> usize {
+    pub const fn end(&self, len: usize) -> usize {
         match self.next.0 {
             0 => len,
             next => next,
@@ -455,9 +455,24 @@ impl ListView<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static GRID_AT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count how many times [`grid_at`] runs while `f` executes.
+#[cfg(test)]
+pub fn grid_at_calls_during(f: impl FnOnce()) -> usize {
+    GRID_AT_CALLS.with(|c| c.set(0));
+    f();
+    GRID_AT_CALLS.with(std::cell::Cell::get)
+}
+
 /// The grid for the page starting at `view_top`: the one geometry the
 /// renderer, the hit-test and the page walk ([`Pages`]) all derive.
 pub fn grid_at(rows: &[Row], marker_w: u16, view_top: usize, area: Rect) -> Grid {
+    #[cfg(test)]
+    GRID_AT_CALLS.with(|c| c.set(c.get() + 1));
     let height = area.height.max(1) as usize;
     let width = area.width as usize;
 
@@ -526,11 +541,18 @@ pub fn grid_at(rows: &[Row], marker_w: u16, view_top: usize, area: Rect) -> Grid
     }
 }
 
-impl Widget for ListView<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
+impl ListView<'_> {
+    /// Render the file list into `area`, reusing a pre-settled [`Grid`] when
+    /// `cached_grid` is supplied and `area` was not clipped against `buf.area`.
+    pub(crate) fn render_with_grid(
+        self,
+        orig_area: Rect,
+        buf: &mut Buffer,
+        cached_grid: Option<&Grid>,
+    ) {
         // `set_string` panics on a row outside the buffer, and a frame squeezed
         // to nothing can lay the list out there (#1874).
-        let area = area.intersection(buf.area);
+        let area = orig_area.intersection(buf.area);
         if area.is_empty() {
             return;
         }
@@ -543,7 +565,14 @@ impl Widget for ListView<'_> {
         }
 
         let marker_w = gutter(self.claims.is_some(), area.width);
-        let grid = self.grid(area);
+        let computed;
+        let grid = match cached_grid {
+            Some(g) if area == orig_area => g,
+            _ => {
+                computed = self.grid(area);
+                &computed
+            }
+        };
         let x_offsets = grid.col_x_offsets(COL_GAP);
         let rows_per_col = grid.rows as usize;
         let per_page = grid.items_per_page();
@@ -563,6 +592,7 @@ impl Widget for ListView<'_> {
         } else {
             Modifier::DIM
         };
+        let area_right = area.x.saturating_add(area.width);
 
         for (i, row) in slice.iter().enumerate() {
             let col_idx = i / rows_per_col;
@@ -600,9 +630,14 @@ impl Widget for ListView<'_> {
                 buf.set_string(x, y, mark, apply_row_style(style));
             }
             let git_x = x + marker_w - MARKER_W;
-            for (i, (mark, style)) in (0..).zip(self.markers(row)) {
-                let style = self.seen_on(cursor_bg, style);
-                buf.set_string(git_x + i, y, mark.to_string(), apply_row_style(style));
+            for (mi, (mark, style)) in (0u16..).zip(self.markers(row)) {
+                let cx = git_x + mi;
+                if cx < area_right
+                    && let Some(cell) = buf.cell_mut((cx, y))
+                {
+                    let style = self.seen_on(cursor_bg, style);
+                    cell.set_char(mark).set_style(apply_row_style(style));
+                }
             }
 
             let final_name_style = if highlighted || row.pending_delete {
@@ -634,10 +669,20 @@ impl Widget for ListView<'_> {
 
             let used = marker_w + drawn_w;
             if used < cell_w {
-                let pad: String = " ".repeat((cell_w - used) as usize);
-                buf.set_string(x + used, y, &pad, final_name_style);
+                let pad_end = (x + cell_w).min(area_right);
+                for px in (x + used)..pad_end {
+                    if let Some(cell) = buf.cell_mut((px, y)) {
+                        cell.set_char(' ').set_style(final_name_style);
+                    }
+                }
             }
         }
+    }
+}
+
+impl Widget for ListView<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        self.render_with_grid(area, buf, None);
     }
 }
 

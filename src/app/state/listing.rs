@@ -112,7 +112,10 @@ impl AppState {
         let was_at = self.col(side).cursor.index;
         let was_on = self.col(side).rows.get(was_at);
         let was_on = was_on.and_then(|row| row.entry_id.clone());
-        self.col_mut(side).list_generation = self.col(side).list_generation.wrapping_add(1);
+        let col = self.col_mut(side);
+        col.list_generation = col.list_generation.wrapping_add(1);
+        col.geometry_generation = col.geometry_generation.wrapping_add(1);
+        col.pick_dirty = super::commander::PickDirty::Clean;
         self.col_mut(side).rows = match self.col(side).view {
             View::Dir => self.build_dir_rows(side),
             View::Inventory => self
@@ -186,9 +189,28 @@ impl AppState {
     fn build_dir_rows(&self, side: Side) -> Vec<RowData> {
         use std::collections::HashSet;
 
-        let masks = &self.col(side).masks;
-        let live: Vec<&Entry> = self
-            .col(side)
+        let col = self.col(side);
+        let masks = &col.masks;
+        let has_ghost_candidates = !col.pending_ghosts.is_empty()
+            || col
+                .git
+                .files
+                .iter()
+                .any(|(name, st)| !name.ends_with('/') && st.is_deleted());
+        if !has_ghost_candidates {
+            // Fast path: no deleted candidates at all — skip building the
+            // `live_names` HashSet over the entire listing.
+            let rows = col
+                .listing
+                .entries
+                .iter()
+                .filter(|e| !masks.hides(&e.name))
+                .map(row_from_entry)
+                .collect();
+            return self.apply_temp_filter(side, rows);
+        }
+
+        let live: Vec<&Entry> = col
             .listing
             .entries
             .iter()
@@ -199,20 +221,15 @@ impl AppState {
         // Ghost candidates come from two sources, deduped: git-deleted files
         // (`git.files` keys in-dir files by bare basename, dirs by `name/`), and
         // `pending_ghosts` — files the user just removed (`R`) whose off-thread
-        // `git status` hasn't landed yet. The latter holds the row struck-through
-        // so it doesn't momentarily vanish before the async status re-adds a
-        // tracked deletion as a real ghost (the post-`R` list "bounce"). Either
-        // way a candidate becomes a ghost only once it's gone from disk and isn't
-        // mask-hidden — one still on disk (e.g. `git rm --cached`, or a removal
-        // not yet unlinked) keeps its real row.
-        let git_deleted = self
-            .col(side)
+        // `git status` hasn't landed yet. Either way a candidate becomes a ghost
+        // only once it's gone from disk and isn't mask-hidden.
+        let git_deleted = col
             .git
             .files
             .iter()
             .filter(|(name, st)| !name.ends_with('/') && st.is_deleted())
             .map(|(name, _)| name.as_str());
-        let optimistic = self.col(side).pending_ghosts.iter().map(String::as_str);
+        let optimistic = col.pending_ghosts.iter().map(String::as_str);
         let ghost_names: Vec<&str> = git_deleted
             .chain(optimistic)
             .filter(|name| !name.ends_with('/') && !live_names.contains(name) && !masks.hides(name))
@@ -221,37 +238,48 @@ impl AppState {
             .collect();
 
         if ghost_names.is_empty() {
-            // Fast path: no deletions to surface — identical to the old behaviour.
             return self
                 .apply_temp_filter(side, live.iter().copied().map(row_from_entry).collect());
         }
 
-        // Combine live + ghost placeholders and re-sort with the listing's OWN
-        // comparator (a throwaway `Listing` reuses `Listing::sort` verbatim, so
-        // the order — and #525's allocation-free sort — can't drift). Ghosts
-        // are then identified by name to set the struck-through flag.
-        let dir = self.col(side).listing.dir.clone();
-        let mut combined: Vec<Entry> = live.iter().map(|&e| e.clone()).collect();
-        for name in &ghost_names {
-            combined.push(Entry::deleted_placeholder(&dir, name));
-        }
-        let ghost_set: HashSet<&str> = ghost_names.iter().copied().collect();
-        let mut tmp = Listing {
-            dir,
-            entries: combined,
+        // Sort only the small ghost set (`O(G log G)`), then linearly merge it
+        // into the already-sorted `live` slice (`O(N + G)`), avoiding cloning
+        // and re-sorting all N live `Entry` structs.
+        let dir = &col.listing.dir;
+        let mode = col.sort_order;
+        let reversed = col.sort_reversed;
+        let mut ghosts = Listing {
+            dir: dir.clone(),
+            entries: ghost_names
+                .iter()
+                .map(|name| Entry::deleted_placeholder(dir, name))
+                .collect(),
             truncated: false,
             as_of: None,
         };
-        tmp.sort(self.col(side).sort_order, self.col(side).sort_reversed);
-        let rows: Vec<RowData> = tmp
-            .entries
-            .iter()
-            .map(|e| {
-                let mut rd = row_from_entry(e);
-                rd.deleted = ghost_set.contains(e.name.as_str());
-                rd
-            })
-            .collect();
+        ghosts.sort(mode, reversed);
+
+        let mut rows = Vec::with_capacity(live.len() + ghosts.entries.len());
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < live.len() && j < ghosts.entries.len() {
+            if Listing::cmp_entries(live[i], &ghosts.entries[j], mode, reversed).is_le() {
+                rows.push(row_from_entry(live[i]));
+                i += 1;
+            } else {
+                let mut rd = row_from_entry(&ghosts.entries[j]);
+                rd.deleted = true;
+                rows.push(rd);
+                j += 1;
+            }
+        }
+        for entry in &live[i..] {
+            rows.push(row_from_entry(entry));
+        }
+        for ghost in &ghosts.entries[j..] {
+            let mut rd = row_from_entry(ghost);
+            rd.deleted = true;
+            rows.push(rd);
+        }
         self.apply_temp_filter(side, rows)
     }
 

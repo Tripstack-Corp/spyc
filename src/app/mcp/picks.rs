@@ -66,8 +66,9 @@ impl App {
         for path in &to_pick {
             self.state.cur_mut().picks.insert(path);
         }
-        let next_gen = self.state.cur().list_generation.wrapping_add(1);
-        self.state.cur_mut().list_generation = next_gen;
+        let col = self.state.cur_mut();
+        col.picks_generation = col.picks_generation.wrapping_add(1);
+        col.pick_dirty = crate::app::state::PickDirty::All;
         self.state
             .flash_info(format!("[mcp] picked {total} file(s)"));
         self.write_context();
@@ -84,8 +85,9 @@ impl App {
         self.end_chord_of(self.state.focused_side());
         let count = self.state.cur().picks.len();
         self.state.cur_mut().picks.clear();
-        let next_gen = self.state.cur().list_generation.wrapping_add(1);
-        self.state.cur_mut().list_generation = next_gen;
+        let col = self.state.cur_mut();
+        col.picks_generation = col.picks_generation.wrapping_add(1);
+        col.pick_dirty = crate::app::state::PickDirty::All;
         self.state.flash_info("[mcp] picks cleared");
         self.write_context();
         McpResponse::Ok {

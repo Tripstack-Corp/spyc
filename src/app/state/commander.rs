@@ -48,6 +48,19 @@ pub struct Commander {
     /// Monotonic counter bumped whenever this browser's display row list
     /// changes. Used by App to skip redundant `build_rows()` calls.
     pub list_generation: u64,
+    /// Monotonic counter bumped only when the row count, order, or display
+    /// widths change (listing / sort / filter / view rebuilds). Metadata-only
+    /// updates such as picks or git markers leave this unchanged so cached
+    /// page breaks (`Pages`) and column widths (`Grid`) stay valid.
+    pub geometry_generation: u64,
+    /// Monotonic counter bumped when `picks` changes. Lets the render settle
+    /// update `Row::picked` in place without rebuilding all `Row`s or
+    /// invalidating page geometry.
+    pub picks_generation: u64,
+    /// Which rows' pick markers need refreshing in `ViewState::cached_rows`.
+    /// Lets `settle_list_grid` update a single toggled row in O(1) without
+    /// rebuilding every `Row` or invalidating cached page geometry.
+    pub pick_dirty: PickDirty,
     /// Per-column git display pair (branch + per-file markers) for THIS
     /// browser's repo/worktree. Per-column so `b` in a different worktree
     /// shows its own markers, not `a`'s. (Moved off `AppState` for dual git.)
@@ -93,6 +106,26 @@ pub struct Commander {
     pub installs: u64,
     /// The folder this column is on its way to (#60).
     pub(in crate::app) opening: Option<super::folder::Opening>,
+}
+
+/// Tracks whether `ViewState::cached_rows` needs its `picked` flags synced.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PickDirty {
+    #[default]
+    Clean,
+    One(usize),
+    All,
+}
+
+impl PickDirty {
+    /// Record a single-row pick toggle at `idx`.
+    pub const fn mark_one(&mut self, idx: usize) {
+        *self = match *self {
+            Self::Clean => Self::One(idx),
+            Self::One(prev) if prev == idx => Self::One(idx),
+            Self::One(_) | Self::All => Self::All,
+        };
+    }
 }
 
 /// A restored cursor's file: its name in `dir`, and the row the cursor was
@@ -143,6 +176,9 @@ impl Commander {
             grid_dims: GridDims::new(1, 1),
             page: PageSpan::default(),
             list_generation: 0,
+            geometry_generation: 0,
+            picks_generation: 0,
+            pick_dirty: PickDirty::Clean,
             git: GitState::default(),
             git_cache: GitCache::default(),
             // Populated by `App::reconcile_harpoon` once this column's repo

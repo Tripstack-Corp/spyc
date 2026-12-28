@@ -216,3 +216,41 @@ fn page_up_from_a_pages_first_row_lands_on_the_previous_pages_first_row() {
     let (x, _, name) = cursor_bar(&app, &buf).unwrap();
     assert_eq!((x, name.as_str()), (first_column, names[348].as_str()));
 }
+
+/// Picking a row and stepping within the current page never changes column
+/// widths or page breaks: neither `build_rows_for` nor `grid_at` should run
+/// once the initial frame has settled, and the picked glyph must still paint.
+#[test]
+fn pick_and_intra_page_step_avoid_row_and_grid_rebuilds() {
+    let (mut app, _) = listing();
+    draw(&mut app, BARE);
+
+    let mut build_calls = 0;
+    let grid_calls = crate::ui::list_view::grid_at_calls_during(|| {
+        build_calls = crate::app::render::build_rows_calls_during(|| {
+            for _ in 0..5 {
+                app.state.toggle_pick_cursor();
+                press(&mut app, KeyCode::Char('j'), BARE);
+            }
+        });
+    });
+
+    assert_eq!(
+        build_calls, 0,
+        "picking and stepping must not rebuild every Row ({build_calls} calls)"
+    );
+    assert_eq!(
+        grid_calls, 0,
+        "intra-page picks and steps must reuse the cached Grid ({grid_calls} calls)"
+    );
+    let buf = draw(&mut app, BARE);
+    let list = app.frame_layout(buf.area).list;
+    for row in 0..5u16 {
+        let cell = buf.cell((list.x, list.y + row)).unwrap();
+        assert_eq!(
+            cell.symbol(),
+            "*",
+            "row {row} should render its pick marker after incremental update"
+        );
+    }
+}

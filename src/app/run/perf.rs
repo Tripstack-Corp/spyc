@@ -137,7 +137,16 @@ fn many_files() -> Vec<(String, String)> {
 /// A pick, a step down and the frame that shows them, in [`many_files`].
 fn pick_and_step(dir: &Path) -> Box<dyn FnMut()> {
     let mut app = App::perf_app(dir);
+    let listing = crate::fs::Listing::read(dir).expect("the scenario's directory reads");
+    app.state.cur_mut().listing = listing;
+    app.state.cur_mut().unread = false;
+    app.state.rebuild_rows();
+    assert_eq!(app.state.cur().rows.len(), 10_000);
     let mut terminal = test_terminal();
+    // Settle initial frame so the loop measures steady-state pick + step + draw.
+    terminal
+        .draw(|frame| app.render(frame))
+        .expect("a test backend never fails");
     Box::new(move || {
         app.state.toggle_pick_cursor();
         let (rows, len) = (

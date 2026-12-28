@@ -30,7 +30,7 @@ pub mod archive;
 mod closed;
 pub use closed::{RECENTLY_CLOSED, SwitcherRow, newest_per_anchor};
 mod commander;
-pub use commander::Commander;
+pub use commander::{Commander, PickDirty};
 mod dispatch;
 pub mod events;
 pub use events::{Event, EventKind, EventLog, Origin};
@@ -736,10 +736,16 @@ impl AppState {
     pub fn swap_right(&mut self, commander: Option<Commander>) -> Option<Commander> {
         let p = self.active_project_mut();
         let old = std::mem::replace(&mut p.right, commander);
-        let ended = old.as_ref().map_or(0, |old| old.list_generation);
+        let ended = old
+            .as_ref()
+            .map_or(0, |old| old.list_generation.max(old.geometry_generation));
         p.right_generation = p.right_generation.max(ended);
         if let Some(new) = p.right.as_mut() {
-            new.list_generation = new.list_generation.max(p.right_generation + 1);
+            let floor = p.right_generation + 1;
+            new.list_generation = new.list_generation.max(floor);
+            new.geometry_generation = new.geometry_generation.max(floor);
+            new.picks_generation = new.picks_generation.wrapping_add(1);
+            new.pick_dirty = commander::PickDirty::All;
         }
         old
     }
@@ -890,6 +896,9 @@ impl AppState {
             grid_dims: GridDims::new(1, 20),
             page: crate::ui::list_view::PageSpan::default(),
             list_generation: 0,
+            geometry_generation: 0,
+            picks_generation: 0,
+            pick_dirty: commander::PickDirty::Clean,
             git: GitState::default(),
             git_cache: GitCache::default(),
             harpoon: None,

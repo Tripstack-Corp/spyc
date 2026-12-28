@@ -166,6 +166,7 @@ impl App {
             .collect();
         let len = p.left.rows.len();
         p.left.cursor.clamp(len);
+        p.left.geometry_generation = p.left.geometry_generation.wrapping_add(1);
     }
 
     /// Wait for the git view a key or command started to land, as the loop's

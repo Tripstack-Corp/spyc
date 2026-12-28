@@ -65,6 +65,19 @@ const fn overlay_exit(closed: bool, awaiting: bool, auto_dismiss: bool) -> Overl
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static BUILD_ROWS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count how many times `settle_list_grid` rebuilds all `Row`s while `f` runs.
+#[cfg(test)]
+pub(super) fn build_rows_calls_during(f: impl FnOnce()) -> usize {
+    BUILD_ROWS_CALLS.with(|n| n.set(0));
+    f();
+    BUILD_ROWS_CALLS.with(std::cell::Cell::get)
+}
+
 impl App {
     /// Carve a single-column [`FrameLayout`] into a left/right vertical split.
     /// Pure geometry (no `self`, no IO) — unit-tested without a TUI, the
@@ -523,9 +536,21 @@ impl App {
     /// `render` stays mutation-free.
     fn settle_list_grid(&mut self, layout: &FrameLayout) {
         if self.view.project().cached_rows_gen != self.state.active_project().left.list_generation {
+            #[cfg(test)]
+            BUILD_ROWS_CALLS.with(|n| n.set(n.get() + 1));
             self.view.project_mut().cached_rows = self.build_rows();
             self.view.project_mut().cached_rows_gen =
                 self.state.active_project().left.list_generation;
+            self.view.project_mut().cached_picks_gen =
+                self.state.active_project().left.picks_generation;
+            self.state.active_project_mut().left.pick_dirty = super::state::PickDirty::Clean;
+        } else if self.view.project().cached_picks_gen
+            != self.state.active_project().left.picks_generation
+        {
+            let pv = self.view.project_mut();
+            let left = &mut self.state.active_project_mut().left;
+            sync_cached_picks(&mut pv.cached_rows, left);
+            pv.cached_picks_gen = left.picks_generation;
         }
         self.note_project_in_view();
         for (side, rect) in [
@@ -540,45 +565,88 @@ impl App {
         // this passes the borrow checker without an accessor that locks all of
         // `self`.
         let pv = self.view.project_mut();
+        let left = &mut self.state.active_project_mut().left;
+        let left_geom_gen = left.geometry_generation;
         settle_page(
             &pv.cached_rows,
             &mut pv.claim_cells[state::Side::Left as usize],
-            pv.cached_rows_gen,
-            &mut self.state.active_project_mut().left,
+            left_geom_gen,
+            left,
             layout.list,
             &mut pv.pages,
             &mut pv.cached_grid_key,
+            &mut pv.cached_grid,
         );
 
         // The right column's second commander (`state.right`) settles the same
         // way against its own row cache, pages and grid key. No-op until `^s`
         // opens one.
         if self.state.active_project().right.is_some() {
-            let right_gen = self
+            let (right_gen, right_picks_gen) = self
                 .state
                 .active_project()
                 .right
                 .as_ref()
-                .map_or(u64::MAX, |r| r.list_generation);
+                .map_or((u64::MAX, u64::MAX), |r| {
+                    (r.list_generation, r.picks_generation)
+                });
             if self.view.project().right_cached_rows_gen != right_gen
                 && let Some(right) = self.state.active_project().right.as_ref()
             {
+                #[cfg(test)]
+                BUILD_ROWS_CALLS.with(|n| n.set(n.get() + 1));
                 self.view.project_mut().right_cached_rows = self.build_rows_for(right);
                 self.view.project_mut().right_cached_rows_gen = right_gen;
+                self.view.project_mut().right_cached_picks_gen = right_picks_gen;
+                if let Some(right) = self.state.active_project_mut().right.as_mut() {
+                    right.pick_dirty = super::state::PickDirty::Clean;
+                }
+            } else if self.view.project().right_cached_picks_gen != right_picks_gen
+                && let Some(right) = self.state.active_project_mut().right.as_mut()
+            {
+                let pv = self.view.project_mut();
+                sync_cached_picks(&mut pv.right_cached_rows, right);
+                pv.right_cached_picks_gen = right.picks_generation;
             }
             if let (Some(rect), Some(right)) =
                 (layout.right, self.state.active_project_mut().right.as_mut())
             {
                 let pv = self.view.project_mut();
+                let right_geom_gen = right.geometry_generation;
                 settle_page(
                     &pv.right_cached_rows,
                     &mut pv.claim_cells[state::Side::Right as usize],
-                    pv.right_cached_rows_gen,
+                    right_geom_gen,
                     right,
                     rect,
                     &mut pv.right_pages,
                     &mut pv.right_cached_grid_key,
+                    &mut pv.right_cached_grid,
                 );
+            }
+        }
+    }
+}
+
+/// Update `Row::picked` in place when only `commander.picks` changed, skipping
+/// `build_rows_for`'s full `Vec<Row>` rebuild and `String` clones.
+fn sync_cached_picks(cached: &mut [Row], commander: &mut state::Commander) {
+    use super::state::PickDirty;
+    let dirty = std::mem::take(&mut commander.pick_dirty);
+    if cached.len() != commander.rows.len() {
+        return;
+    }
+    let is_dir = commander.view == super::View::Dir;
+    match dirty {
+        PickDirty::Clean => {}
+        PickDirty::One(idx) => {
+            if let (Some(row), Some(rd)) = (cached.get_mut(idx), commander.rows.get(idx)) {
+                row.picked = is_dir && commander.picks.contains(&rd.path);
+            }
+        }
+        PickDirty::All => {
+            for (row, rd) in cached.iter_mut().zip(&commander.rows) {
+                row.picked = is_dir && commander.picks.contains(&rd.path);
             }
         }
     }
@@ -593,22 +661,24 @@ impl App {
 /// (`app::claimed_files::cell`), as the names of another page move anyway.
 ///
 /// Skips the work when nothing changed since the last frame (the
-/// `cached_grid_key` guard). Pure derived state: mutates only the commander's
-/// `cursor.view_top` / `grid_dims` / `page` and the caller's caches, no drawing
-/// or IO. A free fn (not an `App` method) so the borrows on the caller's
-/// `view` / `state` fields stay disjoint; called once per visible column.
+/// `cached_grid_key` guard), and skips `Pages::around` / `grid_at` whenever
+/// the cursor stays on the already-settled page under unchanged geometry.
+/// Pure derived state: mutates only the commander's `cursor.view_top` /
+/// `grid_dims` / `page` and the caller's caches, no drawing or IO.
+#[allow(clippy::too_many_arguments)]
 fn settle_page(
     rows: &[Row],
     cell: &mut super::claimed_files::ClaimCell,
-    rows_gen: u64,
+    geom_gen: u64,
     commander: &mut state::Commander,
     rect: ratatui::layout::Rect,
     pages: &mut crate::ui::list_view::Pages,
     cached_grid_key: &mut (u64, usize, usize, u16, u16, u16),
+    cached_grid: &mut Option<crate::ui::list_view::Grid>,
 ) {
     let key = |c: &state::Commander, marker_w| {
         (
-            c.list_generation,
+            geom_gen,
             c.cursor.view_top,
             c.cursor.index,
             rect.width,
@@ -617,19 +687,34 @@ fn settle_page(
         )
     };
     let mut marker_w = gutter(cell.is_on(), rect.width);
-    if key(commander, marker_w) == *cached_grid_key {
+    if key(commander, marker_w) == *cached_grid_key && cached_grid.is_some() {
+        return;
+    }
+    let (last_gen, last_top, _, last_w, last_h, last_mw) = *cached_grid_key;
+    // Fast path: geometry, rect and marker width are unchanged and the cursor
+    // stayed within the already-settled page. Reuse the cached Grid directly.
+    if cached_grid.is_some()
+        && last_gen == geom_gen
+        && last_top == commander.cursor.view_top
+        && last_w == rect.width
+        && last_h == rect.height
+        && last_mw == marker_w
+        && (rows.is_empty()
+            || (commander.cursor.index >= commander.page.start
+                && commander.cursor.index < commander.page.end(rows.len())))
+    {
+        *cached_grid_key = key(commander, marker_w);
         return;
     }
     let index = commander.cursor.index;
-    let mut page = pages.around(rows, marker_w, rect, rows_gen, index);
-    let (last_gen, last_top, ..) = *cached_grid_key;
-    if cell.is_changing() && last_gen == commander.list_generation && page.start != last_top {
+    let mut page = pages.around(rows, marker_w, rect, geom_gen, index);
+    if cell.is_changing() && last_gen == geom_gen && page.start != last_top {
         // The pages are cut anew with the claims' cell or without, and the one
         // that then holds the cursor may be the last one again, or one further
         // on. The cell stays as it is then, until the next change.
         let changed_w = gutter(!cell.is_on(), rect.width);
         let mut recut = crate::ui::list_view::Pages::default();
-        let changed = recut.around(rows, changed_w, rect, rows_gen, index);
+        let changed = recut.around(rows, changed_w, rect, geom_gen, index);
         if changed.can_stand_for(&page, &commander.page, rows.len()) {
             cell.change();
             (marker_w, page, *pages) = (changed_w, changed, recut);
@@ -637,7 +722,9 @@ fn settle_page(
     }
     commander.cursor.view_top = page.start;
     commander.page = page;
-    commander.grid_dims = crate::ui::list_view::grid_at(rows, marker_w, page.start, rect).dims();
+    let grid = crate::ui::list_view::grid_at(rows, marker_w, page.start, rect);
+    commander.grid_dims = grid.dims();
+    *cached_grid = Some(grid);
     spyc_debug!(
         "page settled: vt={} cursor={} grid={}x{} prev={:?} next={:?}",
         page.start,

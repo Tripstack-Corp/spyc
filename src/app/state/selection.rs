@@ -50,7 +50,8 @@ impl AppState {
         for path in paths {
             col.picks.remove(path);
         }
-        col.list_generation = col.list_generation.wrapping_add(1);
+        col.picks_generation = col.picks_generation.wrapping_add(1);
+        col.pick_dirty = super::commander::PickDirty::All;
     }
 
     /// What the `d` just typed would remove with a second one, if one was.
@@ -188,8 +189,10 @@ impl AppState {
         // Lift the path out before the `cur_mut()` toggle so the `rows` read
         // borrow ends first.
         if let Some(path) = self.cur().rows.get(idx).map(|r| r.path.clone()) {
-            self.cur_mut().picks.toggle(&path);
-            self.cur_mut().list_generation = self.cur().list_generation.wrapping_add(1);
+            let col = self.cur_mut();
+            col.picks.toggle(&path);
+            col.picks_generation = col.picks_generation.wrapping_add(1);
+            col.pick_dirty.mark_one(idx);
         }
     }
 
@@ -211,7 +214,9 @@ impl AppState {
         } else {
             self.cur_mut().picks.clear();
         }
-        self.cur_mut().list_generation = self.cur().list_generation.wrapping_add(1);
+        let col = self.cur_mut();
+        col.picks_generation = col.picks_generation.wrapping_add(1);
+        col.pick_dirty = super::commander::PickDirty::All;
     }
 
     /// Yank files into the inventory cache. Takes picks if any, else
