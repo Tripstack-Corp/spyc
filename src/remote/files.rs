@@ -30,8 +30,10 @@ use anyhow::{Result, anyhow, bail};
 use super::Link;
 use super::ssh::{ANSWER, last_line};
 
-/// The most of a file that is read.
-pub const MOST: u64 = crate::fs::ops::MAX_PAGER_BYTES;
+/// The most of a file that is read. Not the pager's own limit for a file here,
+/// which it can read in parts: this comes over a link, within [`READ_WAIT`], and
+/// is laid out at once.
+pub const MOST: u64 = 5 * 1024 * 1024;
 
 /// How long a host may take to say what is at a path and send it.
 pub const READ_WAIT: Duration = Duration::from_secs(30);
