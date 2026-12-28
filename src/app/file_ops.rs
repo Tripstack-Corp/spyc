@@ -605,9 +605,6 @@ impl App {
                     // A folder's next steps are the user's, in the project in view.
                     debug_assert!(effects.is_empty(), "an outcome's effects out of view");
                 });
-                // The mounts are everyone's: a copy into an archive marks it in
-                // the columns in view too.
-                self.state.show_mounts();
             }
         }
     }
