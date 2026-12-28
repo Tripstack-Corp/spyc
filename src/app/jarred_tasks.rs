@@ -79,8 +79,35 @@ impl App {
         capture.chain(tasks).collect()
     }
 
+    /// Whether [`Self::saved_tasks`] would be non-empty, without allocating a
+    /// `Vec<SavedTask>` on every wakeup.
+    pub(super) fn has_saved_tasks(&self) -> bool {
+        let live_capture = self
+            .runtime
+            .pending_capture
+            .iter()
+            .filter(|c| !c.finished)
+            .any(|c| c.host.jar_socket().is_some());
+        if live_capture {
+            return true;
+        }
+        let live_task = self
+            .runtime
+            .background_tasks
+            .tasks
+            .iter()
+            .filter(|t| matches!(t.status, TaskStatus::Running) || t.status.let_go())
+            .any(|t| t.host.jar_socket().is_some());
+        live_task || !self.tasks_kept_for_a_later_restore().is_empty()
+    }
+
     /// [`Self::saved_tasks`]'s part of the session's fingerprint.
     pub(super) fn hash_saved_tasks(&self, h: &mut std::collections::hash_map::DefaultHasher) {
+        if !self.has_saved_tasks() {
+            const EMPTY: &[SavedTask] = &[];
+            EMPTY.hash(h);
+            return;
+        }
         self.saved_tasks().hash(h);
     }
 

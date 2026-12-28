@@ -7,8 +7,6 @@
 //! That its program is stopped (`suspended`) is told as it is
 //! (`jar::Signals::send`), and read back here once a jar is taken back.
 
-use std::collections::HashMap;
-
 use super::App;
 use super::tasks::TaskStatus;
 use crate::pane::tabs::AsGiven;
@@ -16,17 +14,20 @@ use crate::state::sessions::AgentKind;
 
 impl App {
     /// Tell each tab's jar what it holds, where that changed.
-    pub(crate) fn settle_jar_info(&mut self) {
-        let projects: HashMap<_, _> = self
-            .state
-            .open_projects()
-            .map(|p| (p.id, (p.label(), p.anchor().display().to_string())))
-            .collect();
-        for (project, tabs) in self.runtime.every_tab_set_mut() {
-            let Some((name, home)) = projects.get(&project) else {
+    pub(crate) fn settle_jar_info(&self) {
+        for (project_id, tabs) in self.runtime.every_tab_set() {
+            if !tabs.tabs().iter().any(|entry| entry.pane.host.has_jar()) {
+                continue;
+            }
+            let Some(project) = self.state.project(project_id) else {
                 continue;
             };
+            let name = project.label();
+            let home = project.anchor().display().to_string();
             for entry in tabs.tabs() {
+                if !entry.pane.host.has_jar() {
+                    continue;
+                }
                 let label = crate::pane::tabs::strip_exit_suffix(
                     entry.info.label.as_given(AsGiven::JarRecord),
                 );
@@ -34,22 +35,26 @@ impl App {
                     ("is", "pane"),
                     ("command", &entry.info.command),
                     ("pane_id", &entry.info.id),
-                    ("label", &label),
+                    ("label", label),
                     ("agent", agent_name(entry.info.agent().kind())),
-                    ("project", name),
-                    ("project_home", home),
+                    ("project", &name),
+                    ("project_home", &home),
                 ]);
             }
         }
         // A task keeps the jar it had as a tab, and the tab's other keys.
         for task in &self.runtime.background_tasks.tasks {
-            task.host.tell_jar(&[
-                ("is", "task"),
-                ("command", &task.cmd_display),
-                ("label", &task.title),
-            ]);
+            if task.host.has_jar() {
+                task.host.tell_jar(&[
+                    ("is", "task"),
+                    ("command", &task.cmd_display),
+                    ("label", &task.title),
+                ]);
+            }
         }
-        if let Some(capture) = &self.runtime.pending_capture {
+        if let Some(capture) = &self.runtime.pending_capture
+            && capture.host.has_jar()
+        {
             capture
                 .host
                 .tell_jar(&capture_info(&capture.cmd_display, &capture.title));

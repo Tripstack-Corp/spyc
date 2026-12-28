@@ -146,7 +146,7 @@ impl App {
         let mut info = TabInfo::new(&was.command, Path::new(""));
         info.id.clone_from(&was.id);
         info.claim_owner.clone_from(&was.claim_owner);
-        info.relabel(&crate::pane::tabs::strip_exit_suffix(label));
+        info.relabel(crate::pane::tabs::strip_exit_suffix(label));
         let host = far.host.clone();
         let shown = spyc_jar::clean::shown_name(&info.shown_label());
         let said = format!("pane: restarted {shown} on {host}");

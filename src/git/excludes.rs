@@ -82,7 +82,7 @@ fn own_excludes_path(repo: &gix::Repository) -> Option<PathBuf> {
 }
 
 // Counts `with_checker` calls so tests can assert how often a code path pays
-// for one: each opens the repo and reads and SHA-1-verifies the whole index.
+// for one: each opens the repo and rebuilds its exclude stack from disk.
 // Thread-local so parallel test cases don't mix their counts.
 #[cfg(test)]
 thread_local! {
@@ -117,11 +117,11 @@ pub fn with_checker<R>(
     CHECKER_BUILDS.update(|n| n + 1);
     crate::reads_here::reading();
     let repo = gix::open(repo_root).ok()?;
-    // `index_or_empty` tolerates a fresh repo with no `.git/index` yet (the
-    // `Worktree::excludes()` shortcut errors there). Gitignore rules come from
-    // the `.gitignore` files + `.git/info/exclude` + `core.excludesFile`
-    // regardless of the index, so an empty one is fine.
-    let index = repo.index_or_empty().ok()?;
+    // Gitignore rules come from `.gitignore`, `.git/info/exclude`, and
+    // `core.excludesFile` regardless of `.git/index`, so build an empty
+    // in-memory index state instead of reading and SHA-1-verifying the
+    // repository's index file on every exclude batch.
+    let index = gix::index::State::new(repo.object_hash());
     let mut stack = repo
         .excludes(
             &index,
@@ -202,5 +202,27 @@ mod tests {
             assert!(!is_excluded(&root.join("fuzz/fuzz_targets/a.rs")));
         })
         .expect("exclude checker should build for a fresh repo");
+    }
+
+    /// Exclude checks consult `.gitignore` / `info/exclude` / `core.excludesFile`
+    /// alone and must never read or verify `.git/index`.
+    #[test]
+    fn with_checker_does_not_read_git_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        gix::init(root).unwrap();
+        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+        // A corrupt `.git/index` makes `repo.index_or_empty()` error out,
+        // proving whether `with_checker` reads the index file at all.
+        std::fs::write(root.join(".git/index"), b"not-a-valid-git-index").unwrap();
+
+        let excluded = with_checker(root, |is_excluded| {
+            is_excluded(&root.join("target/debug/spyc"))
+        });
+        assert_eq!(
+            excluded,
+            Some(true),
+            "with_checker must not depend on reading `.git/index`"
+        );
     }
 }

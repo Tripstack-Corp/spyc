@@ -343,12 +343,14 @@ impl App {
     /// [`Self::settle_autosave`] detects a genuine change without a full
     /// snapshot build (which resolves agent resume ids off the filesystem).
     /// Must track what [`Self::build_manifest`] persists, in every project.
-    pub(in crate::app) fn session_fingerprint(&mut self) -> u64 {
+    /// Reads every open project directly without switching `active` or
+    /// mutating process environment variables.
+    pub(in crate::app) fn session_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        for project in self.open_project_ids() {
-            project.hash(&mut h);
-            self.in_project(project, |app| app.hash_project(&mut h));
+        for project in self.state.open_projects() {
+            project.id.hash(&mut h);
+            self.hash_project(project, &mut h);
         }
         self.state.active.hash(&mut h);
         self.state.session_name.hash(&mut h);
@@ -367,11 +369,17 @@ impl App {
         h.finish()
     }
 
-    /// The active project's part of [`Self::session_fingerprint`].
-    fn hash_project(&self, h: &mut std::collections::hash_map::DefaultHasher) {
+    /// One project's part of [`Self::session_fingerprint`].
+    fn hash_project(
+        &self,
+        project: &super::state::Project,
+        h: &mut std::collections::hash_map::DefaultHasher,
+    ) {
         use std::hash::Hash;
-        self.state.active_project().env.saved().hash(h);
-        if let Some(pt) = self.runtime.project().pane_tabs.as_ref() {
+        let rt = self.runtime.project_of(project.id);
+        let pv = self.view.project_of(project.id);
+        project.env.saved().hash(h);
+        if let Some(pt) = rt.and_then(|rt| rt.pane_tabs.as_ref()) {
             pt.active_index().hash(h);
             for t in pt.tabs() {
                 t.info.command.hash(h);
@@ -396,52 +404,52 @@ impl App {
                 t.pane.starting().hash(h);
             }
         }
-        let project = self.state.active_project();
         super::state::restore::hash_deferred_tabs(&project.deferred_tabs, h);
         project.home.hash(h);
         project.label().hash(h);
         project.start_dir.hash(h);
         project.pane.pane_height_pct.hash(h);
-        self.state.pane_focused().hash(h);
+        matches!(project.focus, super::state::Focus::Pane).hash(h);
         if let Some(v) = project.vsplit {
             v.width_pct.hash(h);
             matches!(v.mode, VsplitMode::FullHeight).hash(h);
             matches!(v.focus, Side::Right).hash(h);
-            let preview = self.view.project().right_pager.as_ref();
+            let preview = pv.and_then(|pv| pv.right_pager.as_ref());
             preview.and_then(|p| p.source_path.as_ref()).hash(h);
         }
-        self.state.col(Side::Left).listing.dir.hash(h);
-        self.state.hash_column(Side::Left, h);
-        if let Some(c) = self.state.get_col(Side::Right) {
+        let left = project.col(Side::Left);
+        left.listing.dir.hash(h);
+        super::state::restore::hash_column_of(Some(left), h);
+        let right = project.get_col(Side::Right);
+        if let Some(c) = right {
             c.listing.dir.hash(h);
         }
-        self.state.hash_column(Side::Right, h);
+        super::state::restore::hash_column_of(right, h);
         // What a save keeps of the split until `b` has opened isn't `b`.
-        self.view.project().before_b.is_some().hash(h);
+        pv.is_some_and(|pv| pv.before_b.is_some()).hash(h);
         project.pane.agent_hud.choice.hash(h);
     }
 
     /// Whether a restore would bring anything back: any project's tabs (open
     /// or kept unopened) or split, scope claims, or a capture or task in a
     /// jar. A cwd alone doesn't count.
-    fn has_restorable_state(&mut self) -> bool {
+    fn has_restorable_state(&self) -> bool {
         !self.state.scope_registry.is_empty()
-            || !self.saved_tasks().is_empty()
+            || self.has_saved_tasks()
             || self
-                .open_project_ids()
-                .into_iter()
-                .any(|project| self.in_project(project, |app| app.project_has_restorable_state()))
+                .state
+                .open_projects()
+                .any(|project| self.project_has_restorable_state(project))
     }
 
-    fn project_has_restorable_state(&self) -> bool {
+    fn project_has_restorable_state(&self, project: &super::state::Project) -> bool {
         self.runtime
-            .project()
-            .pane_tabs
-            .as_ref()
+            .project_of(project.id)
+            .and_then(|rt| rt.pane_tabs.as_ref())
             .is_some_and(|pt| !pt.tabs().is_empty())
-            || !self.state.active_project().deferred_tabs.is_empty()
-            || self.state.active_project().vsplit.is_some()
-            || self.state.active_project().env.has_saved()
+            || !project.deferred_tabs.is_empty()
+            || project.vsplit.is_some()
+            || project.env.has_saved()
     }
 
     pub fn show_session_picker(&mut self) {
@@ -1866,5 +1874,29 @@ mod tests {
             crate::app::session_picker::picker_row(0, &one, "", false).len() + 9,
             idle.len()
         );
+    }
+
+    #[test]
+    fn session_fingerprint_does_not_switch_active_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(a);
+            app.open_project_now(&b);
+            assert_eq!(app.open_project_ids().len(), 2);
+
+            super::super::mcp_routing::IN_PROJECT_SWITCHES.with(|n| n.set(0));
+            let _ = app.has_restorable_state();
+            let _ = app.session_fingerprint();
+            let switches =
+                super::super::mcp_routing::IN_PROJECT_SWITCHES.with(std::cell::Cell::get);
+            assert_eq!(
+                switches, 0,
+                "session_fingerprint/has_restorable_state switched active project {switches} times"
+            );
+        });
     }
 }

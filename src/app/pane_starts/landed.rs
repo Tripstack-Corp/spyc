@@ -37,7 +37,7 @@ pub(super) fn size_landed_tab(
 /// What the session's log says of a tab taken back.
 pub(super) fn taken_back_note(info: &TabInfo) -> String {
     let given = info.label.as_given(AsGiven::TakenBackNote);
-    let name = crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(given));
+    let name = crate::pane::tabs::shown_label(crate::pane::tabs::strip_exit_suffix(given));
     format!("{name}: taken back from its jar")
 }
 
@@ -52,6 +52,7 @@ pub(super) fn settle_landed_tab(
 ) -> Option<String> {
     info.label =
         crate::pane::tabs::strip_exit_suffix(info.label.as_given(AsGiven::LandedTabUnmarked))
+            .to_owned()
             .into();
     if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex
         && info.codex_home.is_none()

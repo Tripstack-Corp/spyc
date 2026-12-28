@@ -549,7 +549,24 @@ impl AppState {
     pub fn open_projects_mut(&mut self) -> impl Iterator<Item = &mut Project> {
         self.projects.iter_mut()
     }
+}
 
+impl Project {
+    /// Column `side` of this project, if open.
+    pub const fn get_col(&self, side: Side) -> Option<&Commander> {
+        match side {
+            Side::Left => Some(&self.left),
+            Side::Right => self.right.as_ref(),
+        }
+    }
+
+    /// Column `side` of this project. Panics if `Side::Right` is not open.
+    pub const fn col(&self, side: Side) -> &Commander {
+        self.get_col(side).expect("right column not open")
+    }
+}
+
+impl AppState {
     /// Feed `key` to the resolver. `resolver` lives flat on `AppState` while
     /// `user_keymap` lives on the active project; `active_project()` borrows
     /// all of `self`, so it can't be called while `resolver` is already

@@ -1175,7 +1175,7 @@ mod tests {
     fn handles_nested_suffix_idempotently() {
         // Double-call should be a no-op after the first strip.
         let once = strip_exit_suffix("claude [exited 0]");
-        let twice = strip_exit_suffix(&once);
+        let twice = strip_exit_suffix(once);
         assert_eq!(once, "claude");
         assert_eq!(twice, "claude");
     }

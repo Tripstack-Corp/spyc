@@ -98,15 +98,17 @@ const ASKINGS: usize = 16;
 struct Asked {
     /// The group in front of what is parsed now.
     front: Option<u32>,
-    /// Askings in the output being parsed, for the publish at its end.
-    noted: u32,
     askings: Vec<Asking>,
 }
 
 #[derive(Debug, Default)]
 struct Shared {
     word: AtomicU32,
-    /// Held as the word is written, so that a look at both sees one moment.
+    /// Askings noted during the current `process` call, folded into `asked` at
+    /// [`SharedModes::publish`]. Atomic so `publish` can skip locking `asked`
+    /// when neither the packed mode bits nor `noted` changed.
+    noted: AtomicU32,
+    /// Held as the word is written when askings are recorded or drained.
     asked: Mutex<Asked>,
 }
 
@@ -140,14 +142,22 @@ impl SharedModes {
     /// The output being parsed asks for pastes to be marked, as the modes at
     /// its end may not show. For the engine alone, with its lock held.
     pub fn note_asked(&self) {
-        self.asked().noted += 1;
+        self.0.noted.fetch_add(1, Ordering::Relaxed);
     }
 
     /// For the engine alone, with its lock held.
     pub fn publish(&self, modes: Modes) {
+        let packed = modes.pack();
+        let prev = self.0.word.load(Ordering::Relaxed);
+        // Fast path: nothing in the packed modes or paste-ask counter changed,
+        // so skip the `asked` mutex on ordinary plain-text output chunks.
+        if packed == prev && self.0.noted.load(Ordering::Relaxed) == 0 {
+            return;
+        }
         let mut asked = self.asked();
-        let turned_on = modes.bracketed_paste && !self.get().bracketed_paste;
-        let times = std::mem::take(&mut asked.noted).max(u32::from(turned_on));
+        let noted = self.0.noted.swap(0, Ordering::Relaxed);
+        let turned_on = modes.bracketed_paste && (prev & BRACKETED_PASTE == 0);
+        let times = noted.max(u32::from(turned_on));
         if times > 0 {
             let group = asked.front;
             match asked.askings.last_mut() {
@@ -160,7 +170,7 @@ impl SharedModes {
                 }
             }
         }
-        self.0.word.store(modes.pack(), Ordering::Release);
+        self.0.word.store(packed, Ordering::Release);
         drop(asked);
     }
 }

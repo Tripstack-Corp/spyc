@@ -261,6 +261,11 @@ impl PtyHost {
             .map_or_default(crate::pane::jar::Signals::take_notes)
     }
 
+    /// Whether this host is backed by a jar.
+    pub const fn has_jar(&self) -> bool {
+        self.jar.is_some()
+    }
+
     /// Tell the program's jar what it holds; nothing without one.
     pub fn tell_jar(&self, info: &[(&str, &str)]) {
         if let Some(jar) = &self.jar {

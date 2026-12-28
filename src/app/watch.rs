@@ -132,20 +132,23 @@ impl App {
             .project()
             .right_pager
             .as_ref()
-            .and_then(|v| v.source_path.clone());
-        let dir = self.state.active_project().left.listing.dir.clone();
+            .and_then(|v| v.source_path.as_deref());
+        let dir = self.state.active_project().left.listing.dir.as_path();
         let dir_right = self
             .state
             .active_project()
             .right
             .as_ref()
-            .map(|c| c.listing.dir.clone());
-        let unchanged = ctx.watched_listing.as_ref() == Some(&dir)
-            && ctx.watched_preview == preview
-            && ctx.watched_listing_right == dir_right;
+            .map(|c| c.listing.dir.as_path());
+        let unchanged = ctx.watched_listing.as_deref() == Some(dir)
+            && ctx.watched_preview.as_deref() == preview
+            && ctx.watched_listing_right.as_deref() == dir_right;
         let Some(tx) = ctx.watch_tx.as_ref().filter(|_| !unchanged) else {
             return;
         };
+        let dir = dir.to_path_buf();
+        let dir_right = dir_right.map(Path::to_path_buf);
+        let preview = preview.map(Path::to_path_buf);
         let refresh = &mut self.runtime.listing_refresh;
         refresh.listening.clear();
         refresh.watch_asked += 1;

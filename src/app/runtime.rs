@@ -755,6 +755,11 @@ impl Runtime {
         runs(&project.top_overlay_right).then_some(&project.overlay_shows.1)
     }
 
+    /// Project `id`'s runtime state, if open.
+    pub(super) fn project_of(&self, id: super::state::ProjectId) -> Option<&ProjectRuntime> {
+        self.projects.get(&id)
+    }
+
     /// Every open project's tab set, by project. What spyc does for its tabs
     /// in the background (draining output, marking exits, resizing, shutting
     /// down) it does for every project's, not only the one in view.

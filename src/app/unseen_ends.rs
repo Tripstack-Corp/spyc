@@ -68,12 +68,13 @@ pub(super) enum QuestionUp {
 fn said_of<'a>(tabs: impl Iterator<Item = &'a mut PaneTabs>) -> Option<String> {
     let (mut unseen, mut hosts, mut away) = (Vec::new(), BTreeSet::new(), Vec::new());
     for tab in tabs.flat_map(|t| t.tabs_mut().iter_mut()) {
-        let label = strip_exit_suffix(&tab.info.shown_label());
+        let shown = tab.info.shown_label();
+        let label = strip_exit_suffix(&shown);
         if let Some(host) = tab.out_of_reach_on() {
             hosts.insert(host.to_string());
-            away.push(label);
+            away.push(label.to_owned());
         } else if tab.pane.outlived_its_terminal() || tab.may_run_unseen_on().is_some() {
-            unseen.push(label);
+            unseen.push(label.to_owned());
         }
     }
     let said = [ends_unseen(&unseen), out_of_reach(&hosts, &away)];
@@ -159,13 +160,12 @@ impl App {
         if !tabs.active_mut().outlived_its_terminal() {
             return false;
         }
-        let name = strip_exit_suffix(&self.active_tab_label());
+        let active_label = self.active_tab_label();
+        let name = strip_exit_suffix(&active_label);
+        let question =
+            format!("close tab '{name}'? its program may still run, and this ends it [y/N] ");
         self.ask_of_active_tab(
-            Prompt::simple(
-                PromptKind::ClosePane,
-                format!("close tab '{name}'? its program may still run, and this ends it [y/N] "),
-            )
-            .answered_once_drawn(),
+            Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn(),
         );
         true
     }

@@ -544,7 +544,7 @@ impl App {
         let label = self.state.label_of(id).filter(|_| id != self.state.active);
         Some(Claimer {
             pane: entry.info.id.clone(),
-            name: crate::pane::tabs::strip_exit_suffix(&entry.info.shown_label()),
+            name: crate::pane::tabs::strip_exit_suffix(&entry.info.shown_label()).to_owned(),
             tab: label.map_or_else(
                 || number.to_string(),
                 |label| {

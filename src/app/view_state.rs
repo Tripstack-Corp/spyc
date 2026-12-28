@@ -859,6 +859,11 @@ impl ViewState {
         Self::project_in(&mut self.projects, self.active)
     }
 
+    /// Project `id`'s views, if open.
+    pub(super) fn project_of(&self, id: super::state::ProjectId) -> Option<&ProjectView> {
+        self.projects.get(&id)
+    }
+
     /// Every open project's context file.
     pub(super) fn context_paths(&self) -> impl Iterator<Item = &std::path::Path> {
         self.projects.values().map(|p| p.context_path.as_path())

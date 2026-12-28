@@ -15,7 +15,7 @@ use crate::pane::AgentActivity;
 /// Which slice of a pane's visible text a [`DetectionRule`] inspects. Derived
 /// from the same terminal screen text `gf`/quick-select already read
 /// (`Pane::visible_lines`) — no new OSC-sequence tracking.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Region {
     /// The last `n` non-empty lines of the pane's visible output, newest first
     /// collapsed into one block — where a confirmation prompt almost always
@@ -116,7 +116,14 @@ pub struct DetectionRule {
     pub waits_on: Option<&'static str>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static REGION_TEXT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn region_text(lines: &[String], region: Region) -> String {
+    #[cfg(test)]
+    REGION_TEXT_BUILDS.with(|n| n.set(n.get() + 1));
     match region {
         Region::BottomNonEmptyLines(n) => {
             let mut chunk: Vec<&str> = lines
@@ -155,14 +162,26 @@ pub fn waits_on(lines: &[String], rules: &[DetectionRule]) -> Option<&'static st
 }
 
 /// The first rule in `rules` that matches `lines`, with the text it matched.
+/// Caches `region_text` per distinct [`Region`] across the ruleset so rules
+/// inspecting the same bottom slice build it once.
 fn first_match<'r>(
     lines: &[String],
     rules: &'r [DetectionRule],
 ) -> Option<(&'r DetectionRule, String)> {
-    rules.iter().find_map(|rule| {
-        let text = region_text(lines, rule.region);
-        rule.matcher.matches(&text).then_some((rule, text))
-    })
+    let mut cache: Vec<(Region, String)> = Vec::new();
+    for rule in rules {
+        let idx = if let Some(pos) = cache.iter().position(|(r, _)| *r == rule.region) {
+            pos
+        } else {
+            cache.push((rule.region, region_text(lines, rule.region)));
+            cache.len() - 1
+        };
+        if rule.matcher.matches(&cache[idx].1) {
+            let (_, text) = cache.swap_remove(idx);
+            return Some((rule, text));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -258,5 +277,47 @@ mod tests {
     #[test]
     fn scan_empty_ruleset_is_none() {
         assert_eq!(scan(&lines(&["Do you want to proceed?"]), &[]), None);
+    }
+
+    #[test]
+    fn scan_reuses_region_text_across_rules_sharing_one_region() {
+        let rules = &[
+            DetectionRule {
+                region: Region::BottomNonEmptyLines(5),
+                matcher: Matcher::All(&["alpha"]),
+                state: AgentActivity::Blocked,
+                visible_blocker: None,
+                waits_on: None,
+            },
+            DetectionRule {
+                region: Region::BottomNonEmptyLines(5),
+                matcher: Matcher::All(&["beta"]),
+                state: AgentActivity::Blocked,
+                visible_blocker: None,
+                waits_on: None,
+            },
+            DetectionRule {
+                region: Region::BottomNonEmptyLines(5),
+                matcher: Matcher::All(&["gamma"]),
+                state: AgentActivity::Blocked,
+                visible_blocker: None,
+                waits_on: None,
+            },
+            DetectionRule {
+                region: Region::BottomNonEmptyLines(5),
+                matcher: Matcher::All(&["delta"]),
+                state: AgentActivity::Blocked,
+                visible_blocker: None,
+                waits_on: None,
+            },
+        ];
+        let l = lines(&["one", "two", "three", "four", "five"]);
+        REGION_TEXT_BUILDS.with(|n| n.set(0));
+        assert_eq!(scan(&l, rules), None);
+        let builds = REGION_TEXT_BUILDS.with(std::cell::Cell::get);
+        assert_eq!(
+            builds, 1,
+            "region_text was rebuilt {builds} times for 4 rules sharing one region"
+        );
     }
 }

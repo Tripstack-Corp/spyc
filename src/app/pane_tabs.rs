@@ -792,7 +792,7 @@ impl App {
             // it verbatim leaves a live tab tagged "exited 0" for good.
             entry
                 .info
-                .relabel(&crate::pane::tabs::strip_exit_suffix(&label));
+                .relabel(crate::pane::tabs::strip_exit_suffix(&label));
             if let Some(sid) = restart.claude_resume.clone() {
                 super::pane_restart::hand_back(entry, sid);
             }

@@ -147,7 +147,7 @@ impl Rows<'_> {
             group,
             news: info.later.news(),
             dot: dot(info, group),
-            agent: crate::pane::tabs::strip_exit_suffix(&info.shown_label()),
+            agent: crate::pane::tabs::strip_exit_suffix(&info.shown_label()).to_owned(),
             place: if self.projects.len() > 1 {
                 format!("{label}:{}", tab + 1)
             } else {

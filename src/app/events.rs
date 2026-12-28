@@ -297,7 +297,7 @@ impl App {
             .map_or_else(
                 || "a tab that's gone".into(),
                 |e| {
-                    crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(
+                    crate::pane::tabs::shown_label(crate::pane::tabs::strip_exit_suffix(
                         e.info.label.as_given(AsGiven::EventNoteName),
                     ))
                 },

@@ -163,7 +163,7 @@ pub fn shown_label(label: &str) -> String {
 /// strips so new sessions land clean; restore strips defensively
 /// so older session files heal automatically the next time they
 /// load.
-pub fn strip_exit_suffix(label: &str) -> String {
+pub fn strip_exit_suffix(label: &str) -> &str {
     // mark_exited writes ` [exited N]`, where N is a decimal code,
     // `signal` and its number, a signal's name, or `?` (`exit_suffix`). The
     // marker substring " [exited " is reserved (any user-set label
@@ -173,15 +173,18 @@ pub fn strip_exit_suffix(label: &str) -> String {
     if let Some((base, _)) = label.rsplit_once(" [exited ")
         && label.ends_with(']')
     {
-        return base.to_string();
+        return base;
     }
-    let words = crate::pane::jar::Lost::ALL.map(crate::pane::jar::Lost::label);
-    for word in words.into_iter().chain([crate::pane::jar::EXIT_UNKNOWN]) {
-        if let Some(base) = label.strip_suffix(&format!(" [{word}]")) {
-            return base.to_string();
-        }
+    if let Some(prefix) = label.strip_suffix(']')
+        && let Some((base, inside)) = prefix.rsplit_once(" [")
+        && (inside == crate::pane::jar::EXIT_UNKNOWN
+            || crate::pane::jar::Lost::ALL
+                .iter()
+                .any(|lost| lost.label() == inside))
+    {
+        return base;
     }
-    label.to_string()
+    label
 }
 
 /// The number in an exit status's signal text: a jar's `signal N`, or

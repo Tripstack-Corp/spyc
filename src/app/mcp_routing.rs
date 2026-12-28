@@ -18,6 +18,11 @@ use super::state::ProjectId;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 use crate::pane::tabs::AsGiven;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static IN_PROJECT_SWITCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl App {
     /// Run `f` with `id` as the project every handle resolves to, then put the
     /// user's back. For a project other than the user's, `state.in_background`
@@ -28,6 +33,8 @@ impl App {
         if id == users {
             return f(self);
         }
+        #[cfg(test)]
+        IN_PROJECT_SWITCHES.with(|n| n.set(n.get() + 1));
         assert!(
             self.state.has_project(id),
             "in_project is handed an open project: its callers resolve one first"

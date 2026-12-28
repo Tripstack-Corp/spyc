@@ -98,14 +98,15 @@ impl AppState {
         }
         restored.at = col.cursor.index;
     }
+}
 
-    /// What of column `side` a save keeps that the autosave watches for: its
-    /// picks and filter. Not its cursor, which moves with every key.
-    pub fn hash_column(&self, side: Side, hasher: &mut impl Hasher) {
-        if let Some(col) = self.get_col(side) {
-            col.picks.fingerprint().hash(hasher);
-            col.temp_filter.hash(hasher);
-        }
+/// What of a column a save keeps that the autosave watches for: its picks and
+/// filter. Free function so `session_fingerprint` can hash any open project's
+/// columns without switching `active`.
+pub fn hash_column_of(col: Option<&super::Commander>, hasher: &mut impl Hasher) {
+    if let Some(col) = col {
+        col.picks.fingerprint().hash(hasher);
+        col.temp_filter.hash(hasher);
     }
 }
 
