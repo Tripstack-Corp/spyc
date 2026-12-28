@@ -113,7 +113,6 @@ confirm = true                 # y/N prompt before R / dd; false = yolo (still r
 
 [remote.hosts]
 buildbox = "buildbox"          # for `:tab @buildbox`: its name, then its ssh alias (your own files only)
-# gpu = { alias = "gpu1", map = { "/home/me/app" = "~/app" } }   # and which files here an agent there may read
 
 [ui]
 menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off", which also clears the prompt row's keys
