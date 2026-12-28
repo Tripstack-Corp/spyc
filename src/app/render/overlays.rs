@@ -669,14 +669,14 @@ impl App {
         let rows_tall = layout.columns.iter().map(Vec::len).max().unwrap_or(0);
         let mut lines: Vec<Line> = Vec::with_capacity(layout.head.len() + rows_tall);
         for row in &layout.head {
-            let lit = |style| row.entry.map_or(style, |entry| lit(style, entry));
-            let spans = row.parts.iter().map(|(part, text)| {
-                let style = match part {
+            let spans = row.parts.iter().map(|it| {
+                let style = match it.part {
                     Part::Plain => label_style,
                     Part::Key => key_style,
                     Part::Dim => label_style.add_modifier(Modifier::DIM),
                 };
-                Span::styled(text.as_str(), lit(style))
+                let style = it.entry.map_or(style, |entry| lit(style, entry));
+                Span::styled(it.text.as_str(), style)
             });
             lines.push(Line::from_iter(spans));
         }

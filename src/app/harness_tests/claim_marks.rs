@@ -11,8 +11,10 @@ use super::claimed_files::{claims, files, on, settle};
 use super::clicks::{drawn, drawn_at, mouse};
 use super::many_agents::Many;
 use super::project_tabs::agent_tab_in;
+use crate::app::HintEntry;
 use crate::app::shell_agents::Change;
 use crate::app::state::Side;
+use crate::app::view_state::CommandRow;
 use crate::git::test_support::run_git;
 use crate::mcp_cmd::McpCommand;
 use crate::pane::RunningAgent;
@@ -344,7 +346,11 @@ fn a_link_counts_the_claims_on_both_its_ends() {
             on(t, "link");
             let held = [claims(t, 0, 0, &[one]), claims(t, 0, 1, &[two])];
             let rows = list(t);
-            assert_eq!(t.app.claim_head().rows.len(), 2, "premise: the bar's");
+            let head = t.app.claim_head();
+            let agents = head.rows.iter().filter(|(.., entry)| {
+                matches!(entry, HintEntry::Command(Some(CommandRow::Agent(_))))
+            });
+            assert_eq!(agents.count(), 2, "premise: the bar's");
             let row = rows.iter().find(|row| row.ends_with("link")).unwrap();
             assert!(row.starts_with('#'), "{one} and {two}: {rows:?}");
             for id in held {

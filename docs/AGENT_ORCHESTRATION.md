@@ -705,8 +705,12 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   agent of another project is `web › claude`, and it and a tab past the ninth
   have no key. Under a directory's agent are up to three of the paths it
   claimed there, and how many more; one in another worktree is shown whole,
-  and one behind a link as the link shows it. A screen too short for those
-  leaves them out.
+  and one behind a link as the link shows it. On a screen too short for all of
+  it these lines give way, never the menu's own: first the paths go, then the
+  agents after the first are counted, then one line is left, `Claimed by: ^a 1
+  jar_campaign and 2 more`, whose count opens `:agent registry`. A menu that
+  fills the screen by itself has none of them, and a click on the mark still
+  shows them.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

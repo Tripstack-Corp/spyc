@@ -4,6 +4,9 @@
 //! the rule are none, so the keys pass over them and a click there does
 //! nothing.
 //!
+//! On a short screen the lines give way to the menu's rows, in the steps
+//! [`forms`] has.
+//!
 //! No line wraps. In a narrow box the agents' names are cut first, down to
 //! [`NAME_LEAST`] columns, then the times go, then what each agent does.
 
@@ -59,17 +62,28 @@ pub enum HeadLine {
         entry: usize,
         paths: Vec<String>,
     },
+    /// How many more agents there are; with none, it is here for when some lose
+    /// their lines, and isn't drawn.
     More {
         entry: usize,
-        words: String,
+        more: usize,
+    },
+    /// A heading and its first agent, and the entry that is on `more` others.
+    Short {
+        heading: &'static str,
+        entry: usize,
+        name: String,
+        more: Option<(usize, usize)>,
     },
     Rule,
 }
 
 impl HeadLine {
-    const fn entry(&self) -> Option<usize> {
+    /// The entry the line fires, the last where it has two.
+    fn entry(&self) -> Option<usize> {
         match self {
             Self::Heading(_) | Self::Rule => None,
+            Self::Short { entry, more, .. } => Some(more.map_or(*entry, |(more, _)| more)),
             Self::Agent { entry, .. } | Self::Paths { entry, .. } | Self::More { entry, .. } => {
                 Some(*entry)
             }
@@ -85,11 +99,101 @@ pub enum Part {
     Dim,
 }
 
+/// A part of a line, and the menu's entry it fires.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadPart {
+    pub entry: Option<usize>,
+    pub part: Part,
+    pub text: String,
+}
+
 /// A line as it is drawn, as wide as the box is inside.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadRow {
-    pub entry: Option<usize>,
-    pub parts: Vec<(Part, String)>,
+    pub parts: Vec<HeadPart>,
+}
+
+impl HeadRow {
+    /// The entry drawn `col` columns into the line.
+    pub fn entry_at(&self, col: usize) -> Option<usize> {
+        let mut end = 0;
+        let mut parts = self.parts.iter();
+        let part = parts.find(|part| {
+            end += display_width(&part.text);
+            col < end
+        });
+        part?.entry
+    }
+}
+
+fn and_more(more: usize) -> String {
+    format!("and {more} more")
+}
+
+/// What `head` has under one heading.
+struct Group<'a> {
+    heading: &'static str,
+    agents: Vec<&'a HeadLine>,
+    /// How many more there are, after the entry that is on those.
+    more: Option<(usize, usize)>,
+}
+
+fn groups(head: &[HeadLine]) -> Vec<Group<'_>> {
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    for line in head {
+        match (line, groups.last_mut()) {
+            (HeadLine::Heading(heading), _) => groups.push(Group {
+                heading,
+                agents: Vec::new(),
+                more: None,
+            }),
+            (HeadLine::Agent { .. }, Some(group)) => group.agents.push(line),
+            (HeadLine::More { entry, more }, Some(group)) => group.more = Some((*entry, *more)),
+            _ => {}
+        }
+    }
+    groups
+}
+
+/// The lines `head` may be drawn as, the tallest first: whole, without the
+/// paths, with the agents after the first counted, with a line for a heading,
+/// that without the rule, and last the first heading's line alone.
+pub fn forms(head: &[HeadLine]) -> Vec<Vec<HeadLine>> {
+    if head.is_empty() {
+        return Vec::new();
+    }
+    let is_more = |line: &&HeadLine| !matches!(line, HeadLine::More { more: 0, .. });
+    let whole: Vec<HeadLine> = head.iter().filter(is_more).cloned().collect();
+    let is_kept = |line: &&HeadLine| !matches!(line, HeadLine::Paths { .. });
+    let brief = whole.iter().filter(is_kept).cloned().collect();
+    let (mut counted, mut short) = (Vec::new(), Vec::new());
+    for Group {
+        heading,
+        agents,
+        more,
+    } in groups(head)
+    {
+        let Some(first @ HeadLine::Agent { entry, name, .. }) = agents.first() else {
+            continue;
+        };
+        let more = more.map(|(entry, more)| (entry, more + agents.len() - 1));
+        let more = more.filter(|(_, more)| *more > 0);
+        counted.extend([HeadLine::Heading(heading), (*first).clone()]);
+        counted.extend(more.map(|(entry, more)| HeadLine::More { entry, more }));
+        short.push(HeadLine::Short {
+            heading,
+            entry: *entry,
+            name: name.clone(),
+            more,
+        });
+    }
+    let first = short.iter().take(1).cloned().collect();
+    let mut ruled = short.clone();
+    if head.contains(&HeadLine::Rule) {
+        counted.push(HeadLine::Rule);
+        ruled.push(HeadLine::Rule);
+    }
+    vec![whole, brief, counted, ruled, short, first]
 }
 
 /// How many of a menu's first entries `head` has.
@@ -136,7 +240,18 @@ pub fn wanted(head: &[HeadLine], keys: &[&str]) -> usize {
         HeadLine::Paths { paths, .. } => {
             lead + display_width(&some_paths(paths, PATHS_NAMED)).min(PATHS_MOST) + 1
         }
-        HeadLine::More { words, .. } => lead + display_width(words) + 1,
+        HeadLine::More { more, .. } => lead + display_width(&and_more(*more)) + 1,
+        HeadLine::Short {
+            heading,
+            entry,
+            name,
+            more,
+        } => {
+            let (before, after) = around_name(heading, keys.get(*entry).copied(), *more);
+            let around = display_width(&format!("{before}{after}"));
+            // The key has a space after it.
+            around + 1 + display_width(name).min(NAME_MOST) + 1
+        }
         HeadLine::Rule => 0,
     });
     each.max().unwrap_or(0)
@@ -185,6 +300,38 @@ fn fit_paths(paths: &[String], room: usize) -> String {
     })
 }
 
+/// What a [`HeadLine::Short`] has before its agent's name, less the space that
+/// ends it, and after it.
+fn around_name(heading: &str, key: Option<&str>, more: Option<(usize, usize)>) -> (String, String) {
+    let key = key.filter(|key| !key.is_empty());
+    let key = key.map_or_else(String::new, |key| format!(" {key}"));
+    let after = more.map_or_else(String::new, |(_, more)| format!(" {}", and_more(more)));
+    (format!(" {heading}{key}"), after)
+}
+
+/// A [`HeadLine::Short`] in `width` columns: its name gives way.
+fn short_line(
+    (heading, entry, name): (&str, usize, &str),
+    key: Option<&str>,
+    more: Option<(usize, usize)>,
+    width: usize,
+) -> Vec<HeadPart> {
+    let part = |entry, part, text| HeadPart { entry, part, text };
+    let (before, after) = around_name(heading, key, more);
+    let room = width.saturating_sub(display_width(&before) + display_width(&after) + 2);
+    let mut parts = vec![part(None, Part::Plain, format!(" {heading} "))];
+    if let Some(key) = key.filter(|key| !key.is_empty()) {
+        parts.push(part(Some(entry), Part::Key, format!("{key} ")));
+    }
+    let name = cut_end(name, room.min(NAME_MOST));
+    parts.push(part(Some(entry), Part::Plain, name));
+    if let Some((entry, more)) = more {
+        parts.push(part(None, Part::Plain, " ".to_owned()));
+        parts.push(part(Some(entry), Part::Plain, and_more(more)));
+    }
+    parts
+}
+
 /// `head`'s lines in `width` columns, its entries' keys being `keys`.
 pub fn lay_out(head: &[HeadLine], keys: &[&str], width: usize) -> Vec<HeadRow> {
     let key_w = key_width(keys);
@@ -199,6 +346,18 @@ pub fn lay_out(head: &[HeadLine], keys: &[&str], width: usize) -> Vec<HeadRow> {
     let (name_w, gone) = fitted.unwrap_or((room, None));
     let row = |line: &HeadLine| {
         let parts = match line {
+            HeadLine::Short {
+                heading,
+                entry,
+                name,
+                more,
+            } => {
+                let key = keys.get(*entry).copied();
+                let parts = short_line((heading, *entry, name), key, *more, width);
+                return HeadRow {
+                    parts: filled(parts, None, width),
+                };
+            }
             HeadLine::Heading(words) => vec![(Part::Plain, format!(" {words}"))],
             HeadLine::Agent { entry, name, facts } => {
                 let key = keys.get(*entry).copied().unwrap_or_default();
@@ -222,7 +381,8 @@ pub fn lay_out(head: &[HeadLine], keys: &[&str], width: usize) -> Vec<HeadRow> {
                     format!("{}{}", " ".repeat(lead), fit_paths(paths, room)),
                 )]
             }
-            HeadLine::More { words, .. } => {
+            HeadLine::More { more, .. } => {
+                let words = and_more(*more);
                 vec![(Part::Plain, format!("{}{words}", " ".repeat(lead)))]
             }
             HeadLine::Rule => {
@@ -232,24 +392,28 @@ pub fn lay_out(head: &[HeadLine], keys: &[&str], width: usize) -> Vec<HeadRow> {
                 )]
             }
         };
+        let entry = line.entry();
+        let parts = parts.into_iter();
+        let parts = parts.map(|(part, text)| HeadPart { entry, part, text });
         HeadRow {
-            entry: line.entry(),
-            parts: filled(parts, width),
+            parts: filled(parts.collect(), entry, width),
         }
     };
     head.iter().map(row).collect()
 }
 
-/// `parts` cut or padded to `width` columns.
-fn filled(parts: Vec<(Part, String)>, width: usize) -> Vec<(Part, String)> {
+/// `parts` cut or padded to `width` columns, the padding being `entry`'s.
+fn filled(parts: Vec<HeadPart>, entry: Option<usize>, width: usize) -> Vec<HeadPart> {
     let mut left = width;
-    let mut out: Vec<(Part, String)> = Vec::with_capacity(parts.len() + 1);
-    for (part, text) in parts {
-        let text = display_truncate(&text, left).to_owned();
+    let mut out: Vec<HeadPart> = Vec::with_capacity(parts.len() + 1);
+    for it in parts {
+        let text = display_truncate(&it.text, left).to_owned();
         left -= display_width(&text);
-        out.push((part, text));
+        out.push(HeadPart { text, ..it });
     }
-    out.push((Part::Plain, " ".repeat(left)));
+    let text = " ".repeat(left);
+    let part = Part::Plain;
+    out.push(HeadPart { entry, part, text });
     out
 }
 
@@ -273,7 +437,7 @@ mod tests {
         let line = |row: &HeadRow| {
             row.parts
                 .iter()
-                .map(|(_, t)| t.as_str())
+                .map(|part| part.text.as_str())
                 .collect::<String>()
         };
         rows.iter()
@@ -313,7 +477,7 @@ mod tests {
         assert_eq!(at(18)[1], "    ^a 1  a_long…");
         for w in 0..80 {
             for row in lay_out(&head, &keys, w) {
-                let drawn: usize = row.parts.iter().map(|(_, t)| display_width(t)).sum();
+                let drawn: usize = row.parts.iter().map(|part| display_width(&part.text)).sum();
                 assert_eq!(drawn, w);
             }
         }
@@ -332,6 +496,79 @@ mod tests {
         assert_eq!(fit_paths(&paths[1..2], 7), "de…b.rs");
         for room in 0..40 {
             assert!(display_width(&fit_paths(&paths, room)) <= room);
+        }
+    }
+
+    /// The one line cuts its name, never the count, and tells the agent's
+    /// columns from the count's.
+    #[test]
+    fn the_one_line_has_an_entry_for_each_part() {
+        let head = [HeadLine::Short {
+            heading: "Claimed by:",
+            entry: 0,
+            name: "a_long_campaign_name".to_owned(),
+            more: Some((3, 2)),
+        }];
+        let keys = ["^a 1", "", "", ""];
+        let all = " Claimed by: ^a 1 a_long_campaign_name and 2 more";
+        assert_eq!(wanted(&head, &keys), all.len() + 1);
+        assert_eq!(text(&lay_out(&head, &keys, all.len() + 1)), [all]);
+        let cut = lay_out(&head, &keys, 40);
+        let line = " Claimed by: ^a 1 a_long_ca… and 2 more";
+        assert_eq!(text(&cut), [line]);
+        assert_eq!(entries(&head), 4);
+        let at = |words: &str| display_width(&line[..line.find(words).unwrap()]);
+        for (words, entry) in [
+            ("Claimed", None),
+            ("^a 1", Some(0)),
+            ("a_long", Some(0)),
+            ("and", Some(3)),
+            ("more", Some(3)),
+        ] {
+            assert_eq!(cut[0].entry_at(at(words)), entry, "{words}");
+        }
+        assert_eq!(cut[0].entry_at(39), None);
+        for w in 0..60 {
+            let row = &lay_out(&head, &keys, w)[0];
+            let drawn: usize = row.parts.iter().map(|p| display_width(&p.text)).sum();
+            assert_eq!(drawn, w);
+        }
+    }
+
+    /// Each form is no taller than the one before, and an agent that has no
+    /// line is counted.
+    #[test]
+    fn each_form_counts_the_agents_it_does_not_name() {
+        let paths = |entry| HeadLine::Paths {
+            entry,
+            paths: vec!["a.rs".to_owned()],
+        };
+        let a = |entry| agent(entry, "claude", "editing", "1 h ago");
+        let head = [
+            HeadLine::Heading("Claimed by:"),
+            a(0),
+            HeadLine::Heading("Claimed inside by:"),
+            a(1),
+            paths(1),
+            a(2),
+            paths(2),
+            HeadLine::More { entry: 3, more: 4 },
+            HeadLine::Rule,
+        ];
+        let forms = forms(&head);
+        let tall: Vec<usize> = forms.iter().map(Vec::len).collect();
+        assert_eq!(tall, [9, 7, 6, 3, 2, 1]);
+        let said = |form: &[HeadLine]| {
+            let more = form.iter().map(|line| match line {
+                HeadLine::Agent { .. } => 1,
+                HeadLine::More { more, .. } => *more,
+                HeadLine::Short { more, .. } => 1 + more.map_or(0, |(_, more)| more),
+                _ => 0,
+            });
+            more.sum::<usize>()
+        };
+        for form in &forms[..5] {
+            assert_eq!(said(form), 7, "{form:?}");
         }
     }
 }

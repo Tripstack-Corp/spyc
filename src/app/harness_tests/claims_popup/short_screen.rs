@@ -239,8 +239,8 @@ fn an_agent_chosen_before_its_line_went_is_no_longer() {
     });
 }
 
-/// The pop-up of a mark has no rows of its own, so one line stays on the
-/// shortest screen.
+/// The pop-up of a mark has no rows of its own, so on the shortest screen each
+/// heading still has its agents, by name or counted.
 #[test]
 fn a_marks_pop_up_never_loses_its_last_line() {
     pointed(|t| {

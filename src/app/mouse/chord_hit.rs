@@ -47,13 +47,24 @@ pub struct ChordHintLayout {
     pub col_w: usize,
     /// The lines above the columns, each as wide as the box is inside.
     pub head: Vec<HeadRow>,
+    /// How many of the first entries are the head's, drawn or not.
+    said: usize,
     /// The body's columns, each its lines top to bottom.
     pub columns: Vec<Vec<HintLine>>,
 }
 
+impl ChordHintLayout {
+    /// Whether `entry` is one of the head's that has no line on this screen.
+    pub fn hides(&self, entry: usize) -> bool {
+        let mut parts = self.head.iter().flat_map(|row| &row.parts);
+        entry < self.said && !parts.any(|part| part.entry == Some(entry))
+    }
+}
+
 /// Lay `rows` (`(keys, label)` per entry) out in a box centred in `area`, under
-/// `head`, whose entries are the first of them; the box takes the line of an
-/// agent's paths only where every line then fits. The box has its
+/// `head`, whose entries are the first of them. The head takes the tallest of
+/// its [`head::forms`] that leaves every row on the screen, and none where the
+/// rows alone aren't all on it. The box has its
 /// border nudged off the pane divider's row and the split's column, since a box
 /// edge on a divider merges the two rules into one line that reads as broken.
 /// `None` when there is nothing to list or no room for a box: then nothing is
@@ -74,25 +85,25 @@ pub fn chord_hint_layout(
     let inside = (area.width as usize).saturating_sub(2);
     let body_h = (area.height as usize).saturating_sub(2);
     let max_cols = (inside / body.col_w.max(1)).max(1);
-    let under = |head: &[HeadLine]| {
-        let left = body_h.saturating_sub(head.len()).max(1);
-        let columns = flow_columns(body.cells.clone(), left, max_cols);
-        let tall = head.len() + columns.iter().map(Vec::len).max().unwrap_or(0);
-        (columns, tall)
+    let flow = |left: usize| flow_columns(body.cells.clone(), left.max(1), max_cols);
+    // The rows' columns under a head of `lines`, if all of them are on screen.
+    let under = |lines: usize| {
+        let left = body_h.checked_sub(lines)?;
+        let columns = flow(left);
+        let tall = columns.iter().map(Vec::len).max().unwrap_or(0);
+        (tall <= left && columns.len() <= max_cols).then_some(columns)
     };
-    let (mut columns, mut rows_tall) = under(head);
-    let brief: Vec<HeadLine>;
-    let mut head = head;
-    if rows_tall > body_h {
-        let is_kept = |line: &&HeadLine| !matches!(line, HeadLine::Paths { .. });
-        brief = head.iter().filter(is_kept).cloned().collect();
-        head = &brief;
-        (columns, rows_tall) = under(head);
-    }
+    let mut forms = head::forms(head).into_iter();
+    let fitted = under(0).map(|alone| {
+        let fitted = forms.find_map(|form| under(form.len()).map(|columns| (form, columns)));
+        fitted.unwrap_or_else(|| (Vec::new(), alone))
+    });
+    let (head, columns) = fitted.unwrap_or_else(|| (Vec::new(), flow(body_h)));
+    let rows_tall = head.len() + columns.iter().map(Vec::len).max().unwrap_or(0);
 
     let n = columns.len();
     let inner_w = (n * body.col_w)
-        .max(head::wanted(head, &keys))
+        .max(head::wanted(&head, &keys))
         .min(inside.max(1));
     // A lone column is as wide as the lines above it, so its highlight is too.
     let spare = if n == 1 {
@@ -115,7 +126,8 @@ pub fn chord_hint_layout(
         key_w: body.key_w,
         label_w: body.label_w + spare,
         col_w: body.col_w + spare,
-        head: head::lay_out(head, &keys, inner_w),
+        head: head::lay_out(&head, &keys, inner_w),
+        said,
         columns,
     })
 }
@@ -170,10 +182,11 @@ pub fn entry_at(layout: &ChordHintLayout, col: u16, row: u16) -> Option<usize> {
     if !inside {
         return None;
     }
-    let column = usize::from(col - rect.x - 1) / layout.col_w.max(1);
+    let across = usize::from(col - rect.x - 1);
+    let column = across / layout.col_w.max(1);
     let line = usize::from(row - rect.y - 1);
     let Some(line) = line.checked_sub(layout.head.len()) else {
-        return layout.head[line].entry;
+        return layout.head[line].entry_at(across);
     };
     layout.columns.get(column)?.get(line).map(|l| l.entry)
 }
@@ -326,5 +339,52 @@ mod tests {
         assert!(chord_hint_layout(&[], &[], AREA, None, None).is_none());
         assert!(chord_hint_layout(&[], &ROWS, Rect::new(0, 0, 23, 24), None, None).is_none());
         assert!(chord_hint_layout(&[], &ROWS, Rect::new(0, 0, 120, 7), None, None).is_none());
+    }
+
+    /// On every screen as wide as a column that has room for all the rows alone,
+    /// all of them are there under any head too, in one column or several.
+    #[test]
+    fn a_head_never_takes_a_row_off_the_screen() {
+        let agents = 5;
+        let agent = |entry| HeadLine::Agent {
+            entry,
+            name: "claude".to_owned(),
+            facts: head::Facts::default(),
+        };
+        let paths = |entry| HeadLine::Paths {
+            entry,
+            paths: vec!["a.rs".to_owned()],
+        };
+        let mut head = vec![HeadLine::Heading("Claimed inside by:")];
+        head.extend((0..agents).flat_map(|n| [agent(n), paths(n)]));
+        let (entry, more) = (agents, 0);
+        head.extend([HeadLine::More { entry, more }, HeadLine::Rule]);
+        let long = "a label with words enough to take two lines or three of its column";
+        let own = (0..20).map(|n| ("k", if n % 3 == 0 { long } else { "a row" }));
+        let own: Vec<(&str, &str)> = own.collect();
+        let mut rows = vec![("", ""); agents + 1];
+        rows.extend(&own);
+        let is_whole = |layout: &ChordHintLayout, lines: usize| {
+            let columns = &layout.columns;
+            let tall = columns.iter().map(Vec::len).max().unwrap_or(0);
+            let drawn = columns.len() * layout.col_w <= usize::from(layout.rect.width) - 2
+                && layout.head.len() + tall <= usize::from(layout.rect.height) - 2;
+            drawn && columns.iter().map(Vec::len).sum::<usize>() == lines
+        };
+        let lines = Body::new(&own, 0).cells.iter().map(Vec::len).sum();
+        let (mut whole, mut brief) = (0, 0);
+        for (w, h) in (45..200).flat_map(|w| (8..60).map(move |h| (w, h))) {
+            let area = Rect::new(0, 0, w, h);
+            let alone = chord_hint_layout(&[], &own, area, None, None).unwrap();
+            let with = chord_hint_layout(&head, &rows, area, None, None).unwrap();
+            if is_whole(&alone, lines) {
+                assert!(is_whole(&with, lines), "{w}x{h}: {with:?}");
+                whole += 1;
+                brief += usize::from(with.head.len() < head.len() - 1);
+            } else {
+                assert!(with.head.is_empty(), "{w}x{h}: {with:?}");
+            }
+        }
+        assert!(whole > 1000 && brief > 100, "premise: {whole}, {brief}");
     }
 }

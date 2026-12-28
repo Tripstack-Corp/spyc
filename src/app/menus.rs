@@ -30,8 +30,8 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
-use super::mouse::chord_hit::entry_across;
 use super::mouse::chord_hit::head::HeadLine;
+use super::mouse::chord_hit::{ChordHintLayout, entry_across};
 use super::pager_handler::pager_menu;
 use super::state::archive::read_only_refusal;
 use super::view_state::{CommandRow, MenuState};
@@ -550,7 +550,10 @@ impl App {
             return self.dispatch_key(key);
         };
         let len = hint.entries.len();
+        let drawn = (!hint.head.is_empty()).then(|| self.menu_drawn()).flatten();
+        let is_shown = |entry: &usize| !drawn.as_ref().is_some_and(|menu| menu.hides(*entry));
         let selected = hint.menu.as_ref().and_then(|m| m.selected);
+        let selected = selected.filter(is_shown);
         let pager = hint.is_pager_menu();
         let is_claims = hint.menu.as_ref().is_some_and(|m| m.is_claims);
         let code = match key.code {
@@ -560,13 +563,15 @@ impl App {
         };
         match (code, selected) {
             (KeyCode::Down | KeyCode::Up, _) if plain && len > 0 => {
-                let next = match (code, selected) {
-                    (KeyCode::Down, Some(i)) => (i + 1) % len,
-                    (KeyCode::Down, None) => 0,
-                    (_, Some(i)) => (i + len - 1) % len,
-                    (_, None) => len - 1,
+                let (step, before) = match code {
+                    KeyCode::Down => (1, len - 1),
+                    _ => (len - 1, 0),
                 };
-                self.select_menu_row(next);
+                let from = selected.unwrap_or(before);
+                let mut next = (1..=len).map(|n| (from + n * step) % len);
+                if let Some(next) = next.find(is_shown) {
+                    self.select_menu_row(next);
+                }
                 Ok(Vec::new())
             }
             (KeyCode::Left | KeyCode::Right, _) if plain => {
@@ -603,13 +608,17 @@ impl App {
         }
     }
 
+    /// The open menu as the frame draws it.
+    fn menu_drawn(&self) -> Option<ChordHintLayout> {
+        let (cols, rows) = self.view.term_size;
+        let frame = Rect::new(0, 0, cols, rows);
+        self.chord_hint_drawn(&self.frame_layout(frame), frame)
+    }
+
     /// The entry `→` (`right`) or `←` moves the open menu's highlight to from
     /// `selected`, over its columns as the frame draws them.
     fn menu_row_across(&self, selected: Option<usize>, right: bool) -> Option<usize> {
-        let (cols, rows) = self.view.term_size;
-        let frame = Rect::new(0, 0, cols, rows);
-        let drawn = self.chord_hint_drawn(&self.frame_layout(frame), frame)?;
-        entry_across(&drawn, selected, right)
+        entry_across(&self.menu_drawn()?, selected, right)
     }
 }
 

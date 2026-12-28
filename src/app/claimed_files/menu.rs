@@ -91,7 +91,7 @@ impl ClaimHead {
         } else {
             claimers.len()
         };
-        let more = claimers.len() - named;
+        let (agents, more) = (claimers.len(), claimers.len() - named);
         self.lines.push(HeadLine::Heading(heading));
         for claimer in claimers.into_iter().take(named) {
             let (entry, name) = (self.rows.len(), claimer.in_menu());
@@ -112,15 +112,16 @@ impl ClaimHead {
                 self.lines.push(HeadLine::Paths { entry, paths });
             }
         }
-        if more > 0 {
-            let (entry, words) = (self.rows.len(), format!("and {more} more"));
+        // A short screen counts agents that a taller one names.
+        if agents > 1 {
+            let entry = self.rows.len();
             let registry = CommandRow::Typed("agent registry".to_owned());
             self.rows.push((
                 String::new(),
-                words.clone(),
+                "every claim".to_owned(),
                 HintEntry::Command(Some(registry)),
             ));
-            self.lines.push(HeadLine::More { entry, words });
+            self.lines.push(HeadLine::More { entry, more });
         }
     }
 }
