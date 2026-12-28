@@ -10,12 +10,12 @@ use std::path::Path;
 /// A spyc over an empty state root, 120 columns wide, with `one.txt` in its
 /// directory and in the inventory.
 pub(super) fn with_app(body: impl FnOnce(&mut App, &Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = super::jar_start::short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join("one.txt"), "one\n").unwrap();
-        let mut app = App::test_app(work.clone());
+        let mut app = App::test_app_in_jars(work.clone(), &tmp);
         app.view.term_size = (120, 24);
         app.state.refresh_listing();
         app.state.inventory.yank(&work.join("one.txt")).unwrap();
@@ -35,7 +35,7 @@ pub(super) fn press(app: &mut App, keys: &[KeyEvent]) -> Vec<Effect> {
 
 /// A pane with a program in it that prints nothing, and the keyboard there.
 pub(super) fn open_a_pane(app: &mut App, dir: &Path) {
-    assert!(app.open_pane_tab_in("tail -f /dev/null", dir));
+    assert!(app.open_landed_tab_in("tail -f /dev/null", dir));
     app.set_pane_focus(true);
     app.state.flash = None;
 }
@@ -319,7 +319,7 @@ fn the_scroll_key_isnt_shown_where_there_is_nothing_to_scroll() {
         assert!(prompt_row(app).contains("^a v scroll"), "premise");
 
         let full = "/bin/sh -c 'printf \"\\033[?1049h\"; exec tail -f /dev/null'";
-        assert!(app.open_pane_tab_in(full, dir));
+        assert!(app.open_landed_tab_in(full, dir));
         app.set_pane_focus(true);
         crate::patience::until(
             "the program to take the alternate screen",

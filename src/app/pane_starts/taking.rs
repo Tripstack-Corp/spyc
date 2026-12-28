@@ -87,6 +87,10 @@ impl Taking {
     /// Hand that connection to this start (`jar::OwnLink::hand_over`), whose
     /// `stand_in` knows whether the program is another spyc's.
     pub(super) fn hand_over(&mut self, stand_in: &mut Pane) {
+        #[cfg(test)]
+        if matches!(self, Self::Native(..)) {
+            crate::app::harness_tests::jarless_guard::check();
+        }
         let restores = matches!(
             self,
             Self::Start {

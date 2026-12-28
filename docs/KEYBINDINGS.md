@@ -456,7 +456,7 @@ lists its keys.
 | `Space 1`..`Space 9` | Go to project N |
 | `Space ]` / `Space [` | Next / previous project; goes round at the end |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: first the one that waits longest, then one that failed, then one that finished and you haven't seen. Again, for the next |
-| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
+| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
 | `:order [N]` | Move this project to place N. Alone, show the order |
 
 ### Project home

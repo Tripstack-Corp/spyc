@@ -1,13 +1,13 @@
 //! `:start-held`, and its row in a held tab's menu (#2018): start every tab a
 //! restore left unstarted (`TabInfo::held`) in the project in view, as `^a R`
-//! starts one: a copy's, and one whose agent had its prompt already.
+//! starts one: a copy's, and one held for the prompt its command may give.
 //!
 //! It asks once, naming each command, since each may do again what the
 //! original did or still does, or send its prompt again; nothing here can
-//! tell which. A tab spyc has
-//! reason to think still runs without it (its jar holds the program, or was
-//! lost with the program left) is never among them: `^a R` asks about, or
-//! refuses, that one itself, and it is counted in what this says. The answer starts the tabs the question named, each looked at
+//! tell which. A tab spyc has reason to think still runs without it (its jar
+//! holds the program, or was lost with the program left) is never among them:
+//! `^a R` asks about, or refuses, that one itself, and it is counted in what
+//! this says. The answer starts the tabs the question named, each looked at
 //! again first: one started, closed or changed since is left as it is.
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -54,7 +54,7 @@ impl App {
             "This is a copy of a session, and each may do again what its original did, \
              or still does."
         } else {
-            "Each may send its agent a prompt that it had already."
+            "Each may send again a prompt that was sent already."
         };
         let question = format!("Start {}? {why}", counted(tabs.len(), "held tab"));
         let project = self.state.active;

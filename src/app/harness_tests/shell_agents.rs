@@ -287,8 +287,8 @@ pub(super) fn looked_as(
     let (wake, _woken) = std::sync::mpsc::channel();
     app.runtime.pane_wake_tx = Some(wake);
     let claude = fake_agents(dir).join("claude");
-    assert!(app.open_pane_tab_in("sh", dir));
-    assert!(app.open_pane_tab_in("sh", dir));
+    assert!(app.open_landed_tab_in("sh", dir));
+    assert!(app.open_landed_tab_in("sh", dir));
     let line = run_fake_agent(&claude);
     shell_tab(app).pane.send_bytes(line.as_bytes()).unwrap();
     crate::patience::until_seen(
@@ -312,10 +312,10 @@ pub(super) fn looked_as(
 }
 
 fn with_a_folder(body: impl FnOnce(&mut App, &std::path::Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        body(&mut App::test_app(dir.clone()), &dir);
+        body(&mut App::test_app_in_jars(dir.clone(), &tmp), &dir);
     });
 }
 
@@ -369,7 +369,7 @@ fn an_agent_seen_in_a_tab_since_restarted_changes_nothing() {
 #[test]
 fn a_tab_due_while_a_look_is_out_is_looked_at_after_it() {
     with_a_folder(|app, dir| {
-        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.open_landed_tab_in("cat", dir));
         let (due, mut ctx) = (app.view.started_at, RunCtx::for_test());
         shell_tab(app).info.fg_check_due = Some(due);
         let land = app.runtime.shell_looks.hold();

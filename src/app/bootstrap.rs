@@ -72,10 +72,6 @@ impl App {
         let project_home = Some(cwd.clone());
         let sessions_dir = crate::pane::jar::place::this_users_sessions();
         let name_hold = launch_name(&sessions_dir);
-        // Stable per-process session file id: assigned once here so the
-        // debounced autosave and the quit-time save overwrite one `<id>.json`
-        // (no per-save file churn that would evict other projects' sessions).
-        let session_id = Some(crate::state::sessions::new_id());
 
         // Seed the left column's harpoon from `PROJECT_HOME` (if any). When
         // `PROJECT_HOME` is unset and we're not in a repo, harpoon stays `None`
@@ -123,7 +119,10 @@ impl App {
             status_flags_override: None,
             mode: Mode::Normal,
             session_name: Some(name_hold.name().to_string()),
-            session_id,
+            // Stable per-process session file id: assigned once here so the
+            // debounced autosave and the quit-time save overwrite one `<id>.json`
+            // (no per-save file churn that would evict other projects' sessions).
+            session_id: Some(crate::state::sessions::new_id()),
             keeps_session: false,
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
@@ -134,6 +133,7 @@ impl App {
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),
+            board_posts: crate::agent::board_posts::Posts::default(),
             pending_new_tab_cmd: None,
             last_captured_cmd: None,
             pending_projects: None,

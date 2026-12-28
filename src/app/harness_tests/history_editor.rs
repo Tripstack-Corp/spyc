@@ -538,7 +538,7 @@ fn r_in_a_prompt_takes_space_and_question_mark_as_text() {
 #[test]
 fn the_shells_history_keeps_no_place_or_name_typed_elsewhere() {
     use PromptKind as K;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
@@ -552,13 +552,14 @@ fn the_shells_history_keeps_no_place_or_name_typed_elsewhere() {
             (K::WorktreeNewBranch, "a-branch", false),
         ] {
             // A new one each time: what a prompt opens takes the next keys.
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.state.mode = Mode::Prompting(Prompt::shell(kind, "> "));
             type_str(&mut app, typed);
             press(&mut app, KeyCode::Enter);
             assert!(matches!(app.state.mode, Mode::Normal), "{typed} was sent");
             let listed = app.state.history.entries().iter().any(|e| e == typed);
             assert_eq!(listed, kept, "{typed} in the shell's history");
+            app.land_unlanded_capture();
         }
     });
 }

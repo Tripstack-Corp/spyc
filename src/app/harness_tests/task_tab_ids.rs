@@ -126,6 +126,25 @@ fn a_task_that_was_no_tab_becomes_a_tab_with_ids_of_its_own() {
     });
 }
 
+/// A saved task has no id of the tab it was, so a restore makes a tab of
+/// another: the save keeps no claim that its agent could no longer end.
+#[test]
+fn a_save_keeps_no_claim_of_an_agent_that_is_a_task() {
+    with_an_agent(|app, was| {
+        let owners = |app: &mut App| -> Vec<String> {
+            let claims = app.build_manifest().scope_claims;
+            claims.into_iter().map(|claim| claim.owner).collect()
+        };
+        let own = std::slice::from_ref(&was.1);
+        assert_eq!(owners(app), own, "premise: a tab's is kept");
+        app.demote_pane_to_task();
+        assert_eq!(app.state.scope_registry.len(), 1, "its agent runs on");
+        assert_eq!(owners(app), [""; 0]);
+        app.promote_task_to_pane(None);
+        assert_eq!(owners(app), own);
+    });
+}
+
 /// A tab's claims end with it, and so do those of a task that was a tab, when
 /// its program ends.
 #[test]

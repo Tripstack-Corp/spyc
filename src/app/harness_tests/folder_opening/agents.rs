@@ -184,7 +184,7 @@ fn an_agent_may_not_end_the_b_the_user_opens() {
 fn an_agent_may_not_end_a_jump_from_the_pane() {
     with_loop(|on| {
         let (here, other) = (on.here.clone(), on.other());
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.state.active_project_mut().focus = Focus::Pane;
         let slow = ReadWatch::holding(&other);
         let lines = vec![format!("see {}/o.txt", other.display())];

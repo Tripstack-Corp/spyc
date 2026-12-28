@@ -663,6 +663,7 @@ impl App {
             .flat_map(|(_, tabs)| tabs.tabs().iter().map(|tab| tab.info.id.clone()))
             .collect();
         self.state.codex_recovery.retain(|id, _| open.contains(id));
+        self.state.board_posts.keep_only(&open);
         // Only track `agent_status` transitions when a Lua handler wants the
         // event (the common case has none → no per-tab bookkeeping). Collect
         // during the walk, fire after it (fire needs `&mut self`).

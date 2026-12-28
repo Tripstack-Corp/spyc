@@ -49,7 +49,7 @@ mod pace;
 mod tools;
 
 use back::passing;
-pub use doubt::{Doubt, HAS_ITS_PROMPT};
+pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
 pub use end::end_there;
 use pace::{Pace, wanted};
 
@@ -549,7 +549,7 @@ impl FarStart<'_> {
                 let why = doubt::ended_meanwhile(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
-            Why::OnlyBack => Some(super::ended(HAS_ITS_PROMPT, Lost::Unstarted, self.size)),
+            Why::OnlyBack => Some(doubt::held(held_for_its_prompt(self.command), self.size)),
             _ => None,
         }
     }

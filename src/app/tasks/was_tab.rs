@@ -5,6 +5,7 @@
 use crate::app::App;
 use crate::app::runtime::Runtime;
 use crate::pane::TabInfo;
+use crate::state::scope_registry::ScopeClaim;
 
 pub struct WasTab {
     pane_id: String,
@@ -21,14 +22,30 @@ impl WasTab {
 }
 
 impl Runtime {
-    /// Whether a live tab, or a program that is a task by now, has `pane_id`.
+    /// Whether a live tab, or a program that is a task by now, in front or not,
+    /// has `pane_id`. No other tab may have it.
     pub(in crate::app) fn pane_id_taken(&self, pane_id: &str) -> bool {
-        let mut kept = self.background_tasks.was_tabs.values();
-        self.project_of_pane(pane_id).is_some() || kept.any(|was| was.pane_id == pane_id)
+        let tasks = &self.background_tasks;
+        let in_front = self.pending_capture.as_ref().and_then(|c| c.original_id);
+        let runs = |id: u32| in_front == Some(id) || tasks.tasks.iter().any(|t| t.id == id);
+        let mut were = tasks.was_tabs.iter();
+        self.project_of_pane(pane_id).is_some()
+            || were.any(|(id, was)| was.pane_id == pane_id && runs(*id))
     }
 }
 
 impl App {
+    /// The claims a save keeps: none of an agent that is a task by now. A
+    /// saved task doesn't say which tab it was, so after a restore no tab would
+    /// have them and nothing would end them.
+    pub(in crate::app) fn saved_claims(&self) -> Vec<ScopeClaim> {
+        let was_tabs = &self.runtime.background_tasks.was_tabs;
+        let of_a_task =
+            |claim: &ScopeClaim| (was_tabs.values()).any(|was| was.claim_owner == claim.owner);
+        let claims = self.state.scope_registry.iter();
+        claims.filter(|claim| !of_a_task(claim)).cloned().collect()
+    }
+
     /// Give `info`, the tab made of task `id`, the ids of the tab that was,
     /// but for one that is another tab's.
     pub(super) fn give_back_ids(&mut self, id: u32, info: &mut TabInfo) {

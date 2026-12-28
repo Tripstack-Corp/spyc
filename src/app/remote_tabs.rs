@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::pane_tabs::TabSlot;
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
-use crate::pane::jar::remote::{FarTab, HAS_ITS_PROMPT, Why};
+use crate::pane::jar::remote::{FarTab, Why, held_for_its_prompt};
 use crate::pane::tabs::strip_exit_suffix;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
@@ -381,7 +381,8 @@ impl App {
         let prompted = crate::agent::behind_a_shell::command_gives_a_prompt(&tab.command);
         if prompted && nothing_there {
             info.held_for_its_prompt = true;
-            return self.open_far_ended(info, HAS_ITS_PROMPT, Lost::Unstarted);
+            let why = held_for_its_prompt(&tab.command);
+            return self.open_far_ended(info, why, Lost::Unstarted);
         }
         let why = match (handed_over, prompted) {
             (true, _) => Why::TakenOver,

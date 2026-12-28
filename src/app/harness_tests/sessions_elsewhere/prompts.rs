@@ -267,6 +267,8 @@ fn a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it() {
         );
         app.restart_active_tab();
         assert!(unstarted(&mut app, 0), "it is asked about first");
+        app.note_frame_drawn(app.runtime.inputs_handled);
+        app.runtime.inputs_handled += 1;
         press(&mut app, KeyCode::Char('y'));
         let argv = agent_argv(&row_dir(&dir, 0), "claude");
         assert_eq!(argv, vec![PROMPT.to_owned()], "^a R didn't send the prompt");

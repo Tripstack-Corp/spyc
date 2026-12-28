@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 
+use crate::agent::board_posts::{Kind, TEXT_CHARS};
+
 /// What a description of a tool whose answer carries text spyc didn't write
 /// says of it (#1977).
 macro_rules! others_text {
@@ -444,6 +446,26 @@ pub fn tools() -> Value {
                             "description": "If true, every tab of your project, one after another. Can't be combined with `pane_id`."
                         }
                     }
+                }
+            },
+            {
+                "name": "post_to_board",
+                "description": "Post one short line for the user, who reads it on spyc's agent board beside your tab when they choose: what you are starting, a result, or a question. Post as you start a piece of work, when you have a result and when you are stuck, not at every step. It is shown as your own words, sets no status and notifies nobody: `report_status` does that. The user can't answer on the board, so ask a question in your own tab too. Other agents don't see it. At most 10 a minute. Posts for your own tab; a connection with no tab is refused.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "text": {
+                            "type": "string",
+                            "maxLength": TEXT_CHARS,
+                            "description": "One line. A longer one is refused, not cut."
+                        },
+                        "kind": {
+                            "type": "string",
+                            "enum": Kind::ALL.map(Kind::name),
+                            "description": "progress (the default) = what you are doing; result = what came of it; question = what you need to know, shown as waiting for an answer in your tab."
+                        }
+                    },
+                    "required": ["text"]
                 }
             }
         ]

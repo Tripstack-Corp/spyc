@@ -66,6 +66,7 @@ fn change(on: &mut Loop, how: Change, cursor: &Path) {
         }
     }
     land_all(on);
+    on.app.jars_in_every_project();
 }
 
 /// The column, `m.txt` under its cursor, among files nobody names.
