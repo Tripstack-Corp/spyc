@@ -555,11 +555,14 @@ fn each_copy_has_a_question_of_its_own() {
         on.run(vec![Effect::FileOp(copy)]);
         let mut asks = Vec::new();
         for _ in 0..2 {
-            asks.extend(asked(on));
+            // Not `asked`: the end of the first copy may be said before the second asks.
+            crate::patience::until("a question", Duration::from_millis(2), || {
+                on.pass();
+                question(on).is_some()
+            });
+            asks.extend(question(on));
             answer(on, KeyCode::Char('y'));
-            on.app.state.flash = None;
         }
-        assert_eq!(asks.len(), 2, "{asks:?}");
         for what in ["2 files there", "z.txt there"] {
             assert!(asks.iter().any(|asks| asks.contains(what)), "{asks:?}");
         }
