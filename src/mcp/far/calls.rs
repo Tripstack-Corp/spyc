@@ -3,12 +3,14 @@
 //! [`LISTED`] is the whole of it. A tool that isn't there is refused, so one
 //! added to spyc later is refused until somebody lists it here and serves it
 //! in [`answer_call`]; so is every method but the few an MCP client starts with.
-//! None of the listed writes a file, moves, deletes, runs or types anything, and
-//! no answer or refusal names a path of this machine's: a path goes out only as
-//! the host's own, through its path map, or not at all.
+//! None of the listed writes, moves or deletes a file of the user's, starts a
+//! program or types anything: a claim and a report are kept in spyc's own state,
+//! and a read runs no filter a repository names ([`super::git`]). No answer or
+//! refusal names a path of this machine's: a path goes out only as the host's own,
+//! through its path map, or not at all.
 
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -295,7 +297,8 @@ fn short(args: &Value, key: &str) -> Result<Option<String>, String> {
 /// other absolute one with its host before it, so it meets none by chance; a
 /// relative one as it is. That one holds no wildcard: a pattern that doesn't
 /// start at a directory it names would meet other tabs' paths of this machine's,
-/// and so tell of them piece by piece.
+/// and so tell of them piece by piece. Nor does it spell a host, `gpu:/` before
+/// a path: that is how spyc keeps a claim on another host.
 fn claimed(args: &Value, map: &PathMap, host: &str) -> Result<Vec<String>, String> {
     let paths = strings(&args["paths"]);
     if paths.is_empty() {
@@ -310,6 +313,15 @@ fn claimed(args: &Value, map: &PathMap, host: &str) -> Result<Vec<String>, Strin
     if let Some(wild) = paths.iter().find(wild) {
         return Err(format!(
             "refused: {wild} is a relative path with a wildcard: give the whole path on {host}"
+        ));
+    }
+    let of_a_host = |p: &&String| {
+        let ends = |c: Component| c.as_os_str().as_encoded_bytes().ends_with(b":");
+        !Path::new(p).is_absolute() && Path::new(p).components().any(ends)
+    };
+    if let Some(path) = paths.iter().find(of_a_host) {
+        return Err(format!(
+            "refused: {path} spells a host: give the path alone, as it is on {host}"
         ));
     }
     Ok(paths
