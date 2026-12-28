@@ -142,6 +142,7 @@ pub fn carried(target: Target, dir: &Path) -> Result<Sources, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pane::jar::store::OURS;
 
     /// Another target's binaries sit under `lib/spyc/targets` beside
     /// `bin/spyc`.
@@ -173,10 +174,47 @@ mod tests {
         crate::fork_lock::write_file(at.join("spyc-jar"), b"jar").expect("write");
         crate::fork_lock::write_file(at.join("spyc"), b"spyc").expect("write");
         assert!(carried(target, dir.path()).is_err(), "no build-info");
-        crate::fork_lock::write_file(at.join("build-info"), b"abc\n2026-12-19\n").expect("write");
+        // Built from this commit at another time, as `make install-targets` does.
+        let said = format!("{}\n2026-12-19\n", OURS.commit);
+        crate::fork_lock::write_file(at.join("build-info"), said).expect("write");
         let sources = carried(target, dir.path()).expect("carried");
-        assert_eq!(sources.build, ("abc".to_string(), "2026-12-19".to_string()));
+        let build = (OURS.commit.to_string(), "2026-12-19".to_string());
+        assert_eq!(sources.build, build);
         assert_eq!(sources.jar.path, at.join("spyc-jar"));
+    }
+
+    /// Another build's programs beside this spyc, as an install of `spyc` and
+    /// `spyc-jar` alone leaves them, aren't sent: the user is told to install
+    /// spyc again. So are ones whose commit can't be told.
+    #[test]
+    fn another_builds_programs_are_refused() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let target = Target::LinuxX86_64;
+        let at = dir.path().join(target.triple());
+        std::fs::create_dir_all(&at).expect("its directory");
+        for program in ["spyc", "spyc-jar"] {
+            crate::fork_lock::write_file(at.join(program), program).expect("write");
+        }
+        // This commit with its first digit changed.
+        let first = if OURS.commit.starts_with('0') {
+            "1"
+        } else {
+            "0"
+        };
+        let other = format!("{first}{}", &OURS.commit[1..]);
+        for commit in [other.as_str(), "unknown", &OURS.commit[..1]] {
+            let said = format!("{commit}\n{}\n", OURS.built);
+            crate::fork_lock::write_file(at.join("build-info"), said).expect("write");
+            let refused = carried(target, dir.path()).err().map(|e| e.to_string());
+            assert_eq!(
+                refused.as_deref(),
+                Some(
+                    "the programs for linux-x86_64 beside this spyc are of another build: \
+                     install spyc again (INSTALL.md)"
+                ),
+                "{commit}"
+            );
+        }
     }
 
     /// The targets a release packs, by `scripts/release-targets.toml`, are the
@@ -214,11 +252,11 @@ mod tests {
             assert!(out.status.success(), "{program} {args}: {said}");
         };
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/release_archives.py");
-        let commit = "--commit 0123456789abcdef0123456789abcdef01234567";
+        let commit = format!("--commit {}", OURS.commit);
         for target in Target::ALL {
             for which in ["spyc", "spyc-jar"] {
-                let text =
-                    format!("#!/bin/sh\n# {which}\nprintf '%s\\n' 012345678 '{target} time'\n");
+                let said = format!("'{}' '{target} time'", OURS.commit);
+                let text = format!("#!/bin/sh\n# {which}\nprintf '%s\\n' {said}\n");
                 crate::fork_lock::write_program(d.join(format!("{target}-{which}")), text)
                     .expect("a stand-in");
             }
@@ -246,7 +284,7 @@ mod tests {
                 let found = carried(other, &targets).expect("carried");
                 assert_eq!(
                     found.build,
-                    ("012345678".to_string(), format!("{other} time"))
+                    (OURS.commit.to_string(), format!("{other} time"))
                 );
                 for (source, which) in [(&found.spyc, "spyc"), (&found.jar, "spyc-jar")] {
                     let built = Source::open(d.join(format!("{other}-{which}"))).expect("built");
