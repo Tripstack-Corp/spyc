@@ -37,6 +37,7 @@ mod lenient;
 pub mod metrics;
 mod options;
 pub mod resume;
+mod shell_words;
 pub mod status_hook;
 pub mod tail;
 pub mod turn_facts;

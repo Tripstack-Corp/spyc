@@ -6,7 +6,7 @@
 //! A program named by a variable may be an agent, so a command that starts one
 //! counts as giving a prompt, but for `$SHELL`, `$EDITOR` and the like.
 
-use super::resume::{Piece, matching, shell_pieces, unquoted};
+use super::shell_words::{Piece, matching, shell_pieces, unquoted};
 
 /// Words that run the command after them, options and values of their own
 /// between.
