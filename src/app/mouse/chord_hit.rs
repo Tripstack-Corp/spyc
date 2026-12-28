@@ -9,6 +9,8 @@
 //! holds here: a hit-test that re-derived the box would drift from the one
 //! drawn, and a click aimed at the menu would land beside it.
 
+mod fire;
+
 use ratatui::layout::Rect;
 
 use crate::app::render::overlays::{place_clear_of_line, wrap_label};
