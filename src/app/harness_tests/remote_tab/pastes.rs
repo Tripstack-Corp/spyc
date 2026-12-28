@@ -1,7 +1,7 @@
 //! Lines pasted into a tab on another host wait as a local tab's do
 //! (`app::held_lines`), whichever way they come and whoever is in front there.
 
-use super::super::held_lines::{flash, tab_line};
+use super::super::held_lines::{ctrl_a, flash, tab_line};
 use super::super::jar_paste::{deliver, paste};
 use super::super::jar_start::script;
 use super::*;
@@ -60,13 +60,6 @@ fn held(app: &mut App) -> Option<usize> {
     tabs(app).active().lines_held().map(|held| held.lines)
 }
 
-fn chord(app: &mut App, c: char) {
-    let ctrl_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
-    app.handle_key(ctrl_a).unwrap();
-    let effects = app.handle_key(key(c)).unwrap();
-    deliver(app, effects);
-}
-
 /// The terminal's own paste: the tab's line says that it waits, nothing goes
 /// till the chord, and what is typed meanwhile goes behind it.
 #[test]
@@ -77,7 +70,7 @@ fn a_paste_into_a_remote_shell_waits_for_the_chord() {
         assert!(line.contains("2 lines held"), "{line:?}");
         type_into(app, b"k");
         assert_eq!(shell.got(), "", "sent at once");
-        chord(app, '>');
+        ctrl_a(app, KeyCode::Char('>'));
         assert!(flash(app).contains("sent 2 lines"), "{:?}", flash(app));
         assert_eq!(shell.got_up_to(app, 'k'), "one\ntwo\nk");
     });
