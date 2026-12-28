@@ -88,7 +88,8 @@ and the next row.
   `m` goes to the last line it has.
 - **A file with one column only** isn't a table. It opens as text, and spyc says so.
 - **A quote that nothing closes** shows as it is, and the next line is a row of its own.
-- **To select lines,** press `m` first. `V`, `^v` and the mouse select in the text only.
+- **To select lines,** press `m` first. `V`, `^v` and the mouse select in the text only, and
+  only the text has `w` and `W`, for whitespace and long lines.
 
 You can't sort or filter a table.
 

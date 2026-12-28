@@ -13,6 +13,8 @@ use crate::ui::pager::table::Table;
 use crate::ui::pager::table::rows::is_table_path;
 
 const SELECTS_TEXT: &str = "a table has no lines to select: m shows the file as written";
+const MARKS_TEXT: &str = "a table marks no whitespace: m shows the file as written";
+const WRAPS_TEXT: &str = "a table wraps no lines: m shows the file as written";
 
 impl App {
     /// The keys a table has of its own. `None` for one that does here what it
@@ -37,6 +39,8 @@ impl App {
             KeyCode::Char('v' | 'V') if ctrl || key.code == KeyCode::Char('V') => {
                 view.flash = Some(SELECTS_TEXT.to_owned());
             }
+            KeyCode::Char('w') if !ctrl => view.flash = Some(MARKS_TEXT.to_owned()),
+            KeyCode::Char('W') => view.flash = Some(WRAPS_TEXT.to_owned()),
             KeyCode::Char('G') | KeyCode::End => {
                 table.go_to_last_row();
                 view.say_if_more_below();
