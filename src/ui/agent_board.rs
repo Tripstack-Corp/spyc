@@ -98,8 +98,10 @@ impl Checkout {
 }
 
 /// What stands before an agent's own words, so that nobody takes them for
-/// spyc's.
-pub const SAYS: &str = "says: ";
+/// spyc's, nor another post for a question: any text can end as one does.
+pub const fn lead(asks: bool) -> &'static str {
+    if asks { "asks: " } else { "says: " }
+}
 
 /// What follows a question an agent posted: the board can't answer one.
 pub const ANSWER_THERE: &str = " (answer in its tab)";
@@ -119,12 +121,12 @@ impl Says {
 
     /// The columns it takes whole.
     fn width(&self) -> usize {
-        SAYS.len() + display_width(&self.text) + self.after().len()
+        lead(self.asks).len() + display_width(&self.text) + self.after().len()
     }
 
     /// The columns a row keeps for it before its checkout has any.
     fn wants(&self) -> usize {
-        let most = SAYS.len() + SAID_COLS + self.after().len();
+        let most = lead(self.asks).len() + SAID_COLS + self.after().len();
         self.width().min(most)
     }
 
@@ -132,13 +134,13 @@ impl Says {
     /// where too little of it would show, so a question never goes without
     /// saying where it is answered.
     fn shown(&self, room: usize) -> Option<String> {
-        let after = self.after();
+        let (lead, after) = (lead(self.asks), self.after());
         if self.width() <= room {
-            return Some(format!("{SAYS}{}{after}", self.text));
+            return Some(format!("{lead}{}{after}", self.text));
         }
-        let left = room.checked_sub(SAYS.len() + after.len() + 1)?;
+        let left = room.checked_sub(lead.len() + after.len() + 1)?;
         let text = display_truncate(&self.text, left).trim_end();
-        (left >= SAID_MIN).then(|| format!("{SAYS}{text}\u{2026}{after}"))
+        (left >= SAID_MIN).then(|| format!("{lead}{text}\u{2026}{after}"))
     }
 }
 
@@ -647,24 +649,26 @@ mod tests {
             wide[0].contains("feat/agent-board-rows  says: one two") && wide[0].ends_with("ten")
         );
         assert!(wide[1].ends_with("or not? (answer in its tab)"), "{wide:?}");
-        let at = |row: &String| row.find("says: ");
-        assert_eq!(at(&wide[0]), at(&wide[1]), "{wide:?}");
+        let at = [wide[0].find("says: "), wide[1].find("asks: ")];
+        assert!(at[0].is_some() && at[0] == at[1], "{wide:?}");
         for room in 39..=140 {
             let rows = drawn(room);
-            for row in &rows {
+            for (row, lead) in rows.iter().zip(["says: ", "asks: "]) {
                 assert!(display_width(row) <= room, "{room}: {row:?}");
                 assert!(row.contains("permission: Bash"), "{room}: {row:?}");
                 let branch = row.contains("feat") || row.contains("main");
-                assert!(!branch || row.contains("says: "), "{room}: {row:?}");
+                assert!(!branch || row.contains(lead), "{room}: {row:?}");
             }
             assert_eq!(
-                rows[1].contains("says: "),
+                rows[1].contains("asks: "),
                 rows[1].contains("(answer in its tab)"),
                 "{room}: {rows:?}"
             );
         }
         assert!(drawn(80)[0].contains("says: one two"), "{:?}", drawn(80));
-        assert!(!drawn(39).concat().contains("says"), "{:?}", drawn(39));
+        let narrowest = drawn(39).concat();
+        let posted = narrowest.contains("says") || narrowest.contains("asks");
+        assert!(!posted, "{narrowest:?}");
     }
 
     /// Whole units, the largest that fits, and when each next changes.

@@ -155,7 +155,7 @@ fn a_question_is_answered_in_its_agents_tab() {
         board(t);
         let asks = row(t, "bproj:1", 1);
         assert!(
-            asks.contains("says: which port? (answer in its tab)"),
+            asks.contains("asks: which port? (answer in its tab)"),
             "{asks}"
         );
         posts(t, 1, tab, json!({"text": "using 8080"}));
@@ -188,7 +188,7 @@ fn u_shows_all_an_agent_posted_and_q_goes_back() {
         assert_eq!(page.len(), 3, "{page:#?}");
         for (line, (kind, text)) in page.iter().zip([
             ("result", "says: it builds"),
-            ("question", "says: which port? (answer in its tab)"),
+            ("question", "asks: which port? (answer in its tab)"),
             ("progress", "says: reading"),
         ]) {
             let date = line.trim_start().get(..16).unwrap_or_default();
@@ -621,7 +621,7 @@ fn the_answer_to_a_post_is_no_permission() {
 
 /// Wide letters, marks that pile up and a text with spyc's own words are the
 /// agent's at every width: nothing goes past the edge, and what is shown of a
-/// post comes after `says:`.
+/// post, here a question, comes after `asks:`.
 #[test]
 fn a_post_is_marked_and_inside_the_edge_at_every_width() {
     let texts = [
@@ -643,7 +643,7 @@ fn a_post_is_marked_and_inside_the_edge_at_every_width() {
                 let row = row(t, "claude", 1);
                 let width = crate::ui::display_width(&row);
                 assert!(width <= usize::from(wide), "{wide}: {width}: {row}");
-                let said = row.split_once("says: ");
+                let said = row.split_once("asks: ");
                 assert!(said.is_some() || wide < 80, "{wide}: {row}");
                 let before = said.map_or(row.as_str(), |(before, _)| before);
                 assert!(!before.contains(&start), "{wide}: {row}");

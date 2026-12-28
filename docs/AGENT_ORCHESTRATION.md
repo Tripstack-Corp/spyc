@@ -549,8 +549,9 @@ board from an agent to the user, and only that way: no agent reads another's,
 and the user answers in the agent's tab. Who posts is the tab the connection
 named at `initialize`, as for `report_status`. A call has no argument to name
 another. A connection with no tab, or one bound to another project than its
-tab's, is refused. A post is a claim, so it is drawn after `says:`, cleaned as
-a notification's text is, and nothing acts on it: no dot, notification,
+tab's, is refused. A post is a claim, so it is drawn after `says:`, or `asks:`
+for a question, as any text can end like one. It is cleaned as a
+notification's text is, and nothing acts on it: no dot, notification,
 permission or order on the board. `AppState::board_posts`
 (`src/agent/board_posts.rs`) keeps 200 for each tab by its id and takes 10 a
 minute, a window that slides. `^a R` gives the tab another id and its posts go

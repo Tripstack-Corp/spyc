@@ -6,7 +6,7 @@ expression: drawn(160)
         │Needs you (1)                                                                                                                                 │
         │ ■ claude  web:1   1m  permission: Bash  says: reading how the parser keeps its place in a file that is still being written, then the tests f…│
         │Working (2)                                                                                                                                   │
-        │ ● claude  web:2   1m  working           says: keep the old name? (answer in its tab)                                                         │
+        │ ● claude  web:2   1m  working           asks: keep the old name? (answer in its tab)                                                         │
         │ ● claude  api:1   1m  working                                                                                                                │
         │Nothing new (1)                                                                                                                               │
         │   claude  api:2   1m  idle              says: all 41 tests pass                                                                              │

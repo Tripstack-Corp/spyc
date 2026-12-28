@@ -233,6 +233,9 @@ pub struct PagerView {
     /// When true, a view whose lines carry times (a transcript's) shows them
     /// in a gutter left of the line numbers. `c` toggles it.
     pub show_times: bool,
+    /// What the gutter shows beside each of a wrapped line's rows but the
+    /// first, so that no text can pass for the start of a line.
+    pub wrap_mark: Option<&'static str>,
     /// When true, show whitespace markers (·, $, etc.).
     pub show_whitespace: bool,
     /// Columns a tab takes where `tab_stops` doesn't say. Defaults to 4; set

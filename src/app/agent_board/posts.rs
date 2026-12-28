@@ -3,8 +3,8 @@
 //! agent's. What is kept, how much and for how long is
 //! [`crate::agent::board_posts`]'s.
 //!
-//! A post is the agent's claim: it is shown after `says:`, and no dot, report,
-//! notification or permission is touched for it.
+//! A post is the agent's claim: it is shown after `says:`, a question after
+//! `asks:`, and no dot, report, notification or permission is touched for it.
 
 use std::time::Instant;
 
@@ -16,7 +16,7 @@ use super::super::{App, PagerView};
 use super::CLOSED;
 use crate::agent::board_posts::{Kind, Post};
 use crate::mcp_cmd::McpResponse;
-use crate::ui::agent_board::{ANSWER_THERE, SAYS};
+use crate::ui::agent_board::{ANSWER_THERE, lead};
 
 /// Why a post from a connection of `caller`'s project is refused, `holder`
 /// being the project whose tab it names and `ended` whether that tab's program
@@ -120,6 +120,8 @@ impl App {
         let mut view = PagerView::new_styled(title, posts);
         view.no_history = true;
         view.show_line_numbers = false;
+        // 300 characters fill rows that could pass for other posts.
+        view.wrap_mark = Some("> ");
         let slot = &mut self.view.project_mut().pager;
         let board = slot.take().map(Box::new);
         *slot = Some(view.over(board));
@@ -130,11 +132,10 @@ impl App {
 /// A post on the page: when, its kind, and the words as the agent's.
 fn line_of(post: &Post) -> Line<'static> {
     let dim = Style::default().add_modifier(Modifier::DIM);
-    let mut spans = vec![
-        Span::styled(format!("{}  {:<8}  {SAYS}", post.at, post.kind.name()), dim),
-        Span::raw(post.text.clone()),
-    ];
-    if post.kind == Kind::Question {
+    let asks = post.kind == Kind::Question;
+    let begun = format!("{}  {:<8}  {}", post.at, post.kind.name(), lead(asks));
+    let mut spans = vec![Span::styled(begun, dim), Span::raw(post.text.clone())];
+    if asks {
         spans.push(Span::styled(ANSWER_THERE, dim));
     }
     Line::from(spans)

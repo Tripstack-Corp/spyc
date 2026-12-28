@@ -201,11 +201,12 @@ goes when the next turn begins. Antigravity gives it all the time. Codex gives n
 
 An agent can post a line to you, with spyc's [`post_to_board`](agents.md#say-how-it-is-going)
 tool: what it is starting, a result or a question. Its row shows the latest one, after
-`says:`. Those are the agent's words, and spyc hasn't checked them. A post never moves
-the row, changes the mark or notifies you.
+`says:`, or `asks:` for a question. Those are the agent's words, and spyc hasn't checked
+them. A post never moves the row, changes the mark or notifies you.
 
 **`u`** opens all that the highlighted agent has posted, the latest first, with the time
-and the kind of each. `q` goes back to the board. For what came since, press `u` again.
+and the kind of each. Each further row of a long one starts with `>`. `q` goes back to the
+board. For what came since, press `u` again.
 
 - You can't answer from the board. A question says `(answer in its tab)`, until the
   agent posts something else: press `Enter` and type your answer there.
