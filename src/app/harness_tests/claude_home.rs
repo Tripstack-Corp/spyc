@@ -4,7 +4,7 @@
 //! and spyc's own home is the default. Every tab here is started by a shell
 //! that sets `CLAUDE_CONFIG_DIR`, so none inherits the developer's.
 
-use super::jar_start::short_dir;
+use super::jar_start::{end_stand_ins, short_dir};
 use super::*;
 use crate::agent::tail::Availability;
 use crate::app::state::agent_hud::Binding;
@@ -292,7 +292,7 @@ fn a_claude_tab_that_names_no_home_reads_spycs_own() {
 /// no such conversation.
 #[test]
 fn a_restored_claude_tab_resumes_from_the_home_it_was_saved_with() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let (default, profile_b) = (dir.join("default-claude"), dir.join("profile-b"));
@@ -300,6 +300,7 @@ fn a_restored_claude_tab_resumes_from_the_home_it_was_saved_with() {
         conversation(&profile_b, &dir, SID, "profile b's conversation", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &default);
+            app.take_stand_in_jars(&tmp);
             let pane = claude_tab(&mut app, &dir);
             hook_reports(
                 &mut app,
@@ -312,12 +313,16 @@ fn a_restored_claude_tab_resumes_from_the_home_it_was_saved_with() {
 
             // The session's own cwd is the crate root, where the process runs:
             // a restore moves the process there.
-            let session = parsed(json!({
+            let mut session = parsed(json!({
                 "id": 917, "saved_at": "", "epoch_secs": 0, "cwd": env!("CARGO_MANIFEST_DIR"),
                 "tabs": [saved], "active_tab": 0, "pane_height_pct": 50, "pane_focused": true
             }));
+            left_by_a_gone_spyc(&mut session);
+            end_stand_ins(app, &mut session.projects[0].tabs);
             let mut restored = app_with_default(&dir, &default);
+            restored.take_stand_in_jars(&tmp);
             restored.restore_session(&session);
+            restored.land_starting_tabs();
             let info = restored
                 .runtime
                 .project()

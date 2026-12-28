@@ -5,10 +5,10 @@
 use super::*;
 
 /// Session 1, its spyc gone, holding one tab, read by an open picker.
-fn read_by_a_picker(dir: &std::path::Path) -> (App, std::path::PathBuf) {
+fn read_by_a_picker(jars: &TestDir, dir: &std::path::Path) -> (App, std::path::PathBuf) {
     let tabs = vec![elsewhere::plain_tab("cat", dir)];
     let saved = elsewhere::save_here(1, "SAVED_AGAIN_TEST", crate_root(), tabs);
-    let mut app = App::test_app(dir.to_path_buf());
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
     app.show_session_picker();
     (app, saved)
 }
@@ -28,14 +28,15 @@ fn save_a_second_tab(saved: &std::path::Path, later: u64) {
 /// A pick of the session read, saved again since with a second tab by a spyc
 /// that has gone, brings back both tabs, in the session's own file.
 fn comes_back_with_both_tabs(later: u64) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, saved) = read_by_a_picker(&dir);
+        let (mut app, saved) = read_by_a_picker(&tmp, &dir);
         save_a_second_tab(&saved, later);
         press(&mut app, KeyCode::Enter);
         settle_pick(&mut app);
         let said = app.flash_text().unwrap_or_default().to_owned();
+        app.land_starting_tabs();
         assert!(
             restored(&app),
             "premise: the session was restored: {said:?}"
@@ -116,10 +117,10 @@ fn a_session_saved_again_has_the_jars_of_its_last_save_asked() {
 /// that spyc runs, it comes back as a copy, its file left as it is.
 #[test]
 fn a_session_saved_again_on_another_machine_is_restored_as_a_copy() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, saved) = read_by_a_picker(&dir);
+        let (mut app, saved) = read_by_a_picker(&tmp, &dir);
         let tabs = vec![elsewhere::plain_tab("cat", &dir)];
         elsewhere::save_with(1, "SAVED_AGAIN_TEST", crate_root(), tabs);
         let theirs = std::fs::read(&saved).expect("read the other machine's save");
@@ -223,7 +224,7 @@ fn a_session_no_claim_can_be_made_on_is_restored_as_a_copy() {
 /// names the program as ended.
 #[test]
 fn a_jar_another_spyc_held_as_the_picker_asked_is_named_ended_once_gone() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let gone = tmp.path().join("gone.sock");
         let mut tab = elsewhere::plain_tab("cat", crate_root());
@@ -236,7 +237,7 @@ fn a_jar_another_spyc_held_as_the_picker_asked_is_named_ended_once_gone() {
             held: std::iter::once(gone).collect(),
             ..Default::default()
         };
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         let _ = app.restore_session_judged(
             &session,
             &held,
@@ -244,6 +245,7 @@ fn a_jar_another_spyc_held_as_the_picker_asked_is_named_ended_once_gone() {
             crate::pane::jar::start_mark::AskedMarks::default(),
         );
         let said = app.flash_text().unwrap_or_default().to_owned();
+        app.land_starting_tabs();
         assert!(
             said.contains("ended, not by this spyc"),
             "the pick doesn't name the program: {said:?}"

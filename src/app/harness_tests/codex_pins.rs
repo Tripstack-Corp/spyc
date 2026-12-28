@@ -3,7 +3,7 @@
 
 use super::jar_orphans::crash;
 use super::jar_start::{
-    built_jar, end, eventually, jar_app, jar_says, land, script, short_dir, tabs,
+    built_jar, end, end_stand_ins, eventually, jar_app, jar_says, land, script, short_dir, tabs,
 };
 use super::restore_prompts::{saved_at, session_of};
 use super::*;
@@ -23,14 +23,6 @@ pub(super) struct Place {
     dir: PathBuf,
     home: PathBuf,
     codex: String,
-}
-
-/// Run `test` in a place of its own.
-fn in_a_place(test: impl FnOnce(&Place)) {
-    let tmp = tempfile::tempdir().unwrap();
-    crate::state::with_state_root(&tmp.path().join("state"), || {
-        test(&Place::in_dir(tmp.path()));
-    });
 }
 
 /// Run `test` in a place of its own with a spyc that runs its tabs in stand-in
@@ -165,10 +157,11 @@ pub(super) fn ids(app: &mut App) -> Vec<Option<String>> {
 /// first restored with its conversation not known, the second opened after.
 fn after_a_restore_and_a_tab_beside_it(resumes: bool) -> ([Option<String>; 2], Vec<String>) {
     let mut out = None;
-    in_a_place(|place| {
+    in_stand_ins(|place, spyc| {
         let mine = place.an_old_conversation();
-        let mut app = App::test_app(place.dir.clone());
+        let mut app = spyc();
         app.restore_session(&session_of(&[place.unknown()]));
+        app.land_starting_tabs();
         place.starts(1);
         another_second();
         if resumes {
@@ -177,13 +170,15 @@ fn after_a_restore_and_a_tab_beside_it(resumes: bool) -> ([Option<String>; 2], V
         scan(&mut app);
         another_second();
         place.open(&mut app, 2);
+        land(&mut app);
         place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
         scan(&mut app);
-        let saved = [saved_at(&mut app, 0), saved_at(&mut app, 1)];
-        drop(app);
+        let mut saved = [saved_at(&mut app, 0), saved_at(&mut app, 1)];
+        end_stand_ins(app, &mut saved);
         std::fs::remove_file(place.dir.join("starts")).unwrap();
-        let mut again = App::test_app(place.dir.clone());
+        let mut again = spyc();
         again.restore_session(&session_of(&saved));
+        again.land_starting_tabs();
         let ran = place.starts(2);
         out = Some((saved.map(|tab| tab.agent_session_id), ran));
     });
@@ -239,20 +234,23 @@ fn a_restarted_tab_is_never_given_the_next_tabs() {
 /// by `/resume`: a restore and `^a R` go back to it.
 #[test]
 fn a_tab_opened_by_hand_and_gone_back_is_saved_with_its_conversation() {
-    in_a_place(|place| {
+    in_stand_ins(|place, spyc| {
         let mine = place.an_old_conversation();
-        let mut app = App::test_app(place.dir.clone());
+        let mut app = spyc();
         place.open(&mut app, 1);
+        land(&mut app);
         another_second();
         goes_on(&mine);
         scan(&mut app);
-        let saved = saved_at(&mut app, 0);
+        let mut saved = saved_at(&mut app, 0);
         assert_eq!(saved.agent_session_id.as_deref(), Some(MINE));
         app.restart_tab_now(0);
+        land(&mut app);
         assert!(place.starts(2)[1].contains(MINE), "`^a R`");
-        drop(app);
-        let mut again = App::test_app(place.dir.clone());
+        end_stand_ins(app, [&mut saved]);
+        let mut again = spyc();
         again.restore_session(&session_of(&[saved]));
+        again.land_starting_tabs();
         assert!(place.starts(3)[2].contains(MINE), "a restore");
     });
 }

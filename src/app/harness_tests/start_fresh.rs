@@ -5,9 +5,10 @@
 //! `projects_reopen.rs`. Every agent here is a fake.
 
 use super::jar_orphans::crash;
-use super::jar_start::{built_jar, end, jar_app, land, short_dir, tabs};
+use super::jar_start::{built_jar, end, end_stand_ins, jar_app, land, short_dir, tabs};
 use super::restore_prompts::{agent_tab, saved_at, session_of};
 use super::*;
+use crate::pane::jar::test_dir::TestDir;
 use crate::state::sessions::SavedTab;
 use std::path::Path;
 
@@ -18,11 +19,11 @@ const AGENTS: [(&str, &[&str], &str, &str); 2] = [
     ("zot", &[], "--continue", "/sessions"),
 ];
 
-/// Run `test` in a state directory of its own.
-fn in_a_directory(test: impl FnOnce(&Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+/// Run `test` in a state directory of its own, with a folder for stand-in jars.
+fn in_a_directory(test: impl FnOnce(&TestDir, &Path)) {
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
-        test(&std::fs::canonicalize(tmp.path()).unwrap());
+        test(&tmp, &std::fs::canonicalize(tmp.path()).unwrap());
     });
 }
 
@@ -67,9 +68,10 @@ fn unknown(dir: &Path, agent: &str, label: &str) -> SavedTab {
 #[test]
 fn a_restore_starts_an_agent_whose_conversation_isnt_known_fresh_and_says_so() {
     for (agent, own, _, back) in AGENTS {
-        in_a_directory(|dir| {
-            let mut app = App::test_app(dir.to_path_buf());
+        in_a_directory(|jars, dir| {
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             app.restore_session(&session_of(&[unknown(dir, agent, "mine")]));
+            app.land_starting_tabs();
             assert_eq!(agent_argv(dir, agent), own, "{agent}");
             let said = flash(&app);
             assert!(said.contains("1 tab(s) start fresh"), "{said}");
@@ -87,16 +89,17 @@ fn a_restore_starts_an_agent_whose_conversation_isnt_known_fresh_and_says_so() {
 /// came to, and an event each.
 #[test]
 fn several_tabs_started_fresh_are_said_at_once() {
-    in_a_directory(|dir| {
+    in_a_directory(|jars, dir| {
         let [one, two, three] = ["one", "two", "three"].map(|sub| dir.join(sub));
         let held = fake_agent(&three, "zot").display().to_string();
-        let mut app = App::test_app(dir.to_path_buf());
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
         app.restore_session(&session_of(&[
             unknown(&one, "codex", "first"),
             unknown(&two, "codex", "second"),
             unknown(&one, "zot", "third"),
             agent_tab(dir, "zot", &format!("{held} 'fix the tests'")),
         ]));
+        app.land_starting_tabs();
         let said = flash(&app);
         for part in [
             "3 tab(s) start fresh",
@@ -172,8 +175,8 @@ fn a_running_agent_is_taken_back_and_not_said_to_start_fresh() {
 /// nothing.
 #[test]
 fn a_tab_a_copy_holds_is_not_said_to_start_fresh() {
-    in_a_directory(|dir| {
-        let mut app = App::test_app(dir.to_path_buf());
+    in_a_directory(|jars, dir| {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
         app.restore_session(&session_of(&[SavedTab {
             copy_of: Some("here".into()),
             ..unknown(dir, "zot", "mine")
@@ -190,24 +193,27 @@ fn a_tab_a_copy_holds_is_not_said_to_start_fresh() {
 #[test]
 fn a_typed_last_conversation_is_the_first_starts_alone() {
     for (agent, own, last, back) in AGENTS {
-        in_a_directory(|dir| {
-            let mut app = App::test_app(dir.to_path_buf());
+        in_a_directory(|jars, dir| {
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             let program = fake_agent(dir, agent).display().to_string();
-            assert!(app.open_pane_tab_in(&format!("{program} {last}"), dir));
+            assert!(app.open_landed_tab_in(&format!("{program} {last}"), dir));
             let typed: Vec<&str> = own.iter().copied().chain(last.split(' ')).collect();
             assert_eq!(started_with(dir, agent), typed, "{agent}: as typed");
             its_home_is_known(&mut app, dir);
-            let saved = saved_at(&mut app, 0);
+            let mut saved = saved_at(&mut app, 0);
 
             assert!(!app.restart_question(agent).contains("resume"), "{agent}");
             app.restart_active_tab_now();
+            app.land_starting_tabs();
             assert_eq!(started_with(dir, agent), own, "{agent}: `^a R`");
             let said = flash(&app);
             assert!(said.contains("fresh") && said.contains(back), "{said}");
             assert!(said.contains("which conversation"), "{said}");
 
-            let mut app = App::test_app(dir.to_path_buf());
+            end_stand_ins(app, [&mut saved]);
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             app.restore_session(&session_of(&[saved]));
+            app.land_starting_tabs();
             assert_eq!(started_with(dir, agent), own, "{agent}: a restore");
         });
     }
@@ -217,8 +223,8 @@ fn a_typed_last_conversation_is_the_first_starts_alone() {
 #[test]
 fn a_startup_tabs_last_conversation_is_the_first_starts_alone() {
     for (agent, own, last, _) in AGENTS {
-        in_a_directory(|dir| {
-            let mut app = App::test_app(dir.to_path_buf());
+        in_a_directory(|jars, dir| {
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             let tab = crate::config::PaneTabConfig {
                 host: None,
                 command: format!("{} {last}", fake_agent(dir, agent).display()),
@@ -227,14 +233,18 @@ fn a_startup_tabs_last_conversation_is_the_first_starts_alone() {
                 agent: None,
             };
             app.seed_startup_tabs(&[tab], None);
+            app.land_starting_tabs();
             let typed: Vec<&str> = own.iter().copied().chain(last.split(' ')).collect();
             assert_eq!(started_with(dir, agent), typed, "{agent}: as written");
             its_home_is_known(&mut app, dir);
-            let saved = saved_at(&mut app, 0);
+            let mut saved = saved_at(&mut app, 0);
             app.restart_active_tab_now();
+            app.land_starting_tabs();
             assert_eq!(started_with(dir, agent), own, "{agent}: `^a R`");
-            let mut app = App::test_app(dir.to_path_buf());
+            end_stand_ins(app, [&mut saved]);
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             app.restore_session(&session_of(&[saved]));
+            app.land_starting_tabs();
             assert_eq!(started_with(dir, agent), own, "{agent}: a restore");
         });
     }
@@ -244,15 +254,16 @@ fn a_startup_tabs_last_conversation_is_the_first_starts_alone() {
 #[test]
 fn a_task_made_a_tab_restarts_fresh() {
     for (agent, own, last, back) in AGENTS {
-        in_a_directory(|dir| {
-            let mut app = App::test_app(dir.to_path_buf());
+        in_a_directory(|jars, dir| {
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             let command = format!("{} {last}", fake_agent(dir, agent).display());
-            app.start_capture(&command, &command, &command);
+            app.start_landed_capture(&command, &command, &command);
             started_with(dir, agent);
             app.background_capture();
             app.promote_task_to_pane(None);
             its_home_is_known(&mut app, dir);
             app.restart_active_tab_now();
+            app.land_starting_tabs();
             assert_eq!(started_with(dir, agent), own, "{agent}");
             let said = flash(&app);
             assert!(said.contains("fresh") && said.contains(back), "{said}");
@@ -265,19 +276,22 @@ fn a_task_made_a_tab_restarts_fresh() {
 #[test]
 fn a_zot_tab_that_names_its_session_goes_back_to_it() {
     for named in ["-s chatty-lake", "--session a/s.jsonl"] {
-        in_a_directory(|dir| {
-            let mut app = App::test_app(dir.to_path_buf());
+        in_a_directory(|jars, dir| {
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             let program = fake_agent(dir, "zot").display().to_string();
-            assert!(app.open_pane_tab_in(&format!("{program} {named}"), dir));
+            assert!(app.open_landed_tab_in(&format!("{program} {named}"), dir));
             started_with(dir, "zot");
-            let saved = saved_at(&mut app, 0);
+            let mut saved = saved_at(&mut app, 0);
             app.restart_active_tab_now();
+            app.land_starting_tabs();
             let want: Vec<&str> = named.split(' ').collect();
             assert_eq!(started_with(dir, "zot"), want, "`^a R`");
             assert!(!flash(&app).contains("fresh"), "{}", flash(&app));
 
-            let mut app = App::test_app(dir.to_path_buf());
+            end_stand_ins(app, [&mut saved]);
+            let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
             app.restore_session(&session_of(&[saved]));
+            app.land_starting_tabs();
             assert_eq!(started_with(dir, "zot"), want, "a restore");
             assert_eq!(flash(&app), "session restored");
         });
@@ -288,13 +302,14 @@ fn a_zot_tab_that_names_its_session_goes_back_to_it() {
 /// command again, as it does any with a prompt.
 #[test]
 fn a_prompt_that_reads_last_is_restarted() {
-    in_a_directory(|dir| {
-        let mut app = App::test_app(dir.to_path_buf());
+    in_a_directory(|jars, dir| {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
         let program = fake_agent(dir, "codex").display().to_string();
-        assert!(app.open_pane_tab_in(&format!("{program} -- --last"), dir));
+        assert!(app.open_landed_tab_in(&format!("{program} -- --last"), dir));
         let typed = started_with(dir, "codex");
         its_home_is_known(&mut app, dir);
         app.restart_active_tab_now();
+        app.land_starting_tabs();
         let said = flash(&app);
         assert!(!said.contains("last conversation"), "{said}");
         assert_eq!(started_with(dir, "codex"), typed, "{said}");
@@ -305,14 +320,15 @@ fn a_prompt_that_reads_last_is_restarted() {
 /// conversation and that spyc can't write without it: its program is left be.
 #[test]
 fn a_codex_command_that_must_go_on_in_the_last_conversation_isnt_restarted() {
-    in_a_directory(|dir| {
-        let mut app = App::test_app(dir.to_path_buf());
+    in_a_directory(|jars, dir| {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
         let program = fake_agent(dir, "codex").display().to_string();
-        assert!(app.open_pane_tab_in(&format!("{program} resume --last --new-option"), dir));
+        assert!(app.open_landed_tab_in(&format!("{program} resume --last --new-option"), dir));
         let typed = ["--no-daemon", "resume", "--last", "--new-option"];
         assert_eq!(started_with(dir, "codex"), typed);
         its_home_is_known(&mut app, dir);
         app.restart_active_tab_now();
+        app.land_starting_tabs();
         let said = flash(&app);
         assert!(said.contains("another tab's"), "{said}");
         assert!(!dir.join("codex.argv").exists(), "it was started again");
