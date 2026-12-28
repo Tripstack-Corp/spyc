@@ -11,7 +11,7 @@
 use super::apart::{self, Apart};
 use super::moved::Closes;
 use super::named::Named as _;
-use super::one_name::{Empty, Listed, Skipped, Why};
+use super::one_name::{Empty, Listed, Skipped, Why, is_new_form};
 use super::special::{self, LeftOut};
 use super::{led_to, reject_self_or_nested};
 use std::cell::OnceCell;
@@ -81,8 +81,8 @@ impl Copies {
     }
 
     /// Those that bring each of `pairs` to its place, or into the folder there, if
-    /// none of them would write to a source or to one of `also`. A move on one disk
-    /// is left to the rename.
+    /// none of them would write to a source or to one of `also`. A move on one disk, or
+    /// to a new form of its name, is left to the rename.
     pub fn begin(pairs: &[(&Path, &Path)], also: &[&Path], verb: &'static str) -> io::Result<Self> {
         let all: Vec<&Path> = (pairs.iter().map(|(src, _)| *src))
             .chain(also.iter().copied())
@@ -91,7 +91,7 @@ impl Copies {
         for (src, dest) in pairs {
             let name = src.file_name().filter(|_| dest.is_dir());
             let dst = name.map_or_else(|| dest.to_path_buf(), |name| dest.join(name));
-            if verb == "move" && !on_two_disks(src, &dst) {
+            if verb == "move" && (!on_two_disks(src, &dst) || is_new_form(src, dest)) {
                 continue;
             }
             reject_self_or_nested(src, &dst, verb)?;

@@ -325,6 +325,9 @@ Picks feed into file operations and shell commands, where they become
   you copy twice, but has both ways to write an accent for the same name. Two files of
   exactly one name out of two folders are no such case: a second `M` of the one skipped
   replaces the first.
+  To change only the case of a name, or how its accent is written, type the new one for `M`:
+  `notes` to `Notes` renames the file or the folder. Linux may keep the old name on a disk
+  that ignores case, as a USB stick does. spyc then says that the two are the same file.
   In a folder you may write to but not list, as a drop box is, spyc can't tell under which
   name a file is there. It brings what is new, and skips one whose place is taken: `one is
   there, in a folder you can't list`.

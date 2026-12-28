@@ -149,6 +149,21 @@ fn is_at(at: &Path, there: &Metadata) -> bool {
     fs::symlink_metadata(at).is_ok_and(|at| id(&at) == id(there))
 }
 
+/// Whether `dst` is `src` itself, by another form of the name it has in its folder: on a
+/// disk that takes `Notes` and `notes` for one. A file with two hard links there has both
+/// its names listed, and neither is a form of the other.
+pub(super) fn is_new_form(src: &Path, dst: &Path) -> bool {
+    let Some((name, new)) = src.file_name().zip(dst.file_name()) else {
+        return false;
+    };
+    let folder = |at: &Path| fs::metadata(folder_of(at)).map(|folder| id(&folder)).ok();
+    name != new
+        && fs::symlink_metadata(dst).is_ok_and(|there| is_at(src, &there))
+        && folder(src).is_some_and(|one| folder(dst) == Some(one))
+        && Listed::of(folder_of(src))
+            .is_ok_and(|listed| matches!(listed.alike(new), [(only, _)] if only == name))
+}
+
 /// Whether two names are one but for how their accents are composed.
 fn same_but_for_accents(a: &OsStr, b: &OsStr) -> bool {
     let both = a.to_str().zip(b.to_str());

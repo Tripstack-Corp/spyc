@@ -570,14 +570,7 @@ fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()
 /// it just created until the path exceeds `PATH_MAX`.
 fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
     if same_file(src, dst) && !two_links_alike(src, dst) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "cannot {verb}: '{}' and '{}' are the same file",
-                src.display(),
-                dst.display()
-            ),
-        ));
+        return Err(are_one_file(src, dst, verb));
     }
     if let (Ok(csrc), Some(cdst)) = (fs::canonicalize(src), canonical_target(dst))
         && cdst != csrc
@@ -593,6 +586,12 @@ fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+fn are_one_file(src: &Path, dst: &Path, verb: &str) -> io::Error {
+    let (src, dst) = (src.display(), dst.display());
+    let why = format!("cannot {verb}: '{src}' and '{dst}' are the same file");
+    io::Error::new(io::ErrorKind::InvalidInput, why)
 }
 
 /// Whether `a` and `b` are links of their own with one text, as a link and its copy
@@ -683,9 +682,26 @@ pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
     copies.whole()
 }
 
-/// [`move_selection_to`], some of an operation's moves.
+/// [`move_selection_to`], some of an operation's moves. One to a new form of its own name
+/// is renamed, though something is at `dest`: that one itself.
 pub fn move_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) -> io::Result<()> {
+    if let [src] = sources
+        && one_name::is_new_form(src, dest)
+    {
+        return copies.brings(src, dest, |_| take_new_form(src, dest));
+    }
     dispatch_selection(sources, dest, copies, move_tree_by, "move")
+}
+
+/// Give `src` the new form `dst` of its name in one step, as it has no other name. An
+/// error when the disk kept the old form: Linux does nothing where the two are one file,
+/// and says that it went well.
+fn take_new_form(src: &Path, dst: &Path) -> io::Result<()> {
+    fs::rename(src, dst).map_err(|e| named::moving(e, src, dst))?;
+    if one_name::is_new_form(src, dst) {
+        return Err(are_one_file(src, dst, "move"));
+    }
+    Ok(())
 }
 
 fn dispatch_selection(
