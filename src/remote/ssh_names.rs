@@ -53,7 +53,8 @@ impl Reading<'_> {
                 let room = NAMES.saturating_sub(self.names.len());
                 self.names.extend(named.take(room));
             } else if keyword.eq_ignore_ascii_case("include") && depth < DEEPEST {
-                for path in words.iter().flat_map(|word| self.included(word)) {
+                let files: Vec<PathBuf> = words.iter().flat_map(|w| self.included(w)).collect();
+                for path in files {
                     self.file(&path, depth + 1);
                 }
             }
