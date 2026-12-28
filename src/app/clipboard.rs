@@ -863,6 +863,10 @@ mod copy_tests {
                 while Instant::now() < deadline {
                     if app.apply_clipboard_writes() {
                         let flash = app.flash_text().unwrap_or_default().to_string();
+                        // It had read all of it, a moment before it failed.
+                        if flash == "yanked 1 line" {
+                            continue;
+                        }
                         assert!(
                             flash.contains("clipboard:") && flash.contains("exited"),
                             "the failure must be said, got {flash:?}"

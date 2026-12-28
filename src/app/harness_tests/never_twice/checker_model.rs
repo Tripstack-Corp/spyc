@@ -6,6 +6,9 @@
 use super::super::jar_signals;
 use super::super::projects_open::{leader, with_three};
 use super::*;
+use crate::pane::jar::fake::Reading;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -36,13 +39,23 @@ struct Model<'a> {
     dir: PathBuf,
     /// The other project: the tab's gets a new id each time it opens.
     x: crate::app::state::ProjectId,
-    thief: Option<OtherSpyc>,
+    /// The other spyc, and the socket of the jar it has.
+    thief: Option<(OtherSpyc, PathBuf)>,
     /// The jar was another spyc's since this one last started or had it.
     stolen: bool,
     may: usize,
     words: usize,
     /// Lines typed for the focused program, by start, that it is owed.
     typed: Vec<String>,
+    /// Whether a step has cut a connection, which takes the keys on their way:
+    /// of a line, only some may come.
+    lossy: bool,
+    /// Set once the reader of the connection a step cut has found its end.
+    cut: Option<Arc<AtomicBool>>,
+    /// Whether this spyc is late to find that a jar has let it go.
+    late: bool,
+    /// What keeps it from finding that.
+    end: Option<Reading>,
 }
 
 fn ctrl(app: &mut App, c: char) {
@@ -157,14 +170,10 @@ impl Model<'_> {
                 self.may += 1;
             }
             Lapse if live && self.thief.is_none() => {
-                let host = &tabs(self.app).active().host;
-                if host
-                    .closed_atomic
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
+                if self.end_found() {
                     return false;
                 }
-                host.lapse_jar();
+                self.lapse();
             }
             Close if open => {
                 self.app.clear_pager();
@@ -192,29 +201,76 @@ impl Model<'_> {
                 }
             }
             Steal if live && self.thief.is_none() => {
-                let host = &tabs(self.app).active().host;
-                if host
-                    .closed_atomic
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
+                if self.end_found() {
                     return false;
                 }
                 let socket = tabs(self.app).active().jar_socket().unwrap().to_path_buf();
                 let token = token_of(self.app, &socket);
-                tabs(self.app).active().host.lapse_jar();
+                self.lapse();
                 eventually("the jar to have let it go", || owner_none(&socket));
-                self.thief = Some(OtherSpyc::owning(&socket, &token));
+                self.thief = Some((OtherSpyc::owning(&socket, &token), socket));
                 self.stolen = true;
             }
-            ThiefGoes if self.thief.is_some() => drop(self.thief.take()),
+            ThiefGoes => {
+                let Some((thief, socket)) = self.thief.take() else {
+                    return false;
+                };
+                let gone = thief.pid().to_string();
+                drop(thief);
+                // Until then the jar refuses this spyc for one that has gone.
+                // This one may have it back at once.
+                eventually("the jar to have seen it go", || {
+                    owner_none(&socket)
+                        || jar_says(&socket, "owner_pid").is_some_and(|now| now != gone)
+                });
+            }
             Settle => {}
             _ => return false,
         }
         true
     }
 
+    /// Whether the tab's connection has been found to have ended.
+    fn end_found(&mut self) -> bool {
+        let host = &tabs(self.app).active().host;
+        host.closed_atomic.load(Ordering::Acquire)
+    }
+
+    /// The tab's jar lets this spyc go.
+    fn lapse(&mut self) {
+        self.lossy = true;
+        let host = &tabs(self.app).active().host;
+        self.cut = Some(Arc::clone(&host.closed_atomic));
+        self.end = self.late.then(|| host.hold_jars_end());
+        host.lapse_jar();
+    }
+
+    /// Let this spyc find that its jar has let it go.
+    fn finds_the_end(&mut self) {
+        if let Some(end) = self.end.take() {
+            end.go_on();
+        }
+    }
+
+    /// Whether the reader of a connection a step cut has yet to find its end:
+    /// till then the tab still looks as it did, and nothing in it is wrong.
+    fn cut_unseen(&mut self) -> bool {
+        // A reader whose host has gone may end and find nothing.
+        let unseen =
+            |cut: &Arc<AtomicBool>| !cut.load(Ordering::Acquire) && Arc::strong_count(cut) > 1;
+        if self.cut.as_ref().is_some_and(unseen) {
+            return true;
+        }
+        self.cut = None;
+        false
+    }
+
     /// What this spyc has yet to see or do.
     fn unsettled(&mut self) -> Option<&'static str> {
+        if self.cut_unseen() {
+            self.finds_the_end();
+            return Some("the end of its connection is to be found");
+        }
         if !self.app.closes().going().is_empty() {
             return Some("a close is under way");
         }
@@ -230,14 +286,10 @@ impl Model<'_> {
             Some("the tab starts")
         } else if entry.pane.lease_lapsed() {
             Some("its lease lapsed")
-        } else if entry
-            .pane
-            .host
-            .closed_atomic
-            .load(std::sync::atomic::Ordering::Acquire)
-            && !closed
-        {
+        } else if entry.pane.host.closed_atomic.load(Ordering::Acquire) && !closed {
             Some("its end is to be read")
+        } else if entry.pane.detached() && !closed {
+            Some("what it says of being detached is to be read")
         } else if closed {
             (!entry.info.shown_label().ends_with(']')).then_some("its end is unsaid")
         } else if entry.pane.host.awaits_its_jars_word()
@@ -267,9 +319,14 @@ impl Model<'_> {
         if all.len() > self.may {
             return Err(format!("{all:?} started, {} asked for", self.may));
         }
+        let typed = self.typed.join("\n") + "\n";
         for start in &all {
             let heard = std::fs::read_to_string(self.dir.join(format!("heard.{start}")));
-            for line in heard.unwrap_or_default().lines() {
+            let heard = heard.unwrap_or_default();
+            if self.lossy && in_order(&heard, &typed) {
+                continue;
+            }
+            for line in heard.lines() {
                 if !self.typed.iter().any(|t| t == line) {
                     return Err(format!("a program read {line:?}, never typed at it"));
                 }
@@ -285,6 +342,18 @@ impl Model<'_> {
         }
         let label = tabs(self.app).active_info().shown_label();
         let detached = label.ends_with("[detached]");
+        let its = tabs(self.app).active().jar_socket().map(Path::to_path_buf);
+        // A restart may have given the tab a jar of its own since.
+        if let Some((thief, socket)) = &self.thief
+            && its.as_ref() == Some(socket)
+            && !detached
+        {
+            let owner = ["owner", "owner_pid"].map(|k| jar_says(socket, k));
+            return Err(format!(
+                "{label:?}, and another spyc, {}, has its jar: {owner:?}",
+                thief.pid()
+            ));
+        }
         if !label.ends_with(']') {
             // This spyc has it again.
             self.stolen = false;
@@ -313,16 +382,66 @@ impl Model<'_> {
     }
 }
 
-/// Play `long` steps drawn from `seed`: how many were made, or what broke.
-fn play(seed: u64, long: usize) -> Result<usize, String> {
-    let mut at = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-    let mut dice = move |n: usize| {
-        at ^= at << 13;
-        at ^= at >> 7;
-        at ^= at << 17;
-        usize::try_from(at % u64::try_from(n).unwrap()).unwrap()
-    };
-    let mut result = Ok(0);
+/// Whether `some` is `all` with characters left out: none twice, none early.
+fn in_order(some: &str, all: &str) -> bool {
+    let mut all = all.chars();
+    some.chars().all(|c| all.any(|a| a == c))
+}
+
+#[test]
+fn what_a_cut_connection_leaves_is_in_order_and_comes_once() {
+    let typed = "w1\nw2\nw3\n";
+    for left in ["", "w1\nw2\nw3\n", "w1w3\n", "ww3\n", "w2\n"] {
+        assert!(in_order(left, typed), "{left:?}");
+    }
+    for never in ["w2w1\n", "w1\nw1\nw2\nw3\n", "w4\n", "w3\nw3\n"] {
+        assert!(!in_order(never, typed), "{never:?}");
+    }
+}
+
+/// The steps to make, in turn.
+enum Order {
+    /// Drawn: the dice, and how many steps are left.
+    Drawn(u64, usize),
+    /// Given, all settled after each.
+    Given(std::vec::IntoIter<Step>),
+}
+
+fn dice(at: &mut u64, n: usize) -> usize {
+    *at ^= *at << 13;
+    *at ^= *at >> 7;
+    *at ^= *at << 17;
+    usize::try_from(*at % u64::try_from(n).unwrap()).unwrap()
+}
+
+impl Order {
+    const fn seeded(seed: u64, long: usize) -> Self {
+        Self::Drawn(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, long)
+    }
+
+    fn step(&mut self) -> Option<Step> {
+        match self {
+            Self::Drawn(at, left) => {
+                *left = left.checked_sub(1)?;
+                Some(STEPS[dice(at, STEPS.len())])
+            }
+            Self::Given(steps) => steps.next(),
+        }
+    }
+
+    /// Whether all is to settle after `step`, just made.
+    fn settles(&mut self, step: Step) -> bool {
+        match self {
+            Self::Drawn(at, _) => step == Settle || dice(at, 2) == 0,
+            Self::Given(_) => true,
+        }
+    }
+}
+
+/// Play `order`: the steps made, or what broke. `late`: this spyc finds that a
+/// jar has let it go only once the model waits for that.
+fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
+    let mut result = Ok(Vec::new());
     with_three(|t| {
         let dir = short_dir();
         std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
@@ -343,12 +462,15 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
             may: 1,
             words: 0,
             typed: Vec::new(),
+            lossy: false,
+            cut: None,
+            late,
+            end: None,
         };
         let mut made = Vec::new();
         let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             model.settle();
-            for _ in 0..long {
-                let step = STEPS[dice(STEPS.len())];
+            while let Some(step) = order.step() {
                 if !model.make(step) {
                     continue;
                 }
@@ -356,7 +478,7 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
                 if model.running().len() > 1 {
                     return Err("two at once".to_string());
                 }
-                if step == Settle || dice(2) == 0 {
+                if order.settles(step) {
                     model.settle();
                     model.look()?;
                 } else {
@@ -372,6 +494,7 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
                 .or_else(|| panic.downcast_ref::<&str>().map(ToString::to_string))
                 .unwrap_or_default()),
         };
+        model.finds_the_end();
         drop(model.thief.take());
         if model.open() {
             end(model.app);
@@ -379,12 +502,11 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
         for pid in starts(dir.path()).into_iter().filter(|p| runs(*p)) {
             super::survivors::end_it(pid);
         }
-        result = said.map(|()| made.len()).map_err(|why| {
-            format!(
-                "seed {seed}: {why}\n  {made:?}\n  said {:?}",
-                model.app.flash_text()
-            )
-        });
+        let flash = model.app.flash_text();
+        result = match said {
+            Ok(()) => Ok(made),
+            Err(why) => Err(format!("{why}\n  {made:?}\n  said {flash:?}")),
+        };
     });
     result
 }
@@ -401,9 +523,13 @@ fn a_checkers_random_orders_hold() {
     );
     let (mut broke, mut steps) = (Vec::new(), 0);
     for seed in from..from + n {
-        match play(seed, 14) {
-            Ok(made) => steps += made,
+        match play(Order::seeded(seed, 14), false) {
+            Ok(made) => {
+                println!("seed {seed}: {made:?}");
+                steps += made.len();
+            }
             Err(why) => {
+                let why = format!("seed {seed}: {why}");
                 println!("{why}");
                 broke.push(why);
                 // Each may take the hang guard's two minutes.
@@ -416,5 +542,27 @@ fn a_checkers_random_orders_hold() {
     }
     println!("{n} orders, {steps} steps made, {} broke", broke.len());
     assert!(steps > 0, "nothing was played");
+    assert!(broke.is_empty(), "{}", broke.join("\n"));
+}
+
+/// Another spyc has the jar before this one finds that it was let go: the tab
+/// isn't this one's again because it still looks so, and what runs on once its
+/// project is closed is the other's.
+#[test]
+fn a_tab_whose_end_is_yet_to_be_found_is_not_taken_for_ours() {
+    let mut broke = Vec::new();
+    for order in [
+        vec![Steal, Close],
+        vec![Steal, ThiefGoes, Close],
+        vec![Steal, Close, Reopen],
+        vec![Lapse, Close],
+        vec![Lapse, CtrlZ],
+        vec![Lapse, Restart],
+    ] {
+        match play(Order::Given(order.clone().into_iter()), true) {
+            Ok(made) => assert_eq!(made, order, "premise: each step is made"),
+            Err(why) => broke.push(why),
+        }
+    }
     assert!(broke.is_empty(), "{}", broke.join("\n"));
 }

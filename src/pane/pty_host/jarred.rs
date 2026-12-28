@@ -373,6 +373,13 @@ impl PtyHost {
         self.jar.as_ref().expect("a jar").lapse();
     }
 
+    /// Hold what tells spyc that the jar's connection has ended
+    /// (`jar::Signals::hold_end_note`).
+    #[cfg(test)]
+    pub(crate) fn hold_jars_end(&self) -> crate::pane::jar::fake::Reading {
+        self.jar.as_ref().expect("a jar").hold_end_note()
+    }
+
     /// How much spyc has queued for the jar and not written to it.
     pub(crate) fn jar_queued(&self) -> usize {
         self.jar
