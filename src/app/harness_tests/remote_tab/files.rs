@@ -493,13 +493,15 @@ fn gf_says_which_newer_file_it_couldnt_read() {
         std::fs::write(here.join("old.rs"), "here\n").unwrap();
         let map = PathMap::new(vec![(src.display().to_string(), here)]);
         (app.state.active_project_mut().config.remote.maps).insert("rf-newer".into(), map);
-        gf(&mut app, true);
-        assert_eq!(paged(&app).2, "here\n");
-        let said = format!("{}{}", said(&app), quiet(&app));
-        assert!(
-            said.contains("new.rs") && said.contains("can't be read"),
-            "{said:?}"
-        );
+        for list in ["elsewhere", "in its folder"] {
+            gf(&mut app, true);
+            assert_eq!(paged(&app).2, "here\n");
+            let why = quiet(&app);
+            assert!(
+                why.contains("new.rs") && why.contains("can't be read"),
+                "the list {list}: {why:?}"
+            );
+        }
         scene.close(&mut app);
     });
 }
