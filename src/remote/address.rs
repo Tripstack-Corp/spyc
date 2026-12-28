@@ -45,7 +45,7 @@ pub fn asked(
     wait: Duration,
     look_up: impl FnOnce(&str) -> Vec<IpAddr> + Send + 'static,
 ) -> Option<String> {
-    let goes = Goes::read(&configured(ssh, alias, wait).filter(|_| false)?)?;
+    let goes = Goes::read(&configured(ssh, alias, wait)?)?;
     let at = parsed(&goes.host).or_else(|| {
         let found = (!goes.proxied).then(|| looked_up(&goes.host, wait, look_up))?;
         found.into_iter().find(|at| goes.family.takes(at))
@@ -176,7 +176,7 @@ fn looked_up(
     if started.is_err() {
         return Vec::new();
     }
-    finds.recv().unwrap_or_default()
+    finds.recv_timeout(wait).unwrap_or_default()
 }
 
 #[cfg(test)]

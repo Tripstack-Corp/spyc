@@ -155,7 +155,7 @@ impl Row {
             self.tabs_words(),
         ];
         let mut text = self.head(name, gap);
-        if address > 0 && room == 0 {
+        if address > 0 {
             text.push_str(&display_pad_right(&self.address, address));
             text.push_str(&" ".repeat(gap));
         }
@@ -197,14 +197,14 @@ impl Row {
         let marked = format!("{}{}", self.mark(), comma(self.mark()));
         let taken = display_width(&text) + marked.len() + comma(&self.address).len();
         let left = room.saturating_sub(taken);
-        let wide = 0;
+        let wide = display_width(&self.address);
         let mut states = self.state.shorter();
         let fitting = states
             .iter()
             .position(|state| wide + display_width(state) <= left);
         let state = states.swap_remove(fitting.unwrap_or(states.len() - 1));
         let left = left.saturating_sub(display_width(&state));
-        let address = crate::ui::status::truncate_middle("", left);
+        let address = crate::ui::status::truncate_middle(&self.address, left);
         text.push_str(&address);
         text.push_str(comma(&address));
         let at = text.len();
@@ -309,7 +309,7 @@ impl Board {
         };
         let address = |most: usize| {
             let widths = self.rows.iter().map(|row| display_width(&row.address));
-            widths.filter(|width| *width > most).max().unwrap_or(0)
+            widths.filter(|width| *width <= most).max().unwrap_or(0)
         };
         let name = widest(&|r| r.host.clone(), (room / 4).max(NAME_MIN));
         let widths = |address: usize| {
@@ -340,7 +340,7 @@ impl Board {
                     Entry::Host(row) => row,
                 };
                 let (text, at) = match columns {
-                    Some(widths) if widths[1] == 0 => {
+                    Some(widths) if display_width(&row.address) <= widths[1] => {
                         row.in_columns(widths, gap, room)
                     }
                     Some(_) => row.run_on(name, gap, room),

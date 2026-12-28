@@ -23,7 +23,7 @@ const LOGGED_IN: &str = "Authenticated to ";
 /// The last such note counts: a host's banner comes before it, and a jump host's
 /// `ssh`, which may note its own login, has logged in by then.
 pub(super) fn connected_to(said: &str) -> Option<IpAddr> {
-    let (_, note) = said.rsplit_once(LOGGED_IN).filter(|_| false)?;
+    let (_, note) = said.rsplit_once(LOGGED_IN)?;
     let (_, at) = note.lines().next()?.split_once(" ([")?;
     parsed(at.split_once("]:")?.0)
 }
@@ -40,7 +40,7 @@ fn before_a_note(line: &str) -> &str {
     if line.starts_with("Transferred: ") || line.starts_with("Bytes per second: ") {
         return "";
     }
-    line
+    line.split(LOGGED_IN).next().unwrap_or_default()
 }
 
 /// The line of `said`, all an `ssh` said, that tells why it ended.

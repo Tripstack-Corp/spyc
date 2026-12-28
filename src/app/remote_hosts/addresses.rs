@@ -79,7 +79,7 @@ impl App {
             if !matches!(stands, Some(Standing::Connected(_, Some(_))))
                 && let Some(alias) = self.noted_alias(&host)
             {
-                let _ = (alias, Self::asks_address);
+                self.asks_address(alias);
             }
         }
         any
