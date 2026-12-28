@@ -80,12 +80,15 @@ it, one setting at a time:
 2. `<start dir>/.spycrc.toml`, if the repo has one;
 3. the project's file.
 
-If spyc can't load the repo's file, it skips all of it and warns you. The other
-two still apply.
+A mistake in one setting or key binding costs you only that one, and spyc warns
+you: see [If a file has a mistake](../../CONFIGURATION.md#if-a-file-has-a-mistake).
 
-If it can't load one of your own two files, because of one bad key binding say,
-it uses none of the three and names the mistake. When it is starting, you get
-spyc's defaults. When it is already running, it keeps the settings it had.
+If spyc can't load the repo's file at all, because it isn't TOML, it skips all of
+it and warns you. The other two still apply.
+
+If it can't load one of your own two files, it uses none of the three and names
+the mistake. When it is starting, you get spyc's defaults. When it is already
+running, it keeps the settings it had.
 
 Three settings work differently:
 

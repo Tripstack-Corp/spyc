@@ -8,8 +8,8 @@
 
 use super::mode_for;
 use super::own_source::Copies;
-use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, XattrFlags, utimensat};
-use std::fs::{self, DirBuilder, Metadata, Permissions};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, Timespec, Timestamps, XattrFlags, utimensat};
+use std::fs::{self, DirBuilder, File, Metadata, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _, chown};
 use std::path::{Path, PathBuf};
@@ -38,14 +38,38 @@ pub(super) fn file(from: &Path, was: &Metadata, to: &Path, replaces: bool) {
     times(was, to);
 }
 
-/// Make the folder `to`, a copy of one that is as `was` says. It is no more open than
-/// that one, and takes files until [`Copies::close`].
+/// Make the folder `to`, a copy of one that is as `was` says, by a move or a plain copy.
+/// It is no more open to others than that one, and takes files from its owner until
+/// [`Copies::close`] or [`close_as`].
 pub(super) fn make_folder(was: &Metadata, to: &Path) -> io::Result<()> {
-    if let Some(above) = to.parent() {
-        fs::create_dir_all(above)?;
+    let mut folder = DirBuilder::new();
+    folder.mode(was.mode() & 0o777 | 0o700);
+    match (folder.create(to), to.parent()) {
+        (Err(e), Some(above)) if e.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(above)?;
+            folder.create(to)
+        }
+        (made, _) => made,
     }
-    let mode = was.mode() & 0o777 | 0o700;
-    DirBuilder::new().mode(mode).create(to)
+}
+
+/// Whether its owner can list the folder that is as `was` says, and put files in it.
+pub(super) fn is_open(was: &Metadata) -> bool {
+    was.mode() & 0o700 == 0o700
+}
+
+/// Take from the folder `to`, made by [`make_folder`] and with all in it that it is to
+/// have, what its owner can't do in the one that is as `was` says. What another put in its
+/// place by then, a link to a folder say, isn't followed.
+pub(super) fn close_as(was: &Metadata, to: &Path) {
+    let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let Ok(folder) = rustix::fs::open(to, folder, Mode::empty()).map(File::from) else {
+        return;
+    };
+    if let Ok(now) = folder.metadata() {
+        let lacks = !was.mode() & 0o700;
+        let _ = folder.set_permissions(Permissions::from_mode(now.mode() & 0o7777 & !lacks));
+    }
 }
 
 /// Give the folder `to`, made by [`make_folder`] and with all in it that it is to have,

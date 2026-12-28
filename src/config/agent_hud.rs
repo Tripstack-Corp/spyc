@@ -181,7 +181,9 @@ mod tests {
         let config = Config::load_layered(Some(&home), &project).unwrap();
         assert_eq!(config.pane.agent_hud_resets, AgentHudResets::Countdown);
         std::fs::write(&home, "[pane]\nagent_hud_resets = 'soon'\n").unwrap();
-        assert!(Config::load_layered(Some(&home), &project).is_err());
+        let config = Config::load_layered(Some(&home), &project).unwrap();
+        assert_eq!(config.pane.agent_hud_resets, AgentHudResets::Clock);
+        assert!(config.warnings[0].contains("agent_hud_resets"));
     }
 
     #[test]

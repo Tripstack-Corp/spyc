@@ -147,6 +147,11 @@ impl LuaWorker {
         self.abort.store(true, Ordering::SeqCst);
     }
 
+    /// Whether the job that is executing was asked to stop, or the last one was.
+    pub fn is_aborting(&self) -> bool {
+        self.abort.load(Ordering::SeqCst)
+    }
+
     /// Take all completed outcomes (the main loop drains these on wake).
     pub fn drain_outcomes(&self) -> Vec<LuaOutcome> {
         self.outcomes.try_iter().collect()

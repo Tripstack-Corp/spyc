@@ -484,24 +484,46 @@ fn only_an_edit_of_agent_hud_replaces_what_was_said() {
     });
 }
 
-/// A file of the user's own that can't be loaded still says what `agent_hud`
-/// is to be, where it is TOML and that is a mode, at launch as for a project
-/// opened later. A repo's says nothing.
+/// What `agent_hud` the user's own files name counts with a mistake in them, at launch as
+/// for a project opened later: beside another wrong setting, and from one file when the
+/// other can't be loaded. A repo's says nothing.
 #[test]
-fn a_file_that_fails_to_load_still_turns_the_strip_off() {
+fn a_file_with_a_mistake_still_turns_the_strip_off() {
     use crate::app::state::folder::NewProject;
     let (off, compact) = (Some(AgentHudMode::Off), Some(AgentHudMode::Compact));
     let bad = "[pager]\ntab_width = \"wide\"\n";
-    for (users, own, want) in [
-        (format!("[pane]\nagent_hud = \"off\"\n{bad}"), None, off),
-        ("[pane]\nagent_hud = \"off\"\n".into(), Some(bad), off),
+    for (users, own, want, fails) in [
+        (
+            format!("[pane]\nagent_hud = \"off\"\n{bad}"),
+            None,
+            off,
+            false,
+        ),
+        (
+            "[pane]\nagent_hud = \"off\"\n".into(),
+            Some(bad),
+            off,
+            false,
+        ),
         (
             "[pane]\nagent_hud = \"off\"\n".into(),
             Some("[pane]\nagent_hud = \"compact\"\njars = 3\n"),
             compact,
+            false,
         ),
-        ("[pane]\nagent_hud = false\n".into(), None, None),
-        ("[pane]\nagent_hud = \"off\"\nnot toml".into(), None, None),
+        (
+            "[pane]\nagent_hud = \"off\"\n".into(),
+            Some("[pane]\nagent_hud = 3\n"),
+            off,
+            true,
+        ),
+        ("[pane]\nagent_hud = false\n".into(), None, None, true),
+        (
+            "[pane]\nagent_hud = \"off\"\nnot toml".into(),
+            None,
+            None,
+            true,
+        ),
     ] {
         with_defaults(|_, dir| {
             let (home, config) = (made(dir, "home"), made(dir, "config"));
@@ -517,7 +539,7 @@ fn a_file_that_fails_to_load_still_turns_the_strip_off() {
                 crate::state::with_config_root(&config, || {
                     let (launched, note) = crate::app::bootstrap::launch_config(&repo);
                     let note = note.unwrap_or_default();
-                    assert!(note.contains("config error"), "premise: {note}");
+                    assert_eq!(note.contains("config error"), fails, "premise: {note}");
                     assert_eq!(launched.pane.agent_hud, want, "{users} {own:?}");
                     let places = crate::config::ConfigPlaces::here();
                     let new = NewProject::read(&repo, &repo, &places);

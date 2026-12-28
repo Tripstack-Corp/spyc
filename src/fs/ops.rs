@@ -67,8 +67,10 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// which is an error once all else has arrived ([`special`]). So is the second of two that
 /// have one name at `dst`, and one that another there has the place of, each skipped with
 /// all it holds ([`one_name`]).
+///
+/// The copy is for spyc to remove again: its folders stay open to their owner.
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    let mut copies = Copies::of(&[src], Apart::default(), "copy");
+    let mut copies = Copies::of(&[src], Apart::leaving_open(), "copy");
     copy_tree_by(src, dst, &mut copies)?;
     copies.whole()
 }
@@ -155,25 +157,24 @@ fn copy_tree_recursive(
 }
 
 /// Copy the folder `src`, which is as `md` says, to `dst`. One that is there stays as it
-/// is, and takes what `src` holds.
+/// is, and takes what `src` holds. A new one has the mode of `src` less the umask, as
+/// `cp -R` gives it, and is open to no more than that while its files come in.
 fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -> io::Result<()> {
     copies.sources.not_a_folder(dst)?;
-    let made_as_it_was = copies.sources.moves() && !dst.exists();
-    let new = if made_as_it_was {
-        moved::make_folder(md, dst).at(dst)?;
-        true
-    } else {
-        fs::create_dir(dst).is_ok()
+    let new = match moved::make_folder(md, dst) {
+        Ok(()) => true,
+        Err(_) if dst.is_dir() => false,
+        Err(e) => return Err(e).at(dst),
     };
-    if !new {
-        fs::create_dir_all(dst).at(dst)?;
-    }
     let brought = copy_entries(src, dst, new, copies);
-    if made_as_it_was {
+    if new && copies.sources.moves() {
         // What spyc made the files in goes first, as that changes the folder's time.
         copies.apart.folder_goes();
         // After a failure too: the next move finds the folder there, and leaves it.
         moved::folder(src, md, dst, copies);
+    } else if new && brought.is_ok() && !copies.apart.leaves_open && !moved::is_open(md) {
+        copies.apart.folder_goes();
+        moved::close_as(md, dst);
     }
     brought
 }
@@ -761,6 +762,8 @@ mod apart_tests;
 mod disk_tests;
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod folder_mode_tests;
 #[cfg(test)]
 mod given_tests;
 #[cfg(target_os = "linux")]

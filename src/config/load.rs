@@ -2,17 +2,23 @@
 //! merges into the accumulated [`Config`].
 //!
 //! A key this spyc doesn't know is skipped and named in a warning, not an
-//! error (`parse_file`): a file written for a newer spyc still loads, and so
-//! does the user's own file beside a repo rc that has one. Anything else wrong
-//! still fails the file: it isn't TOML, a known key's value has the wrong type,
-//! or an entry lacks a required key.
+//! error (`unknown_keys_warning`): a file written for a newer spyc still loads,
+//! and so does the user's own file beside a repo rc that has one. Nor does a
+//! mistake in a setting, a list's entry or a `keymap` line cost more than that
+//! one, or one in the startup tabs more than the tabs (`lenient`). A file fails
+//! when it can't be read or isn't TOML, and the user's own when `pane.agent_hud`
+//! is wrong: the strip would show for someone who mistyped `off`.
 
 use std::path::{Path, PathBuf};
 
+use self::lenient::{Mistake, Parsed};
 use super::{
     AgentHudKnown, AgentHudMode, Config, FileClipboard, FileConfig, FileMouse, FileNotify,
-    FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, dsl, home_dir,
+    FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, home_dir,
 };
+use crate::keymap::user::UserBinding;
+
+mod lenient;
 
 /// Trust level of a config file. A `Project` (`<cwd>/.spycrc.toml`) file is
 /// attacker-controllable, so its executing keymap bindings, `[prompts]` and
@@ -178,12 +184,9 @@ impl Config {
             cfg.pane.agent_hud_home = cfg.pane.agent_hud;
         }
         if !user.is_some_and(|u| same_file(u, project)) {
-            // Merged into a copy, so a repo rc that fails partway leaves
-            // nothing it set before failing.
-            let mut with_repo = cfg.clone();
-            match with_repo.load_one(project, Trust::Project) {
-                Ok(()) => cfg = with_repo,
-                Err(e) => cfg.warnings.push(format!("skipped: {e:#}")),
+            // One that fails has set nothing: it is merged once all of it is read.
+            if let Err(e) = cfg.load_one(project, Trust::Project) {
+                cfg.warnings.push(format!("skipped: {e:#}"));
             }
         }
         Ok(cfg)
@@ -195,7 +198,7 @@ impl Config {
     /// since production loads via `load_default` (which assigns per-file
     /// trust); kept as the harness for the merge/precedence test matrix. A key
     /// this spyc doesn't know fails it, so a fixture's typo can't pass for a
-    /// setting that keeps its default.
+    /// setting that keeps its default, and what is skipped is an `Err`.
     #[cfg(test)]
     pub fn load_from(paths: &[Option<&Path>]) -> anyhow::Result<Self> {
         let cfg = Self::load_from_allowing_unknown(paths)?;
@@ -204,6 +207,8 @@ impl Config {
             "a key this spyc doesn't know: {:?}",
             cfg.warnings
         );
+        let skipped = cfg.warnings.iter().any(|w| w.contains("skipped"));
+        anyhow::ensure!(!skipped, "{}", cfg.warnings.join("; "));
         Ok(cfg)
     }
 
@@ -232,8 +237,20 @@ impl Config {
         }
         let text = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-        let (mut file, unknown) =
-            parse_file(&text).map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
+        let Parsed {
+            mut file,
+            bindings,
+            unknown,
+            mistakes,
+        } = lenient::parse(&text)
+            .map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
+        if trust == Trust::Trusted
+            && let Some(wrong) = mistakes.iter().find(|m| m.at == "pane.agent_hud")
+        {
+            let (line, why) = (wrong.line, wrong.why());
+            anyhow::bail!("{}:{line}: `pane.agent_hud`: {why}", path.display());
+        }
+        self.warnings.extend(mistakes_warnings(path, &mistakes));
         if !unknown.is_empty() {
             self.warnings.push(unknown_keys_warning(path, &unknown));
         }
@@ -244,7 +261,8 @@ impl Config {
                 path.display()
             ));
         }
-        self.merge_file(file, path, trust)
+        self.merge_file(file, bindings, path, trust);
+        Ok(())
     }
 
     /// `[clipboard]`, per field. The command runs on every yank, so a project
@@ -338,8 +356,11 @@ impl Config {
                     );
                     // Also surface it to the user (flash), not only under
                     // --debug: a silently-dropped pattern just looks broken.
-                    self.warnings
-                        .push(format!("scan pattern {:?}: bad regex — {e}", p.name));
+                    self.warnings.push(format!(
+                        "{}: scan pattern {:?}: bad regex — {e}",
+                        source.display(),
+                        p.name
+                    ));
                     continue;
                 }
             };
@@ -436,30 +457,31 @@ impl Config {
     }
 
     /// Startup tabs. The two forms are mutually exclusive within one file —
-    /// merging them would hide an ambiguity, so surface it as a hard error at
-    /// load (PANE_STARTUP_TABS_PLAN.md). Whichever form is present REPLACES
-    /// any earlier file's tab list wholesale, a repo's held for consent
-    /// included, so the last file to list tabs wins.
+    /// merging them would hide an ambiguity, so a file with both lists none, as
+    /// one with any other mistake in them, and a warning says so. Whichever form
+    /// is present REPLACES any earlier file's tab list wholesale, a repo's held
+    /// for consent included, so the last file to list tabs wins.
     ///
     /// They spawn their commands at launch, so an untrusted rc's list is held
     /// apart in `project_tabs` and runs only once the user approves it
-    /// (`app::startup_tabs`). A malformed one is warned, not errored: an error
-    /// would skip the rest of the repo rc.
+    /// (`app::startup_tabs`).
     fn merge_startup_tabs(
         &mut self,
         tabs: Option<Vec<String>>,
         tab: Option<Vec<FilePaneTab>>,
         source: &Path,
         trust: Trust,
-    ) -> anyhow::Result<()> {
+    ) {
         let declared = startup_tabs_from(tabs, tab, source);
         match trust {
-            Trust::Trusted => {
-                if let Some(tabs) = declared? {
+            Trust::Trusted => match declared {
+                Ok(Some(tabs)) => {
                     self.pane.tabs = tabs;
                     self.pane.project_tabs = None;
                 }
-            }
+                Ok(None) => {}
+                Err(e) => self.warnings.push(format!("{e:#} — startup tabs skipped")),
+            },
             Trust::Project => match declared {
                 // A repository may not send a command to the user's hosts.
                 Ok(Some(tabs)) if tabs.iter().any(|t| t.host.is_some()) => {
@@ -481,15 +503,15 @@ impl Config {
                     .push(format!("{e:#} — project startup tabs ignored")),
             },
         }
-        Ok(())
     }
 
     fn merge_file(
         &mut self,
         mut file: FileConfig,
+        bindings: Vec<UserBinding>,
         source: &Path,
         trust: Trust,
-    ) -> anyhow::Result<()> {
+    ) {
         self.sources.push(source.to_path_buf());
 
         // Colours: any Some() in this file overrides the accumulated value.
@@ -517,7 +539,7 @@ impl Config {
         }
 
         self.merge_pane_preferences(&mut file.pane, trust);
-        self.merge_startup_tabs(file.pane.tabs.take(), file.pane.tab.take(), source, trust)?;
+        self.merge_startup_tabs(file.pane.tabs.take(), file.pane.tab.take(), source, trust);
 
         // Yank: per-field merge.
         if let Some(b) = file.yank.include_pager_title {
@@ -588,25 +610,13 @@ impl Config {
         self.remote
             .merge(file.remote, source, trust, &mut self.warnings);
 
-        // Keymap: parse each line, append.
-        for (i, line) in file.keymap.iter().enumerate() {
-            let parsed = dsl::parse(line)
-                .map_err(|e| anyhow::anyhow!("{}: keymap[{i}]: {e}", source.display()))?;
-            if let Some(binding) = parsed {
-                // An untrusted (project-local) rc may not introduce a binding
-                // that runs a shell command or jumps to an arbitrary path on a
-                // keypress — that's the `.spycrc` keypress-RCE vector. Drop it
-                // silently and keep loading the rest (erroring here would skip
-                // the rest of the repo rc). Such bindings must
-                // live in $HOME/.spycrc.toml. Plain prompt-openers
-                // (copy/move/remove) carry no payload and are left alone.
-                if trust == Trust::Project && binding.action.is_executing() {
-                    continue;
-                }
-                self.bindings.push(binding);
-            }
-        }
-        Ok(())
+        // Keymap: append. An untrusted (project-local) rc may not introduce a
+        // binding that runs a shell command or jumps to an arbitrary path on a
+        // keypress — that's the `.spycrc` keypress-RCE vector. Drop it silently:
+        // such bindings must live in $HOME/.spycrc.toml. Plain prompt-openers
+        // (copy/move/remove) carry no payload and are left alone.
+        let may = |b: &UserBinding| trust == Trust::Trusted || !b.action.is_executing();
+        self.bindings.extend(bindings.into_iter().filter(may));
     }
 }
 
@@ -680,16 +690,6 @@ fn startup_tabs_from(
     Ok(Some(list))
 }
 
-/// One file's tables, and the path of each key in it this spyc doesn't know,
-/// which is skipped.
-fn parse_file(text: &str) -> Result<(FileConfig, Vec<String>), toml::de::Error> {
-    let mut unknown = Vec::new();
-    let file = serde_ignored::deserialize(toml::Deserializer::parse(text)?, |path| {
-        unknown.push(key_path(&path));
-    })?;
-    Ok((file, unknown))
-}
-
 /// A key's path as the file spells it, `pane.tab[0].lable`: an `Option`
 /// or newtype around a value is no step in the file.
 fn key_path(path: &serde_ignored::Path<'_>) -> String {
@@ -709,6 +709,21 @@ fn key_path(path: &serde_ignored::Path<'_>) -> String {
         | Path::NewtypeStruct { parent }
         | Path::NewtypeVariant { parent } => key_path(parent),
     }
+}
+
+/// The warnings for what is wrong in a file and left out of it: the first few,
+/// and how many more, as in [`unknown_keys_warning`].
+fn mistakes_warnings(path: &Path, mistakes: &[Mistake]) -> Vec<String> {
+    const NAMED: usize = 3;
+    let path = super::project_file::tilde(path);
+    let mut said: Vec<String> = (mistakes.iter().take(NAMED))
+        .map(|mistake| format!("{path}:{}: {}", mistake.line, mistake.said()))
+        .collect();
+    let more = mistakes.len().saturating_sub(NAMED);
+    if more > 0 {
+        said.push(format!("{path}: {more} more skipped"));
+    }
+    said
 }
 
 /// The warning for a file's unknown keys. It names the first few, so a long
@@ -732,5 +747,7 @@ fn unknown_keys_warning(path: &Path, keys: &[String]) -> String {
     )
 }
 
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod tests;

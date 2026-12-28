@@ -561,7 +561,7 @@ impl App {
 
     /// What quitting would lose, for a confirm to name: unwritten archive
     /// changes, else the processes it ends (every project's tabs and tasks),
-    /// then the work on files it cuts short (`files_cut_short`), then the
+    /// then the work it cuts short (`work_cut_short`), then the
     /// programs it ends that may still run (`unseen_ends`), the lines held for
     /// programs that never got them (`held_lines`), and that
     /// `^d` keeps them when it would (#1846). `None` when nothing would be
@@ -570,7 +570,7 @@ impl App {
         let loses = self.what_quitting_loses();
         let what = [
             loses,
-            self.files_cut_short(),
+            self.work_cut_short(),
             self.unseen_everywhere(),
             self.held_everywhere(),
         ];

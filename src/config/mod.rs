@@ -415,7 +415,7 @@ struct FilePane {
     #[serde(default)]
     tabs: Option<Vec<String>>,
     /// Table startup-tabs form: `[[pane.tab]]` with per-tab cwd/label.
-    /// Mutually exclusive with `tabs` within one file (hard error).
+    /// Mutually exclusive with `tabs` within one file (a file with both opens none).
     #[serde(default)]
     tab: Option<Vec<FilePaneTab>>,
 }
@@ -1676,6 +1676,7 @@ regex = "TICKET-[0-9"
             "warning should name the offending pattern: {:?}",
             cfg.warnings
         );
+        assert!(cfg.warnings[0].contains("spycrc.toml: "), "and the file");
     }
 
     /// A project-local (untrusted) rc may set cosmetic options and rebind to

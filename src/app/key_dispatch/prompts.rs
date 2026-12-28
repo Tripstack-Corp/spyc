@@ -181,7 +181,7 @@ impl App {
     }
 
     /// Forget how far back the open prompt had browsed.
-    fn end_history_browse(&mut self) {
+    pub(in crate::app) fn end_history_browse(&mut self) {
         if let Some(hist) = self.history_for_prompt() {
             hist.reset_nav();
         }
@@ -213,7 +213,6 @@ impl App {
         // vi muscle memory. Distinct from Esc only in keystroke,
         // identical in effect.
         if matches!(key.code, KeyCode::Char('c')) && key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.end_history_browse();
             self.cancel_prompt();
             return Vec::new();
         }
@@ -336,10 +335,7 @@ impl App {
                 // Prompt submission is infallible (update wraps it in Ok).
                 return self.update(UiMsg::Prompt(p)).unwrap_or_default();
             }
-            EditResult::Cancel => {
-                self.end_history_browse();
-                self.cancel_prompt();
-            }
+            EditResult::Cancel => self.cancel_prompt(),
             EditResult::HistoryPrev => {
                 let current_text = {
                     let Mode::Prompting(p) = &self.state.mode else {
@@ -363,6 +359,9 @@ impl App {
                 let Some(hist) = self.history_for_prompt() else {
                     return Vec::new();
                 };
+                if !hist.is_browsing() {
+                    return Vec::new();
+                }
                 let replacement = match hist.next() {
                     Some(entry) => entry.to_string(),
                     None => hist.stashed().to_string(),
@@ -492,6 +491,56 @@ mod tests {
             matches!(app.state.mode, Mode::Normal),
             "prompt is abandoned when the popup opens"
         );
+    }
+
+    fn arrow(app: &mut App, code: KeyCode) {
+        app.handle_vi_prompt_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn typed(app: &App) -> String {
+        match &app.state.mode {
+            Mode::Prompting(p) => p.buffer.clone(),
+            Mode::Normal => panic!("the prompt closed"),
+        }
+    }
+
+    /// `Down` with nothing newer to go to (#2783), in each prompt with a history: at
+    /// first, and again once `Up` and `Down` have brought back what was typed.
+    #[test]
+    fn down_keeps_what_is_typed() {
+        for kind in [
+            PromptKind::ShellCmdCaptured,
+            PromptKind::ShellCmd,
+            PromptKind::Command,
+        ] {
+            let mut app = shell_prompt_app(kind);
+            app.history_for_prompt().unwrap().push("older");
+            app.handle_vi_prompt_key(key('a'));
+            arrow(&mut app, KeyCode::Down);
+            assert_eq!(typed(&app), "a");
+            arrow(&mut app, KeyCode::Up);
+            assert_eq!(typed(&app), "older");
+            arrow(&mut app, KeyCode::Down);
+            assert_eq!(typed(&app), "a");
+            app.handle_vi_prompt_key(key('b'));
+            arrow(&mut app, KeyCode::Down);
+            assert_eq!(typed(&app), "ab");
+        }
+    }
+
+    /// A prompt left for its history's list while it showed an older line: the next
+    /// prompt starts at its own text.
+    #[test]
+    fn down_keeps_what_is_typed_after_a_prompt_left_for_its_list() {
+        let mut app = shell_prompt_app(PromptKind::ShellCmdCaptured);
+        app.state.history.push("older");
+        arrow(&mut app, KeyCode::Up);
+        esc_space(&mut app);
+        assert!(matches!(app.state.mode, Mode::Normal), "premise");
+        app.state.mode = Mode::Prompting(Prompt::shell(PromptKind::ShellCmdCaptured, "!"));
+        app.handle_vi_prompt_key(key('a'));
+        arrow(&mut app, KeyCode::Down);
+        assert_eq!(typed(&app), "a");
     }
 
     fn esc_space(app: &mut App) {

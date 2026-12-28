@@ -72,8 +72,8 @@ impl UiConfig {
     }
 }
 
-/// On-disk shape of `[ui]`. A `menu_hints_fade_after` of 0 fails the file, as
-/// a value of the wrong type does.
+/// On-disk shape of `[ui]`. A `menu_hints_fade_after` of 0 is skipped, as
+/// a value of the wrong type is.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct FileUi {
     #[serde(default)]

@@ -11,7 +11,7 @@
 //!
 //! Work on the user's files ends with spyc's process, half done. Its guard says
 //! what it is ([`App::start_file_work`]), so that every way out with someone to ask
-//! asks first ([`App::files_cut_short`]).
+//! asks first, as it does for a Lua script under way ([`App::work_cut_short`]).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -137,9 +137,8 @@ impl App {
     }
 
     /// The work on the user's files that would end half done if spyc's process
-    /// went now, for a question or a refusal to say. A project that closes or
-    /// leaves has its work go on here.
-    pub(super) fn files_cut_short(&self) -> Option<String> {
+    /// went now. A project that closes or leaves has its work go on here.
+    fn files_cut_short(&self) -> Option<String> {
         let files = self.runtime.cooking.files.lock();
         match &files[..] {
             [] => None,
@@ -149,6 +148,31 @@ impl App {
                 rest.len()
             )),
         }
+    }
+
+    /// A Lua script that would end half done with spyc's process, in the words of
+    /// [`Self::files_cut_short`]: `init.lua` and a script an event started too. One
+    /// the user has stopped is on its way out.
+    fn script_cut_short(&self) -> Option<String> {
+        let script = if let Some(inflight) = &self.runtime.lua_inflight {
+            let name = spyc_jar::clean::shown_name(&inflight.name);
+            format!("the Lua script {name}")
+        } else if (self.runtime.lua.as_ref()).is_some_and(|lua| lua.is_busy() && !lua.is_aborting())
+        {
+            // The next of several that one event started.
+            "a Lua script".to_string()
+        } else {
+            return None;
+        };
+        Some(format!("{script} is still running and would be cut short"))
+    }
+
+    /// All that would end half done if spyc's process went now, for a question or a
+    /// refusal to say.
+    pub(super) fn work_cut_short(&self) -> Option<String> {
+        let what = [self.files_cut_short(), self.script_cut_short()];
+        let what: Vec<String> = what.into_iter().flatten().collect();
+        (!what.is_empty()).then(|| what.join("; "))
     }
 
     /// Where file work goes, as [`Self::files_cut_short`] names it.
