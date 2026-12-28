@@ -463,6 +463,11 @@ impl App {
         view.wrap = false;
         self.set_pager(view);
         self.view.project_mut().worktree_list = Some(list);
+        // Down the list, the cursor's row may be past the first screen.
+        let viewport = self.pager_viewport();
+        if let Some(view) = &mut self.view.project_mut().pager {
+            view.picker_move(0, viewport);
+        }
     }
 
     /// Put the times that landed in the rows they are for. A list whose pager
@@ -767,6 +772,27 @@ mod tests {
             });
             assert!(app.apply_worktree_rows(), "the list opens");
             test(&mut app, &paths);
+        });
+    }
+
+    /// A column in a worktree further down than a screen opens the list there.
+    #[test]
+    fn the_list_opens_with_its_cursor_on_the_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let mut app = App::test_app(dir.clone());
+            app.view.term_size = (120, 40);
+            let mut paths: Vec<PathBuf> = (0..80).map(|i| dir.join(format!("t{i}"))).collect();
+            paths.push(dir);
+            let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            app.open_test_worktrees(&paths);
+            assert_eq!(cursor(&app), 80);
+            let rows = screen(&mut app);
+            assert!(
+                rows.iter().any(|(text, _)| text.contains("← current")),
+                "{rows:#?}"
+            );
         });
     }
 
