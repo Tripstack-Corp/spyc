@@ -170,6 +170,7 @@ pub(super) fn who_on<'a>(
 }
 
 /// The mark of each of `rows`, as [`who_on`] has who is on them.
+#[cfg(test)]
 fn marks(
     held: &[Held<'_>],
     dir: &Place,
@@ -186,6 +187,8 @@ pub(in crate::app) struct ClaimMarks {
     key: Option<Key>,
     /// One for each row, or none when no row has a mark.
     rows: Vec<Option<ClaimMark>>,
+    /// By a row's place, a claim of the one agent it is marked for.
+    one: HashMap<usize, usize>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -202,6 +205,22 @@ pub(super) struct Key {
 impl ClaimMarks {
     pub(in crate::app) fn rows(&self) -> &[Option<ClaimMark>] {
         &self.rows
+    }
+
+    /// Whether they are of the list and the claims that `key` is of.
+    pub(super) fn are_of(&self, key: &Key) -> bool {
+        self.key.as_ref() == Some(key)
+    }
+
+    /// Who the row at `row` is marked for, by the claims `files` has.
+    pub(super) fn who<'a>(&self, files: &'a ClaimedFiles, row: usize) -> Option<Who<'a>> {
+        match self.rows.get(row).copied().flatten()? {
+            ClaimMark::Several => Some(Who::Several),
+            ClaimMark::One => {
+                let claimed = files.claims.get(*self.one.get(&row)?)?;
+                Some(Who::One(claimed.claim.owner.as_str()))
+            }
+        }
     }
 }
 
@@ -325,14 +344,24 @@ impl App {
             return;
         }
         let held = files.held(&key.live);
-        let rows = match files.places.get(&key.dir) {
+        let who = match files.places.get(&key.dir) {
             Some(Some(dir)) if !held.is_empty() => {
-                marks(&held, dir, &files.elsewhere[side as usize].places, &c.rows)
+                who_on(&held, dir, &files.elsewhere[side as usize].places, &c.rows)
             }
             _ => Vec::new(),
         };
-        let key = Some(key);
-        self.view.project_mut().claim_marks[side as usize] = ClaimMarks { key, rows };
+        let claims = files.claims.iter().map(|known| known.claim.owner.as_str());
+        let claim_of: HashMap<&str, usize> = claims.zip(0..).collect();
+        let one = who.iter().enumerate().filter_map(|(row, who)| match who {
+            Some(Who::One(owner)) => Some((row, *claim_of.get(owner)?)),
+            _ => None,
+        });
+        let marks = ClaimMarks {
+            one: one.collect(),
+            rows: who.iter().map(|who| who.map(Who::mark)).collect(),
+            key: Some(key),
+        };
+        self.view.project_mut().claim_marks[side as usize] = marks;
     }
 }
 

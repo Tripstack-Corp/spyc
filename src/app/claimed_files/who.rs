@@ -1,11 +1,11 @@
 //! Who claimed a place, or something in it (#2443): the claims' part of a
 //! list's marks, worked out once for all its rows.
 //!
-//! What a claim covers is filed under the path it starts at, a glob's being its
-//! part before the first special character. A place is matched only with what
-//! starts on the way up from it, and the folder it is in once for everything in
-//! that folder. A row that leads elsewhere so costs a few look-ups, however
-//! many claims there are.
+//! A path that claims name is filed under itself, and a glob under a piece of its
+//! plain text, so a place is matched only with the globs whose piece its path
+//! has. What is on a folder is on all in it: each folder and file is looked at
+//! once, for what is on it and not on the folder around it. A row or a claimed
+//! file so costs a few look-ups, however many claims there are.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -64,83 +64,56 @@ pub(in crate::app) fn matches_in(body: impl FnOnce()) -> usize {
     MATCHES.get() - before
 }
 
-/// Whether `glob` is on `at`. That it starts or ends another way than `glob`
-/// does outside its special characters is seen for far less than a match costs.
-pub(super) fn is_on(glob: &glob::Pattern, at: &Path) -> bool {
-    let text = glob.as_str();
-    let starts = text.split(SPECIAL).next().unwrap_or_default();
-    let ends = text.rsplit(SPECIAL).next().unwrap_or_default();
-    // A `**` that is on no folder takes the `/` after it along.
-    let ends = ends.trim_start_matches('/');
-    at.to_str()
-        .is_some_and(|at| at.starts_with(starts) && at.ends_with(ends) && matches(glob, at))
-}
-
-/// The folder everything `glob` matches is in.
-fn start_of(glob: &glob::Pattern) -> &Path {
-    let plain = glob.as_str().split(SPECIAL).next().unwrap_or_default();
-    Path::new(match plain.rfind('/') {
-        Some(0) => "/",
-        Some(end) => &plain[..end],
-        None => "",
-    })
-}
-
-/// `dir` as the start of the path of what is in it.
-fn as_start(dir: &Path) -> Option<Rc<str>> {
-    let dir = dir.to_str()?;
-    let whole = dir.is_empty() || dir.ends_with('/');
-    let end = if whole { "" } else { "/" };
-    Some(format!("{dir}{end}").into())
-}
-
-/// A claim's glob that may match a name in one folder.
-struct Near<'a, K = &'a str> {
-    /// The agent, or another key.
-    of: K,
-    glob: &'a glob::Pattern,
-    /// What it ends in after its last special character: most names don't, and
-    /// that says so for less than a match.
+/// A glob, with what all it matches starts and ends with. That a path doesn't
+/// is seen for far less than a match costs.
+pub(super) struct Glob<'a> {
+    pattern: &'a glob::Pattern,
+    starts: &'a str,
     ends: &'a str,
-    /// The folder, as the start of a path the glob matches.
-    dir: Rc<str>,
 }
 
-impl<K> Near<'_, K> {
-    fn is_on(&self, name: &str) -> bool {
-        // `ends` may begin in the folder's part.
-        let ended = name.ends_with(self.ends) || self.ends.ends_with(name);
-        ended && matches(self.glob, &format!("{}{name}", self.dir))
+impl<'a> Glob<'a> {
+    pub(super) fn new(pattern: &'a glob::Pattern) -> Self {
+        let text = pattern.as_str();
+        let ends = text.rsplit(SPECIAL).next().unwrap_or_default();
+        Self {
+            pattern,
+            starts: text.split(SPECIAL).next().unwrap_or_default(),
+            // A `**` that is on no folder takes the `/` after it along.
+            ends: ends.trim_start_matches('/'),
+        }
+    }
+
+    /// Whether it matches `at` itself.
+    pub(super) fn is_on(&self, at: &Path) -> bool {
+        at.to_str().is_some_and(|at| {
+            at.starts_with(self.starts) && at.ends_with(self.ends) && matches(self.pattern, at)
+        })
     }
 }
 
-/// `glob`, `of`'s, unless what it starts with is not in `dir`.
-fn near<'a, K>(of: K, glob: &'a glob::Pattern, dir: &Rc<str>) -> Option<Near<'a, K>> {
-    let starts = glob.as_str().split(SPECIAL).next()?;
-    let ends = glob.as_str().rsplit(SPECIAL).next()?;
-    let in_dir = starts.starts_with(&**dir) || dir.starts_with(starts);
-    in_dir.then(|| Near {
-        of,
-        glob,
-        ends,
-        dir: Rc::clone(dir),
-    })
+/// Whether `glob` is on `at` or a folder around it.
+pub(super) fn is_on_or_above(glob: &glob::Pattern, at: &Path) -> bool {
+    let glob = Glob::new(glob);
+    let long_enough = |at: &&Path| at.as_os_str().len() >= glob.starts.len();
+    let mut up = at.ancestors().take_while(long_enough);
+    up.any(|at| glob.is_on(at))
 }
 
-/// The pattern `cover`, a glob, has for names in `dir`, and whether they are
-/// their paths in the repository or their real ones. As [`Cover::has`]: where
-/// both patterns count they are of one checkout and match the same names.
-fn glob_in<'a>(cover: &'a Cover, dir: &Place) -> Option<(&'a glob::Pattern, bool)> {
-    let Cover::Glob { root, real, repo } = cover else {
+/// Whether `cover`, a glob, counts for `at` by the path in the repository or by
+/// the real one; `None` when it counts by neither. As [`Cover::has`]: where both
+/// count they are of one checkout and match the same names.
+fn glob_in(cover: &Cover, at: &Place) -> Option<bool> {
+    let Cover::Glob { root, repo, .. } = cover else {
         return None;
     };
-    if let (Some((shared, glob)), Some((own, _))) = (repo, &dir.repo)
+    if let (Some((shared, _)), Some((own, _))) = (repo, &at.repo)
         && shared == own
     {
-        return Some((glob, true));
+        return Some(true);
     }
-    let reaches = root.is_none() || *root == dir.root;
-    reaches.then_some((real, false))
+    let reaches = root.is_none() || *root == at.root;
+    reaches.then_some(false)
 }
 
 /// The folder `at` is in, of the same checkout.
@@ -154,173 +127,237 @@ fn folder_of(at: &Place, dir: &Path) -> Place {
     }
 }
 
-/// Paths and globs of claims by where each starts, with what is known of it:
-/// the agent, or another key.
-struct Starts<'a, K = &'a str> {
-    real: HashMap<&'a Path, Vec<(K, &'a Cover)>>,
-    /// By the repository, and the path in it.
-    repo: HashMap<(&'a Path, &'a Path), Vec<(K, &'a Cover)>>,
+/// How long the pieces of plain text are that [`Globs`] files by.
+const PIECE: usize = 3;
+
+/// How many slots there are for the pieces, as a power of two.
+const SLOT_BITS: u32 = 14;
+
+/// The slot of `piece`. Two pieces may share one,
+/// which costs a match and changes nothing.
+fn slot(piece: &[u8]) -> usize {
+    let text = piece
+        .iter()
+        .fold(0_u32, |all, b| (all << 8) | u32::from(*b));
+    (text.wrapping_mul(0x9E37_79B1) >> (u32::BITS - SLOT_BITS)) as usize
 }
 
-/// Who is on a folder in any way, and the globs that aren't and may be on a
-/// name in it.
-struct Around<'a> {
-    who: Option<Who<'a>>,
-    near: Vec<Near<'a>>,
+/// The slots of the pieces of `text`.
+fn slots(text: &[u8]) -> impl Iterator<Item = usize> {
+    text.windows(PIECE).map(slot)
 }
 
-impl<'a, K: Copy> Starts<'a, K> {
-    fn new(parts: impl Iterator<Item = (K, &'a Cover)>) -> Self {
-        let (mut real, mut repo) = (HashMap::new(), HashMap::new());
-        for part in parts {
-            let (at, in_repo) = match part.1 {
-                Cover::Checkout(root) => (root.as_path(), None),
-                Cover::Under(place) => {
-                    let own = place.repo.as_ref();
-                    let own = own.map(|(shared, path)| (shared.as_path(), path.as_path()));
-                    (place.real.as_path(), own)
+/// The runs of plain text in `glob`: each is in whatever it matches.
+fn plain_text(glob: &str) -> Vec<&[u8]> {
+    let text = glob.as_bytes();
+    let (mut runs, mut from, mut at) = (Vec::new(), 0, 0);
+    while at < text.len() {
+        let end = at;
+        match text[at] {
+            b'*' => {
+                at += 1;
+                if text.get(at) == Some(&b'*') {
+                    // `**` takes the `/` after it along.
+                    at += 1 + usize::from(text.get(at + 1) == Some(&b'/'));
                 }
-                Cover::Glob { real, repo, .. } => {
-                    let own = repo.as_ref();
-                    let own = own.map(|(shared, glob)| (shared.as_path(), start_of(glob)));
-                    (start_of(real), own)
-                }
-            };
-            real.entry(at).or_insert_with(Vec::new).push(part);
-            if let Some(at) = in_repo {
-                repo.entry(at).or_insert_with(Vec::new).push(part);
+            }
+            b'?' => at += 1,
+            b'[' => {
+                // The first of the characters may be a `]`.
+                let not = usize::from(text.get(at + 1) == Some(&b'!'));
+                let rest = text.iter().skip(at + 2 + not);
+                let more = rest.take_while(|b| **b != b']').count();
+                at += 3 + not + more;
+            }
+            _ => {
+                at += 1;
+                continue;
             }
         }
-        Self { real, repo }
+        runs.push(&text[from..end]);
+        from = at;
     }
-
-    /// What starts at `at` or on the way up from it, and whether it was found
-    /// by its path in the repository; what starts there by both comes twice.
-    fn above<'s>(&'s self, at: &'s Place) -> impl Iterator<Item = (&'s (K, &'a Cover), bool)> {
-        let real = at.real.ancestors().filter_map(|at| self.real.get(at));
-        let repo = at.repo.iter().flat_map(|(shared, at)| {
-            let up = at.ancestors();
-            up.filter_map(|at| self.repo.get(&(shared.as_path(), at)))
-        });
-        let real = real.flatten().map(|part| (part, false));
-        real.chain(repo.flatten().map(|part| (part, true)))
-    }
-
-    /// What starts at `at` itself.
-    fn at<'s>(&'s self, at: &'s Place) -> impl Iterator<Item = &'s (K, &'a Cover)> {
-        let repo = at.repo.as_ref();
-        let repo = repo.and_then(|(shared, path)| self.repo.get(&(shared.as_path(), path)));
-        let real = self.real.get(at.real.as_path());
-        real.into_iter().chain(repo).flatten()
-    }
-
-    /// What is on the folder `dir`, some of it twice, and the globs that aren't
-    /// and may be on a name in it.
-    fn sorted(&self, dir: &Place) -> (Vec<K>, Vec<Near<'a, K>>) {
-        let within = Folder::new(dir);
-        let (mut on, mut nearby) = (Vec::new(), Vec::new());
-        for (&(key, cover), by_repo) in self.above(dir) {
-            if cover.has(dir) {
-                on.push(key);
-            } else {
-                nearby.extend(within.near(key, cover, by_repo));
-            }
-        }
-        (on, nearby)
-    }
+    runs.push(text.get(from..).unwrap_or_default());
+    runs
 }
 
-/// A folder, and the start of what is in it by its real path and by its path in
-/// the repository.
-struct Folder<'d> {
-    dir: &'d Place,
-    real: Option<Rc<str>>,
-    repo: Option<Rc<str>>,
+/// Globs, each filed under one piece of its plain text, the one that the fewest
+/// of them have. A path without the piece isn't matched with the glob.
+struct Globs<'a> {
+    /// Each with the number of its cover.
+    all: Vec<(usize, Glob<'a>)>,
+    /// By a piece's slot, places in `all`.
+    by_piece: Vec<Vec<usize>>,
+    /// Those with no plain text as long as a piece.
+    anywhere: Vec<usize>,
 }
 
-impl<'d> Folder<'d> {
-    fn new(dir: &'d Place) -> Self {
-        let repo = dir.repo.as_ref();
-        Self {
-            dir,
-            real: as_start(&dir.real),
-            repo: repo.and_then(|(_, at)| as_start(at)),
-        }
-    }
-
-    /// `cover`, `of`'s, if it is a glob that may be on a name in the folder. It
-    /// was found by its path in the repository, or by its real one.
-    fn near<'a, K>(&self, of: K, cover: &'a Cover, by_repo: bool) -> Option<Near<'a, K>> {
-        let (glob, _) = glob_in(cover, self.dir).filter(|(_, in_repo)| *in_repo == by_repo)?;
-        let start = if by_repo { &self.repo } else { &self.real };
-        near(of, glob, start.as_ref()?)
-    }
-}
-
-impl<'a> Starts<'a> {
-    fn around(&self, dir: &Place) -> Around<'a> {
-        let within = Folder::new(dir);
-        let mut it = Around {
-            who: None,
-            near: Vec::new(),
+impl<'a> Globs<'a> {
+    fn new(patterns: impl Iterator<Item = (usize, &'a glob::Pattern)>) -> Self {
+        let all: Vec<_> = patterns.map(|(n, glob)| (n, Glob::new(glob))).collect();
+        let pieces = |glob: &Glob<'a>| -> Vec<usize> {
+            let runs = plain_text(glob.pattern.as_str());
+            runs.into_iter().flat_map(slots).collect()
         };
-        for (&(owner, cover), by_repo) in self.above(dir) {
-            match it.who {
-                Some(Who::Several) => break,
-                Some(Who::One(first)) if first == owner => continue,
-                _ => {}
-            }
-            if cover.has(dir) {
-                it.who = both(it.who, Some(Who::One(owner)));
-            } else {
-                it.near.extend(within.near(owner, cover, by_repo));
+        let pieces: Vec<Vec<usize>> = all.iter().map(|(_, glob)| pieces(glob)).collect();
+        let mut having = vec![0_usize; 1 << SLOT_BITS];
+        pieces.iter().flatten().for_each(|slot| having[*slot] += 1);
+        let (mut by_piece, mut anywhere) = (vec![Vec::new(); 1 << SLOT_BITS], Vec::new());
+        for (n, pieces) in pieces.iter().enumerate() {
+            // The last of those as rare: the first are of folders many paths
+            // are in.
+            match pieces.iter().rev().min_by_key(|slot| having[**slot]) {
+                Some(slot) => by_piece[*slot].push(n),
+                None => anywhere.push(n),
             }
         }
-        it
+        Self {
+            all,
+            by_piece,
+            anywhere,
+        }
+    }
+
+    /// Those that may be on `at` or on what is in it: `above`, which may be on
+    /// what is in its folder, and those filed under a piece `at` has and the
+    /// folder hasn't.
+    fn near(&self, at: &Path, above: Option<&[usize]>) -> Vec<usize> {
+        let mut near = above.unwrap_or(&self.anywhere).to_vec();
+        let text = at.as_os_str().as_encoded_bytes();
+        let folder = at.parent().filter(|_| above.is_some());
+        let known = folder.map_or(0, |dir| dir.as_os_str().len());
+        // A piece may start in the folder's part.
+        let from = known.saturating_sub(PIECE - 1);
+        for (n, slot) in slots(text).enumerate().skip(from) {
+            let found = &self.by_piece[slot];
+            if !found.is_empty() && !slots(text).take(n).any(|seen| seen == slot) {
+                near.extend(found);
+            }
+        }
+        near
     }
 }
 
-/// Paths and globs, to be asked which of them are on each of many places: a
-/// folder's are found once for all in it, so a glob is then matched with a
-/// name alone.
-pub(super) struct Covering<'a> {
-    starts: Starts<'a, usize>,
-    /// By the checkout and the folder, what [`Starts::sorted`] says.
-    folders: HashMap<Option<PathBuf>, HashMap<PathBuf, Sorted<'a>>>,
+/// What is on one place.
+struct On {
+    /// The folder it is in.
+    up: Option<usize>,
+    /// The covers on it that aren't on that folder.
+    here: Vec<usize>,
+    /// The globs that aren't on it and may be on something in it, by its real
+    /// path and by its path in the repository.
+    real: Vec<usize>,
+    repo: Vec<usize>,
 }
 
-type Sorted<'a> = (Vec<usize>, Vec<Near<'a, usize>>);
+/// The checkout and the repository of a place.
+type Whereabouts = (Option<PathBuf>, Option<PathBuf>);
+
+/// Paths and globs, to be asked which of them are on each of many places. Each
+/// place and each folder around one is looked at once, for what is on it alone.
+pub(super) struct Covering<'a> {
+    covers: Vec<&'a Cover>,
+    /// The paths and checkouts, by their real path.
+    real: HashMap<&'a Path, Vec<usize>>,
+    /// The paths by the repository, and the path in it.
+    repo: HashMap<(&'a Path, &'a Path), Vec<usize>>,
+    real_globs: Globs<'a>,
+    repo_globs: Globs<'a>,
+    /// The places looked at.
+    places: Vec<On>,
+    /// By where they are and their real path, their number in `places`.
+    known: HashMap<Whereabouts, HashMap<PathBuf, usize>>,
+}
 
 impl<'a> Covering<'a> {
     pub(super) fn new(covers: &[&'a Cover]) -> Self {
+        let (mut real, mut repo) = (HashMap::new(), HashMap::new());
+        let (mut real_globs, mut repo_globs) = (Vec::new(), Vec::new());
+        for (n, &cover) in covers.iter().enumerate() {
+            match cover {
+                Cover::Checkout(root) => real.entry(&**root).or_insert_with(Vec::new).push(n),
+                Cover::Under(place) => {
+                    real.entry(&*place.real).or_insert_with(Vec::new).push(n);
+                    if let Some((shared, path)) = &place.repo {
+                        let at = (&**shared, &**path);
+                        repo.entry(at).or_insert_with(Vec::new).push(n);
+                    }
+                }
+                Cover::Glob { real, repo, .. } => {
+                    real_globs.push((n, real));
+                    repo_globs.extend(repo.iter().map(|(_, glob)| (n, glob)));
+                }
+            }
+        }
         Self {
-            starts: Starts::new((0..).zip(covers.iter().copied())),
-            folders: HashMap::new(),
+            covers: covers.to_vec(),
+            real,
+            repo,
+            real_globs: Globs::new(real_globs.into_iter()),
+            repo_globs: Globs::new(repo_globs.into_iter()),
+            places: Vec::new(),
+            known: HashMap::new(),
         }
     }
 
     /// Give `add` the number of each that is on `at`, as [`Cover::has`] has it,
     /// some of them twice.
     pub(super) fn on(&mut self, at: &Place, mut add: impl FnMut(usize)) {
-        let name = at.real.parent().zip(at.real.file_name());
-        // What is on the folder around a checkout may not be on the checkout.
-        let Some((dir, name)) = name.filter(|_| !at.is_checkout()) else {
-            self.starts.sorted(at).0.into_iter().for_each(add);
-            return;
-        };
-        let folders = self.folders.entry(at.root.clone()).or_default();
-        if !folders.contains_key(dir) {
-            let sorted = self.starts.sorted(&folder_of(at, dir));
-            folders.insert(dir.to_path_buf(), sorted);
+        let mut next = Some(self.look(at));
+        while let Some(place) = next {
+            let on = &self.places[place];
+            on.here.iter().copied().for_each(&mut add);
+            next = on.up;
         }
-        let (on, nearby) = &folders[dir];
-        on.iter().copied().for_each(&mut add);
-        let here = self.starts.at(at).filter(|(_, cover)| cover.has(at));
-        here.for_each(|(key, _)| add(*key));
-        // No glob is on a name that isn't UTF-8.
-        if let Some(name) = name.to_str() {
-            let on = nearby.iter().filter(|near| near.is_on(name));
-            on.for_each(|near| add(near.of));
+    }
+
+    /// The number of `at` in `places`, looked at if it wasn't.
+    fn look(&mut self, at: &Place) -> usize {
+        // Which checkout a claim's path or glob is on is that of the place, not
+        // of the folder around it, so a folder is looked at for each.
+        let shared = at.repo.as_ref().map(|(shared, _)| shared.clone());
+        let whereabouts = (at.root.clone(), shared);
+        let known = self.known.get(&whereabouts);
+        if let Some(place) = known.and_then(|known| known.get(&at.real)) {
+            return *place;
+        }
+        let up = at.real.parent().map(|dir| self.look(&folder_of(at, dir)));
+        let on = self.look_in(at, up);
+        self.places.push(on);
+        let place = self.places.len() - 1;
+        let known = self.known.entry(whereabouts).or_default();
+        known.insert(at.real.clone(), place);
+        place
+    }
+
+    /// What is on `at`, in the folder numbered `up`.
+    fn look_in(&self, at: &Place, up: Option<usize>) -> On {
+        let paths = self.real.get(&*at.real).into_iter();
+        let repo = at.repo.as_ref();
+        let in_repo = repo.and_then(|(shared, path)| self.repo.get(&(&**shared, &**path)));
+        let paths = paths.chain(in_repo).flatten().copied();
+        let mut here: Vec<usize> = paths.filter(|n| self.covers[*n].has(at)).collect();
+        let above = up.map(|up| &self.places[up]);
+        let mut near = |globs: &Globs<'a>, path: &Path, above: Option<&[usize]>, by_repo| {
+            let mut near = globs.near(path, above);
+            near.retain(|n| {
+                let (cover, glob) = &globs.all[*n];
+                let counts = glob_in(self.covers[*cover], at).is_some_and(|by| by == by_repo);
+                let is_on = counts && glob.is_on(path);
+                here.extend(is_on.then_some(*cover));
+                counts && !is_on
+            });
+            near
+        };
+        let real = above.map(|up| &*up.real);
+        let real = near(&self.real_globs, &at.real, real, false);
+        let in_repo = above.map(|up| &*up.repo);
+        let repo = repo.map(|(_, path)| near(&self.repo_globs, path, in_repo, true));
+        On {
+            up,
+            here,
+            real,
+            repo: repo.unwrap_or_default(),
         }
     }
 }
@@ -359,9 +396,10 @@ fn put_up<'a, K: Hash + Eq>(
 pub(super) struct Claims<'a> {
     /// What the claims name themselves.
     pub(super) named: Rc<[Part<'a>]>,
-    starts: Starts<'a>,
-    /// The folders matched so far, by their checkout.
-    folders: HashMap<Option<PathBuf>, HashMap<PathBuf, Around<'a>>>,
+    /// What they cover, each path and glob once.
+    covering: Covering<'a>,
+    /// Who claimed each of those.
+    whose: Vec<Who<'a>>,
     /// Made once a row leads elsewhere.
     within: Option<Within<'a>>,
     /// Whether a glob starts outside any checkout.
@@ -373,53 +411,35 @@ impl<'a> Claims<'a> {
         let named = held
             .iter()
             .flat_map(|&(owner, covers)| covers.named.iter().map(move |cover| (owner, cover)));
-        let mut all = held.iter().flat_map(|(_, covers)| &covers.all);
-        let parts = held
-            .iter()
-            .flat_map(|&(owner, covers)| covers.all.iter().map(move |cover| (owner, cover)));
+        let (mut covers, mut whose) = (Vec::new(), Vec::<Who<'a>>::new());
+        let mut known = HashMap::new();
+        for &(owner, claimed) in held {
+            for cover in &claimed.all {
+                let n = *known.entry(cover).or_insert(covers.len());
+                if let Some(who) = whose.get_mut(n) {
+                    *who = who.and(Who::One(owner));
+                } else {
+                    covers.push(cover);
+                    whose.push(Who::One(owner));
+                }
+            }
+        }
         Self {
             named: named.collect(),
-            starts: Starts::new(parts),
-            folders: HashMap::new(),
+            covering: Covering::new(&covers),
+            whose,
             within: None,
-            globs_outside: all.any(|cover| matches!(cover, Cover::Glob { root: None, .. })),
+            globs_outside: covers
+                .iter()
+                .any(|cover| matches!(cover, Cover::Glob { root: None, .. })),
         }
     }
 
     /// Everyone whose claim is on `at` in any way, as [`Cover::has`].
     pub(super) fn on(&mut self, at: &Place) -> Option<Who<'a>> {
-        let name = at.real.parent().zip(at.real.file_name());
-        // What is on the folder around a checkout may not be on the checkout.
-        let Some((dir, name)) = name.filter(|_| !at.is_checkout()) else {
-            return self.starts.around(at).who;
-        };
-        let folders = self.folders.entry(at.root.clone()).or_default();
-        if !folders.contains_key(dir) {
-            let around = self.starts.around(&folder_of(at, dir));
-            folders.insert(dir.to_path_buf(), around);
-        }
-        let around = &folders[dir];
-        let mut who = around.who;
-        for &(owner, cover) in self.starts.at(at) {
-            match who {
-                Some(Who::Several) => break,
-                Some(Who::One(first)) if first == owner => {}
-                _ if cover.has(at) => who = both(who, Some(Who::One(owner))),
-                _ => {}
-            }
-        }
-        // No glob is on a name that isn't UTF-8.
-        let Some(name) = name.to_str() else {
-            return who;
-        };
-        for near in &around.near {
-            match who {
-                Some(Who::Several) => break,
-                Some(Who::One(owner)) if owner == near.of => {}
-                _ if near.is_on(name) => who = both(who, Some(Who::One(near.of))),
-                _ => {}
-            }
-        }
+        let (mut who, whose) = (None, &self.whose);
+        self.covering
+            .on(at, |cover| who = both(who, Some(whose[cover])));
         who
     }
 
@@ -505,5 +525,36 @@ impl<'a> Claims<'a> {
             put_up(&mut within.repo, up, who.unwrap_or(Who::One(owner)));
         }
         within
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The plain text of a glob is in all it matches, whatever its brackets
+    /// hold, and `**` may take a `/` along.
+    #[test]
+    fn a_globs_plain_text_is_in_all_it_matches() {
+        for (glob, text, on) in [
+            ("src/a.rs", vec!["src/a.rs"], "src/a.rs"),
+            ("src/**/a.rs", vec!["src/", "a.rs"], "src/a.rs"),
+            ("**/**/own*", vec!["own"], "own1"),
+            ("src/**", vec!["src/"], "src/a"),
+            ("a?c*d", vec!["a", "c", "d"], "abc-d"),
+            ("[[]id[]]/x", vec!["id", "/x"], "[id]/x"),
+            ("[]a]bcd", vec!["bcd"], "]bcd"),
+            ("[!]]bcd", vec!["bcd"], "abcd"),
+            ("[!a]é]", vec!["é]"], "bé]"),
+        ] {
+            let mut runs = plain_text(glob);
+            runs.retain(|run| !run.is_empty());
+            let want: Vec<&[u8]> = text.iter().map(|run| run.as_bytes()).collect();
+            assert_eq!(runs, want, "{glob}");
+            assert!(glob::Pattern::new(glob).unwrap().matches(on), "{glob}");
+            for run in text {
+                assert!(on.contains(run), "{glob}: {run} in {on}");
+            }
+        }
     }
 }

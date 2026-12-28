@@ -2,7 +2,8 @@
 //! status bar's `claims inside:` and the lines of a directory's menu.
 //!
 //! The row is marked by [`who_on`], which says whether that is for nobody, one
-//! agent or several. A row without a mark names nobody here and one agent's
+//! agent or several, and is asked again only where the marks drawn aren't of the
+//! list and the claims as they are. A row without a mark names nobody here and one agent's
 //! names that one; where there are several, each that has something in the row
 //! is named, as the mark counts them.
 //!
@@ -127,26 +128,36 @@ struct Found<'a> {
 impl Row<'_> {
     /// The agents with claims in the row.
     fn agents(&self) -> Vec<Agent> {
-        let agents = self.owners();
-        if agents.is_empty() {
+        self.agents_among(&self.owners())
+    }
+
+    /// Those of `owners`, whom the row is marked for, with what they have in it.
+    fn agents_among(&self, owners: &[&str]) -> Vec<Agent> {
+        if owners.is_empty() {
             return Vec::new();
         }
         let spots = self.spots();
-        self.all_on(&agents, &named(&self.held, &spots), &spots)
+        self.all_on(owners, &named(&self.held, &spots), &spots)
+    }
+
+    /// Whom the row is marked for, as [`Self::owners_by`] has them.
+    fn owners(&self) -> Vec<&str> {
+        let held: Vec<Held<'_>> = self.held.iter().map(|(_, held)| *held).collect();
+        let row = std::slice::from_ref(self.data);
+        let on = who_on(&held, self.dir, self.elsewhere, row);
+        self.owners_by(on.first().copied().flatten())
     }
 
     /// The agent the row is marked for, or all with a claim when it is marked
     /// for several: those of them that have something in it are found with what
     /// they have.
-    fn owners(&self) -> Vec<&str> {
-        let held: Vec<Held<'_>> = self.held.iter().map(|(_, held)| *held).collect();
-        let row = std::slice::from_ref(self.data);
-        match who_on(&held, self.dir, self.elsewhere, row).first() {
-            None | Some(None) => Vec::new(),
-            Some(Some(Who::One(one))) => vec![one],
-            Some(Some(Who::Several)) => {
+    fn owners_by<'s>(&'s self, mark: Option<Who<'s>>) -> Vec<&'s str> {
+        match mark {
+            None => Vec::new(),
+            Some(Who::One(one)) => vec![one],
+            Some(Who::Several) => {
                 let mut seen = HashSet::new();
-                let owners = held.iter().map(|(owner, _)| *owner);
+                let owners = self.held.iter().map(|(_, (owner, _))| *owner);
                 owners.filter(|owner| seen.insert(*owner)).collect()
             }
         }
@@ -168,8 +179,8 @@ impl Row<'_> {
     /// on the row has only what it names itself; any other, also what a glob or
     /// a folder's claim of its is on.
     ///
-    /// A path or glob that many claims have is matched once, and each named
-    /// path only with what starts on the way up from it ([`Covering`]).
+    /// A path or glob that many claims have is matched once with it, and
+    /// only where its plain text is ([`Covering`]).
     fn all_on(&self, agents: &[&str], named: &[Named<'_>], spots: &[Place]) -> Vec<Agent> {
         let number: HashMap<&str, usize> = agents.iter().copied().zip(0..).collect();
         let most = self.held.iter().map(|(n, _)| n + 1).max().unwrap_or(0);
@@ -277,7 +288,13 @@ impl App {
             held,
             on_it: on_it.iter().map(owner).collect(),
         };
-        row.agents()
+        let marks = &self.view.project().claim_marks[self.state.focused_side() as usize];
+        if marks.are_of(key) {
+            let mark = marks.who(files, self.state.cur().cursor.index);
+            row.agents_among(&row.owners_by(mark))
+        } else {
+            row.agents()
+        }
     }
 }
 

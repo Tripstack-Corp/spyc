@@ -31,8 +31,10 @@ mod menu;
 mod who;
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use self::who::is_on_or_above;
 use super::landing::spawn_worker;
 use super::state::{ProjectId, Side, find_repo_root};
 use super::{App, Effect, EntryKind, View, Wake};
@@ -56,7 +58,7 @@ const SHORT_TABS: usize = 2;
 
 /// Where a file is: its real path, and in a repository the git directory its
 /// worktrees share with the path inside the worktree.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Place {
     real: PathBuf,
     /// The root of the checkout it is in.
@@ -103,7 +105,7 @@ impl Place {
 }
 
 /// What one path of a claim covers.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Cover {
     /// The checkout with this root.
     Checkout(PathBuf),
@@ -118,13 +120,23 @@ pub(super) enum Cover {
     },
 }
 
+/// By what tells most of them apart: a list read again hashes every one.
+impl Hash for Cover {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Checkout(root) => root.hash(state),
+            Self::Under(place) => place.real.hash(state),
+            Self::Glob { real, .. } => real.as_str().hash(state),
+        }
+    }
+}
+
 impl Cover {
     fn has(&self, file: &Place) -> bool {
         let same_repo = |shared: &PathBuf| {
             let repo = file.repo.as_ref().filter(|(own, _)| own == shared);
             repo.map(|(_, at)| at.as_path())
         };
-        let hit = |glob: &glob::Pattern, at: &Path| at.ancestors().any(|at| who::is_on(glob, at));
         // By real path a claim made in a checkout ends where another begins.
         let reaches = |root: Option<&PathBuf>| root.is_none() || root == file.root.as_ref();
         match self {
@@ -136,9 +148,9 @@ impl Cover {
                     })
             }
             Self::Glob { root, real, repo } => {
-                reaches(root.as_ref()) && hit(real, &file.real)
+                reaches(root.as_ref()) && is_on_or_above(real, &file.real)
                     || repo.as_ref().is_some_and(|(shared, glob)| {
-                        same_repo(shared).is_some_and(|at| hit(glob, at))
+                        same_repo(shared).is_some_and(|at| is_on_or_above(glob, at))
                     })
             }
         }
@@ -890,7 +902,7 @@ mod tests {
             let glob = glob::Pattern::new(text).unwrap();
             for path in paths.map(Path::new) {
                 let is = glob.matches_path(path);
-                assert_eq!(who::is_on(&glob, path), is, "{text} {path:?}");
+                assert_eq!(who::Glob::new(&glob).is_on(path), is, "{text} {path:?}");
                 on += usize::from(is);
             }
         }
