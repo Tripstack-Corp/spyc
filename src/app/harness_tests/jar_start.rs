@@ -208,7 +208,7 @@ pub(super) fn end(app: &mut App) {
 /// End every tab of `app`, which ran them in stand-in jars, and see those jars
 /// go. Nothing takes a tab back from a stand-in, so for a restore to start
 /// their programs again, `saved`, the tabs as saved, name no jar from here on.
-pub(super) fn end_stand_ins<'a>(
+pub(in crate::app) fn end_stand_ins<'a>(
     mut app: App,
     saved: impl IntoIterator<Item = &'a mut crate::state::sessions::SavedTab>,
 ) {

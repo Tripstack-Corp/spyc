@@ -165,33 +165,6 @@ app::harness_tests::sessions_elsewhere::start_held::start_held_asks_naming_each_
 app::harness_tests::sessions_elsewhere::start_held::start_held_starts_every_held_tab_once
 app::harness_tests::sessions_elsewhere::t_asks_again_naming_a_claim_made_after_the_question
 app::harness_tests::sessions_elsewhere::t_takes_over_a_session_whose_claim_the_question_showed
-app::session::tests::a_closed_project_moves_the_autosave_fingerprint
-app::session::tests::a_closing_projects_snapshot_leaves_another_projects_conversation
-app::session::tests::a_closing_projects_snapshot_leaves_another_tabs_matched_conversation
-app::session::tests::a_live_codex_tab_saves_the_rollout_uuid_it_is_pinned_to
-app::session::tests::a_new_pane_id_moves_the_autosave_fingerprint
-app::session::tests::a_new_start_dir_moves_the_autosave_fingerprint
-app::session::tests::a_pin_arriving_moves_the_autosave_fingerprint
-app::session::tests::a_pinned_agy_tab_saves_its_pin_before_agy_writes_it
-app::session::tests::a_pinned_claude_tab_saves_its_own_conversation_before_claude_writes_it
-app::session::tests::a_tab_in_a_background_project_moves_the_autosave_fingerprint
-app::session::tests::a_tab_whose_pin_is_an_earlier_tabs_saves_the_conversation_it_printed
-app::session::tests::a_transcript_older_than_the_tab_is_not_its_conversation
-app::session::tests::an_ended_claude_tab_saves_the_conversation_it_printed
-app::session::tests::an_unpinned_agy_tab_never_borrows_an_older_conversation
-app::session::tests::an_unpinned_claude_tab_matches_its_own_record_before_a_written_neighbour
-app::session::tests::an_unpinned_claude_tab_never_borrows_another_conversation_before_its_own_exists
-app::session::tests::an_unpinned_claude_tab_never_takes_another_running_claudes_conversation
-app::session::tests::an_unpinned_claude_tab_saves_its_own_written_conversation
-app::session::tests::codex_homes_and_duplicate_ids_survive_a_session_roundtrip
-app::session::tests::codex_save_before_home_capture_stays_unopened_on_restore
-app::session::tests::navigating_column_a_moves_the_autosave_fingerprint
-app::session::tests::once_saved_a_change_with_nothing_left_to_restore_is_saved
-app::session::tests::tabs_in_two_projects_pinned_to_one_conversation_do_not_both_save_it
-app::session::tests::the_agent_hud_choice_survives_a_session_roundtrip
-app::session::tests::the_last_resort_guess_skips_a_running_claudes_conversation
-app::session::tests::two_tabs_pinned_to_one_conversation_do_not_both_save_it
-app::session::tests::with_no_record_a_conversation_written_since_the_tab_started_is_saved
 app::startup_tabs::app_tests::a_deep_gone_cwd_keeps_its_last_component_inside_the_bound
 app::startup_tabs::app_tests::a_startup_tab_whose_cwd_is_gone_is_named
 app::startup_tabs::app_tests::an_approved_list_opens_unasked_until_it_changes
@@ -201,7 +174,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 180;
+const STILL_OUTSIDE: usize = 153;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
