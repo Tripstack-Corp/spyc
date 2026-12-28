@@ -54,7 +54,7 @@ const SHORT_TABS: usize = 2;
 
 /// Where a file is: its real path, and in a repository the git directory its
 /// worktrees share with the path inside the worktree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Place {
     real: PathBuf,
     /// The root of the checkout it is in.
@@ -96,7 +96,7 @@ impl Place {
 }
 
 /// What one path of a claim covers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Cover {
     /// The checkout with this root.
     Checkout(PathBuf),

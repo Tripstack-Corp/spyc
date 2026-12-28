@@ -75,8 +75,9 @@ fn as_start(dir: &Path) -> Option<Rc<str>> {
 }
 
 /// A claim's glob that may match a name in one folder.
-struct Near<'a> {
-    owner: &'a str,
+struct Near<'a, K = &'a str> {
+    /// The agent, or another key.
+    of: K,
     glob: &'a glob::Pattern,
     /// What it ends in after its last special character: most names don't, and
     /// that says so for less than a match.
@@ -85,7 +86,7 @@ struct Near<'a> {
     dir: Rc<str>,
 }
 
-impl Near<'_> {
+impl<K> Near<'_, K> {
     fn is_on(&self, name: &str) -> bool {
         // `ends` may begin in the folder's part.
         let ended = name.ends_with(self.ends) || self.ends.ends_with(name);
@@ -93,13 +94,13 @@ impl Near<'_> {
     }
 }
 
-/// `glob`, `owner`'s, unless what it starts with is not in `dir`.
-fn near<'a>(owner: &'a str, glob: &'a glob::Pattern, dir: &Rc<str>) -> Option<Near<'a>> {
+/// `glob`, `of`'s, unless what it starts with is not in `dir`.
+fn near<'a, K>(of: K, glob: &'a glob::Pattern, dir: &Rc<str>) -> Option<Near<'a, K>> {
     let starts = glob.as_str().split(SPECIAL).next()?;
     let ends = glob.as_str().rsplit(SPECIAL).next()?;
     let in_dir = starts.starts_with(&**dir) || dir.starts_with(starts);
     in_dir.then(|| Near {
-        owner,
+        of,
         glob,
         ends,
         dir: Rc::clone(dir),
@@ -133,11 +134,12 @@ fn folder_of(at: &Place, dir: &Path) -> Place {
     }
 }
 
-/// Everything claimed, by where it starts.
-struct Starts<'a> {
-    real: HashMap<&'a Path, Vec<Part<'a>>>,
+/// Paths and globs of claims by where each starts, with what is known of it:
+/// the agent, or another key.
+struct Starts<'a, K = &'a str> {
+    real: HashMap<&'a Path, Vec<(K, &'a Cover)>>,
     /// By the repository, and the path in it.
-    repo: HashMap<(&'a Path, &'a Path), Vec<Part<'a>>>,
+    repo: HashMap<(&'a Path, &'a Path), Vec<(K, &'a Cover)>>,
 }
 
 /// Who is on a folder in any way, and the globs that aren't and may be on a
@@ -147,49 +149,102 @@ struct Around<'a> {
     near: Vec<Near<'a>>,
 }
 
-impl<'a> Starts<'a> {
-    fn new(held: &[Held<'a>]) -> Self {
+impl<'a, K: Copy> Starts<'a, K> {
+    fn new(parts: impl Iterator<Item = (K, &'a Cover)>) -> Self {
         let (mut real, mut repo) = (HashMap::new(), HashMap::new());
-        for &(owner, covers) in held {
-            for cover in &covers.all {
-                let (at, in_repo) = match cover {
-                    Cover::Checkout(root) => (root.as_path(), None),
-                    Cover::Under(place) => {
-                        let own = place.repo.as_ref();
-                        let own = own.map(|(shared, path)| (shared.as_path(), path.as_path()));
-                        (place.real.as_path(), own)
-                    }
-                    Cover::Glob { real, repo, .. } => {
-                        let own = repo.as_ref();
-                        let own = own.map(|(shared, glob)| (shared.as_path(), start_of(glob)));
-                        (start_of(real), own)
-                    }
-                };
-                let part = (owner, cover);
-                real.entry(at).or_insert_with(Vec::new).push(part);
-                if let Some(at) = in_repo {
-                    repo.entry(at).or_insert_with(Vec::new).push(part);
+        for part in parts {
+            let (at, in_repo) = match part.1 {
+                Cover::Checkout(root) => (root.as_path(), None),
+                Cover::Under(place) => {
+                    let own = place.repo.as_ref();
+                    let own = own.map(|(shared, path)| (shared.as_path(), path.as_path()));
+                    (place.real.as_path(), own)
                 }
+                Cover::Glob { real, repo, .. } => {
+                    let own = repo.as_ref();
+                    let own = own.map(|(shared, glob)| (shared.as_path(), start_of(glob)));
+                    (start_of(real), own)
+                }
+            };
+            real.entry(at).or_insert_with(Vec::new).push(part);
+            if let Some(at) = in_repo {
+                repo.entry(at).or_insert_with(Vec::new).push(part);
             }
         }
         Self { real, repo }
     }
 
-    fn around(&self, dir: &Place) -> Around<'a> {
-        let starts = as_start(&dir.real);
-        let in_repo = dir.repo.as_ref().and_then(|(_, at)| as_start(at));
-        let real = dir.real.ancestors().filter_map(|at| self.real.get(at));
-        let repo = dir.repo.iter().flat_map(|(shared, at)| {
+    /// What starts at `at` or on the way up from it, and whether it was found
+    /// by its path in the repository; what starts there by both comes twice.
+    fn above<'s>(&'s self, at: &'s Place) -> impl Iterator<Item = (&'s (K, &'a Cover), bool)> {
+        let real = at.real.ancestors().filter_map(|at| self.real.get(at));
+        let repo = at.repo.iter().flat_map(|(shared, at)| {
             let up = at.ancestors();
             up.filter_map(|at| self.repo.get(&(shared.as_path(), at)))
         });
         let real = real.flatten().map(|part| (part, false));
-        let all = real.chain(repo.flatten().map(|part| (part, true)));
+        real.chain(repo.flatten().map(|part| (part, true)))
+    }
+
+    /// What starts at `at` itself.
+    fn at<'s>(&'s self, at: &'s Place) -> impl Iterator<Item = &'s (K, &'a Cover)> {
+        let repo = at.repo.as_ref();
+        let repo = repo.and_then(|(shared, path)| self.repo.get(&(shared.as_path(), path)));
+        let real = self.real.get(at.real.as_path());
+        real.into_iter().chain(repo).flatten()
+    }
+
+    /// What is on the folder `dir`, some of it twice, and the globs that aren't
+    /// and may be on a name in it.
+    fn sorted(&self, dir: &Place) -> (Vec<K>, Vec<Near<'a, K>>) {
+        let within = Folder::new(dir);
+        let (mut on, mut nearby) = (Vec::new(), Vec::new());
+        for (&(key, cover), by_repo) in self.above(dir) {
+            if cover.has(dir) {
+                on.push(key);
+            } else {
+                nearby.extend(within.near(key, cover, by_repo));
+            }
+        }
+        (on, nearby)
+    }
+}
+
+/// A folder, and the start of what is in it by its real path and by its path in
+/// the repository.
+struct Folder<'d> {
+    dir: &'d Place,
+    real: Option<Rc<str>>,
+    repo: Option<Rc<str>>,
+}
+
+impl<'d> Folder<'d> {
+    fn new(dir: &'d Place) -> Self {
+        let repo = dir.repo.as_ref();
+        Self {
+            dir,
+            real: as_start(&dir.real),
+            repo: repo.and_then(|(_, at)| as_start(at)),
+        }
+    }
+
+    /// `cover`, `of`'s, if it is a glob that may be on a name in the folder. It
+    /// was found by its path in the repository, or by its real one.
+    fn near<'a, K>(&self, of: K, cover: &'a Cover, by_repo: bool) -> Option<Near<'a, K>> {
+        let (glob, _) = glob_in(cover, self.dir).filter(|(_, in_repo)| *in_repo == by_repo)?;
+        let start = if by_repo { &self.repo } else { &self.real };
+        near(of, glob, start.as_ref()?)
+    }
+}
+
+impl<'a> Starts<'a> {
+    fn around(&self, dir: &Place) -> Around<'a> {
+        let within = Folder::new(dir);
         let mut it = Around {
             who: None,
             near: Vec::new(),
         };
-        for (&(owner, cover), by_repo) in all {
+        for (&(owner, cover), by_repo) in self.above(dir) {
             match it.who {
                 Some(Who::Several) => break,
                 Some(Who::One(first)) if first == owner => continue,
@@ -197,23 +252,56 @@ impl<'a> Starts<'a> {
             }
             if cover.has(dir) {
                 it.who = both(it.who, Some(Who::One(owner)));
-            } else if let Some((glob, true_path)) = glob_in(cover, dir)
-                && true_path == by_repo
-            {
-                let start = if by_repo { &in_repo } else { &starts };
-                it.near
-                    .extend(start.as_ref().and_then(|dir| near(owner, glob, dir)));
+            } else {
+                it.near.extend(within.near(owner, cover, by_repo));
             }
         }
         it
     }
+}
 
-    /// What starts at `at` itself.
-    fn at<'s>(&'s self, at: &'s Place) -> impl Iterator<Item = &'s Part<'a>> {
-        let repo = at.repo.as_ref();
-        let repo = repo.and_then(|(shared, path)| self.repo.get(&(shared.as_path(), path)));
-        let real = self.real.get(at.real.as_path());
-        real.into_iter().chain(repo).flatten()
+/// Paths and globs, to be asked which of them are on each of many places: a
+/// folder's are found once for all in it, so a glob is then matched with a
+/// name alone.
+pub(super) struct Covering<'a> {
+    starts: Starts<'a, usize>,
+    /// By the checkout and the folder, what [`Starts::sorted`] says.
+    folders: HashMap<Option<PathBuf>, HashMap<PathBuf, Sorted<'a>>>,
+}
+
+type Sorted<'a> = (Vec<usize>, Vec<Near<'a, usize>>);
+
+impl<'a> Covering<'a> {
+    pub(super) fn new(covers: &[&'a Cover]) -> Self {
+        Self {
+            starts: Starts::new((0..).zip(covers.iter().copied())),
+            folders: HashMap::new(),
+        }
+    }
+
+    /// Give `add` the number of each that is on `at`, as [`Cover::has`] has it,
+    /// some of them twice.
+    pub(super) fn on(&mut self, at: &Place, mut add: impl FnMut(usize)) {
+        let name = at.real.parent().zip(at.real.file_name());
+        // What is on the folder around a checkout may not be on the checkout.
+        let Some((dir, name)) = name.filter(|_| !at.is_checkout()) else {
+            self.starts.sorted(at).0.into_iter().for_each(add);
+            return;
+        };
+        let folders = self.folders.entry(at.root.clone()).or_default();
+        if !folders.contains_key(dir) {
+            let sorted = self.starts.sorted(&folder_of(at, dir));
+            folders.insert(dir.to_path_buf(), sorted);
+        }
+        let (on, nearby) = &folders[dir];
+        on.iter().copied().for_each(&mut add);
+        let here = self.starts.at(at).filter(|(_, cover)| cover.has(at));
+        here.for_each(|(key, _)| add(*key));
+        // No glob is on a name that isn't UTF-8.
+        if let Some(name) = name.to_str() {
+            let on = nearby.iter().filter(|near| near.is_on(name));
+            on.for_each(|near| add(near.of));
+        }
     }
 }
 
@@ -266,9 +354,12 @@ impl<'a> Claims<'a> {
             .iter()
             .flat_map(|&(owner, covers)| covers.named.iter().map(move |cover| (owner, cover)));
         let mut all = held.iter().flat_map(|(_, covers)| &covers.all);
+        let parts = held
+            .iter()
+            .flat_map(|&(owner, covers)| covers.all.iter().map(move |cover| (owner, cover)));
         Self {
             named: named.collect(),
-            starts: Starts::new(held),
+            starts: Starts::new(parts),
             folders: HashMap::new(),
             within: None,
             globs_outside: all.any(|cover| matches!(cover, Cover::Glob { root: None, .. })),
@@ -301,8 +392,8 @@ impl<'a> Claims<'a> {
         for near in &around.near {
             match who {
                 Some(Who::Several) => break,
-                Some(Who::One(owner)) if owner == near.owner => {}
-                _ if near.is_on(name) => who = both(who, Some(Who::One(near.owner))),
+                Some(Who::One(owner)) if owner == near.of => {}
+                _ if near.is_on(name) => who = both(who, Some(Who::One(near.of))),
                 _ => {}
             }
         }
