@@ -58,6 +58,9 @@ struct Model<'a> {
     late: bool,
     /// What keeps it from finding that.
     end: Option<Reading>,
+    /// What holds the start of a late spyc's `^a R` in a jar the thief has,
+    /// until the thief goes.
+    start: Option<std::sync::mpsc::Sender<()>>,
 }
 
 fn ctrl(app: &mut App, c: char) {
@@ -167,6 +170,10 @@ impl Model<'_> {
                 ctrl(self.app, 'z');
             }
             Restart if open => {
+                if let (true, Some((_, socket))) = (self.late, &self.thief) {
+                    let its = socket.display().to_string();
+                    self.start = Some(super::checker::hold_next_start(&its));
+                }
                 self.app.restart_active_tab();
                 self.answer();
                 self.may += 1;
@@ -221,6 +228,11 @@ impl Model<'_> {
                 };
                 let gone = thief.pid().to_string();
                 drop(thief);
+                if self.start.take().is_some() {
+                    self.finds_the_end();
+                    let theirs = self.theirs.expect("what the thief took");
+                    eventually("the restart to end it", || !runs(theirs));
+                }
                 // Until then the jar refuses this spyc for one that has gone.
                 // This one may have it back at once.
                 eventually("the jar to have seen it go", || {
@@ -307,6 +319,7 @@ impl Model<'_> {
     }
 
     fn settle(&mut self) {
+        self.start = None;
         let mut patience = crate::patience::Patience::new("the tab to settle");
         loop {
             self.pass();
@@ -418,6 +431,8 @@ enum Order {
     Drawn(u64, usize),
     /// Given, all settled after each.
     Given(std::vec::IntoIter<Step>),
+    /// Given, nothing settled before the last.
+    AtOnce(std::vec::IntoIter<Step>),
 }
 
 fn dice(at: &mut u64, n: usize) -> usize {
@@ -438,7 +453,7 @@ impl Order {
                 *left = left.checked_sub(1)?;
                 Some(STEPS[dice(at, STEPS.len())])
             }
-            Self::Given(steps) => steps.next(),
+            Self::Given(steps) | Self::AtOnce(steps) => steps.next(),
         }
     }
 
@@ -447,12 +462,14 @@ impl Order {
         match self {
             Self::Drawn(at, _) => step == Settle || dice(at, 2) == 0,
             Self::Given(_) => true,
+            Self::AtOnce(_) => false,
         }
     }
 }
 
 /// Play `order`: the steps made, or what broke. `late`: this spyc finds that a
-/// jar has let it go only once the model waits for that.
+/// jar has let it go, and starts a tab again in a jar another has, only once
+/// the model waits for that.
 fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
     let mut result = Ok(Vec::new());
     with_three(|t| {
@@ -480,6 +497,7 @@ fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
             cut: None,
             late,
             end: None,
+            start: None,
         };
         let mut made = Vec::new();
         let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -589,6 +607,25 @@ fn a_tab_whose_end_is_yet_to_be_found_is_not_taken_for_ours() {
         vec![Lapse, Restart],
     ] {
         match play(Order::Given(order.clone().into_iter()), true) {
+            Ok(made) => assert_eq!(made, order, "premise: each step is made"),
+            Err(why) => broke.push(why),
+        }
+    }
+    assert!(broke.is_empty(), "{}", broke.join("\n"));
+}
+
+/// Another spyc has the jar and this one hasn't heard: a close leaves that
+/// one's program alone, and a restart that gets to the jar as that one goes
+/// ends the program there, so the jar goes too and says nothing more.
+#[test]
+fn what_is_done_to_a_taken_tab_at_once_is_as_the_jar_then_is() {
+    let mut broke = Vec::new();
+    for order in [
+        vec![Steal, Close],
+        vec![Steal, Restart, ThiefGoes],
+        vec![Steal, Restart, ThiefGoes, Close],
+    ] {
+        match play(Order::AtOnce(order.clone().into_iter()), true) {
             Ok(made) => assert_eq!(made, order, "premise: each step is made"),
             Err(why) => broke.push(why),
         }
