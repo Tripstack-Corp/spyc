@@ -1205,7 +1205,8 @@ For a host you added in spyc, press `P` on it in `Space h`, or type
 `:remote production shop`. `P` again, or `:remote production shop off`, clears the mark. For
 a host that your configuration names, set the mark there. One you set in spyc stays until you
 clear it, even if your configuration names the host later. A repository's `.spycrc.toml` can
-neither set nor clear a mark.
+neither set nor clear a mark. If you rename a marked host in your configuration or take it out,
+a tab you have open there keeps its mark.
 
 ```
 ─[1]  web ─PROD[2]  sh@shop  PRODUCTION host shop ── shop:~/ ─────────────

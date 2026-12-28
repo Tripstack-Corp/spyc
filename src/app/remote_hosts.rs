@@ -54,6 +54,9 @@ pub(super) struct Known {
     ended: Landing<(String, Option<String>)>,
     /// The hosts added in spyc, as last read (`state::remote_hosts`).
     added: kept::Added,
+    /// Production hosts with a tab open that nothing names any more
+    /// (`App::keeps_marks`).
+    still_marked: BTreeSet<String>,
     /// What each connected host said it runs.
     pub(super) programs: programs::Heard,
     /// The addresses of the hosts that are not connected.
@@ -153,7 +156,7 @@ impl App {
                 ));
                 return;
             }
-            Some(alias) => match kept::add(name, alias) {
+            Some(alias) => match self.keeps(name, alias) {
                 Ok(()) => format!("remote: added {said}, ssh {}", shown(alias)),
                 Err(e) => {
                     self.state.flash_error(format!("remote: {e:#}"));

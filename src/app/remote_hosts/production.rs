@@ -16,8 +16,29 @@ impl App {
     /// Whether the user marked `host`. A project's own files may each name it: one
     /// that marks it is enough, so that a tab asks wherever the user goes.
     pub(in crate::app) fn is_production(&self, host: &str) -> bool {
-        let added = self.runtime.pickers.hosts.added.get(host);
-        self.is_marked_by_a_file(host) || added.is_some_and(|added| added.production)
+        let hosts = &self.runtime.pickers.hosts;
+        let added = hosts.added.get(host);
+        self.is_marked_by_a_file(host)
+            || added.is_some_and(|added| added.production)
+            || hosts.still_marked.contains(host)
+    }
+
+    /// Do `read`, which reads anew what names the hosts. A production host that has a
+    /// tab open and that nothing names after it, renamed in the user's file or
+    /// forgotten by another spyc, keeps its mark: the tab is on it still.
+    pub(in crate::app) fn keeps_marks(&mut self, read: impl FnOnce(&mut Self)) {
+        let tabs = self.runtime.every_tab_set();
+        let far = tabs.flat_map(|(_, tabs)| tabs.tabs());
+        let far = far.filter_map(|tab| Some(&tab.info.far.as_ref()?.host));
+        let marked: Vec<String> = far.filter(|h| self.is_production(h)).cloned().collect();
+        read(self);
+        let is_named = |host: &String| {
+            let mut projects = self.state.open_projects();
+            projects.any(|p| p.config.remote.hosts.contains_key(host))
+                || self.runtime.pickers.hosts.added.contains_key(host)
+        };
+        let still = marked.into_iter().filter(|h| !is_named(h)).collect();
+        self.runtime.pickers.hosts.still_marked = still;
     }
 
     /// Whether the user's own configuration, as an open project has it, marks `host`.
@@ -48,10 +69,20 @@ impl App {
         tab_layout(tabs, is_scrolling, width, |tab| self.is_on_production(tab))
     }
 
+    /// Add `name` to spyc's own file, with the mark that a tab still open on it has
+    /// kept.
+    pub(super) fn keeps(&self, name: &str, alias: &str) -> anyhow::Result<()> {
+        kept::add(name, alias)?;
+        if self.runtime.pickers.hosts.still_marked.contains(name) {
+            kept::mark(name, true)?;
+        }
+        Ok(())
+    }
+
     /// Read spyc's own file again: another spyc may have marked a host. One that
     /// can't be read clears no mark.
     pub(in crate::app) fn read_added_hosts(&mut self) {
-        kept::reload(&mut self.runtime.pickers.hosts.added);
+        self.keeps_marks(|app| kept::reload(&mut app.runtime.pickers.hosts.added));
     }
 
     /// `question`, about the active tab, by the name of the production host it is
