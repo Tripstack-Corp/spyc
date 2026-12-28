@@ -756,8 +756,8 @@ mod tests {
         text
     }
 
-    /// Ordinary files, this repository's largest pages and a lock file as it
-    /// is written and on one line, are laid out as ever.
+    /// Ordinary files, this repository's largest pages, a lock file as it is
+    /// written and on one line, and small numbers, are laid out as ever.
     #[test]
     fn ordinary_files_are_laid_out() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -766,6 +766,12 @@ mod tests {
         let mut files = vec![
             ("package-lock.json", lock),
             ("minified.json", value.to_string()),
+            // The most that ordinary text grows by: a row for each two bytes.
+            ("digits.json", format!("[{}1]\n", "1,".repeat(50_000))),
+            (
+                "table.md",
+                format!("|a|b|c|\n|-|-|-|\n{}", "|1|2|3|\n".repeat(40_000)),
+            ),
         ];
         for page in ["README.md", "ARCHITECTURE.md", "docs/features/pane.md"] {
             files.push(("page.md", std::fs::read_to_string(repo.join(page)).unwrap()));
