@@ -147,6 +147,34 @@ pub(super) fn for_a_second_copy(was: &Metadata, to: &Path) -> Option<Opened> {
     alike.then(|| Opened::of(folder.as_fd())).flatten()
 }
 
+/// Whether more folders that are closed to their owner lie one in another in `path` than
+/// there are free places, so that its removal would stop half way. One that holds nothing
+/// needs no opening. What can't be looked at isn't counted, and nothing is closed to root.
+pub(super) fn is_too_deep(path: &Path) -> bool {
+    if rustix::process::geteuid().is_root() {
+        return false;
+    }
+    let free = OPENED
+        .iter()
+        .filter(|place| place.load(Ordering::SeqCst) == 0);
+    let free = free.count();
+    let mut to_look_at = vec![(path.to_path_buf(), 0)];
+    while let Some((at, around)) = to_look_at.pop() {
+        let (Ok(md), Ok(held)) = (std::fs::symlink_metadata(&at), std::fs::read_dir(&at)) else {
+            continue;
+        };
+        let mut held = held.filter_map(Result::ok).peekable();
+        let opens = held.peek().is_some() && md.mode() & 0o700 != 0o700;
+        let open = around + usize::from(opens);
+        if open > free {
+            return true;
+        }
+        let folders = held.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        to_look_at.extend(folders.map(|entry| (entry.path(), open)));
+    }
+    false
+}
+
 /// Remove the folder `path` and all in it, each folder opened while it is emptied. A link
 /// goes itself, and nothing it leads to is touched.
 pub(super) fn remove_closed(path: &Path) -> io::Result<()> {

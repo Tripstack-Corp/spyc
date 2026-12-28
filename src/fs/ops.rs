@@ -47,7 +47,8 @@ pub const MAX_PAGER_LINES: usize = 1_000_000;
 /// tree. Symlinks are never followed — we remove the link, not its target.
 ///
 /// A read-only folder goes too, as the copy of one is, unless the folder it is in lets
-/// nothing go. When something in it can't go, it keeps the folder's mode.
+/// nothing go. When something in it can't go, it keeps the folder's mode, and the rest may
+/// be gone: ask [`too_deep_to_remove`] first.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
     let md = fs::symlink_metadata(path)?;
     if !md.is_dir() {
@@ -59,6 +60,12 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
         }
         done => done,
     }
+}
+
+/// Whether `path` is a folder with more read-only ones in it, one in another, than spyc
+/// opens at once, so that [`remove_tree`] would leave a part of it.
+pub fn too_deep_to_remove(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|md| md.is_dir()) && opened::is_too_deep(path)
 }
 
 /// Recursively copy `src` to `dst`. Symlinks are re-created as symlinks

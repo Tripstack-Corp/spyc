@@ -346,6 +346,11 @@ What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:und
 `:graveyard` bring it back. A read-only folder of yours goes too, and comes back read-only. What
 is in a folder you can't write to stays.
 
+If something in a folder can't be removed, the rest of it may be gone by then. spyc says so and
+names the folder. All of it is in the graveyard. `:undo` can't put it back while that folder is
+there, so restore it elsewhere with `p` in `:graveyard`. spyc doesn't remove a folder with more
+than 128 read-only folders in it, one in another: it says so and leaves all of it.
+
 ### See sizes and details
 
 **`L`**, or `:longlist`, shows a table with a row for each file: name (`name -> target` for

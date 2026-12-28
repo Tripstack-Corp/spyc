@@ -112,11 +112,17 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
                     ));
                     continue;
                 }
+                if crate::fs::ops::too_deep_to_remove(p) {
+                    failures.push(format!(
+                        "{}: too many read-only folders, one in another — NOT removed",
+                        p.display()
+                    ));
+                    continue;
+                }
                 match Graveyard::write_entry(p) {
                     Ok(_entry) => match crate::fs::ops::remove_tree(p) {
                         Ok(()) => archived += 1,
-                        Err(e) => failures
-                            .push(format!("{}: archived but unlink failed: {e}", p.display())),
+                        Err(e) => failures.push(half_done(p, &e)),
                     },
                     Err(e) => failures.push(format!(
                         "{}: graveyard archive failed: {e} — file NOT removed",
@@ -160,6 +166,23 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             let (trashed, errors) = Graveyard::cascade_until_under(cap);
             GraveyardOutcome::Cascaded { trashed, errors }
         }
+    }
+}
+
+/// What is said of `path`, which is in the graveyard whole, and which `why` kept from being
+/// removed whole.
+fn half_done(path: &std::path::Path, why: &std::io::Error) -> String {
+    let at = path.display();
+    if std::fs::symlink_metadata(path).is_ok_and(|md| md.is_dir()) {
+        format!(
+            "not all of the folder could be removed: all of it is in the graveyard, and what \
+             is left is still in {at}: {why}"
+        )
+    } else {
+        format!(
+            "the file could not be removed: a copy is in the graveyard, and it is still at \
+             {at}: {why}"
+        )
     }
 }
 
