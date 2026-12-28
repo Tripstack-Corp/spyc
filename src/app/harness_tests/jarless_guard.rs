@@ -400,6 +400,29 @@ fn an_unlisted_test_starts_nothing_outside_a_jar() {
     }
 }
 
+/// A thread a test spawned has no test's name for the list to hold, so what it
+/// starts outside a jar is refused too.
+#[test]
+fn a_thread_that_names_no_test_starts_nothing_outside_a_jar() {
+    let said = refused("a-thread-of-a-tests", |app, _| {
+        app.open_pane_tab("cat");
+    });
+    let said = said.expect("a tab was let start");
+    assert!(said.contains("names no test"), "{said}");
+}
+
+/// A tab whose start its jar refused runs nothing, so a test that opened it is
+/// told it didn't open, as outside a jar.
+#[test]
+fn a_tab_whose_start_was_refused_is_not_said_to_have_opened() {
+    let tmp = crate::pane::jar::test_dir::TestDir::new("jg");
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+        assert!(app.open_landed_tab_in("cat", tmp.path()), "premise");
+        assert!(!app.open_landed_tab_in("cat", &tmp.path().join("gone")));
+    });
+}
+
 /// The list names each test once, and only tests there are: a line left behind
 /// by a rename would free its name for another. That a listed test still starts
 /// something outside a jar isn't checked here.
