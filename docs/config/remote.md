@@ -27,5 +27,29 @@ Only your own config files may name a host. A repository's `.spycrc.toml` with a
 `[remote.hosts]` has it ignored, and one whose startup tab has a `host` has its
 startup tabs ignored, each with a warning.
 
+## Files an agent there may read: `map`
+
+An agent in a tab on the host can use some of [spyc's
+tools](../features/pane.md#spycs-tools-for-an-agent-on-a-host). The ones that search,
+read a file or ask git read the files of this machine, so they answer only for
+directories you name. Write the host as a table, with its ssh alias and a `map` from
+a directory there to the same checkout here:
+
+```toml
+[remote.hosts.buildbox]
+alias = "buildbox"
+map = { "/home/me/src/app" = "~/src/app" }
+```
+
+The agent then names paths as they are on the host and gets them back the same way.
+Without a `map` those tools are refused, and the refusal says so. `alias` can be left
+out when it is the host's name.
+
+- Both sides are whole paths with no `..`; `~` is allowed on this machine's side.
+- **Everything in a mapped directory can be read from the host**, a `.env` or another
+  file git ignores included. Only `.git` is kept back, and a link that leads out of the
+  directory is refused. Map a checkout, not your home directory.
+- git's tools want the whole repository mapped, not a part of it.
+
 [`docs/features/pane.md`](../features/pane.md#tabs-on-a-remote-host) has what a
 remote tab does.
