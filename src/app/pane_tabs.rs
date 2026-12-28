@@ -596,14 +596,6 @@ impl App {
         self.close_active_tab_now();
     }
 
-    /// Ask `prompt` about the active tab.
-    pub(super) fn ask_of_active_tab(&mut self, prompt: Prompt) {
-        let prompt = self.naming_production(prompt);
-        let tabs = self.runtime.project().pane_tabs.as_ref();
-        let id = tabs.map(|tabs| tabs.active_info().id.clone());
-        self.state.ask_of_tab(prompt, id);
-    }
-
     /// Close the question on screen. Whether the active tab is the one it asked
     /// about, which may have gone since.
     pub(super) fn end_question_of_tab(&mut self) -> bool {

@@ -85,9 +85,18 @@ impl App {
         self.keeps_marks(|app| kept::reload(&mut app.runtime.pickers.hosts.added));
     }
 
+    /// Ask `prompt` about the active tab, by the name of the production host it is
+    /// on.
+    pub(in crate::app) fn ask_of_active_tab(&mut self, prompt: Prompt) {
+        let prompt = self.naming_production(prompt);
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let id = tabs.map(|tabs| tabs.active_info().id.clone());
+        self.state.ask_of_tab(prompt, id);
+    }
+
     /// `question`, about the active tab, by the name of the production host it is
     /// on.
-    pub(in crate::app) fn naming_production(&mut self, mut question: Prompt) -> Prompt {
+    fn naming_production(&mut self, mut question: Prompt) -> Prompt {
         self.read_added_hosts();
         let ends = matches!(
             question.kind,
