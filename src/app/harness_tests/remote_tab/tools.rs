@@ -4,7 +4,6 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use serde_json::{Value, json};
@@ -268,6 +267,8 @@ fn the_hook_and_the_proxy_on_a_host_reach_the_tab() {
             });
             std::fs::write(&done, "").unwrap();
         });
+        // The hook may have left before its door read what it sent.
+        reports_blocked(&mut app, &asked);
         let id = tabs(&mut app).active_info().id.clone();
         let said = std::fs::read_to_string(&answered).unwrap();
         assert!(said.contains(&id), "another tab's context: {said}");
@@ -325,6 +326,8 @@ fn an_agent_on_a_host_is_heard_before_its_jar_answers() {
         serving(&mut app, &asked, || {
             eventually("the agent to have said all it has to", || said_all.exists());
         });
+        // The hook may have left before its door read what it sent.
+        reports_blocked(&mut app, &asked);
         drop(spyc_jar::pause::Gate::open(&silent).expect("the jar was asked"));
         land(&mut app);
         let id = tabs(&mut app).active_info().id.clone();
@@ -335,6 +338,79 @@ fn an_agent_on_a_host_is_heard_before_its_jar_answers() {
         scene.close(&mut app);
         let of_the_tab = said.contains(&id) && said.contains("rt-first-word");
         assert_eq!((dot, of_the_tab), (AgentActivity::Blocked, true), "{said}");
+    });
+}
+
+/// A program in one tab names another's, or runs beside a jar that isn't its
+/// tab's: neither tab's dot moves. Its own report moves its own alone.
+#[test]
+fn a_report_from_a_host_moves_no_dot_but_its_own_tabs() {
+    let Some(scene) = Scene::new("rt-own-dot") else {
+        return;
+    };
+    scene.run(|scene| {
+        let (mut app, asked) = app_with_tools(scene);
+        let (_, other) = told(scene, &mut app, 1);
+        let dir = scene.dir.path();
+        let file = |name: &str| dir.join(name);
+        let body = format!(
+            "#!/bin/sh\n{told}\n\
+             SPYC_PANE_ID={other} '{spyc}' --report-status blocked < /dev/null\n\
+             SPYC_JAR_SOCKET='{gone}' '{spyc}' --report-status blocked < /dev/null\n\
+             : > '{strays}'\n{seen}\n\
+             '{spyc}' --report-status blocked < /dev/null\n: > '{own}'\n{noting}\n",
+            told = crate::test_programs::held_until(&file("told-its-tab")),
+            gone = file("0123456789abcdef.sock").display(),
+            strays = file("strays").display(),
+            seen = crate::test_programs::held_until(&file("seen")),
+            own = file("own").display(),
+            noting = scene.noting(),
+            spyc = built_jar().with_file_name("spyc").display(),
+        );
+        crate::fork_lock::write_program(file("agent"), body).unwrap();
+        app.dispatch_command(&format!("tab @rt-own-dot {}", file("agent").display()));
+        land(&mut app);
+        let (id, far) = {
+            let info = tabs(&mut app).active_info();
+            (info.id.clone(), info.far.clone().expect("a remote tab"))
+        };
+        app.settle_jar_info();
+        eventually("the jar there to know its tab", || {
+            let jar = PathBuf::from(far.jar().socket);
+            super::super::jar_start::jar_says(&jar, "pane_id").as_ref() == Some(&id)
+        });
+        std::fs::write(file("told-its-tab"), "").unwrap();
+        serving(&mut app, &asked, || {
+            eventually("the stray reports", || file("strays").exists());
+        });
+        let dots = |app: &mut App| {
+            settle_dots(app);
+            let tabs = tabs(app).tabs().iter();
+            tabs.map(|tab| tab.info.activity).collect::<Vec<_>>()
+        };
+        let none = AgentActivity::Unknown;
+        assert_eq!(dots(&mut app), [none, none], "a stray report landed");
+        std::fs::write(file("seen"), "").unwrap();
+        serving(&mut app, &asked, || {
+            eventually("its own report", || file("own").exists());
+        });
+        reports_blocked(&mut app, &asked);
+        assert_eq!(dots(&mut app), [none, AgentActivity::Blocked]);
+        scene.start(2);
+        app.close_active_tab_now();
+        app.see_closes_out("test");
+        scene.close(&mut app);
+    });
+}
+
+/// Serve what the doors still send until the active tab's dot says `blocked`.
+fn reports_blocked(app: &mut App, asked: &Receiver<McpRequest>) {
+    let mut ctx = RunCtx::for_test();
+    eventually("the report to move the tab's dot", || {
+        ctx.mcp_pending.extend(asked.try_iter());
+        app.drain_mcp_pending(&mut ctx);
+        settle_dots(app);
+        tabs(app).active_info().activity == AgentActivity::Blocked
     });
 }
 
