@@ -394,6 +394,21 @@ fn each_folder_on_the_way_has_its_key_named() {
     });
 }
 
+/// An item's name may be in another case than that of what is there.
+#[test]
+fn a_put_over_a_name_in_another_case_says_the_one_in_the_list() {
+    with_work(&[], |app, work| {
+        write(&work.join("b.o"), "theirs");
+        if !work.join("B.O").exists() {
+            // This disk has them for two names: nothing is in the way.
+            return;
+        }
+        let said = put(app, work, "B.O");
+        let want = "not put: b.o already exists, hidden (`o` shows it)";
+        assert_eq!(said.trim(), want);
+    });
+}
+
 /// A mask is asked about the name in the list, not the one typed.
 #[test]
 fn a_name_typed_in_another_case_is_the_one_in_the_list() {
