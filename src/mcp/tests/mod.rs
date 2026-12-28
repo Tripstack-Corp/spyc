@@ -25,6 +25,7 @@ mod discovery;
 mod git_below_top;
 mod git_diff_base;
 mod git_roots;
+mod git_unread;
 mod handed_back;
 mod held_calls;
 mod later_server;
