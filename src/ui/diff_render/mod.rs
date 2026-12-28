@@ -446,7 +446,7 @@ fn styled_content(
 
 #[cfg(test)]
 thread_local! {
-    static OVERLAY_SPAN_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static OVERLAY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Overlay background `bg` on the byte sub-`ranges` of a styled span run,
@@ -463,7 +463,7 @@ fn overlay_ranges_bg(
     let mut end = 0usize;
     for Span { content, style } in spans {
         #[cfg(test)]
-        OVERLAY_SPAN_VISITS.with(|n| n.set(n.get() + 1));
+        OVERLAY_VISITS.with(|n| n.set(n.get() + 1));
         let start = end;
         end += content.len();
         let mut piece = |from: usize, to: usize, style: Style| {

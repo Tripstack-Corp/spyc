@@ -1292,24 +1292,23 @@ fn ranges_laid_in_one_pass_are_as_laid_one_by_one() {
     );
 }
 
+/// Each span and each range is looked at once, so a line of many of both costs
+/// their number and not one times the other.
 #[test]
-fn overlay_ranges_visits_spans_linearly() {
+fn overlay_ranges_looks_at_each_span_and_range_once() {
     use ratatui::style::{Color, Style};
     use ratatui::text::Span;
     let spans: Vec<Span<'static>> = (0..100)
         .map(|_| Span::styled("a o ".to_string(), Style::default()))
         .collect();
     let ranges: Vec<std::ops::Range<usize>> = (0..100).map(|i| (i * 4 + 2)..(i * 4 + 3)).collect();
-    super::OVERLAY_SPAN_VISITS.with(|n| n.set(0));
+    super::OVERLAY_VISITS.with(|n| n.set(0));
     let out = super::styled_content(spans, None, Some((&ranges, Color::Red)));
-    let visits = super::OVERLAY_SPAN_VISITS.with(std::cell::Cell::get);
+    let visits = super::OVERLAY_VISITS.with(std::cell::Cell::get);
     assert_eq!(
         out.iter().map(|s| s.content.len()).sum::<usize>(),
         400,
         "byte length preserved"
     );
-    assert!(
-        visits <= 200,
-        "overlay visited {visits} spans for 100 spans and 100 ranges (quadratic)"
-    );
+    assert_eq!(visits, 200, "looks at 100 spans and 100 ranges");
 }
