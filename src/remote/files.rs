@@ -9,11 +9,20 @@
 //! wait ends at its time limit, at more bytes than were asked for or as soon
 //! as nobody wants it, and its `ssh` with it.
 //!
+//! A start-up file of the login shell there (`.zshenv`, `.bashrc`) may read
+//! from the same input first. So the paths come after a line of the question's
+//! own, its mark, with [`SPARE`] empty lines before it for such a file to take,
+//! and each has its number on its line: one that is gone makes no other path
+//! answer for it. The script says the mark back, and an answer without it is
+//! none.
+//!
 //! All of it blocks, so it runs on a worker.
 
+use std::fmt::Write as _;
 use std::fs::File;
 use std::path::Path;
 use std::sync::Weak;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
@@ -42,6 +51,12 @@ pub const MOST_PATHS: usize = 1000;
 /// The longest path asked about.
 const LONGEST: usize = 4096;
 
+/// The empty lines before a question's mark.
+const SPARE: usize = 16;
+
+/// What the script says instead of the mark when its input has none.
+const UNASKED: &str = "unasked";
+
 /// What a host has at the first of the paths asked about that is there: its
 /// place among them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +75,23 @@ pub enum Answer {
     /// A file the user there may not read.
     Unreadable(usize),
     Nothing,
+}
+
+/// What a host says to one question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub answer: Answer,
+    /// The first of the paths asked about that is a file the user there may not
+    /// read, of those before the one in `answer` that can be.
+    pub unreadable: Option<usize>,
+}
+
+/// Why what a host sent is no reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoReply {
+    /// The script never got its question.
+    Unasked,
+    Unusable,
 }
 
 /// Whether to have the file's bytes too.
@@ -95,51 +127,71 @@ pub fn askable(path: &Path) -> bool {
             .is_some_and(|text| !text.chars().any(super::bootstrap::unshown))
 }
 
-/// The script that reads paths and answers of the first that is a file it can
-/// read, else of the first that is there at all.
+/// A mark no other question has, which no path is.
+fn new_mark() -> String {
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let number = ASKED.fetch_add(1, Ordering::Relaxed);
+    format!("spyc-asks-{}-{number}", std::process::id())
+}
+
+/// The script's input: `paths` after `mark`.
+fn question(paths: &[&Path], mark: &str) -> Result<String> {
+    let mut asked = "\n".repeat(SPARE);
+    asked.push_str(mark);
+    asked.push('\n');
+    for (at, path) in paths.iter().enumerate() {
+        let text = path.to_str().filter(|_| askable(path));
+        let text = text.ok_or_else(|| anyhow!("a path that can't be asked about"))?;
+        let _ = writeln!(asked, "{} {text}", at + 1);
+    }
+    Ok(asked)
+}
+
+/// The script that reads paths after `mark` and answers of the first that is a
+/// file it can read, else of the first that is there at all.
 ///
 /// It holds no single quote, backslash, `!` or line end, as the far user's own
 /// shell reads it first. `head` ends at the limit however the file grows.
-fn script(ask: Ask) -> String {
+fn script(ask: Ask, mark: &str) -> String {
     let read = match ask {
         Ask::WhatIsThere => "exit 0".to_string(),
         // One byte more than is kept tells that there are more.
         Ask::Bytes => format!("exec head -c {} < \"$p\"", MOST + 1),
     };
     format!(
-        "n=0; at=0; k=n; while IFS= read -r p; do n=$((n+1)); \
-         if [ -f \"$p\" ] && [ -r \"$p\" ]; then echo \"$n f\"; {read}; fi; \
+        "p=; until [ \"$p\" = {mark} ]; do \
+         IFS= read -r p || {{ echo {UNASKED}; exit 0; }}; done; echo {mark}; \
+         at=0; k=n; u=0; while IFS= read -r p; do n=${{p%% *}}; p=${{p#* }}; \
+         if [ -f \"$p\" ]; then \
+         if [ -r \"$p\" ]; then echo \"$n f $u\"; {read}; fi; \
+         if [ $u = 0 ]; then u=$n; fi; fi; \
          if [ $at = 0 ]; then \
          if [ -d \"$p\" ]; then k=d; \
          elif [ -f \"$p\" ]; then k=u; \
          elif [ -e \"$p\" ]; then k=o; \
          elif [ -h \"$p\" ]; then k=l; \
          else continue; fi; at=$n; fi; \
-         done; echo \"$at $k\""
+         done; echo \"$at $k $u\""
     )
 }
 
 /// What `host`, reached by `link`, has at the first of `paths` that is there.
 /// The wait ends once `wanted` has nobody holding it.
-pub fn ask(
-    link: &Link,
-    host: &str,
-    paths: &[&Path],
-    ask: Ask,
-    wanted: &Weak<()>,
-) -> Result<Answer> {
+pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>) -> Result<Reply> {
     if paths.is_empty() {
-        return Ok(Answer::Nothing);
+        return Ok(Reply {
+            answer: Answer::Nothing,
+            unreadable: None,
+        });
     }
-    let mut asked = String::new();
-    for path in paths {
-        let text = path.to_str().filter(|_| askable(path));
-        asked.push_str(text.ok_or_else(|| anyhow!("a path that can't be asked about"))?);
-        asked.push('\n');
-    }
-    let ran = run(link, host, &script(ask), &asked, ask, wanted)?;
-    match read_answer(&ran.out, paths.len(), ask) {
-        Some(Answer::File { at, .. }) if ran.code != Some(0) && ask == Ask::Bytes => {
+    let mark = new_mark();
+    let asked = question(paths, &mark)?;
+    let ran = run(link, host, &script(ask, &mark), &asked, ask, wanted)?;
+    match read_reply(&ran.out, paths.len(), ask, &mark) {
+        Ok(Reply {
+            answer: Answer::File { at, .. },
+            ..
+        }) if ran.code != Some(0) && ask == Ask::Bytes => {
             let path = paths[at].display();
             let why = spyc_jar::clean::shown(
                 &last_line(&String::from_utf8_lossy(&ran.err)),
@@ -147,8 +199,14 @@ pub fn ask(
             );
             bail!("{host}:{path} couldn't be read: {why}")
         }
-        Some(answer) => Ok(answer),
-        None => bail!("{host} gave no answer spyc can use, so nothing was read"),
+        Ok(reply) => Ok(reply),
+        Err(NoReply::Unasked) => bail!(
+            "nothing was read: a start-up file on {host} (`.zshenv` or `.bashrc`) reads the input \
+             meant for spyc"
+        ),
+        Err(NoReply::Unusable) => {
+            bail!("{host} gave no answer spyc can use, so nothing was read")
+        }
     }
 }
 
@@ -239,32 +297,54 @@ fn stop(wanted: &Weak<()>, sent: &[&File], most: u64, until: Instant) -> Option<
     (Instant::now() >= until).then_some(Stop::TooLong)
 }
 
-/// `out` read as the script's answer about `count` paths; `None` when it isn't
-/// one.
-fn read_answer(out: &[u8], count: usize, ask: Ask) -> Option<Answer> {
+/// The first line of `rest`, which is taken off it.
+fn next_line<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let end = rest.iter().position(|&b| b == b'\n')?;
+    let line = &rest[..end];
+    *rest = &rest[end + 1..];
+    Some(line)
+}
+
+/// `out` read as the script's answer to the question of `mark` about `count`
+/// paths.
+fn read_reply(out: &[u8], count: usize, ask: Ask, mark: &str) -> Result<Reply, NoReply> {
     let mut rest = out;
-    loop {
-        let end = rest.iter().position(|&b| b == b'\n')?;
-        let line = &rest[..end];
-        rest = &rest[end + 1..];
-        if line == ANSWER.as_bytes() {
-            break;
-        }
+    while next_line(&mut rest).ok_or(NoReply::Unusable)? != ANSWER.as_bytes() {}
+    match next_line(&mut rest) {
+        Some(line) if line == mark.as_bytes() => {}
+        Some(line) if line == UNASKED.as_bytes() => return Err(NoReply::Unasked),
+        _ => return Err(NoReply::Unusable),
     }
-    let end = rest.iter().take(16).position(|&b| b == b'\n')?;
-    let said = std::str::from_utf8(&rest[..end]).ok()?;
-    let mut bytes = rest[end + 1..].to_vec();
-    let (number, kind) = said.split_once(' ')?;
-    let number: usize = number.parse().ok()?;
-    if (number, kind) == (0, "n") {
-        return Some(Answer::Nothing);
+    let said = next_line(&mut rest).and_then(|line| std::str::from_utf8(line).ok());
+    said.and_then(|said| answered(said, rest, count, ask))
+        .ok_or(NoReply::Unusable)
+}
+
+/// What `said`, the script's own line about `count` paths, and the `bytes` after
+/// it come to; `None` when they aren't an answer.
+fn answered(said: &str, bytes: &[u8], count: usize, ask: Ask) -> Option<Reply> {
+    let mut words = said.split(' ');
+    let (number, kind, shut) = (words.next()?, words.next()?, words.next()?);
+    if words.next().is_some() {
+        return None;
     }
-    let at = number.checked_sub(1).filter(|at| *at < count)?;
-    Some(match kind {
+    // None of them is 0.
+    let place = |number: &str| match number.parse::<usize>().ok()?.checked_sub(1) {
+        Some(at) if at >= count => None,
+        at => Some(at),
+    };
+    let unreadable = place(shut)?;
+    let Some(at) = place(number)? else {
+        return (kind == "n" && unreadable.is_none()).then_some(Reply {
+            answer: Answer::Nothing,
+            unreadable,
+        });
+    };
+    let answer = match kind {
         "f" => {
             let most = usize::try_from(ask.most()).unwrap_or(usize::MAX);
             let more = bytes.len() > most;
-            bytes.truncate(most);
+            let bytes = bytes[..bytes.len().min(most)].to_vec();
             Answer::File { at, bytes, more }
         }
         "d" => Answer::Folder(at),
@@ -272,7 +352,8 @@ fn read_answer(out: &[u8], count: usize, ask: Ask) -> Option<Answer> {
         "l" => Answer::BrokenLink(at),
         "u" => Answer::Unreadable(at),
         _ => return None,
-    })
+    };
+    Some(Reply { answer, unreadable })
 }
 
 #[cfg(test)]
@@ -284,7 +365,8 @@ mod tests {
     fn the_scripts_hold_nothing_a_login_shell_would_read() {
         for ask in [Ask::WhatIsThere, Ask::Bytes] {
             for c in ['\'', '\\', '!', '\n'] {
-                assert!(!script(ask).contains(c), "{c:?} in {}", script(ask));
+                let script = script(ask, &new_mark());
+                assert!(!script.contains(c), "{c:?} in {script}");
             }
         }
     }
@@ -309,48 +391,126 @@ mod tests {
         assert!(!askable(Path::new(not_text)));
     }
 
+    const MARK: &str = "spyc-asks-1-2";
+
     /// A host says which of the paths asked about it means by a number alone:
     /// one that isn't theirs, or anything else, is no answer.
     #[test]
     fn an_answer_is_read_strictly() {
-        let read = |out: &[u8]| read_answer(out, 2, Ask::Bytes);
-        let file = |at, bytes: &[u8], more| {
-            Some(Answer::File {
-                at,
-                bytes: bytes.to_vec(),
-                more,
-            })
+        let read = |out: &[u8]| read_reply(out, 2, Ask::Bytes, MARK);
+        let reply = |answer, unreadable| Ok(Reply { answer, unreadable });
+        let file = |at, bytes: &[u8], more| Answer::File {
+            at,
+            bytes: bytes.to_vec(),
+            more,
         };
         assert_eq!(
-            read(b"motd\n\nspyc-answers\n2 f\na\nspyc-answers\n1 d\n"),
-            file(1, b"a\nspyc-answers\n1 d\n", false),
+            read(b"motd\n\nspyc-answers\nspyc-asks-1-2\n2 f 1\na\nspyc-answers\n1 d 0\n"),
+            reply(file(1, b"a\nspyc-answers\n1 d 0\n", false), Some(0)),
             "the file's own text is no answer"
         );
-        assert_eq!(read(b"spyc-answers\n1 d\n"), Some(Answer::Folder(0)));
-        assert_eq!(read(b"spyc-answers\n0 n\n"), Some(Answer::Nothing));
+        let after = |said: &[u8]| read(&[b"spyc-answers\nspyc-asks-1-2\n", said].concat());
+        assert_eq!(after(b"1 d 0\n"), reply(Answer::Folder(0), None));
+        assert_eq!(after(b"0 n 0\n"), reply(Answer::Nothing, None));
+        assert_eq!(read(b"spyc-answers\nunasked\n"), Err(NoReply::Unasked));
         for lie in [
             &b""[..],
+            b"1 f 0",
+            b"0 f 0\nx",
+            b"3 f 0\nx",
+            b"-1 f 0\nx",
+            b"99999999999999999999999 f 0\nx",
+            b"1 x 0\n",
             b"1 f\nx",
-            b"spyc-answers\n",
-            b"spyc-answers\n1 f",
-            b"spyc-answers\n0 f\nx",
-            b"spyc-answers\n3 f\nx",
-            b"spyc-answers\n-1 f\nx",
-            b"spyc-answers\n99999999999999999999999 f\nx",
-            b"spyc-answers\n1 x\n",
-            b"spyc-answers\n1\n",
-            b"spyc-answers\n\xff f\n",
+            b"1 f 3\nx",
+            b"1 f 0 0\nx",
+            b"0 n 1\n",
+            b"1\n",
+            b"\xff f 0\n",
         ] {
-            assert_eq!(read(lie), None, "{lie:?}");
+            assert_eq!(after(lie), Err(NoReply::Unusable), "{lie:?}");
         }
-        let long = [
-            &b"spyc-answers\n1 f\n"[..],
-            &vec![b'a'; 1 + 5 * 1024 * 1024],
-        ]
-        .concat();
-        let Some(Answer::File { bytes, more, .. }) = read(&long) else {
+        for unmarked in [
+            &b""[..],
+            b"1 f 0\nx",
+            b"spyc-answers\n",
+            b"spyc-answers\n1 f 0\nx",
+            b"spyc-answers\nspyc-asks-1-3\n1 f 0\nx",
+            b"spyc-asks-1-2\n1 f 0\nx",
+        ] {
+            assert_eq!(read(unmarked), Err(NoReply::Unusable), "{unmarked:?}");
+        }
+        let long = [&b"1 f 0\n"[..], &vec![b'a'; 1 + 5 * 1024 * 1024]].concat();
+        let Ok(Reply {
+            answer: Answer::File { bytes, more, .. },
+            ..
+        }) = after(&long)
+        else {
             panic!("no file");
         };
         assert_eq!((bytes.len() as u64, more), (MOST, true));
+    }
+
+    /// The script, run here on `input` as a login there leaves it.
+    fn replies(input: &str, count: usize) -> Result<Reply, NoReply> {
+        use crate::fork_lock::Fork as _;
+        let script = script(Ask::Bytes, MARK);
+        let ran = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("echo {ANSWER}; {script}"))
+            .stdin(crate::child_io::input(input.as_bytes()).unwrap())
+            .fork_output()
+            .unwrap();
+        read_reply(&ran.stdout, count, Ask::Bytes, MARK)
+    }
+
+    /// Whatever lines a start-up file took of the question, no path answers for
+    /// another.
+    #[test]
+    fn a_line_taken_from_the_question_moves_no_answer_to_another_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = ["a b.rs", " b\\n ", "c"]
+            .iter()
+            .map(|name| dir.path().join(name))
+            .collect();
+        for path in &paths {
+            let name = path.file_name().unwrap().as_encoded_bytes();
+            std::fs::write(path, name).unwrap();
+        }
+        let asked: Vec<&Path> = paths.iter().map(std::path::PathBuf::as_path).collect();
+        let whole = question(&asked, MARK).unwrap();
+        let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+        let mark = lines.iter().position(|line| line.trim_end() == MARK);
+        let mark = mark.expect("premise: a mark");
+        for taken in 0..=lines.len() {
+            let reply = replies(&lines[taken..].concat(), paths.len());
+            if taken > mark {
+                assert_eq!(reply, Err(NoReply::Unasked), "{taken} lines taken");
+                continue;
+            }
+            let answer = reply.map(|reply| reply.answer);
+            let bytes = b"a b.rs".to_vec();
+            let first = Answer::File {
+                at: 0,
+                bytes,
+                more: false,
+            };
+            assert_eq!(answer, Ok(first), "{taken} lines taken");
+        }
+        // One lost from among the paths.
+        for (lost, at) in [(1, 1), (2, 0)] {
+            let mut lines = lines.clone();
+            lines.remove(mark + lost);
+            let answer = replies(&lines.concat(), paths.len()).map(|reply| reply.answer);
+            let bytes = paths[at].file_name().unwrap().as_encoded_bytes().to_vec();
+            assert_eq!(
+                answer,
+                Ok(Answer::File {
+                    at,
+                    bytes,
+                    more: false
+                })
+            );
+        }
     }
 }

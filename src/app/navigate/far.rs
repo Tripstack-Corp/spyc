@@ -37,6 +37,13 @@ pub(in crate::app) enum Sought {
     This(String),
 }
 
+/// Where a [`FarSeek`] leads.
+struct Led {
+    to: Leads,
+    /// A newer file it passed by, to be said, since an older one opens.
+    passed: Option<String>,
+}
+
 /// A look for a path on a host, for a worker.
 #[derive(Debug)]
 pub(in crate::app) struct FarSeek {
@@ -83,7 +90,7 @@ fn shown_at(host: &str, at: &PathRef) -> String {
 impl FarSeek {
     /// Look for the path, `ask`ing for the file's bytes too or not. Blocks for
     /// as long as the host takes, up to the limit of each step.
-    fn look_for(&self, ask: Ask) -> Result<Leads> {
+    fn look_for(&self, ask: Ask) -> Result<Led> {
         let host = &self.host;
         let Some((link, ready)) = ssh::hosts().connected(host) else {
             bail!(
@@ -105,15 +112,29 @@ impl FarSeek {
             .find_map(|(i, at)| Some((i, here(at).filter(|at| !at.path.is_dir())?)));
         let newer = &refs[..file_here.as_ref().map_or(refs.len(), |(i, _)| *i)];
         let paths: Vec<&Path> = newer.iter().map(|at| at.path.as_path()).collect();
-        let answer = files::ask(&link, host, &paths, ask, &self.wanted)?;
+        let files::Reply { answer, unreadable } =
+            files::ask(&link, host, &paths, ask, &self.wanted)?;
+        // What was picked or typed names one file, so nothing is passed by.
+        let shut = unreadable.filter(|_| matches!(self.sought, Sought::Newest(_)));
+        let shut_path = shut.map(|at| newer[at].path.display());
+        let passed = shut_path.as_ref().map(|path| {
+            format!("this is an older path: {host}:{path} can't be read by your user there")
+        });
         if let Answer::File { at, .. } = answer {
-            return Ok(Leads::There(newer[at].clone(), answer));
+            let to = Leads::There(newer[at].clone(), answer);
+            return Ok(Led { to, passed });
         }
         if let Some((_, file)) = file_here {
-            return Ok(Leads::Here(file));
+            let to = Leads::Here(file);
+            return Ok(Led { to, passed });
+        }
+        // The file is what was looked for, whatever folder is newer.
+        if let Some(path) = shut_path {
+            bail!("{host}:{path} can't be read by your user there");
         }
         if let Some(folder) = refs.iter().find_map(here) {
-            return Ok(Leads::Here(folder));
+            let to = Leads::Here(folder);
+            return Ok(Led { to, passed: None });
         }
         let (at, what) = match answer {
             Answer::Folder(at) => (at, "is a folder: on another host spyc opens only files"),
@@ -159,11 +180,17 @@ impl FarSeek {
 
     /// Where it leads, a file there read and made ready to show.
     pub(in crate::app) fn follow(self) -> Result<FarPlace> {
-        Ok(match self.look_for(Ask::Bytes)? {
-            Leads::Here(at) => FarPlace::Here(at, self.bases),
+        let Led { to, passed } = self.look_for(Ask::Bytes)?;
+        Ok(match to {
+            Leads::Here(at) => FarPlace::Here {
+                at,
+                bases: self.bases,
+                passed,
+            },
             Leads::There(at, Answer::File { bytes, more, .. }) => {
                 let named = (&*self.host, &*at.path);
-                let view = build_far_view(named, bytes, more, &self.look, &self.wanted)?;
+                let mut view = build_far_view(named, bytes, more, &self.look, &self.wanted)?;
+                view.flash = passed;
                 let line = at.line;
                 FarPlace::There(Box::new(FarFile { view, line }))
             }
@@ -174,7 +201,7 @@ impl FarSeek {
     /// What `J` offers: the file here the host's `map` names, else the path by
     /// the host's name.
     pub(in crate::app) fn offer(&self) -> Option<String> {
-        Some(match self.look_for(Ask::WhatIsThere).ok()? {
+        Some(match self.look_for(Ask::WhatIsThere).ok()?.to {
             Leads::Here(at) => crate::paths::display_tilde(&at.path),
             Leads::There(at, _) => shown_at(&self.host, &at),
         })
@@ -183,7 +210,12 @@ impl FarSeek {
 
 /// Where a [`FarSeek`] led, a file there read.
 pub(in crate::app) enum FarPlace {
-    Here(PathRef, Bases),
+    Here {
+        at: PathRef,
+        bases: Bases,
+        /// A newer file there was passed by, to be said.
+        passed: Option<String>,
+    },
     There(Box<FarFile>),
 }
 

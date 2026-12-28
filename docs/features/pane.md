@@ -279,7 +279,9 @@ clipboard writes. How it answers:
   which program asked (a few seconds at most, while the jar is busy), then
   reaches it the right way.
 - **gf** jump to a file path referenced in pane output; **gF** also
-  opens the pager at the referenced line. Scans the last 200 lines of
+  opens the pager at the referenced line. The line is counted in the rows the pager
+  shows, so on a page it lays out (Markdown, or JSON written on one line) it isn't
+  the file's own line: `m` shows the file as it is written. Scans the last 200 lines of
   output (including scrollback) so paths in large diffs are still found.
   A path wrapped onto the next row — by the terminal, or by the agent's
   own line wrapping — is put back together. In a claude, codex, or agy pane
@@ -832,7 +834,8 @@ there:
   starts from the folder the tab's program is in, and from no other: when that can't be told, as
   once the program has ended, only a path from `/` or `~/` can be read. `gf` and `gF` do the same
   here, as the list can't show a folder on a host, and take the newest path that is a file, so
-  the folder in a shell's prompt doesn't get in the way.
+  the folder in a shell's prompt doesn't get in the way. When a newer file there can't be read by
+  your user, they open the older one and say which they passed by.
 - **`J`** offers the tab's newest path as `buildbox:/srv/app/src/a.rs:12`. You can type one too,
   for any host in `[remote.hosts]` that spyc is connected to: `buildbox:/etc/hosts`,
   `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home
@@ -847,7 +850,9 @@ there:
 The prompt row says what it waits for and on which host, and `Esc` gives up, while the file
 comes or while spyc lays it out. After 30 seconds without the whole file spyc stops by itself. It reads the first 5 MB of a file, and the title says so when there is
 more. A link is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is
-named as that and not opened, and so is a path that isn't there. A path with characters that
+named as that and not opened, and so is a path that isn't there. If a start-up file of your
+login shell there (`.zshenv`, `.bashrc`) reads all of its input, it takes what spyc asks too:
+spyc then says so and opens nothing. A path with characters that
 don't show isn't asked for. While the tab has no link to its host these keys say so, and work
 again once it is back.
 

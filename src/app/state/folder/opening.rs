@@ -249,12 +249,12 @@ impl FolderOpen {
                 self.request.path = path;
                 (row, printed, said)
             }
-            Place::Same { row, printed } => {
+            Place::Same { row, printed, said } => {
                 return Ok(Found {
                     read: FolderRead::Same,
                     row: Some(row),
                     printed: Some(printed),
-                    said: None,
+                    said,
                     far: None,
                 });
             }

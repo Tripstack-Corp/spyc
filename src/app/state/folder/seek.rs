@@ -63,6 +63,7 @@ pub(super) enum Place {
     Same {
         row: PathBuf,
         printed: PathRef,
+        said: Option<String>,
     },
     NotAFolder,
     /// A file on another host.
@@ -162,7 +163,7 @@ impl Seek {
             }
             Self::Printed(lines, bases) => bases.newest_in(&lines),
             Self::Far(seek) => match seek.follow()? {
-                FarPlace::Here(at, bases) => bases.showing(at),
+                FarPlace::Here { at, bases, passed } => bases.showing(at, passed),
                 FarPlace::There(file) => Ok(Place::Far(file)),
             },
             Self::Project(seek) => Ok(Place::Project(Box::new(seek.find(path)?))),
@@ -183,11 +184,12 @@ impl Bases {
             bail!("no path reference found in pane output");
         };
         spyc_debug!("gf: found path={:?}, line={:?}", found.path, found.line);
-        self.showing(found)
+        self.showing(found, None)
     }
 
-    /// Show `found`, a file or folder here that the pane printed.
-    fn showing(&self, found: PathRef) -> Result<Place> {
+    /// Show `found`, a file or folder here that the pane printed, and say
+    /// `said` of it.
+    fn showing(&self, found: PathRef, said: Option<String>) -> Result<Place> {
         Ok(match Place::listing(&found.path)? {
             Place::Folder {
                 path,
@@ -199,13 +201,14 @@ impl Bases {
                     Place::Same {
                         row,
                         printed: found,
+                        said,
                     }
                 } else {
                     Place::Folder {
                         path,
                         row: Some(row),
                         printed: Some(found),
-                        said: None,
+                        said,
                     }
                 }
             }
