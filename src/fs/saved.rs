@@ -15,3 +15,27 @@ fn save_as(dir: &Path, stem: &str, text: &str) -> io::Result<PathBuf> {
     std::fs::write(&path, text)?;
     Ok(path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two in one second, and a file or a link of the user's by that very name.
+    #[test]
+    fn a_save_takes_the_next_free_name_and_never_writes_over_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("spyc_pane_t.txt"), "mine").unwrap();
+        std::os::unix::fs::symlink(at("elsewhere"), at("spyc_pane_t-2.txt")).unwrap();
+        for (text, name) in [("one", "spyc_pane_t-3.txt"), ("two", "spyc_pane_t-4.txt")] {
+            let saved = save_as(dir.path(), "spyc_pane_t", text).unwrap();
+            assert_eq!(saved, at(name));
+            assert_eq!(std::fs::read_to_string(saved).unwrap(), text);
+        }
+        assert_eq!(
+            std::fs::read_to_string(at("spyc_pane_t.txt")).unwrap(),
+            "mine"
+        );
+        assert!(!at("elsewhere").exists(), "it was written through the link");
+    }
+}
