@@ -8,9 +8,12 @@ use serde_json::{Value, json};
 use crate::fs::grep::Lines;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
+mod arguments;
 mod commands;
 mod control;
+mod git_reads;
 mod pane_info;
+mod worktree_claims;
 use commands::{
     create_worktree_command, register_scope_command, report_status_command,
     wait_for_scope_clear_command,
@@ -25,11 +28,11 @@ use super::framing::{
     send_as_is, send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
 };
 use super::let_go::{self, DETACH_METHOD};
+use super::pane_spyc::Unfound;
 use super::readers::{
-    claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
-    grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
-    read_cwd_from_context, read_file_content, read_inventory_from_context, read_member_content,
-    read_picks_from_context, release_worktree_result,
+    effective_root, git_diff_reply, grep_matches_to_json, is_in_mount, list_worktrees_json,
+    read_context_or_empty, read_cwd_from_context, read_file_content, read_inventory_from_context,
+    read_member_content, read_picks_from_context,
 };
 use super::{
     CONTEXT_URI, PROTOCOL_VERSION, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION, mcp_log,
@@ -77,6 +80,10 @@ const NO_SPYC_HERE: &str = "not run: no spyc that answers has this agent's tab, 
      let a stopped one go on, or to take the tab back, with `spyc -r` or from the list of tabs a \
      newly started spyc shows, then try again";
 
+/// The same while the tab's jar doesn't answer: its spyc may well run.
+const SILENT_JAR_HERE: &str = "not run: this agent's tab didn't answer in time, so which spyc has it \
+     isn't known, and spyc's tools only read for now. Try again in a moment";
+
 /// The `initialize` `_meta` key the `spyc --mcp` proxy puts its
 /// `$SPYC_PANE_ID` under.
 pub(super) const PANE_ID_META: &str = "spyc/paneId";
@@ -120,9 +127,27 @@ pub(super) struct Caller {
     /// spyc as the loop bound it (#2107), or a request read just before its
     /// pane left was (#2165): the connection closes.
     refused: bool,
+    /// In the read-only fallback, why no spyc answers it.
+    unfound: Unfound,
 }
 
 impl Caller {
+    /// An agent answered in place, as no spyc was found for it.
+    pub(super) fn alone(unfound: Unfound) -> Self {
+        Self {
+            unfound,
+            ..Self::default()
+        }
+    }
+
+    /// What a call that would change something is told in place.
+    const fn not_run_here(&self) -> &'static str {
+        match self.unfound {
+            Unfound::NoSpyc => NO_SPYC_HERE,
+            Unfound::SilentJar => SILENT_JAR_HERE,
+        }
+    }
+
     /// Whether its pane moved to another spyc.
     pub(super) fn moved(&self) -> bool {
         self.pane_id.as_deref().is_some_and(super::moved::is_moved)
@@ -275,6 +300,7 @@ fn tell_bound(tx: &std::sync::mpsc::Sender<McpRequest>, caller: &Caller) {
 }
 
 /// [`dispatch_for`] an unattributed caller.
+#[cfg(test)]
 pub(super) fn dispatch(
     w: &mut impl Write,
     msg: &str,
@@ -534,6 +560,10 @@ fn handle_tools_call(
         });
     }
 
+    if let Some(why) = arguments::wrong_type(name, args) {
+        return send_tool_error(w, id, &why);
+    }
+
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
         "get_file_content" => {
@@ -680,29 +710,9 @@ fn handle_tools_call(
             }
         }
         "get_pane_info" => pane_info::get_pane_info(w, id, args, cmd_tx, caller),
-        "git_status" => {
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_status_json(&root)) {
-                Ok(text) => send_tool_result(w, id, &text),
-                Err(msg) => send_tool_error(w, id, &format!("git_status timed out: {msg}")),
-            }
-        }
-        "git_log" => {
-            let limit = args["limit"].as_u64().map_or(20, |n| n.min(500) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_log_json(&root, limit)) {
-                Ok(text) => send_tool_result(w, id, &text),
-                Err(msg) => send_tool_error(w, id, &format!("git_log timed out: {msg}")),
-            }
-        }
+        "git_status" | "git_log" => git_reads::answer(w, id, name, args, ctx_path),
         "git_diff" => {
-            let root = match effective_root(args, ctx_path) {
+            let root = match git_reads::worktree_root(name, args, ctx_path) {
                 Ok(r) => r,
                 Err(e) => return send_tool_error(w, id, &e),
             };
@@ -713,26 +723,11 @@ fn handle_tools_call(
                 Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
             }
         }
-        "claim_worktree" => {
-            let path = args["path"].as_str().unwrap_or("");
-            if path.trim().is_empty() {
-                return send_tool_error(w, id, "missing required parameter: path");
+        "claim_worktree" | "release_worktree" => {
+            if cmd_tx.is_none() {
+                return send_tool_error(w, id, caller.not_run_here());
             }
-            let reason = args["reason"].as_str().unwrap_or("");
-            match claim_worktree_result(ctx_path, path, reason) {
-                Ok(msg) => send_tool_result(w, id, &msg),
-                Err(e) => send_tool_error(w, id, &e),
-            }
-        }
-        "release_worktree" => {
-            let path = args["path"].as_str().unwrap_or("");
-            if path.trim().is_empty() {
-                return send_tool_error(w, id, "missing required parameter: path");
-            }
-            match release_worktree_result(ctx_path, path) {
-                Ok(msg) => send_tool_result(w, id, &msg),
-                Err(e) => send_tool_error(w, id, &e),
-            }
+            worktree_claims::answer(w, id, name, args, ctx_path)
         }
         "navigate_to"
         | "set_filter"
@@ -748,7 +743,7 @@ fn handle_tools_call(
         | "release_scope"
         | "wait_for_scope_clear" => {
             let Some(tx) = cmd_tx else {
-                return send_tool_error(w, id, NO_SPYC_HERE);
+                return send_tool_error(w, id, caller.not_run_here());
             };
             let command = match name {
                 "report_status" => match report_status_command(args, caller, tx) {

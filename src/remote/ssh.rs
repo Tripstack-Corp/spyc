@@ -38,8 +38,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
-use super::control;
 use super::own_session::{self, Leader, NoPlace, Place};
+use super::{control, given_up};
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
 /// given up after `count` unanswered.
@@ -432,24 +432,34 @@ impl Master {
     }
 
     /// How the master's login went, waiting for the connect that started it
-    /// to say ([`Self::wait_answering`]'s bound is that wait's).
+    /// to say ([`Self::wait_answering`]'s bound is that wait's), or for this
+    /// thread to want it no more.
     fn answered_login(&self) -> Result<(), Failure> {
         let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(how) = answered.as_ref() {
                 return how.clone();
             }
-            answered = self
-                .answered_cv
-                .wait(answered)
-                .unwrap_or_else(PoisonError::into_inner);
+            drop(answered);
+            if !spyc_jar::client::rest::still_wanted() {
+                return Err(given_up::unwanted());
+            }
+            answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+            if answered.is_none() {
+                let woken = self.answered_cv.wait_timeout(answered, MASTER_POLL);
+                answered = woken.unwrap_or_else(PoisonError::into_inner).0;
+            }
         }
     }
 
-    /// Wait until the master answers on its socket, or say why it won't.
-    fn wait_answering(&self, ssh: &Ssh) -> Result<(), Failure> {
+    /// Wait until the master answers on its socket, or say why it won't;
+    /// or that `nobody_waits` for it any more.
+    fn wait_answering(&self, ssh: &Ssh, nobody_waits: impl Fn() -> bool) -> Result<(), Failure> {
         let until = Instant::now() + MASTER_WAIT;
         loop {
+            if nobody_waits() {
+                return Err(given_up::unwanted());
+            }
             if !self.alive() {
                 return Err(Failure::CantConnect(self.why_gone()));
             }
@@ -546,11 +556,11 @@ impl Master {
     /// whether or not it still runs.
     pub fn end_by_pid(&self) {
         let mut process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
+        // Ended once: the socket's path is the next master's from then on.
         if let Some(leader) = process.take() {
             leader.end();
+            let _ = crate::state::private::remove(&self.control);
         }
-        drop(process);
-        let _ = crate::state::private::remove(&self.control);
     }
 
     /// Run `script` in `/bin/sh` on the far side through the master, with
@@ -646,7 +656,7 @@ impl Link {
         let status = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Unrun::NotSent(format!("run {}: {e}", self.program.display())))
             .and_then(|mut c| {
-                c.wait().map_err(|e| {
+                given_up::waited(&mut c).map_err(|e| {
                     Unrun::Cut(Failure::Other(format!(
                         "wait for {}: {e}",
                         self.program.display()
@@ -755,7 +765,7 @@ pub fn last_line(text: &str) -> String {
 /// host readied, with how to reach it.
 #[derive(Default)]
 pub struct Hosts {
-    masters: Mutex<HashMap<String, Arc<Master>>>,
+    pub(super) masters: Mutex<HashMap<String, Arc<Master>>>,
     /// Set by [`Hosts::end_all`], under `masters`' lock: no master starts
     /// after it.
     ended: AtomicBool,
@@ -854,7 +864,7 @@ impl Hosts {
             return Ok(master);
         }
         let answering = Answering(&master);
-        let readied = master.wait_answering(ssh);
+        let readied = master.wait_answering(ssh, || self.login_given_up(name, &master));
         master.answer(readied.clone());
         drop(answering);
         if let Err(e) = readied {

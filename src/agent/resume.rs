@@ -11,7 +11,7 @@ use super::options::{AGY, Agent, Bundle, CLAUDE, FRESH_ZOT, Id, Takes, ZOT};
 
 /// Whether `tab`'s command is a wrapper around its agent (#610): its
 /// `[[pane.tab]] agent` hint names an agent the command itself isn't.
-fn is_wrapper(tab: &crate::state::sessions::SavedTab) -> bool {
+pub(super) fn is_wrapper(tab: &crate::state::sessions::SavedTab) -> bool {
     tab.agent_hint
         .is_some_and(|kind| super::detect(&tab.command).kind() != kind)
 }

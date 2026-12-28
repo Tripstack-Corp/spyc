@@ -60,3 +60,34 @@ fn a_key_still_on_its_way_to_the_jar_is_asked_about() {
         scene.close(&mut app);
     });
 }
+
+/// What is typed as the host starts the tab goes to its program there once
+/// it runs, whole and once, ahead of what is typed after.
+#[test]
+fn keys_typed_as_a_remote_tab_starts_reach_its_program() {
+    let Some(scene) = Scene::new("rt-typed-early") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let read = scene.dir.path().join("read");
+        let program = format!(
+            "echo \"$$ $HOME $PWD\" >> {}; exec cat > {}",
+            scene.noted().display(),
+            read.display()
+        );
+        let effects = app.dispatch_command(&format!("tab @{} {program}", scene.name));
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(tabs(&mut app).active().starting(), "premise: it starts");
+        type_into(&mut app, b"early-");
+        land(&mut app);
+        type_into(&mut app, b"late\r");
+        eventually("the program to read the line", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            std::fs::read_to_string(&read).is_ok_and(|read| read.ends_with('\n'))
+        });
+        assert_eq!(std::fs::read_to_string(&read).unwrap(), "early-late\n");
+        scene.close(&mut app);
+    });
+}

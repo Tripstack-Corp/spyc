@@ -59,7 +59,9 @@ pub fn render_mermaid_op(op: MermaidRenderOp, picker: Option<Picker>) -> ImageOu
         },
         MermaidMode::View { cols, rows, dark } => {
             let Some(picker) = picker else {
-                return ImageOutcome::Failed(image_ops::no_protocol_reason());
+                return ImageOutcome::Failed(image_ops::no_protocol_reason(Some(
+                    "`o` opens the diagram elsewhere",
+                )));
             };
             match render_to_protocol(&source, &picker, cols, rows, dark) {
                 Ok((protocol, png, dims)) => ImageOutcome::Viewed {

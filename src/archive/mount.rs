@@ -609,6 +609,14 @@ impl Mounts {
         self.orphaned.push(root);
     }
 
+    /// Whether `root` was handed back by [`Self::defer_cleanup`]. It is the caller's
+    /// to clean from then on.
+    pub fn take_cleanup(&mut self, root: &Path) -> bool {
+        let before = self.orphaned.len();
+        self.orphaned.retain(|left| left != root);
+        self.orphaned.len() < before
+    }
+
     /// Drop every mount, returning all staging roots — the quit path.
     pub fn drain_all(&mut self) -> Vec<PathBuf> {
         let mut roots: Vec<PathBuf> = self.live.drain(..).map(|m| m.staging_root).collect();

@@ -270,6 +270,15 @@ mounted. You still see the list spyc read as you entered it.
   another one's contents. Your changes stay pending. Copy your changed files out,
   `:archive unmount` the archive and enter it again.
 
+**When it was moved, renamed or removed**, or a folder above it was, `:archive write`
+is refused in the same way, and your changes stay pending. spyc doesn't look for the
+archive under another name. You can still get at your changed files: `:cd` to the path
+the archive had, and `c` copies them out. If the archive comes back to its path, spyc
+writes it.
+
+An archive inside another is written only while the outer one is where it was and
+unchanged. Otherwise its changes stay pending too.
+
 If the archive's contents are the same, because it was only touched or copied over
 itself, spyc reads and writes it as before.
 
@@ -322,7 +331,13 @@ real file first. So each level needs disk space for a full copy of that archive.
 
 - Writing the inner archive makes a pending change in the outer one. spyc says so,
   and `:archive write` there puts it back.
-- You can write the outer archive only once the inner one is unmounted.
+- You can write the outer archive only once the inner one is unmounted. spyc says how:
+  `unmount bundle.zip first — :cd sub/bundle.zip, then :archive unmount`. That is the
+  path you opened it at, also when you renamed or removed its folder since.
+- While spyc reads an inner one, it doesn't write, unmount, move or delete the outer
+  one.
+- `R` and `M` work on an inner archive as on any member. If it is mounted, spyc
+  unmounts it first, or refuses while it has pending changes.
 - If the inner archive is a symlink, the one you write takes the link's place in
   the outer archive. The file the link led to isn't changed.
 
@@ -372,8 +387,14 @@ change. It doesn't open a member over 256 MiB in an editor.
 In the directory where it lives, you can yank, copy, rename or delete `pkg.zip`
 like any other file, mounted or not.
 
-Deleting or moving a mounted archive unmounts it too. spyc refuses that while the
-archive has pending changes, which would have nowhere to go.
+Deleting or moving a mounted archive unmounts it too, with each archive inside it.
+spyc refuses that while one of them has pending changes, which would have nowhere to
+go, and names it. It also refuses to delete or move a folder that holds an archive with
+pending changes.
+
+While `c` still copies files out of an archive, spyc doesn't delete or move it, nor a
+folder that holds it. It says so: `pkg.zip: try again once the copy out of it has
+ended`.
 
 ## The `:archive` commands
 

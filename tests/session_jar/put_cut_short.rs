@@ -120,7 +120,7 @@ pub fn removed(dirs: &Dirs, at: &Path) {
     spyc.type_keys(b"R");
     wait_shown(&spyc, "it asks", "(y/N)");
     spyc.type_keys(b"y");
-    wait_shown(&spyc, "it is removed", "recoverable: gy");
+    wait_shown(&spyc, "it is removed", "removed 1 item");
     spyc.quit_spyc();
     assert!(!at.exists(), "premise");
 }

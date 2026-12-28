@@ -26,6 +26,8 @@ struct Codex {
     id: Option<String>,
     /// Whether it left its tab before spyc was moved: the new spyc never had it.
     forgotten: bool,
+    /// Whether it is in another spyc's tab since a `:detach`.
+    away: bool,
 }
 
 /// One directory, its tabs and who really wrote each file.
@@ -102,6 +104,7 @@ impl World {
             wrote: Vec::new(),
             id: None,
             forgotten: false,
+            away: false,
         });
     }
 
@@ -136,9 +139,40 @@ impl World {
         }
     }
 
+    /// `:detach` takes some of the tabs to a spyc of their own, or the rest: the
+    /// one looked at from now on knows of those only as saves name them. One
+    /// whose codex has ended is seen to have only now.
+    fn parts(&mut self) {
+        for at in 0..self.codexes.len() {
+            let goes = self.numbers.below(3) == 0;
+            let codex = &mut self.codexes[at];
+            codex.away |= codex.open && goes;
+        }
+        self.moves();
+        for codex in self.codexes.iter_mut().filter(|codex| codex.away) {
+            let gone = (!codex.open).then_some(self.now);
+            let mut run = CodexRun::new(&codex.run.pane, codex.launched, CWD.into());
+            (run.process, run.moved) = (Some(*ENDED), true);
+            (run.left, run.gone) = (gone, gone);
+            (codex.run, codex.forgotten) = (run, false);
+        }
+    }
+
+    /// The saves of the other spycs name what each of their codexes is in.
+    fn is_saved_elsewhere(&mut self) {
+        for codex in self.codexes.iter_mut().filter(|codex| codex.away) {
+            for file in codex.wrote.iter().rev().take(1) {
+                codex.run.is_in(&self.files[*file].uuid);
+            }
+        }
+    }
+
     /// `^a R`: in its conversation again if spyc knows it.
     fn restarts(&mut self, at: usize) {
         self.closes(at);
+        if self.codexes[at].away {
+            return;
+        }
         let known = self.codexes[at].id.clone().filter(|_| self.goes_back);
         self.opens();
         if let Some(id) = known {
@@ -193,7 +227,7 @@ impl World {
     fn is_looked_at(&mut self, mut shown: impl FnMut() -> bool, seed: u64) {
         let files: Vec<RolloutMeta> = self.files.iter().filter(|_| shown()).cloned().collect();
         let unpinned: Vec<UnpinnedTab> = (self.codexes.iter().enumerate())
-            .filter(|(_, codex)| codex.open && codex.id.is_none())
+            .filter(|(_, codex)| codex.open && !codex.away && codex.id.is_none())
             .map(|(idx, codex)| UnpinnedTab {
                 idx,
                 cwd: CWD.into(),
@@ -202,9 +236,12 @@ impl World {
             .collect();
         let seen: Vec<Seen> = (self.codexes.iter().enumerate())
             .filter(|(_, codex)| !codex.forgotten)
-            .map(|(idx, codex)| codex.run.seen(codex.open.then_some(idx), &files))
+            .map(|(idx, codex)| Seen {
+                elsewhere: codex.away,
+                ..(codex.run).seen((codex.open && !codex.away).then_some(idx), &files)
+            })
             .collect();
-        for (tab, id) in assign_codex_sessions(&unpinned, &seen, &files) {
+        for (tab, id) in assign_codex_sessions(&unpinned, &seen, &files, true) {
             let codex = &mut self.codexes[tab];
             let its = codex
                 .wrote
@@ -252,6 +289,45 @@ fn no_tab_is_ever_given_a_conversation_it_never_wrote_in() {
         given += world.codexes.iter().filter(guessed).count();
     }
     assert!(given > 200, "only {given} tabs were given one");
+}
+
+/// The same where a `:detach`, once or more, leaves some of the tabs in another
+/// spyc's hands, in use there: with every save up to date, and, for the tabs
+/// there were then, however late the saves are.
+#[test]
+fn no_tab_is_given_a_conversation_of_a_tab_that_left() {
+    for late in [false, true] {
+        let mut given = 0;
+        for seed in 1..=SEEDS {
+            let mut world = World::new(seed, true, true);
+            let mut looks = Numbers(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
+            for step in 0..30 {
+                if late && step > 10 {
+                    if let Some(one) = world.an_open_one() {
+                        world.now += 1 + world.numbers.below(4) as u64;
+                        world.types(one);
+                    }
+                } else {
+                    world.steps();
+                }
+                if step == 10 || (step > 10 && looks.below(8) == 0) {
+                    // No tab opens in the second one is detached.
+                    world.now += 1;
+                    world.parts();
+                    world.now += 1;
+                }
+                if !late || looks.below(4) == 0 {
+                    world.is_saved_elsewhere();
+                }
+                if looks.below(2) == 0 {
+                    world.is_looked_at(|| true, seed);
+                }
+            }
+            let guessed = |codex: &&Codex| codex.run.guessed.is_some();
+            given += world.codexes.iter().filter(guessed).count();
+        }
+        assert!(given > 100, "only {given} tabs were given one");
+    }
 }
 
 /// Where nobody goes back to an older conversation, a single look at the end
@@ -420,6 +496,95 @@ fn a_tab_taken_back_is_given_what_its_codex_began_as_it_started() {
     );
 }
 
+/// A codex in another spyc's tab, not known in a conversation yet.
+fn away(from: u64) -> CodexRun {
+    let mut run = CodexRun::new("away", from, CWD.into());
+    (run.process, run.moved) = (Some(*ENDED), true);
+    run
+}
+
+/// A tab detached before its first prompt gets the conversation its codex noted
+/// the start of, though the tab left behind still waits. One begun or gone on in
+/// at any other time may be either's.
+#[test]
+fn a_detached_tab_beside_a_waiting_one_elsewhere_gets_only_its_first() {
+    let mut back = CodexRun::new("0", 200, CWD.into());
+    back.from = 100;
+    let of = |others: &[CodexRun], file: RolloutMeta| {
+        let runs: Vec<_> = std::iter::once(back.clone())
+            .chain(others.iter().cloned())
+            .collect();
+        given(&[tab(0, 200)], &runs, &[file])
+    };
+    let new = |started: u64| RolloutMeta {
+        made_secs: Some(210),
+        ..file("new", started, 210)
+    };
+    let want = [(0, "new".to_owned())];
+    assert_eq!(of(&[away(90)], new(100)), want);
+    assert_eq!(of(&[], new(205)), want, "premise");
+    assert_eq!(of(&[away(90)], new(205)), NONE, "`/new` in either");
+    assert_eq!(of(&[away(90)], file("new", 1, 210)), NONE, "`/resume`");
+    assert_eq!(of(&[away(99)], new(100)), NONE, "started as one");
+    let mut known = away(90);
+    known.is_in("new");
+    assert_eq!(of(&[known.clone()], new(100)), NONE, "it is that one's");
+    known.gone = Some(220);
+    assert_eq!(of(&[known.clone()], file("new", 1, 220)), NONE, "its last");
+    let want = [(0, "new".to_owned())];
+    assert_eq!(of(&[known], file("new", 1, 221)), want, "free since");
+}
+
+/// A codex opened here, beside one that waits in another spyc, gets what it
+/// begins or goes back to, but never what that one noted as it started.
+#[test]
+fn a_tab_opened_beside_a_waiting_one_elsewhere_gets_its_own() {
+    let here = CodexRun::new("0", 200, CWD.into());
+    let of = |file: RolloutMeta| {
+        let runs = [here.clone(), away(100)];
+        given(&[tab(0, 200)], &runs, &[file])
+    };
+    let want = [(0, "it".to_owned())];
+    assert_eq!(of(file("it", 200, 210)), want);
+    assert_eq!(of(file("it", 1, 210)), want);
+    assert_eq!(of(file("it", 101, 210)), NONE);
+    // Nor once that one is known only in an older one it went back to.
+    let mut gone_back = away(100);
+    gone_back.is_in("older");
+    let files = [file("older", 1, 205), file("it", 101, 210)];
+    let runs = [CodexRun::new("0", 101, CWD.into()), gone_back];
+    assert_eq!(given(&[tab(0, 101)], &runs, &files), NONE);
+}
+
+/// Linux counts a program's start from the boot's start as the boot's first
+/// spyc read it. With the clock set back by 3 s since, two codexes started at
+/// 100 and 103 count as started at 103 and 106, while codex notes 100 and 103.
+/// Then no tab taken back is given one by when its codex started, whichever is
+/// used, or both.
+#[test]
+fn a_clock_set_back_gives_no_tab_the_next_ones() {
+    let back = |pane: &str, from: u64| {
+        let mut run = CodexRun::new(pane, 200, CWD.into());
+        run.from = from;
+        run
+    };
+    let begun = |uuid: &str, started: u64, made: u64| RolloutMeta {
+        made_secs: Some(made),
+        ..file(uuid, started, made)
+    };
+    let tabs = [tab(0, 200), tab(1, 200)];
+    let first = begun("the first's", 100, 220);
+    let second = begun("the second's", 103, 210);
+    let set_back = [back("0", 103), back("1", 106)];
+    for files in [vec![second.clone()], vec![second.clone(), first.clone()]] {
+        assert_eq!(given_where(false, &tabs, &set_back, &files), NONE);
+    }
+    let right = [back("0", 100), back("1", 103)];
+    let want = [(0, "the first's".into()), (1, "the second's".into())];
+    let files = [first, second];
+    assert_eq!(given(&tabs, &right, &files), want, "the clock as it was");
+}
+
 fn tab(idx: usize, spawn: u64) -> UnpinnedTab {
     UnpinnedTab {
         idx,
@@ -441,9 +606,25 @@ fn file(uuid: &str, started_secs: u64, mtime_secs: u64) -> RolloutMeta {
 const NONE: [(usize, String); 0] = [];
 
 fn given(tabs: &[UnpinnedTab], runs: &[CodexRun], files: &[RolloutMeta]) -> Vec<(usize, String)> {
+    given_where(true, tabs, runs, files)
+}
+
+/// [`given`], a program's start as counted being by the clock codex notes its
+/// own by or not.
+fn given_where(
+    starts_hold: bool,
+    tabs: &[UnpinnedTab],
+    runs: &[CodexRun],
+    files: &[RolloutMeta],
+) -> Vec<(usize, String)> {
     let index = |run: &CodexRun| run.pane.parse().ok();
-    let seen: Vec<Seen> = runs.iter().map(|run| run.seen(index(run), files)).collect();
-    assign_codex_sessions(tabs, &seen, files)
+    let seen: Vec<Seen> = (runs.iter())
+        .map(|run| Seen {
+            elsewhere: run.moved,
+            ..run.seen(index(run), files)
+        })
+        .collect();
+    assign_codex_sessions(tabs, &seen, files, starts_hold)
 }
 
 /// Somebody, in a terminal beside spyc or another spyc, goes on in an older

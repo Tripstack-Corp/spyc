@@ -631,3 +631,58 @@ fn lines_pasted_at_nobody_known_are_held_as_for_a_shell() {
     tab.front(JOB);
     waits_for_the_shells_prompt(tab, "cat, named after");
 }
+
+/// What is typed as a tab starts, at a shell landed `ago`: `keys`, each a key
+/// or an Enter, then two lines.
+fn typed_ahead(tab: &mut Tab, keys: &str, ago: Duration) {
+    use super::early::{Early, Landed};
+    let mut held = super::send::HeldInput::default();
+    for c in keys.chars() {
+        let code = match c {
+            '\r' => KeyCode::Enter,
+            c => KeyCode::Char(c),
+        };
+        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        held.held.push_back(super::send::Held::Key(key));
+    }
+    (held.held).push_back(super::send::Held::Paste(LINES.into(), None));
+    let of = Landed {
+        agent: false,
+        resuming: false,
+    };
+    tab.pane.take_early(held, of);
+    let (landed, _) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed.checked_sub(ago).unwrap(), Early::new(of, false)));
+    tab.pane.drain_output();
+}
+
+/// No wait's end sends early lines to a shell that hasn't asked for marks: the
+/// keys before them go, and the lines wait for the shell or the chord.
+#[test]
+fn early_lines_never_go_unmarked_by_a_waits_end() {
+    let mut tab = Tab::new("bash");
+    typed_ahead(&mut tab, "k", Duration::from_secs(3600));
+    assert!(tab.pane.lines_held().is_some(), "they went");
+    assert_eq!(tab.pane.held_until(), None, "they wake the loop");
+    tab.pane.send_held_lines().unwrap();
+    assert_eq!(tab.sent(), format!("k{LINES}z"));
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "k", Duration::from_secs(3600));
+    tab.prints(&format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), format!("k{MARKED}z"));
+}
+
+/// Early lines behind a command are for the prompt after it, though both could
+/// go at the first: the command would read them.
+#[test]
+fn early_lines_behind_a_command_wait_for_the_prompt_after_it() {
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "cat\r", Duration::ZERO);
+    tab.prints(&format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_some(), "sent with the command");
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    assert!(tab.pane.lines_held().is_some(), "sent to the command");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), format!("cat\r{MARKED}z"));
+}

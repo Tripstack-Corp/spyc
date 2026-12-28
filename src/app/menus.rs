@@ -387,10 +387,12 @@ impl App {
             .collect()
     }
 
-    /// A right-click on the agent strip: a row for each other mode and one for
-    /// where its figures come from, each run as typing its command runs it.
+    /// A right-click on the agent strip: a row for each mode and one for where its
+    /// figures come from, each run as typing its command runs it. The mode in force
+    /// is marked and can be chosen: named by the user, it takes a smaller pane than
+    /// the default does.
     pub(super) fn open_agent_hud_menu(&mut self) -> Vec<Effect> {
-        let shown = self.agent_hud_preference().as_str();
+        let in_force = self.agent_hud_preference().as_str();
         let rows = [
             ("off", "hide the strip"),
             ("compact", "two rows"),
@@ -398,11 +400,11 @@ impl App {
             ("info", "where each figure comes from"),
         ]
         .into_iter()
-        .filter(|(word, _)| *word != shown)
         .map(|(word, label)| {
+            let mark = if word == in_force { " (in force)" } else { "" };
             let line = format!("agent hud {word}");
             let run = HintEntry::Command(Some(CommandRow::Typed(line.clone())));
-            (format!(":{line}"), label.to_string(), run)
+            (format!(":{line}"), format!("{label}{mark}"), run)
         })
         .collect();
         let menu = self.show_menu("agent strip".to_string(), rows);

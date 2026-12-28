@@ -368,15 +368,10 @@ fn as_screen(text: &str) -> String {
 const OWNER_MCP: &str = "owner_mcp";
 
 /// `JAR_PROTOCOL.md` R30a: the MCP socket of the spyc that owns the jar at
-/// `socket`, as the jar says; `None` while no spyc owns it, or when it
-/// doesn't answer. Asked as a lookup, which needs no token, of a socket of
-/// this user's in a directory that is this user's alone (#1404).
-pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
-    owner_mcp_answered(socket).ok().flatten()
-}
-
-/// [`owner_mcp`], or why the jar didn't answer, in which a proxy reads the
-/// client rule's verdict.
+/// `socket`, as the jar says; `None` while no spyc owns it, and an error with
+/// why when it doesn't answer, in which a proxy reads the client rule's
+/// verdict. Asked as a lookup, which needs no token, of a socket of this
+/// user's in a directory that is this user's alone (#1404).
 pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
     Ok(whose(socket)?.owner)
 }

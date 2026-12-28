@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::follow::{Binding, Outgoing, PaneJar, Upstream, bind};
+use super::pane_spyc::Unfound;
 use super::server::{annotate_initialize, answer_in_place};
 use super::{log_bodies, mcp_log};
 
@@ -124,7 +125,11 @@ pub(super) enum Start<'a> {
 /// for one at each request, and answers in place, reading only, while there
 /// is none (`mcp::pane_spyc`).
 pub(super) struct Alone<'a> {
-    pub(super) look: &'a dyn Fn() -> Option<UnixStream>,
+    pub(super) look: &'a dyn Fn() -> Result<UnixStream, Unfound>,
+    /// What the last look found, the one it starts after to begin with; `None`
+    /// before any. An `initialize` isn't kept waiting on a silent jar again: it
+    /// is answered in place, and a spyc found later is sent it.
+    pub(super) last: Option<Unfound>,
     /// The context file it answers from.
     pub(super) context: &'a Path,
 }
@@ -315,8 +320,12 @@ impl<W: Write> Proxy<'_, W> {
         let mut answered = None;
         let followed = if self.upstream.is_none() {
             let opening = out.is_initialize().then_some(msg);
-            let reached = if self.alone.is_some() {
-                self.look(opening)?
+            let reached = if let Some(alone) = &self.alone {
+                if out.is_initialize() && alone.last == Some(Unfound::SilentJar) {
+                    Reached::Nothing
+                } else {
+                    self.look(opening)?
+                }
             } else {
                 let until = Instant::now() + self.wait_for(parsed.as_ref());
                 self.follow(true, until, opening)?
@@ -574,8 +583,8 @@ impl<W: Write> Proxy<'_, W> {
     /// [`Self::follow`] does.
     fn look(&mut self, opening: Option<&str>) -> io::Result<Reached> {
         let mut unasked = Vec::new();
-        let found = (self.alone.as_ref())
-            .and_then(|alone| (alone.look)())
+        let found = (self.alone.as_mut())
+            .and_then(|alone| (alone.look)().map_err(|why| alone.last = Some(why)).ok())
             .and_then(|stream| Upstream::new(stream, self.io_timeout).ok())
             .and_then(|up| bind(up, &self.binding, opening, self.io_timeout, &mut unasked));
         self.reached(found, &unasked)
@@ -587,7 +596,8 @@ impl<W: Write> Proxy<'_, W> {
         let Some(alone) = &self.alone else {
             return Ok(());
         };
-        let Some(answer) = answer_in_place(msg, alone.context)? else {
+        let unfound = alone.last.unwrap_or_default();
+        let Some(answer) = answer_in_place(msg, alone.context, unfound)? else {
             return Ok(());
         };
         if initialize {

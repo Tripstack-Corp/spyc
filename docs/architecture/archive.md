@@ -173,7 +173,10 @@ to an extracted copy outside spyc can't be refused, so it stays pending and
 `:archive write` refuses it. **A
 clean-up takes only the tree it was handed**: it runs on its own thread, so
 the unmount or eviction that asks for it first moves the tree aside, and a
-read of the same archive starting at once gets a fresh tree at its path.
+read of the same archive starting at once gets a fresh tree at its path. The
+tree of an archive that spyc moves or removes stays where it is instead, for a
+yank or a pipe still reading it, until another archive is opened at that path or
+spyc quits.
 
 **Unwritten changes end only on the person's word** (`app/archive/kept.rs`).
 They live in this process and its staging trees, and no saved session carries a

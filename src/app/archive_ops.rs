@@ -144,6 +144,8 @@ pub enum ArchiveOp {
     /// worker would be wrong for a streamed mount whose members only exist in
     /// staging.
     Write {
+        /// The archives it is inside, nearest first.
+        within: Vec<Origin>,
         index: Box<ArchiveIndex>,
         steps: Vec<RepackStep>,
         staging_root: PathBuf,
@@ -343,12 +345,15 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             placed,
         } => materialize_many(from, &entries, &staging_root, then, &placed),
         ArchiveOp::Write {
+            within,
             index,
             steps,
             staging_root,
             opts,
         } => {
-            let written = crate::archive::write::repack(&index, &steps, &staging_root, &opts);
+            use crate::archive::write::{each_is_there, repack};
+            let written =
+                each_is_there(within).and_then(|()| repack(&index, &steps, &staging_root, &opts));
             crate::pause::at("archive.written");
             written_as(index.archive, written)
         }

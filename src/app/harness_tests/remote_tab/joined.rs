@@ -59,7 +59,7 @@ fn a_take_back_refused_its_thread_keeps_the_program_on_its_host() {
 /// of it running, not a second beside the first.
 #[test]
 fn a_restart_after_a_refused_take_back_starts_none_beside_the_first() {
-    let Some(scene) = Scene::new("rt-again") else {
+    let Some(scene) = Scene::new("rt-turned-away") else {
         return;
     };
     scene.run(|scene| {

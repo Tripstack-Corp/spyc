@@ -18,7 +18,11 @@ use crate::size_guard::{is_test_module, rust_sources};
 use std::path::Path;
 
 /// The module the programs live in, and this guard, which names the shapes.
-const EXEMPT: &[&str] = &["src/test_programs.rs", "src/test_program_guard.rs"];
+const EXEMPT: &[&str] = &[
+    "src/test_programs.rs",
+    "src/test_programs/over_ssh.rs",
+    "src/test_program_guard.rs",
+];
 
 /// `text` as a shell reads a Rust literal of it: its escapes resolved
 /// (`\n`, `\t`, `\"`, `\\`), a line continuation dropped.

@@ -1,0 +1,420 @@
+//! A checker's own short model of one tab, with the moves the runner in
+//! `random_orders` can't make: `^a k` and what is typed next, a `^z` straight
+//! after a lapse, a second spyc that takes the jar and goes again, and a project
+//! closed and opened again with nothing settled in between.
+
+use super::super::jar_signals;
+use super::super::projects_open::{leader, with_three};
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// `^a k`, `jj` in the file list, `^a j`, then a line at the pane.
+    TypeAround,
+    Line,
+    CtrlZ,
+    Restart,
+    Lapse,
+    Close,
+    Reopen,
+    /// Another spyc owns the jar, which has let this one go.
+    Steal,
+    /// That spyc goes, the jar and its program running on.
+    ThiefGoes,
+    Settle,
+}
+use Step::*;
+
+/// Each step, as often as it is listed.
+const STEPS: [Step; 16] = [
+    TypeAround, Line, CtrlZ, CtrlZ, Restart, Restart, Lapse, Lapse, Lapse, Close, Close, Reopen,
+    Reopen, Steal, ThiefGoes, Settle,
+];
+
+struct Model<'a> {
+    app: &'a mut App,
+    dir: PathBuf,
+    /// The other project: the tab's gets a new id each time it opens.
+    x: crate::app::state::ProjectId,
+    thief: Option<OtherSpyc>,
+    /// The jar was another spyc's since this one last started or had it.
+    stolen: bool,
+    may: usize,
+    words: usize,
+    /// Lines typed for the focused program, by start, that it is owed.
+    typed: Vec<String>,
+}
+
+fn ctrl(app: &mut App, c: char) {
+    let fx = app
+        .handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL))
+        .unwrap();
+    jar_signals::run(app, fx);
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    let fx = app.handle_key(KeyEvent::from(code)).unwrap();
+    jar_signals::run(app, fx);
+}
+
+impl Model<'_> {
+    fn open(&self) -> bool {
+        self.app.state.active != self.x
+    }
+
+    /// Until the tab's program, while it runs, has noted its start: one stopped
+    /// before that would look gone.
+    fn noted(&mut self) {
+        let pid = tabs(self.app).active().host.process_id();
+        let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) else {
+            return;
+        };
+        eventually("the program to note its start", || {
+            starts(&self.dir).contains(&pid) || !runs(pid)
+        });
+    }
+
+    fn running(&self) -> Vec<i32> {
+        (starts(&self.dir).into_iter())
+            .filter(|p| runs(*p))
+            .collect()
+    }
+
+    fn pass(&mut self) {
+        let app = &mut *self.app;
+        app.apply_pane_starts();
+        app.drain_pane_output();
+        app.retake_lapsed_tabs();
+        app.snapshot_pane_routing();
+        app.settle_jar_info();
+        app.settle_stopped_programs();
+        if self.open() {
+            tabs(self.app).mark_exited();
+        }
+    }
+
+    fn answer(&mut self) {
+        if matches!(self.app.state.mode, Mode::Prompting(_)) {
+            let read = (self.app.runtime.inputs_read).load(std::sync::atomic::Ordering::SeqCst);
+            self.app.note_frame_drawn(read);
+            (self.app.runtime.inputs_read).fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.app.runtime.inputs_handled = read + 1;
+            press(self.app, KeyCode::Char('y'));
+        }
+    }
+
+    fn focus_pane(&mut self) {
+        self.app.clear_pager();
+        self.app.set_pane_focus(true);
+        self.app.snapshot_pane_routing();
+    }
+
+    fn line(&mut self) {
+        self.words += 1;
+        let word = format!("w{}", self.words);
+        for c in word.chars() {
+            press(self.app, KeyCode::Char(c));
+        }
+        press(self.app, KeyCode::Enter);
+        self.typed.push(word);
+    }
+
+    /// Make `step`, when it can be. Whether it was.
+    fn make(&mut self, step: Step) -> bool {
+        let open = self.open();
+        let (starting, closed) = if open {
+            let pane = tabs(self.app).active();
+            (pane.starting(), pane.is_closed())
+        } else {
+            (false, false)
+        };
+        let live = open && !starting && !closed;
+        match step {
+            Line if open => {
+                self.focus_pane();
+                self.line();
+            }
+            TypeAround if open => {
+                self.focus_pane();
+                ctrl(self.app, 'a');
+                press(self.app, KeyCode::Char('k'));
+                press(self.app, KeyCode::Char('j'));
+                press(self.app, KeyCode::Char('j'));
+                ctrl(self.app, 'a');
+                press(self.app, KeyCode::Char('j'));
+                self.line();
+            }
+            CtrlZ if open => {
+                if live {
+                    self.noted();
+                }
+                self.focus_pane();
+                ctrl(self.app, 'z');
+            }
+            Restart if open => {
+                self.app.restart_active_tab();
+                self.answer();
+                self.may += 1;
+            }
+            Lapse if live && self.thief.is_none() => {
+                let host = &tabs(self.app).active().host;
+                if host
+                    .closed_atomic
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return false;
+                }
+                host.lapse_jar();
+            }
+            Close if open => {
+                self.app.clear_pager();
+                self.app.set_pane_focus(false);
+                self.app.close_project();
+                self.answer();
+                assert!(!self.open(), "it didn't close: {:?}", self.app.flash_text());
+            }
+            Reopen if !open => {
+                self.app.clear_pager();
+                self.app.set_pane_focus(false);
+                self.app.state.flash = None;
+                leader(self.app, 'j');
+                let listed =
+                    |app: &App| app.state.pending_projects.as_ref().map_or(0, Vec::len) == 2;
+                assert!(self.app.land_closed_rows(listed), "it is listed");
+                press(self.app, KeyCode::Char('2'));
+                let fx = self.app.land_open_folders();
+                jar_signals::run(self.app, fx);
+                if self.open() {
+                    self.may += 1;
+                } else {
+                    let said = self.app.flash_text().unwrap_or_default().to_string();
+                    assert!(said.contains("try again in a moment"), "refused: {said:?}");
+                }
+            }
+            Steal if live && self.thief.is_none() => {
+                let host = &tabs(self.app).active().host;
+                if host
+                    .closed_atomic
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return false;
+                }
+                let socket = tabs(self.app).active().jar_socket().unwrap().to_path_buf();
+                let token = token_of(self.app, &socket);
+                tabs(self.app).active().host.lapse_jar();
+                eventually("the jar to have let it go", || owner_none(&socket));
+                self.thief = Some(OtherSpyc::owning(&socket, &token));
+                self.stolen = true;
+            }
+            ThiefGoes if self.thief.is_some() => drop(self.thief.take()),
+            Settle => {}
+            _ => return false,
+        }
+        true
+    }
+
+    /// What this spyc has yet to see or do.
+    fn unsettled(&mut self) -> Option<&'static str> {
+        if !self.app.closes().going().is_empty() {
+            return Some("a close is under way");
+        }
+        if self.app.runtime.pane_starts.awaited() > 0 {
+            return Some("a start is under way");
+        }
+        if !self.open() {
+            return None;
+        }
+        let entry = &mut tabs(self.app).tabs_mut()[0];
+        let closed = entry.pane.is_closed();
+        if entry.pane.starting() {
+            Some("the tab starts")
+        } else if entry.pane.lease_lapsed() {
+            Some("its lease lapsed")
+        } else if entry
+            .pane
+            .host
+            .closed_atomic
+            .load(std::sync::atomic::Ordering::Acquire)
+            && !closed
+        {
+            Some("its end is to be read")
+        } else if closed {
+            (!entry.info.shown_label().ends_with(']')).then_some("its end is unsaid")
+        } else if entry.pane.host.awaits_its_jars_word()
+            || entry.pane.kitty_answer_pending()
+            || entry.pane.holds_input()
+        {
+            Some("its jar's word is awaited")
+        } else {
+            None
+        }
+    }
+
+    fn settle(&mut self) {
+        let mut patience = crate::patience::Patience::new("the tab to settle");
+        loop {
+            self.pass();
+            assert!(self.running().len() <= 1, "two at once");
+            let Some(waits) = self.unsettled() else { break };
+            patience.tick(|| waits.to_string());
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    /// What must hold once all is settled.
+    fn look(&mut self) -> Result<(), String> {
+        let all = starts(&self.dir);
+        if all.len() > self.may {
+            return Err(format!("{all:?} started, {} asked for", self.may));
+        }
+        for start in &all {
+            let heard = std::fs::read_to_string(self.dir.join(format!("heard.{start}")));
+            for line in heard.unwrap_or_default().lines() {
+                if !self.typed.iter().any(|t| t == line) {
+                    return Err(format!("a program read {line:?}, never typed at it"));
+                }
+            }
+        }
+        if !self.open() {
+            let run = self.running();
+            return if run.is_empty() || self.stolen {
+                Ok(())
+            } else {
+                Err(format!("closed, and {run:?} runs, unnamed"))
+            };
+        }
+        let label = tabs(self.app).active_info().shown_label();
+        let detached = label.ends_with("[detached]");
+        if !label.ends_with(']') {
+            // This spyc has it again.
+            self.stolen = false;
+            self.noted();
+            let mut patience = crate::patience::Patience::new("the program to be as its tab says");
+            loop {
+                let run = self.running();
+                let says = tabs(self.app).active_info().suspended;
+                let is = |p: &i32| stopped(rustix::process::Pid::from_raw(*p).unwrap());
+                if run.len() == 1 && is(&run[0]) == says {
+                    return Ok(());
+                }
+                if run.is_empty() && !starts(&self.dir).is_empty() && all.len() == self.may {
+                    return Err(format!("{label:?} says it runs, and nothing does"));
+                }
+                self.pass();
+                patience.tick(|| format!("{label:?}, asleep {says}: {run:?}"));
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        }
+        let run = self.running();
+        if detached || run.is_empty() {
+            return Ok(());
+        }
+        Err(format!("{label:?}, and {run:?} runs"))
+    }
+}
+
+/// Play `long` steps drawn from `seed`: how many were made, or what broke.
+fn play(seed: u64, long: usize) -> Result<usize, String> {
+    let mut at = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut dice = move |n: usize| {
+        at ^= at << 13;
+        at ^= at >> 7;
+        at ^= at << 17;
+        usize::try_from(at % u64::try_from(n).unwrap()).unwrap()
+    };
+    let mut result = Ok(0);
+    with_three(|t| {
+        let dir = short_dir();
+        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+        let tool = dir.path().join("tool");
+        let body = crate::test_programs::notes_its_starts_and_lines();
+        crate::fork_lock::write_program(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let (x, y_home) = (t.x, t.y_home.clone());
+        let app = &mut t.app;
+        app.runtime.jar_place.as_mut().unwrap().binary = built_jar();
+        leader(app, '2');
+        assert!(app.open_pane_tab_in(&tool.display().to_string(), &y_home));
+        let mut model = Model {
+            app,
+            dir: dir.path().to_path_buf(),
+            x,
+            thief: None,
+            stolen: false,
+            may: 1,
+            words: 0,
+            typed: Vec::new(),
+        };
+        let mut made = Vec::new();
+        let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            model.settle();
+            for _ in 0..long {
+                let step = STEPS[dice(STEPS.len())];
+                if !model.make(step) {
+                    continue;
+                }
+                made.push(step);
+                if model.running().len() > 1 {
+                    return Err("two at once".to_string());
+                }
+                if step == Settle || dice(2) == 0 {
+                    model.settle();
+                    model.look()?;
+                } else {
+                    model.pass();
+                }
+            }
+            model.settle();
+            model.look()
+        }));
+        let said = match played {
+            Ok(said) => said,
+            Err(panic) => Err((panic.downcast_ref::<String>().cloned())
+                .or_else(|| panic.downcast_ref::<&str>().map(ToString::to_string))
+                .unwrap_or_default()),
+        };
+        drop(model.thief.take());
+        if model.open() {
+            end(model.app);
+        }
+        for pid in starts(dir.path()).into_iter().filter(|p| runs(*p)) {
+            super::survivors::end_it(pid);
+        }
+        result = said.map(|()| made.len()).map_err(|why| {
+            format!(
+                "seed {seed}: {why}\n  {made:?}\n  said {:?}",
+                model.app.flash_text()
+            )
+        });
+    });
+    result
+}
+
+/// `SPYC_CHECKER_ORDERS` of them (40), from `SPYC_CHECKER_FROM` (1).
+#[test]
+fn a_checkers_random_orders_hold() {
+    let asked = |name: &str, or: u64| {
+        std::env::var(name).map_or(or, |said| said.parse().expect("a number"))
+    };
+    let (from, n) = (
+        asked("SPYC_CHECKER_FROM", 1),
+        asked("SPYC_CHECKER_ORDERS", 40),
+    );
+    let (mut broke, mut steps) = (Vec::new(), 0);
+    for seed in from..from + n {
+        match play(seed, 14) {
+            Ok(made) => steps += made,
+            Err(why) => {
+                println!("{why}");
+                broke.push(why);
+                // Each may take the hang guard's two minutes.
+                if broke.len() == 3 {
+                    println!("stopped at seed {seed}");
+                    break;
+                }
+            }
+        }
+    }
+    println!("{n} orders, {steps} steps made, {} broke", broke.len());
+    assert!(steps > 0, "nothing was played");
+    assert!(broke.is_empty(), "{}", broke.join("\n"));
+}

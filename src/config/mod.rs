@@ -750,12 +750,12 @@ pub struct NotifyConfig {
     /// the on-screen flash is a "needs me" cue, so a per-turn `Done` strobe is
     /// distracting while you work.
     pub visual_done: bool,
-    /// Suppress every channel when the transitioning tab is the one the user is
-    /// actively watching (its pane owns the keyboard). **Off by default**: spyc's
-    /// keyboard focus doesn't mean the user is looking at the terminal — with the
-    /// agent pane focused they're usually off in another app while it works, so
-    /// the "needs me" / "done" ping is exactly when it's wanted. Set true to stay
-    /// quiet for the on-screen tab.
+    /// Suppress every channel for the tab that has the keyboard: the active tab
+    /// of the project in view, while the pane is focused. A tab only on screen,
+    /// with the keyboard in the list, still notifies. **Off by default**: the
+    /// keyboard being there doesn't mean the user is looking at the terminal.
+    /// They're usually off in another app while the agent works, so the "needs
+    /// me" / "done" ping is exactly when it's wanted.
     pub suppress_focused_tab: bool,
     /// Name what the tool a blocked agent asks to use acts on, after its label:
     /// Bash's own description of its command, or the file an edit or write is

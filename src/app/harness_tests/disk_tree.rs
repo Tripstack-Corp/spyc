@@ -175,3 +175,39 @@ fn l_on_a_directory_shows_its_tree_and_z_keys_open_and_close_it() {
         "a stays at the top of the view"
     );
 }
+
+/// `n` goes to rows as the `z` keys have left them, and has a row again that
+/// was in a closed directory.
+#[test]
+fn a_search_goes_on_in_a_tree_opened_and_closed_since() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fixture(&home.join("tree"));
+    let mut app = App::test_app(home);
+    app.state.refresh_listing();
+    cursor_to(&mut app, "tree");
+    press(&mut app, "L");
+    walked(&mut app);
+    let goes_to = |app: &mut App| {
+        press(app, "n");
+        let line = app.view.project().pager.as_ref()?.current_match_line()?;
+        let (_, text) = shown(app);
+        Some(text.lines().nth(line).unwrap_or("past the end").to_string())
+    };
+    for (name, closed) in [("top.txt", true), ("deep.bin", false)] {
+        press(&mut app, "zR/");
+        press(&mut app, name);
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let effects = app.handle_key(enter).unwrap();
+        super::process_cwd::run(&mut app, effects);
+        for (keys, there) in [("", true), ("zM", closed), ("zR", true)] {
+            press(&mut app, keys);
+            let row = goes_to(&mut app);
+            assert_eq!(
+                row.as_deref().map(|row| is_entry(row, name)),
+                there.then_some(true),
+                "{name} after {keys:?}: {row:?}"
+            );
+        }
+    }
+}

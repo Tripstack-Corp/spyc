@@ -25,7 +25,9 @@
 //! is noted for the project to be opened again with (`ClosedStart`): until then
 //! nothing says whether a program ran, so the project waits, unless its save
 //! names the program the tab had, seen to have ended, and the start has begun
-//! nothing in its place: closed, it won't.
+//! nothing in its place: closed, it won't. A tab on another host holds up
+//! nothing here (#2764): its start gives up the `ssh` it waits for
+//! (`remote::given_up`), and the tab, opened again, asks its host.
 
 use super::{App, Earlier, Pane, PaneStart, ProjectId, Taking, jar};
 use crate::pane::earlier::Forget;
@@ -146,11 +148,14 @@ impl App {
         })
     }
 
-    /// Note which of project `id`'s tabs still start, as it closes.
+    /// Note which of project `id`'s tabs still start, as it closes. One on
+    /// another host is none: what it sent is kept before it is sent, and only
+    /// its host says what became of it (SPYC-TRAP `remote-start-once`), so the
+    /// tab, opened again, asks that itself.
     pub(in crate::app) fn note_closed_starts(&mut self, id: ProjectId) {
         let sets = self.runtime.every_tab_set().filter(|(p, _)| *p == id);
         let starting: Vec<_> = (sets.flat_map(|(_, tabs)| tabs.tabs()))
-            .filter(|e| e.pane.starting())
+            .filter(|e| e.pane.starting() && e.info.far.is_none())
             .map(|e| {
                 let forget = e.pane.host.forget.clone();
                 (
@@ -177,6 +182,11 @@ impl App {
             return Err(spyc_jar::clean::shown_name(&tab.label));
         }
         for tab in &mut saved.tabs {
+            let far = (tab.remote.as_ref()).and_then(|_| self.closes().reopens_far(&tab.pane_id));
+            if let Some(far) = far.filter(|_| jar::start_mark::mid_start(tab)) {
+                tab.remote = Some(far.saved());
+                tab.program_state = SavedProgramState::Ended;
+            }
             if let Some(began) =
                 (self.runtime.closed.starts.remove(&tab.pane_id)).and_then(|start| start.began)
             {

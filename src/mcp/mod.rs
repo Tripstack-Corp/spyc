@@ -612,7 +612,10 @@ pub fn reach(sock: &Path) -> std::io::Result<UnixStream> {
 /// restarted under an agent that outlived it, and the restored tab kept the
 /// agent's pane id. Discovery needs that id: without one the report would land
 /// on whatever tab is focused. No named socket means spyc didn't launch this
-/// agent, so nothing is reported.
+/// agent, so nothing is reported. Nor is anything beside a jar that names no
+/// spyc within reach and isn't known to be the pane's
+/// ([`pane_spyc::isnt_the_panes`]): the pane may be the one the agent's own
+/// spyc runs in, and another agent's.
 fn report_stream(
     env_sock: &str,
     pane_id: Option<&str>,
@@ -625,20 +628,19 @@ fn report_stream(
     // The pane's jar names the spyc that owns it now, which a crash, a
     // handover or an upgrade may have changed since the agent's env was set.
     // Like discovery, only for a report that names its pane.
-    let named = pane_id.is_some_and(|id| !id.is_empty());
-    if let Some(stream) = jar
-        .filter(|_| named)
-        .and_then(crate::pane::jar::owner_mcp)
-        .and_then(|path| reach(&path).ok())
-    {
-        return Some(stream);
+    let named = pane_id.filter(|id| !id.is_empty());
+    if let Some((jar, pane)) = jar.zip(named) {
+        let whose = crate::pane::jar::whose(jar).ok();
+        let another = pane_spyc::isnt_the_panes(whose.as_ref(), jar, pane);
+        let owner = whose.and_then(|whose| whose.owner);
+        let stream = owner.and_then(|owner| reach(&owner).ok());
+        if stream.is_some() || another {
+            return stream;
+        }
     }
-    reach(Path::new(env_sock)).ok().or_else(|| {
-        pane_id
-            .is_some_and(|id| !id.is_empty())
-            .then(|| discover_live_socket(cwd))
-            .flatten()
-    })
+    reach(Path::new(env_sock))
+        .ok()
+        .or_else(|| named.and_then(|_| discover_live_socket(cwd)))
 }
 
 /// Whether this process runs under codex's shared daemon, whose children
@@ -883,16 +885,17 @@ pub fn run(project_root: PathBuf) -> anyhow::Result<()> {
         .unwrap_or_else(|| context::context_path(&project_root));
     if pane.is_some() || jar.is_some() {
         let look = || pane_spyc::spyc_of(&env, &project_root);
-        let start = look().map_or_else(
-            || {
+        let start = match look() {
+            Ok(spyc) => Start::Spyc(spyc),
+            Err(why) => {
                 mcp_log("stdio: no spyc has this pane; reading in place until one does");
                 Start::Alone(Alone {
                     look: &look,
+                    last: Some(why),
                     context: &context,
                 })
-            },
-            Start::Spyc,
-        );
+            }
+        };
         return run_proxy(start, pane, cwd, jar);
     }
     if let Some(sock) = &env.sock {

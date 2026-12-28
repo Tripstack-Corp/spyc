@@ -186,7 +186,8 @@ In rendered Markdown, you can fold sections away as in vim:
 - **`[[`** and **`]]`** go to the previous and the next heading.
 
 A folded heading ends in `▸ N lines`. A fold takes the smaller sections in it along, and
-stops at the next heading of its own level or a higher one.
+stops at the next heading of its own level or a higher one. A search goes to what is still
+in view: `0 shown` says that all it found is folded away.
 
 The tree of sizes that `L` shows for a directory folds with `za`, `zM` and `zR` too, and
 `zr` and `zm` open or close one level ([See sizes and

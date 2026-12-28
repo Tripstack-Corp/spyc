@@ -265,11 +265,6 @@ In the inventory view:
 - **`x`** or **`d`** sends the item under the cursor to the graveyard.
 - **`Esc`** goes back to the directory.
 
-After you put a tagged item down, spyc goes on counting its tag. So a `p` with nothing else
-tagged puts nothing, and says `not put: item not found`. Tag the items you want next and
-press `p`: it puts those, and says `item not found` for the old tag. The old tags go when you
-quit spyc.
-
 `p` never replaces a file. It keeps an item in the inventory when:
 
 - a file of that name is there, or another program saves one meanwhile
@@ -318,6 +313,10 @@ spyc says `copying to the clipboard…`, and then `yanked`, or `copied` for a dr
 program that does the copy has all of the text. If it fails, spyc says why. If that program
 never reads the text, your next copy ends it, and that copy is the one you get. If it hasn't
 read your last copy when spyc ends, spyc says that the copy may not be on the clipboard.
+
+Some programs stay to serve the text, as `xclip -quiet` does. One ends once your next copy is
+on the clipboard, and serves on if that copy fails. A command of your own shares spyc's
+terminal, as `kitten clipboard` needs.
 
 ## File operations
 
@@ -538,8 +537,9 @@ A **filter** hides what doesn't match for a while. Press `=` and type:
 
 - **`=env`** shows the names that hold `env`, in any case. `=*.rs` is a pattern, `=^2026`
   shows names that start with `2026`, and `$` at the end matches the end of a name. This is
-  how `/` matches too. An executable's name ends in `*` here, so `=*.sh` misses the scripts
-  you can run. `=.sh` finds them all.
+  how `/` matches too. `=*.sh` finds the scripts you can run too, though the list puts a `*`
+  after their names. The `/` after a directory's name counts: `=*.d` misses `conf.d/`, and
+  `=*/` shows directories only.
 - **`=!`** shows your picks only.
 - **`=git`** or **`=g`** shows only what `git status` lists: modified, staged, untracked,
   deleted, renamed and conflicted files, and the directories that hold them. It follows Git

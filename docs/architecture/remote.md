@@ -168,6 +168,13 @@ command that gives an agent a prompt is part of the same promise: a restore only
 takes such a tab back (`Why::OnlyBack`), as starting it would send the prompt
 again.
 
+A tab that closes as its start waits for a silent host gives that wait up (#2764):
+the start ends the `ssh` it waits for, its own child, and a login only when no other
+tab waits for it (`remote/given_up.rs`). That ends nothing on the host and concludes
+nothing: a start sent and given up is one with no answer. So a closed project opens
+again at once, and its tab asks the host by the name that was kept. The end the close
+began stops there, as the program is that tab's again (`remote/end.rs`).
+
 <!-- SPYC-TRAP: remote-gone-on-evidence -->
 **A jar there has gone on its host's word alone.** Nothing on this machine says
 it: the forward's socket stays while the jar has gone, and goes with the master

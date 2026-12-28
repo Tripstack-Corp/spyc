@@ -1,7 +1,10 @@
 //! What the random orders found: each the shortest order that broke a promise.
 
-use super::moves::Move::*;
-use super::shrink::holds;
+use crate::fork_lock::Fork as _;
+
+use super::moves::Move::{self, *};
+use super::shrink::{holds, play, played};
+use super::world::{Slot, World, wait};
 
 /// A line pasted at a claude waits until it asks for paste marks, and is read
 /// once, also as its tab is taken back or handed over.
@@ -157,4 +160,109 @@ fn an_upgrade_in_place_waits_for_the_resume_of_a_claude_that_restarts() {
 #[test]
 fn an_upgrade_in_place_waits_for_the_resume_of_a_reopened_claude() {
     holds(&[OpenClaude, Detach, CloseProject, Hold, Reopen, Upgrade]);
+}
+
+/// An upgrade asked for before a reopened claude's start has looked whether its
+/// old jar has gone: what that start is can't be told yet, so the upgrade goes
+/// ahead and may leave claude outside its conversation.
+const BEFORE_IT_LOOKS: [Move; 7] = [
+    OpenClaude,
+    Detach,
+    LateStart,
+    CloseProject,
+    Hold,
+    Reopen,
+    Upgrade,
+];
+
+/// Then spyc says which tab, and what to type there.
+#[test]
+fn an_upgrade_before_a_reopened_claude_s_start_looks_says_what_to_type() {
+    let played = played(&BEFORE_IT_LOOKS);
+    let named = (played.said.iter()).filter(|s| s.contains("/resume"));
+    // Its label is the path it was run by, in the order's own directory.
+    let named: Vec<_> = named.filter_map(|s| s.split_once("/slot0/")).collect();
+    assert_eq!(named.len(), 1, "{:#?}", played.said);
+    let (tab, said) = named[0];
+    assert!(tab.starts_with("tab /"), "{tab}");
+    assert_eq!(
+        said,
+        "claude may start outside its conversation: if it does, type /resume \
+         c1a0de00-0000-4000-8000-000000000000 there"
+    );
+    assert!(played.broke.is_none(), "{:?}", played.broke);
+}
+
+/// What breaks once `befalls` has been done to that claude's slot.
+fn broke_after(befalls: impl FnOnce(&Slot)) -> String {
+    let mut befalls = Some(befalls);
+    let next = |world: &World, made: usize| {
+        if made < BEFORE_IT_LOOKS.len() {
+            return Some(BEFORE_IT_LOOKS[made]);
+        }
+        let slot = &world.slots[0];
+        befalls.take().map(|befalls| {
+            assert_eq!(slot.adrift, Some(slot.starts().len()), "premise");
+            befalls(slot);
+            NextProject
+        })
+    };
+    play(next).broke.map_or_default(|b| b.promise)
+}
+
+/// Such a claude is excused nothing else: not another's conversation, and not a
+/// second program beside it.
+#[test]
+fn a_claude_left_outside_its_conversation_may_be_nothing_worse() {
+    assert_eq!(broke_after(|_| {}), "", "premise: it is excused");
+    let other = broke_after(|slot| {
+        let heard = format!("heard.{}", slot.runs().unwrap());
+        let line = format!("/resume {}\n", Slot::conversation(1));
+        crate::fork_lock::append_file(slot.dir.join(heard), line).unwrap();
+    });
+    assert_eq!(other, "no other conversation");
+    let mut second = None;
+    let beside = broke_after(|slot| {
+        let started = slot.starts().len();
+        let child = std::process::Command::new(slot.dir.join("claude"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .fork_spawn();
+        second = Some(child.unwrap());
+        wait("the second program", || slot.starts().len() > started);
+    });
+    let mut second = second.expect("it was started");
+    let _ = second.kill();
+    second.wait().unwrap();
+    assert_eq!(beside, "one program");
+}
+
+/// A line typed at a tab still starting is held, so an upgrade asks about it; with
+/// a task in front, which has the keys, the answer goes once that is put back.
+#[test]
+fn an_upgrade_asks_about_a_line_a_starting_tab_holds_behind_a_task() {
+    holds(&[Open, ToTask, Upgrade, Hold, OpenStubborn, Type, Fg, Upgrade]);
+}
+
+/// A stopped program whose jar is killed: a hangup doesn't wake it on macOS, so
+/// it runs on there, and nothing starts beside it.
+#[test]
+fn a_stopped_program_whose_jar_is_killed_is_never_started_beside() {
+    holds(&[
+        Open,
+        CtrlZ,
+        JarKilled,
+        NextProject,
+        NextProject,
+        Restart,
+        Restart,
+    ]);
+    holds(&[
+        Open,
+        CtrlZ,
+        RestartJarDies,
+        NextProject,
+        NextProject,
+        Restart,
+    ]);
 }

@@ -94,7 +94,11 @@ const PRODUCTION_WRITES: &[(&str, &[&str])] = &[(
 )];
 
 /// The library's files that integration tests include and that start programs.
-const SHARED: &[&str] = &["src/test_jars.rs", "src/test_programs.rs"];
+const SHARED: &[&str] = &[
+    "src/test_jars.rs",
+    "src/test_programs.rs",
+    "src/test_programs/over_ssh.rs",
+];
 
 /// The lock's helpers that write what they are handed.
 const WRITERS: &[&str] = &["write_file", "append_file", "write_program", "copy_program"];

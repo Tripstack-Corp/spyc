@@ -674,11 +674,14 @@ fn a_codex_session_claimed_in_one_project_is_not_given_to_another() {
             mtime_secs: at,
             made_secs: None,
         };
-        app.runtime.codex_pin_pending.land(vec![HomeSnapshot {
-            home,
-            pane_ids: [x_tab, y_tab].into_iter().collect(),
-            rollouts: vec![rollout(TAKEN, spawn + 1), rollout(FREE, spawn + 2)],
-        }]);
+        app.runtime.codex_pin_pending.land(
+            vec![HomeSnapshot {
+                home,
+                pane_ids: [x_tab, y_tab].into_iter().collect(),
+                rollouts: vec![rollout(TAKEN, spawn + 1), rollout(FREE, spawn + 2)],
+            }]
+            .into(),
+        );
         app.apply_codex_session_pins();
         assert_eq!(
             first_tab(app, x, |tab| tab.info.codex_session_id.clone()).as_deref(),

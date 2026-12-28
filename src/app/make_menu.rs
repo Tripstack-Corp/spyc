@@ -10,8 +10,8 @@
 //! project in view) is dropped. Nothing is read on a cursor move, so nothing
 //! is cached.
 //!
-//! A row's key is `:make <target>`, and the row and the typed command both run
-//! through [`App::run_make`]. A typed `:make` takes each word as its own
+//! A row's key is `:make <target>`, with the `-f` its Makefile needs, and the
+//! row and the typed command both run through [`App::run_make`]. A typed `:make` takes each word as its own
 //! argument, targets and `NAME=value` alike. A target name is the Makefile's
 //! text and a typed word the user's, so every word of the command is
 //! shell-quoted. A list taller than the frame keeps the rows it can draw and
@@ -128,7 +128,16 @@ impl MakeMenu {
         } else {
             format!("make · {} · {}", self.name, self.filter)
         };
-        (title, fit(rows, area))
+        (title, fit(rows, area, &self.typed("<target>")))
+    }
+
+    /// The `:make` line that runs `target` as its row does, with the `-f` it
+    /// needs.
+    fn typed(&self, target: &str) -> String {
+        self.file.as_ref().map_or_else(
+            || format!(":make {target}"),
+            |file| format!(":make -f {} {target}", spyc_jar::clean::shown_name(file)),
+        )
     }
 
     /// `target`'s row: its `:make` key, its label, and the run it fires.
@@ -141,7 +150,7 @@ impl MakeMenu {
             args: vec![target.name.clone()],
         };
         (
-            format!(":make {}", spyc_jar::clean::shown_name(&target.name)),
+            self.typed(&spyc_jar::clean::shown_name(&target.name)),
             row_label(target),
             HintEntry::Command(Some(CommandRow::Make(run))),
         )
@@ -380,10 +389,14 @@ fn row_label(target: &MakeTarget) -> String {
 }
 
 /// The rows an `area`-sized frame draws whole: all of them, or as many as fit
-/// before a closing row that names how many more `:make <target>` reaches and
-/// runs nothing. A row the frame cut off could still be chosen by the arrows,
-/// out of sight.
-fn fit(mut rows: Vec<(String, String, HintEntry)>, area: Rect) -> Vec<(String, String, HintEntry)> {
+/// before a closing row that names how many more `typed`, `:make <target>`,
+/// reaches and runs nothing. A row the frame cut off could still be chosen by
+/// the arrows, out of sight.
+fn fit(
+    mut rows: Vec<(String, String, HintEntry)>,
+    area: Rect,
+    typed: &str,
+) -> Vec<(String, String, HintEntry)> {
     if all_drawn(&rows, area) {
         return rows;
     }
@@ -391,7 +404,7 @@ fn fit(mut rows: Vec<(String, String, HintEntry)>, area: Rect) -> Vec<(String, S
     for keep in (0..total).rev() {
         let more = (
             String::new(),
-            format!("… {} more: :make <target>", total - keep),
+            format!("… {} more: {typed}", total - keep),
             HintEntry::Command(None),
         );
         let mut tried = rows[..keep].to_vec();

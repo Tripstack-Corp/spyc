@@ -67,6 +67,10 @@ pub(super) enum Move {
     /// From here on nothing started or taken back is there yet.
     Hold,
     Release,
+    /// The next start of the tab in front waits before it looks for what the tab
+    /// had, as on a busy machine, until `Release` or until spyc has gone. Never
+    /// drawn.
+    LateStart,
     /// The jar ends spyc's lease, which spyc has yet to see.
     Lapse,
     /// spyc is killed, and `spyc -r` takes its session.
@@ -139,13 +143,15 @@ impl Dice {
     pub(super) fn draw(&mut self, world: &World) -> Move {
         let front = world.front();
         let holds = front.as_ref().is_some_and(|f| f.holds_input);
+        let live = front.as_ref().is_some_and(|f| !f.starting && !f.closed);
         let back = front.is_some_and(|f| f.starting) && world.held;
         // Rare by chance: a tab typed into while it is taken back, and an upgrade
         // just then.
         let often = |m, n| match m {
             Upgrade if holds => n * 10,
-            Type if back => n * 4,
-            Lapse if world.held => n * 2,
+            Type if back => n * 10,
+            Hold if live => n * 3,
+            Lapse if world.held => n * 6,
             _ => n,
         };
         let can: Vec<(Move, u64)> = (ALL.into_iter())

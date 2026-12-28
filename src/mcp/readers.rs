@@ -604,11 +604,9 @@ const fn change_label(c: crate::ui::list_view::GitChange) -> &'static str {
 /// `git_status`: the focused worktree's working-tree status as a JSON array,
 /// one object per changed path — `{path, staged, unstaged, untracked}` (staged
 /// / unstaged are the change kind or null). Socket-thread, pure git on the
-/// search root; `[]` when clean or outside a repo.
-pub fn git_status_json(root: &Path) -> String {
-    let Some(entries) = crate::git::status::repo_status(root) else {
-        return "[]".to_string();
-    };
+/// search root; `[]` when clean, and the reason when it can't be read.
+pub(super) fn git_status_reply(root: &Path) -> Result<String, String> {
+    let entries = crate::git::status::repo_status_result(root).map_err(|e| format!("{e:#}"))?;
     let arr: Vec<Value> = entries
         .iter()
         .map(|e| {
@@ -620,7 +618,12 @@ pub fn git_status_json(root: &Path) -> String {
             })
         })
         .collect();
-    Value::Array(arr).to_string()
+    Ok(Value::Array(arr).to_string())
+}
+
+/// [`git_status_reply`] for a Lua script, `[]` when it can't be read too.
+pub fn git_status_json(root: &Path) -> String {
+    git_status_reply(root).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// `git_log`: the most recent `limit` commits reachable from `root`'s HEAD,
@@ -1277,6 +1280,45 @@ mod tests {
         // Release → back to unlocked.
         release_worktree_result(&ctx, &wt.display().to_string()).expect("release");
         assert_eq!(feat(&ctx)["locked"], json!(false));
+    }
+
+    /// With no spyc to answer (#2755), a claim or a release changes nothing, as any
+    /// other call that would.
+    #[test]
+    fn with_no_spyc_a_worktree_is_neither_claimed_nor_released() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        run_git(&repo, &["init", "-q", "--initial-branch=main"]);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let wt = crate::git::worktree::add(&repo, "feature", None).unwrap();
+        let ctx = tmp.path().join("ctx.json");
+        std::fs::write(&ctx, json!({ "cwd": repo }).to_string()).unwrap();
+        let call = |tool: &str| {
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": tool, "arguments": {"path": wt}}});
+            let answer = super::super::server::answer_in_place(
+                &msg.to_string(),
+                &ctx,
+                crate::mcp::pane_spyc::Unfound::NoSpyc,
+            );
+            serde_json::from_str::<Value>(&answer.unwrap().unwrap()).unwrap()
+        };
+        let locked = || {
+            let list: Value = serde_json::from_str(&list_worktrees_json(&ctx, None)).unwrap();
+            let found = (list.as_array().unwrap().iter()).find(|e| e["branch"] == "feature");
+            found.expect("the worktree is listed")["locked"] == json!(true)
+        };
+        let claimed = call("claim_worktree");
+        assert!(!locked(), "claimed: {claimed}");
+        claim_worktree_result(&ctx, &wt.display().to_string(), "agent A").unwrap();
+        let released = call("release_worktree");
+        assert!(locked(), "released: {released}");
+        for reply in [claimed, released] {
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(said.starts_with("not run"), "{said}");
+        }
     }
 
     #[test]

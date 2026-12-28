@@ -162,7 +162,7 @@ pub enum Action {
     PaneSendHeld,       // ^a > — send the lines the active tab holds
     PaneDropHeld,       // ^a Del — drop the lines the active tab holds
 
-    // Vertical (left/right) split — file panes labelled a/b.
+    // Vertical (left/right) split — columns a and b.
     VsplitToggle,       // ^s | / ^a | — open (a preview) or close the split
     VsplitToggleHeight, // ^s f / ^a f — flip an open split full-height ⇄ top-only
     VsplitFocusLeft,    // ^a a / ^a h — focus the left region (a)
@@ -461,8 +461,8 @@ impl Action {
             Self::PaneSendHeld | Self::PaneDropHeld => self.describe_held(),
             Self::VsplitToggle => "vertical split: open / close",
             Self::VsplitToggleHeight => "vertical split: full-height / top-only",
-            Self::VsplitFocusLeft => "focus left pane (a)",
-            Self::VsplitFocusRight => "focus right pane (b)",
+            Self::VsplitFocusLeft => "focus column a (left)",
+            Self::VsplitFocusRight => "focus column b (right)",
             Self::ToggleDim => "toggle dimming of the inactive pane",
             Self::OpenSecondCommander => "open a second file-commander (right column)",
             Self::CloseSecondCommander => "close the second file-commander",

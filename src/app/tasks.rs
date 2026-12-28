@@ -184,7 +184,7 @@ impl App {
         cmd_display: &str,
         dir: &std::path::Path,
     ) {
-        let title = format!("! {title_cmd}");
+        let title = crate::pane::tabs::CAPTURED.to_string() + title_cmd;
         match self.capture_host(
             expanded,
             dir,
@@ -484,7 +484,7 @@ impl App {
         // directory holding it, as a path in there names none. The child
         // already runs in its own cwd regardless.
         let cwd = self.state.cur_real_dir().to_path_buf();
-        let label = task.title.clone();
+        let label = crate::pane::tabs::task_name(&task.title);
         let wake = self.make_pane_wake();
         // Clear the task's reader-thread sink wake BEFORE `adopt_on` installs the
         // parser-worker PaneWake — the reader is shared, so a leftover sink
@@ -559,6 +559,13 @@ impl App {
         if tabs.active().starting() {
             self.state
                 .flash_error("this tab is still starting; :pane-to-task once it runs");
+            return;
+        }
+        // A task holds nothing for its program.
+        if tabs.active().holds_input() && !tabs.active().is_closed() {
+            self.state.flash_error(
+                "this tab holds what you typed until its program takes it; :pane-to-task then",
+            );
             return;
         }
         // A task is this machine's, in the tab and in a save.

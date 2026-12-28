@@ -7,7 +7,7 @@
 //! instead.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, tabs, type_into};
@@ -21,6 +21,7 @@ use crate::state::sessions::{Manifest, SavedProgramState};
 mod ssh_host;
 use ssh_host::SshHost;
 
+mod checker;
 mod copies;
 mod dropped;
 mod joined;
@@ -29,6 +30,7 @@ mod moved_on;
 mod no_record;
 mod prompts;
 mod refused;
+mod reopened;
 mod stall;
 mod typing;
 mod unread;
@@ -72,6 +74,12 @@ struct Scene {
 
 impl Scene {
     fn new(name: &'static str) -> Option<Self> {
+        static NAMES: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+        let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        let another = names.contains(&name);
+        names.push(name);
+        drop(names);
+        assert!(!another, "two tests name their host {name}");
         let ssh = SshHost::start()?;
         Some(Self {
             ssh,

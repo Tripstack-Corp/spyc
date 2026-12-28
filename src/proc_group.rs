@@ -98,6 +98,16 @@ pub fn any_stopped(pgid: u32) -> bool {
     group_pids(pgid).into_iter().any(stopped)
 }
 
+/// Whether each process in group `pgid` is stopped by a signal, or has ended.
+pub fn has_stopped_group(pgid: u32) -> bool {
+    group_pids(pgid).into_iter().all(has_stopped)
+}
+
+/// Whether `pid` is stopped by a signal, or has ended.
+pub fn has_stopped(pid: u32) -> bool {
+    stopped(pid) || !alive(pid)
+}
+
 /// `T` in `/proc/<pid>/stat`: stopped by a signal. A debugger's stop is `t`.
 #[cfg(target_os = "linux")]
 fn stopped(pid: u32) -> bool {
@@ -465,6 +475,20 @@ fn boot_time() -> u64 {
     read_boot_time()
 }
 
+/// Whether a process's start, as [`start_of`] reads it, and a time that process
+/// noted itself as it started are by one clock.
+pub fn starts_hold() -> bool {
+    clock_unmoved(boot_time(), read_boot_time())
+}
+
+/// Whether the clock is as it was when the boot's start was `kept`: that start
+/// reads the same `now`. Starts on Linux are counted from the kept one, so once
+/// the clock was set back or forward each is as much later or earlier than what
+/// its process noted. 0 is unread.
+const fn clock_unmoved(kept: u64, now: u64) -> bool {
+    kept != 0 && kept == now
+}
+
 /// When the machine booted, as `sysinfo` reads it now, 0 when unread:
 /// Linux's `btime` (read only to keep the boot's start) and macOS's
 /// `kern.boottime`, each of which a clock step moves by the step; a test's
@@ -676,14 +700,46 @@ fn group_pids(pgid: u32) -> Vec<u32> {
 /// state, ppid, then the group.
 #[cfg(target_os = "linux")]
 fn stat_group(pid: u32) -> Option<u32> {
+    stat_field(pid, 2)
+}
+
+/// The number in field `n` after the `comm` in `/proc/<pid>/stat`.
+#[cfg(target_os = "linux")]
+fn stat_field(pid: u32, n: usize) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = &stat[stat.rfind(')')? + 1..];
-    rest.split_whitespace().nth(2)?.parse().ok()
+    rest.split_whitespace().nth(n)?.parse().ok()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn group_pids(_pgid: u32) -> Vec<u32> {
     Vec::new()
+}
+
+/// The processes whose parent is `parent`, and whose group is spyc's.
+pub fn children_in_spycs_group(parent: u32) -> Vec<u32> {
+    let group = rustix::process::getpgrp().as_raw_nonzero().get();
+    let mut children = group_pids(group.unsigned_abs());
+    children.retain(|pid| parent_of(*pid) == Some(parent));
+    children
+}
+
+#[cfg(target_os = "macos")]
+fn parent_of(pid: u32) -> Option<u32> {
+    let pid = i32::try_from(pid).ok()?;
+    let info = libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0);
+    Some(info.ok()?.pbi_ppid)
+}
+
+/// The parent is the field before the group ([`stat_group`]).
+#[cfg(target_os = "linux")]
+fn parent_of(pid: u32) -> Option<u32> {
+    stat_field(pid, 1)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn parent_of(_pid: u32) -> Option<u32> {
+    None
 }
 
 /// Every process in session `sid`, as its leader's pid. A session read as 0
@@ -999,6 +1055,30 @@ mod tests {
                 left.named().is_empty(),
                 "once the program's pid reads gone, {what} is named: {left:?}"
             );
+        }
+    }
+
+    /// A start and the time its process noted are by one clock only while the
+    /// boot's kept start is the one read now, to the second.
+    #[test]
+    fn starts_hold_only_while_the_clock_is_as_it_was() {
+        use super::clock_unmoved;
+        assert!(clock_unmoved(1_000, 1_000));
+        for now in [999, 1_001, 0] {
+            assert!(!clock_unmoved(1_000, now), "set to {now}");
+        }
+        assert!(!clock_unmoved(0, 0), "neither is known");
+    }
+
+    /// The same as asked on Linux, of the boot's kept start.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clock_step_parts_starts_from_what_a_process_notes() {
+        for step in [0, -1, 1, 3_600, 0] {
+            super::CLOCK_STEP.set(step);
+            let hold = super::starts_hold();
+            super::CLOCK_STEP.set(0);
+            assert_eq!(hold, step == 0, "a step of {step} s");
         }
     }
 

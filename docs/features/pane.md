@@ -149,6 +149,12 @@ since the shell would run it at once. A paste with no line end goes at once. spy
 that isn't a shell, such as `cat`, gets its paste at once. So does one that spyc doesn't
 know as a shell.
 
+**A long line** (1,000 bytes on macOS, 4,000 on Linux) is held as well while the shell
+reads its startup files, though it has no line end. The terminal would cut it there and
+lose the Enter after it. It goes in once the shell is at its prompt. `dash` never reads
+any other way, so there it waits for `^a >`. Any other program that reads whole lines, such
+as `cat`, gets it at once, and spyc says that the terminal may have cut it.
+
 **When the lines go in by themselves:** once the shell asks for paste marks, and they go
 in marked.
 
@@ -479,7 +485,8 @@ spyc skips the text you are typing to Claude, Codex or Antigravity and the statu
 under it. For Codex and Antigravity it also skips a question about approval that is on
 the screen.
 
-A relative path is looked for in these places, in this order:
+A path that starts with `~/` is looked for in your home folder. A relative path is looked
+for in these places, in this order:
 
 1. the tab's directory
 2. the root of its worktree, since `cargo` run in `src/` prints paths from the root
@@ -725,8 +732,16 @@ spyc says so, and the move works once the program runs. A tab that you make a ba
 task keeps its jar.
 
 What you type or paste into a tab that is still starting, such as right after the `y` of
-`^a R`, reaches no program. The status line says so, and says it again once the tab has
-started.
+`^a R`, is held and goes to its program once that is ready. The tab reads `[input held]`
+meanwhile.
+
+- `^c` drops what you had typed there and goes on to the program. A shell still in its
+  startup files stops them there, so what comes after in them isn't set.
+- Lines that you paste follow [the rule for a shell](#paste-lines-into-a-shell): one that
+  never asks for paste marks gets them only by `^a >`.
+- If the program doesn't start, or you close or restart the tab first, none of it is sent
+  and spyc says how much it was.
+- A tab holds up to 1 MiB, and says so when that is reached.
 
 When one spyc hands its tabs to another, by `^d`, `:upgrade`, `:detach` or `:attach`,
 only `^a R` starts a tab whose program has ended.

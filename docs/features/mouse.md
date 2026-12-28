@@ -140,8 +140,10 @@ right-click them.
   column `b`.
 - **The agent strip,** on under an agent's pane unless you turned it off: the
   `agent strip` menu. You can hide the strip (`:agent hud off`), show two rows
-  or four and see where each figure comes from. The size you have now isn't in
-  the menu. The keyboard stays where it was.
+  or four and see where each figure comes from. The size in force is marked. In a
+  small pane you may see fewer rows than that, as the strip leaves the agent room
+  until you name a size. Choose the marked one to do so. The keyboard stays where
+  it was.
 - **An open pager:** a menu with the pager's title. See [below](#in-a-pager).
 - **A part of the status bar:** see [below](#on-the-status-bar).
 - **Anywhere else** opens the leader menu, as `Space` does in the file list.

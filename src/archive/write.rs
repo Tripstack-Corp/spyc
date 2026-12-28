@@ -30,7 +30,7 @@ use super::index::{
     ArchiveEntryKind, ArchiveIndex, IndexEntry, Locator, inner_of_staged, normalize,
 };
 use super::journal::{RepackStep, StepSource};
-use super::read::print::Stat;
+use super::read::print::{Changed, Origin, Stat};
 use super::scan::IndexFacts;
 use super::zip_parts::{NewZip, Renamed, ZipParts};
 use super::{ArchiveFormat, dates, gzip, read, tar_parts};
@@ -65,8 +65,39 @@ pub struct RepackReport {
     pub sums: Sums,
 }
 
-/// What a write refused for an archive another program changed says to do.
-const CHANGED: &str = "copy your changed files out of it, `:archive unmount` it, and open it again";
+/// What a write refused for an archive another program changed says to do. It comes
+/// before the reason, since the message row is clipped.
+const CHANGED: &str = "copy your changed files out, `:archive unmount` it, open it again";
+
+/// The same for one that isn't at its path any more.
+const MOVED: &str = "copy your changed files out, `:archive unmount` it, open the one you have now";
+
+/// Whether each of the archives `within` is where it was read, and the one read.
+///
+/// A write of one inside them goes into the outer one's staging tree, and from there
+/// into no file the user has when that one has gone or is another.
+pub fn each_is_there(within: Vec<Origin>) -> Result<()> {
+    for mut outer in within {
+        let Err(e) = outer.is_there() else {
+            continue;
+        };
+        let name = outer.name();
+        if e.is::<Changed>() {
+            bail!("{CHANGED} (another program changed {name}, which it is in, on disk)");
+        }
+        if is_gone(&e) {
+            bail!("{MOVED} ({name}, which it is in, was moved or removed)");
+        }
+        return Err(e.context(format!("reading {name}, which it is in")));
+    }
+    Ok(())
+}
+
+/// Whether `e` is of a file that isn't there.
+fn is_gone(e: &anyhow::Error) -> bool {
+    let found = e.root_cause().downcast_ref::<std::io::Error>();
+    found.is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
 
 /// The archive as a write found it: open, so that every byte comes from one
 /// file, whatever is at its path by then.
@@ -101,7 +132,7 @@ impl Original {
     fn is_still_at(&self, archive: &Path, index: &ArchiveIndex) -> Result<()> {
         let now = || std::fs::metadata(archive).map(|md| Stat::from(&md)).ok();
         let Some(found) = now() else {
-            bail!("another program moved it while spyc was writing it: {CHANGED}");
+            bail!("{CHANGED} (another program moved it while spyc was writing it)");
         };
         if found == self.was {
             return Ok(());
@@ -114,7 +145,7 @@ impl Original {
         #[cfg(test)]
         LOOKED.with(|run| run.take().map(|run| run()));
         if !chmod || again.is_as_read(index).is_err() || now() != Some(again.was) {
-            bail!("another program changed it on disk while spyc was writing it: {CHANGED}");
+            bail!("{CHANGED} (another program changed it on disk while spyc was writing it)");
         }
         Ok(())
     }
@@ -136,7 +167,7 @@ fn same_print(now: &[u8], index: &ArchiveIndex) -> Result<()> {
 }
 
 fn changed_since() -> anyhow::Error {
-    anyhow!("another program changed it on disk since spyc opened it: {CHANGED}")
+    anyhow!("{CHANGED} (another program changed it on disk since spyc opened it)")
 }
 
 /// Write `steps` over the archive's [`ArchiveIndex::source`] file.
@@ -175,7 +206,13 @@ pub fn repack(
         );
     }
 
-    let original = Original::opened(archive)?;
+    let original = Original::opened(archive).map_err(|e| {
+        if is_gone(&e) {
+            anyhow::anyhow!("{MOVED} (it was moved or removed)")
+        } else {
+            e
+        }
+    })?;
     // The temp file lives in the archive's own directory so the final rename
     // stays on one filesystem, where it is atomic.
     let tmp = tempfile::NamedTempFile::new_in(parent)
@@ -335,6 +372,9 @@ fn refill_staging(
     Ok(())
 }
 
+/// The most bytes of a changed member that a zip's write makes in memory.
+const SMALL: u64 = 1 << 20;
+
 fn write_zip(
     index: &ArchiveIndex,
     original: &File,
@@ -367,11 +407,6 @@ fn write_zip(
         .with_context(|| format!("writing {}", dest.display()))?;
     let mut zip = NewZip::new(out_file);
     let mut sums = Sums::new();
-    let mut add_staged = |zip: &mut _, step: &RepackStep, rel: &Path, name: &str, mode| {
-        let sum = write_from_staging_zip(zip, &staging_root.join(rel), name, mode)?;
-        sums.insert(step.out.clone(), sum);
-        anyhow::Ok(())
-    };
     for (pos, member) in members {
         let Some((entry, step)) = member else {
             zip.carry(original, &parts, pos, None)?;
@@ -379,7 +414,20 @@ fn write_zip(
         };
         if let StepSource::Staging { rel, mode } = &step.source {
             let name = tar_parts::named_like(src.by_index_raw(pos)?.name_raw(), &step.out);
-            zip = zip.with_new(|zip| add_staged(zip, step, rel, &name, *mode))?;
+            let staged = staging_root.join(rel);
+            let mut sum = Vec::new();
+            if private::look(&staged).is_ok_and(|md| md.len() <= SMALL) {
+                zip.add_small(|zip| {
+                    sum = write_from_staging_zip(zip, &staged, &name, *mode)?;
+                    Ok(())
+                })?;
+            } else {
+                zip = zip.with_new(|zip| {
+                    sum = write_from_staging_zip(zip, &staged, &name, *mode)?;
+                    Ok(())
+                })?;
+            }
+            sums.insert(step.out.clone(), sum);
             continue;
         }
         let renamed = if step.out == entry.inner {
@@ -397,9 +445,12 @@ fn write_zip(
     }
     if !new.is_empty() {
         zip = zip.with_new(|zip| {
-            (new.into_iter()).try_for_each(|(step, rel, mode)| {
-                add_staged(zip, step, rel, &new_name(index, &step.out), mode)
-            })
+            for (step, rel, mode) in new {
+                let name = new_name(index, &step.out);
+                let sum = write_from_staging_zip(zip, &staging_root.join(rel), &name, mode)?;
+                sums.insert(step.out.clone(), sum);
+            }
+            Ok(())
         })?;
     }
     zip.finish(src.comment(), &parts)?;

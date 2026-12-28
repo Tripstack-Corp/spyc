@@ -5,6 +5,7 @@ use super::super::super::{jar_paste, jar_signals, projects_open};
 use super::super::*;
 use super::moves::Move::{self, *};
 use super::world::{Kind, Owed, Typed, World, entry_slot, roll, wait};
+use crate::app::detach::SavedReleased;
 use crate::handover_fault::Point;
 use crate::mcp_cmd::{McpResponse, ReleaseAnswer};
 use crate::pane::tabs::PendingResumeSend;
@@ -76,6 +77,7 @@ impl World {
                 self.held = true;
             }
             Release => self.release(),
+            LateStart => self.next_start_is_late(),
             Lapse => self.lapse(),
             SpycKilled => self.killed_and_restored(),
             JarKilled => self.jar_killed(),
@@ -136,8 +138,8 @@ impl World {
             self.line(&word)
         };
         let slot = &mut self.slots[front.slot];
-        // Keys typed at a tab that starts are dropped (`pane_starts`), but for
-        // one this spyc had and takes back, which are held for it.
+        // Held for the program that starts, if one does; for one this spyc had
+        // and takes back, it is there to read them.
         let start = slot.starts().len();
         let starts = front.starting && (!slot.landed || slot.may > start || slot.runs().is_none());
         slot.typed.push(Typed {
@@ -148,6 +150,7 @@ impl World {
                 Owed::Read
             },
             start,
+            on_its_way: true,
         });
     }
 
@@ -175,12 +178,14 @@ impl World {
             word,
             owed: Owed::Read,
             start: slot.starts().len(),
+            on_its_way: true,
         });
     }
 
     fn exits(&mut self) {
         let slot = self.front().expect("a tab").slot;
         let pid = self.slots[slot].runs().expect("it runs");
+        self.other_input = true;
         if !self.line("exit") {
             wait(
                 "the program to read `exit`, or its terminal to close",
@@ -200,7 +205,9 @@ impl World {
         if !matches!(app.state.mode, Mode::Prompting(_)) {
             return false;
         }
-        // The pager a finished task is read in keeps its keys.
+        // A task in front has the keys till `^z`, and the pager a finished one
+        // is read in keeps them.
+        app.background_capture();
         app.clear_pager();
         // Read once a frame has shown the question.
         let read = app.runtime.inputs_read.load(Ordering::SeqCst);
@@ -266,12 +273,16 @@ impl World {
     }
 
     /// Slot `n`'s jar was killed: its program has the hangup, and runs on if it
-    /// ignores that.
+    /// ignores that. macOS wakes no stopped program for it, so one runs on there
+    /// until it is continued or killed.
     fn outlives_its_jar(&mut self, n: usize) {
         let slot = &mut self.slots[n];
         let Some(pid) = slot.runs() else { return };
         if slot.kind == Kind::Stubborn {
             slot.outlived = Some(pid);
+        } else if cfg!(target_os = "macos") && stopped(Pid::from_raw(pid).unwrap()) {
+            slot.outlived = Some(pid);
+            self.slept_on += 1;
         } else {
             wait("the hangup to end the program", || !runs(pid));
         }
@@ -284,6 +295,7 @@ impl World {
 
     fn resume_typed(&mut self) {
         let n = self.front().expect("a tab").slot;
+        self.other_input = true;
         while let Some(
             PendingResumeSend::Text { after, .. } | PendingResumeSend::Enter { after, .. },
         ) = &jar_start::tabs(self.app())
@@ -441,8 +453,18 @@ impl World {
         app.see_closes_out("detach");
         let saved = app.save_released(Point::DetachSaved).unwrap();
         app.runtime.released = true;
-        app.release_jars(saved, Point::DetachReleased);
-        self.handed_over();
+        self.lets_jars_go(saved, Point::DetachReleased);
+    }
+
+    /// Let the jars go to the next spyc, which takes them: with what spyc says as
+    /// it leaves.
+    fn lets_jars_go(&mut self, saved: SavedReleased, point: Point) {
+        let app = self.app();
+        let before = app.state.events.len();
+        app.release_jars(saved, point);
+        let events = app.state.events.iter().skip(before);
+        let said = events.map(|e| e.text.clone()).collect();
+        self.handed_over(said);
     }
 
     fn upgrade(&mut self) {
@@ -463,8 +485,18 @@ impl World {
             return self.lets_go();
         };
         app.see_closes_out("upgrade");
-        app.release_jars(handover.saved, Point::UpgradeReleased);
-        self.handed_over();
+        self.lets_jars_go(handover.saved, Point::UpgradeReleased);
+    }
+
+    fn next_start_is_late(&mut self) {
+        let tab = jar_start::tabs(self.app()).active_info().id.clone();
+        let (late, held) = std::sync::mpsc::channel::<()>();
+        let waits = Box::new(move || {
+            let _ = held.recv();
+        });
+        let before = &crate::app::pane_starts::BEFORE_LAUNCH;
+        before.lock().unwrap().push((tab, waits));
+        self.late = Some(late);
     }
 
     fn detach_tab(&mut self) {

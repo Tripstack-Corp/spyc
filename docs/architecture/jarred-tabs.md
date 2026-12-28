@@ -582,11 +582,9 @@ worker makes a jar's `Spec`, which is what makes a launch wait on a jar, and
 `only_a_worker_asks_for_a_tabs_jar` holds every module outside `src/pane` to
 that.
 
-- **What's typed into a starting tab is dropped, and said to be.** No program
-  runs to read it, and keys held back would reach a program that has since drawn
-  a prompt they weren't typed for. The status line says so as they are typed and
-  once the tab has started, over what the start itself says (#2635,
-  `Pane::note_dropped`).
+- **What's typed into a starting tab is held for its program**, and goes to
+  the pane that lands for that very start or to nobody
+  ([Tab states](tab-states.md#what-is-so-by-choice)).
 - **A tab that never started says why.** Its stand-in ends `[not started]`
   with the error on its screen, and `^a R` starts it again, unless the tab had
   a program whose end wasn't seen (`jar-never-twice`).
@@ -596,7 +594,10 @@ that.
 - **A restore's `/resume` waits for the pane.** Whether the program was taken
   back is known only when the pane lands: one another spyc left gets none; one
   started afresh, or one this spyc had and took back, gets it once its banner
-  settles.
+  settles. An `:upgrade` in place waits for that too, from when the tab's earlier
+  program is known to have ended, its jar still going
+  (`Watch::waits_for_its_jar`, #2763). A Claude not known yet to start again is
+  named instead, with the `/resume` to type if it does.
 - **A tab whose jar ended its lease is taken back** (S2b, decision G). A spyc
   stopped past the jar's deadline finds its connection ended with the jar
   still holding the program; the tab stays `[detached]` on a stand-in while

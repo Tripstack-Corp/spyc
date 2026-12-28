@@ -348,7 +348,7 @@
 #                                desktop notification can leave the machine, so
 #                                only your own config files may turn it on.
 #   suppress_focused_tab (default false) stay quiet when the transitioning tab
-#                                is the one you're already watching. Off by
+#                                is the one that has the keyboard. Off by
 #                                default: spyc focus ≠ eyes on the terminal —
 #                                you're usually in another app while it works.
 # An error the agent reports fires every channel, as Blocked does.

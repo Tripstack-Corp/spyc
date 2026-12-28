@@ -116,6 +116,10 @@ impl super::super::App {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return Vec::new();
         };
+        // Nobody pressed these keys, so none is held for a program to come.
+        if tabs.active().would_hold_a_key() {
+            return Vec::new();
+        }
         let profile = tabs.active_info().agent();
         if let Some(marker) = profile.transcript_open_marker() {
             let dir: i8 = if delta < 0 { -1 } else { 1 };

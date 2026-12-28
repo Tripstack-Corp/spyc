@@ -274,7 +274,6 @@ impl PagerView {
             }
             if fold.folded.len() != folds {
                 self.reapply_folds(Some(h), self.height_or_a_guess());
-                self.find_matches_again();
             }
         }
         self.show_section(h);
@@ -295,8 +294,8 @@ impl PagerView {
     /// heading back under the top of the viewport.
     ///
     /// Everything that indexes `lines` is rebuilt in the same pass — the kept-line
-    /// map, the mermaid ranges, and the scroll. Doing any of them lazily is how a
-    /// fold would leave the diagram hit-test pointing at the wrong rows.
+    /// map, the mermaid ranges, the search's hits and the scroll. Doing any of them
+    /// lazily is how a fold would leave the diagram hit-test pointing at the wrong rows.
     fn reapply_folds(&mut self, anchor: Option<usize>, viewport: u16) {
         let Some(fold) = self.md_fold.as_ref() else {
             return;
@@ -333,6 +332,13 @@ impl PagerView {
         if let Some(fold) = self.md_fold.as_mut() {
             fold.place = None;
         }
+        (self.visual, self.placement) = (None, None);
+        self.find_matches_among_folds(self.is_folded());
+    }
+
+    /// Whether a section is folded away.
+    fn is_folded(&self) -> bool {
+        (self.md_fold.as_ref()).is_some_and(|fold| !fold.folded.is_empty())
     }
 
     /// The markdown and the columns to lay it out for, when the view as last
@@ -420,7 +426,7 @@ impl PagerView {
         if let Some(fold) = self.md_fold.as_mut() {
             fold.place = Some((place, top));
         }
-        self.find_matches_again();
+        self.find_matches_among_folds(self.is_folded());
         self.stay_on_hit(hit);
         true
     }

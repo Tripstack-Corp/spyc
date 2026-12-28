@@ -71,6 +71,8 @@ pub(super) struct WhoAsked {
     marks_of: Option<u32>,
     /// The tab's own program is a shell that runs here.
     a_shell: bool,
+    /// How often that had asked as a line typed ahead of it was last sent.
+    typed_at: Option<u32>,
 }
 
 impl WhoAsked {
@@ -191,6 +193,29 @@ impl WhoAsked {
         } else if group.is_none_or(|group| group == seen.group) {
             seen.lines = seen.lines.saturating_add(lines);
         }
+    }
+
+    /// A line typed as the tab started was sent just now, at a prompt of the
+    /// tab's own shell.
+    pub(super) fn sent_a_line_ahead(&mut self) {
+        if self.a_shell && self.pile.len() == 1 && self.pile[0].asks > 0 {
+            self.typed_at = Some(self.pile[0].asks);
+        }
+    }
+
+    /// Whether the tab's own shell is still to read or run that line: lines that
+    /// wait are for the prompt after it.
+    pub(super) fn runs_a_line(&self) -> bool {
+        let own = self.pile.first();
+        self.typed_at
+            .is_some_and(|asks| own.is_some_and(|own| own.asks <= asks))
+    }
+
+    /// Whether the tab's own shell has yet to be at a prompt, so far as is known:
+    /// it never asked, and nobody has typed it a line. What is in front is then
+    /// its startup files'.
+    pub(super) fn shell_still_starts(&self) -> bool {
+        self.a_shell && (self.pile.first()).is_none_or(|own| own.asks == 0 && own.lines == 0)
     }
 
     /// Whether the group in front is let in with the marks off.

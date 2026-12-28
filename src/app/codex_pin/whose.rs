@@ -8,12 +8,14 @@
 //! `/new`, and makes the file at the first prompt.
 //!
 //! A codex that is in a conversation is taken to stay there: spyc sees a
-//! `/new`, or another `/resume`, only through codex's hooks. One that no tab
-//! of this spyc runs, in a terminal or another spyc, leaves nothing here to
-//! know it by: what it writes looks like the only waiting tab's.
+//! `/new`, or another `/resume`, only through codex's hooks. One in another
+//! spyc's tab is known by that session's save ([`super::elsewhere`]). One in a
+//! terminal leaves nothing here to know it by: what it writes looks like the
+//! only waiting tab's.
 
 use std::path::PathBuf;
 
+use super::elsewhere::Elsewhere;
 use super::{UnpinnedTab, cwd_eq};
 use crate::pane::{TabEntry, TabInfo};
 use crate::state::codex_transcript::RolloutMeta;
@@ -44,6 +46,15 @@ pub(super) struct CodexRun {
     left: Option<u64>,
     /// When its program was seen to have ended.
     gone: Option<u64>,
+    /// Whether another spyc's tab has it, or had it last: it was in use until
+    /// it ended, whenever a tab here let go of it.
+    pub(super) moved: bool,
+}
+
+/// Whether `command` tells codex which directory to work in.
+pub(super) fn told_a_directory(command: &str) -> bool {
+    let told = |word: &str| word.starts_with("-C") || word.starts_with("--cd");
+    command.split_whitespace().any(told)
 }
 
 impl CodexRun {
@@ -60,6 +71,7 @@ impl CodexRun {
             guessed: None,
             left: None,
             gone: None,
+            moved: false,
         }
     }
 
@@ -67,15 +79,65 @@ impl CodexRun {
         let info = &entry.info;
         let cwd = std::fs::canonicalize(&info.cwd).unwrap_or_else(|_| info.cwd.clone());
         let own = info.launched_agent().kind() == AgentKind::Codex && !info.wraps_agent();
-        let told = |word: &str| word.starts_with("-C") || word.starts_with("--cd");
         Self {
-            anywhere: !own || info.command.split_whitespace().any(told),
+            anywhere: !own || told_a_directory(&info.command),
             ..Self::new(
                 &info.id,
                 info.agent_epoch_secs(),
                 cwd.to_string_lossy().into_owned(),
             )
         }
+    }
+
+    /// `codex` in another spyc's tab. When it started isn't known where its
+    /// program can't be looked for, and then only its conversation counts; nor
+    /// where starts don't hold, and then it may have been there all along.
+    pub(super) fn elsewhere(codex: &Elsewhere, starts_hold: bool) -> Self {
+        let from = match codex.program {
+            Some(program) if starts_hold => program.started,
+            Some(_) => 0,
+            None => u64::MAX,
+        };
+        let mut run = Self {
+            anywhere: codex.anywhere,
+            process: codex.program,
+            moved: true,
+            ..Self::new(&codex.pane, from, codex.cwd.clone())
+        };
+        run.is_saved_as(codex);
+        run
+    }
+
+    /// Take in what its session's save says of it now.
+    pub(super) fn is_saved_as(&mut self, codex: &Elsewhere) {
+        if let Some(id) = &codex.conversation {
+            self.is_in(id);
+        }
+        if codex.home.is_some() {
+            self.home.clone_from(&codex.home);
+        }
+    }
+
+    pub(super) const fn started(&self) -> u64 {
+        self.from
+    }
+
+    /// Whether a tab here has it.
+    pub(super) const fn open(&self) -> bool {
+        self.left.is_none()
+    }
+
+    pub(super) const fn process(&self) -> Option<JarProcess> {
+        self.process
+    }
+
+    /// This one, back in a tab here, is the codex `before` was: what that one
+    /// was in, it was.
+    pub(super) fn was(&mut self, before: Self) {
+        let mut had = before.had;
+        had.retain(|id| !self.had.contains(id));
+        had.append(&mut self.had);
+        self.had = had;
     }
 
     pub(super) fn is(&self, info: &TabInfo) -> bool {
@@ -172,11 +234,14 @@ impl CodexRun {
         };
         Seen {
             tab,
+            elsewhere: false,
             cwd: self.cwd.clone(),
             anywhere: self.anywhere,
             start: self.start,
             from: self.from,
-            left: self.gone.and(self.left),
+            left: self
+                .gone
+                .and(if self.moved { self.gone } else { self.left }),
             gone: self.gone,
             known: self.had.iter().filter_map(begun).min(),
             had: self.had.clone(),
@@ -189,6 +254,8 @@ impl CodexRun {
 #[derive(Debug, Clone)]
 pub(super) struct Seen {
     pub tab: Option<usize>,
+    /// Whether another spyc's tab has it.
+    pub elsewhere: bool,
     pub cwd: String,
     pub anywhere: bool,
     /// When its tab started, and when its program did.
@@ -207,6 +274,13 @@ pub(super) struct Seen {
 }
 
 impl Seen {
+    /// Whether it noted the start of a conversation begun at `at` as its
+    /// program started.
+    fn notes_as_it_starts(&self, at: u64) -> bool {
+        let after = at.checked_sub(self.from);
+        after.is_some_and(|after| after <= NOTES_WITHIN)
+    }
+
     fn works_in(&self, cwd: &str) -> bool {
         self.anywhere || cwd_eq(cwd, &self.cwd)
     }
@@ -241,6 +315,8 @@ struct Matching<'a> {
     seen: Vec<Seen>,
     /// The files that may be an unpinned tab's.
     files: Vec<&'a RolloutMeta>,
+    /// Whether a program's start and what codex noted then are by one clock.
+    starts_hold: bool,
 }
 
 /// The one item of `all`, if there is just one.
@@ -258,46 +334,80 @@ impl Matching<'_> {
     /// The conversations in `cwd` last written after `start` by nobody known.
     fn written_since(&self, cwd: &str, start: u64) -> impl Iterator<Item = &RolloutMeta> {
         let on = move |r: &&RolloutMeta| {
-            cwd_eq(&r.cwd, cwd) && start < r.mtime_secs && !self.seen.iter().any(|s| s.holds(r))
+            let held = || self.begun_elsewhere(r) || self.seen.iter().any(|s| s.holds(r));
+            cwd_eq(&r.cwd, cwd) && start < r.mtime_secs && !held()
         };
         self.files.iter().copied().filter(on)
     }
 
-    /// The one codex `can` holds for in `r`'s directory, if that is its own and
-    /// spyc doesn't know its conversation.
+    /// The one codex of this spyc's `can` holds for in `r`'s directory, if that
+    /// is its own and spyc doesn't know its conversation.
     fn only_one(&self, r: &RolloutMeta, can: impl Fn(&Seen) -> bool) -> Option<usize> {
-        let could = |(_, seen): &(usize, &Seen)| seen.works_in(&r.cwd) && can(seen);
+        let could =
+            |(_, seen): &(usize, &Seen)| !seen.elsewhere && seen.works_in(&r.cwd) && can(seen);
         let (index, one) = only(self.seen.iter().enumerate().filter(could))?;
         (one.known.is_none() && cwd_eq(&r.cwd, &one.cwd)).then_some(index)
     }
 
+    /// Whether `can` holds for a codex elsewhere, so `r` may be that one's as
+    /// well as `index`'s. Asked only of a tab taken back from its jar, which
+    /// may have been beside that one: spyc makes that case itself, by a
+    /// `:detach`. A tab opened here is taken to be the one in use here.
+    fn may_be_elsewheres(
+        &self,
+        index: usize,
+        r: &RolloutMeta,
+        can: impl Fn(&Seen) -> bool,
+    ) -> bool {
+        let one = &self.seen[index];
+        let could = |seen: &Seen| seen.elsewhere && seen.works_in(&r.cwd) && can(seen);
+        one.from < one.start && self.seen.iter().any(could)
+    }
+
+    /// Whether `r` was begun as a codex elsewhere started that isn't known in
+    /// another begun then: its spyc may not have saved so, or saved only where
+    /// it went after.
+    fn begun_elsewhere(&self, r: &RolloutMeta) -> bool {
+        let began = |seen: &Seen| {
+            let known = seen.known.is_some_and(|at| seen.notes_as_it_starts(at));
+            seen.elsewhere
+                && !known
+                && seen.works_in(&r.cwd)
+                && seen.notes_as_it_starts(r.started_secs)
+        };
+        self.starts_hold && self.seen.iter().any(began)
+    }
+
     /// The codex that began `r`, one that has gone since among them.
     fn began(&self, r: &RolloutMeta) -> Option<usize> {
-        let index = self.only_one(r, |seen| seen.can_begin(r.started_secs))?;
+        let can = |seen: &Seen| seen.can_begin(r.started_secs);
+        let index = self.only_one(r, can)?;
         let one = &self.seen[index];
+        let as_it_started = self.began_as_it_started(index, r);
+        if !as_it_started && self.may_be_elsewheres(index, r, can) {
+            return None;
+        }
         let since = if one.start <= r.started_secs {
             one.start
         } else {
-            self.began_as_it_started(index, r).then_some(one.from)?
+            as_it_started.then_some(one.from)?
         };
         // It may be in an older one, by codex's `/resume`.
         let older = |n: &RolloutMeta| n.started_secs < since;
         let nothing_else = !self.written_since(&one.cwd, one.start).any(older);
-        (nothing_else && !self.known(r)).then_some(index)
+        (nothing_else && !self.known(r) && !self.begun_elsewhere(r)).then_some(index)
     }
 
     /// Whether the codex `index`, taken back since, noted the start of `r` as
     /// its program started, and made the file here. One made before may be
     /// anybody's, for which codexes ran then isn't known. No other known now may
-    /// have started in those seconds.
+    /// have started in those seconds, and a clock set since says nothing.
     fn began_as_it_started(&self, index: usize, r: &RolloutMeta) -> bool {
-        let as_it_started = |one: &Seen| {
-            let after = r.started_secs.checked_sub(one.from);
-            after.is_some_and(|after| after <= NOTES_WITHIN)
-        };
+        let as_it_started = |one: &Seen| one.notes_as_it_starts(r.started_secs);
         let mut others = self.seen.iter().enumerate().filter(|(at, _)| *at != index);
         let one = &self.seen[index];
-        as_it_started(one)
+        self.starts_hold
+            && as_it_started(one)
             && r.made_secs.is_some_and(|made| one.start < made)
             && !others.any(|(_, other)| other.works_in(&r.cwd) && as_it_started(other))
     }
@@ -305,7 +415,11 @@ impl Matching<'_> {
     /// The codex that last wrote `r`, whoever began it, where that is the only
     /// one it can have gone on in and none was begun meanwhile.
     fn went_on(&self, r: &RolloutMeta) -> Option<usize> {
-        let alone = |r: &RolloutMeta| self.only_one(r, |seen| seen.can_write(r.mtime_secs));
+        let alone = |r: &RolloutMeta| {
+            let can = |seen: &Seen| seen.can_write(r.mtime_secs);
+            let index = self.only_one(r, can)?;
+            (!self.may_be_elsewheres(index, r, can)).then_some(index)
+        };
         let index = alone(r)?;
         let tab = self.tab(index)?;
         let since = tab.spawn..=r.mtime_secs;
@@ -327,7 +441,8 @@ impl Matching<'_> {
 
 /// The conversation of each tab of `unpinned` that one can be named for, as
 /// `(tab index, uuid)`. `seen` is every codex this spyc has had that may be in
-/// the snapshot's home.
+/// the snapshot's home, and those in other spycs' tabs. `starts_hold` is
+/// whether a program's start is counted by the clock codex notes its own by.
 ///
 /// The files' times are gone through in order, so a late look comes to what one
 /// after each would have, or to less. A person can begin several in a tab: the
@@ -336,6 +451,7 @@ pub(super) fn assign_codex_sessions(
     unpinned: &[UnpinnedTab],
     seen: &[Seen],
     snapshot: &[RolloutMeta],
+    starts_hold: bool,
 ) -> Vec<(usize, String)> {
     let since = seen.iter().map(|seen| seen.from).min();
     let files = snapshot.iter().filter(|r| {
@@ -346,6 +462,7 @@ pub(super) fn assign_codex_sessions(
         unpinned,
         seen: seen.to_vec(),
         files: files.collect(),
+        starts_hold,
     };
     let mut times: Vec<(u64, bool, &RolloutMeta)> = (matching.files.iter())
         .flat_map(|r| [(r.started_secs, false, *r), (r.mtime_secs, true, *r)])

@@ -19,6 +19,7 @@ pub mod binaries;
 pub mod bootstrap;
 mod control;
 pub mod far_jar;
+mod given_up;
 pub mod own_session;
 pub mod ssh;
 pub mod target;

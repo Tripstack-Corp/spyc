@@ -23,6 +23,7 @@ mod coexistence;
 mod control;
 mod discovery;
 mod git_diff_base;
+mod git_roots;
 mod handed_back;
 mod held_calls;
 mod later_server;
@@ -32,6 +33,7 @@ mod private_state;
 mod search_lines;
 mod slow_replies;
 mod status_events;
+mod wrong_arguments;
 
 fn make_request(id: u64, method: &str, params: Value) -> String {
     let body = json!({

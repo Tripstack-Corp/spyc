@@ -8,7 +8,7 @@
 //!   - `path/to/file.rs`
 //!   - `path/to/file.rs:42`         (path:line)
 //!   - `path/to/file.rs:42:5`       (path:line:col — col ignored)
-//!   - `./relative/path`
+//!   - `./relative/path`, `~/path`
 //!   - Paths inside backticks, quotes, or after common prefixes
 //!     (Reading, Editing, Created, →, etc.)
 //!   - A path wrapped onto the next row(s), by the terminal or by the
@@ -238,7 +238,19 @@ fn strip_prefixes(s: &str) -> &str {
 }
 
 /// Strip backticks, quotes, parentheses, trailing punctuation from a token.
+///
+/// One kind can hide the other (`\`src/foo.rs\`,`), so it goes on until
+/// neither is left.
 fn strip_decorations(s: &str) -> &str {
+    let stripped = strip_decorations_once(s);
+    if stripped.len() == s.len() {
+        s
+    } else {
+        strip_decorations(stripped)
+    }
+}
+
+fn strip_decorations_once(s: &str) -> &str {
     let mut s = s;
     // Strip matched wrapping characters.
     for (open, close) in &[('`', '`'), ('"', '"'), ('\'', '\''), ('(', ')'), ('<', '>')] {
@@ -247,9 +259,9 @@ fn strip_decorations(s: &str) -> &str {
         }
     }
     // Strip trailing punctuation that's not part of a path.
-    s = s.trim_end_matches([',', ';', '.', ')', ']', '}', '>', '\'']);
+    s = s.trim_end_matches([',', ';', '.', '?', '!', ')', ']', '}', '>', '\'']);
     // Strip leading punctuation.
-    s = s.trim_start_matches(['(', '[', '{', '<']);
+    s = s.trim_start_matches(['(', '[', '{', '<', '\'']);
     s
 }
 
@@ -262,9 +274,10 @@ fn looks_like_path(s: &str) -> bool {
     // Must contain a slash or a dot (to have an extension).
     // Single words like "error" or "warning" should not match.
     if s.contains('/') {
-        // Reject bare "/" or strings that are just slashes/dots
+        // Reject bare "/" or strings that are just slashes/dots, and the home
+        // folder itself, which prose names as `~/`.
         let meaningful = s.trim_matches('/');
-        return !meaningful.is_empty();
+        return !meaningful.is_empty() && meaningful != "~";
     }
     // Dotfile or file with extension: ".gitignore", "foo.rs", "Cargo.toml"
     if s.contains('.') && !s.starts_with("..") {
@@ -275,14 +288,10 @@ fn looks_like_path(s: &str) -> bool {
     false
 }
 
-/// Resolve a path string against a base directory.
+/// Resolve a path string against a base directory; one from `~` or `/` needs
+/// none.
 fn resolve_path(raw: &str, base: &Path) -> PathBuf {
-    let p = Path::new(raw);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        base.join(p)
-    }
+    base.join(crate::paths::expand_tilde(raw))
 }
 
 #[cfg(test)]
@@ -487,6 +496,21 @@ mod tests {
         assert_eq!(pr.line, Some(55));
     }
 
+    /// A path in backticks or quotes at the end of a clause.
+    #[test]
+    fn extracts_a_quoted_path_before_punctuation() {
+        let tmp = setup_tree();
+        for line in [
+            "see `src/main.rs`, then",
+            "it is in `src/main.rs`.",
+            "(\"src/main.rs\")",
+            "is it 'src/main.rs'?",
+        ] {
+            let found = extract_from_line(line, tmp.path()).map(|r| r.path);
+            assert_eq!(found, Some(tmp.path().join("src/main.rs")), "{line}");
+        }
+    }
+
     #[test]
     fn returns_none_for_no_path() {
         let tmp = setup_tree();
@@ -550,6 +574,37 @@ mod tests {
         let pr = extract_from_line("src/main.rs:3:7: error: expected ';'", tmp.path()).unwrap();
         assert_eq!(pr.path, tmp.path().join("src/main.rs"));
         assert_eq!(pr.line, Some(3));
+    }
+
+    /// Claude names a file outside its folder from `~`.
+    #[test]
+    fn a_path_from_the_home_folder_resolves() {
+        let home = setup_tree();
+        let elsewhere = tempdir().unwrap();
+        crate::envset::set("HOME", home.path().to_str().unwrap());
+        for line in [
+            "⏺ Write(~/src/main.rs)",
+            "  see `~/src/main.rs:7`, please",
+            "~/src/main.rs",
+        ] {
+            let found = extract_from_line(line, elsewhere.path()).map(|r| r.path);
+            assert_eq!(found, Some(home.path().join("src/main.rs")), "{line}");
+        }
+        let split = rows(&["  written to ~/src/", "  main.rs"]);
+        assert_eq!(
+            extract_path_ref(&split, elsewhere.path()).map(|r| r.path),
+            Some(home.path().join("src/main.rs"))
+        );
+    }
+
+    /// `~` and `~/` in prose name no file, and `~user` is somebody else's.
+    #[test]
+    fn a_bare_tilde_is_not_a_path() {
+        let home = setup_tree();
+        crate::envset::set("HOME", home.path().to_str().unwrap());
+        for line in ["a `~/` path", "about ~ 3 files", "~src/main.rs"] {
+            assert_eq!(extract_from_line(line, home.path()), None, "{line}");
+        }
     }
 
     // ── wrapped paths ─────────────────────────────────────────────

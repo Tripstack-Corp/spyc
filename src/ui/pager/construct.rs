@@ -334,7 +334,7 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("l", "toggle line numbers"),
             ("|", "toggle diff layout (unified ⇄ side-by-side)"),
-            ("w", "toggle whitespace markers (·, ↲, $)"),
+            ("w", "toggle whitespace markers (·, ^M, $, → tab)"),
             ("W", "toggle line wrap (default on for content pagers)"),
             (
                 "m",
@@ -497,7 +497,7 @@ pub fn build_scrollback_help(theme: &Theme) -> PagerView {
             "Display",
             &[
                 ("l", "toggle line numbers"),
-                ("w", "toggle whitespace markers (·, ↲, $, → tab)"),
+                ("w", "toggle whitespace markers (·, ^M, $, → tab)"),
                 ("W", "toggle line wrap"),
             ],
         ),

@@ -124,7 +124,7 @@ impl App {
     /// when to submit.
     pub fn send_selection_to_pane(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         if self.refused_while_opening() {
@@ -153,7 +153,7 @@ impl App {
     /// a shell's ^w erases a word).
     pub fn send_prefix_to_pane(&mut self, prefix: PanePrefix) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open (Ctrl-\\ to open one)");
+            self.state.flash_error(super::pane_tabs::NO_PANE);
             return Vec::new();
         }
         vec![Effect::SendToPane {
@@ -501,6 +501,9 @@ impl super::App {
                 Err(e) => refused = Some(e),
             }
         }
+        if sent {
+            self.runtime.copies.turns.overtake();
+        }
         if local {
             // With `both`, what the terminal was sent is on the user's
             // clipboard, so the helper has nothing to add to that.
@@ -508,9 +511,6 @@ impl super::App {
             self.spawn_clipboard_write(says, move |copying, taken| {
                 crate::clipboard::copy(&Arc::new(text), copying, taken)
             });
-        }
-        if sent && !local {
-            self.runtime.copies.turns.overtake();
         }
         match refused {
             _ if sent => Ok(Delivery::Sent),

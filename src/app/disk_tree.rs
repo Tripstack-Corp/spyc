@@ -114,6 +114,7 @@ impl DiskTreeStream {
         }
         drop(tree);
         view.clamp_scroll_auto();
+        view.find_matches_among_folds(true);
     }
 }
 

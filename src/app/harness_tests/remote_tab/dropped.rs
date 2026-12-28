@@ -146,8 +146,8 @@ fn had_only(scene: &Scene, mut app: App, (pid, typed): (i32, PathBuf), had: &[im
     lands_jarred(&mut next);
     type_into(&mut next, b"after\r");
     eventually("the program to have what was typed after", || {
-        // Held until the replay's end is noted, and sent by the loop's next drain.
-        next.drain_pane_output();
+        // Held until the loop has its jar's answer and the replay's end.
+        turn(&mut next);
         lines_in(&typed)
             .last()
             .is_some_and(|l| l.ends_with("after"))
@@ -270,6 +270,39 @@ fn a_key_typed_into_a_dropped_tab_is_said_not_to_go() {
         );
         asked_about(&mut app);
         had_only(scene, app, program, &["before"]);
+    });
+}
+
+/// The link drops before a tab's program has had what was typed as it started:
+/// said and asked about, and nothing goes on waking the loop for it.
+#[test]
+fn what_a_started_tab_holds_as_its_link_drops_is_said() {
+    let Some(scene) = Scene::new("rt-drop-early") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let program = format!(
+            "echo \"$$ $HOME $PWD\" >> {}; exec cat",
+            scene.noted().display()
+        );
+        let effects = app.dispatch_command(&format!("tab @{} {program}", scene.name));
+        assert!(effects.is_empty(), "{effects:?}");
+        // Lines wait until the program asks for marks, which `cat` never does.
+        crate::app::harness_tests::jar_paste::paste(&mut app, "a\nb\nc");
+        land(&mut app);
+        assert!(tabs(&mut app).active().holds_input(), "premise: it waits");
+        scene.ssh.drop_link();
+        says_dropped(&mut app);
+        says(&mut app, "(5 bytes) wasn't sent");
+        assert_eq!(tabs(&mut app).active().held_until(), None, "a wake");
+        asked_about(&mut app);
+        let (manifest, _) = saved(&mut app);
+        std::mem::forget(app);
+        let mut next = scene.app();
+        next.restore_session(&manifest);
+        lands_jarred(&mut next);
+        scene.close(&mut next);
     });
 }
 
