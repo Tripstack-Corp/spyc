@@ -1,8 +1,9 @@
 //! Guard: a test never starts a real agent, and one that tries fails, named.
 //!
 //! What a test does by mistake would end the run it is in, so each case here
-//! runs in a test binary of its own, with `tests/no-agents/users` on `PATH`:
-//! it holds what stands for the `claude` a user has.
+//! runs in a test binary of its own, started as cargo starts one
+//! (`scripts/test-runner.sh`), with `tests/no-agents/users` on `PATH`: it holds
+//! what stands for the `claude` a user has.
 
 use super::*;
 use crate::fork_lock::Fork;
@@ -21,23 +22,27 @@ struct Ran {
     reached: Option<String>,
 }
 
-/// Run this module's test `case` alone, as on a machine whose user has a
-/// `claude`.
+/// Run this module's test `case` alone, as cargo does on a machine whose user
+/// has a `claude`.
 fn run(case: &str) -> Ran {
+    let runner = repo().join("scripts/test-runner.sh");
+    let mut command = std::process::Command::new("/usr/bin/env");
+    command.arg(format!("PATH={}", users_path())).arg(runner);
+    run_by(command, case)
+}
+
+/// Run `case` by `command`, which takes the test binary and its arguments and
+/// gives it its `PATH`: one set here would be mended as it is started.
+fn run_by(mut command: std::process::Command, case: &str) -> Ran {
     let dir = tempfile::tempdir().expect("a directory");
     let reached = dir.path().join("reached");
-    // Without what this test's process tells its own programs, so the case's
-    // process keeps a record of its own, as one `cargo` starts does.
-    let mut command = std::process::Command::new("/usr/bin/env");
     command
-        .args(["-u", "SPYC_TEST_AGENT_RECORD", "-u", "SPYC_TEST_NAME"])
         .arg(std::env::current_exe().expect("this binary"))
         .args(["--exact", "--ignored", "--nocapture"])
         .arg(format!(
             "{}::{case}",
             module_path!().split_once("::").expect("a path").1
         ))
-        .env("PATH", users_path())
         .env(CASE, "1")
         .env(REACHED, &reached);
     let out = crate::test_jars::in_this_slot(&mut command)
@@ -87,31 +92,38 @@ fn a_tab_runs(command: &str, first: impl FnOnce(&mut App)) {
     });
 }
 
+fn repo() -> &'static std::path::Path {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
 /// The user's folder on [`run`]'s `PATH`, and a `PATH` that starts with it.
 fn users() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/no-agents/users")
+    repo().join("tests/no-agents/users")
 }
 
 fn users_path() -> String {
     format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", users().display())
 }
 
-/// `case`, a test that starts `claude --resume`, fails by name, at once, and
-/// the user's `claude` never runs.
-fn fails_by_name(case: &str) {
+/// `case`, a test that starts `claude --resume`, fails, `saying` so, and the
+/// user's `claude` never runs.
+fn fails(case: &str, saying: &str) {
     let ran = run(case);
     assert_eq!(ran.reached, None, "the user's claude ran: {}", ran.said);
     assert!(!ran.passed, "the test passed: {}", ran.said);
-    let named = format!("no_agents_guard::{case} started claude --resume");
     assert!(
-        ran.said.contains(&named),
-        "the test and the agent aren't named: {}",
+        ran.said.contains(saying),
+        "it doesn't say {saying:?}: {}",
         ran.said
     );
-    assert!(
-        !ran.said.contains("hang guard"),
-        "it failed by a time limit: {}",
-        ran.said
+}
+
+/// [`fails`] by the panic of the test's own wait, at once: a wait that ran out
+/// has other words, and the runner's have a tab between the two names.
+fn fails_by_name(case: &str) {
+    fails(
+        case,
+        &format!("no_agents_guard::{case} started claude --resume"),
     );
 }
 
@@ -177,7 +189,47 @@ fn case_no_wait() {
 /// `PATH` given, in a test that ends without another wait.
 #[test]
 fn an_agent_no_wait_sees_fails_the_run() {
-    fails_by_name("case_no_wait");
+    fails("case_no_wait", "no_agents_guard::case_no_wait\tclaude --resume");
+}
+
+/// A test binary run by hand, without the runner, starts nothing: its first
+/// start says how to run it.
+#[test]
+fn a_test_binary_without_the_runner_starts_nothing() {
+    let mut command = std::process::Command::new("/usr/bin/env");
+    command
+        .args(["-u", "SPYC_TEST_NO_AGENTS"])
+        .arg(format!("PATH={}", users_path()));
+    let ran = run_by(command, "case_no_wait");
+    assert_eq!(ran.reached, None, "the user's claude ran: {}", ran.said);
+    assert!(!ran.passed, "the test passed: {}", ran.said);
+    assert!(ran.said.contains("scripts/test-runner.sh"), "{}", ran.said);
+}
+
+/// `cargo run` starts the program itself, with the `PATH` it was given; only a
+/// test binary, whose name ends in cargo's hash, gets another.
+#[test]
+fn the_runner_leaves_cargo_run_alone() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let seen = |name: &str| {
+        let program = dir.path().join(name);
+        crate::fork_lock::write_program(&program, "#!/bin/sh\necho \"$PATH\"\nexit 3\n")
+            .expect("a program");
+        let out = std::process::Command::new("/usr/bin/env")
+            .arg(format!("PATH={}", users_path()))
+            .arg(repo().join("scripts/test-runner.sh"))
+            .arg(program)
+            .fork_output()
+            .expect("run it");
+        assert_eq!(out.status.code(), Some(3), "{name}: its own exit status");
+        String::from_utf8(out.stdout).expect("a PATH")
+    };
+    assert_eq!(seen("spyc"), format!("{}\n", users_path()));
+    let ours = crate::fork_lock::no_agents::folder();
+    assert_eq!(
+        seen("spyc-0123456789abcdef"),
+        format!("{}:{}\n", ours.display(), users_path())
+    );
 }
 
 /// A stand-in a test made is found before the refusing one, and that one before
