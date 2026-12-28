@@ -494,6 +494,20 @@ fn a_tab_made_a_task_and_back_still_owns_its_claims() {
     });
 }
 
+/// What a post is answered gives no leave: an agent that posts what it means to
+/// do, or asks, hasn't been told that it may.
+#[test]
+fn the_answer_to_a_post_is_no_permission() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        for kind in ["progress", "result", "question"] {
+            let text = "I am about to delete the old branch";
+            let answer = posts(t, 0, tab, json!({"text": text, "kind": kind}));
+            assert!(answer.contains("no permission"), "{kind}: {answer}");
+        }
+    });
+}
+
 /// Wide letters, marks that pile up and a text with spyc's own words are the
 /// agent's at every width: nothing goes past the edge, and what is shown of a
 /// post comes after `says:`.
