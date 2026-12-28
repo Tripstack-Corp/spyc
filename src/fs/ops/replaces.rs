@@ -8,11 +8,13 @@
 
 use super::apart::is_beside_a_file;
 use super::one_name::{Listed, Skipped, Why};
-use super::own_source::{Copies, Was, as_it_is, on_two_disks};
-use super::{led_to, same_file};
+use super::own_source::{Copies, Id, Was, as_it_is, id, on_two_disks};
+use super::{led_to, same_file, two_links_alike};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::{self, Metadata};
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 /// The files that may be replaced, each as it was when it was looked at.
@@ -26,8 +28,31 @@ pub struct May {
 #[derive(Debug, PartialEq, Eq)]
 struct File {
     was: Was,
+    /// Which file it is, `None` where that can't be told: an empty one, as macOS gives all
+    /// on a FAT disk one number, and a member of an archive.
+    id: Option<Id>,
     /// The path it is written to by, which a link there may lead on from.
     by: PathBuf,
+}
+
+impl File {
+    fn of(there: &Metadata, by: &Path) -> Self {
+        Self {
+            was: as_it_is(there),
+            id: (there.len() > 0).then(|| id(there)),
+            by: by.to_path_buf(),
+        }
+    }
+
+    fn is_as(&self, other: &Self) -> bool {
+        self.was == other.was && self.id == other.id
+    }
+}
+
+/// The file whose attributes macOS keeps at `at`, if that is where it does.
+fn its_file(at: &Path) -> Option<PathBuf> {
+    let name = at.file_name().filter(|name| is_beside_a_file(name))?;
+    Some(at.with_file_name(OsStr::from_bytes(&name.as_bytes()[2..])))
 }
 
 impl May {
@@ -51,10 +76,6 @@ impl May {
 
     fn named(&self) -> Vec<&Path> {
         let all: HashSet<&Path> = self.files.values().map(|file| &*file.by).collect();
-        let its_file = |by: &Path| {
-            let name = by.file_name().filter(|name| is_beside_a_file(name))?;
-            Some(by.with_file_name(name.to_string_lossy().get(2..)?))
-        };
         let beside = |by: &Path| its_file(by).is_some_and(|its| all.contains(&*its));
         all.iter().copied().filter(|by| !beside(by)).collect()
     }
@@ -70,22 +91,30 @@ impl May {
     /// Whether each file of `others` is one of these, and as it was then.
     pub fn covers(&self, others: &Self) -> bool {
         (others.files.iter())
-            .all(|(at, other)| self.files.get(at).is_some_and(|file| file.was == other.was))
+            .all(|(at, other)| self.files.get(at).is_some_and(|file| file.is_as(other)))
     }
 
     /// Add the file at `at`, `len` bytes long, which isn't one on the disk by that path.
     pub fn add(&mut self, at: PathBuf, time: (i64, i64), len: u64) {
         let (was, by) = ((time, len), at.clone());
-        self.files.insert(at, File { was, by });
+        self.files.insert(at, File { was, id: None, by });
     }
 
     /// Why the file at `at`, which is as `there` says, isn't to be replaced.
     fn refuses(&self, at: &Path, there: &Metadata) -> Option<Why> {
         match self.files.get(at) {
             None => Some(Why::Came),
-            Some(file) if file.was != as_it_is(there) => Some(Why::Changed),
+            Some(file) if !file.is_as(&File::of(there, at)) => Some(Why::Changed),
             Some(_) => None,
         }
+    }
+
+    /// The same of the file whose attributes `src` has, where `src` is only that: the two
+    /// stay together.
+    fn refuses_its_file(&self, src: &Path, at: &Path) -> Option<Why> {
+        let (from, to) = (its_file(src)?, its_file(at)?);
+        fs::symlink_metadata(from).ok()?;
+        self.refuses(&to, &fs::metadata(&to).ok()?)
     }
 }
 
@@ -93,6 +122,8 @@ impl May {
 pub struct Look<'a> {
     may: May,
     listed: HashMap<PathBuf, Option<Listed>>,
+    /// The folders there that a source has joined.
+    joined: HashSet<Id>,
     goes_on: &'a dyn Fn() -> bool,
 }
 
@@ -105,6 +136,7 @@ impl<'a> Look<'a> {
         Self {
             may: May::default(),
             listed: HashMap::new(),
+            joined: HashSet::new(),
             goes_on,
         }
     }
@@ -127,12 +159,20 @@ impl<'a> Look<'a> {
         })
     }
 
-    /// Do `look` for one source, which goes to `dst`.
+    /// Do `look` for one source, which goes to `dst`. One for a folder that another source
+    /// has joined before is skipped with all it holds, and so is one for a folder there by
+    /// another name.
     pub fn within(
         &mut self,
         dst: &Path,
         look: impl FnOnce(&mut Self) -> Result<(), Stopped>,
     ) -> Result<(), Stopped> {
+        if let Ok(there) = fs::metadata(dst)
+            && there.is_dir()
+            && !(self.is_named(dst) && self.joined.insert(id(&there)))
+        {
+            return Ok(());
+        }
         let before = self.may.files.len();
         look(self)?;
         if self.may.files.len() > before {
@@ -149,7 +189,7 @@ impl<'a> Look<'a> {
             return self.file(dst);
         }
         // A link and a named pipe are made only where nothing is.
-        if !from.is_dir() || !dst.is_dir() {
+        if !from.is_dir() || !dst.is_dir() || !self.is_named(dst) {
             return Ok(());
         }
         self.goes_on()?;
@@ -161,8 +201,21 @@ impl<'a> Look<'a> {
         Ok(())
     }
 
+    /// A file is copied to `within`, a path in `dst`, or to `dst` itself.
+    pub fn file_in(&mut self, dst: &Path, within: &str) -> Result<(), Stopped> {
+        let mut at = dst.to_path_buf();
+        let mut names = within.split('/').filter(|name| !name.is_empty()).peekable();
+        while let Some(name) = names.next() {
+            at.push(name);
+            if names.peek().is_some() && (!at.is_dir() || !self.is_named(&at)) {
+                return Ok(());
+            }
+        }
+        self.file(&at)
+    }
+
     /// A file is copied to `dst`.
-    pub fn file(&mut self, dst: &Path) -> Result<(), Stopped> {
+    fn file(&mut self, dst: &Path) -> Result<(), Stopped> {
         self.goes_on()?;
         let Ok(at) = led_to(dst) else {
             return Ok(());
@@ -185,6 +238,7 @@ impl<'a> Look<'a> {
             && !there.is_dir()
             && !is_dir(src)
             && !same_file(src, dst)
+            && !two_links_alike(src, dst)
         {
             self.replaces(dst.to_path_buf(), dst, &there);
         }
@@ -193,8 +247,7 @@ impl<'a> Look<'a> {
 
     fn replaces(&mut self, at: PathBuf, by: &Path, there: &Metadata) {
         if self.is_named(by) {
-            let (was, by) = (as_it_is(there), by.to_path_buf());
-            self.may.files.insert(at, File { was, by });
+            self.may.files.insert(at, File::of(there, by));
         }
     }
 
@@ -243,7 +296,10 @@ impl Copies {
     /// Whether `src` isn't to go to `at`, where a file is as `there` says. It is then
     /// skipped, and noted.
     pub(super) fn may_not(&mut self, src: &Path, at: &Path, there: &Metadata) -> bool {
-        let why = self.may.as_ref().and_then(|may| may.refuses(at, there));
+        let why = (self.may.as_ref()).and_then(|may| {
+            may.refuses(at, there)
+                .or_else(|| may.refuses_its_file(src, at))
+        });
         why.is_some_and(|why| self.skips(src, why))
     }
 

@@ -487,9 +487,10 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
 /// Rename `src` to `dst`, over no file but one that may be replaced: it is skipped then.
 fn rename_to(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     let is_dir = |at| fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
-    // One of the two a folder: the system refuses it, but for an empty one there.
+    // One of the two a folder: the system refuses it, but for an empty one there. Of two
+    // links with one text nothing is lost.
     let there = fs::symlink_metadata(dst).is_ok();
-    if there && (is_dir(src) || is_dir(dst)) {
+    if there && (is_dir(src) || is_dir(dst) || two_links_alike(src, dst)) {
         return fs::rename(src, dst);
     }
     // There a file is written through a link, as by a copy.

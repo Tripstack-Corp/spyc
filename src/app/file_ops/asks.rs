@@ -119,6 +119,15 @@ struct Looking {
     picks: Option<WorkedOn>,
 }
 
+impl Replacing {
+    /// Stop every look: spyc ends, which is a no.
+    pub(in crate::app) fn stop_all(&self) {
+        for look in &self.looks {
+            look.count.stop();
+        }
+    }
+}
+
 impl FileOp {
     /// Whether it brings the user's files somewhere, and moves them.
     fn brings(&self) -> Option<bool> {
@@ -177,15 +186,16 @@ pub(super) fn run(op: FileOp, count: &Count) -> FileOutcome {
     let (op, may) = match op {
         FileOp::Allowed(yes) => (yes.op, yes.may),
         op => {
-            let found = replaced_by(&op, count);
-            let Some(may) = found.ok().filter(|_| count.moves_to(DONE)) else {
+            let Ok(may) = replaced_by(&op, count) else {
                 return FileOutcome::NotBegun;
             };
-            // One that is refused says why, and has nothing to ask.
-            if !may.is_empty()
-                && begins(&op)
-                && let Some(op) = op.as_asked()
-            {
+            // One that is refused says why, and has nothing to ask. To know it takes
+            // another look, which ends as the first does.
+            let asks = (!may.is_empty() && begins(&op)).then(|| op.as_asked());
+            if !count.moves_to(DONE) {
+                return FileOutcome::NotBegun;
+            }
+            if let Some(op) = asks.flatten() {
                 let picks = None;
                 return FileOutcome::Asks(Box::new(Asks { op, may, picks }));
             }

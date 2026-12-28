@@ -59,10 +59,8 @@ impl Row {
             };
             let within = piece.at.strip_prefix(&self.shown);
             let within = within.unwrap_or(&piece.at).trim_start_matches('/');
-            if is_file && within.is_empty() {
-                look.file(dst)?;
-            } else if is_file {
-                look.file(&dst.join(within))?;
+            if is_file {
+                look.file_in(dst, within)?;
             }
         }
         Ok(())

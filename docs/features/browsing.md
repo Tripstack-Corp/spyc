@@ -308,7 +308,7 @@ Picks feed into file operations and shell commands, where they become
   already, `c` and `M` ask before they write anything, once for all you picked:
   `copy to ~/lib/notes? 12 files there would be replaced [y/N]`. One file is named. `y`
   replaces them, and any other key leaves everything as it was, with what you had picked
-  still picked. A folder that is there is joined: what only it has stays, and where no
+  picked again unless you have picked others since. A folder that is there is joined: what only it has stays, and where no
   file would be replaced nothing is asked. A file counts when it would be written again,
   though its text is the same. To count takes a while in a large folder or on a slow disk.
   The prompt row then says `counting (Esc stops it)`, and `Esc` or `^c` in the list stops
