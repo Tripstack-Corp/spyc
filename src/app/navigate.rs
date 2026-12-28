@@ -18,6 +18,7 @@ use super::state::folder::{After, Bases, Seek, Want};
 use super::{ActivateIntent, App, Effect, EntryKind, View};
 
 mod answers;
+mod far;
 mod gone;
 mod opening;
 mod project;
@@ -25,6 +26,7 @@ mod reads;
 mod relist;
 mod second;
 pub(super) use answers::{Asked, FolderAnswer};
+pub(super) use far::{FarFile, FarPlace, FarSeek, FarWant, Sought};
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
 pub(super) use second::{BeforeB, DraftSplit, OpenB, SavedB, USERS_B, draft_split};
@@ -89,8 +91,11 @@ impl App {
         if target.is_empty() {
             return Vec::new();
         }
-        let path = self.state.as_typed(crate::paths::expand(target));
-        self.ask_for_folder(Want::new(path, Seek::LeadsTo, "jump"))
+        let want = self.far_jump(target).unwrap_or_else(|| {
+            let path = self.state.as_typed(crate::paths::expand(target));
+            Want::new(path, Seek::LeadsTo, "jump")
+        });
+        self.ask_for_folder(want)
             .map(Effect::FileOp)
             .into_iter()
             .collect()
@@ -111,7 +116,7 @@ impl App {
     /// Show in the list a path picked from the pane (`^a u`, its uppercase
     /// open), `raw` as the pane printed it.
     pub fn jump_to_pane_path(&mut self, raw: &str) {
-        if self.paths_are_far() {
+        if self.opens_far(Sought::This(raw.into()), After::Stay, "") {
             return;
         }
         let tab_cwd = self.runtime.project().pane_tabs.as_ref().map_or_else(
@@ -133,9 +138,14 @@ impl App {
         pane_cwd: PathBuf,
         open_at_line: bool,
     ) {
+        let after = After::Printed { open: open_at_line };
+        if self.active_far_host().is_some() {
+            self.opens_far(Sought::Newest(lines), after, "gf");
+            return;
+        }
         let seek = Seek::Printed(lines, self.printed_bases(pane_cwd));
         self.open_from_pane(Want {
-            after: After::Printed { open: open_at_line },
+            after,
             ..Want::new(PathBuf::new(), seek, "gf")
         });
     }

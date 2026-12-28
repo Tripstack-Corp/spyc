@@ -268,6 +268,9 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// The remote host the file shown is on: spyc has only read it there, so
+    /// `v` and `p` are refused.
+    pub far: Option<String>,
     /// The file on disk isn't all UTF-8: `lines` has U+FFFD where it has other
     /// bytes, so a copy of them isn't the file's text ([`Self::copied`]).
     pub not_utf8: bool,

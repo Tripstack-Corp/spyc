@@ -46,7 +46,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 59] = [
+    const SHORTER: [(&str, &str, &str); 60] = [
         (
             "src/pane/jar/attach/takeover.rs",
             "LOOK_AGAIN",
@@ -71,6 +71,11 @@ mod checks {
             "src/pane/jar/remote/pace.rs",
             "MOST",
             "the longest pause between tries at another host, not a wait on its jar",
+        ),
+        (
+            "src/pane/jar/remote/folder.rs",
+            "WAIT",
+            "a key's ask which folder a program is in: running out reads nothing and says so, and the key can be pressed again",
         ),
         (
             "src/pane/jar/remote.rs",

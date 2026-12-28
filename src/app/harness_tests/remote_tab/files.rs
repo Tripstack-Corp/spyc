@@ -7,6 +7,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
 use crate::app::effect::{PaneInput, PaneTextKind, PaneTextSink};
+use crate::app::file_ops::FileOutcome;
 use crate::config::remote_map::PathMap;
 
 /// `:tab @<host>` running [`Scene::noting`] in `~/<folder>`, which is made.
@@ -21,10 +22,10 @@ fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-/// Have the tab's program print `line`, a path's text.
+/// Have the tab's program print `line`, which may wrap: its last word shows.
 fn prints(app: &mut App, line: &str) {
     type_into(app, format!("{line}\r").as_bytes());
-    shows(app, line);
+    shows(app, line.split_whitespace().next_back().unwrap());
 }
 
 /// Forget what the last look left: its pager and what was said.
@@ -99,6 +100,9 @@ fn the_keys_that_act_on_a_path_read_the_hosts_file() {
         std::fs::write(src.join("a.rs"), "one\ntwo\nthree\nfour\n").unwrap();
         let shown = format!("rf-show:{}/a.rs", src.display());
         prints(&mut app, "a.rs:3");
+        // As a command and a shell's prompt after it do.
+        prints(&mut app, "2>/dev/null >/dev/null /dev/null");
+        prints(&mut app, &format!("me@box {}/ %", src.display()));
         for open_at_line in [false, true] {
             gf(&mut app, open_at_line);
             let (title, scroll, text) = paged(&app);
@@ -159,6 +163,9 @@ fn j_offers_the_hosts_path_by_its_host() {
         let offer = format!("rf-offer:{}/a.rs:3", src.display());
         assert_eq!(offered(&app).as_deref(), Some(offer.as_str()));
         app.state.mode = Mode::Normal;
+        app.apply_jump_defaults();
+        let wanted = app.runtime.latest.jump_wanted.is_some();
+        assert!(!wanted, "a look goes on for a prompt that closed");
         jump(&mut app, &offer);
         assert_eq!(paged(&app).2, "one\n");
         scene.close(&mut app);
@@ -226,7 +233,7 @@ fn a_hostile_host_gets_no_more_than_a_plain_answer() {
 
         far_head(
             scene,
-            "while :; do echo yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy; done",
+            "exec yes yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
         );
         picked(&mut app, "a b.rs");
         assert_nothing_opened(&app, "rf-odd sent more than was asked for");
@@ -266,10 +273,19 @@ fn esc_ends_a_read_and_a_lost_link_is_said() {
         assert!(app.held_for_folder(&esc));
         assert_eq!(said(&app), "gave up opening a.rs on rf-esc");
         assert!(app.state.pane_focused(), "the pane lost the keys");
+        // Why it ended, since its time limit would end it too.
+        let mut ended = Vec::new();
         eventually("the read's ssh to end, the host still silent", || {
-            app.apply_file_outcomes();
-            app.runtime.listing_refresh.out.is_empty()
+            ended = app.runtime.file_results.drain();
+            !ended.is_empty()
         });
+        let why = ended.iter().find_map(|(_, outcome)| match outcome {
+            FileOutcome::FolderOpened { read, .. } => read.as_ref().err().cloned(),
+            _ => None,
+        });
+        assert_eq!(why.as_deref(), Some("given up"));
+        app.runtime.file_results.put_back(ended);
+        app.apply_file_outcomes();
         assert!(app.view.project().pager.is_none());
         held.go();
         held.remove();
@@ -327,6 +343,10 @@ fn a_map_opens_the_file_here_and_types_the_path_there() {
         assert_eq!(pager.scroll, 1);
         picked(&mut app, "b.rs");
         assert_eq!(paged(&app).2, "only there\n");
+        prints(&mut app, "b.rs:1");
+        prints(&mut app, &format!("me@box {}/.. %", src.display()));
+        gf(&mut app, true);
+        assert_eq!(paged(&app).2, "only there\n", "an older file hid it");
 
         lists(&mut app, &here);
         let effects = app.send_selection_to_pane();
@@ -340,6 +360,19 @@ fn a_map_opens_the_file_here_and_types_the_path_there() {
             panic!("nothing typed: {effects:?}, {}", said(&app));
         };
         assert_eq!(paths[0].path, src.join("a.rs"));
+        (app.state.active_project_mut().config.prompts).insert("look".into(), "see %".into());
+        let effects = app.send_prompt("look");
+        let [
+            Effect::SendToPane {
+                input: PaneInput::Prompt(text),
+                ..
+            },
+        ] = effects.as_slice()
+        else {
+            panic!("no prompt typed: {effects:?}, {}", said(&app));
+        };
+        let there = format!("see {}/a.rs", src.display());
+        assert_eq!(text.render(None), there);
 
         lists(&mut app, &outside);
         let effects = app.send_selection_to_pane();

@@ -290,7 +290,8 @@ clipboard writes. How it answers:
   prints paths relative to the root), then the focused column's directory
   and its worktree root, then PROJECT_HOME; the newest line that resolves
   under any of them wins. `J`'s default and `^a u`'s uppercase open use the
-  same order.
+  same order. In a tab on another host they read [the host's
+  file](#files-on-a-host).
 
 A codex tab keeps the `CODEX_HOME` it launched with (default `$HOME/.codex`,
 after your shell rc and any `:setenv`) through restart, save and restore, and
@@ -814,13 +815,50 @@ the terminal's type.
   ([details](projects.md)): a tab whose program has gone comes back unstarted, and `^a R`
   starts it, sending any prompt again. This holds for codex too.
 
-Nothing of a remote tab ever runs on this machine, whatever state it is in. Its paths are
-the host's, so `gf`, `gF` and `J` don't read them here. A remote tab can't become a
-background task.
+Nothing of a remote tab ever runs on this machine, whatever state it is in. A remote tab
+can't become a background task.
 
 A 3.0 spyc that opens the session leaves the tab unstarted and says where its program may
 run. If it then saves the session, the tab's host is lost, and `^a R` there or in a later
 spyc starts the command on this machine.
+
+### Files on a host
+
+The paths a remote tab prints are its host's, and the keys that act on a path act on the file
+there:
+
+- **`gf`**, **`gF`** and a path picked with **`^a u`** read the file from the host and show it
+  in the pager as `buildbox:/srv/app/src/a.rs`, at the line printed with it. A relative path
+  starts from the folder the tab's program is in, and from no other: when that can't be told, as
+  once the program has ended, only a path from `/` or `~/` can be read. `gf` and `gF` do the same
+  here, as the list can't show a folder on a host, and take the newest path that is a file, so
+  the folder in a shell's prompt doesn't get in the way.
+- **`J`** offers the tab's newest path as `buildbox:/srv/app/src/a.rs:12`. You can type one too,
+  for any host in `[remote.hosts]` that spyc is connected to: `buildbox:/etc/hosts`,
+  `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home
+  there when the tab isn't on that host). A path with no host is this machine's.
+- **With a [`map`](../config/remote.md#files-you-open-from-a-host-map)** that names a file here
+  which is there, that file opens instead, as at a local tab, so you can edit it. Without one,
+  spyc never opens a file here that only has the same path.
+- **The file is only read.** `v` and `p` in the pager are refused, and `s` saves the text it
+  shows here (a binary file's hex dump, and only the first part of a long one).
+  spyc doesn't write to the host, and doesn't notice when the file changes: open it again.
+
+The prompt row says what it waits for and on which host, and `Esc` gives up. After 30 seconds
+spyc stops by itself. It reads the first 5 MB of a file, and the title says so when there is
+more. A link is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is
+named as that and not opened, and so is a path that isn't there. A path with characters that
+don't show isn't asked for. While the tab has no link to its host these keys say so, and work
+again once it is back.
+
+Other keys at a remote tab:
+
+- **`^a s`** types the host's path for what you selected in the list, by the `map`. A file the
+  map doesn't cover has no path there, so it is refused. A prompt template (`:prompt`) does the
+  same.
+- **`^a F`** opens another tab on the same host, in the folder the first was started in.
+- **`!`** runs in the list's folder on this machine, and the previews and `e` are of the list's
+  files, whichever tab is active. To run something on the host, use a tab there.
 
 ### spyc's tools for an agent on a host
 
@@ -861,7 +899,8 @@ match is overlaid with a 1- or 2-letter label.
 - **Uppercase label** — "open" intent:
   - **URL** → hand to the system handler (`open` on macOS,
     `xdg-open` on Linux)
-  - **Path** → cursor-jump in spyc (chdir to parent + place cursor)
+  - **Path** → cursor-jump in spyc (chdir to parent + place cursor); in
+    a tab on another host, [the host's file](#files-on-a-host) in the pager
   - **Git SHA** → open the commit in the `show` view (the same
     pager as `gd`; `|` toggles the layout)
   - **Custom pattern** with a `url = "..."` template → fill `{}`

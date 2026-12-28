@@ -43,7 +43,7 @@ first open a menu.
 | `n` / `N` | Next / previous match of the last search |
 | `~` / `Home` | Jump to home (`H` is the harpoon prefix) |
 | `gw` | Jump the focused column to its worktree / repo root |
-| `J` | Jump to any path; with nothing typed, `Enter` takes the newest path the pane printed |
+| `J` | Jump to any path; with nothing typed, `Enter` takes the newest path the pane printed; `<host>:<path>` shows a file on a remote host |
 | `F` | Project-wide fuzzy filename finder (gitignore-aware) |
 | `:grep <pat>` | Project-wide content search (embedded ripgrep matcher) |
 
@@ -155,7 +155,7 @@ file view.
 | `^a R` | Restart tab in place, keeping its number; an agent picks its conversation back up (confirms first while its child is still running) |
 | `^a F` | Fork the tab: claude and codex branch its conversation into a new tab, and a shell tab opens a copy at its cwd (agy and zot can't branch) |
 | `^z` | Suspend / resume the pane's child (💤); a shell tab's `^z` forwards as usual |
-| `^a s` | Send selection paths to pane (relative to the pane's own cwd, else absolute; a directory ends in `/`) |
+| `^a s` | Send selection paths to pane (relative to the pane's own cwd, else absolute; a directory ends in `/`; to a tab on another host, by its `map`) |
 | `^a P` | Pipe file contents to pane |
 | `^a i` | Pipe inventory file contents to pane |
 | `^a z` | Zoom the active region — list or bottom pane (fullscreen toggle) |
@@ -180,8 +180,8 @@ file view.
 | `Shift-Esc` | In a Claude tab, a plain `Esc` past the vim-mode `Esc` guard, on a terminal that reports Shift ([details](features/agents.md#claudes-vim-mode-and-esc)) |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
 | `^a g` / `:images` | Image-gallery popup: what the agent received + what you've pasted but not sent (`j`/`k` move, `Enter` view, `q` close) |
-| `gf` | Jump to file path in pane output |
-| `gF` | Jump to file + open at referenced line |
+| `gf` | Jump to file path in pane output; in a tab on another host, show its file in the pager |
+| `gF` | Jump to file + open at referenced line, on the tab's own host |
 
 ## Pager
 

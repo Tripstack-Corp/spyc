@@ -11,6 +11,10 @@ use crate::ui::pager::{PagerView, TabStops, tabs_as_spaces};
 /// A file's tabs reach to the next stop of this many columns.
 const TAB_STOPS: TabStops = TabStops::Line(8);
 
+/// Said in the title of a far file longer than what is read of it
+/// (`remote::files::MOST`).
+const FIRST_PART: &str = " \u{26a0} the first 5 MB";
+
 /// Pure load+render half of [`App::build_pager_view_for_file`]: read `path`
 /// off disk and build a `PagerView` (markdown render / syntax highlight /
 /// big-file truncation banner / binary hex-dump), wrapping markdown to
@@ -31,7 +35,7 @@ pub(in crate::app) fn build_pager_view(
     // view keeps the name the user knows it by.
     let read = crate::state::private::member_path(path)
         .map_err(|e| format!("{}: {e:#}", path.display()))?;
-    let mut view = build_view_of(&read, theme, open_as_rendered, wrap_width)?;
+    let mut view = build_view_of(&read, path, theme, open_as_rendered, wrap_width)?;
     if view.source_path.is_some() {
         view.source_path = Some(path.to_path_buf());
     }
@@ -46,14 +50,65 @@ pub(super) fn quoted_for_pager(path: &Path) -> String {
     shell::shell_quote(&named.display().to_string())
 }
 
-/// [`build_pager_view`] of the file at `path`, read there.
+/// The view of `named`, a file on `host` whose first `bytes` were read, by its
+/// host's name. It has no file on this side: the copy the view is built from
+/// goes with this call.
+pub(in crate::app) fn build_far_view(
+    (host, named): (&str, &Path),
+    bytes: &[u8],
+    more: bool,
+    look: &FarLook,
+) -> anyhow::Result<PagerView> {
+    let bytes = if more { whole_part(bytes) } else { bytes };
+    let dir = crate::state::private::temp_dir("spyc-far-")?;
+    let copy = dir.path().join("file");
+    crate::state::private::write(&copy, bytes)?;
+    let mut view = build_view_of(&copy, named, &look.theme, look.rendered, Some(look.wrap))
+        .map_err(anyhow::Error::msg)?;
+    let name = named.file_name().unwrap_or_default().to_string_lossy();
+    let mut title = format!("{host}:{}", named.display());
+    // What the builder adds: a hex dump, or text that isn't UTF-8.
+    title.push_str(view.title.strip_prefix(&*name).unwrap_or_default());
+    if more {
+        title.push_str(FIRST_PART);
+    }
+    view.title = title;
+    view.source_path = None;
+    view.saveable = true;
+    view.far = Some(host.to_string());
+    Ok(view)
+}
+
+/// `bytes`, cut off a longer file, up to its last whole line, or in a file of
+/// one line up to its last whole character.
+fn whole_part(bytes: &[u8]) -> &[u8] {
+    if let Some(end) = bytes.iter().rposition(|&b| b == b'\n') {
+        return &bytes[..=end];
+    }
+    match std::str::from_utf8(bytes) {
+        Err(e) if e.error_len().is_none() => &bytes[..e.valid_up_to()],
+        _ => bytes,
+    }
+}
+
+/// How a far file's pager is to look, taken where it is asked for.
+#[derive(Debug)]
+pub(in crate::app) struct FarLook {
+    pub theme: crate::ui::theme::Theme,
+    pub rendered: bool,
+    pub wrap: u16,
+}
+
+/// [`build_pager_view`] of the file at `path`, read there and shown as the one
+/// at `named`.
 fn build_view_of(
     path: &Path,
+    named: &Path,
     theme: &crate::ui::theme::Theme,
     open_as_rendered: bool,
     wrap_width: Option<u16>,
 ) -> Result<PagerView, String> {
-    let name = path
+    let name = named
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -99,7 +154,7 @@ fn build_view_of(
         else {
             return hex_view(path, &name, theme);
         };
-        let is_md = crate::ui::markdown::is_markdown_path(path);
+        let is_md = crate::ui::markdown::is_markdown_path(named);
         // JSON pretty-print: try parse + canonical re-emit. On a
         // successful parse with output differing from the raw
         // bytes, `lines` holds the pretty version and `alt_lines`
@@ -107,7 +162,7 @@ fn build_view_of(
         // machinery currently named for markdown (`alt_lines`,
         // `markdown_rendered`) — the name stays markdown-specific even
         // though JSON pretty-print also rides it.
-        let json_pretty: Option<String> = if !truncated && crate::ui::json::is_json_path(path) {
+        let json_pretty: Option<String> = if !truncated && crate::ui::json::is_json_path(named) {
             crate::ui::json::pretty_print(&content)
         } else {
             None
@@ -282,6 +337,19 @@ fn hex_view(path: &Path, name: &str, theme: &crate::ui::theme::Theme) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_cut_short_ends_at_a_whole_line_or_character() {
+        for (cut, whole) in [
+            (&b"one\ntwo\nth"[..], &b"one\ntwo\n"[..]),
+            (b"caf\xc3", b"caf"),
+            (b"caf\xc3\xa9", b"caf\xc3\xa9"),
+            (b"\xff\xfe", b"\xff\xfe"),
+            (b"", b""),
+        ] {
+            assert_eq!(super::whole_part(cut), whole);
+        }
+    }
+
     /// A source file with hidden characters in it opens with them in its
     /// lines, highlighted or not, so a copy is the file's own text.
     #[test]

@@ -54,7 +54,7 @@ mod motion;
 mod pager_action;
 mod pickers;
 
-pub(super) use file_view::build_pager_view;
+pub(super) use file_view::{FarLook, build_far_view, build_pager_view};
 pub(super) use pager_action::{PagerAction, pager_menu};
 
 /// Which pager slot currently owns input. Decided once by
@@ -159,6 +159,9 @@ impl App {
         if let Some(r) = self.refuse_editing_read_only_member(key) {
             return r;
         }
+        if self.refused_for_a_far_file(key) {
+            return Vec::new();
+        }
         self.handle_pager_motion(key, viewport)
     }
 
@@ -175,6 +178,23 @@ impl App {
         let why = self.staged_edit_refusal(&source)?;
         self.state.flash_error(why);
         Some(Vec::new())
+    }
+
+    /// `v` or `p` on a pager showing another host's file: said why not. An
+    /// editor would open a copy, and what is saved there reach no host.
+    fn refused_for_a_far_file(&mut self, key: KeyEvent) -> bool {
+        let opens = matches!(key.code, KeyCode::Char('v' | 'p'))
+            && !key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(view) = active_pager_mut!(self).filter(|_| opens) else {
+            return false;
+        };
+        let Some(host) = &view.far else {
+            return false;
+        };
+        view.flash = Some(format!(
+            "this file is on {host}, where spyc only reads it: `s` saves this text here"
+        ));
+        true
     }
 
     /// The pager's content viewport height (body rows). Prefers the
