@@ -346,6 +346,14 @@ impl App {
                 }
             }
             SkillOp::Refresh { .. } if none => "spyc skill not updated".to_string(),
+            SkillOp::Refresh { .. } if !done.replaced.is_empty() => {
+                let copies = if done.replaced.len() > 1 {
+                    "copies"
+                } else {
+                    "copy"
+                };
+                format!("spyc skill updated for {where_}; `:graveyard` has your old {copies}")
+            }
             SkillOp::Refresh { .. } => {
                 format!("spyc skill updated for {where_} (`:skill` to manage)")
             }

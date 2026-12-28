@@ -314,7 +314,7 @@ graveyard would keep the link and not the files it leads to. Move the link away
 and ask again. The whole `spyc` folder may be a link.
 
 A `y` to the question at startup replaces edits only when that question said so.
-They go to the graveyard too, and a linked `references` is
+They go to the graveyard too, as its message says, and a linked `references` is
 left alone in the same way. Notes you keep beside spyc's files are never replaced or removed.
 
 Manage it in-app with `:skill`:
