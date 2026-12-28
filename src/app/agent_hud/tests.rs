@@ -1969,8 +1969,10 @@ fn the_strip_names_the_organization_the_tab_is_logged_into() {
                 .any(|line| line.starts_with("organization") && line.ends_with(": Beta Labs")),
             "{dump:?}"
         );
+        // The page prints the home it reads, which may be under `/private/tmp`.
+        let home = home.display().to_string();
         assert!(
-            dump.iter().all(|line| !line.contains("private")),
+            (dump.iter()).all(|line| !line.replace(&home, "").contains("private")),
             "{dump:?}"
         );
         app.cmd_agent_hud("full");
