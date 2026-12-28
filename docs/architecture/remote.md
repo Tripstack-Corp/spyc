@@ -131,7 +131,9 @@ and compares its inode and time with the file it started from (on Linux
 `/proc/self/exe`, elsewhere the path's file as spyc started). Another file there,
 or none, sends nothing for any target, and the message says to restart spyc. Each
 binary is opened once, then hashed and sent from that open file, so an install
-that renames a new one into place during the push changes nothing.
+that renames a new one into place during the push changes nothing. A host that has
+this build already needs none of them: spyc keeps the hashes it learnt before the install
+(`bootstrap::Builds`), and checks the host's files by those.
 
 <!-- SPYC-TRAP: far-build-run-where-checked -->
 **The build is run from where it was checked.** A check of a path and a run of
@@ -168,12 +170,11 @@ command that gives an agent a prompt is part of the same promise: a restore only
 takes such a tab back (`Why::OnlyBack`), as starting it would send the prompt
 again.
 
-A tab that closes as its start waits for a silent host gives that wait up (#2764):
-the start ends the `ssh` it waits for, its own child, and a login only when no other
-tab waits for it (`remote/given_up.rs`). That ends nothing on the host and concludes
-nothing: a start sent and given up is one with no answer. So a closed project opens
-again at once, and its tab asks the host by the name that was kept. The end the close
-began stops there, as the program is that tab's again (`remote/end.rs`).
+A tab that closes as its start waits for a silent host gives that wait up (below,
+`remote/given_up.rs`), and a start sent and given up is one with no answer. So a closed
+project opens again at once (#2764), and its tab asks the host by the name that was
+kept. The end the close began stops there, as the program is that tab's again
+(`remote/end.rs`).
 
 <!-- SPYC-TRAP: remote-gone-on-evidence -->
 **A jar there has gone on its host's word alone.** Nothing on this machine says
@@ -199,24 +200,47 @@ program back.
 
 A jar lets an owner go that it hears nothing from for 10 s, and ssh's keepalive gives
 a silent link 45 s. So a link that stands still between the two takes every tab's
-connection and leaves the ssh connection. The reader thread that sees a far tab's
-connection end asks the jar why, over the same ssh connection, and a jar that let spyc go
-for its silence has the loop take the tab back (`remote/stall.rs`, `Why::Stalled`). That
-take-back starts nothing and connects no host anew, and leaves the program to an owner
-that took it first. Input that never went goes after it, as for a local tab whose lease
-lapsed; a frame that went unanswered is said to be lost and never sent again.
+connection and leaves the ssh connection, and one that stands still for longer takes
+both. Either way the loop takes the tab back (`remote/back.rs`, `Why::Back`), for any end
+of the connection that spyc didn't make and that isn't the program's. That
+take-back asks the host about the jar the tab names and attaches to it with the token
+the tab has kept. It starts nothing, so a program that ended meanwhile is said to
+have ended, on the host's word, and is left at that. It takes nothing from another
+owner either: one that names itself as another spyc, or a terminal that gives no name,
+keeps the program, and the tab stops asking. An owner that came and went before
+the host was back can't be told from this spyc's own lost connection, as a jar says only
+that its owner closed or fell silent, so the tab takes the program back.
 
-A stall and a drop are told apart by facts. The link has dropped once the ssh
-connection has ended, or nothing listens on the forward's socket and ssh is seen to go. While
-ssh lives the jar is asked again, for as long as it takes. A link can stand still again in
-the middle of a hello, and the jar answers one it didn't get whole with `INVALID`: that
-refuses nobody, so the look and the take-back both ask again. Any other refusal is final.
+A host that can't be reached is tried by one try for all its tabs (`src/remote/away.rs`),
+the pause between two tries growing from 1 s to 30 s. A connection that ends as
+soon as it is made doesn't start the pauses over. The tabs' workers sleep on a condition variable
+between tries and wake nothing else, and a tab's screen changes only when what it says
+does. The pauses pace the tries and decide nothing: no number of failed tries says that
+a program has gone. ssh runs with `BatchMode` and in a session of its own, so it can't ask
+on spyc's terminal. Where it would (a password, a passphrase, a host key), the tries
+stop (`Failure::would_ask`), as one after another may lock an account, and `^a R` has the host
+tried again. While ssh lives the jar is asked again, for as long as it takes. A link can stand
+still again in the middle of a hello, and the jar answers one it didn't get whole with
+`INVALID`: that refuses nobody, so the take-back asks again. Any other refusal is final.
+
+A start whose tab goes gives up the `ssh` it waits for at once (`src/remote/given_up.rs`):
+a script's, its own child, is ended, and says no more of the host than a lost answer does.
+A login is shared, so each who may use it is counted (`Wanting`): a tab that waits
+for the host, and the end of a closed tab's program. One who leaves it leaves it to the
+others, who go on with the same login, and the last to leave ends its `ssh`. A try given up
+isn't counted as one that failed. `:q` counts as leaving for a tab whose start still waits
+for a connection: nothing was started there, so its program is left, named with its
+host, and the save has the next spyc ask for it. Past that, a quit waits for the host to
+say what ended, as `^d` and `:upgrade` do for a tab closed just before, and a `^c` leaves
+that (`App::ctrl_c_leaves_far`). A closed tab's start asks its jar for nothing more
+(`FarTab::asks`), and one that has asked by then lets the jar go as spyc's process ends.
 
 What was typed and not answered for is counted on the connection
-(`link/undelivered.rs`), whether it never went or may have gone. After a stall the first kind
-goes to the take-back's stand-in, which holds it. After a drop nothing is sent again, as no
-later spyc could tell what the program had: the tab says the count, and `^d`, `:upgrade` and
-`:detach` ask by it. A key the jar has answered for is in the jar, and isn't counted.
+(`link/undelivered.rs`), whether it never went or may have gone. The first kind goes to the
+take-back's stand-in, which holds it with what is typed meanwhile and sends it once, to
+the program taken back. The second is said to be lost and never sent again, as nobody can
+tell what the program had. `^d`, `:upgrade` and `:detach` ask by both counts. A key the jar
+has answered for is in the jar, and isn't counted.
 
 <!-- SPYC-TRAP: remote-never-local -->
 **A remote tab is one whatever its pane shows.** `TabInfo::far` holds the host

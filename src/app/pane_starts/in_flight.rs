@@ -6,12 +6,12 @@
 //! the tab wants nothing (`jar::Watch::wanted`): a start not yet past its
 //! jar's welcome gives up and ends that jar itself. The teardown then waits
 //! for every start to land, with no clock of its own: each wait a start makes
-//! ends once its tab is gone or at that wait's own bound, and
-//! `landing::spawn_worker` lands what every start returns, a panic's
-//! included. A pane that lands is ended as a landed tab's is, and its jar is
-//! sent what spyc queued for it. The quit saved the session before any of
-//! this, so what a start is then found to have begun is saved after it
-//! (`App::save_what_a_quit_ended`).
+//! ends once its tab is gone or at that wait's own bound, one for an `ssh` at
+//! once (`remote::given_up`), and `landing::spawn_worker` lands what every
+//! start returns, a panic's included. A pane that lands is ended as a landed
+//! tab's is, and its jar is sent what spyc queued for it. The quit saved the
+//! session before any of this, so what a start is then found to have begun is
+//! saved after it (`App::save_what_a_quit_ended`).
 //!
 //! A start that lands no pane may leave a program running: one it was to take
 //! back from its old jar, or a restart's to end first, as while it waits for
@@ -19,7 +19,10 @@
 //! (`jar::LeftJar`), for a quit and for a tab closed meanwhile alike, unless
 //! an open tab has that jar since. A quit and a handover wait for it, and name
 //! one whose jar doesn't answer (`App::see_closes_out`).
-
+//!
+//! A `^c` leaves the starts on other hosts once no start here is waited for.
+//! With its tab closed none asks its jar for anything more, and one that has
+//! asked by then lets its jar go as this process ends: the next spyc takes it.
 //!
 //! A closed project's tab is saved as it started too, and what its start began
 //! is noted for the project to be opened again with (`ClosedStart`): until then
@@ -30,6 +33,7 @@
 //! (`remote::given_up`), and the tab, opened again, asks its host.
 
 use super::{App, Earlier, Pane, PaneStart, ProjectId, Taking, jar};
+use crate::app::closes::{FAR_POLL, leaves_far};
 use crate::pane::earlier::Forget;
 use crate::state::sessions::{SavedProgramState, SavedProject, SavedTab};
 
@@ -92,17 +96,17 @@ impl App {
             if waiting == 0 {
                 break;
             }
-            if !said {
-                said = true;
-                crate::stderr_capture::say(format_args!(
-                    "spyc: waiting for {waiting} tab(s) still starting, to end them…"
-                ));
-                self.state.note_event(&format!(
-                    "quit: waiting for {waiting} tab(s) still starting, to end them"
-                ));
-                self.flush_events();
+            let far = self.runtime.handover_state.far_starts.hosts();
+            if self.far_left() && waiting <= far.len() {
+                self.runtime.pane_starts.leave();
+                break;
             }
-            self.runtime.pane_starts.wait_for_one();
+            if !std::mem::replace(&mut said, true) {
+                let leave = leaves_far(&far);
+                let what = format!("{waiting} tab(s) still starting, to end them{leave}");
+                self.say_it_waits("quit", &what);
+            }
+            self.wait_for_a_start(!far.is_empty());
         }
         self.save_what_a_quit_ended(&left);
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
@@ -110,6 +114,16 @@ impl App {
             super::super::run::send_its_queue(label, &pane.host, until, &mut std::io::stderr());
         }
         ended.len()
+    }
+
+    /// Wait for a start to land, or while one is `far`, which a `^c` leaves, for
+    /// [`FAR_POLL`] at most.
+    fn wait_for_a_start(&mut self, far: bool) {
+        if far {
+            self.runtime.pane_starts.wait(FAR_POLL);
+        } else {
+            self.runtime.pane_starts.wait_for_one();
+        }
     }
 
     /// What a restore is to know of the tab `start` is for: the program its
@@ -259,17 +273,28 @@ impl App {
                     self.end_closed_start(start);
                 }
             }
-            let starting = (self.runtime.every_tab_set())
-                .flat_map(|(_, tabs)| tabs.tabs())
-                .filter(|e| e.pane.starting())
-                .count();
-            if self.runtime.pane_starts.awaited() <= starting.saturating_sub(open.len()) {
+            let mut far = self.runtime.handover_state.far_starts.hosts();
+            let mut starting = 0_usize;
+            let tabs = (self.runtime.every_tab_set()).flat_map(|(_, tabs)| tabs.tabs());
+            for entry in tabs.filter(|e| e.pane.starting()) {
+                starting += 1;
+                // Under way until its tab has it, so it is among them.
+                let on = entry.info.far.as_ref().map(|far| far.host.as_str());
+                if let Some(at) = far.iter().position(|host| Some(&**host) == on) {
+                    far.swap_remove(at);
+                }
+            }
+            let closed = (self.runtime.pane_starts.awaited())
+                .saturating_sub(starting.saturating_sub(open.len()));
+            if closed == 0 || (self.far_left() && closed <= far.len()) {
                 break;
             }
             if !std::mem::replace(&mut said, true) {
-                self.say_it_waits(leaving, "a closed tab still starting, to end it");
+                let leave = leaves_far(&far);
+                let what = format!("a closed tab still starting, to end it{leave}");
+                self.say_it_waits(leaving, &what);
             }
-            self.runtime.pane_starts.wait_for_one();
+            self.wait_for_a_start(!far.is_empty());
         }
         self.runtime.pane_starts.put_back(open);
     }

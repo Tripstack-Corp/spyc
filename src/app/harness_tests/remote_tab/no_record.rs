@@ -110,6 +110,14 @@ fn left_alone(scene: &Scene, app: &mut App, why: &str) {
     assert_ne!(tab.program_state, SavedProgramState::Ended, "{said}");
 }
 
+/// Go round the loop until the tab, its link or its jar gone, says `why`.
+fn comes_to(app: &mut App, why: &str) {
+    eventually(&format!("the tab to say {why:?}"), || {
+        super::stall::turn(app);
+        shown(app).contains(why)
+    });
+}
+
 /// `^a R` as pressed: the question it asks.
 fn asked(app: &mut App) -> String {
     tabs(app).active_mut().try_harvest_exit_status();
@@ -186,11 +194,11 @@ fn a_restore_on_another_machine_of_that_name_starts_nothing() {
     });
 }
 
-/// The link drops, the name reaches another machine, and `y` to `^a R`'s
-/// usual question meant ending the first copy: that can't be done, so nothing
-/// starts until the user has said yes to the risk.
+/// The link drops and the name reaches another machine as the tab is taken
+/// back: it stops there, naming the first copy, and nothing starts until the
+/// user has said yes to the risk.
 #[test]
-fn a_restart_on_another_machine_of_that_name_asks_again() {
+fn a_take_back_on_another_machine_of_that_name_starts_nothing() {
     let Some(scene) = Scene::new("rt-another-r") else {
         return;
     };
@@ -202,10 +210,7 @@ fn a_restart_on_another_machine_of_that_name_asks_again() {
         let other = SshHost::start().expect("another host");
         answers_by_its_name(scene, &other);
         only_there(&socket);
-        eventually("the tab to say its link dropped", || {
-            shown(&mut app).contains("dropped")
-        });
-        assert!(restart(&mut app), "a live program ended unasked");
+        comes_to(&mut app, "has no record of this tab's program");
         left_alone(scene, &mut app, "has no record of this tab's program");
         assert!(alive(first));
         assert!(asked(&mut app).contains("another copy"));
@@ -429,11 +434,8 @@ fn a_killed_jars_program_that_lives_isnt_doubled() {
         let first = scene.start(1);
         let (manifest, _) = saved(&mut app);
         kill(jar_of(scene));
-        eventually("the tab to say its link dropped", || {
-            shown(&mut app).contains("dropped")
-        });
+        comes_to(&mut app, &format!("pid {first}"));
         assert!(alive(first), "premise: it takes no hangup");
-        restart(&mut app);
         left_alone(scene, &mut app, &format!("pid {first}"));
         assert!(asked(&mut app).contains(&format!("pid {first}")));
         app.handle_key(key('n')).expect("answer n");
@@ -526,15 +528,13 @@ fn what_a_killed_jars_program_left_isnt_doubled() {
         lands_jarred(&mut app);
         eventually("the child noted", || !scene.starts().is_empty());
         kill(jar_of(scene));
-        eventually("the tab to say its link dropped", || {
-            shown(&mut app).contains("dropped")
-        });
-        restart(&mut app);
+        comes_to(&mut app, "still runs there");
         left_alone(scene, &mut app, "still runs there");
     });
 }
 
-/// A killed jar whose program ended with it leaves nothing to ask about.
+/// A killed jar whose program ended with it: the tab says so on the host's
+/// word, and `^a R` starts it again with nothing to ask about.
 #[test]
 fn a_killed_jars_program_that_ended_starts_again() {
     let Some(scene) = Scene::new("rt-hungup") else {
@@ -545,10 +545,9 @@ fn a_killed_jars_program_that_ended_starts_again() {
         let first = scene.tab(&mut app);
         kill(jar_of(scene));
         eventually("the program to end with its jar", || !alive(first));
-        eventually("the tab to say its link dropped", || {
-            shown(&mut app).contains("dropped")
-        });
-        restart(&mut app);
+        comes_to(&mut app, "ended while");
+        assert_eq!(scene.starts().len(), 1, "started again unasked");
+        assert!(!restart(&mut app), "asked about a program that has gone");
         lands_jarred(&mut app);
         scene.start(2);
         scene.close(&mut app);

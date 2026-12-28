@@ -31,6 +31,13 @@ pub(super) struct Starting {
     may_keep: std::sync::OnceLock<(u16, u16)>,
 }
 
+impl Drop for Starting {
+    /// The tab no longer wants its start: one that waits for its host ends now.
+    fn drop(&mut self) {
+        crate::remote::ssh::hosts().look_again();
+    }
+}
+
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
 /// tab still wants what's being started, and lines to add to its screen.
 #[derive(Clone, Debug)]
@@ -67,6 +74,14 @@ impl Watch {
     pub(super) fn reads_while_wanted(&self) -> spyc_jar::client::rest::Asking {
         let watch = self.clone();
         spyc_jar::client::rest::while_wanted(move || watch.wanted())
+    }
+
+    /// Have this thread wait for no `ssh` once the tab has closed, until what
+    /// this returns drops (`remote::given_up`). It asks without waiting: what a
+    /// start that spyc left holds here is every tab's of that host.
+    pub(super) fn waits_while_open(&self) -> spyc_jar::client::rest::Asking {
+        let watch = self.clone();
+        spyc_jar::client::rest::while_wanted(move || watch.tab_stands())
     }
 
     /// Leave the start where it stands, as a crash of spyc does (#2556): its

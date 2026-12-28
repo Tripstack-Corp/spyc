@@ -1,6 +1,7 @@
 //! `:detach tab` by the real binaries, for a tab on a remote host: its program
 //! runs on there, `spyc attach` of the session it moved to has it, and so has
-//! `:attach` in the spyc it left; and two spycs with tabs on one host.
+//! `:attach` in the spyc it left; two spycs with tabs on one host; and a tab
+//! whose link drops.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -149,6 +150,36 @@ fn a_remote_tab_comes_back_to_the_spyc_it_left() {
         !spyc.text().contains("AllowTcpForwarding"),
         "it blamed sshd's configuration"
     );
+    assert_eq!(noted(&root), [first], "started again");
+    assert!(running::runs(first));
+}
+
+/// Every connection to the host is closed, as when its sshd restarts: the tab
+/// comes back with no key pressed, its program the one there was.
+#[test]
+fn a_remote_tab_whose_link_drops_comes_back_by_itself() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let _noted = EndsNoted(&root);
+    let program = keeping(&root, "stays");
+    let spyc = Spyc::start(&root, &host);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(format!(":tab @far {}\r", program.display()).as_bytes());
+    spyc.wait_shown("HERE-");
+    let first = noted(&root)[0];
+    let taken_back = || logged(&root).matches("taken back from its jar").count();
+    for time in 1..=2 {
+        host.drop_link();
+        wait_for("the tab to be back", &spyc, || {
+            (taken_back() == time).then_some(())
+        });
+        let line = format!("again {time}");
+        spyc.type_keys(format!("{line}\r").as_bytes());
+        wait_typed(&program, &line, &spyc);
+    }
     assert_eq!(noted(&root), [first], "started again");
     assert!(running::runs(first));
 }

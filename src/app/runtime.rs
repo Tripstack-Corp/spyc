@@ -161,14 +161,17 @@ pub(super) struct HandoverState {
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The `spyc/upgrade`s accepted, their answers still to be written.
     pub(super) upgrade_answers: super::detach::AnswersDue,
-    /// How many `^c` had come as this quit began (`App::quit_begins`).
-    pub(super) quit_at: Option<u32>,
+    /// How many `^c` had come as spyc began to leave, from where one leaves what
+    /// runs on another host (`App::ctrl_c_leaves_far`).
+    pub(super) leaves_at: Option<u32>,
     /// A test's `^c`, beside the process's.
     #[cfg(test)]
     pub(super) interrupts: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,
+    /// The starts on other hosts, among `Runtime::pane_starts`.
+    pub(super) far_starts: super::pane_starts::FarStarts,
 }
 
 impl HandoverState {

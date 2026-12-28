@@ -102,11 +102,15 @@ fn a_restart_asked_of_a_dropped_tab_is_not_answered_from_another() {
         scene.unreachable();
         eventually("the tab to say its link dropped", || {
             turn(&mut app);
-            shown(&mut app).contains("dropped") && tabs(&mut app).active().is_closed()
+            shown(&mut app).contains("dropped") && !tabs(&mut app).active().jarred()
         });
         app.dispatch_command(&format!("tab @rt-asked {}", scene.noting()));
-        land(&mut app);
         assert_eq!(tabs(&mut app).len(), 2);
+        // The first goes on waiting for its host.
+        eventually("the second to have come to nothing", || {
+            turn(&mut app);
+            !tabs(&mut app).active().starting()
+        });
         for back in [false, true] {
             tabs(&mut app).switch_to(0);
             app.state.mode = Mode::Normal;

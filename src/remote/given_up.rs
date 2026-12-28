@@ -1,24 +1,26 @@
-//! An `ssh` waited for only while what asked for it is wanted (#2764).
+//! An `ssh` waited for only while what asked for it is wanted (#2350, #2764).
 //!
 //! A tab's start says on its thread whether its tab is still there
 //! (`spyc_jar::client::rest::while_wanted`). Once it isn't, the start ends the
 //! `ssh` it waits for, its own child, and lands: a host that answers nothing
-//! holds up neither the closed tab's project nor a handover. That ends nothing
+//! holds up neither a quit, a handover nor a closed project. That ends nothing
 //! on the host, and says nothing of what a script sent there did: a start given
 //! up is one with no answer (SPYC-TRAP `remote-start-once`).
 //!
-//! A login is every connect's of its host, so it is given up only when no other
-//! connect waits for it.
+//! A login is every connect's of its host. So whoever may use it holds a
+//! [`Wanting`], one who only waits for its turn and a closed tab's end among them,
+//! and the login is ended as the last of them lets go. One who leaves it
+//! before then leaves it to the others.
 
 use std::io;
 use std::process::{Child, ExitStatus};
-use std::sync::{Arc, PoisonError};
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use spyc_jar::client::rest::{may_be_unwanted, still_wanted};
 
 use super::Failure;
-use super::ssh::{Hosts, Master};
+use super::ssh::Hosts;
 
 /// How often a script's `ssh` is looked at on a thread that may come to want it
 /// no more.
@@ -47,25 +49,89 @@ pub(super) fn unwanted() -> Failure {
     Failure::CantConnect("its tab closed while it logged in".into())
 }
 
+/// Whether a try that failed with `failure` was given up here, which says
+/// nothing of its host: its login was left, or a script's `ssh` ended.
+pub(super) fn was_given_up(failure: &Failure) -> bool {
+    *failure == unwanted() || (matches!(failure, Failure::Lost { .. }) && !still_wanted())
+}
+
+/// One who may use the login of a host, until this drops.
+pub struct Wanting<'a> {
+    hosts: &'a Hosts,
+    name: String,
+}
+
+impl std::fmt::Debug for Wanting<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Wanting").field(&self.name).finish()
+    }
+}
+
 impl Hosts {
-    /// Whether this thread, which started `master` for host `name` and waits for
-    /// its login, wants it no more and no other connect waits for it. It is ended
-    /// under the lock a next one starts under, at the same socket.
-    pub(super) fn login_given_up(&self, name: &str, master: &Arc<Master>) -> bool {
-        if still_wanted() {
-            return false;
+    /// Have a login of host `name` go on for as long as this is held.
+    pub fn wanting(&self, name: &str) -> Wanting<'_> {
+        let mut wanted = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        *wanted.entry(name.to_string()).or_default() += 1;
+        drop(wanted);
+        Wanting {
+            hosts: self,
+            name: name.to_string(),
         }
-        // A connect takes its share of a master under this lock: beside the
-        // registry's and this thread's own, each is a connect's.
-        let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
-        if Arc::strong_count(master) > 2 {
-            return false;
+    }
+}
+
+impl Drop for Wanting<'_> {
+    fn drop(&mut self) {
+        // Held from the last look at who wants it until the login has ended: a
+        // next one starts under this lock, at the same socket.
+        let mut masters = (self.hosts.masters.lock()).unwrap_or_else(PoisonError::into_inner);
+        let mut wanted = (self.hosts.wanted.lock()).unwrap_or_else(PoisonError::into_inner);
+        if let Some(others) = wanted.get_mut(&self.name).filter(|n| **n > 1) {
+            *others -= 1;
+            return;
         }
-        if (masters.get(name)).is_some_and(|m| Arc::ptr_eq(m, master)) {
-            masters.remove(name);
+        wanted.remove(&self.name);
+        drop(wanted);
+        if masters.get(&self.name).is_some_and(|m| m.logs_in())
+            && let Some(master) = masters.remove(&self.name)
+        {
+            master.end_by_pid();
         }
-        master.end_by_pid();
-        drop(masters);
-        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A script's `ssh` is ended once its thread wants it no more, and waited
+    /// out by a thread that was never asked.
+    #[test]
+    fn a_scripts_ssh_ends_with_the_want_of_it() {
+        use crate::fork_lock::Fork as _;
+        let run = |script: &str| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", script]).fork_spawn().expect("a shell")
+        };
+        let how = waited(&mut run("exit 3")).expect("its end");
+        assert_eq!(how.code(), Some(3));
+        let _asking = spyc_jar::client::rest::while_wanted(|| false);
+        let how = waited(&mut run("exec sleep 600")).expect("its end");
+        assert_eq!(how.code(), None, "it wasn't ended: {how:?}");
+    }
+
+    /// A try given up says nothing of its host; a refusal does, whoever asked.
+    #[test]
+    fn only_what_was_given_up_here_says_nothing_of_the_host() {
+        let refused = Failure::CantConnect("Connection refused".into());
+        let lost = Failure::Lost {
+            step: "looking",
+            said: String::new(),
+        };
+        assert!(was_given_up(&unwanted()));
+        assert!(!was_given_up(&refused) && !was_given_up(&lost));
+        let _asking = spyc_jar::client::rest::while_wanted(|| false);
+        assert!(!was_given_up(&refused));
+        assert!(was_given_up(&lost));
     }
 }

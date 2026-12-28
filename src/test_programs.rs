@@ -39,7 +39,10 @@ use std::path::Path;
 // By its path, as a test crate that includes this file by one looks beside it.
 #[path = "test_programs/over_ssh.rs"]
 mod over_ssh;
-pub use over_ssh::{far_side_held, ssh_answering_on_go, ssh_holding_a_start, ssh_silent_while};
+pub use over_ssh::{
+    far_side_held, ssh_answering_on_go, ssh_holding_a_start, ssh_holding_its_logins,
+    ssh_silent_while,
+};
 
 /// A program's cap when the test sets none: five minutes.
 pub const CAP_SECS: u32 = 300;
@@ -635,15 +638,24 @@ pub fn held_until(go: &Path) -> String {
     )
 }
 
+/// A capped stand-in's wait until `go` exists, giving up once `go`'s directory
+/// or the test process has gone.
+fn waits_for(go: &Path) -> String {
+    format!(
+        "while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null",
+        go = go.display(),
+        dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
+    )
+}
+
 /// A `spyc-jar` that touches `began` (when given) and runs `jar` once `go`
 /// exists, giving up once `go`'s directory or the test process has gone.
 pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
     format!(
-        "#!/bin/sh\n{began}{CAP_JOB}\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
+        "#!/bin/sh\n{began}{CAP_JOB}\n{waits}\nexec '{jar}' \"$@\"\n",
         began = began.map_or_default(|b| format!(": > '{}'\n", b.display())),
-        go = go.display(),
-        dir = go.parent().expect("a directory").display(),
-        test = std::process::id(),
+        waits = waits_for(go),
         jar = jar.display(),
     )
 }
@@ -972,6 +984,10 @@ fn jars(dir: &Path) -> Vec<Program> {
         outlasts(
             "ssh_holding_a_start",
             ssh_holding_a_start(&dir.join("held"), &go, jar),
+        ),
+        outlasts(
+            "ssh_holding_its_logins",
+            ssh_holding_its_logins(&file, &go, jar),
         ),
         outlasts("ssh_answering_on_go", ssh_answering_on_go(&file, &go, jar)),
         outlasts(

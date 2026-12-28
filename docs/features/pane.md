@@ -1145,34 +1145,44 @@ Nothing of a remote tab ever runs on this machine, whatever state it is in.
 If a key you typed is still on its way to the host, or a dropped connection kept it
 back, `^d` and the others ask first or are refused. For a key that is already lost,
 `:detach` says so once, and goes ahead when you type it again. But `:detach tab` always
-refuses a tab whose connection has dropped. Use `^d`, then `spyc attach`. spyc can't see
-whether the program has read what reached its jar on the host, so it says nothing about
-that.
+refuses a tab that has stopped asking its host while the program may still run there. Use
+`^d`, then `spyc attach`. spyc can't see whether the program has read what reached its
+jar on the host, so it says nothing about that.
 
 ### Quit when a host can't be reached
 
 - The quit says that the host was unavailable and likely still has running jars, and for
   which tabs. `spyc -r` takes such a program back and doesn't start another.
-- Once a tab's connection has dropped, `:q` and `Space x` tell you so when they ask. A
-  yes ends the program only if the host can be reached again.
-- While a connection stands still, the quit waits and says what for. `^c`, at any time,
-  leaves the other hosts as they are. spyc then says that they were unavailable. What
-  runs on this machine ends all the same.
+- While a tab waits for its host, `:q` and `Space x` tell you so when they ask. `Space x`
+  ends the program only if the host can be reached again. `:q` doesn't wait for that
+  host: it stops trying it and leaves the program there.
+- While a connection stands still, the quit waits. `^d` and `:upgrade` wait too, for a
+  tab you have just closed. spyc says which host it waits for. `^c`, at any time, leaves
+  that host as it is. spyc then says that it was unavailable. What runs on this machine
+  ends all the same.
 
 ### When the connection stops or drops
 
-**It stands still.** After ten seconds or more with ssh still holding on, the jar on the
-host lets spyc go. spyc takes the tab back by itself once the connection moves again,
-with the same program. What you typed meanwhile is sent then, once. What was on its way
-as the connection stopped may be lost, and a message says so. If someone else took the
-program meanwhile, with `spyc attach` for example, it stays with them and the tab says
-so.
+This can happen when the laptop slept, the VPN went or the Wi-Fi changed. The tab comes
+back by itself once the host answers, with the same program and its whole screen. Until
+then the tab says that the link dropped, and its label says `[host away]`.
 
-**It drops.** The tab says so as soon as `ssh` sees it, and a message says how many
-bytes you typed may not have arrived. spyc sends none of them again. It doesn't send
-what you type after that either, and says so. The program runs on there unless it has
-ended. To get that program back, press `^d` and run `spyc attach`: spyc then connects to
-the host again. `^a R` instead starts it afresh once the host answers.
+- `ssh` can take 45 seconds to see that a connection has gone. spyc then tries the host
+  again after a second, and later every 30 seconds, once for all the tabs there.
+- What you type meanwhile is kept and sent once, when the tab is back.
+- What was on its way as the connection stopped may be lost. A message says how many
+  bytes, and spyc sends none of them again.
+- `^a R` meanwhile asks first, as it does for a live tab. Then it ends the program and
+  starts it again once the host answers.
+
+**The host would ask for something**: a password, a key's passphrase or whether you trust
+its key. spyc never asks you for these and doesn't try again by itself, and the tab says
+so. Log in to the host with `ssh` in a terminal, or unlock your key, then press `^a R` on
+the tab. That only tries the host again, and ends nothing.
+
+**The program ended or was taken meanwhile.** spyc doesn't start it again or take it back.
+If it ended, the tab shows that, and `^a R` starts it. If another spyc or `spyc attach`
+has it, it stays with them, and the tab says so.
 
 **The host can't be reached** when spyc restores or restarts a tab. The tab says so and
 keeps trying for as long as it is open. Nothing starts in its place. A new tab says why

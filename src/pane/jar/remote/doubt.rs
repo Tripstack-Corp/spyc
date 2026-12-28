@@ -77,10 +77,10 @@ pub(super) fn ended_before(host: &str) -> String {
     )
 }
 
-/// What a tab says whose program ended while the link to its host stood still.
+/// What a tab says whose program ended while spyc had no link to it.
 pub(super) fn ended_meanwhile(host: &str) -> String {
     format!(
-        "This tab's program on {host} ended while the link to it stood still, so it wasn't \
+        "This tab's program on {host} ended while there was no link to it, so it wasn't \
          started again.\n^a R starts it again; ^a x closes this tab."
     )
 }

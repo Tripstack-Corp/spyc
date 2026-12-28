@@ -19,15 +19,18 @@ use crate::state::sessions::{Manifest, SavedProgramState};
 
 #[path = "../../../tests/common/ssh_host.rs"]
 mod ssh_host;
-use ssh_host::SshHost;
+use ssh_host::{Setup, SshHost};
 
+mod back;
 mod checker;
 mod copies;
 mod dropped;
 mod joined;
+mod leaving;
 mod lost_start;
 mod moved_on;
 mod no_record;
+mod pressed;
 mod prompts;
 mod refused;
 mod reopened;
@@ -74,15 +77,29 @@ struct Scene {
 
 impl Scene {
     fn new(name: &'static str) -> Option<Self> {
+        Self::set_up(name, &Setup::default())
+    }
+
+    /// A scene whose host is reached through a relay, which takes its network
+    /// away and gives it back.
+    fn through_a_relay(name: &'static str) -> Option<Self> {
+        let relay = true;
+        let setup = Setup {
+            relay,
+            ..Setup::default()
+        };
+        Self::set_up(name, &setup)
+    }
+
+    fn set_up(name: &'static str, setup: &Setup) -> Option<Self> {
         static NAMES: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
         let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
         let another = names.contains(&name);
         names.push(name);
         drop(names);
         assert!(!another, "two tests name their host {name}");
-        let ssh = SshHost::start()?;
         Some(Self {
-            ssh,
+            ssh: SshHost::start_set_up(setup)?,
             dir: short_dir(),
             name,
             keepalive: 1,
@@ -369,7 +386,8 @@ fn a_restart_of_an_unreachable_remote_tab_never_runs_here() {
         let first = scene.tab(&mut app);
         scene.unreachable();
         eventually("the tab to say its link dropped", || {
-            shown(&mut app).contains("the link to rt-far-only dropped")
+            stall::turn(&mut app);
+            shown(&mut app).contains("link to rt-far-only dropped")
         });
         assert!(alive(first), "the program ended with the link");
         saved_as_remote(&mut app, "rt-far-only");
@@ -491,6 +509,7 @@ fn a_quit_names_what_it_leaves_on_a_host_it_cant_reach() {
         let first = scene.tab(&mut app);
         scene.unreachable();
         eventually("the tab to say its link dropped", || {
+            stall::turn(&mut app);
             shown(&mut app).contains("dropped")
         });
         let (manifest, _) = saved(&mut app);

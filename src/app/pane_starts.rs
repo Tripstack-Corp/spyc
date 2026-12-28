@@ -59,6 +59,7 @@ mod typed;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
+pub(super) use far::FarStarts;
 use held::held_by_its_saves_jar;
 pub(super) use in_flight::ClosedStart;
 use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
@@ -89,6 +90,8 @@ pub(super) struct PaneStart {
     /// The jar it was to take back or end first, whose program ends with a
     /// tab that wants the start no more (`in_flight`); `None` for a new tab.
     left: Option<(String, jar::LeftJar)>,
+    /// A start on another host, under way until this drops ([`FarStarts`]).
+    _far: Option<std::sync::Arc<str>>,
 }
 
 /// What a tab's start knows of a jar that may still hold its program: the
@@ -548,7 +551,7 @@ impl App {
         for (project, tab) in &lapsed {
             self.retake_tab(*project, tab);
         }
-        self.retake_stalled_tabs() || !lapsed.is_empty()
+        self.retake_lost_tabs() || !lapsed.is_empty()
     }
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's
@@ -741,6 +744,7 @@ impl App {
                     process,
                     kept,
                     left,
+                    _far: None,
                 }
             },
             move |panic| PaneStart {
@@ -753,6 +757,7 @@ impl App {
                 process,
                 kept,
                 left: left_again,
+                _far: None,
             },
         );
         Ok(stand_in)
@@ -805,6 +810,7 @@ impl App {
             process,
             kept,
             left,
+            _far: _,
         } = start;
         let wake = self.make_pane_wake();
         let exit_wake = wake.clone();
@@ -871,7 +877,6 @@ impl App {
         if let Some(said) = settle_landed_tab(&mut entry.info, &pane, started, retake) {
             self.state.flash_error(said);
         }
-        let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
         // Started again below, without a jar: the same start to whoever typed.

@@ -149,7 +149,7 @@ refused.
 | the program ends | 4, 5 or 6 to 9 or 10 | `try_harvest_exit_status`; its label, `mark_exited`. A task's end is seen the same, where the tab it was had read it (`PtyHost::drain`) |
 | the jar goes, no exit seen | 4, 5 or 6 to 14 | `src/pane/jar/link.rs` |
 | `^z` | 4 to 6 and back | `toggle_pane_suspend`, then `Effect::SignalPane`, which puts the mark back when the signal fails. One that went with its lease is mended as the tab lands, and spyc says so: the mark is then as the program is (`App::settle_stopped_programs`) |
-| the jar ends the lease | 4, 5 or 6 to 7 | `retake_lapsed_tabs` |
+| the jar ends the lease | 4, 5 or 6 to 7 | `retake_lapsed_tabs`; on another host, any end of the connection, `retake_lost_tabs` |
 | a message of a kind spyc doesn't know | 4 to 13 | SPYC-TRAP `jar-client-rule` |
 | `^a x` | 2 to 14, to 15 | `drop_active_tab`; a start no tab waits for, `end_unwanted_start`. With the lease over and not yet seen, the program is ended in its jar all the same, or named with it (`PtyHost::let_go_by`) |
 | `:q` | any, to gone | `end_session`, `end_starts_in_flight`, `see_closes_out` |
@@ -219,8 +219,12 @@ tab whatever its pane shows (SPYC-TRAP `remote-never-local`).
 - `^a R`, `^a x` and `:q` ask in every state where its program may still run
   on that host, 11 to 14 included (`asked_to_restart_far`, `asked_to_end_far`,
   `may_run_unseen_on`).
-- A tab that waits for its host holds up no handover (`waits_for_its_host`):
-  the next spyc asks the host for it.
+- Its connection's end, whatever ended it, takes it from 4, 5 or 6 to 7, and it stays
+  there until its host answers, `[host away]` on its label while the host can't be
+  reached (`retake_lost_tabs`, `Why::Back`). From 7 it goes to 4, to 13 when
+  another has its program, or to 10 when it has ended. Nothing is started.
+- A tab that waits for its host holds up no handover (`waits_for_its_host`), and no
+  quit (`close_far_tabs`): the next spyc asks the host for it.
 - The save names the host and no jar, process or program of this machine.
   `restore_far_tab` brings it back from what the host says.
 - [Remote hosts](remote.md) has the rest.

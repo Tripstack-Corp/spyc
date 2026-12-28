@@ -197,14 +197,11 @@ impl Pane {
     }
 
     /// Whether what this pane holds has nowhere left to go: its jar or program
-    /// has ended, and why is known. A tab whose lease lapsed is taken back, and
-    /// what it holds goes on to the pane that takes its place; not one whose link
-    /// to another host dropped, which sends nothing again.
+    /// has ended, and why is known. A tab whose lease lapsed, or whose link to
+    /// another host dropped, is taken back, and what it holds goes on to the pane
+    /// that takes its place.
     pub(crate) fn left_for_good(&self) -> bool {
-        self.is_closed()
-            && !self.starting
-            && self.exit_status().is_some()
-            && (!self.lease_lapsed() || self.host.link_dropped())
+        self.is_closed() && !self.starting && self.exit_status().is_some() && !self.lease_lapsed()
     }
 
     /// How many bytes typed into this pane reached no program: those a link to
@@ -286,17 +283,14 @@ impl Pane {
     }
 
     /// How much of what was typed as the tab started its program never had, it
-    /// having ended or gone out of reach: once. What a dropped link left stays
-    /// counted, as the rest of what that lost is ([`Self::undelivered_input`]).
+    /// having ended or gone out of reach: once.
     pub(crate) fn take_never_read(&mut self) -> Option<usize> {
         if self.early.is_none() || !self.left_for_good() {
             return None;
         }
         self.early = None;
         let bytes = self.held_input.bytes();
-        if !self.host.link_dropped() {
-            self.held_input = HeldInput::default();
-        }
+        self.held_input = HeldInput::default();
         Some(bytes).filter(|bytes| *bytes > 0)
     }
 

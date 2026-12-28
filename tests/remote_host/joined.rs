@@ -278,7 +278,8 @@ fn another_terminal_takes_it_in_a_stall() {
     both_go_on(&next, &near, &far);
 }
 
-/// With the link gone: the terminal that takes the session reaches the host again.
+/// With the link just gone, the first spyc taking its tab back or about to: the
+/// terminal that takes the session reaches the host again.
 #[test]
 fn another_terminal_takes_it_after_the_link_dropped() {
     let Some(host) = SshHost::start() else { return };
@@ -288,7 +289,6 @@ fn another_terminal_takes_it_after_the_link_dropped() {
     let first = Spyc::start(&root, &host);
     let name = two_tabs(&root, &first, &near, &far);
     host.drop_link();
-    shows(&first, "the link to far dropped");
     let next = taken_over(&root, &host, &name);
     shows(&next, &far.here);
     says_taken(&first);

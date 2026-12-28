@@ -23,8 +23,8 @@ fn place(dir: &Path) -> Place {
 /// of its session would start another.
 #[test]
 fn a_dropped_links_words_lead_to_the_program_itself() {
-    let said = dropped("build");
-    assert!(said.contains("spyc attach"), "{said}");
+    let said = back::dropped("build");
+    assert!(said.contains("by itself once build answers"), "{said}");
     assert!(!said.contains("spyc -r"), "{said}");
 }
 

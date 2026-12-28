@@ -698,8 +698,7 @@ impl App {
         self.release_jars(saved.clone(), released);
         // Every thread but this one ends with the `exec` or the exit below.
         self.end_copies();
-        self.end_closed_starts(leaving);
-        self.see_closes_out(leaving);
+        self.see_closed_out(leaving);
         self.end_remote_hosts();
         self.close_event_log();
         if *in_place {

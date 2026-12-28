@@ -168,7 +168,7 @@ impl Closes {
     fn begin_far(&self, what: String, far: &FarTab) -> Going {
         let mut state = self.0.lock();
         state.far.retain(|f| f.id != far.id);
-        state.far.push(far.clone());
+        state.far.push(far.remembered());
         drop(state);
         self.begin(what, Some(&far.host))
     }
@@ -299,16 +299,25 @@ impl Closes {
         state.going.iter().map(|e| e.what.clone()).collect()
     }
 
-    /// Whether any still ending runs on another host.
-    pub fn any_far(&self) -> bool {
-        self.0.lock().going.iter().any(|e| e.host.is_some())
+    /// The host of each still ending on another.
+    pub fn hosts(&self) -> Vec<String> {
+        let state = self.0.lock();
+        (state.going.iter())
+            .filter_map(|e| e.host.clone())
+            .collect()
     }
 
-    /// `what` on `host` isn't waited for: it is named with those whose end
-    /// wasn't seen.
+    /// `what` on `host` isn't waited for after a `^c`: it is named with those
+    /// whose end wasn't seen.
     pub fn leave_far(&self, what: &str, host: &str) {
+        self.never_reached(format!("{what} (not waited for after ^c)"), host);
+    }
+
+    /// `what` may run on `host`, which wasn't reached: it is named with those
+    /// whose end wasn't seen.
+    pub fn never_reached(&self, what: String, host: &str) {
         self.0.lock().unseen.push(Unseen {
-            what: format!("{what} (not waited for after ^c)"),
+            what,
             unsent: String::new(),
             unavailable: Some(host.to_string()),
         });
@@ -408,11 +417,28 @@ impl super::tabs::TabEntry {
             .then_some(far.host.as_str())
     }
 
-    /// [`Self::may_run_unseen_on`], when it is the link to that host that dropped.
+    /// The host its program may run on, that host out of reach: the tab waits
+    /// for it, or gave it up.
     pub(crate) fn out_of_reach_on(&mut self) -> Option<&str> {
-        let far = self.info.far.as_ref()?;
-        let dropped = self.pane.host.link_dropped() || far.jar().link_dropped();
-        self.may_run_unseen_on().filter(|_| dropped)
+        if self.pane.starting() {
+            let far = self.info.far.as_ref()?;
+            let jar = far.jar();
+            return (jar.away() && jar.may_run()).then_some(far.host.as_str());
+        }
+        let away = self.info.far.as_ref()?.jar().away();
+        self.may_run_unseen_on().filter(|_| away)
+    }
+
+    /// Whether it waits for a host out of reach, for its label to say.
+    pub(crate) fn host_away(&self) -> bool {
+        let far = self.info.far.as_ref();
+        self.pane.starting() && far.is_some_and(|far| far.jar().away())
+    }
+
+    /// Whether [`Self::host_away`] may have changed since last asked.
+    pub(crate) fn take_away_change(&self) -> bool {
+        let far = self.info.far.as_ref();
+        far.is_some_and(crate::pane::jar::remote::FarTab::take_away_change)
     }
 
     /// End the closed tab's program off the loop, named by its label.

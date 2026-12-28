@@ -159,7 +159,12 @@ fn on_path(name: &str) -> Option<PathBuf> {
 struct Said(Arc<Mutex<String>>);
 
 impl Said {
-    fn hear(&self, from: impl std::io::Read + Send + 'static, who: &'static str) {
+    /// Keep what `who` says on `from`, on a thread that ends with the stream.
+    fn hear(
+        &self,
+        from: impl std::io::Read + Send + 'static,
+        who: &'static str,
+    ) -> std::thread::JoinHandle<()> {
         let said = self.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(from).lines().map_while(Result::ok) {
@@ -169,7 +174,7 @@ impl Said {
                 s.push_str(&line);
                 s.push('\n');
             }
-        });
+        })
     }
 
     fn text(&self) -> String {
@@ -657,18 +662,48 @@ impl SshHost {
         found
     }
 
+    /// [`Self::far_end_pids`], each of them stopped before its children are
+    /// listed. One still being logged in to starts its next process at any
+    /// moment: missed, that one outlives its parent and keeps the link up.
+    fn stop_far_end(&self) -> Vec<u32> {
+        let mut found = Vec::new();
+        let mut parents = vec![self.sshd.id()];
+        while let Some(parent) = parents.pop() {
+            for (pid, name) in children(parent) {
+                if found.contains(&pid) || !is_sshd(&name) {
+                    continue;
+                }
+                signal(pid, rustix::process::Signal::STOP);
+                let mut patience = Patience::new("an sshd process to stop");
+                while !stopped_or_gone(pid) {
+                    patience.tick(|| self.said());
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                found.push(pid);
+                parents.push(pid);
+            }
+        }
+        found
+    }
+
     /// Fault point: kill the far side of every connection, as a link that
     /// drops does, and leave each master to find out.
     pub fn drop_link(&self) {
-        let far = self.far_end_pids();
         assert!(
-            !far.is_empty(),
+            self.drop_any_link(),
             "premise: the connection has a far side: {}",
             self.said()
         );
+    }
+
+    /// [`Self::drop_link`] where a connection may not be up, or may end by
+    /// itself: whether there was one.
+    pub fn drop_any_link(&self) -> bool {
+        let far = self.stop_far_end();
         for &pid in &far {
             signal(pid, rustix::process::Signal::KILL);
         }
+        !far.is_empty()
     }
 
     /// Fault point: [`Self::drop_link`], and wait for the master to see it.
@@ -687,15 +722,12 @@ impl SshHost {
     /// nothing crosses it and neither end hears of it. It runs again once
     /// the [`Stall`] goes.
     pub fn stall_link(&self) -> Stall {
-        let pids = self.far_end_pids();
+        let pids = self.stop_far_end();
         assert!(
             !pids.is_empty(),
             "premise: the connection has a far side: {}",
             self.said()
         );
-        for &pid in &pids {
-            signal(pid, rustix::process::Signal::STOP);
-        }
         Stall { pids }
     }
 
@@ -720,11 +752,10 @@ impl SshHost {
 impl Drop for SshHost {
     fn drop(&mut self) {
         self.end_master();
-        let far = self.far_end_pids();
+        let far = self.stop_far_end();
         let _ = self.sshd.kill();
         let _ = self.sshd.wait();
         for pid in far {
-            signal(pid, rustix::process::Signal::CONT);
             signal(pid, rustix::process::Signal::KILL);
         }
     }
@@ -759,6 +790,12 @@ fn signal(pid: u32, sig: rustix::process::Signal) {
     {
         let _ = rustix::process::kill_process(pid, sig);
     }
+}
+
+/// Whether `pid` is stopped, or has ended.
+fn stopped_or_gone(pid: u32) -> bool {
+    let state = listed("ps", &["-o", "stat=", "-p", &pid.to_string()], &[0, 1]);
+    state.trim().is_empty() || state.trim_start().starts_with(['T', 'Z'])
 }
 
 /// Whether a process's name, a path on macOS, is one of `sshd`'s.
@@ -869,7 +906,7 @@ fn start_sshd(tools: &Tools, root: &Path, said: &Said, far: &FarSide) -> (Child,
             .fork_spawn()
             .expect("start sshd");
         let from = said.text().len();
-        said.hear(sshd.stderr.take().expect("its stderr"), "sshd");
+        let mut hearing = Some(said.hear(sshd.stderr.take().expect("its stderr"), "sshd"));
         let heard = || said.text()[from..].to_string();
         let mut patience = Patience::new("sshd to listen");
         let listening = loop {
@@ -877,6 +914,10 @@ fn start_sshd(tools: &Tools, root: &Path, said: &Said, far: &FarSide) -> (Child,
                 break true;
             }
             if let Ok(Some(status)) = sshd.try_wait() {
+                // It has said why, but that may still be on its way here.
+                if let Some(hearing) = hearing.take() {
+                    hearing.join().expect("the thread that hears sshd");
+                }
                 let text = heard();
                 // OpenSSH 10 says "Address in use", earlier ones "Address
                 // already in use".

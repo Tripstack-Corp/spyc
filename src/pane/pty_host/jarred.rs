@@ -193,19 +193,11 @@ impl PtyHost {
         })
     }
 
-    /// Whether the jar, on another host, let this spyc go while the link there
-    /// stood still, the ssh connection living on (`jar::remote`): its tab is to
-    /// be taken back.
-    pub(crate) fn let_go_in_a_stall(&self) -> bool {
-        self.jar
-            .as_ref()
-            .is_some_and(crate::pane::jar::Signals::let_go_in_a_stall)
-    }
-
-    /// Whether the link to its jar, on another host, dropped.
-    pub(crate) fn link_dropped(&self) -> bool {
+    /// Whether the connection to the jar, on another host, ended, spyc not
+    /// having ended it (`jar::remote`): its tab is to be taken back.
+    pub(crate) fn link_lost(&self) -> bool {
         let jar = self.jar.as_ref();
-        jar.is_some_and(crate::pane::jar::Signals::link_dropped)
+        jar.is_some_and(crate::pane::jar::Signals::link_lost)
     }
 
     /// What was typed once the jar's connection had ended and never went, in

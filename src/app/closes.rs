@@ -7,11 +7,12 @@
 use super::App;
 use crate::pane::closes::{Closes, Unseen};
 
-/// Said where a quit waits for another host.
-const LEAVES_FAR: &str = " (^c leaves what runs on another host running)";
+/// Said where spyc, leaving, waits for another host.
+const LEAVES_FAR: &str = "^c leaves what runs on another host running";
 
-/// How often a quit looks whether another host's jars have their queues.
-const FAR_QUEUE_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+/// How often spyc, leaving, looks whether another host's jars have their queues
+/// or a `^c` leaves what it waits for.
+pub(super) const FAR_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 impl App {
     /// The closed programs still ending.
@@ -26,12 +27,12 @@ impl App {
         let going = self.closes().going();
         if !going.is_empty() {
             let going = going.join(", ");
-            let leave = if self.closes().any_far() && self.runtime.handover_state.quit_at.is_some()
-            {
-                LEAVES_FAR
+            let hosts = if self.runtime.handover_state.leaves_at.is_some() {
+                self.closes().hosts()
             } else {
-                ""
+                Vec::new()
             };
+            let leave = leaves_far(&hosts);
             self.say_it_waits(leaving, &format!("what was closed to end: {going}{leave}"));
         }
         let unseen = self.closes().wait_unless(|| self.far_left());
@@ -41,20 +42,20 @@ impl App {
         }
     }
 
-    /// A quit begins: a `^c` from here on leaves the programs on other hosts
-    /// that it waits for, each named and kept in the save.
-    pub(super) fn quit_begins(&mut self) {
-        self.runtime.handover_state.quit_at = Some(self.interrupts()());
+    /// spyc leaves: a `^c` from here on leaves the programs on other hosts
+    /// that it waits for, each named, and at a quit kept in the save.
+    pub(super) fn ctrl_c_leaves_far(&mut self) {
+        self.runtime.handover_state.leaves_at = Some(self.interrupts()());
     }
 
-    /// Whether the user pressed `^c` since the quit began.
+    /// Whether the user pressed `^c` since [`Self::ctrl_c_leaves_far`].
     pub(super) fn far_left(&self) -> bool {
         self.far_leaver()()
     }
 
     /// [`Self::far_left`], to ask while the tabs are borrowed.
     pub(super) fn far_leaver(&self) -> impl Fn() -> bool + use<> {
-        let began = self.runtime.handover_state.quit_at;
+        let began = self.runtime.handover_state.leaves_at;
         let interrupts = self.interrupts();
         move || began.is_some_and(|at| interrupts() != at)
     }
@@ -78,7 +79,7 @@ impl App {
         let queued =
             || (self.jar_hosts()).any(|(_, host)| host.runs_far() && host.jar_queued() > 0);
         while queued() && std::time::Instant::now() < until && !self.far_left() {
-            std::thread::sleep(FAR_QUEUE_POLL);
+            std::thread::sleep(FAR_POLL);
         }
     }
 
@@ -118,6 +119,14 @@ impl App {
         self.end_closed_captures_starts(leaving);
     }
 
+    /// At a handover, once every open tab is let go: see out what was closed, but
+    /// for what a `^c` leaves on another host.
+    pub(super) fn see_closed_out(&mut self, leaving: &str) {
+        self.ctrl_c_leaves_far();
+        self.end_closed_starts(leaving);
+        self.see_closes_out(leaving);
+    }
+
     /// Say, on the terminal and in the event log, what `leaving` waits for.
     pub(super) fn say_it_waits(&mut self, leaving: &str, what: &str) {
         crate::stderr_capture::say(format_args!("spyc: waiting for {what}…"));
@@ -125,6 +134,17 @@ impl App {
             .note_event(&format!("{leaving}: waiting for {what}"));
         self.flush_events();
     }
+}
+
+/// Said where spyc, leaving, waits for `hosts`: which, and that a `^c` leaves
+/// them. Nothing with none.
+pub(super) fn leaves_far<T: AsRef<str>>(hosts: &[T]) -> String {
+    let hosts: std::collections::BTreeSet<&str> = hosts.iter().map(AsRef::as_ref).collect();
+    if hosts.is_empty() {
+        return String::new();
+    }
+    let hosts: Vec<&str> = hosts.into_iter().collect();
+    format!(" (on {}; {LEAVES_FAR})", hosts.join(", "))
 }
 
 /// Says on the terminal that a quit waits for `host`'s program, `what`, and
@@ -136,7 +156,11 @@ pub(super) fn says_it_waits(
     let what = host
         .process_id()
         .map_or_else(|| what.to_string(), |pid| format!("{what} (pid {pid})"));
-    let leave = if host.runs_far() { LEAVES_FAR } else { "" };
+    let leave = if host.runs_far() {
+        format!(" ({LEAVES_FAR})")
+    } else {
+        String::new()
+    };
     move || {
         crate::stderr_capture::say(format_args!("spyc: waiting for {what} to exit…{leave}"));
     }
