@@ -551,6 +551,7 @@ mod detach_waits;
 mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;
+mod far_agent;
 mod file_work;
 mod focused_column;
 mod folder_opening;

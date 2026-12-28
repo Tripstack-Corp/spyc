@@ -445,6 +445,7 @@ mod answer;
 mod behind;
 mod config;
 mod deadline;
+pub mod far;
 mod follow;
 mod framing;
 mod hooks;

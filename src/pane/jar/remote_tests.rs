@@ -157,14 +157,18 @@ fn a_remote_start_is_kept_before_a_save_names_it() {
 }
 
 /// Nothing of this machine's environment goes to another host but what the
-/// terminal is.
+/// terminal is, and the far socket of the tab's own tools with the tab's id.
 #[test]
 fn a_remote_program_gets_no_variable_of_this_machines() {
-    let names: Vec<String> = far_env()
-        .iter()
-        .map(|(k, _)| k.to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(names, ["TERM", "COLORTERM"]);
+    let names = |tools| -> Vec<String> {
+        far_env(tools, "tab")
+            .iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(names(None), ["TERM", "COLORTERM"]);
+    let with_tools = ["TERM", "COLORTERM", "SPYC_MCP_SOCK", "SPYC_PANE_ID"];
+    assert_eq!(names(Some("/run/user/1/spyc/m1/2")), with_tools);
 }
 
 /// A start's name says which boot of which machine it was sent to, and a save

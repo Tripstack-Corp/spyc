@@ -30,6 +30,7 @@ mod no_record;
 mod prompts;
 mod refused;
 mod stall;
+mod tools;
 mod typing;
 mod unread;
 

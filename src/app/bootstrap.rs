@@ -169,14 +169,9 @@ impl App {
         // Start the MCP Unix socket server so `spyc --mcp` (spawned by
         // Claude Code) can proxy to us for full read/write MCP access.
         let mcp_running =
-            crate::mcp::start_socket_server(context_path.clone(), &start_dir, mcp_cmd_tx)
-                .map_or_else(
-                    |e| {
-                        spyc_debug!("MCP socket server failed to start: {e}");
-                        false
-                    },
-                    |()| true,
-                );
+            crate::mcp::start_socket_server(context_path.clone(), &start_dir, mcp_cmd_tx.clone())
+                .inspect_err(|e| spyc_debug!("MCP socket server failed to start: {e}"))
+                .is_ok();
         // Background git-status worker. Owns the in-process gix
         // status read (status::repo_status) on cache miss so the chdir
         // UI returns immediately. Lives for the lifetime of the
@@ -204,6 +199,7 @@ impl App {
             exit_summary: None,
             runtime: Runtime::new(git_worker, Some(mcp_cmd_rx), active),
         };
+        app.runtime.mcp.far_tools = mcp_running.then_some(mcp_cmd_tx);
         app.view.local_tz = jiff::tz::TimeZone::system();
         app.state.rebuild_rows();
         // Resolve + cache the repo root at startup so the first git read

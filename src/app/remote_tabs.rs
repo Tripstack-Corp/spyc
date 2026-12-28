@@ -74,7 +74,7 @@ impl App {
 
     fn far_tab(&self, mut far: FarTab) -> FarTab {
         far.place.clone_from(&self.runtime.jar_place);
-        far
+        far.with_tools(self.runtime.mcp.far_tools.clone())
     }
 
     /// Whether the active project's configuration names `host`: the way there

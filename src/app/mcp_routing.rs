@@ -214,7 +214,9 @@ impl App {
                     .or(open)
                     .unwrap_or(active),
             ),
-            McpCommand::Statusline { pane_id, .. } => Some(holding(pane_id).unwrap_or(active)),
+            McpCommand::Statusline { pane_id, .. } | McpCommand::Far { pane_id, .. } => {
+                Some(holding(pane_id).unwrap_or(active))
+            }
             _ => Some(active),
         }
     }

@@ -302,6 +302,7 @@ impl App {
             }
             McpCommand::ListScopes => self.mcp_list_scopes(),
             McpCommand::ReleaseScope { id } => self.mcp_release_scope(id),
+            McpCommand::Far { pane_id, host, ask } => self.answer_far(&pane_id, &host, ask),
             // `wait_for_scope_clear` is intercepted + parked in
             // `drain_mcp_pending` (it can't reply inline), so it never reaches
             // here — answer defensively rather than panic if that ever changes.
@@ -483,9 +484,16 @@ impl App {
             return;
         };
         let ids: Vec<&str> = tabs.tabs().iter().map(|t| t.info.id.as_str()).collect();
-        let owner = match resolve_report_target(pane_id.as_deref(), pane, &ids, tabs.active_index())
-        {
-            Ok(idx) => tabs.tabs()[idx].info.claim_owner.clone(),
+        let (owner, _) = match resolve_report_target(
+            pane_id.as_deref(),
+            pane,
+            &ids,
+            tabs.active_index(),
+        ) {
+            Ok(idx) => {
+                let info = &tabs.tabs()[idx].info;
+                (info.claim_owner.clone(), info.far.is_some())
+            }
             Err(message) => {
                 let _ = reply.send(McpResponse::Error { message });
                 return;
