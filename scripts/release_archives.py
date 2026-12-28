@@ -126,7 +126,7 @@ def staged(directory, triple, commit):
 def pack(args):
     known = targets()
     files = {target: staged(args.staged, triple, args.commit) for target, triple in known.items()}
-    beside = {name: (ROOT / name).read_bytes() for name in BESIDE}
+    beside = {name: (Path(args.beside) / name).read_bytes() for name in BESIDE}
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     now = int(time.time())
@@ -200,6 +200,7 @@ def main():
     p = commands.add_parser("pack")
     for option in ("--tag", "--commit", "--staged", "--out"):
         p.add_argument(option, required=True)
+    p.add_argument("--beside", default=ROOT, help="where LICENSE and README.md are (the checkout)")
     p.set_defaults(run=pack)
     p = commands.add_parser("check")
     for option in ("--tag", "--commit", "--dir"):

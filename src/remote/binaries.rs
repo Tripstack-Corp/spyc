@@ -238,7 +238,11 @@ mod tests {
             let args = format!("stage {target} {programs} {commit} --out staged");
             run("python3", &[script], &args);
         }
-        let args = format!("pack --tag v9.9.9 {commit} --staged staged --out dist");
+        // Stand-ins for these too: the repository's own README is a doc.
+        for beside in ["LICENSE", "README.md"] {
+            crate::fork_lock::write_file(d.join(beside), beside).expect("write");
+        }
+        let args = format!("pack --tag v9.9.9 {commit} --staged staged --out dist --beside .");
         run("python3", &[script], &args);
         for own in Target::ALL {
             let prefix = d.join(format!("prefix-{own}"));
