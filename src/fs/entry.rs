@@ -14,6 +14,27 @@ pub enum EntryKind {
     Other,
 }
 
+/// Which file an entry is, whatever its name: some disks give a number again, so when it
+/// was made is part of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileId {
+    disk: u64,
+    number: u64,
+    made: SystemTime,
+}
+
+impl FileId {
+    /// `None` where the disk doesn't say when it was made.
+    fn of(md: &Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        Some(Self {
+            disk: md.dev(),
+            number: md.ino(),
+            made: md.created().ok()?,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub path: PathBuf,
@@ -21,6 +42,8 @@ pub struct Entry {
     pub kind: EntryKind,
     pub size: u64,
     pub mtime: SystemTime,
+    /// `None` for one that isn't on a disk, or can't be told.
+    pub id: Option<FileId>,
 }
 
 impl Entry {
@@ -41,6 +64,7 @@ impl Entry {
             kind,
             size,
             mtime,
+            id: FileId::of(md),
         }
     }
 
@@ -57,6 +81,7 @@ impl Entry {
             kind: EntryKind::File,
             size: 0,
             mtime: SystemTime::UNIX_EPOCH,
+            id: None,
         }
     }
 
@@ -139,6 +164,7 @@ mod kind_suffix_tests {
             kind,
             size: 0,
             mtime: SystemTime::UNIX_EPOCH,
+            id: None,
         };
         assert_eq!(mk("d", EntryKind::Dir).display_name(), "d/");
         assert_eq!(mk("x", EntryKind::Executable).display_name(), "x*");

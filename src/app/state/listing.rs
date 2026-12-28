@@ -364,7 +364,7 @@ impl AppState {
     /// status bar reading off it — still says mtime.
     pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
         let col = self.col_mut(side);
-        col.listing = new;
+        let before = std::mem::replace(&mut col.listing, new);
         col.unwatched |= std::mem::take(&mut col.unread);
         col.installs += 1;
         if let Some(opening) = self.col_mut(side).opening.as_mut() {
@@ -372,6 +372,7 @@ impl AppState {
         }
         let (order, reversed) = (self.col(side).sort_order, self.col(side).sort_reversed);
         self.col_mut(side).listing.sort(order, reversed);
+        self.picks_keep_to_the_list(side, &before);
     }
 
     /// Install an already-read listing into the focused column and bring its

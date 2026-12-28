@@ -264,6 +264,9 @@ copies of files, to put down somewhere else later.
   start. They pass over a pick that a filter or a mask hides. With none to go to, spyc
   says `no picks in this directory`.
 
+On a Mac, a file that another program renames only by case, `notes` to `Notes`, stays picked.
+If `Notes` is another file, which came where `notes` was, the pick ends.
+
 Picks end when you leave the directory. File operations act on them, and in a shell command
 `%` [stands for them](shell.md#shell-integration).
 

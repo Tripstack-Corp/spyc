@@ -1,6 +1,5 @@
 //! A file whose name changed case by another program (`mv notes Notes` in a pane), on a
-//! disk that takes the two names for one: its pick. Where they are
-//! two files, nothing here changes.
+//! disk that takes the two names for one. Where they are two files, nothing here changes.
 
 use super::*;
 use crate::fs::{Entry, Listing};
