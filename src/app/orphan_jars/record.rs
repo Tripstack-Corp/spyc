@@ -47,6 +47,7 @@ pub(super) fn saved_tab(o: Orphan) -> SavedTab {
         copy_of: None,
         built_by_spyc: false,
         remote: None,
+        vim: None,
     }
 }
 

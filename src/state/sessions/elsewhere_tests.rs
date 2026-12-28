@@ -153,6 +153,7 @@ pub fn tab(command: &str, dir: &Path, pane_id: &str, socket: &Path) -> super::Sa
         copy_of: None,
         built_by_spyc: false,
         remote: None,
+        vim: None,
     }
 }
 
@@ -198,6 +199,7 @@ pub fn codex_tab(command: &Path, dir: &Path, session: &str) -> super::SavedTab {
         copy_of: None,
         built_by_spyc: false,
         remote: None,
+        vim: None,
     }
 }
 

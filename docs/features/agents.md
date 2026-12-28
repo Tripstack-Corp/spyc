@@ -482,8 +482,15 @@ what Claude shows, and `Esc` goes through once that has been quiet for two secon
 spyc learns the mode from its status line for Claude, so this works only with spyc's hooks
 installed ([Agent orchestration](../AGENT_ORCHESTRATION.md)). Without them, every `Esc` goes
 through. The mode reaches spyc a moment late, so an `Esc` right after `i` can still be held
-back. Just after `^d` or `:upgrade`, spyc doesn't know the mode until Claude next updates its
-status line, so every `Esc` goes through. To turn this off, set `claude_esc_guard = false`
+back.
+
+After `^d`, `:upgrade`, `:detach` or `:attach`, spyc still knows the mode of a Claude that ran
+on. After a crash, or in a Claude that you start again, it doesn't, and every `Esc` goes through
+until Claude next updates its status line. The same goes for a Claude that you started from a
+shell.
+
+If you don't use `/vim`, spyc never holds `Esc` back. To turn this off with `/vim` on, set
+[`claude_esc_guard = false`](../../CONFIGURATION.md#claudes-vim-mode--pane-claude_esc_guard)
 under `[pane]`.
 
 ## Agent image gallery — what you actually pasted

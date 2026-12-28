@@ -305,6 +305,7 @@ pub(super) fn draft_tab(
         copy_of: crate::app::remote_tabs::saved_copy_of(&t.info),
         built_by_spyc: t.info.built_by_spyc,
         remote: (t.info.far.as_ref()).map(crate::pane::jar::remote::FarTab::saved),
+        vim: None,
     };
     (tab, reads)
 }
