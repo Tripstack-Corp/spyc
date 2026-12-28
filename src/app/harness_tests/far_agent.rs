@@ -413,6 +413,27 @@ fn without_a_map_a_far_agent_reads_nothing() {
     });
 }
 
+/// An argument a tool doesn't take is refused with those it does, as a local
+/// agent's is. A report's names are let by: a hook there sends its own.
+#[test]
+fn a_far_agent_is_told_of_an_argument_the_tool_doesnt_take() {
+    with_far(|far| {
+        far.map(&[("/srv/app", "app")]);
+        for (tool, args, name, meant) in [
+            ("git_diff", json!({ "path": "src" }), "path", "paths"),
+            ("search_paths", json!({ "qurey": "a" }), "qurey", "query"),
+            ("list_scopes", json!({ "all": true }), "all", "no arguments"),
+        ] {
+            let why = far.refused(tool, args);
+            assert!(why.contains(&format!("`{name}`")), "{tool}: {why}");
+            assert!(why.contains(meant), "{tool}: {why}");
+        }
+        far.call("list_scopes", json!({ "_meta": {} }));
+        let report = json!({ "status": "working", "a_later_hooks_own": 1 });
+        far.call("report_status", report);
+    });
+}
+
 /// The map's directories are read as the host's, and nothing beside them:
 /// by a path that climbs, a link that leads out, one of this machine's own
 /// or a repository's configuration.
