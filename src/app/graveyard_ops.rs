@@ -86,9 +86,10 @@ pub enum GraveyardOutcome {
         filename: String,
         result: Result<Purge, String>,
     },
-    /// `why` is what the first that failed says.
+    /// `why` is what the first that failed says, and `underway` how many another purge has.
     Purged {
         trashed: usize,
+        underway: usize,
         errors: usize,
         why: Option<String>,
     },
@@ -148,12 +149,13 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             filename: entry.filename,
         },
         GraveyardOp::PurgeAll { entries } => {
-            let mut trashed = 0usize;
-            let mut errors = 0usize;
+            let (mut trashed, mut underway, mut errors) = (0usize, 0usize, 0usize);
             let mut why = None;
             for entry in &entries {
                 match Graveyard::cascade_entry_to_trash(entry) {
-                    Ok(purge) => trashed += usize::from(purge == Purge::Moved),
+                    Ok(Purge::Moved) => trashed += 1,
+                    Ok(Purge::Underway) => underway += 1,
+                    Ok(Purge::Gone) => {}
                     Err(e) => {
                         errors += 1;
                         why.get_or_insert_with(|| e.to_string());
@@ -162,6 +164,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             }
             GraveyardOutcome::Purged {
                 trashed,
+                underway,
                 errors,
                 why,
             }
@@ -324,17 +327,23 @@ impl App {
             }
             GraveyardOutcome::Purged {
                 trashed,
+                underway,
                 errors,
                 why,
             } => {
+                let already = if underway > 0 {
+                    format!(", {underway} on its way there already")
+                } else {
+                    String::new()
+                };
                 if errors > 0 {
                     let why = why.map_or_else(String::new, |why| format!(": {why}"));
                     self.state.flash_error(format!(
-                        "graveyard: trashed {trashed}, {errors} failed{why}"
+                        "graveyard: trashed {trashed}{already}, {errors} failed{why}"
                     ));
                 } else {
                     self.state
-                        .flash_info(format!("graveyard: trashed {trashed} item(s)"));
+                        .flash_info(format!("graveyard: trashed {trashed} item(s){already}"));
                 }
                 self.reload_graveyard_rows();
             }

@@ -476,6 +476,7 @@ fn a_restored_cursor_leaves_bs_graveyard_cursor_on_its_version() {
         bury(tmp.path(), &["one.txt"]);
         app.file_graveyard_outcome(GraveyardOutcome::Purged {
             trashed: 1,
+            underway: 0,
             errors: 0,
             why: None,
         });

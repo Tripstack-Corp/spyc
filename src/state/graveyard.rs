@@ -335,6 +335,12 @@ impl Graveyard {
         }
         Self::unpack_to_trash(entry)?;
         Self::delete_entry(entry);
+        let listed = graveyard_dir().map(|dir| dir.join(format!("{}.json", entry.id)));
+        if listed.is_some_and(|at| crate::state::private::look(&at).is_ok()) {
+            return Err(std::io::Error::other(
+                "it is in the system trash, but can't be removed from the graveyard",
+            ));
+        }
         Ok(Purge::Moved)
     }
 
