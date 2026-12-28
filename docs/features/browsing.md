@@ -314,11 +314,17 @@ Picks feed into file operations and shell commands, where they become
   The prompt row then says `counting (Esc stops it)`, and `Esc` or `^c` in the list stops
   it with nothing copied. The question waits while you type in the pane, a pager or
   another prompt, or are in another project, and nothing is copied until you answer. Until
-  you have typed nothing for half a second, the question takes only a no, `Esc`, `n` or
-  `^c`, so a key you meant for the list is never a yes. After a `y` that came too soon it
-  says `still open: pause, then y`, and the pause is then a little longer, as a `y` may be
-  held down. To leave spyc is a no. Half a chord typed in
-  the list, as the first `y` of `yy`, is dropped for the question. Your `y` is for the
+  you have typed nothing for half a second, a `y`, `Enter` or a key that moves the cursor
+  (`h` `j` `k` `l`, the arrows, `PgUp`, `PgDn`, `g`, `G`, `^f`, `^b`, `^u`) answers nothing,
+  as you may have meant it for the list. The question then says `still open: pause, then y`.
+  After a `y` the pause is a little longer, as a `y` may be held down. A paste is no answer
+  either. Any other key is a no at once. `n`, `Esc`, `^c` and, after the pause, `Enter` do
+  no more than that. The rest then do what they do in the list: `:` and `/` open their
+  prompts, `^a j` goes to the pane and `^d` detaches. The second key of a chord, as the `j`
+  of `^a j`, still does what the two do together if the question came between them. spyc
+  counts the half second from when it sends the question to your terminal, so where the
+  terminal is slow to show it, as over a slow link, a `y` you typed before you saw the
+  question can be a yes. Your `y` is for the
   files as they were when spyc looked: one that came or changed since is left as it is,
   and what was to go there is skipped, `1 not copied: src/a.txt (one came there since
   spyc looked)`. The next `c` asks about it.

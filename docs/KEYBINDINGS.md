@@ -49,7 +49,7 @@ first open a menu.
 
 ## File operations
 
-`%` expands to the current selection in any prompt (e.g. `M` then `%.bak`), and `%%` is a literal `%`. The question before files are replaced takes a `y` only once you have typed nothing for half a second, and `n`, `Esc` or `^c` at once.
+`%` expands to the current selection in any prompt (e.g. `M` then `%.bak`), and `%%` is a literal `%`. The question before files are replaced takes a `y` only once you have typed nothing for half a second. Until then `Enter` and the keys that move the cursor answer nothing. Any other key is a no at once, and all but `n`, `Esc` and `^c` then do what they do in the list.
 
 | Key | Action |
 |-----|--------|

@@ -10,6 +10,7 @@
 //! pure-domain half lives in `AppState::dispatch_prompt`). Tab completion is
 //! `tab_completion`'s.
 
+use crate::keymap::Resolver;
 use crate::shell;
 use crate::ui::line_edit::LineEditor;
 
@@ -58,9 +59,10 @@ impl Prompt {
     }
 
     /// This single-key confirm, which replaces files: a yes only from hands that were still
-    /// since a frame has shown it (`file_ops::still`).
-    pub(super) fn answered_once_still(mut self) -> Self {
-        self.answered_by = AnsweredBy::once_still();
+    /// since a frame has shown it (`file_ops::still`). `chord`, half typed in the list, was
+    /// dropped for it.
+    pub(super) fn answered_once_still(mut self, chord: Resolver) -> Self {
+        self.answered_by = AnsweredBy::once_still(chord);
         self
     }
 

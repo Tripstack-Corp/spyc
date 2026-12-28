@@ -25,6 +25,7 @@ use crossterm::event::KeyEvent;
 use super::file_ops::still::{OnceStill, TypedKey};
 use super::scheduler::Deadline;
 use super::{App, Mode, PaneTabs, Prompt, PromptKind, RunCtx};
+use crate::keymap::{Resolver, UserKeymap};
 use crate::pane::tabs::strip_exit_suffix;
 
 /// Which input a question takes for its answer, by how many inputs the reader
@@ -43,8 +44,9 @@ pub enum AnsweredBy {
 }
 
 impl AnsweredBy {
-    pub(super) fn once_still() -> Self {
-        Self::OnceStill(Box::new(OnceStill::UNDRAWN))
+    /// For a question that `chord`, half typed in the list, was dropped for.
+    pub(super) fn once_still(chord: Resolver) -> Self {
+        Self::OnceStill(Box::new(OnceStill::undrawn(chord)))
     }
 
     /// A frame that shows the question was written, after which the reader
@@ -59,20 +61,26 @@ impl AnsweredBy {
 
     /// The question is to be drawn, or drawn again, before it is answered.
     pub(super) fn hold_until_drawn(&mut self) {
-        *self = match self {
-            Self::OnceStill(_) => Self::once_still(),
-            _ => Self::NoneYet,
-        };
+        match self {
+            Self::OnceStill(still) => still.hold_until_drawn(),
+            _ => *self = Self::NoneYet,
+        }
     }
 
     /// Whether `key`, the loop's `handled`th input, may answer. `before` is the key typed
     /// before it.
-    pub(super) fn takes(&self, key: &KeyEvent, handled: u64, before: Option<TypedKey>) -> bool {
+    pub(super) fn takes(
+        &self,
+        key: &KeyEvent,
+        handled: u64,
+        before: Option<TypedKey>,
+        keymap: &UserKeymap,
+    ) -> bool {
         match self {
             Self::Any => true,
             Self::NoneYet => false,
             Self::After(sent) => handled > *sent,
-            Self::OnceStill(still) => still.takes(key, handled, before),
+            Self::OnceStill(still) => still.takes(key, handled, before, keymap),
         }
     }
 }
@@ -296,6 +304,7 @@ mod tests {
     }
 
     fn takes(by: &AnsweredBy, handled: u64) -> bool {
-        by.takes(&KeyCode::Char('x').into(), handled, None)
+        let keymap = crate::keymap::UserKeymap::default();
+        by.takes(&KeyCode::Char('x').into(), handled, None, &keymap)
     }
 }

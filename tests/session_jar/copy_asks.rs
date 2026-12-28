@@ -89,9 +89,10 @@ fn a_copy_asks_before_it_replaces() {
 
 #[test]
 fn every_way_out_at_the_question_is_a_no() {
-    // `Esc`, `^d`, and `:q`, whose `:` answers.
+    // `Esc`, `^d`, which hands the session to a jar, and `:q`, which quits.
     for keys in [&b"\x1b"[..], b"\x04", b":q\r"] {
         let (dirs, to) = project();
+        let _sessions = EndSessions(&dirs);
         let mut spyc = asked(&dirs, b"cto\r");
         let from = spyc.text().len();
         let mut types = now_and_again();
