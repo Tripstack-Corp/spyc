@@ -47,36 +47,22 @@ impl Write for TermOut {
     }
 }
 
-/// Maximum capacity retained across frames by reused terminal output buffers.
-const RETAINED_CAP: usize = 512 * 1024;
-
 impl TermOut {
     fn hand_over(&mut self) -> io::Result<()> {
+        let bytes = std::mem::take(&mut self.held);
         #[cfg(test)]
-        if watched(&self.held) {
-            self.held.clear();
+        if watched(&bytes) {
             return Ok(());
         }
-        let has_bytes = !self.held.is_empty();
         let w = writer();
         let failed = {
             let mut queue = w.lock();
-            if has_bytes && !queue.over {
-                if queue.bytes.is_empty() {
-                    std::mem::swap(&mut queue.bytes, &mut self.held);
-                } else {
-                    queue.bytes.extend_from_slice(&self.held);
-                    self.held.clear();
-                }
-            } else {
-                self.held.clear();
-            }
-            if self.held.capacity() > RETAINED_CAP {
-                self.held.shrink_to(RETAINED_CAP);
+            if !bytes.is_empty() && !queue.over {
+                queue.bytes.extend_from_slice(&bytes);
             }
             queue.failed.take()
         };
-        if has_bytes {
+        if !bytes.is_empty() {
             w.more.notify_all();
         }
         match failed {
@@ -172,20 +158,15 @@ fn writer() -> &'static Writer {
 /// output, for as long as spyc runs.
 fn write_on(w: &Writer) {
     spyc_jar::last_word::keep_the_signals_off();
-    let mut batch = Vec::new();
     loop {
-        {
+        let batch = {
             let mut queue = w.lock();
             while queue.bytes.is_empty() {
                 queue = w.more.wait(queue).unwrap_or_else(PoisonError::into_inner);
             }
             queue.writing = true;
-            batch.clear();
-            if batch.capacity() > RETAINED_CAP {
-                batch.shrink_to(RETAINED_CAP);
-            }
-            std::mem::swap(&mut batch, &mut queue.bytes);
-        }
+            std::mem::take(&mut queue.bytes)
+        };
         crate::pause::at_once_made("terminal.writes");
         let wrote = spyc_jar::last_word::write(io::stdout(), &batch);
         let then = {
