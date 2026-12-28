@@ -422,3 +422,14 @@ fn many_open_quotes_part_later_cells_and_the_table_says_so() {
         assert_eq!(said.contains("from row 17 on"), open > 16, "{said}");
     }
 }
+
+/// The message starts with what may be wrong and where, as a narrow screen
+/// cuts its end, and claims no more than that a quote may be open.
+#[test]
+fn an_open_quotes_message_starts_with_the_row() {
+    let view = view(&("a,b\n".to_owned() + &"5\",foo,\"bar\n".repeat(17)));
+    assert_eq!(
+        view.flash.as_deref(),
+        Some("cells from row 17 on may be split wrongly: a quote may be open")
+    );
+}
