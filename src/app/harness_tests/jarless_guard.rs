@@ -165,16 +165,10 @@ app::harness_tests::sessions_elsewhere::start_held::start_held_asks_naming_each_
 app::harness_tests::sessions_elsewhere::start_held::start_held_starts_every_held_tab_once
 app::harness_tests::sessions_elsewhere::t_asks_again_naming_a_claim_made_after_the_question
 app::harness_tests::sessions_elsewhere::t_takes_over_a_session_whose_claim_the_question_showed
-app::startup_tabs::app_tests::a_deep_gone_cwd_keeps_its_last_component_inside_the_bound
-app::startup_tabs::app_tests::a_startup_tab_whose_cwd_is_gone_is_named
-app::startup_tabs::app_tests::an_approved_list_opens_unasked_until_it_changes
-app::startup_tabs::app_tests::esc_skips_this_launch_and_asks_the_next
-app::startup_tabs::app_tests::n_declines_for_this_list_and_opens_the_users_own
-app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_users
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 153;
+const STILL_OUTSIDE: usize = 147;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
