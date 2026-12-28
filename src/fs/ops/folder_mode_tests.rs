@@ -124,3 +124,20 @@ fn a_copy_for_spycs_own_use_can_be_removed() {
         fs::remove_dir_all(&to).unwrap();
     }
 }
+
+/// A link that another put in the copy's place has nothing it leads to closed.
+#[test]
+fn what_took_the_place_of_a_copy_keeps_its_mode() {
+    let (tmp, from, dest) = from_and_dest(0o555);
+    let was = fs::metadata(&from).unwrap();
+    for folder in [&from, &from.join("sub")] {
+        set_mode(folder, 0o755);
+    }
+    let other = tmp.path().join("other");
+    fs::create_dir(&other).unwrap();
+    set_mode(&other, 0o700);
+    let to = dest.join("from");
+    std::os::unix::fs::symlink(&other, &to).unwrap();
+    moved::close_as(&was, &to);
+    assert_eq!(mode(&other), 0o700);
+}
