@@ -569,7 +569,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_read_only_tree_too_deep_to_remove_loses_nothing() {
-        let _places = MOST_PLACES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _places = MOST_PLACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (depth, goes) in [(90, true), (140, false)] {
             let tmp = tempdir().unwrap();
             let folder = tmp.path().join("folder");
@@ -611,7 +613,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_read_only_tree_just_deep_enough_goes_whole_or_not_at_all() {
-        let _places = MOST_PLACES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _places = MOST_PLACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tmp = tempdir().unwrap();
         let folder = tmp.path().join("folder");
         let mut each = vec![folder.clone()];
