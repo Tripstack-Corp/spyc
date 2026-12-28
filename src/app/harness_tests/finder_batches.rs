@@ -49,7 +49,11 @@ fn batch(from: usize, n: usize) -> Vec<PathBuf> {
 }
 
 fn draw(app: &mut App) -> Buffer {
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    draw_at(app, 30)
+}
+
+fn draw_at(app: &mut App, height: u16) -> Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(100, height)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
     terminal.backend().buffer().clone()
 }
@@ -333,5 +337,80 @@ fn a_cursor_key_never_writes_on_another_pager() {
         app.handle_find_picker_key(KeyEvent::from(KeyCode::Down));
         let title = app.view.project().pager.as_ref().unwrap().title.clone();
         assert_eq!(pager_lines(app), found(app), "under {title:?}");
+    });
+}
+
+/// A query nothing matches yet has no cursor, and its first match, in a short
+/// batch, is drawn as a new pager draws it.
+#[test]
+fn the_first_match_of_a_query_gets_the_cursor() {
+    in_finder(|app, walk| {
+        app.handle_find_picker_key(KeyEvent::from(KeyCode::Char('7')));
+        walk.send(batch(0, 5)).unwrap();
+        app.drain_find_picker();
+        assert!(text(&draw(app)).contains("0/0 of 5"));
+        app.handle_find_picker_key(KeyEvent::from(KeyCode::Down));
+        walk.send(batch(5, 3)).unwrap();
+        app.drain_find_picker();
+        let kept = draw(app);
+        assert!(text(&kept).contains("1/1 of 8"), "{}", text(&kept));
+        app.render_find_picker();
+        assert_eq!(kept, draw(app));
+    });
+}
+
+/// The screen made smaller with the cursor near its foot: the next batch has
+/// the cursor's row in sight again.
+#[test]
+fn a_batch_after_the_screen_shrank_leaves_the_cursor_drawn() {
+    in_finder(|app, walk| {
+        walk.send(batch(0, 150)).unwrap();
+        app.drain_find_picker();
+        draw(app);
+        for _ in 0..20 {
+            app.handle_find_picker_key(KeyEvent::from(KeyCode::Down));
+        }
+        draw_at(app, 12);
+        walk.send(batch(150, 50)).unwrap();
+        app.drain_find_picker();
+        let small = text(&draw_at(app, 12));
+        assert!(small.contains("module_00020"), "{small}");
+    });
+}
+
+/// Closed and opened again with a walk still out: the old walk is told to stop
+/// and nothing it found is in the new list.
+#[test]
+fn a_walk_the_finder_was_closed_on_reaches_no_later_one() {
+    in_finder(|app, old| {
+        old.send(batch(0, 10)).unwrap();
+        app.handle_find_picker_key(KeyEvent::from(KeyCode::Esc));
+        let new = open(app);
+        assert!(old.send(batch(10, 10)).is_err(), "it walks on");
+        new.send(batch(500, 3)).unwrap();
+        app.drain_find_picker();
+        let paths = batch(500, 3);
+        assert_eq!(app.runtime.find_picker.as_ref().unwrap().candidates, paths);
+        assert_eq!(pager_lines(app), found(app));
+    });
+}
+
+/// Another project comes in view under the finder: a walk that ends there with
+/// nothing new puts the finder's rows in front, not its title on theirs.
+#[test]
+fn a_walk_that_ends_after_a_project_switch_shows_the_finders_rows() {
+    in_finder(|app, walk| {
+        walk.send(batch(0, 10)).unwrap();
+        app.drain_find_picker();
+        let home = app.state.cur().listing.dir.with_file_name("other");
+        std::fs::create_dir(&home).unwrap();
+        let other = app.add_test_project(&home);
+        app.switch_project(other);
+        app.set_pager(PagerView::new_plain("theirs", vec!["a line".into()]));
+        drop(walk);
+        app.drain_find_picker();
+        let title = app.view.project().pager.as_ref().unwrap().title.clone();
+        assert!(title.starts_with("find"), "{title}");
+        assert_eq!(pager_lines(app), found(app));
     });
 }
