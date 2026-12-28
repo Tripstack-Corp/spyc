@@ -327,6 +327,159 @@ fn the_other_column_works_on_nothing_it_does_not_show() {
     });
 }
 
+/// Column b lists `work` too, with `picked` picked in it and `meanwhile` done there, as
+/// column a moves `picked` to `dest`. What b has picked then, by name, once it has worked
+/// out its rows and once it has read its folder again.
+fn picked_in_b(picked: &[&str], dest: &str, meanwhile: impl FnOnce(&mut App)) -> Vec<String> {
+    let mut left = Vec::new();
+    with_work(|app, work| {
+        for name in picked.iter().chain(&["z"]) {
+            write(&work.join(name), name);
+        }
+        write(&work.join("old/in"), "in");
+        app.open_second_commander_at(work);
+        focus(app, Side::Right);
+        app.state.refresh_listing();
+        meanwhile(app);
+        for name in picked {
+            app.state.cur_mut().picks.insert(&work.join(name));
+        }
+        app.state.rebuild_rows();
+        focus(app, Side::Left);
+        for name in picked {
+            app.state.cur_mut().picks.insert(&work.join(name));
+        }
+        let said = said(app, ('M', &work.join(picked[0]), dest));
+        assert!(!said.starts_with("error"), "{said}");
+        focus(app, Side::Right);
+        for read in [false, true] {
+            if read {
+                app.state.refresh_listing();
+            }
+            let col = app.state.cur();
+            for pick in col.picks.iter() {
+                let shown = col.rows.iter().any(|row| row.path == *pick);
+                assert!(shown, "{dest}, read {read}: {pick:?}");
+            }
+        }
+        let picks = app.state.cur().picks.sorted();
+        let name = |at: &std::path::PathBuf| at.strip_prefix(work).unwrap().display().to_string();
+        left = picks.iter().map(name).collect();
+    });
+    left
+}
+
+#[test]
+fn a_pick_in_the_other_column_follows_what_was_moved_while_it_shows() {
+    assert_eq!(picked_in_b(&["notes"], "new", |_| {}), ["new"]);
+    assert_eq!(picked_in_b(&["notes"], "../work/new", |_| {}), ["new"]);
+    let each = picked_in_b(&["m", "notes"], "%.bak", |_| {});
+    assert_eq!(each, ["m.bak", "notes.bak"]);
+    let only_picks = |app: &mut App| app.state.cur_mut().temp_filter = Some("!".into());
+    assert_eq!(picked_in_b(&["notes"], "new", only_picks), ["new"]);
+    // Gone to another folder, hidden by a mask and left out by a filter.
+    let none: [&str; 0] = [];
+    assert_eq!(picked_in_b(&["notes"], "old", |_| {}), none);
+    assert_eq!(picked_in_b(&["notes"], "new.o", |_| {}), none);
+    let filter = |app: &mut App| app.state.cur_mut().temp_filter = Some("^notes".into());
+    assert_eq!(picked_in_b(&["notes"], "new", filter), none);
+    assert_eq!(picked_in_b(&["notes"], "notes2", filter), ["notes2"]);
+}
+
+/// The watcher may have had the other column read before what the move did is told.
+#[test]
+fn a_column_read_again_before_the_move_lands_lists_it_once() {
+    with_work(|app, work| {
+        write(&work.join("notes"), "mine");
+        app.open_second_commander_at(work);
+        let [notes, new] = ["notes", "new"].map(|name| work.join(name));
+        app.state.col_mut(Side::Right).picks.insert(&notes);
+        focus(app, Side::Left);
+        said_after(app, ('M', &notes, "new"), |app| {
+            let read = crate::fs::Listing::read(work).unwrap();
+            app.state.install_relisted(Side::Right, read);
+        });
+        let col = app.state.col(Side::Right);
+        assert_eq!(col.picks.sorted(), std::slice::from_ref(&new));
+        assert_eq!(col.rows.iter().filter(|row| row.path == new).count(), 1);
+    });
+}
+
+/// Git still has it by its old name.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_tracked_file_keeps_its_marker_as_the_case_of_its_name_changes() {
+    use crate::git::test_support::run_git;
+    with_work(|app, work| {
+        write(&work.join("notes"), "one");
+        run_git(work, &["init", "-q", "--initial-branch=main"]);
+        run_git(work, &["add", "notes"]);
+        run_git(work, &["commit", "-q", "-m", "c1"]);
+        write(&work.join("notes"), "one, two");
+        app.state.chdir(work).unwrap();
+        let marked = |app: &App, name: &str| app.state.cur().git.files.contains_key(name);
+        assert!(marked(app, "notes"));
+        app.state.cur_mut().git_cache.last_git_invalidation = None;
+        let said = said(app, ('M', &work.join("notes"), "Notes"));
+        assert!(said.starts_with("moved 1 item(s) to "), "{said}");
+        assert!(lists(app, "Notes") && marked(app, "Notes"));
+    });
+}
+
+/// With the inventory in place of its list: that is there again after it.
+#[test]
+fn a_pick_beneath_the_inventory_follows_too() {
+    with_work(|app, work| {
+        write(&work.join("notes"), "mine");
+        app.open_second_commander_at(work);
+        app.state
+            .col_mut(Side::Right)
+            .picks
+            .insert(&work.join("notes"));
+        app.state.col_mut(Side::Right).view = View::Inventory;
+        focus(app, Side::Left);
+        said(app, ('M', &work.join("notes"), "new"));
+        let picks = app.state.col(Side::Right).picks.sorted();
+        assert_eq!(picks, [work.join("new")]);
+    });
+}
+
+#[test]
+fn a_pick_in_another_project_follows_what_was_moved() {
+    with_work(|app, work| {
+        write(&work.join("notes"), "mine");
+        write(&work.join("gone"), "mine");
+        write(&work.join("old/in"), "in");
+        let other = app.add_test_project(work);
+        let picks = [work.join("gone"), work.join("notes")];
+        app.as_project(other, |app| {
+            for pick in &picks {
+                app.state.cur_mut().picks.insert(pick);
+            }
+        });
+        said(app, ('M', &picks[1], "new"));
+        said(app, ('M', &picks[0], "old"));
+        let left = app.as_project(other, |app| app.state.cur().picks.sorted());
+        assert_eq!(left, [work.join("new")]);
+    });
+}
+
+/// What was refused is where it was, and is picked there still.
+#[test]
+fn a_pick_of_what_was_not_moved_stays() {
+    with_work(|app, work| {
+        write(&work.join("notes"), "mine");
+        write(&work.join("taken"), "theirs");
+        app.open_second_commander_at(work);
+        let notes = work.join("notes");
+        app.state.col_mut(Side::Right).picks.insert(&notes);
+        focus(app, Side::Left);
+        let said = said(app, ('M', &notes, "taken"));
+        assert!(said.starts_with("error: "), "{said}");
+        assert_eq!(app.state.col(Side::Right).picks.sorted(), [notes]);
+    });
+}
+
 /// `p` of `a.txt` where the list has `A.TXT`.
 #[cfg(target_os = "macos")]
 #[test]
