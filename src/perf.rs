@@ -52,6 +52,7 @@ pub fn scenarios() -> Vec<Scenario> {
         scenario("downgrade_ansi256_200x60", 500, |_| downgrade_frame()),
         scenario("pager_scroll_1mb_line", 20, |_| pager_scroll()),
         scenario("pager_render_200x60", 300, |_| pager_render()),
+        scenario("pager_search_10k_lines", 200, |_| pager_search()),
         scenario("syntax_minified_js_30kb", 20, |_| syntax_minified()),
         scenario("diff_intraline_overlay_1k_ranges", 20, |_| diff_overlay()),
         scenario("markdown_outline_10k_lines_500h", 50, |_| {
@@ -158,6 +159,21 @@ fn pager_scroll() -> Box<dyn FnMut()> {
         view.scroll_by(if down { 1 } else { -1 }, ROWS - 2);
         down = !down;
         draw_pager(&mut terminal, &view, &theme);
+    })
+}
+
+/// A search committed over a file of ASCII lines, few of which have it.
+fn pager_search() -> Box<dyn FnMut()> {
+    let lines = (0..10_000)
+        .map(|i| Line::from(format!("{i:05} fn Example(argument: usize) -> Result<String>")))
+        .collect();
+    let mut view = PagerView::new_styled("example.rs", lines);
+    Box::new(move || {
+        view.begin_search();
+        for c in "0042 fn example".chars() {
+            view.search_push_char(c);
+        }
+        assert!(view.commit_search(ROWS - 2), "the text is there");
     })
 }
 
