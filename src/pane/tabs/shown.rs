@@ -268,6 +268,65 @@ mod tests {
         assert!(shown.ends_with("/bin/claude"), "{shown}");
     }
 
+    /// An ended tab says so however long its command is: `mark_exited` adds the
+    /// mark behind the whole label.
+    #[test]
+    fn a_long_command_that_ended_still_says_so() {
+        let long = "make -C /private/tmp/a-folder-of-a-test/with/more/in/it/src all";
+        for (command, begins) in [
+            (long.to_string(), "! make -C /private"),
+            (format!("TOKEN='hunter2 {long}"), "! TOKEN=…"),
+            ("cargo test ".repeat(8), "! cargo test"),
+        ] {
+            for mark in ["[exited 2]", "[exited signal 15]"] {
+                let shown = shown_label(&format!("! {command} {mark}"));
+                assert!(shown.starts_with(begins), "{shown}");
+                assert!(shown.ends_with(mark), "{shown}");
+                assert!(!shown.contains("hunter2"), "{shown}");
+            }
+        }
+    }
+
+    /// The label a task's tab has: its program alone, known by its end.
+    #[test]
+    fn a_program_named_by_a_long_path_shows_its_name() {
+        let title =
+            "! /private/tmp/a-folder-of-a-test/with/more/in/it/target/debug/server --port 1";
+        let label = task_name(title);
+        for mark in ["", " [exited 1]"] {
+            let shown = shown_label(&format!("{label}{mark}"));
+            assert!(shown.starts_with("! (+"), "{shown}");
+            assert!(shown.ends_with(&format!("/server{mark}")), "{shown}");
+        }
+    }
+
+    /// Whatever a `! ` label holds, a user's own name for a tab among them, it
+    /// fits, and cleaned again it is the same.
+    #[test]
+    fn any_command_label_fits_and_reads_the_same_twice() {
+        use unicode_width::UnicodeWidthStr as _;
+        let wide = "\u{6f22}".repeat(30);
+        for label in [
+            "! ".to_string(),
+            "!  ".to_string(),
+            "! notes".to_string(),
+            "!  [exited 0]".to_string(),
+            "! ~/src/a/long/name/a/user/gave/a/tab/of/their/own/with/many/parts".to_string(),
+            format!("! {wide}"),
+            format!("! /{wide}/{wide}"),
+            format!("! A=\"{wide}"),
+            format!("! {} [exited 0]", "/x".repeat(40)),
+            format!("! x [exited {wide}]"),
+            format!("! /{wide} [exited \u{1b}[31m]"),
+        ] {
+            let shown = shown_label(&label);
+            assert!(shown.width() <= spyc_jar::clean::NAME_AT_MOST, "{shown}");
+            assert_eq!(spyc_jar::clean::shown_name(&shown), shown);
+        }
+        assert_eq!(shown_label("! notes"), "! notes");
+        assert_eq!(shown_label("! notes [exited 0]"), "! notes [exited 0]");
+    }
+
     /// A state is timed from when it began, not from each walk that sees it.
     /// A done's decay to idle keeps its time; a turn after that starts anew,
     /// though it ends as the one before did.
