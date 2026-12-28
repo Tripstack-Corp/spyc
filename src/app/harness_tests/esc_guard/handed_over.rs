@@ -4,8 +4,11 @@
 //! held back. A program started again, and one taken back after a crash, have
 //! only what their own reports say.
 
+use super::super::claude_fixtures::{Recorded, each, session_of};
 use super::super::jar_start::{built_jar, end, jar_app, land, script, short_dir, tabs};
 use super::*;
+use crate::agent::claude_metrics::stream;
+use crate::app::state::agent_hud::{Binding, Update};
 use crate::handover_fault::Point;
 use crate::pane::jar::place::HOLD;
 use crate::state::sessions::{Manifest, load_manifests, parse_manifest, sessions_dir};
@@ -393,4 +396,133 @@ fn a_saved_mode_this_spyc_cant_read_holds_no_esc() {
             end(&mut app);
         });
     }
+}
+
+/// A `Stop` heard while the tab is still taken back is newer than the report
+/// the tab carries, which has not run out.
+#[test]
+fn a_stop_heard_before_the_tab_lands_outlives_the_carried_report() {
+    in_a_dir(|dir| {
+        let mut app = at_work(dir);
+        statusline(&mut app, &vim("NORMAL"));
+        let mut file = saved_by(&mut app, Road::Released);
+        assert!(the_tab(&mut file).contains_key("live"), "premise");
+        let mut app = taking(app, dir, Road::Released, &file);
+        hook(&mut app, "done", "Stop");
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise");
+        settle(&mut app, Duration::ZERO);
+        assert_eq!(active(&app).activity, AgentActivity::Done);
+        assert!(press(&mut app, esc()).is_some());
+        end(&mut app);
+    });
+}
+
+/// `recorded`'s session file in a Claude home under `dir`, up to its turn's
+/// end, or with it.
+fn session_file(dir: &Path, recorded: &Recorded, ended: bool) -> std::path::PathBuf {
+    let path = dir.join("claude-home").join(&recorded.files[0].0);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = &recorded.files[0].1;
+    let end = text.lines().position(|l| l.contains("\"turn_duration\""));
+    let end = end.expect("a turn's end");
+    let kept = if ended { end + 1 } else { end };
+    let lines: Vec<&str> = text.lines().take(kept).collect();
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    path
+}
+
+/// The tab in view is in `recorded`'s conversation, its files under `dir`.
+fn converse(app: &mut App, dir: &Path, recorded: &Recorded) {
+    let info = &mut tabs(app).tabs_mut()[0].info;
+    info.live_session_id = Some(session_of(&recorded.files[0].1));
+    info.claude_home = Some(dir.join("claude-home"));
+}
+
+/// The strip's collector reads the file at `path` for the tab in view.
+fn read_session_file(app: &mut App, path: &Path) {
+    app.view.term_size = (100, 32);
+    app.state.active_project_mut().pane.pane_height_pct = 50;
+    app.cmd_agent_hud("full");
+    app.settle_agent_hud(std::time::Instant::now(), &mut RunCtx::for_test());
+    let hud = &app.state.active_project().pane.agent_hud;
+    let Some(Binding::Claude(bound)) = hud.binding.clone() else {
+        panic!("premise: the tab's session is followed");
+    };
+    let update = stream::Reader::new(bound, path.to_path_buf()).refresh();
+    assert!(update.snapshot.turns.turn.is_some(), "premise: it is read");
+    app.land_agent_hud_update(
+        Update::Claude(Box::new(update)),
+        (0, 0),
+        jiff::Timestamp::now(),
+    );
+}
+
+/// The `Stop` of a turn that ends while no spyc listens is lost. The session
+/// file says that the turn ended, whether it is read before the tab lands or
+/// after, and whether the turn's report had run out or not. While the file has
+/// the turn open, `Esc` is held back.
+#[test]
+fn a_turn_whose_stop_no_spyc_heard_ends_by_its_session_file() {
+    let play = |recorded: &Recorded, (ran_out, read_first, ended): (bool, bool, bool)| {
+        in_a_dir(|dir| {
+            let path = session_file(dir, recorded, ended);
+            let mut app = at_work(dir);
+            statusline(&mut app, &vim("NORMAL"));
+            if ran_out {
+                settle(&mut app, Duration::from_mins(6));
+            }
+            let file = saved_by(&mut app, Road::Released);
+            let mut app = taking(app, dir, Road::Released, &file);
+            converse(&mut app, dir, recorded);
+            if read_first {
+                read_session_file(&mut app, &path);
+            }
+            land(&mut app);
+            assert!(tabs(&mut app).active().adopted(), "premise");
+            if !read_first {
+                settle(&mut app, Duration::ZERO);
+                assert_eq!(press(&mut app, esc()), None, "premise: held");
+                read_session_file(&mut app, &path);
+            }
+            for after in [Duration::ZERO, Duration::from_mins(12)] {
+                settle(&mut app, after);
+                let held = press(&mut app, esc()).is_none();
+                assert_eq!(
+                    held, !ended,
+                    "ran out {ran_out}, read first {read_first}, ended {ended}, {after:?}"
+                );
+            }
+            end(&mut app);
+        });
+    };
+    each("plain", |recorded| {
+        for ran_out in [true, false] {
+            for read_first in [true, false] {
+                for ended in [false, true] {
+                    play(recorded, (ran_out, read_first, ended));
+                }
+            }
+        }
+    });
+}
+
+/// The file's last turn may be the one before: a turn whose own report this
+/// spyc has heard is ended by its hooks alone.
+#[test]
+fn a_turn_heard_of_since_the_handover_isnt_ended_by_the_file() {
+    each("plain", |recorded| {
+        in_a_dir(|dir| {
+            let path = session_file(dir, recorded, true);
+            let mut app = at_work(dir);
+            statusline(&mut app, &vim("NORMAL"));
+            let mut app = handed_over(app, dir, Road::Released);
+            hook(&mut app, "working", "PreToolUse");
+            converse(&mut app, dir, recorded);
+            read_session_file(&mut app, &path);
+            settle(&mut app, Duration::from_mins(12));
+            assert_eq!(press(&mut app, esc()), None);
+            end(&mut app);
+        });
+    });
 }
