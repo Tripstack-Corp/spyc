@@ -12,6 +12,7 @@ use crate::app::state::restore::DeferredTab;
 use crate::state::sessions::{Manifest, SavedTab};
 use std::path::Path;
 
+mod behind_a_shell;
 mod handed_over;
 
 /// The active project's tab at `i`, as a session saves it.
