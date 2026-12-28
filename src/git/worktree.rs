@@ -1136,6 +1136,35 @@ mod tests {
         );
     }
 
+    /// A worktree on a disk that doesn't answer is listed all the same (#2774):
+    /// its branch and commit are in the repository, and nothing looks at its
+    /// folder. One that can't be looked at stands in for it.
+    #[test]
+    fn list_looks_at_no_linked_worktrees_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, repo) = init_repo();
+        let disk = tmp.path().join("disk");
+        let path = disk.join("far");
+        let path = path.to_str().unwrap();
+        run_git(&repo, &["worktree", "add", path, "-b", "far"]);
+        run_git(&repo, &["worktree", "add", "--detach", &format!("{path}-2")]);
+        let mode = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&disk, mode).unwrap();
+        };
+        let near = list(&repo).unwrap();
+        mode(0o000);
+        let far = list(&repo);
+        mode(0o755);
+        let said = |all: &[super::Worktree]| -> Vec<(String, String)> {
+            let said = all.iter().map(|w| (w.branch.clone(), w.head.clone()));
+            said.collect()
+        };
+        assert_eq!(said(&far.unwrap()), said(&near));
+        assert!(said(&near).iter().any(|(branch, _)| branch == "far"));
+        assert!(near.iter().all(|w| w.head.len() == 7));
+    }
+
     #[test]
     fn list_orders_main_first_then_linked() {
         let (_tmp, main) = init_repo();
