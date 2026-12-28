@@ -135,12 +135,13 @@ fn a_save_keeps_no_claim_of_an_agent_that_is_a_task() {
             let claims = app.build_manifest().scope_claims;
             claims.into_iter().map(|claim| claim.owner).collect()
         };
-        assert_eq!(owners(app), [was.1.clone()], "premise: a tab's is kept");
+        let own = std::slice::from_ref(&was.1);
+        assert_eq!(owners(app), own, "premise: a tab's is kept");
         app.demote_pane_to_task();
         assert_eq!(app.state.scope_registry.len(), 1, "its agent runs on");
         assert_eq!(owners(app), [""; 0]);
         app.promote_task_to_pane(None);
-        assert_eq!(owners(app), [was.1]);
+        assert_eq!(owners(app), own);
     });
 }
 

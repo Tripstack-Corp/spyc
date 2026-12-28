@@ -132,7 +132,7 @@ fn without_text(script: &str) -> (String, Vec<&str>) {
                     let line_ends = text.find('\n').map_or(span.end, |at| span.start + at + 1);
                     out.push_str(&rest[..line_ends]);
                     rest = &rest[line_ends..];
-                    for (tabs, name) in begun.drain(..) {
+                    for (tabs, name) in std::mem::take(&mut begun) {
                         if let Some((document, after)) = document_to(rest, tabs, &name) {
                             documents.push(document);
                             rest = after;
@@ -312,7 +312,7 @@ fn with_words(script: &str, given: &[String]) -> String {
         let (name, mut then) = braced.unwrap_or_else(|| after.split_at(first));
         let words = match (name, name.parse::<usize>()) {
             ("@" | "*", _) => given[1..].iter().map(quoted).collect::<Vec<_>>().join(" "),
-            (_, Ok(n)) => given.get(n).map(quoted).unwrap_or_default(),
+            (_, Ok(n)) => given.get(n).map_or_default(quoted),
             (_, Err(_)) => {
                 out.push('$');
                 rest = after;
@@ -433,6 +433,8 @@ mod tests {
     /// Commands a person may well run, none of which sends a prompt.
     #[test]
     fn a_command_that_sends_nothing_is_not_held() {
+        use crate::test_programs::{sh_c, shows_the_date};
+        let looping = sh_c(&shows_the_date());
         let held: Vec<_> = [
             "grep claude x | sh",
             "grep -r claude . | less",
@@ -440,7 +442,7 @@ mod tests {
             "sh -c 'tail -f claude.log'",
             "watch -n 5 'pgrep claude'",
             "sh -c 'echo claude fix | cat'",
-            "sh -c 'while true; do date; sleep 5; done'",
+            looping.as_str(),
             "sh -c 'cat <<EOF\nclaude fix it\nEOF'",
             "sh -c 'which claude && claude --version'",
             "sh -c 'claude mcp list'",

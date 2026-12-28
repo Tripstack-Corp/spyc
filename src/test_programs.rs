@@ -190,6 +190,12 @@ pub fn counts_to(n: u32) -> String {
     ))
 }
 
+/// Prints the date each second, by counting to the cap.
+pub fn shows_the_date() -> String {
+    let looks = looks(1);
+    format!("i=0; while [ $i -lt {looks} ]; do date || exit 1; sleep 1; i=$((i+1)); done")
+}
+
 /// Prints `n=1`, `n=2`… as fast as the terminal takes them.
 pub fn counts_flat_out() -> String {
     capped("i=0; while :; do i=$((i+1)); echo n=$i || exit 1; done")
@@ -826,6 +832,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         term("notes_each_size_in", notes_each_size_in(&file)),
         term("draws_only_at_a_new_size", draws_only_at_a_new_size(dir)),
         term("counts_to", counts_to(3000)),
+        term("shows_the_date", shows_the_date()),
         term("counts_flat_out", counts_flat_out()),
         term("counts_and_echoes", counts_and_echoes()),
         term("ticks_and_copies_to", ticks_and_copies_to(&file)),
