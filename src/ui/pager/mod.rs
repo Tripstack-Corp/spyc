@@ -72,6 +72,7 @@ pub enum PickerKind {
     History,
     JumpHistory,
     Agents,
+    Hosts,
 }
 
 /// Where to render the pager. v1.5 introduces this so the same
@@ -321,6 +322,10 @@ pub struct PagerView {
     /// The agent board's rows, on the pager that shows them: `lines` is drawn
     /// from these and the two change together.
     pub agent_board: Option<crate::ui::agent_board::Board>,
+    /// The remote hosts the picker shows, kept beside `lines` as the board is.
+    pub remote_hosts: Option<crate::ui::remote_hosts::Board>,
+    /// What runs on one of them, while the picker lists that instead.
+    pub remote_programs: Option<crate::ui::remote_programs::Programs>,
     /// When set, render a vi cursor on the picker line at this column offset.
     /// Used by the history editor to show the editing cursor inline.
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,

@@ -18,9 +18,12 @@ use super::super::{ADOPT_WAIT, Signals, Watch};
 use super::{Failure, FarStart, FarTab, Jarred, Link, Lost, Pace, Reached, Ready, Why, ssh};
 
 /// Whether trying a host again may mend `failure`: a connection that couldn't
-/// be made, or went.
+/// be made, or went, or that the user ended.
 pub(super) const fn passing(failure: &Failure) -> bool {
-    matches!(failure, Failure::CantConnect(_) | Failure::Lost { .. })
+    matches!(
+        failure,
+        Failure::CantConnect(_) | Failure::Lost { .. } | Failure::CutOff
+    )
 }
 
 /// Whether `e` is a jar's answer to a hello that didn't come whole in its time,
@@ -39,7 +42,26 @@ pub(super) fn dropped(host: &str) -> String {
     )
 }
 
+/// What a tab says once the user has disconnected `host`, on which its program
+/// `may_run`.
+fn cut_off(host: &str, may_run: bool) -> String {
+    let program = if may_run {
+        "Unless this tab's program has ended, it runs on there, and the tab takes it back once"
+    } else {
+        "This tab's program starts there once"
+    };
+    format!(
+        "You disconnected {host}. {program} you connect {host} again: ^a R here does that, as do \
+         :remote connect {host} and c in Space h."
+    )
+}
+
 impl Signals {
+    /// Whether this jar is on another host.
+    pub fn runs_far(&self) -> bool {
+        self.0.far.is_some()
+    }
+
     /// Whether the connection to a jar on another host ended, spyc not having
     /// ended it: its tab is to be taken back.
     pub fn link_lost(&self) -> bool {
@@ -56,6 +78,13 @@ impl FarTab {
         jar.away = away;
         jar.away_changed |= news;
         news
+    }
+
+    /// Note whether that is because the user disconnected its host.
+    fn is_cut_off(&self, cut_off: bool) {
+        let mut jar = self.lock();
+        jar.away_changed |= jar.cut_off != cut_off;
+        jar.cut_off = cut_off;
     }
 
     /// Whether [`super::FarJar::away`] changed since last asked.
@@ -96,11 +125,17 @@ impl FarStart<'_> {
         if self.reason == Why::New && !self.tab.jar().may_run() {
             return Some(hosts.reach(host));
         }
-        if self.reason == Why::Back && hosts.connected(host).is_none() && self.tab.is_away(true) {
+        if self.reason == Why::Back
+            && hosts.connected(host).is_none()
+            && self.tab.is_away(true)
+            && !hosts.is_cut_off(host)
+        {
             self.say(said, dropped(host));
         }
         let reached = hosts.reach_again(host, told, || self.watch.is_none_or(Watch::wanted));
         self.tab.is_away(!matches!(reached, Some(Ok(_))));
+        let cut_off = matches!(reached, Some(Err(Failure::CutOff)));
+        self.tab.is_cut_off(cut_off);
         reached
     }
 
@@ -122,6 +157,10 @@ impl FarStart<'_> {
         let jar = self.tab.jar();
         if !jar.may_run() && (self.reason == Why::New || !passing(e)) {
             anyhow::bail!("{host}: {e}");
+        }
+        if *e == Failure::CutOff {
+            self.say(said, cut_off(host, jar.may_run()));
+            return Ok(());
         }
         let dropped = if self.reason == Why::Back {
             format!("The link to {host} dropped, and it")

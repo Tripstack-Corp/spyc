@@ -42,6 +42,9 @@ pub const INPUT_HELD: &str = "input held";
 /// What it adds while the tab waits for a host that can't be reached.
 pub const HOST_AWAY: &str = "host away";
 
+/// What it adds while the tab waits for a host the user disconnected.
+pub const HOST_CUT_OFF: &str = "disconnected";
+
 /// Fit every tab into `bar_width` display columns — the bar never overflows
 /// and never silently drops a tab.
 ///
@@ -84,6 +87,8 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             // waits for its host.
             let label = if entry.pane.not_answering() {
                 format!("{label} [{NOT_ANSWERING}]")
+            } else if entry.host_cut_off() {
+                format!("{label} [{HOST_CUT_OFF}]")
             } else if entry.host_away() {
                 format!("{label} [{HOST_AWAY}]")
             } else if entry.pane.holds_input()

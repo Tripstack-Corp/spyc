@@ -1106,12 +1106,66 @@ Otherwise it says one of these:
   them free.
 - It never forwards your ssh agent or X11, even with `ForwardAgent yes` or
   `ForwardX11 yes`.
-- Only your own config files can name a host. spyc ignores one in a repository's
-  `.spycrc.toml` and warns you.
+- Only you can name a host, in your own config files or with `:remote add`. spyc ignores
+  one in a repository's `.spycrc.toml` and warns you.
 - From its directory on the host spyc runs only this build's two files, and only when
   they are yours alone. It replaces a file that another build left, that is a link or
   that someone else could have written. If others can write in one of spyc's directories
   there, spyc first makes it yours alone.
+
+### Your hosts: `Space h`
+
+**`Space h`**, or **`^a Space h`** in the pane, lists the hosts of this project, then the
+others spyc knows. Opening it connects to nothing.
+
+```
+This project's hosts
+  buildbox   connected                   linux-x86_64   2 tabs        1 more running
+  gpu        not connected
+Other hosts
+  staging    lost, trying again in 8 s                  1 tab in web
+```
+
+| Key | What it does |
+|---|---|
+| `j` and `k` | Move from host to host |
+| `Enter` | Lists what runs there |
+| `t` | Opens a tab there with your shell |
+| `c` | Connects to it |
+| `D` | Disconnects it |
+| `a` | Adds a host: type its name, then what `ssh` is given for it |
+| `x` | Takes it off this project's list |
+| `/` | Searches |
+| `q` | Closes the list |
+
+**Each project has its own list**, saved with the session. A host gets on it when you open
+a tab there from the project, or add it. `x` on a host that isn't on the list forgets it, if
+you added it in spyc. It doesn't change your `.spycrc.toml`, and a host with a tab in this
+project stays in view.
+
+**When you disconnect a host**, its tabs stay and their programs run on. spyc asks first,
+and says how many tabs that cuts off. Each then says that you disconnected the host, and its
+label says `[disconnected]`. Nothing connects the host again until you do, with `c`,
+`:remote connect`, `^a R` on one of its tabs or a new tab there. Then each tab has its
+program back. If you close such a tab meanwhile, spyc can't end its program and says so.
+A disconnect lasts as long as this spyc: after `:upgrade`, or `spyc -r`, the tabs connect
+to their hosts again.
+
+**`Enter` on a connected host lists the programs spyc started there**, each with who has it.
+`q` goes back to the hosts. spyc asks each connected host once when you open the list. A
+host that doesn't answer in time says so on its own row, and holds up nothing else.
+
+| It says | What `Enter` does |
+|---|---|
+| `in a tab here` or `in a tab in web` | Goes to that tab |
+| `no tab has it` | Opens it in a tab: the same program, never a second one |
+| `open in another spyc` | It is another session's, even while that one has its host disconnected. Brings that session's tabs here, as `:attach tab` does. spyc asks first if a terminal has the session open |
+| `open on another machine` or `open in another terminal` | Nothing: leave it there first |
+| `started from elsewhere` | Nothing: only the machine that started it can open it |
+| `has ended` | Nothing |
+
+`:remote list`, `:remote connect`, `:remote disconnect`, `:remote add` and `:remote remove`
+do the same without the list.
 
 ## Tabs on a remote host
 

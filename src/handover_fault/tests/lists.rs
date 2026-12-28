@@ -1856,6 +1856,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the state directory's write helper itself: a call to it counts as a write wherever it is",
     ),
     (
+        "src/state/remote_hosts.rs",
+        "lock",
+        "the empty file two spycs that change the hosts at once take turns by: it says nothing",
+    ),
+    (
+        "src/state/remote_hosts.rs",
+        "write",
+        "the hosts added in spyc: how ssh reaches each, and nothing of what runs there",
+    ),
+    (
         "src/state/sessions/mod.rs",
         "save_in",
         "the body of a session save: save_session_in and save_waited_for tell once it returns",

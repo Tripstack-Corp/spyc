@@ -48,6 +48,8 @@ impl PagerView {
             picker_cursor: None,
             picker: None,
             agent_board: None,
+            remote_hosts: None,
+            remote_programs: None,
             picker_edit_cursor: None,
             streaming: false,
             loading: None,
@@ -192,6 +194,15 @@ impl PagerView {
         let new = (cur as isize + delta).clamp(0, n as isize - 1) as usize;
         self.picker_cursor = Some(new);
         self.scroll_to_keep_visible(new, viewport_height);
+    }
+
+    /// Scroll no further than shows the highlight; nothing before the first draw,
+    /// which starts at the top.
+    pub fn keep_picker_in_view(&mut self) {
+        let viewport = self.last_viewport_h.get();
+        if viewport > 0 {
+            self.picker_move(0, viewport);
+        }
     }
 
     /// `g`/`Home`: the cursor placed for a selection, a selection's end or a

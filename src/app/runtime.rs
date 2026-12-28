@@ -450,9 +450,8 @@ pub(super) struct Runtime {
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
-    /// The branch and worktree of each agent on the board in view, landed with
-    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
-    pub(super) board_places: super::agent_board::places::Places,
+    /// What the agent board and the remote hosts have learnt off the loop.
+    pub(super) pickers: Pickers,
     /// What each scope claim covers and where each open column is
     /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
     /// `apply_claim_looks`.
@@ -627,6 +626,16 @@ impl TabAgent {
     }
 }
 
+/// What two pickers have learnt off the loop.
+#[derive(Default)]
+pub(super) struct Pickers {
+    /// The branch and worktree of each agent on the board in view, landed with
+    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
+    pub(super) agents: super::agent_board::places::Places,
+    /// What the remote hosts' picker knows (`Space h`).
+    pub(super) hosts: super::remote_hosts::Known,
+}
+
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
     /// `git_worker` / `mcp_cmd_rx` are the one real
@@ -690,7 +699,7 @@ impl Runtime {
             git_looks: Landing::default(),
             cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
-            board_places: super::agent_board::places::Places::default(),
+            pickers: Pickers::default(),
             claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
@@ -805,6 +814,11 @@ impl Runtime {
         self.projects
             .iter_mut()
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
+    }
+
+    /// Whether a project has a `:remote connect` of `host` under way.
+    pub(super) fn connects_to(&self, host: &str) -> bool {
+        (self.projects.values()).any(|project| project.remote_connecting.contains(host))
     }
 
     /// Every open project's runtime, by project.

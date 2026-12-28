@@ -33,6 +33,7 @@ impl App {
             ProjectAction::List => self.open_project_switcher(),
             ProjectAction::Attention => self.go_to_attention(),
             ProjectAction::Board => self.open_agent_board(),
+            ProjectAction::Hosts => self.open_remote_hosts(),
             other => self.move_between_projects(other),
         }
     }
@@ -69,7 +70,8 @@ impl App {
             | ProjectAction::Close
             | ProjectAction::List
             | ProjectAction::Attention
-            | ProjectAction::Board => None,
+            | ProjectAction::Board
+            | ProjectAction::Hosts => None,
         };
         if let Some(id) = to {
             self.switch_project(id);

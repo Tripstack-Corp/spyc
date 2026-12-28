@@ -1,8 +1,8 @@
-//! `:remote connect <name>`: connect to a host named in `[remote.hosts]`
+//! `:remote connect <name>`: connect to a host spyc knows (`app::remote_hosts`)
 //! and ready it for remote tabs (#2182): spyc's one ssh connection to it,
 //! the bootstrap and, when its store lacks this build, the push
 //! (`crate::remote`). All of it runs on a worker: the command returns
-//! `Effect::RemoteConnect`, the executor starts the worker, and its outcome
+//! `Effect::Remote`, the executor starts the worker, and its outcome
 //! lands on the asking project's `remote_results` with a `Wake::Remote`;
 //! [`App::apply_remote_outcomes`], in the loop's drain phase, drains every
 //! project's and flashes each in the project that asked, which
@@ -12,13 +12,21 @@
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
-use crate::remote::{Failure, Ready, Ssh};
+use crate::remote::{Failure, Ready, Ssh, ssh};
 
 /// A connect for the executor to start: the host's name and ssh alias.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteConnect {
     pub name: String,
     pub alias: String,
+}
+
+/// What the executor does with a host, on a worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Work {
+    Connect(RemoteConnect),
+    /// End the connection of the host of this name (`app::remote_hosts`).
+    Disconnect(String),
 }
 
 /// What a connect's worker lands: the host's name and how it went.
@@ -28,34 +36,15 @@ pub struct RemoteLanded {
     pub outcome: Result<Ready, Failure>,
 }
 
-/// `:remote connect <name>`.
-pub(super) fn cmd_remote(app: &mut App, args: &str) -> Vec<Effect> {
-    let words: Vec<&str> = args.split_whitespace().collect();
-    if let ["connect", name] = words.as_slice() {
-        return app.remote_connect(name);
-    }
-    app.state.flash_error("usage: :remote connect <host>");
-    Vec::new()
-}
-
 impl App {
-    /// Connect to the host `name` names in `[remote.hosts]`, unless it is
+    /// Connect to the host `name`, as the user asks, unless it is
     /// connecting already.
-    fn remote_connect(&mut self, name: &str) -> Vec<Effect> {
-        let alias = self
-            .state
-            .active_project()
-            .config
-            .remote
-            .hosts
-            .get(name)
-            .cloned();
-        let Some(alias) = alias else {
-            let shown = crate::shell::assignments::without_values(name);
-            self.state
-                .flash_error(format!("remote: no host named {shown} in [remote.hosts]"));
+    pub(super) fn remote_connect(&mut self, name: &str) -> Vec<Effect> {
+        let Some(alias) = self.alias_of(name) else {
+            self.no_such_host(name);
             return Vec::new();
         };
+        ssh::hosts().ask_for(name);
         if !self
             .runtime
             .project_mut()
@@ -68,14 +57,22 @@ impl App {
         }
         self.state
             .flash_info(format!("remote {name}: connecting to {alias}"));
-        vec![Effect::RemoteConnect(RemoteConnect {
+        vec![Effect::Remote(Work::Connect(RemoteConnect {
             name: name.to_string(),
             alias,
-        })]
+        }))]
     }
 
-    /// `Effect::RemoteConnect`'s executor half: the connect, on a worker.
-    pub(super) fn spawn_remote_connect(&self, op: RemoteConnect) {
+    /// `Effect::Remote`'s executor half.
+    pub(super) fn spawn_remote(&self, work: Work) {
+        match work {
+            Work::Connect(op) => self.spawn_remote_connect(op),
+            Work::Disconnect(name) => self.spawn_remote_disconnect(name),
+        }
+    }
+
+    /// The connect, on a worker.
+    fn spawn_remote_connect(&self, op: RemoteConnect) {
         let sender = self
             .runtime
             .project()
@@ -174,7 +171,7 @@ mod tests {
     /// The one connect `fx` starts, if that is all it does.
     fn connect_of(fx: &[Effect]) -> Option<&RemoteConnect> {
         match fx {
-            [Effect::RemoteConnect(op)] => Some(op),
+            [Effect::Remote(Work::Connect(op))] => Some(op),
             _ => None,
         }
     }
@@ -247,6 +244,7 @@ mod tests {
                     entry: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab".into(),
                     jar: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab/spyc-jar".into(),
                     jar_sha256: "0123456789ab".repeat(5) + "0123",
+                    spyc_sha256: "0123456789ab".repeat(5) + "0123",
                     home: "/home/me".into(),
                     here: "9e107d".into(),
                     sockets: "/run/user/1000/spyc/jars".into(),

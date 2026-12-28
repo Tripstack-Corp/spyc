@@ -56,6 +56,7 @@ pub mod far_name;
 pub mod image;
 mod kitty_owner;
 mod link;
+pub mod listed;
 pub mod listing;
 mod not_started;
 mod offsets;

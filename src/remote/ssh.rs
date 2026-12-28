@@ -363,7 +363,9 @@ pub struct Master {
     control: PathBuf,
     /// What every `ssh` through it takes too ([`Ssh::foreground_option`]).
     foreground: &'static [&'static str],
-    process: Mutex<Option<Leader>>,
+    pub(super) process: Mutex<Option<Leader>>,
+    /// The user's disconnect is ending it (`super::standing`).
+    pub(super) leaving: AtomicBool,
     said: Mutex<File>,
     /// When its login is given up.
     until: Instant,
@@ -421,6 +423,7 @@ impl Master {
             control,
             foreground,
             process: Mutex::new(Some(place.lead(child))),
+            leaving: AtomicBool::new(false),
             said: Mutex::new(said),
             until: Instant::now() + MASTER_WAIT,
             looks: Mutex::new(()),
@@ -530,13 +533,16 @@ impl Master {
         }
     }
 
-    /// Whether the master's process still runs.
+    /// Whether the master's process still runs, and isn't being ended.
     pub fn alive(&self) -> bool {
-        self.process
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(Leader::alive)
+        let leaving = self.leaving.load(Ordering::SeqCst);
+        !leaving
+            && self
+                .process
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(Leader::alive)
     }
 
     /// Why the master no longer runs: spyc ended it, or what its `ssh` said
@@ -711,7 +717,7 @@ pub(super) const ANSWER: &str = "spyc-answers";
 
 /// What a far script said: all after its first [`ANSWER`] line. The whole
 /// output when there is none, for the failure to show.
-fn answer(out: &str) -> &str {
+pub(super) fn answer(out: &str) -> &str {
     let mut rest = out;
     while let Some((line, after)) = rest.split_once('\n') {
         if line == ANSWER {
@@ -805,7 +811,7 @@ pub struct Hosts {
     /// Set by [`Hosts::end_all`], under `masters`' lock: no master starts
     /// after it.
     ended: AtomicBool,
-    readied: Mutex<HashMap<String, (Link, super::Ready)>>,
+    pub(super) readied: Mutex<HashMap<String, (Link, super::Ready)>>,
     /// How to connect each host a tab may need, whether or not it has been.
     ways: Mutex<HashMap<String, super::Way>>,
     /// What this build is for each target it was readied on.
@@ -816,7 +822,8 @@ pub struct Hosts {
 
 impl Hosts {
     /// Keep `way` as how to connect host `name`, in place of an older one, and
-    /// have a tab that waits for it try that way at once.
+    /// have a tab that waits for it try that way at once, unless the user has
+    /// disconnected it.
     pub fn note_way(&self, name: &str, way: super::Way) {
         self.ways
             .lock()
@@ -857,7 +864,7 @@ impl Hosts {
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned()
-            .ok_or_else(|| Failure::Other(format!("no host named {name} in [remote.hosts]")))?;
+            .ok_or_else(|| Failure::Other(format!("spyc knows no host named {name}")))?;
         way.ready(self, name)?;
         self.connected(name).ok_or_else(|| Failure::Lost {
             step: "using it",
@@ -878,6 +885,10 @@ impl Hosts {
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if self.ended.load(Ordering::SeqCst) {
             return Err(Failure::CantConnect("spyc is ending".into()));
+        }
+        // Asked under the lock that ends a disconnected host's master.
+        if self.is_cut_off(name) {
+            return Err(Failure::CutOff);
         }
         let running = masters
             .get(name)

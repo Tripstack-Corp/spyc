@@ -369,6 +369,7 @@ impl AppState {
             | PromptKind::JarlessFallback
             | PromptKind::OlderUpgrade
             | PromptKind::TakeSession
+            | PromptKind::DisconnectHost(_)
             | PromptKind::StartHeld { .. }
             | PromptKind::OrphanJars
             | PromptKind::OrphanJarsDiscard { .. }

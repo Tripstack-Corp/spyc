@@ -65,6 +65,10 @@ const SECTIONS: &[Section] = &[
                 "Space b",
                 "list every agent, what it needs and what it says, to go to one",
             ),
+            (
+                "Space h",
+                "the remote hosts: a tab there, connect, disconnect, add",
+            ),
             ("Space m", "make: a Makefile's targets, to run one"),
             ("Space s", "session info"),
             ("Space d", "detach (^a Space d from the pane)"),
@@ -530,7 +534,19 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":remote connect <host>",
-                "connect to a [remote.hosts] host, put this build there",
+                "connect to a remote host, and put this build there",
+            ),
+            (
+                ":remote disconnect <host>",
+                "end that connection; its tabs stay, and their programs run on",
+            ),
+            (
+                ":remote add <host> [ssh]",
+                "put a host on this project's list; remove takes it off",
+            ),
+            (
+                ":remote list",
+                "this project's hosts and the others, as Space h shows them",
             ),
             (
                 ":tab @<host> [cmd]",

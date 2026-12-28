@@ -194,7 +194,7 @@ impl App {
         let tabs: HashMap<ProjectId, &PaneTabs> = self.runtime.every_tab_set().collect();
         let mut rows = Rows {
             projects: &projects,
-            places: &self.runtime.board_places,
+            places: &self.runtime.pickers.agents,
             posts: &self.state.board_posts,
             now,
             list: Vec::new(),

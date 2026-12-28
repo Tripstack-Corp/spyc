@@ -676,6 +676,7 @@ mod prompt_templates;
 #[cfg(target_os = "linux")]
 mod purge_trash;
 mod quick_select;
+mod remote_hosts;
 mod remote_tab;
 mod restart_resume;
 mod restore_prompts;
