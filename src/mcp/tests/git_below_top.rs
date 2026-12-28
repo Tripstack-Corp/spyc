@@ -210,6 +210,99 @@ fn a_path_that_cant_be_answered_is_refused() {
     );
 }
 
+/// A list written as text, and a path with the `a/` or `b/` of a diff's header,
+/// are refused with what to write instead, which is then answered.
+#[test]
+fn a_near_miss_is_told_what_to_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, ctx) = changed_repo(tmp.path());
+    let whole = repo.join("sub/in.txt").display().to_string();
+    let mut faults = Vec::new();
+    for (root, paths, write) in [
+        ("", json!("[\"top.txt\"]"), "[\"top.txt\"]"),
+        ("", json!("[\"top.txt\", \"sub\"]"), "[\"top.txt\",\"sub\"]"),
+        ("", json!(["b/top.txt"]), "top.txt"),
+        ("", json!(["a/sub/in.txt"]), "sub/in.txt"),
+        // A header's names are by the top, whatever the `root` is.
+        ("sub", json!(["b/sub/in.txt"]), &whole),
+        ("sub", json!(["sub/in.txt"]), &whole),
+    ] {
+        let args = json!({"root": repo.join(root), "paths": paths});
+        let said = call(&ctx, "git_diff", &args);
+        if !said
+            .as_ref()
+            .is_err_and(|why| why.contains(&format!("`{write}`")))
+        {
+            faults.push(format!("{paths} from {root:?}: {said:?}"));
+        }
+        let better = serde_json::from_str(write).unwrap_or_else(|_| json!([write]));
+        let said = call(&ctx, "git_diff", &with(&args, &json!({"paths": better})));
+        assert!(
+            said.is_ok_and(|diff| !files_in(&diff).is_empty()),
+            "{write}"
+        );
+    }
+    // A real folder of that name is itself.
+    std::fs::create_dir(repo.join("b")).unwrap();
+    std::fs::write(repo.join("b/top.txt"), "mine\n").unwrap();
+    let args = json!({"root": repo, "paths": ["b/top.txt"]});
+    let said = call(&ctx, "git_diff", &args);
+    assert!(said.is_ok_and(|diff| diff.contains("+mine")));
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// A path in another worktree inside this one, or in a submodule, is refused
+/// with the `root` to pass, as this worktree's diff has none of its changes.
+/// The submodule itself is this repository's.
+#[test]
+fn a_path_in_a_repository_inside_is_refused_with_its_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, ctx) = changed_repo(tmp.path());
+    let worktree = repo.join(".claude/worktrees/x");
+    let made = worktree.display().to_string();
+    run_git(&repo, &["worktree", "add", "-q", "-b", "x", &made]);
+    let module = repo.join("module");
+    std::fs::create_dir(&module).unwrap();
+    run_git(&module, &["init", "-q", "--initial-branch=main"]);
+    std::fs::write(module.join("top.txt"), "one\n").unwrap();
+    run_git(&module, &["add", "."]);
+    run_git(&module, &["commit", "-q", "-m", "first"]);
+    run_git(&repo, &["add", "module"]);
+    run_git(&repo, &["commit", "-q", "-m", "module"]);
+    let mut faults = Vec::new();
+    for inside in [&worktree, &module] {
+        std::fs::write(inside.join("top.txt"), "mine\n").unwrap();
+        let whole = inside.join("top.txt").display().to_string();
+        let by_top = whole
+            .strip_prefix(&format!("{}/", repo.display()))
+            .unwrap()
+            .to_string();
+        let root = inside.display().to_string();
+        for scope in scopes() {
+            for path in [&whole, &by_top] {
+                let args = with(&scope, &json!({"root": repo, "paths": [path]}));
+                match call(&ctx, "git_diff", &args) {
+                    Err(why) if why.contains(&format!("`{root}`")) && why.contains(path) => {}
+                    said => faults.push(format!("{scope} {path}: {said:?}")),
+                }
+            }
+        }
+        let args = json!({"root": root, "paths": [whole]});
+        let said = call(&ctx, "git_diff", &args);
+        assert!(said.is_ok_and(|diff| diff.contains("+mine")), "{root}");
+    }
+    let said = call(&ctx, "git_diff", &json!({"root": repo, "paths": [made]}));
+    if said.is_ok() {
+        faults.push(format!("the worktree's own folder: {said:?}"));
+    }
+    let args = json!({"root": repo, "paths": ["module"], "base": "main"});
+    let said = call(&ctx, "git_diff", &args);
+    if !said.as_ref().is_ok_and(|diff| diff.contains("module")) {
+        faults.push(format!("the submodule itself: {said:?}"));
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
 /// Outside every repository there is nothing to read, which isn't "no
 /// changes". A repository with no commit has an empty history.
 #[test]

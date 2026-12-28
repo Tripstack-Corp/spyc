@@ -414,6 +414,40 @@ fn wait_for_scope_clear_from_another_project_waits_on_others_claims() {
     });
 }
 
+/// `paths` as one string is that path, for both scope tools. A list written as
+/// text or one that holds more than strings is refused by name: claimed as it
+/// is, it would match no file.
+#[test]
+fn a_scopes_paths_may_be_one_string() {
+    with_projects(|p| {
+        let (a_pane, b_pane) = (p.a_pane.clone(), p.b_pane.clone());
+        let scope = |paths: Value| json!({"paths": paths, "intent": "merging"});
+        p.call_from(&a_pane, "register_scope", scope(json!("src/x.rs")));
+        let claim = p.app.state.scope_registry.last().expect("a claim");
+        assert_eq!(claim.paths, ["src/x.rs"]);
+        let wait = json!({"paths": "src/x.rs", "timeout_ms": 300});
+        let out = p.call_from(&b_pane, "wait_for_scope_clear", wait);
+        assert_eq!(out["outcome"], "timed_out", "{out}");
+
+        let claims = p.app.state.scope_registry.len();
+        for wrong in [json!("[\"src/y.rs\"]"), json!(["src/y.rs", 1]), json!(1)] {
+            for (tool, args) in [
+                ("register_scope", scope(wrong.clone())),
+                (
+                    "wait_for_scope_clear",
+                    json!({"paths": wrong, "timeout_ms": 300}),
+                ),
+            ] {
+                let reply = p.reply_from(&a_pane, tool, args);
+                assert!(refused(&reply), "{tool} {wrong}: {reply}");
+                let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+                assert!(said.contains("`paths` is a list"), "{tool} {wrong}: {said}");
+            }
+        }
+        assert_eq!(p.app.state.scope_registry.len(), claims);
+    });
+}
+
 /// An agent's connection reports for its own tab alone (#916): naming another
 /// tab, in its project or another, by id or by number, is refused and changes
 /// no tab, while naming its own is served.

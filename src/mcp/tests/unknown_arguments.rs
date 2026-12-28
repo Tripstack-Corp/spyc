@@ -78,3 +78,38 @@ fn what_a_client_adds_is_let_by() {
     let said = call(&ctx, "get_spyc_context", &Value::Null);
     assert!(said.is_ok(), "no arguments: {said:?}");
 }
+
+/// A true-or-false argument given as anything else is refused by name: read as
+/// left out, it gives another answer than the one asked for. `null` is left out.
+#[test]
+fn a_yes_or_no_argument_of_another_kind_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = tmp.path().join("ctx.json");
+    let catalogue = crate::mcp::tool_schemas::tools();
+    let mut found = 0;
+    let mut faults = Vec::new();
+    for tool in catalogue["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let Some(properties) = tool["inputSchema"]["properties"].as_object() else {
+            continue;
+        };
+        for (argument, _) in properties.iter().filter(|(_, p)| p["type"] == "boolean") {
+            found += 1;
+            for wrong in [json!("true"), json!("false"), json!(1), json!([true])] {
+                let said = call(&ctx, name, &json!({argument: wrong}));
+                let write = format!("`{argument}: true`");
+                if !said.as_ref().is_err_and(|why| why.contains(&write)) {
+                    faults.push(format!("{name} {argument} {wrong}: {said:?}"));
+                }
+            }
+            for right in [json!(true), json!(false), Value::Null] {
+                let said = call(&ctx, name, &json!({argument: right}));
+                if said.is_err_and(|why| why.contains(&format!("`{argument}: true`"))) {
+                    faults.push(format!("{name} {argument} {right} is refused"));
+                }
+            }
+        }
+    }
+    assert!(found >= 4, "found only {found}: the reader is broken");
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
