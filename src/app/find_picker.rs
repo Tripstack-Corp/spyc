@@ -1,8 +1,8 @@
 //! `F` project-wide fuzzy filename picker. The walk runs in a worker
 //! thread streaming batches of paths through `walk_rx`; the picker is
 //! interactive immediately and the candidate list grows live as the
-//! walker progresses. Re-rank runs on every keystroke and on every
-//! fresh batch arrival (cheap: ~1us per candidate).
+//! walker progresses. A keystroke ranks every candidate so far and a
+//! fresh batch only its own (cheap: ~1us per candidate).
 //!
 //! Fields are `pub` (built via a struct literal). The `F` open / render /
 //! key-handler `impl App` methods live here too (`pub`, called from `actions` /
@@ -103,18 +103,22 @@ pub struct FindPicker {
     /// True once the walker thread has finished. Drives the title
     /// suffix ("scanning..." vs final count).
     pub walk_complete: bool,
-    /// Incremental top-K state for streaming walk batches.
+    /// The ranking `filtered` is made from, kept so that a batch costs its own
+    /// candidates and not every one before it.
     pub top: crate::fs::finder::TopK,
 }
 
 impl FindPicker {
     /// Re-rank `candidates` against the current `query` and store in
     /// `filtered`, keeping the cursor on the same path if it survives the
-    /// re-rank. While the query is unchanged and candidates only grow, scores
-    /// only the newly arrived slice into `top` rather than re-scoring the
-    /// whole set. Returns `true` when `filtered` changed.
+    /// re-rank. The walker streams candidates in batches and re-ranks on
+    /// each; resetting `selected` to 0 every batch would yank the cursor back
+    /// to the top under the user, so a batch arriving just before Enter would
+    /// open the wrong file. On a query change the previously selected path
+    /// usually isn't in the new results, so it falls back to 0. Returns whether
+    /// `filtered` changed.
     pub fn refilter(&mut self) -> bool {
-        if !self.top.rank_top(&self.candidates, &self.query, self.limit) {
+        if !self.top.rank(&self.candidates, &self.query, self.limit) {
             return false;
         }
         let prev = self.filtered.get(self.selected).cloned();
@@ -125,8 +129,7 @@ impl FindPicker {
         true
     }
 
-    /// Format the picker's pager title (query, cursor position and walk state).
-    pub(crate) fn title(&self) -> String {
+    fn title(&self) -> String {
         let total = self.candidates.len();
         let shown = self.filtered.len();
         let pos = if shown == 0 { 0 } else { self.selected + 1 };
@@ -139,6 +142,21 @@ impl FindPicker {
             "find — \"{}\" — {pos}/{shown} of {total}{scan_suffix}",
             self.query
         )
+    }
+
+    fn rows(&self) -> Vec<String> {
+        let rows = self.filtered.iter();
+        rows.map(|p| p.to_string_lossy().into_owned()).collect()
+    }
+
+    /// Put the title, count and cursor on `view`, the cursor's row in sight.
+    fn mark(&self, view: &mut pager::PagerView) {
+        view.title = self.title();
+        view.picker_cursor = (!self.filtered.is_empty()).then_some(self.selected);
+        // While the walker is still streaming, suppress [EOF] /
+        // tilde markers since the candidate list is still growing.
+        view.streaming = !self.walk_complete;
+        view.picker_move(0, view.last_viewport_h.get());
     }
 
     /// Drain any batches that have arrived since the last tick.
@@ -215,10 +233,8 @@ impl App {
         self.view.needs_full_repaint = true;
     }
 
-    /// Drain any newly arrived candidate batches from the F-finder walker,
-    /// re-ranking incrementally and rebuilding pager lines only when the top
-    /// results changed. Returns `true` when the picker received a batch or
-    /// finished walking.
+    /// Take in the batches the walker has sent, and show them. Returns whether
+    /// one came or the walk ended.
     pub(super) fn drain_find_picker(&mut self) -> bool {
         let Some(picker) = self.runtime.find_picker.as_mut() else {
             return false;
@@ -226,69 +242,49 @@ impl App {
         if !picker.drain_walk() {
             return false;
         }
-        if picker.refilter() {
-            self.render_find_picker();
-        } else {
-            self.sync_find_picker_chrome();
-        }
+        let new_rows = picker.refilter();
+        self.update_find_picker(new_rows);
         true
     }
 
-    /// Update the open finder pager's title, cursor and streaming flag in place
-    /// without rebuilding its `lines` buffer. Falls back to a full rebuild if
-    /// no pager is mounted yet.
-    pub(crate) fn sync_find_picker_chrome(&mut self) {
-        let Some(picker) = self.runtime.find_picker.as_ref() else {
-            return;
-        };
-        let title = picker.title();
-        let cursor = (!picker.filtered.is_empty()).then_some(picker.selected);
-        let streaming = !picker.walk_complete;
-        let Some(view) = self.view.project_mut().pager.as_mut() else {
+    /// Show the picker's cursor and count, and its rows if they are new, on the
+    /// pager it already has: the view stays where it is scrolled to. A pager
+    /// that landed over it (a long list's, say) is not written on: the finder has
+    /// the keys, so its own goes in front again.
+    fn update_find_picker(&mut self, new_rows: bool) {
+        let kind = Some(pager::PickerKind::Finder);
+        let pager = self.view.project_mut().pager.as_mut();
+        let own = pager.filter(|view| view.picker == kind);
+        let (Some(picker), Some(view)) = (self.runtime.find_picker.as_ref(), own) else {
             self.render_find_picker();
             return;
         };
-        view.title = title;
-        view.picker_cursor = cursor;
-        view.streaming = streaming;
-        if let Some(sel) = cursor {
-            let vh = usize::from(view.last_viewport_h.get());
-            if sel < view.scroll {
-                view.scroll = sel;
-            } else if vh > 0 && sel >= view.scroll + vh {
-                view.scroll = sel + 1 - vh;
-            }
+        if new_rows {
+            let rows = picker.rows().into_iter();
+            view.lines = rows.map(crate::ui::plain_line).collect();
         }
+        picker.mark(view);
     }
 
-    /// Rebuild the pager view from current `find_picker` state.
-    /// Called on open and whenever `filtered` changes.
+    /// Build the pager view from current `find_picker` state, from its first
+    /// row. Called on open and after each keystroke that mutates the query.
     pub fn render_find_picker(&mut self) {
         let Some(picker) = self.runtime.find_picker.as_ref() else {
             return;
         };
-        let shown = picker.filtered.len();
-        let title = picker.title();
-        let lines: Vec<String> = picker
-            .filtered
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        let mut view = pager::PagerView::new_plain(title, lines);
+        let mut view = pager::PagerView::new_plain("", picker.rows());
+        view.picker = Some(pager::PickerKind::Finder);
         view.show_line_numbers = false;
         view.no_history = true;
         // Picker rows must map 1:1 to source lines so the cursor +
         // selection math stays correct -- wrap would split a long
         // path across multiple visual rows and break that.
         view.wrap = false;
-        view.picker_cursor = if shown == 0 {
-            None
-        } else {
-            Some(picker.selected)
-        };
-        // While the walker is still streaming, suppress [EOF] /
-        // tilde markers since the candidate list is still growing.
-        view.streaming = !picker.walk_complete;
+        // The height is known before a frame is drawn, so the cursor's row is too.
+        if let Some(shown) = self.view.project().pager.as_ref() {
+            view.last_viewport_h.set(shown.last_viewport_h.get());
+        }
+        picker.mark(&mut view);
         self.set_pager(view);
     }
 
@@ -326,13 +322,13 @@ impl App {
                 if let Some(picker) = self.runtime.find_picker.as_mut() {
                     picker.selected = picker.selected.saturating_sub(1);
                 }
-                self.sync_find_picker_chrome();
+                self.update_find_picker(false);
             }
             FindPickerAction::MoveDown => {
                 if let Some(picker) = self.runtime.find_picker.as_mut() {
                     picker.selected += 1;
                 }
-                self.sync_find_picker_chrome();
+                self.update_find_picker(false);
             }
             FindPickerAction::Backspace => {
                 if let Some(picker) = self.runtime.find_picker.as_mut() {

@@ -269,6 +269,23 @@ fn a_batch_that_adds_rows_leaves_the_cursor_drawn() {
     });
 }
 
+/// And as a letter typed keeps its file further down than the first screen.
+#[test]
+fn a_letter_that_keeps_the_cursors_file_leaves_it_drawn() {
+    in_finder(|app, walk| {
+        walk.send(batch(0, 100)).unwrap();
+        app.drain_find_picker();
+        draw(app);
+        for _ in 0..60 {
+            app.handle_find_picker_key(KeyEvent::from(KeyCode::Down));
+        }
+        app.handle_find_picker_key(KeyEvent::from(KeyCode::Char('m')));
+        let picker = app.runtime.find_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 60, "premise: every file still matches");
+        assert!(draws_its_cursor(app), "{}", text(&draw(app)));
+    });
+}
+
 /// A long list asked for before `F`, landing over the finder's pager.
 fn a_list_lands_over_the_finder(app: &mut App, dir: &Path) {
     app.spawn_file_op(FileOp::LongList {

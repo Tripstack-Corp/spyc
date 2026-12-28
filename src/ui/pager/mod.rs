@@ -71,6 +71,8 @@ pub enum PickerKind {
     History,
     JumpHistory,
     Agents,
+    /// `F`: its keys are the finder's before any pager's.
+    Finder,
 }
 
 /// Where to render the pager. v1.5 introduces this so the same
