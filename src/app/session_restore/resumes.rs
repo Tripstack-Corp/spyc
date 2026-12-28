@@ -10,12 +10,14 @@ use crate::pane::tabs::{PendingResumeSend, TabInfo, resume_still_unsubmitted};
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// What a background task keeps of the tab it was: its id, its agent's
-/// conversation, and the `/resume` still to be typed.
+/// What a background task keeps of the tab it was: its id, its claims'
+/// owner, its agent's conversation, and the `/resume` still to be typed.
 pub struct Kept {
     /// What its program knows as `SPYC_PANE_ID` for its whole life: an agent's
     /// reports and posts name its tab by it.
     pane: String,
+    /// Its scope claims are held by this, a restart's and a restore's too.
+    claim_owner: String,
     conversation: Option<Conversation>,
     send: Option<PendingResumeSend>,
 }
@@ -51,6 +53,7 @@ impl Kept {
     /// Give it to the tab `info`, made of that task.
     pub fn give(self, info: &mut TabInfo) {
         info.id = self.pane;
+        info.claim_owner = self.claim_owner;
         if let Some(conversation) = self.conversation {
             info.live_session_id = Some(conversation.sid);
             info.cwd = conversation.cwd;
@@ -113,6 +116,7 @@ pub(in crate::app) fn kept(info: &mut TabInfo, pane: &Pane) -> Kept {
     let sid = sid.or_else(|| info.live_session_id.take());
     Kept {
         pane: info.id.clone(),
+        claim_owner: info.claim_owner.clone(),
         conversation: sid.map(|sid| Conversation {
             sid,
             cwd: info.cwd.clone(),
