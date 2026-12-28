@@ -92,9 +92,6 @@ app::harness_tests::attach_asks::a_session_no_live_terminal_has_is_taken_unasked
 app::harness_tests::attach_asks::a_yes_holds_once_the_terminal_has_gone
 app::harness_tests::attach_asks::attach_tab_asks_and_a_yes_brings_its_tabs
 app::harness_tests::attach_asks::the_question_waits_for_an_open_prompt_and_for_its_frame
-app::harness_tests::autosave_worker::a_quit_saves_over_an_autosave_the_disk_still_holds
-app::harness_tests::autosave_worker::a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it
-app::harness_tests::autosave_worker::a_tab_closed_while_an_autosave_reads_is_left_out_of_the_next
 app::harness_tests::saved_in_time::a_closed_terminal_gives_up_a_save_that_never_lands
 app::harness_tests::saved_in_time::a_closed_terminal_waits_for_the_autosave_in_flight
 app::harness_tests::saved_in_time::a_new_name_alone_is_saved
@@ -214,7 +211,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 193;
+const STILL_OUTSIDE: usize = 190;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
