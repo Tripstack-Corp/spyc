@@ -665,6 +665,7 @@ mod tests {
             "$CLAUDE1 fix",
             "${myCodexBin} fix",
             "$TOOLAGENTS run",
+            "${TOOL:-claude} fix",
             // Code is given the words after it.
             r#"$BASH -c '"$0" "fix it"' claude"#,
             r#"$BASH -lc '"$0" "fix it"' claude"#,
@@ -802,6 +803,7 @@ mod tests {
             "N=$((cat <<EOF\ndon't\nEOF\n) | cat)",
             "N=$((echo a # don't\n) | cat)",
             "N=\"$(case a in a) echo \"it's\";; esac)\"",
+            "N=\"$(echo ${x%)*} \"it's\")\"",
             deep.as_str(),
         ];
         let (mut missed, mut held) = (Vec::new(), Vec::new());
@@ -827,6 +829,7 @@ mod tests {
             "N=$(echo $(( 1 << N )) a#b ${#N} $#); claude --model opus",
             "N=$(cat <<<'a b'); claude",
             "N=$(cat <<EOF\nclaude don't\nEOF\n); claude",
+            "N=$(echo ${x:-$(echo a)} ${x#a} ${x//\\'/}); claude",
         ]
         .into_iter()
         .filter(|command| gives_an_agent_a_prompt(command))
@@ -899,6 +902,10 @@ mod tests {
             "if true; then claude; fi < notes",
             "while true; do claude; done < notes",
             "sh -c '(cd api && claude) < notes'",
+            "cat notes | (cd api && claude)",
+            "cat notes |(cd api; claude; true)",
+            "cat notes | { cd api; claude; }",
+            "cat notes | if true; then claude; fi",
         ]
         .into_iter()
         .filter(|command| !gives_an_agent_a_prompt(command))
@@ -911,6 +918,8 @@ mod tests {
             "(cd api && sort) < notes; claude",
             "while read -r x; do echo \"$x\"; done < notes; claude",
             "sort < notes; (cd api && claude)",
+            "cat notes | (cd api && sort); claude",
+            "cat notes | while read -r x; do echo \"$x\"; done; claude",
         ]
         .into_iter()
         .filter(|command| gives_an_agent_a_prompt(command))
