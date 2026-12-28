@@ -80,6 +80,9 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   > actually ambiguous — ignored files are dropped when status is decoded and
   > never reach the gutter — but the notation inverts git's urgency, which is
   > worth knowing before you skim past one.
+
+  A tracked file whose name you change only by case, `notes` to `Notes` on a Mac,
+  keeps its marker, though git still has it by the old name.
 - **`]g` / `[g`** jump the cursor to the next / previous file or dir
   with a non-clean git status. Wraps end-to-end so the chord is
   hold-to-cycle. Flashes "no git changes in this directory" when

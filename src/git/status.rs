@@ -391,7 +391,47 @@ pub fn repo_status_result(repo_root: &Path) -> std::io::Result<Vec<StatusEntry>>
     Ok(by_path.into_values().collect())
 }
 
-/// [`repo_status`] guarded against the racy-snapshot pitfall, returning the
+/// [`repo_status`] for the markers of a list, which has the names of the disk: where that
+/// takes `Notes` and `notes` for one, git goes on by the name its index has. What git
+/// itself is asked or told goes by [`repo_status`].
+///
+/// One look at the disk for each changed file, on such a disk only.
+#[must_use]
+pub fn repo_status_as_listed(repo_root: &Path) -> Option<Vec<StatusEntry>> {
+    let mut entries = repo_status(repo_root)?;
+    let gone = Some(GitChange::Deleted);
+    let may_differ =
+        |entry: &StatusEntry| !entry.untracked && entry.staged != gone && entry.unstaged != gone;
+    if !entries.iter().any(may_differ) || !ignores_case(repo_root) {
+        return Some(entries);
+    }
+    let Ok(root) = std::fs::canonicalize(repo_root) else {
+        return Some(entries);
+    };
+    for entry in entries.iter_mut().filter(|entry| may_differ(entry)) {
+        if let Some(name) = name_on_disk(&root, &entry.rela_path) {
+            entry.rela_path = name;
+        }
+    }
+    Some(entries)
+}
+
+/// Whether git found the disk of this repository to ignore case, as it was made there.
+fn ignores_case(repo_root: &Path) -> bool {
+    gix::open(repo_root)
+        .is_ok_and(|repo| repo.config_snapshot().boolean("core.ignoreCase") == Some(true))
+}
+
+/// The name that `rela_path` has on disk, if that is another form of it. One that a link
+/// on the way leads elsewhere from is no form of it.
+fn name_on_disk(root: &Path, rela_path: &str) -> Option<String> {
+    use crate::archive::given::fold;
+    let at = std::fs::canonicalize(root.join(rela_path)).ok()?;
+    let at = at.strip_prefix(root).ok()?.to_str()?;
+    (at != rela_path && fold(at) == fold(rela_path)).then(|| at.to_owned())
+}
+
+/// [`repo_status_as_listed`] guarded against the racy-snapshot pitfall, returning the
 /// entries alongside the `.git/index` + resolved-HEAD-ref mtimes (see
 /// [`head_ref_mtime`]) they're consistent with (the `GitWorkerResult` shape the
 /// off-thread git worker sends).
@@ -431,7 +471,7 @@ pub fn repo_status_stable(
             .as_deref()
             .and_then(|gd| poll_key(gd, config.as_deref()))
     };
-    let (entries, key) = stable_walk(stat, || repo_status(repo_root), 3);
+    let (entries, key) = stable_walk(stat, || repo_status_as_listed(repo_root), 3);
     (entries, key.map(|(i, _)| i), key.map(|(_, h)| h))
 }
 
