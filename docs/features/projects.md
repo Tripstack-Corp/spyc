@@ -498,13 +498,22 @@ all such tabs of the project in view, also once you press `y`.
 - **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
   `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
   same way, for Codex too. It can't take the prompt out of such a command.
-- **When a variable names the program,** as in `$AGENT "fix it"`, spyc can't tell whether
-  that is an agent, so it holds the tab. It knows that `$SHELL` is a shell, and that
-  `$EDITOR`, `$VISUAL`, `$PAGER` and `$BROWSER` aren't agents.
+- **When only the shell knows the program,** as in `$PYTHON run.py`, `$(which node) app.js`
+  or `env $(cat .env) npm run dev`, the tab starts again like any other. spyc holds it only
+  if something in the command makes it think of an agent:
+  - the command names one anywhere, as in `env $(cat .env) claude "fix it"`
+  - the variable is named for one, or has `agent` in its name, as in `$MY_AGENT fix`
+  - the first thing the program is given has a space in it, as a prompt has:
+    `$TOOL "fix it"`. Code after `-c` or `-e` doesn't count.
+
+  The tab then says that spyc can't tell what the command starts. An agent named with no
+  prompt, as in `env $(cat .env) claude`, starts. `$SHELL` is a shell, and `$EDITOR`,
+  `$VISUAL`, `$PAGER` and `$BROWSER` aren't agents.
 - **What spyc doesn't see:** an agent that a script in a file or another program starts, as
   in `./fix.sh`, `make agent` or `ssh host 'claude "fix it"'`; one in a substitution, as in
-  `echo "$(claude -p '…')"`; and one in text that a shell reads, as in
-  `echo 'claude "fix it"' | sh`. It starts such a tab again and the prompt is sent again.
+  `echo "$(claude -p '…')"`; one in text that a shell reads, as in
+  `echo 'claude "fix it"' | sh`; and one behind a variable with nothing to show it, as in
+  `$TOOL fix`. It starts such a tab again and the prompt is sent again.
 - **While the program still runs in its jar,** spyc takes the tab back as it is.
 - **A command of your own** that you told spyc is an agent is started again as you wrote
   it.

@@ -275,6 +275,8 @@ impl App {
             UNPARTED
         } else if crate::agent::resume::prompt_is_unknown(tab) {
             UNTOLD
+        } else if crate::agent::behind_a_shell::cant_tell_what_it_starts(&tab.command) {
+            crate::pane::jar::remote::PROGRAM_NOT_TOLD
         } else {
             UNSTARTED
         };

@@ -1,10 +1,12 @@
+
 //! An agent a command starts though it doesn't begin with one: `sh -c 'claude
 //! "fix it"'`, `cat notes | claude -p`, `cd x && claude "fix it"`. Only what the
 //! command line says is read. An agent that a script in a file, a substitution
 //! or another program starts isn't seen, nor one in text piped to a shell.
 //!
-//! A program named by a variable may be an agent, so a command that starts one
-//! counts as giving a prompt, but for `$SHELL`, `$EDITOR` and the like.
+//! A program that is a variable or a substitution may be an agent, but is far
+//! more often a dev server's `$PYTHON run.py`. A command that starts one counts
+//! as giving a prompt only where its words give a reason to ([`in_simple`]).
 
 use super::shell_words::{
     Piece, count_read, matching, next_piece, piece_start, shell_pieces, unquoted,
@@ -54,6 +56,28 @@ const SHOW_TEXT: &[&str] = &[
 /// How far `sh -c` in `sh -c` is read. Past it a script may do anything.
 const DEEPEST: u8 = 8;
 
+/// What a command line sends an agent once it is started, by its words.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Sends {
+    /// Nothing that spyc has a reason to think of.
+    Nothing,
+    /// A prompt, if what it starts is an agent: spyc can't tell.
+    Unsure,
+    /// A prompt, or a job it runs once, to an agent it names.
+    Prompt,
+}
+
+/// Where a script stands.
+#[derive(Clone, Copy)]
+struct Within {
+    /// Whether something writes to it.
+    fed: bool,
+    /// How many shells it is in.
+    depth: u8,
+    /// Whether it, or a script around it, names an agent.
+    names: bool,
+}
+
 /// Whether `command` by itself gives an agent it starts a prompt or runs it
 /// once, or spyc can't tell: no hint and no conversation is asked about.
 pub fn command_gives_a_prompt(command: &str) -> bool {
@@ -68,35 +92,87 @@ pub fn command_gives_a_prompt(command: &str) -> bool {
 /// Whether `command` starts an agent that isn't its first program, and gives
 /// it a prompt or runs it once, or spyc can't tell whether it does.
 pub(super) fn gives_an_agent_a_prompt(command: &str) -> bool {
-    in_script(command, false, 0)
+    sends(command) != Sends::Nothing
 }
 
-/// [`gives_an_agent_a_prompt`], `fed` when something writes to `script`.
-fn in_script(script: &str, fed: bool, depth: u8) -> bool {
-    if depth == DEEPEST {
-        return true;
+/// Whether `command` may give a prompt to what it starts, and spyc can't tell
+/// whether that is an agent.
+pub fn cant_tell_what_it_starts(command: &str) -> bool {
+    super::detect(command).kind() == crate::state::sessions::AgentKind::Other
+        && sends(command) == Sends::Unsure
+}
+
+fn sends(command: &str) -> Sends {
+    let within = Within {
+        fed: false,
+        depth: 0,
+        names: false,
+    };
+    in_script(command, within)
+}
+
+/// What `script` sends, standing `within`.
+fn in_script(script: &str, mut within: Within) -> Sends {
+    if within.depth == DEEPEST {
+        return Sends::Unsure;
     }
+    within.names |= names_an_agent(script);
     let (script, documents) = without_text(script);
     let script = script.as_str();
     let pieces = shell_pieces(script);
     // Whether the command before writes to this one.
     let mut piped = false;
-    let mut simple = pieces.split_inclusive(|(piece, _)| *piece == Piece::Separator);
-    let gives = simple.any(|part| {
+    let simple = pieces.split_inclusive(|(piece, _)| *piece == Piece::Separator);
+    let sends = simple.map(|part| {
         let (last, words) = part.split_last().expect("a split has a piece");
         let ends = last.0 == Piece::Separator;
         let words = if ends { words } else { part };
-        let gives = in_simple(script, words, fed || piped, depth);
+        let fed = within.fed || piped;
+        let sends = in_simple(script, words, Within { fed, ..within });
         let ended_by = if ends { &script[last.1.clone()] } else { "" };
         // `(` after a pipe opens what it writes to.
         piped = ended_by.replace("||", "").contains('|')
             || (piped && words.is_empty() && ended_by.chars().all(|c| c == '('));
-        gives
+        sends
     });
+    let sends = sends.max().unwrap_or(Sends::Nothing);
     // A shell may be what reads a here-document, or run the file it goes to.
-    gives
-        || (!only_shows_text(script, &pieces)
-            && (documents.iter()).any(|document| in_script(document, false, depth + 1)))
+    if only_shows_text(script, &pieces) {
+        return sends;
+    }
+    let inner = Within {
+        fed: false,
+        ..within.deeper()
+    };
+    let documents = documents.iter().map(|document| in_script(document, inner));
+    documents.fold(sends, Sends::max)
+}
+
+impl Within {
+    /// In a script within this one.
+    const fn deeper(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
+}
+
+/// Whether `text` has an agent's name as a word, or at the end of a path.
+fn names_an_agent(text: &str) -> bool {
+    let between = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    text.split_inclusive(between).any(|word| {
+        let name = word.trim_end_matches(between);
+        !word.ends_with('/') && super::REGISTRY.iter().any(|agent| agent.binary() == name)
+    })
+}
+
+/// Whether a part of the name of `variable` is an agent's, or `agent`.
+fn is_named_for_an_agent(variable: &str) -> bool {
+    variable.split('_').any(|part| {
+        part.eq_ignore_ascii_case("agent")
+            || (super::REGISTRY.iter()).any(|agent| part.eq_ignore_ascii_case(agent.binary()))
+    })
 }
 
 /// `script` without its comments and the lines of its here-documents, whose
@@ -229,15 +305,20 @@ fn variable(name: &str) -> Option<&str> {
     (!name.starts_with('(')).then(|| &name[..end.unwrap_or(name.len())])
 }
 
-/// One simple command of `script`, by its words and redirections.
+/// What one simple command of `script` sends, by its words and redirections.
+///
+/// A word that expands where the program goes may be the program, or come
+/// before it, as in `env $(cat .env) npm run dev`. So the words after it are
+/// read too, and it counts as an agent only for a reason: its own name, an
+/// agent named anywhere in the line, or text with a blank as the first thing
+/// it is given.
 fn in_simple(
     script: &str,
     pieces: &[(Piece, std::ops::Range<usize>)],
-    mut fed: bool,
-    depth: u8,
-) -> bool {
+    mut within: Within,
+) -> Sends {
     let Some(end) = pieces.last().map(|(_, span)| span.end) else {
-        return false;
+        return Sends::Nothing;
     };
     // The file a redirection names is no word of the command's.
     let mut file = false;
@@ -245,10 +326,20 @@ fn in_simple(
         let named = std::mem::replace(&mut file, *piece == Piece::Redirect);
         (*piece == Piece::Word && !named).then(|| (span.start, unquoted(&script[span.clone()])))
     });
-    // Whether the word may be the value of an option of the word that runs the
-    // rest.
-    let mut value = false;
+    // The option before the word, whose value the word may be.
+    let mut option = None;
+    // Whether a word that expands came where the program goes, and one of them
+    // is a variable; whether anything is given to it.
+    let (mut unknown, mut variables, mut given) = (false, false, false);
+    // Whether a word read past may have been the program, so that what comes
+    // after may be no program.
+    let mut guessed = false;
+    let told = |sends: Sends, guessed: bool| match sends {
+        Sends::Prompt if guessed => Sends::Unsure,
+        _ => sends,
+    };
     while let Some((start, word)) = words.next() {
+        given |= unknown;
         if crate::shell::assignments::is_assignment(&word) {
             continue;
         }
@@ -256,58 +347,79 @@ fn in_simple(
         let expands = !blank && name.starts_with(['$', '`']);
         let named_by = expands.then(|| variable(name)).flatten();
         if SHELLS.contains(&name) || named_by == Some("SHELL") {
-            return in_shell(words.map(|(_, word)| word), fed, depth);
+            return told(in_shell(words.map(|(_, word)| word), within), guessed);
         }
         if expands {
-            return match named_by {
-                Some(variable) => !NAME_NO_AGENT.contains(&variable),
-                // Alone it is a script, as `eval "$(ssh-agent)"` has.
-                None => fed || words.next().is_some(),
-            };
+            match named_by {
+                Some(variable) if is_named_for_an_agent(variable) => return Sends::Unsure,
+                Some(variable) if NAME_NO_AGENT.contains(&variable) => break,
+                _ => {}
+            }
+            (unknown, guessed, option) = (true, true, None);
+            variables |= named_by.is_some();
+            continue;
         }
         if name == "eval" {
             let script: Vec<String> = words.map(|(_, word)| word).collect();
-            return in_script(&script.join(" "), fed, depth + 1);
+            return told(in_script(&script.join(" "), within.deeper()), guessed);
         }
         // `function fix { claude "$1"; }`
         if name == "function" {
             words.next();
             continue;
         }
-        // A script in a word, or a program's path.
-        if blank && in_script(&word, fed, depth + 1) {
-            return true;
+        let before = option.take();
+        if blank {
+            // `$PYTHON -c 'import app'` is given code.
+            if unknown && !matches!(before.as_deref(), Some("-c" | "-e")) {
+                return Sends::Unsure;
+            }
+            // A script in a word, or a program's path.
+            let sends = in_script(&word, within.deeper());
+            if sends != Sends::Nothing {
+                return told(sends, guessed);
+            }
         }
         if name.contains(char::is_whitespace) {
-            return false;
+            break;
         }
         // It gives its command words that nothing here says.
-        fed |= name == "xargs";
+        within.fed |= name == "xargs";
         // Quoted, so one word to `detect` too.
         let agent = super::detect(name);
         if agent.kind() != crate::state::sessions::AgentKind::Other {
-            return fed || agent.gives_a_prompt(&script[start..end]);
+            let gives = within.fed || agent.gives_a_prompt(&script[start..end]);
+            let sends = if gives { Sends::Prompt } else { Sends::Nothing };
+            return told(sends, guessed);
         }
         // `timeout 60`: no program's name begins with a digit.
-        let of_the_runner = std::mem::take(&mut value)
-            || RUN_THE_REST.contains(&name)
-            || word.starts_with(|c: char| c.is_ascii_digit());
+        let runs_the_rest =
+            RUN_THE_REST.contains(&name) || word.starts_with(|c: char| c.is_ascii_digit());
         if word.starts_with('-') {
-            value = true;
-        } else if !of_the_runner {
-            return false;
+            option = Some(word);
+        } else if !runs_the_rest {
+            if before.is_none() {
+                break;
+            }
+            guessed = true;
         }
     }
-    false
+    // Alone, a substitution is a script, as `eval "$(ssh-agent)"` has.
+    let alone = !(variables || given || within.fed);
+    if unknown && within.names && !alone {
+        Sends::Unsure
+    } else {
+        Sends::Nothing
+    }
 }
 
-/// A shell started with `words`: whether the script of its `-c` does.
-fn in_shell(mut words: impl Iterator<Item = String>, fed: bool, depth: u8) -> bool {
+/// What a shell started with `words` sends: what the script of its `-c` does.
+fn in_shell(mut words: impl Iterator<Item = String>, within: Within) -> Sends {
     // An option after `-c` comes before the script.
     let mut runs = false;
     let script = loop {
         let Some(word) = words.next() else {
-            return false;
+            return Sends::Nothing;
         };
         if let Some(script) = word.strip_prefix("--command=") {
             break script.to_owned();
@@ -327,7 +439,7 @@ fn in_shell(mut words: impl Iterator<Item = String>, fed: bool, depth: u8) -> bo
         }
     };
     let given: Vec<String> = words.collect();
-    in_script(&with_words(&script, &given), fed, depth + 1)
+    in_script(&with_words(&script, &given), within.deeper())
 }
 
 /// `script` with `given`, the words after it, in place of `$0`, `$1` and `$@`.

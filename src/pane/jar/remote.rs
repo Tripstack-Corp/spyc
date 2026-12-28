@@ -46,7 +46,7 @@ mod mark;
 mod pace;
 mod stall;
 
-pub use doubt::{Doubt, HAS_ITS_PROMPT};
+pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
 pub use end::end_there;
 use pace::{Pace, wanted};
 pub(super) use stall::let_go_meanwhile;
@@ -515,7 +515,10 @@ impl FarStart<'_> {
                 let why = doubt::ended_meanwhile(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
-            Why::OnlyBack => Some(super::ended(HAS_ITS_PROMPT, Lost::Unstarted, self.size)),
+            Why::OnlyBack => {
+                let why = held_for_its_prompt(self.command);
+                Some(super::ended(why, Lost::Unstarted, self.size))
+            }
             _ => None,
         }
     }
