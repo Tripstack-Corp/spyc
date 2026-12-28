@@ -50,8 +50,10 @@ impl App {
         });
         self.runtime.next_stream_id = next;
         for (id, search) in work {
-            let wake = self.runtime.pane_wake_tx.clone();
-            let results = self.runtime.table_finds.sender(wake, Wake::PagerStream);
+            let results = self
+                .runtime
+                .table_finds
+                .sender(self.runtime.pane_wake_tx.clone(), Wake::PagerStream);
             let cooking = self.start_cooking();
             crate::app::landing::spawn_worker(
                 results,
