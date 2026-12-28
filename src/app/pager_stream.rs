@@ -59,9 +59,8 @@ pub struct RenderCtx {
     pub theme: Theme,
     /// Whether the backing pager is full-width — affects diff body width.
     pub full_width: bool,
-    /// Terminal width in columns (`ViewState::term_size.0`, defaulting to 80
-    /// when unset). Avoids calling `crossterm::terminal::size()` on the hot
-    /// render / resize path.
+    /// Terminal width in columns, `ViewState::term_size`'s: what the rest of
+    /// the app is laid out for.
     pub term_cols: u16,
     /// Columns a `\t` occupies once the pager expands it (`[pager] tab_width`).
     /// The side-by-side diff builds fixed-width cells, so it has to measure tabs

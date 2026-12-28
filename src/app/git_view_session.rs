@@ -141,15 +141,13 @@ const fn effective_layout(layout: DiffLayout, width: usize) -> DiffLayout {
 /// The pager's true text-body width for a git-view, matching the render path:
 /// the full terminal width when `full_width`, else the centred overlay's body
 /// (90% − borders, via [`pager::centered_body_width`]). Sizing the side-by-side
-/// columns to anything wider makes every row wrap. Uses the cached terminal
-/// width from `ViewState::term_size` (falling back to 80 columns when unset,
-/// e.g. headless tests) rather than issuing an ioctl per layout.
+/// columns to anything wider makes every row wrap. `term_cols` is
+/// `ViewState::term_size`'s, which each resize sets before it lays out again.
 const fn git_view_body_width(full_width: bool, term_cols: u16) -> usize {
-    let cols = if term_cols == 0 { 80 } else { term_cols };
     let w = if full_width {
-        cols
+        term_cols
     } else {
-        pager::centered_body_width(cols)
+        pager::centered_body_width(term_cols)
     };
     w as usize
 }
