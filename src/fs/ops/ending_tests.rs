@@ -494,14 +494,16 @@ fn a_quit_in_a_new_folder_has_no_more_files_made() {
 }
 
 /// A read-only folder copied again onto its copy is open to its owner for that long, and
-/// spyc ends before it is done.
+/// spyc ends before it is done. It is closed too when what spyc made its files in can't go.
 #[test]
 fn a_second_copy_cut_short_keeps_the_folders_mode() {
-    for (case, status) in [
-        ("copied, itself", BY_HANGUP),
-        ("made, itself", BY_HANGUP),
-        ("opened, itself", BY_HANGUP),
-        ("a quit, halfway", Some(0)),
+    for (case, stay, status) in [
+        ("copied, itself", 0, BY_HANGUP),
+        ("made, itself", 0, BY_HANGUP),
+        ("opened, itself", 0, BY_HANGUP),
+        ("a quit, halfway", 0, Some(0)),
+        ("never goes, a signal", 1, BY_HANGUP),
+        ("never goes, a quit", 1, Some(0)),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let all = ["from/sub", "from", "dest/from/sub", "dest/from"].map(|at| tmp.path().join(at));
@@ -515,13 +517,13 @@ fn a_second_copy_cut_short_keeps_the_folders_mode() {
             fs::set_permissions(at, fs::Permissions::from_mode(mode)).unwrap();
         };
         all.iter().for_each(|at| set(at, 0o555));
-        let left = ended_by(tmp.path(), case);
+        let (left, ended) = ended_by(tmp.path(), case);
         let modes = [&all[2], &all[3]].map(|at| {
             let there = fs::metadata(at).unwrap();
             there.permissions().mode() & 0o7777
         });
         all.iter().rev().for_each(|at| set(at, 0o755));
-        assert_eq!(left, (vec![], status), "{case}");
+        assert_eq!((left.len(), ended), (stay, status), "{case}: {left:?}");
         assert_eq!(modes, [0o555; 2], "{case}");
     }
 }
