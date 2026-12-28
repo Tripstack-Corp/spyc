@@ -594,6 +594,7 @@ mod error_drawn_first;
 mod esc_guard;
 mod far_agent;
 mod file_work;
+mod finder_batches;
 mod focused_column;
 mod folder_opening;
 mod git_looks;
