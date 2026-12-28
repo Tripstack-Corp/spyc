@@ -152,21 +152,6 @@ app::harness_tests::projects_reopen::a_reopened_project_is_no_longer_kept_as_clo
 app::harness_tests::projects_reopen::a_reopened_tab_whose_conversation_a_tab_here_is_in_starts_fresh
 app::harness_tests::projects_reopen::a_reopened_tab_whose_conversation_another_spyc_is_in_starts_fresh
 app::harness_tests::projects_reopen::reopened_tabs_whose_conversations_arent_known_start_fresh
-app::harness_tests::restart_resume::a_claude_tab_never_restarts_into_another_tabs_conversation
-app::harness_tests::restart_resume::a_claude_tab_opened_with_resume_equals_saves_and_restarts_without_it
-app::harness_tests::restart_resume::a_claude_tab_with_no_conversation_restarts_fresh_and_says_so
-app::harness_tests::restart_resume::a_codex_tab_restarts_into_its_rollout
-app::harness_tests::restart_resume::a_codex_tab_whose_conversation_isnt_known_restarts_fresh_and_says_so
-app::harness_tests::restart_resume::a_codex_tab_with_no_known_home_still_restarts_fresh
-app::harness_tests::restart_resume::a_conversation_two_tabs_are_pinned_to_restarts_in_the_first
-app::harness_tests::restart_resume::a_resumed_tab_keeps_its_scope_claims
-app::harness_tests::restart_resume::a_shell_running_claude_restarts_its_shell_and_types_nothing
-app::harness_tests::restart_resume::an_earlier_projects_tab_keeps_its_conversation
-app::harness_tests::restart_resume::the_confirm_for_a_running_claude_tab_says_it_resumes
-app::harness_tests::restart_resume::the_confirm_for_a_working_claude_tab_says_so
-app::harness_tests::restart_resume::the_hooks_restart_resumes_the_tabs_own_conversation
-app::harness_tests::restart_resume::two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation
-app::harness_tests::restart_resume::two_unpinned_claude_tabs_give_one_conversation_to_the_first
 app::harness_tests::restore_prompts::a_command_with_options_and_no_prompt_starts_at_every_restore
 app::harness_tests::restore_prompts::a_restore_starts_an_agent_given_no_prompt
 app::harness_tests::restore_prompts::a_restore_with_no_known_conversation_sends_no_prompt_again
@@ -314,7 +299,7 @@ app::startup_tabs::app_tests::y_approves_this_list_and_opens_it_instead_of_the_u
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 293;
+const STILL_OUTSIDE: usize = 278;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {
