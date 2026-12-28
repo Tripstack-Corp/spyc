@@ -41,10 +41,12 @@ fn has_extension(path: &Path, wanted: &str) -> bool {
 }
 
 const MARK: &str = "\u{feff}";
+const MARKS: &str = "\u{feff}\u{feff}";
 
 /// The records of a text one after the other. A byte-order mark the text starts
 /// with is part of its first field: the crate drops one at the start of what it
-/// reads, so it gets another before it.
+/// reads, so it gets two in place of that one. They come in one read, as a mark
+/// that comes alone is taken for all there is to read.
 struct Records<'a> {
     reader: Reader<Chain<&'a [u8], &'a [u8]>>,
     /// The bytes it got before the text's own.
@@ -53,12 +55,15 @@ struct Records<'a> {
 
 impl<'a> Records<'a> {
     fn new(text: &'a str, separator: u8, quotes: bool) -> Self {
-        let before = if text.starts_with(MARK) { MARK } else { "" };
         let room = text.len().clamp(64, 64 * 1024);
-        let both = before.as_bytes().chain(text.as_bytes());
+        let (marks, rest) = match text.strip_prefix(MARK) {
+            Some(rest) => (MARKS, rest),
+            None => ("", text),
+        };
+        let both = marks.as_bytes().chain(rest.as_bytes());
         Self {
             reader: reader_of(both, separator, quotes, room),
-            before: before.len(),
+            before: marks.len() + rest.len() - text.len(),
         }
     }
 
