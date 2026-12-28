@@ -350,8 +350,11 @@ impl Config {
                     );
                     // Also surface it to the user (flash), not only under
                     // --debug: a silently-dropped pattern just looks broken.
-                    self.warnings
-                        .push(format!("scan pattern {:?}: bad regex — {e}", p.name));
+                    self.warnings.push(format!(
+                        "{}: scan pattern {:?}: bad regex — {e}",
+                        source.display(),
+                        p.name
+                    ));
                     continue;
                 }
             };
