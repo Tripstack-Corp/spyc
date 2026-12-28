@@ -8,7 +8,7 @@ use super::super::jar_start::{built_jar, end, jar_app, land, script, short_dir, 
 use super::*;
 use crate::handover_fault::Point;
 use crate::pane::jar::place::HOLD;
-use crate::state::sessions::{Manifest, load_manifests, parse_manifest};
+use crate::state::sessions::{Manifest, load_manifests, parse_manifest, sessions_dir};
 use std::path::Path;
 
 /// How a session or a tab goes to the next spyc.
@@ -66,22 +66,33 @@ fn the_tab(file: &mut Value) -> &mut serde_json::Map<String, Value> {
 
 /// The next spyc, with the tab `file` saves, which `app` let go. Its program
 /// ran on, unless the file names none.
-fn next(mut app: App, dir: &Path, road: Road, file: &Value) -> App {
+fn next(app: App, dir: &Path, road: Road, file: &Value) -> App {
+    let mut next = taking(app, dir, road, file);
+    land(&mut next);
+    let ran_on = file["projects"][0]["tabs"][0].get("jar_socket").is_some();
+    assert_eq!(tabs(&mut next).active().adopted(), ran_on, "premise");
+    next
+}
+
+/// [`next`], its tab not landed yet.
+fn taking(mut app: App, dir: &Path, road: Road, file: &Value) -> App {
     if let Some(gone) = app.runtime.project_mut().pane_tabs.take() {
         gone.active().host.sever_jar();
     }
     drop(app);
     let mut next = jar_app(dir, built_jar(), HOLD);
     let manifest = read(file);
+    // A restore goes by the file on disk where it isn't the one it was given.
+    let sessions = sessions_dir().unwrap();
+    std::fs::create_dir_all(&sessions).unwrap();
+    let on_disk = sessions.join(format!("{}.json", manifest.id));
+    std::fs::write(on_disk, file.to_string()).unwrap();
     match road {
         Road::Tab => next.take_tabs("MOVED", &manifest),
         Road::Released | Road::Project => {
             next.restore_session(&manifest);
         }
     }
-    land(&mut next);
-    let ran_on = file["projects"][0]["tabs"][0].get("jar_socket").is_some();
-    assert_eq!(tabs(&mut next).active().adopted(), ran_on, "premise");
     next.set_pane_focus(true);
     next
 }
@@ -187,6 +198,26 @@ fn a_turn_that_is_over_holds_no_esc_after_a_handover() {
             end(&mut app);
         });
     }
+}
+
+/// A turn whose end the next spyc hears of while it still takes the tab back
+/// is over, whatever was saved.
+#[test]
+fn a_turn_that_ends_as_its_tab_is_taken_back_is_over() {
+    in_a_dir(|dir| {
+        let mut app = at_work(dir);
+        statusline(&mut app, &vim("NORMAL"));
+        settle(&mut app, Duration::from_mins(6));
+        let file = saved_by(&mut app, Road::Released);
+        let mut app = taking(app, dir, Road::Released, &file);
+        hook(&mut app, "done", "Stop");
+        assert!(active(&app).last_reported.is_some(), "premise: it is heard");
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise");
+        settle(&mut app, Duration::from_mins(12));
+        assert!(press(&mut app, esc()).is_some());
+        end(&mut app);
+    });
 }
 
 /// The first status line after a handover decides, whatever was saved. One
@@ -323,6 +354,22 @@ fn after_a_crash_the_mode_is_not_known() {
             end(&mut app);
         });
     }
+}
+
+/// `:attach` saves this spyc's own session with its tabs' last reports, and
+/// spyc runs on: that file says nothing of a prompt either.
+#[test]
+fn a_session_its_spyc_keeps_saves_no_mode() {
+    in_a_dir(|dir| {
+        let mut app = at_work(dir);
+        statusline(&mut app, &vim("NORMAL"));
+        let mut own = app.build_manifest();
+        app.carry_live(&mut own);
+        let mut file = serde_json::to_value(&own).unwrap();
+        assert!(the_tab(&mut file).contains_key("live"), "premise");
+        assert!(!the_tab(&mut file).contains_key("vim"));
+        end(&mut app);
+    });
 }
 
 /// A mode a later spyc knows and this one doesn't, and a field of another
