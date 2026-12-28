@@ -246,6 +246,8 @@ mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # guarantee behind Lua's `spyc.action(name)`). Already in the tree transitively,
 # so no new download / `cargo deny` concern; `derive` is the only feature we use.
 strum = { version = "0.28", features = ["derive"] }
+# CSV and TSV files as tables (#288): the crate xan and csvlens parse with.
+csv = "1"
 
 # macOS thread count: sysinfo's `tasks()` is Linux-only, so on macOS we read
 # it from `proc_pidinfo(PROC_PIDTASKINFO).pti_threadnum` via the small,

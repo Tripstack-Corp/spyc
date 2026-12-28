@@ -4,16 +4,19 @@
 //! run it off the main thread.
 
 use std::path::Path;
+use std::sync::Weak;
 
 use ratatui::text::Line;
 
-use super::loading::{Limits, Request, load_whole, opens_on_its_other_side};
+use super::loading::{Limits, Request, ToLayOut, load_whole, opens_on_its_other_side};
+use crate::fs::ops::FileText;
 use crate::shell;
 use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::Look;
-use crate::ui::pager::{PagerView, TabStops, tabs_as_spaces};
+use crate::ui::pager::{OnHost, PagerView, TabStops, tabs_as_spaces};
 use crate::ui::plain_line;
+use crate::ui::room::{Room, Stop};
 use crate::ui::theme::Theme;
 
 /// A file's tabs reach to the next stop of this many columns.
@@ -33,23 +36,28 @@ pub(in crate::app) fn build_pager_view(
     open_as_rendered: bool,
     wrap_width: Option<u16>,
 ) -> Result<PagerView, String> {
-    build_pager_view_beside(path, theme, open_as_rendered, wrap_width, Look::default())
-}
-
-/// [`build_pager_view`], its markdown laid out beside an `outline`.
-pub(in crate::app) fn build_pager_view_beside(
-    path: &Path,
-    theme: &Theme,
-    open_as_rendered: bool,
-    wrap_width: Option<u16>,
-    outline: Look,
-) -> Result<PagerView, String> {
     let other_side = opens_on_its_other_side(path, open_as_rendered);
-    build_pager_view_on(path, theme, other_side, wrap_width, outline)
+    build_pager_view_on(path, theme, other_side, wrap_width, Look::default())
 }
 
-/// [`build_pager_view_beside`], opened on the file's other side if `other_side`.
-pub(super) fn build_pager_view_on(
+/// Whether `view`, of the file at `path`, is to show the file's other side once
+/// it is read again: the side the reader is on, or for one that had no other
+/// the side it opens on.
+pub(in crate::app) fn side_to_read_again(
+    view: &PagerView,
+    path: &Path,
+    open_as_rendered: bool,
+) -> bool {
+    if view.alt_lines.is_some() || super::table::is_table_file(view) {
+        view.is_on_its_other_side()
+    } else {
+        opens_on_its_other_side(path, open_as_rendered)
+    }
+}
+
+/// [`build_pager_view`], opened on the file's other side if `other_side`, its
+/// markdown laid out beside an `outline`.
+pub(in crate::app) fn build_pager_view_on(
     path: &Path,
     theme: &Theme,
     other_side: bool,
@@ -124,16 +132,27 @@ pub(super) fn plain_lines(text: &str) -> Vec<Line<'static>> {
 
 /// The JSON file `path` holding `text`, laid out; `None` for another file or
 /// one that isn't strict JSON.
-pub(super) fn json_laid_out(path: &Path, text: &str) -> Option<String> {
-    crate::ui::json::is_json_path(path)
-        .then(|| crate::ui::json::pretty_print(text))
-        .flatten()
+pub(super) fn json_laid_out(
+    path: &Path,
+    text: &str,
+    room: &mut Room,
+) -> Result<Option<String>, Stop> {
+    if !crate::ui::json::is_json_path(path) {
+        return Ok(None);
+    }
+    crate::ui::json::pretty_print(text, room)
 }
 
 /// The markdown `text` rendered for a pager `body_w` columns wide, so wide
 /// tables expand instead of wrapping into the 80-col prose budget, beside its
-/// `outline` if it has headings.
-pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16, outline: Look) -> OtherSide {
+/// `outline` if it has headings. It spends `room`.
+pub(super) fn markdown_side(
+    text: &str,
+    theme: &Theme,
+    body_w: u16,
+    outline: Look,
+    room: &mut Room,
+) -> Result<OtherSide, Stop> {
     // Subtract the projected line-number gutter so a wide table doesn't
     // overflow the right edge of the viewport. The gutter is
     // `ilog10(lines) + 2` cells wide (see `pager::render`), and the RENDERED
@@ -142,29 +161,42 @@ pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16, outline: Loo
     // buys ~1 digit of safety on the gutter.
     let source_line_count = text.lines().count().max(1);
     let gutter_w = u16::try_from(source_line_count.saturating_mul(4).ilog10()).unwrap_or(0) + 2;
-    let room = body_w.saturating_sub(2);
-    let width = room.saturating_sub(gutter_w);
-    let beside = outline.width(room).map(|panel| width.saturating_sub(panel));
+    let inside = body_w.saturating_sub(2);
+    let width = inside.saturating_sub(gutter_w);
+    let beside = outline
+        .width(inside)
+        .map(|panel| width.saturating_sub(panel));
     // A line that starts with `#` is most likely a heading, and most headings
     // are such a line. A wrong guess is laid out twice.
     let guess = beside.filter(|_| text.lines().any(|line| line.trim_start().starts_with('#')));
-    let side = markdown_laid_out(text, theme, guess.unwrap_or(width));
+    let whole_room = room.clone();
+    let side = markdown_laid_out(text, theme, guess.unwrap_or(width), room)?;
     let headings = side
         .fold
         .as_ref()
         .is_some_and(|fold| !fold.headings.is_empty());
     match beside.filter(|_| headings) {
-        should if should == guess => side,
-        should => markdown_laid_out(text, theme, should.unwrap_or(width)),
+        should if should == guess => Ok(side),
+        should => {
+            // The first one is dropped, and what it took with it.
+            drop(side);
+            *room = whole_room;
+            markdown_laid_out(text, theme, should.unwrap_or(width), room)
+        }
     }
 }
 
-/// The markdown `text` rendered `width` columns wide.
-pub(super) fn markdown_laid_out(text: &str, theme: &Theme, width: u16) -> OtherSide {
+/// The markdown `text` rendered `width` columns wide, in `room`.
+pub(super) fn markdown_laid_out(
+    text: &str,
+    theme: &Theme,
+    width: u16,
+    room: &mut Room,
+) -> Result<OtherSide, Stop> {
     // The renderer wraps and pads what it lays out, so its copy of the text has
     // spaces for tabs; the source beside it keeps them.
     let spaced = tabs_as_spaces(text, TAB_STOPS);
-    let doc = crate::ui::markdown::render_doc(&spaced, theme, Some(width.into()));
+    let doc = crate::ui::markdown::render_doc_in(&spaced, theme, Some(width.into()), room)?;
     let source = if doc.headings.is_empty() { "" } else { text };
     // The outline rides along with the rendered view: folding rebuilds `lines`
     // from this master copy rather than re-parsing, so it costs one clone here
@@ -179,11 +211,11 @@ pub(super) fn markdown_laid_out(text: &str, theme: &Theme, width: u16) -> OtherS
         source.into(),
         width,
     ));
-    OtherSide {
+    Ok(OtherSide {
         lines: doc.lines,
         mermaid_blocks: doc.mermaid_blocks,
         fold: Some(fold),
-    }
+    })
 }
 
 /// The view of a binary file called `name`: a hex dump via pretty-hex, styled
@@ -193,8 +225,113 @@ pub(super) fn hex_view(path: &Path, name: &str, theme: &Theme) -> Result<PagerVi
     Ok(PagerView::new_styled(format!("{name} [hex]"), lines))
 }
 
+/// Said in the title of a far file longer than what is read of it
+/// (`remote::files::MOST`).
+const FIRST_PART: &str = " \u{26a0} the first 5 MB";
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// The view of `named`, a file on `host` whose first `bytes` were read, by its
+/// host's name. It has no file on this side, not for a moment. A large one is
+/// plain text at first, and what is left to do for it comes with it, for
+/// [`App::lay_out_behind`](crate::app::App::lay_out_behind). A small one is
+/// laid out here, for as long as somebody holds `wanted`.
+pub(in crate::app) fn build_far_view(
+    (host, named): (&str, &Path),
+    mut bytes: Vec<u8>,
+    more: bool,
+    look: &FarLook,
+    wanted: &Weak<()>,
+) -> anyhow::Result<(PagerView, Option<ToLayOut>)> {
+    if more {
+        bytes.truncate(whole_part(&bytes).len());
+    }
+    let text = if shell::starts_as_text(&bytes) {
+        crate::fs::ops::as_text(bytes)
+    } else {
+        Err(bytes)
+    };
+    let (mut view, mut left) = match text {
+        Ok(FileText { text, not_utf8 }) => {
+            let request = Request {
+                path: named.to_path_buf(),
+                theme: look.theme.clone(),
+                other_side: opens_on_its_other_side(named, look.rendered),
+                width: look.wrap,
+                // It is asked for as the view is drawn, as for a file here.
+                outline: Look::default(),
+                limits: Limits::current(),
+            };
+            let (mut view, left) = ToLayOut::plain(request, text);
+            if not_utf8 {
+                view.title.push_str(crate::ui::pager::NOT_UTF8);
+                view.not_utf8 = true;
+            }
+            (view, Some(left))
+        }
+        Err(bytes) => {
+            let lines = crate::ui::hex::hex_lines(&bytes, more, &look.theme);
+            let view = PagerView::new_styled(format!("{} [hex]", name_of(named)), lines);
+            (view, None)
+        }
+    };
+    if let Some(small) = left.take_if(|left| left.is_small()) {
+        small.finish(&mut view, wanted);
+        anyhow::ensure!(wanted.strong_count() > 0, "given up");
+    }
+    let mut title = format!("{host}:{}", named.display());
+    // What the builder adds: a hex dump, text that isn't UTF-8 or is plain.
+    title.push_str(view.title.strip_prefix(&name_of(named)).unwrap_or_default());
+    if more {
+        title.push_str(FIRST_PART);
+    }
+    view.title = title;
+    view.saveable = true;
+    view.far = Some(OnHost {
+        host: host.to_string(),
+        path: named.to_path_buf(),
+    });
+    Ok((view, left))
+}
+
+/// `bytes`, cut off a longer file, up to its last whole line, or in a file of
+/// one line up to its last whole character.
+fn whole_part(bytes: &[u8]) -> &[u8] {
+    if let Some(end) = bytes.iter().rposition(|&b| b == b'\n') {
+        return &bytes[..=end];
+    }
+    match std::str::from_utf8(bytes) {
+        Err(e) if e.error_len().is_none() => &bytes[..e.valid_up_to()],
+        _ => bytes,
+    }
+}
+
+/// How a far file's pager is to look, taken where it is asked for.
+#[derive(Debug)]
+pub(in crate::app) struct FarLook {
+    pub theme: crate::ui::theme::Theme,
+    pub rendered: bool,
+    pub wrap: u16,
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_cut_short_ends_at_a_whole_line_or_character() {
+        for (cut, whole) in [
+            (&b"one\ntwo\nth"[..], &b"one\ntwo\n"[..]),
+            (b"caf\xc3", b"caf"),
+            (b"caf\xc3\xa9", b"caf\xc3\xa9"),
+            (b"\xff\xfe", b"\xff\xfe"),
+            (b"", b""),
+        ] {
+            assert_eq!(super::whole_part(cut), whole);
+        }
+    }
+
     /// A source file with hidden characters in it opens with them in its
     /// lines, highlighted or not, so a copy is the file's own text.
     #[test]
@@ -261,6 +398,7 @@ mod tests {
     use crate::app::pager_handler::with_limits;
     use crate::app::{App, Effect};
     use crate::ui::pager::PagerView;
+    use crate::ui::room::Room;
 
     /// `bytes` in a file called `name`, and the pager's view of it.
     fn paged(name: &str, bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf, PagerView) {
@@ -457,6 +595,197 @@ mod tests {
             let above = at.take_while(|l| !l.text.contains("needle")).count();
             assert_eq!(hunks[0].new_start as usize + above, paged, "{name}: diff");
         }
+    }
+
+    /// The view of a file here, and of one of a host's, that holds `bytes`: how
+    /// its title starts, then the view.
+    fn paged_here_and_far(name: &str, bytes: &[u8]) -> [(String, PagerView); 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let here = super::build_pager_view(&path, &theme, false, Some(80)).expect("it opens");
+        assert_eq!(here.source_path, Some(path));
+        [
+            (name.to_owned(), here),
+            (format!("host:/{name}"), far_paged(name, bytes)),
+        ]
+    }
+
+    /// The view of a file of a host's that holds `bytes`.
+    fn far_paged(name: &str, bytes: &[u8]) -> PagerView {
+        let look = super::FarLook {
+            theme: crate::ui::theme::Theme::default(),
+            rendered: false,
+            wrap: 80,
+        };
+        let held = std::sync::Arc::new(());
+        let named = std::path::Path::new("/").join(name);
+        let host = ("host", named.as_path());
+        let wanted = std::sync::Arc::downgrade(&held);
+        let built = super::build_far_view(host, bytes.to_vec(), false, &look, &wanted);
+        let (mut view, left) = built.unwrap_or_else(|e| panic!("{name} opens: {e}"));
+        if let Some(left) = left {
+            left.finish(&mut view, &wanted);
+        }
+        view
+    }
+
+    /// What the rows of `view` take: their text and the spans that hold it.
+    fn held(view: &PagerView) -> usize {
+        let span = |s: &ratatui::text::Span<'_>| s.content.len() + size_of_val(s);
+        let line = |l: &ratatui::text::Line<'_>| l.spans.iter().map(span).sum::<usize>();
+        let alt = view.alt_lines.iter().flatten().map(line).sum::<usize>();
+        view.lines.iter().map(line).sum::<usize>() + alt
+    }
+
+    /// Files made to grow as they are laid out, each of about so many bytes.
+    #[allow(clippy::type_complexity)]
+    const HOSTILE: [(&str, fn(usize) -> String); 3] = [
+        ("bullets.md", |size| "- ".repeat(size / 2)),
+        ("list.md", |size| {
+            let mut text = "- ".repeat(size / 20);
+            text.push_str(&"a ".repeat((size - text.len()) / 2));
+            text
+        }),
+        ("deep.json", |size| {
+            let deep = format!("{}{}", "[".repeat(120), "]".repeat(120));
+            let rows = vec![deep; size / 241];
+            format!("[{}]\n", rows.join(","))
+        }),
+    ];
+
+    /// A file that would fill the memory once laid out is shown as plain text,
+    /// all of it, and its title says so, here as on a host.
+    #[test]
+    fn a_file_that_grows_too_much_as_it_is_laid_out_is_shown_as_plain_text() {
+        let mut wrong = Vec::new();
+        for (name, make) in HOSTILE {
+            let mut grew = [Vec::new(), Vec::new()];
+            for size in [50_000, 100_000, 200_000] {
+                let text = make(size);
+                let views = paged_here_and_far(name, text.as_bytes());
+                for ((title, view), grew) in views.iter().zip(&mut grew) {
+                    grew.push(held(view) / text.len());
+                    // A list isn't too much once its indent is held.
+                    let plain = view.title.contains("plain text: too much to lay out");
+                    if name == "deep.json" && !plain {
+                        wrong.push(format!("{title}, {size} bytes: {}", view.title));
+                    }
+                    if plain {
+                        assert!(view.save_content() == text, "{title}: not its own text");
+                        assert!(view.alt_lines.is_none(), "{title} has another side");
+                        let coloured = view.lines.iter().any(|line| line.spans.len() > 1);
+                        assert!(!coloured, "{title} has colours");
+                    }
+                }
+            }
+            for ((title, _), grew) in paged_here_and_far(name, b"").iter().zip(grew) {
+                if grew[2] > 2 * grew[0].max(1) || grew[2] > 110 {
+                    wrong.push(format!("{title}: {grew:?} times the file"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `size` bytes at least of a `package-lock.json`.
+    fn package_lock(size: usize) -> String {
+        use std::fmt::Write as _;
+        let mut text =
+            String::from("{\n  \"name\": \"app\",\n  \"lockfileVersion\": 3,\n  \"packages\": {\n");
+        for n in 0.. {
+            let _ = write!(
+                text,
+                "    \"node_modules/package-{n}\": {{\n      \"version\": \"4.{n}.1\",\n      \
+                 \"resolved\": \"https://registry.npmjs.org/package-{n}/-/package-{n}-4.{n}.1.tgz\",\n      \
+                 \"integrity\": \"sha512-{n:086}==\",\n      \"dev\": true,\n      \"dependencies\": {{\n        \
+                 \"tslib\": \"^2.{n}.0\"\n      }},\n      \"engines\": {{\n        \"node\": \">=14\"\n      }}\n    }}"
+            );
+            if text.len() >= size {
+                break;
+            }
+            text.push_str(",\n");
+        }
+        text.push_str("\n  }\n}\n");
+        text
+    }
+
+    /// A lock file as it is written and on one line, small numbers and a table
+    /// are laid out as ever.
+    #[test]
+    fn ordinary_files_are_laid_out() {
+        let lock = package_lock(300_000);
+        let value: serde_json::Value = serde_json::from_str(&lock).expect("premise: JSON");
+        let files = [
+            ("package-lock.json", lock),
+            ("minified.json", value.to_string()),
+            // The most that ordinary text grows by: a row for each two bytes.
+            ("digits.json", format!("[{}1]\n", "1,".repeat(50_000))),
+            (
+                "table.md",
+                format!("|a|b|c|\n|-|-|-|\n{}", "|1|2|3|\n".repeat(40_000)),
+            ),
+        ];
+        for (name, text) in files {
+            for (title, view) in paged_here_and_far(name, text.as_bytes()) {
+                assert_eq!(view.title, title);
+                let laid_out = view.alt_lines.is_some() || name == "package-lock.json";
+                assert!(laid_out, "{title}");
+            }
+        }
+    }
+
+    /// So are this repository's largest pages.
+    #[test]
+    fn the_repositorys_own_pages_are_laid_out() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for page in ["README.md", "ARCHITECTURE.md", "docs/features/pane.md"] {
+            let text = std::fs::read(repo.join(page)).unwrap();
+            for (title, view) in paged_here_and_far("page.md", &text) {
+                assert_eq!(view.title, title, "{page}");
+                assert!(view.alt_lines.is_some(), "{page}: {title}");
+            }
+        }
+    }
+
+    /// A long page and a 4 MB lock file look as they do with no bound on what
+    /// they take: every row, each in its colours, on both sides.
+    #[test]
+    fn a_long_ordinary_file_has_all_its_rows_and_colours() {
+        use crate::ui::syntax::highlight_to_lines;
+        let theme = crate::ui::theme::Theme::default();
+        let page = "## Its text\n\nWords, **bold**, *slanted* and `code`, with a [link](there.md) \
+            and enough of them to go on in the next row, and in one more after it.\n\n\
+            - an entry\n  - one inside it, with `code`\n- another\n\n1. first\n2. second\n\n\
+            ## Its table\n\n| Key | What it does |\n| --- | --- |\n| `j` | down |\n| `k` | up |\n\n\
+            > A quote.\n\n---\n\n";
+        let code =
+            "# A page\n\n```rust\nfn main() {\n    println!(\"{}\", 1 + 2); // three\n}\n```\n\n";
+        let page = code.to_owned() + &page.repeat(1_000_000 / page.len() + 1);
+        let (_dir, _path, view) = paged("page.md", page.as_bytes());
+        assert_eq!(view.title, "page.md");
+        let width = view.md_fold.as_ref().expect("it has headings").laid_for;
+        let laid_out = super::markdown_laid_out(&page, &theme, width, &mut Room::endless());
+        let alt = view.alt_lines.expect("it is laid out");
+        assert!(alt == laid_out.unwrap().lines, "the page's rows");
+        let source = highlight_to_lines("page.md", &page).expect("it has colours");
+        assert!(view.lines.iter().eq(&source), "the page's source");
+
+        let lock = package_lock(4_000_000);
+        // As it is written but for its first line, so both sides are as long.
+        let lock = lock.replacen("{\n", "{", 1);
+        let (_dir, _path, view) = paged("package-lock.json", lock.as_bytes());
+        assert_eq!(view.title, "package-lock.json");
+        let value: serde_json::Value = serde_json::from_str(&lock).expect("premise: JSON");
+        let pretty = serde_json::to_string_pretty(&value).unwrap();
+        let laid_out = highlight_to_lines("a.json", &pretty).expect("it has colours");
+        assert!(view.lines.iter().eq(&laid_out), "laid out");
+        let source = highlight_to_lines("a.json", &lock).expect("it has colours");
+        assert!(
+            view.alt_lines.expect("it is laid out") == source,
+            "as written"
+        );
     }
 
     /// What the last of `keys` asks for, pressed in a pager on the file `path`.

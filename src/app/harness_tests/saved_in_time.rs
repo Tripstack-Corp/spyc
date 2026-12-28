@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use super::jar_start::short_dir;
 use super::*;
 
 const ID: u64 = 2495;
@@ -11,13 +12,13 @@ const ID: u64 = 2495;
 /// An app with a tab, session [`ID`], going by `BASIL`, in a state directory
 /// of its own.
 fn with_a_tab(body: impl FnOnce(&mut App, &std::path::Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.state.session_id = Some(ID);
         app.state.session_name = Some("BASIL".into());
-        app.open_pane_tab_in("cat", &dir);
+        app.open_landed_tab_in("cat", &dir);
         body(&mut app, &dir);
     });
 }

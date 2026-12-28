@@ -14,6 +14,7 @@ use super::file_view::markdown_laid_out;
 use crate::app::{App, Effect, Wake};
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::{Look, NARROWEST, TEXT_KEEPS};
+use crate::ui::room::Room;
 
 /// How many columns `<` and `>` move the edge.
 const STEP: u16 = 4;
@@ -194,10 +195,11 @@ impl App {
                 lands,
                 move || {
                     let _cooking = cooking;
-                    let side = markdown_laid_out(&text, &theme, width);
+                    let mut room = Room::for_file(text.len());
+                    let side = markdown_laid_out(&text, &theme, width, &mut room);
                     LaidOut {
                         id,
-                        side: Some(Box::new(side)),
+                        side: side.ok().map(Box::new),
                     }
                 },
                 move |_| LaidOut { id, side: None },

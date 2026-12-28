@@ -16,7 +16,7 @@ use crate::ui::wrap::word_wrap_ranges;
 /// offset, preserving their style on the kept portion. Used to
 /// reconstruct each wrapped row's spans from the original
 /// paragraph's spans.
-pub(super) fn slice_spans(spans: &[Span<'static>], start: usize, end: usize) -> Vec<Span<'static>> {
+fn slice_spans(spans: &[Span<'static>], start: usize, end: usize) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
     for span in spans {
@@ -45,6 +45,36 @@ pub(super) fn slice_spans(spans: &[Span<'static>], start: usize, end: usize) -> 
     out
 }
 
+/// [`slice_spans`] for one range after another, each starting no earlier than
+/// the one before: the spans it has passed aren't looked at again, so a
+/// paragraph of many spans costs its length and not its length for each row.
+pub(super) struct Slicer<'a> {
+    spans: &'a [Span<'static>],
+    /// Bytes in the spans passed.
+    passed: usize,
+}
+
+impl<'a> Slicer<'a> {
+    pub(super) const fn new(spans: &'a [Span<'static>]) -> Self {
+        Self { spans, passed: 0 }
+    }
+
+    pub(super) fn slice(&mut self, start: usize, end: usize) -> Vec<Span<'static>> {
+        while let Some((first, rest)) = self.spans.split_first()
+            && self.passed + first.content.len() <= start
+        {
+            self.passed += first.content.len();
+            self.spans = rest;
+        }
+        // A row that is only blanks can end before it starts.
+        slice_spans(
+            self.spans,
+            start - self.passed,
+            end.saturating_sub(self.passed),
+        )
+    }
+}
+
 const fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     while idx > 0 && !s.is_char_boundary(idx) {
         idx -= 1;
@@ -65,7 +95,7 @@ pub(super) fn spans_visual_width(spans: &[Span<'static>]) -> usize {
 /// `word_wrap_ranges` routine as paragraph wrap (par-style word
 /// boundaries with hard-break fallback for unbreakable tokens).
 /// Per-span styling is preserved across wrap boundaries via
-/// `slice_spans`. Used by the table renderer so cells can flow to
+/// [`Slicer`]. Used by the table renderer so cells can flow to
 /// multiple visual rows instead of truncating with `…`.
 pub(super) fn wrap_spans_to_width(
     spans: &[Span<'static>],
@@ -78,8 +108,9 @@ pub(super) fn wrap_spans_to_width(
     if plain.is_empty() {
         return vec![Vec::new()];
     }
+    let mut pieces = Slicer::new(spans);
     word_wrap_ranges(&plain, max_w)
         .into_iter()
-        .map(|(s, e)| slice_spans(spans, s, e))
+        .map(|(s, e)| pieces.slice(s, e))
         .collect()
 }

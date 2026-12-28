@@ -87,10 +87,6 @@ only once you approve that list. The rest of a repo's file counts, such as its c
   rest of the file applies. A `config:` message names the file and mostly the line too, such as
   `~/.spycrc.toml:12: keymap line skipped`. With more than three mistakes, it counts the others.
   Only a colour spyc can't read is skipped without a word.
-- **A value of the wrong type in your own file for a project** doesn't put the repo's in force. If
-  you write `confirm = "true"` there and the repo says `confirm = false`, neither counts, and spyc
-  goes by `~/.spycrc.toml` or else by its default. The repo's does count if you mistype the name of
-  a setting, and so do its startup tabs, once you approve them, if yours have a mistake.
 - **A section written as a list**, such as `pane = ["claude", "bash"]`, costs you that section, and
   the message names the file and the line.
 - **A mistake in your startup tabs** costs you all the tabs in that file, so that `^a 2` never goes
@@ -99,11 +95,9 @@ only once you approve that list. The rest of a repo's file counts, such as its c
   setting is there twice.
   - In a repo's file, you get a `config:` warning, and your own settings apply without it.
   - In your own file, spyc starts with its defaults and says `config error`. If it was already
-    running, it keeps the settings it had, but may ask before a delete again. For when it does,
-    and when it can't tell which project a file is for, see
-    [If your own file is broken](docs/config/projects.md#if-your-own-file-is-broken).
-- **An `agent_hud` that is no mode**, in a file of your own, counts as such a file. The strip would
-  otherwise show if you mistyped `off`.
+    running, it keeps the settings it had, but may ask before a delete again. See
+    [If your own file is broken](docs/config/projects.md#if-your-own-file-is-broken), also for a
+    mistake in your own file for a project.
 
 If an older spyc also reads the file, it may refuse it because of a setting it doesn't know. Put a
 `#` before that setting.
@@ -186,10 +180,9 @@ The strip below a Codex, Claude Code or Antigravity tab shows its model, usage a
 
 ### Claude's vim mode — `[pane] claude_esc_guard`
 
-This is only for you if you use Claude Code's `/vim`. There, `Esc` in NORMAL mode stops what
-Claude is doing, so spyc holds back an `Esc` that would. `^a Esc` still sends one. Set
-`claude_esc_guard = false` to have every `Esc` go through. With `/vim` off, every `Esc` does
-anyway. See [Claude's vim mode and `Esc`](docs/features/agents.md#claudes-vim-mode-and-esc).
+If you use Claude Code's `/vim`, spyc holds back an `Esc` in NORMAL mode that would stop what
+Claude is doing. `^a Esc` still sends one, and `claude_esc_guard = false` lets every `Esc`
+through. See [Claude's vim mode and `Esc`](docs/features/agents.md#claudes-vim-mode-and-esc).
 
 ### Colour depth — `[layout] color_depth`
 

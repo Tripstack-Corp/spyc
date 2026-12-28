@@ -23,6 +23,7 @@ mod place;
 mod render;
 mod scroll_search;
 mod selection;
+pub mod table;
 mod tabs;
 mod tall;
 
@@ -212,6 +213,13 @@ pub struct PlacementCursor {
     pub kind: VisualKind,
 }
 
+/// A file on a remote host.
+#[derive(Debug, Clone)]
+pub struct OnHost {
+    pub host: String,
+    pub path: std::path::PathBuf,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct PagerView {
     pub title: String,
@@ -288,6 +296,9 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// Where the file shown is, when it is on a remote host: spyc has only read
+    /// it there, so `v` and `p` are refused.
+    pub far: Option<OnHost>,
     /// What the place in that file is remembered by (`state::pager_positions`),
     /// worked out as it opened: its disk may not answer when it closes.
     pub position_key: Option<std::path::PathBuf>,
@@ -463,11 +474,17 @@ pub struct PagerView {
     pub md_kept: Vec<usize>,
     /// The outline beside the page.
     pub outline: panel::Panel,
+    /// A CSV or TSV file's rows, shown in place of `lines`, which has none.
+    pub table: Option<Box<table::Table>>,
 }
 
 /// The end of the title of a file that isn't all UTF-8
 /// ([`PagerView::not_utf8`]).
 pub const NOT_UTF8: &str = " · not UTF-8";
+
+/// Said in the title of a file whose colours and layout would take too much
+/// (`ui::room`).
+pub const TOO_MUCH: &str = " \u{26a0} plain text: too much to lay out";
 
 /// Sentinel title used to identify the pager-help overlay so the
 /// `Esc` handler can dismiss just the help and pop back to the

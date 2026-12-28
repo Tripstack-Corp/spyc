@@ -88,12 +88,17 @@ pub fn this_users_socket(name: &str) -> PathBuf {
 /// The directory this user's jars' sockets are in, as
 /// [`Place::for_this_user`] names it, without readying the place.
 pub fn this_users_sockets() -> PathBuf {
-    let dirs = socket_dirs(
+    let dirs = this_users_dirs();
+    dirs.last().cloned().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// [`socket_dirs`] for this user.
+pub(super) fn this_users_dirs() -> Vec<PathBuf> {
+    socket_dirs(
         std::env::var_os("XDG_RUNTIME_DIR"),
         std::env::var_os("TMPDIR"),
         rustix::process::getuid().as_raw(),
-    );
-    dirs.last().cloned().unwrap_or_else(|| PathBuf::from("/"))
+    )
 }
 
 impl Place {
@@ -106,11 +111,7 @@ impl Place {
     /// [`Self::for_this_user`], waiting for the store's check of the jar
     /// while `wait_on` says so; an error once it doesn't.
     pub fn for_this_user_while(wait_on: impl FnMut() -> bool) -> anyhow::Result<Self> {
-        let dirs = socket_dirs(
-            std::env::var_os("XDG_RUNTIME_DIR"),
-            std::env::var_os("TMPDIR"),
-            rustix::process::getuid().as_raw(),
-        );
+        let dirs = this_users_dirs();
         start_store()?;
         let ready = super::store::binary_while(wait_on)
             .context("stopped waiting for spyc-jar to start; nothing was started")?;

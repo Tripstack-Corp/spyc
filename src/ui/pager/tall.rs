@@ -196,6 +196,9 @@ impl PagerView {
 
     /// The line on the top row and the byte in it that row starts at.
     pub fn top_place(&self) -> (usize, usize) {
+        if let Some(table) = &self.table {
+            return (table.line(), table.cell().1);
+        }
         (self.scroll, self.inside_top().0)
     }
 

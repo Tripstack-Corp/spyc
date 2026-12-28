@@ -8,12 +8,13 @@
 
 use std::path::{Path, PathBuf};
 
+use super::jar_start::stand_ins_gone;
 use super::manifest_v2::{
     crate_root, dead_pid, in_temp_home, manifest, project, read_manifest, started_at, tab,
     write_manifest,
 };
 use super::projects_close::leader_from_pane;
-use super::projects_open::{Three, leader, open, with_three_outside_jars as with_three};
+use super::projects_open::{self, Three, leader, open};
 use super::*;
 use ratatui::style::Modifier;
 use serde_json::{Value, json};
@@ -26,6 +27,23 @@ const P5: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f5b05";
 const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada72701";
 const UUID2: &str = "019e8b21-9e7c-7553-a118-d1cdada72702";
 const UUID3: &str = "019e8b21-9e7c-7553-a118-d1cdada72703";
+
+/// The three projects, a reopened one's tabs in jars too: it takes its settings
+/// from the user's rc.
+fn with_three(test: impl FnOnce(&mut Three)) {
+    projects_open::with_three(|t| {
+        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+        test(t);
+    });
+}
+
+/// Wait for the stand-in jars of the projects just closed to go. Nothing takes
+/// a tab back from a stand-in, so for reopening them to start their programs
+/// again, the closed projects name no jar from here on.
+pub(super) fn closed_jars_gone(app: &mut App) {
+    let closed = app.state.closed_projects.iter_mut();
+    stand_ins_gone(closed.flat_map(|closed| &mut closed.project.tabs));
+}
 
 /// `manifest` as written by a spyc that has quit: a pid no process holds.
 fn quit(mut manifest: Value) -> Value {
@@ -140,6 +158,7 @@ fn a_closed_project_is_listed_and_its_number_reopens_it() {
             app.flash_text()
         );
 
+        closed_jars_gone(app);
         leader(app, 'j');
         let row =
             closed_row(app, "yproj").unwrap_or_else(|| panic!("no closed row: {:#?}", rows(app)));
@@ -162,6 +181,7 @@ fn a_closed_project_is_listed_and_its_number_reopens_it() {
 
         app.handle_key(key('2')).unwrap();
         app.land_open_folders();
+        app.land_starting_tabs();
         assert_eq!(
             app.state.open_projects().count(),
             2,
@@ -199,6 +219,7 @@ fn a_reopened_project_is_no_longer_kept_as_closed() {
         assert!(closed_row(app, "yproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('2')).unwrap();
         app.land_open_folders();
+        app.land_starting_tabs();
         let saved = saved(app, &state_root);
         assert!(closed_homes(&saved).is_empty(), "{saved:#}");
         assert_eq!(saved["projects"].as_array().map(Vec::len), Some(2));
@@ -231,6 +252,7 @@ fn a_project_an_earlier_spyc_had_open_is_listed_and_reopens() {
         app.handle_key(key('j')).unwrap();
         press_enter(app);
         app.land_open_folders();
+        app.land_starting_tabs();
         assert_eq!(
             app.state.open_projects().count(),
             3,
@@ -445,7 +467,7 @@ fn a_reopened_tab_whose_conversation_a_tab_here_is_in_starts_fresh() {
         let mine = fake_agent(&base.join("mine"), "codex");
         let app = &mut t.app;
         app.as_project(x, |app| {
-            assert!(app.open_pane_tab_in(&mine.display().to_string(), &x_home));
+            assert!(app.open_landed_tab_in(&mine.display().to_string(), &x_home));
             let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
             let tab = tabs.tabs_mut().last_mut().expect("a tab");
             tab.info.codex_session_id = Some(UUID.to_owned());
@@ -455,6 +477,7 @@ fn a_reopened_tab_whose_conversation_a_tab_here_is_in_starts_fresh() {
         assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('3')).unwrap();
         app.land_open_folders();
+        app.land_starting_tabs();
         assert_eq!(
             app.state.active_project().home.as_deref(),
             Some(w_home.as_path()),
@@ -517,6 +540,7 @@ fn a_reopened_tab_whose_conversation_another_spyc_is_in_starts_fresh() {
         assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('3')).unwrap();
         app.land_open_folders();
+        app.land_starting_tabs();
         let theirs = agent_argv(&base.join("theirs"), "codex");
         assert!(!theirs.iter().any(|arg| arg == "resume"), "{theirs:?}");
         let free = agent_argv(&base.join("free"), "codex");
@@ -556,6 +580,7 @@ fn reopened_tabs_whose_conversations_arent_known_start_fresh() {
         assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('3')).unwrap();
         app.land_open_folders();
+        app.land_starting_tabs();
         assert_eq!(
             agent_argv(&base.join("idless"), "codex"),
             ["--no-daemon"],
@@ -598,7 +623,7 @@ fn a_reopened_idless_codex_where_a_codex_here_runs_starts_fresh() {
         let mine = fake_agent(&base.join("mine"), "codex");
         let app = &mut t.app;
         app.as_project(x, |app| {
-            assert!(app.open_pane_tab_in(&mine.display().to_string(), &w_home));
+            assert!(app.open_landed_tab_in(&mine.display().to_string(), &w_home));
             let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
             tabs.tabs_mut().last_mut().expect("a tab").info.codex_home = Some(codex_home.clone());
         });
@@ -607,6 +632,7 @@ fn a_reopened_idless_codex_where_a_codex_here_runs_starts_fresh() {
         assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('3')).unwrap();
         app.land_open_folders();
+        app.land_starting_tabs();
         let argv = agent_argv(&base.join("idless"), "codex");
         assert!(!argv.iter().any(|arg| arg == "resume"), "{argv:?}");
         let flash = app.flash_text().unwrap_or_default();

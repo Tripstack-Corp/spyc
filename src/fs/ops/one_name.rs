@@ -42,8 +42,10 @@ pub struct Skipped {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// This one has its place: brought before it, or there under another name.
+    /// This one was brought to its place before it.
     TakenBy(PathBuf),
+    /// This one has its place, there under another name.
+    ThereAs(PathBuf),
     /// One is there by a name that can't be known, as its folder can't be listed.
     NotListed,
     /// A file came to its place since spyc looked, or since the user was asked.
@@ -59,7 +61,7 @@ impl Skipped {
     /// same.
     pub fn why(&self) -> String {
         let taken_by = match &self.because {
-            Why::TakenBy(taken_by) => taken_by,
+            Why::TakenBy(at) | Why::ThereAs(at) => at,
             Why::NotListed => return "one is there, in a folder you can't list".to_owned(),
             Why::Came => return "one came there since spyc looked".to_owned(),
             Why::Changed => return "the one there changed since you were asked".to_owned(),
@@ -159,6 +161,21 @@ thread_local! {
 /// Whether what is at `at` is what is `there`.
 fn is_at(at: &Path, there: &Metadata) -> bool {
     fs::symlink_metadata(at).is_ok_and(|at| id(&at) == id(there))
+}
+
+/// Whether `dst` is `src` itself, by another form of the name it has in its folder: on a
+/// disk that takes `Notes` and `notes` for one. A file with two hard links there has both
+/// its names listed, and neither is a form of the other.
+pub fn is_new_form(src: &Path, dst: &Path) -> bool {
+    let Some((name, new)) = src.file_name().zip(dst.file_name()) else {
+        return false;
+    };
+    let folder = |at: &Path| fs::metadata(folder_of(at)).map(|folder| id(&folder)).ok();
+    name != new
+        && fs::symlink_metadata(dst).is_ok_and(|there| is_at(src, &there))
+        && folder(src).is_some_and(|one| folder(dst) == Some(one))
+        && Listed::of(folder_of(src))
+            .is_ok_and(|listed| matches!(listed.alike(new), [(only, _)] if only == name))
 }
 
 /// Whether two names are one but for how their accents are composed.
@@ -286,7 +303,7 @@ impl Copies {
         let Some(its) = its else {
             // Gone again, or in no list, as some network disks have it.
             let there = fs::symlink_metadata(dst).is_ok();
-            return Ok(there.then(|| Why::TakenBy(dst.to_path_buf())));
+            return Ok(there.then(|| Why::ThereAs(dst.to_path_buf())));
         };
         if its == name {
             return Ok(None);
@@ -296,7 +313,7 @@ impl Copies {
             Err(e) if same_but_for_accents(&its, name) => return Err(e).at(dst),
             Err(_) => false,
         };
-        Ok((!same).then(|| Why::TakenBy(folder.join(its))))
+        Ok((!same).then(|| Why::ThereAs(folder.join(its))))
     }
 
     /// Bring `src` to `dst` with `bring`, and know what is there from then on.

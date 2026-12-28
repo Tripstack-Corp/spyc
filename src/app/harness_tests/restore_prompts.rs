@@ -5,7 +5,7 @@
 
 use super::jar_orphans::{crash, drawn, look, offering, typed};
 use super::jar_start::{
-    built_jar, end, eventually, jar_app, land, script, short_dir, tabs, type_into,
+    built_jar, end, end_stand_ins, eventually, jar_app, land, script, short_dir, tabs, type_into,
 };
 use super::*;
 use crate::app::state::restore::DeferredTab;
@@ -54,15 +54,16 @@ fn unstarted(app: &mut App, i: usize) -> bool {
 fn a_restore_with_no_known_conversation_sends_no_prompt_again() {
     let mut sent = Vec::new();
     for agent in ["claude", "agy", "zot"] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             let program = fake_agent(&dir, agent).display().to_string();
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.restore_session(&session_of(&[
                 agent_tab(&dir, agent, &format!("{program} \"fix the tests\"")),
                 agent_tab(&dir, "other", "cat"),
             ]));
+            app.land_starting_tabs();
             assert_eq!(tabs(&mut app).tabs().len(), 2, "{agent}: a tab didn't open");
             if !unstarted(&mut app, 0) {
                 sent.push(format!(
@@ -76,6 +77,7 @@ fn a_restore_with_no_known_conversation_sends_no_prompt_again() {
             assert!(flash.contains("1 tab(s) not started"), "{agent}: {flash}");
 
             app.restart_tab_now(0);
+            app.land_starting_tabs();
             let argv = agent_argv(&dir, agent);
             assert!(
                 argv.contains(&"fix the tests".to_owned()),
@@ -90,7 +92,7 @@ fn a_restore_with_no_known_conversation_sends_no_prompt_again() {
 /// as it was: no other tab's conversation given to it.
 #[test]
 fn a_tab_held_for_its_prompt_is_saved_as_it_was() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let program = fake_agent(&dir, "claude").display().to_string();
@@ -102,11 +104,12 @@ fn a_tab_held_for_its_prompt_is_saved_as_it_was() {
         let mut saved = agent_tab(&dir, "claude", &command);
         saved.claude_home = Some(home.clone());
         for _ in 0..2 {
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.restore_session(&session_of(&[
                 saved.clone(),
                 agent_tab(&dir, "other", "cat"),
             ]));
+            app.land_starting_tabs();
             assert!(unstarted(&mut app, 0), "the tab was started");
             write();
             saved = saved_at(&mut app, 0);
@@ -123,7 +126,7 @@ const OTHER: &str = "c1a0de00-0000-4000-8000-0000000024a8";
 /// on in some other conversation.
 #[test]
 fn a_tab_whose_resume_spyc_cant_tell_is_held() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let program = fake_agent(&dir, "claude").display().to_string();
@@ -133,8 +136,9 @@ fn a_tab_whose_resume_spyc_cant_tell_is_held() {
         let mut saved = agent_tab(&dir, "claude", &command);
         saved.claude_home = Some(home);
         saved.agent_session_id = Some(OTHER.into());
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&session_of(&[saved]));
+        app.land_starting_tabs();
         assert!(unstarted(&mut app, 0), "the tab was started");
         super::jar_start::shows(&mut app, "can't tell the resume flag");
         let again = saved_at(&mut app, 0);
@@ -143,6 +147,7 @@ fn a_tab_whose_resume_spyc_cant_tell_is_held() {
         app.fork_active_tab();
         assert_eq!(tabs(&mut app).tabs().len(), 1);
         app.restart_tab_now(0);
+        app.land_starting_tabs();
         assert_eq!(
             agent_argv(&dir, "claude"),
             ["--unknown", "-c", "fix the tests"]
@@ -154,16 +159,17 @@ fn a_tab_whose_resume_spyc_cant_tell_is_held() {
 /// and so does one that runs no agent.
 #[test]
 fn a_restore_starts_an_agent_given_no_prompt() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let program = fake_agent(&dir, "claude").display().to_string();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&session_of(&[agent_tab(
             &dir,
             "claude",
             &format!("{program} --model opus --resume gone"),
         )]));
+        app.land_starting_tabs();
         assert_eq!(agent_argv(&dir, "claude"), ["--model", "opus"]);
         assert_eq!(app.flash_text(), Some("session restored"));
     });
@@ -246,16 +252,18 @@ fn a_tab_only_taken_back_starts_nothing_once_its_jar_has_gone() {
 /// for, keeps saying so: neither the restore nor `^a R` starts a second one.
 #[test]
 fn a_tab_whose_program_may_still_run_isnt_only_held_for_its_prompt() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let program = fake_agent(&dir, "claude").display().to_string();
         let mut saved = agent_tab(&dir, "claude", &format!("{program} \"fix the tests\""));
         saved.program_state = crate::state::sessions::SavedProgramState::Running;
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         app.restore_session(&session_of(&[saved]));
+        app.land_starting_tabs();
         assert!(unstarted(&mut app, 0), "the restore started it");
         app.restart_tab_now(0);
+        app.land_starting_tabs();
         assert!(unstarted(&mut app, 0), "^a R started it");
         assert!(
             tabs(&mut app).active().earlier().shown_ended().is_err(),
@@ -471,14 +479,15 @@ fn a_tab_held_for_its_prompt_keeps_the_conversation_its_record_names() {
 /// its own.
 #[test]
 fn a_wrapper_given_a_prompt_starts_as_written() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let program = fake_agent(&dir, "wrap").display().to_string();
         let mut saved = agent_tab(&dir, "claude", &format!("{program} \"fix the tests\""));
         saved.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&session_of(&[saved]));
+        app.land_starting_tabs();
         assert_eq!(agent_argv(&dir, "wrap"), ["fix the tests"]);
         assert_eq!(app.flash_text(), Some("session restored"));
     });
@@ -584,7 +593,7 @@ fn learn_its_home(app: &mut App) {
 /// conversation began with, however often it is restored or restarted.
 #[test]
 fn a_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let program = fake_agent(&dir, "claude").display().to_string();
@@ -603,14 +612,17 @@ fn a_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
             );
         };
         for what in ["a restore", "the next"] {
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.restore_session(&session_of(&[saved.clone()]));
+            app.land_starting_tabs();
             resumed(&mut app, what);
             assert_eq!(app.flash_text(), Some("session restored"));
             app.restart_tab_now(0);
+            app.land_starting_tabs();
             resumed(&mut app, "`^a R`");
             saved = saved_at(&mut app, 0);
             assert_eq!(saved.agent_session_id.as_deref(), Some(OTHER));
+            end_stand_ins(app, [&mut saved]);
         }
     });
 }
@@ -618,7 +630,7 @@ fn a_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
 /// Agy too, which is given its conversation by an option.
 #[test]
 fn an_agy_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let agy = tmp.path().join("agy-home");
     crate::state::sessions::with_agy_home(&agy, || {
         crate::state::with_state_root(&tmp.path().join("state"), || {
@@ -629,8 +641,9 @@ fn an_agy_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
             let program = fake_agent(&dir, "agy").display().to_string();
             let mut saved = agent_tab(&dir, "agy", &format!("{program} \"fix the tests\""));
             saved.agent_session_id = Some(OTHER.into());
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.restore_session(&session_of(&[saved]));
+            app.land_starting_tabs();
             assert_eq!(agent_argv(&dir, "agy"), ["--conversation", OTHER]);
         });
     });
@@ -640,7 +653,7 @@ fn an_agy_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
 /// though its conversation is known, and `^a R` starts it as saved.
 #[test]
 fn a_tab_whose_prompt_spyc_cant_leave_out_is_held() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let program = fake_agent(&dir, "claude").display().to_string();
@@ -649,11 +662,13 @@ fn a_tab_whose_prompt_spyc_cant_leave_out_is_held() {
         let mut saved = agent_tab(&dir, "claude", &format!("{program} -p hi"));
         saved.claude_home = Some(home);
         saved.agent_session_id = Some(OTHER.into());
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&session_of(&[saved]));
+        app.land_starting_tabs();
         assert!(unstarted(&mut app, 0), "the tab was started");
         super::jar_start::shows(&mut app, "knows its conversation");
         app.restart_tab_now(0);
+        app.land_starting_tabs();
         assert_eq!(agent_argv(&dir, "claude"), ["-p", "hi"]);
     });
 }
@@ -671,14 +686,15 @@ fn a_command_with_options_and_no_prompt_starts_at_every_restore() {
         ("claude", &["--advisor", "opus"]),
         ("claude", &["mcp", "serve"]),
     ] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             let program = fake_agent(&dir, agent).display().to_string();
             let mut saved = agent_tab(&dir, agent, &format!("{program} {}", args.join(" ")));
             for day in ["the first", "the next"] {
-                let mut app = App::test_app(dir.clone());
+                let mut app = App::test_app_in_jars(dir.clone(), &tmp);
                 app.restore_session(&session_of(&[saved.clone()]));
+                app.land_starting_tabs();
                 assert!(!unstarted(&mut app, 0), "{agent} {args:?}: held on {day}");
                 let argv = agent_argv(&dir, agent);
                 assert!(
@@ -688,6 +704,7 @@ fn a_command_with_options_and_no_prompt_starts_at_every_restore() {
                 let flash = app.flash_text().unwrap_or_default();
                 assert!(!flash.contains("prompt"), "{agent} {args:?}: {flash}");
                 saved = saved_at(&mut app, 0);
+                end_stand_ins(app, [&mut saved]);
             }
         });
     }

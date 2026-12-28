@@ -9,6 +9,7 @@
 
 use crate::fork_lock::Fork;
 
+use super::jar_start::{end_stand_ins, short_dir};
 use super::*;
 use crossterm::event::KeyCode;
 use serde_json::{Value, json};
@@ -157,7 +158,7 @@ pub(super) fn dead_pid() -> u32 {
 /// lands on its `cwd`, the only directory a version 1 file has.
 #[test]
 fn a_version_1_session_still_restores() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         write_manifest(
@@ -170,10 +171,11 @@ fn a_version_1_session_still_restores() {
                 "pane_height_pct": 40, "pane_focused": false
             }),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         let lines = picker_lines(&mut app);
         listed(&lines, "V1_CONTROL");
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(app.state.session_id, Some(501));
         assert_eq!(app.state.session_name.as_deref(), Some("V1_CONTROL"));
@@ -203,15 +205,15 @@ fn read_by_2_4_0(saved: &Value) -> bool {
 /// restores by starting each program again beside its jar.
 #[test]
 fn a_saved_session_is_one_2_4_0_skips() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let home = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
         std::fs::create_dir_all(&home).unwrap();
-        let mut app = App::test_app(home.clone());
+        let mut app = App::test_app_in_jars(home.clone(), &tmp);
         app.state.session_id = Some(9002);
         app.state.active_project_mut().home = Some(home.clone());
-        app.open_pane_tab_in("cat", &home);
+        app.open_landed_tab_in("cat", &home);
         app.save_session();
         let saved = read_manifest(&state_root, 9002);
         assert!(
@@ -226,16 +228,16 @@ fn a_saved_session_is_one_2_4_0_skips() {
 /// with column `a`'s own directory, not just the project's home.
 #[test]
 fn a_save_writes_a_manifest_of_this_version() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let home = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
         let sub = home.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
-        let mut app = App::test_app(home.clone());
+        let mut app = App::test_app_in_jars(home.clone(), &tmp);
         app.state.session_id = Some(9001);
         app.state.active_project_mut().home = Some(home.clone());
-        app.open_pane_tab_in("cat", &home);
+        app.open_landed_tab_in("cat", &home);
         app.state.active_project_mut().left.listing =
             crate::fs::listing::Listing::empty(sub.clone());
         app.save_session();
@@ -264,7 +266,7 @@ fn a_save_writes_a_manifest_of_this_version() {
 /// so later saves overwrite that file.
 #[test]
 fn a_restore_puts_column_a_back_where_it_was() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let home = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
@@ -278,10 +280,11 @@ fn a_restore_puts_column_a_back_where_it_was() {
             502,
             &manifest(502, "V2_RESTORE", 1_700_000_100, P1, vec![saved]),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         let lines = picker_lines(&mut app);
         listed(&lines, "V2_RESTORE");
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(app.state.cur().listing.dir, crate_root(), "column a");
         assert_eq!(app.state.active_project().start_dir, launched);
@@ -328,7 +331,7 @@ fn a_gone_column_a_lands_on_the_projects_home() {
 /// manifest names the one the user is in.
 #[test]
 fn every_open_project_is_saved() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
@@ -336,9 +339,9 @@ fn every_open_project_is_saved() {
         let b_deep = b.join("deep");
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b_deep).unwrap();
-        let mut app = App::test_app(a.clone());
+        let mut app = App::test_app_in_jars(a.clone(), &tmp);
         app.state.session_id = Some(9001);
-        app.open_pane_tab_in("cat", &a);
+        app.open_landed_tab_in("cat", &a);
         let b_id = app.add_test_project(&b);
         app.open_tab_in_project(b_id, &b);
         app.open_tab_in_project(b_id, &b);
@@ -365,14 +368,14 @@ fn every_open_project_is_saved() {
 /// A tab in a project the user isn't in is still something to restore.
 #[test]
 fn a_background_projects_tab_is_worth_saving() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let (a, b) = (base.join("a"), base.join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        let mut app = App::test_app(a);
+        let mut app = App::test_app_in_jars(a, &tmp);
         let b_id = app.add_test_project(&b);
         app.open_tab_in_project(b_id, &b);
         app.save_session();
@@ -429,14 +432,36 @@ pub(super) fn in_temp_home(tmp: &Path, body: impl FnOnce(&Path)) {
     });
 }
 
+/// [`in_temp_home`], its rc starting tabs in jars: a project the restore opens
+/// beside the one in view takes its settings from there.
+pub(super) fn in_temp_home_with_jars(tmp: &Path, body: impl FnOnce(&Path)) {
+    in_temp_home(tmp, |state_root| {
+        std::fs::write(tmp.join("home/.spycrc.toml"), "[pane]\njars = true\n").unwrap();
+        body(state_root);
+    });
+}
+
+/// [`end_stand_ins`] of `app`, whose tabs the file of session `id` holds: a
+/// restore of that file starts their programs again.
+pub(super) fn end_saved_stand_ins(app: App, state_root: &Path, id: u64) {
+    end_stand_ins(app, []);
+    let mut saved = read_manifest(state_root, id);
+    for project in saved["projects"].as_array_mut().unwrap() {
+        for tab in project["tabs"].as_array_mut().unwrap() {
+            tab["jar_socket"] = Value::Null;
+        }
+    }
+    write_manifest(state_root, id, &saved);
+}
+
 /// `-r` opens every project in the manifest, each with its own tabs and
 /// column `a`, in the order it saved them, and lands in the one the user was
 /// in. A project out of view gets its context file, so its agents' tools
 /// answer for it.
 #[test]
 fn a_two_project_manifest_restores_every_project() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         let other_left = other.join("src");
         std::fs::create_dir_all(&other_left).unwrap();
@@ -455,10 +480,11 @@ fn a_two_project_manifest_restores_every_project() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         let lines = picker_lines(&mut app);
         listed(&lines, "TWO_PROJECTS");
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(
             homes(&app),
@@ -493,8 +519,8 @@ fn a_two_project_manifest_restores_every_project() {
 /// overwrite it with every project, not just the one in view.
 #[test]
 fn restoring_every_project_adopts_the_file() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         write_v1_decoy(state_root);
@@ -512,11 +538,12 @@ fn restoring_every_project_adopts_the_file() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         app.state.session_id = Some(9001);
         app.state.session_name = Some("OWN_NAME".into());
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(app.state.session_id, Some(504), "the file's id");
         assert_eq!(app.state.session_name.as_deref(), Some("TWO_PROJECTS"));
@@ -540,8 +567,8 @@ fn restoring_every_project_adopts_the_file() {
 /// file keeps the one that didn't, and the flash names it.
 #[test]
 fn a_manifest_with_a_gone_project_restores_the_rest_as_a_copy() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let (other, vanished) = (base.join("other"), base.join("vanished"));
         std::fs::create_dir_all(&other).unwrap();
@@ -562,10 +589,11 @@ fn a_manifest_with_a_gone_project_restores_the_rest_as_a_copy() {
             ),
         );
         let source = std::fs::read(state_root.join("sessions/504.json")).unwrap();
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         app.state.session_id = Some(9001);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(homes(&app), [Some(other), Some(crate_root())]);
         assert_eq!(app.state.session_id, Some(9001), "a copy keeps its own id");
@@ -591,8 +619,8 @@ fn a_manifest_with_a_gone_project_restores_the_rest_as_a_copy() {
 /// beside it, cursor on it, and the project in view doesn't move.
 #[test]
 fn a_project_out_of_view_inside_an_archive_comes_back_beside_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         let archive = other.join("bundle.zip");
@@ -613,10 +641,11 @@ fn a_project_out_of_view_inside_an_archive_comes_back_beside_it() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         picker_lines(&mut app);
         let effects =
             app.handle_pager_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::empty()));
+        app.land_starting_tabs();
         assert!(
             !effects
                 .iter()
@@ -641,8 +670,8 @@ fn a_project_out_of_view_inside_an_archive_comes_back_beside_it() {
 /// the flash and session info count them with the rest.
 #[test]
 fn a_project_out_of_views_unopened_tabs_are_counted() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         let refused = json!({
@@ -665,9 +694,10 @@ fn a_project_out_of_views_unopened_tabs_are_counted() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         let flash = app.flash_text().unwrap_or_default().to_owned();
         assert!(flash.contains("1 tab(s) unopened"), "{flash}");
@@ -698,8 +728,8 @@ fn a_project_out_of_views_unopened_tabs_are_counted() {
 /// without it, and the flash names it with the error.
 #[test]
 fn a_restored_projects_config_error_is_named() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join(".spycrc.toml"), "[layout\n").unwrap();
@@ -718,9 +748,10 @@ fn a_restored_projects_config_error_is_named() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         homed_at(&app, &other);
         let flash = app.flash_text().unwrap_or_default().to_owned();
@@ -738,8 +769,8 @@ fn a_restored_projects_config_error_is_named() {
 /// directory is below its home.
 #[test]
 fn a_restored_project_out_of_view_is_configured_by_its_file() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let (other, config) = (base.join("other"), base.join("config"));
         let sub = other.join("sub");
@@ -768,9 +799,10 @@ fn a_restored_project_out_of_view_is_configured_by_its_file() {
             ),
         );
         crate::state::with_config_root(&config, || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             picker_lines(&mut app);
             press(&mut app, KeyCode::Char('1'));
+            app.land_starting_tabs();
             let theirs = homed_at(&app, &other);
             assert_eq!(app.state.label_of(theirs).as_deref(), Some("work"));
         });
@@ -822,8 +854,8 @@ fn a_restore_into_the_launch_project_reads_its_file() {
 /// beside it, as a copy that names the one that didn't open.
 #[test]
 fn with_the_active_project_gone_the_rest_restore_as_a_copy() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let (other, vanished) = (base.join("other"), base.join("vanished"));
         std::fs::create_dir_all(&other).unwrap();
@@ -843,10 +875,11 @@ fn with_the_active_project_gone_the_rest_restore_as_a_copy() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         app.state.session_id = Some(9001);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(homes(&app), [Some(crate_root()), Some(other)]);
         assert_eq!(app.state.active_project().home, Some(crate_root()));
@@ -864,8 +897,8 @@ fn with_the_active_project_gone_the_rest_restore_as_a_copy() {
 /// ids or claim owners.
 #[test]
 fn a_running_copys_projects_out_of_view_start_their_agents_fresh() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
@@ -891,9 +924,10 @@ fn a_running_copys_projects_out_of_view_start_their_agents_fresh() {
         saved["process_started"] = json!(started_at(live));
         write_v1_decoy(state_root);
         write_manifest(state_root, 507, &saved);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         let theirs = homed_at(&app, &other);
         let (id, owner) = app.as_project(theirs, |app| {
@@ -915,8 +949,8 @@ fn a_running_copys_projects_out_of_view_start_their_agents_fresh() {
 /// stays shut, and the restore is a copy.
 #[test]
 fn a_second_project_at_the_same_home_stays_shut() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         write_v1_decoy(state_root);
@@ -934,10 +968,11 @@ fn a_second_project_at_the_same_home_stays_shut() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         app.state.session_id = Some(9001);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(homes(&app), [Some(crate_root())]);
         assert_eq!(app.state.session_id, Some(9001), "a copy keeps its own id");
@@ -1067,7 +1102,7 @@ fn the_picker_marks_a_manifest_whose_spyc_is_running() {
 /// its tab ids, its scope claims, or its conversations, which start fresh.
 #[test]
 fn restoring_a_running_manifest_makes_a_copy_whose_agents_start_fresh() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -1095,12 +1130,13 @@ fn restoring_a_running_manifest_makes_a_copy_whose_agents_start_fresh() {
         }]);
         write_v1_decoy(&state_root);
         write_manifest(&state_root, 506, &saved);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.state.session_id = Some(9001);
         app.state.session_name = Some("OWN_NAME".into());
         let lines = picker_lines(&mut app);
         listed(&lines, "LIVE_SOURCE");
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(app.state.session_id, Some(9001), "its own file");
         assert_eq!(app.state.session_name.as_deref(), Some("OWN_NAME"));
@@ -1126,7 +1162,7 @@ fn restoring_a_running_manifest_makes_a_copy_whose_agents_start_fresh() {
 /// into, never with another open project.
 #[test]
 fn unopened_tabs_stay_with_their_project() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -1141,8 +1177,9 @@ fn unopened_tabs_stay_with_their_project() {
             ],
             "active_tab": 1, "pane_height_pct": 30, "pane_focused": false
         }));
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&saved);
+        app.land_starting_tabs();
         assert_eq!(app.state.active_project().deferred_tabs.len(), 1);
         let b = dir.join("b");
         std::fs::create_dir_all(&b).unwrap();
@@ -1280,13 +1317,14 @@ fn restore_left_behind(app: &mut App) {
 /// had, and one it only keeps saved as a tab it couldn't open.
 #[test]
 fn a_conversation_another_running_spyc_holds_starts_fresh() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let live = std::os::unix::process::parent_id();
         write_left_behind_and_holder(state_root, &dir, live, started_at(live));
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         restore_left_behind(&mut app);
+        app.land_starting_tabs();
 
         for sub in ["in_view", "idless", "out_of_view"] {
             let argv = agent_argv(&dir.join(sub), "codex");
@@ -1325,13 +1363,14 @@ fn a_conversation_another_running_spyc_holds_starts_fresh() {
 /// spyc. The id-less codex starts fresh still.
 #[test]
 fn a_conversation_held_by_a_spyc_that_has_gone_resumes() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let live = std::os::unix::process::parent_id();
         write_left_behind_and_holder(state_root, &dir, dead_pid(), started_at(live));
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         restore_left_behind(&mut app);
+        app.land_starting_tabs();
 
         for (sub, selector) in [
             ("in_view", UUID),
@@ -1405,7 +1444,7 @@ fn a_fresh_tab_that_would_replay_its_prompt_stays_unopened() {
 /// `codex resume --last`, which would resume that spyc's newest conversation.
 #[test]
 fn a_fresh_tab_drops_the_resume_its_command_saved() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -1426,9 +1465,10 @@ fn a_fresh_tab_drops_the_resume_its_command_saved() {
         saved["process_started"] = json!(started_at(live));
         write_v1_decoy(&state_root);
         write_manifest(&state_root, 804, &saved);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         let argv = agent_argv(&dir, "codex");
         assert!(
@@ -1442,7 +1482,7 @@ fn a_fresh_tab_drops_the_resume_its_command_saved() {
 /// flag. Its copy would put a second agent in the running one's conversation.
 #[test]
 fn a_copy_of_a_claude_tab_written_with_resume_equals_resumes_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -1463,9 +1503,10 @@ fn a_copy_of_a_claude_tab_written_with_resume_equals_resumes_nothing() {
         saved["process_started"] = json!(started_at(live));
         write_v1_decoy(&state_root);
         write_manifest(&state_root, 805, &saved);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(agent_argv(&dir, "claude"), ["--verbose"]);
     });
@@ -1484,8 +1525,8 @@ fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
             r#"{"permissions":{"deny":["Bash(rm -r *)"],"allow":["Bash(sh -c ls)"]}}"#,
         ],
     ];
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let dirs: Vec<PathBuf> = (0..given.len())
             .map(|i| root.join(format!("tab{i}")))
@@ -1493,17 +1534,18 @@ fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
         let started =
             || -> Vec<Vec<String>> { dirs.iter().map(|dir| agent_argv(dir, "claude")).collect() };
         {
-            let mut app = App::test_app(crate_root());
+            let mut app = App::test_app_in_jars(crate_root(), &tmp);
             app.state.session_id = Some(806);
             app.state.active_project_mut().home = Some(crate_root());
             for (dir, [option, value]) in dirs.iter().zip(given) {
                 let claude = fake_agent(dir, "claude").display().to_string();
                 let quote = if value.contains('"') { '\'' } else { '"' };
                 let written = format!("{claude} {option} {quote}{value}{quote}");
-                assert!(app.open_pane_tab_in(&written, dir));
+                assert!(app.open_landed_tab_in(&written, dir));
             }
             assert_eq!(started(), given, "premise: each tab starts as written");
             app.save_session();
+            end_saved_stand_ins(app, state_root, 806);
         }
         // The spyc that saved it has gone, so the restore is no copy.
         let mut saved = read_manifest(state_root, 806);
@@ -1513,10 +1555,11 @@ fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
         }
 
-        let mut app = App::test_app(crate_root());
+        let mut app = App::test_app_in_jars(crate_root(), &tmp);
         app.state.session_id = Some(9001);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
         assert_eq!(app.state.session_id, Some(806), "{:?}", app.flash_text());
         assert_eq!(started(), given);
     });
@@ -1526,11 +1569,11 @@ fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
 /// user's own settings, not the built-in defaults.
 #[test]
 fn a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         std::fs::write(
             tmp.path().join("home").join(".spycrc.toml"),
-            "[pager]\ntab_width = 2\n",
+            "[pager]\ntab_width = 2\n[pane]\njars = true\n",
         )
         .unwrap();
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
@@ -1551,9 +1594,10 @@ fn a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings() {
                 ],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         let restored = homed_at(&app, &other);
         let tab_width = app.as_project(restored, |app| {
@@ -1568,8 +1612,8 @@ fn a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings() {
 /// after that. A restore of the rewritten file says nothing more of 2.x.
 #[test]
 fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         write_manifest(
@@ -1588,10 +1632,11 @@ fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
                 )],
             ),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         app.state.session_id = Some(9001);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(
             app.state.session_id,
@@ -1610,10 +1655,12 @@ fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
             saved["version"]
         );
 
-        let mut again = App::test_app(tmp.path().to_path_buf());
+        end_saved_stand_ins(app, state_root, 505);
+        let mut again = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         again.state.session_id = Some(9002);
         picker_lines(&mut again);
         press(&mut again, KeyCode::Char('1'));
+        again.land_starting_tabs();
         assert_eq!(again.state.session_id, Some(505));
         let flash = again.flash_text().unwrap_or_default().to_owned();
         assert!(!flash.contains("2.x"), "said only once: {flash}");
@@ -1624,8 +1671,8 @@ fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
 /// restores too, and a restore that adopts it says the same.
 #[test]
 fn restoring_a_version_1_session_says_2_x_can_no_longer_restore_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    in_temp_home_with_jars(tmp.path(), |state_root| {
         write_manifest(
             state_root,
             506,
@@ -1636,9 +1683,10 @@ fn restoring_a_version_1_session_says_2_x_can_no_longer_restore_it() {
                 "pane_height_pct": 40, "pane_focused": false
             }),
         );
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         picker_lines(&mut app);
         press(&mut app, KeyCode::Char('1'));
+        app.land_starting_tabs();
 
         assert_eq!(
             app.state.session_id,

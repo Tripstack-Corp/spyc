@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::landing::spawn_worker;
 use super::{App, Wake};
-use crate::state::inventory::{Inventory, Refused};
+use crate::state::inventory::{Inventory, NotPut, Refused};
 
 /// Inventory operations that involve filesystem IO.
 ///
@@ -70,6 +70,13 @@ impl InventoryOp {
     }
 }
 
+/// The most columns of a name that a message says is hidden.
+const HIDDEN_NAME: usize = 24;
+
+/// The most columns that such a name and how to see it have together, on a line of 80
+/// that may count the items too.
+const NAME_AND_KEY: usize = 47;
+
 /// The folder an item named `name` is put in.
 fn folder_of<'a>(dest_dir: &'a Path, apart: &'a [(String, PathBuf)], name: &str) -> &'a Path {
     let own = apart.iter().find(|(of, _)| of == name);
@@ -95,6 +102,8 @@ pub enum InventoryOutcome {
         /// How many items weren't put, and the first of them and why.
         failed: usize,
         err: Option<String>,
+        /// What is there under that one's name, when that is why.
+        in_the_way: Option<PathBuf>,
         /// How many were, but without their mode, and the first of them.
         lost: usize,
         refused: Option<Refused>,
@@ -181,7 +190,7 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
         } => {
             let mut put = Vec::new();
             let mut removed = Vec::new();
-            let mut first_err = None;
+            let mut first_err: Option<NotPut> = None;
             let mut lost = 0;
             let mut refused = None;
             let mut making = crate::fs::ops::Apart::default();
@@ -210,7 +219,8 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
                 count: put.len(),
                 failed: ids.len() - put.len(),
                 put,
-                err: first_err,
+                in_the_way: first_err.as_ref().and_then(|e| e.in_the_way.clone()),
+                err: first_err.map(|e| e.why),
                 lost,
                 refused,
                 archive: None,
@@ -348,12 +358,21 @@ impl App {
                 count,
                 failed,
                 err,
+                in_the_way,
                 lost,
                 refused,
                 archive,
                 dest_dir,
                 ..
             } => {
+                let hidden = in_the_way.and_then(|at| {
+                    let name = at.file_name()?.to_string_lossy();
+                    let how = self.how_a_put_is_hidden(&at)?;
+                    let room = NAME_AND_KEY.saturating_sub(crate::ui::display_width(&how));
+                    let name = crate::ui::status::truncate_middle(&name, room.min(HIDDEN_NAME));
+                    Some(format!("{name} already exists, {how}"))
+                });
+                let err = hidden.or(err);
                 if count > 0 {
                     let dest = self.shown_dest(&dest_dir);
                     self.state

@@ -376,8 +376,15 @@ fn plain(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphanumeric() || "/._-+,:@=".contains(c)
     } else {
-        !c.is_control() && !hidden(c) && c != char::REPLACEMENT_CHARACTER
+        !unshown(c)
     }
+}
+
+/// Whether a path holding `c` can't be shown as itself: a control character,
+/// a [`hidden`] one or U+FFFD, where spyc's reading met bytes that weren't
+/// UTF-8.
+pub(super) const fn unshown(c: char) -> bool {
+    c.is_control() || hidden(c) || c == char::REPLACEMENT_CHARACTER
 }
 
 /// Whether `c` is drawn as nothing, changes how the text around it is drawn

@@ -8,7 +8,7 @@
 //! detached worker.
 //!
 //! Shape mirrors `agent_status` (and the graveyard/mermaid ops): a landing
-//! (`runtime.preview_results`), an in-flight flag (`runtime.preview_reloading`)
+//! (`runtime.preview.landed`), an in-flight flag (`runtime.preview.reloading`)
 //! the drain clears, and a detached worker that wakes the loop with
 //! `Message::Wake(Wake::PreviewReload)` on completion. The pre-recv scan drains
 //! the landing via [`App::apply_preview_reloads`]. Bursts coalesce: while a reload is in flight,
@@ -24,12 +24,14 @@ use super::{App, Wake, pager_handler};
 
 /// A reload request handed to the worker. Carries everything the pure builder
 /// needs so the worker touches no `App` state: the file, a clone of the theme,
-/// the markdown open-mode, and the right column's wrap width (computed on the
-/// main thread, where the tty size query belongs).
+/// the side to show, and the right column's wrap width (computed on the main
+/// thread, where the tty size query belongs).
 pub struct PreviewReloadReq {
     pub path: PathBuf,
     pub theme: crate::ui::theme::Theme,
-    pub open_as_rendered: bool,
+    /// The file's other side: its markdown rendered, its JSON laid out, its
+    /// rows as a table.
+    pub other_side: bool,
     pub wrap_width: u16,
     pub outline: crate::ui::pager::panel::Look,
 }
@@ -50,12 +52,11 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
     let PreviewReloadReq {
         path,
         theme,
-        open_as_rendered,
+        other_side,
         wrap_width,
         outline,
     } = req;
-    let width = Some(wrap_width);
-    match pager_handler::build_pager_view_beside(&path, &theme, open_as_rendered, width, outline) {
+    match pager_handler::build_pager_view_on(&path, &theme, other_side, Some(wrap_width), outline) {
         Ok(mut view) => {
             // The preview always rides the right column without a history entry;
             // stamp those here so the apply can install the view verbatim.
@@ -78,31 +79,32 @@ impl App {
     /// return — the in-flight worker's drain re-kicks, so a burst of saves
     /// collapses to at most one trailing re-render instead of a thread each.
     pub(crate) fn kick_preview_reload(&mut self) {
-        let Some(path) = self
-            .view
-            .project()
-            .right_pager
-            .as_ref()
-            .and_then(|v| v.source_path.clone())
-        else {
+        let rendered = self.state.active_project().config.markdown.open_as_rendered;
+        let preview = self.view.project().right_pager.as_ref();
+        let Some((path, other_side)) = preview.and_then(|view| {
+            let path = view.source_path.clone()?;
+            let side = pager_handler::side_to_read_again(view, &path, rendered);
+            Some((path, side))
+        }) else {
             return;
         };
-        if self.runtime.preview_reloading {
+        if self.runtime.preview.reloading {
             self.view.preview_dirty = true;
             return;
         }
-        self.runtime.preview_reloading = true;
+        self.runtime.preview.reloading = true;
         self.view.preview_dirty = false;
         let req = PreviewReloadReq {
             path,
             theme: self.view.theme.clone(),
-            open_as_rendered: self.state.active_project().config.markdown.open_as_rendered,
+            other_side,
             wrap_width: self.right_preview_body_width(),
             outline: self.outline_look(),
         };
         let results = self
             .runtime
-            .preview_results
+            .preview
+            .landed
             .sender(self.runtime.pane_wake_tx.clone(), Wake::PreviewReload);
         let stopped_path = req.path.clone();
         super::landing::spawn_worker(
@@ -123,10 +125,10 @@ impl App {
     /// Re-kicks once if `preview_dirty` was set while the worker ran. Returns
     /// whether a redraw is needed.
     pub(crate) fn apply_preview_reloads(&mut self) -> bool {
-        let Some(outcome) = self.runtime.preview_results.latest() else {
+        let Some(outcome) = self.runtime.preview.landed.latest() else {
             return false;
         };
-        self.runtime.preview_reloading = false;
+        self.runtime.preview.reloading = false;
         let current = self
             .view
             .project()
@@ -205,7 +207,7 @@ mod tests {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 10, 0);
         // Simulate an in-flight worker.
-        app.runtime.preview_reloading = true;
+        app.runtime.preview.reloading = true;
         app.view.preview_dirty = false;
 
         app.kick_preview_reload();
@@ -215,7 +217,7 @@ mod tests {
             "in-flight reload → mark dirty for one trailing re-render"
         );
         assert!(
-            app.runtime.preview_reloading,
+            app.runtime.preview.reloading,
             "flag untouched — no second worker was kicked"
         );
     }
@@ -226,13 +228,11 @@ mod tests {
     fn a_landed_reload_ends_the_one_in_flight() {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 3, 0);
-        app.runtime.preview_reloading = true;
+        app.runtime.preview.reloading = true;
         app.view.preview_dirty = false;
-        app.runtime
-            .preview_results
-            .land(reloaded("/repo/doc.md", 5));
+        app.runtime.preview.landed.land(reloaded("/repo/doc.md", 5));
         assert!(app.apply_preview_reloads());
-        assert!(!app.runtime.preview_reloading);
+        assert!(!app.runtime.preview.reloading);
     }
 
     /// A matching reload installs the fresh view and preserves the reader's
@@ -242,7 +242,8 @@ mod tests {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 3, 5);
         app.runtime
-            .preview_results
+            .preview
+            .landed
             .land(reloaded("/repo/doc.md", 20));
 
         assert!(app.apply_preview_reloads(), "a real install redraws");
@@ -257,9 +258,7 @@ mod tests {
     fn apply_clamps_scroll_when_file_shrank() {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 50, 40);
-        app.runtime
-            .preview_results
-            .land(reloaded("/repo/doc.md", 5));
+        app.runtime.preview.landed.land(reloaded("/repo/doc.md", 5));
 
         assert!(app.apply_preview_reloads());
         assert_eq!(
@@ -276,7 +275,8 @@ mod tests {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/current.md", 3, 0);
         app.runtime
-            .preview_results
+            .preview
+            .landed
             .land(reloaded("/repo/old.md", 20));
 
         assert!(!app.apply_preview_reloads(), "stale result → no redraw");
@@ -294,7 +294,7 @@ mod tests {
     fn apply_failed_keeps_last_good_and_flashes() {
         let mut app = App::test_app(PathBuf::from("/repo"));
         open_preview(&mut app, "/repo/doc.md", 7, 2);
-        app.runtime.preview_results.land(PreviewOutcome::Failed {
+        app.runtime.preview.landed.land(PreviewOutcome::Failed {
             path: PathBuf::from("/repo/doc.md"),
             error: "read: no such file".to_string(),
         });
@@ -303,6 +303,65 @@ mod tests {
         let v = app.view.project().right_pager.as_ref().unwrap();
         assert_eq!(v.lines.len(), 7, "last-good render kept");
         assert!(v.flash.is_some(), "error surfaced in the preview footer");
+    }
+
+    /// An app in a folder of its own.
+    fn in_a_folder(test: impl FnOnce(&mut App, &std::path::Path)) {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            test(&mut App::test_app(tmp.path().to_path_buf()), tmp.path());
+        });
+    }
+
+    /// The preview's file saved with `text` in it, and the reload landed.
+    fn saved(app: &mut App, path: &std::path::Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+        app.kick_preview_reload();
+        app.runtime.preview.landed.wait_for_one();
+        assert!(app.apply_preview_reloads());
+    }
+
+    fn preview(app: &mut App) -> &mut PagerView {
+        app.view.project_mut().right_pager.as_mut().unwrap()
+    }
+
+    /// A save leaves the side of the file, its source or the formatted one,
+    /// that the reader turned to with `m`.
+    #[test]
+    fn a_preview_stays_on_its_side_when_its_file_is_saved() {
+        for (name, text, more) in [
+            ("a.md", "# A\n\ntwo *words*\n", "\nmore\n"),
+            ("a.json", "{\"a\":[1,2]}", "\n"),
+        ] {
+            for (rendered, turned) in [(true, false), (true, true), (false, false), (false, true)] {
+                in_a_folder(|app, dir| {
+                    let path = dir.join(name);
+                    std::fs::write(&path, text).unwrap();
+                    let config = &mut app.state.active_project_mut().config;
+                    config.markdown.open_as_rendered = rendered;
+                    assert!(app.load_right_preview(&path));
+                    assert!(!turned || preview(app).toggle_markdown());
+                    let side = preview(app).markdown_rendered;
+                    saved(app, &path, &format!("{text}{more}"));
+                    let case = format!("{name}, rendered {rendered}, turned {turned}");
+                    assert_eq!(preview(app).markdown_rendered, side, "{case}");
+                });
+            }
+        }
+    }
+
+    /// A JSON file that had no other side is laid out once a save makes it
+    /// whole: no one had turned it to its text.
+    #[test]
+    fn a_json_preview_is_laid_out_once_it_can_be() {
+        in_a_folder(|app, dir| {
+            let path = dir.join("a.json");
+            std::fs::write(&path, "{\"a\":[1,").unwrap();
+            assert!(app.load_right_preview(&path));
+            assert!(!preview(app).markdown_rendered);
+            saved(app, &path, "{\"a\":[1,2]}");
+            assert!(preview(app).markdown_rendered);
+        });
     }
 
     /// Nothing landed → no redraw, no panic.

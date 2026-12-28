@@ -5,6 +5,7 @@
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::fork_lock::Fork;
 use crate::fs::atomic::steps_of;
@@ -13,9 +14,9 @@ const ID: u64 = 991;
 
 /// An app with a variable to save, in a state directory of its own.
 fn with_something_to_save(body: impl FnOnce(&mut App)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
-        let mut app = App::test_app(std::fs::canonicalize(tmp.path()).unwrap());
+        let mut app = App::test_app_in_jars(std::fs::canonicalize(tmp.path()).unwrap(), &tmp);
         app.state.session_id = Some(ID);
         set(&mut app, "one");
         body(&mut app);
@@ -159,7 +160,7 @@ fn a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it() {
         let mut ctx = RunCtx::for_test();
         settle(app, &mut ctx);
         assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         assert!(app.runtime.autosave.start_landed, "premise: a start landed");
         let at = app.view.started_at + Duration::from_secs(4);
         app.settle_autosave(at, &mut ctx);
@@ -190,7 +191,7 @@ fn with_a_slow_disk(body: impl FnOnce(&mut App, std::thread::JoinHandle<()>, Sen
             .fork_status();
         assert!(made.unwrap().success());
         app.state.active_project_mut().pane.agent_hud.claude_home = Some(home);
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
         tabs.tabs_mut()[0].info.command = "claude".into();
         let (answer, asked) = channel();
@@ -252,7 +253,7 @@ const BURST: usize = 20;
 /// way has landed: one save for a burst of them, on the worker.
 #[test]
 fn a_burst_of_starts_is_saved_once_as_its_last_lands() {
-    let dir = super::jar_start::short_dir();
+    let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let hold = crate::pane::jar::place::HOLD;
         let mut app = super::jar_start::jar_app(dir.path(), super::jar_start::built_jar(), hold);
@@ -290,7 +291,7 @@ fn a_burst_of_starts_is_saved_once_as_its_last_lands() {
 #[test]
 fn a_capture_or_task_is_saved_as_its_start_lands() {
     for background in [false, true] {
-        let dir = super::jar_start::short_dir();
+        let dir = short_dir();
         crate::state::with_state_root(dir.path(), || {
             let hold = crate::pane::jar::place::HOLD;
             let mut app =
