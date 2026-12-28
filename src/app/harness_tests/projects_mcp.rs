@@ -1071,7 +1071,10 @@ fn binding_writes_the_bound_projects_context_file() {
 
 /// #817: `end` ends a wait of `b`'s agent on `a`'s merge, by its cancel or its
 /// connection's end: the loop keeps nothing of it. Another agent's wait stays.
-fn a_wait_ended_leaves_the_loops_list(end: impl FnOnce(std::os::unix::net::UnixStream)) {
+/// `end` gives back a connection that stays open.
+fn a_wait_ended_leaves_the_loops_list(
+    end: impl FnOnce(std::os::unix::net::UnixStream) -> Option<std::os::unix::net::UnixStream>,
+) {
     use std::io::Write as _;
 
     with_projects(|p| {
@@ -1104,7 +1107,7 @@ fn a_wait_ended_leaves_the_loops_list(end: impl FnOnce(std::os::unix::net::UnixS
         }
         let (other, _other_rx) = parked.pop().expect("the second wait");
         let (stream, rx) = parked.pop().expect("the first wait");
-        end(stream);
+        let still_open = end(stream);
         crate::patience::until("the wait leaves the loop", Duration::from_millis(5), || {
             ctx.mcp_pending.extend(rx.try_iter());
             p.app.drain_mcp_pending(&mut ctx);
@@ -1113,7 +1116,7 @@ fn a_wait_ended_leaves_the_loops_list(end: impl FnOnce(std::os::unix::net::UnixS
         assert_eq!(p.app.runtime.scope_waiters.len(), 1, "the other wait stays");
         p.app.settle_scope_waiters(Instant::now(), &mut ctx);
         assert_eq!(p.app.runtime.scope_waiters.len(), 1, "it waits on");
-        drop(other);
+        drop((still_open, other));
     });
 }
 
@@ -1121,17 +1124,19 @@ fn a_wait_ended_leaves_the_loops_list(end: impl FnOnce(std::os::unix::net::UnixS
 fn a_cancelled_scope_wait_leaves_nothing_in_the_loop() {
     use std::io::Write as _;
 
-    let mut kept = None;
     a_wait_ended_leaves_the_loops_list(|mut stream| {
         let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
                             "params": {"requestId": 7}})
         .to_string();
         write!(stream, "Content-Length: {}\r\n\r\n{cancel}", cancel.len()).unwrap();
-        kept = Some(stream);
+        Some(stream)
     });
 }
 
 #[test]
 fn a_closed_connections_scope_wait_leaves_nothing_in_the_loop() {
-    a_wait_ended_leaves_the_loops_list(drop);
+    a_wait_ended_leaves_the_loops_list(|stream| {
+        drop(stream);
+        None
+    });
 }

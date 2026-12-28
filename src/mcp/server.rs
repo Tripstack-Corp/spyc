@@ -600,7 +600,8 @@ fn serve_connection(
             } else {
                 "socket: refused an initialize for a pane that moved to another spyc; answered \"not run\" and closed"
             });
-            if let Err(e) = super::moved::answer_not_run(&mut line.writer(), &msg) {
+            let answered = super::moved::answer_not_run(&mut line.writer(), &msg);
+            if let Err(e) = answered {
                 mcp_log(&format!(
                     "socket: the \"not run\" answer wasn't written: {e}"
                 ));

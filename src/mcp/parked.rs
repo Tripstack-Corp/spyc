@@ -150,10 +150,13 @@ impl Line {
     pub(super) fn end(&self, moved: bool, cmd_tx: &Sender<McpRequest>) {
         let ended = std::mem::take(&mut self.lock().parked);
         for Parked { id, call } in ended {
-            if moved && let Err(e) = super::moved::send_not_run(&mut self.writer(), &id) {
-                mcp_log(&format!(
-                    "socket: a waiting call's \"not run\" answer wasn't written: {e}"
-                ));
+            if moved {
+                let answered = super::moved::send_not_run(&mut self.writer(), &id);
+                if let Err(e) = answered {
+                    mcp_log(&format!(
+                        "socket: a waiting call's \"not run\" answer wasn't written: {e}"
+                    ));
+                }
             }
             tell(cmd_tx, McpCommand::WaitEnded { call });
         }
