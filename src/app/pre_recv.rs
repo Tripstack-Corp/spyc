@@ -191,8 +191,9 @@ impl App {
         // install the rebuilt right-column view, preserving scroll. Always
         // drained here; the apply re-kicks if a save landed mid-render. And a
         // look at a repository's files that found something new
-        // (`Wake::GitLook`), before the flush that sends the walk it asks for.
-        if self.apply_preview_reloads() | self.apply_git_looks() {
+        // (`Wake::GitLook`), before the flush that sends the walk it asks for. Last,
+        // a markdown page laid out for another width (`Wake::PagerStream`).
+        if self.apply_preview_reloads() | self.apply_git_looks() | self.settle_outlines() {
             ctx.draw.mark(3);
         }
 

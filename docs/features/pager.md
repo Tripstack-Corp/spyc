@@ -151,6 +151,31 @@ also knows:
 - **Mermaid diagrams**, as their source. `i` draws the one on the screen, in a terminal that
   can show images, and `o` opens it in your system's viewer.
 
+### See the outline beside the text
+
+A markdown file with headings opens with a list of them at the right, and the section you are
+reading is marked. As you scroll, search or jump, the mark follows. A heading too long for the
+list goes on in the next row, a little further in.
+
+- **`O`** hides the list, and shows it again.
+- **`Tab`** moves the keyboard to the list, and back to the text. In the list, `j` and `k` go
+  to the next and the previous heading, and the text follows at once. `g` and `G` go to the
+  first and the last one. `Enter` leaves you reading there.
+- **`<`** and **`>`** make the list narrower and wider.
+
+With the mouse, click a heading to go to it, turn the wheel over the list to scroll it, or drag
+the line at its left to make it wider or narrower. Text you select and copy never has the list
+in it.
+
+What you change with `O`, `<`, `>` or the mouse holds for every file until you quit spyc. To
+start without the list, or with another width, see
+[`outline` and `outline_width`](../config/pager.md#the-outline-beside-a-markdown-file).
+
+The list takes 30% of the pager, less where the text would have under 74 columns with its line
+numbers. It shows only in a pager at least 100 columns wide. A file without headings has no
+list. Nor has the source that `m` shows. A folded section stays in the list, and `Enter` or a
+click on it unfolds what hides it.
+
 ### Fold a long page
 
 In rendered Markdown, you can fold sections away as in vim:

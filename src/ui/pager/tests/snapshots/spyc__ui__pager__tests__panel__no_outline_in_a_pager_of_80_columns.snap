@@ -1,0 +1,24 @@
+---
+source: src/ui/pager/tests/panel.rs
+expression: "picture(&page(80), (80, 20))"
+---
+┌  guide.md   (23 lines)  ─────────────────────────────────────────────────────┐
+│ 1 # The guide                                                                │
+│ 2                                                                            │
+│ 3 What this is about, in one line.                                           │
+│ 4                                                                            │
+│ 5 ## Before you start                                                        │
+│ 6                                                                            │
+│ 7 Have these at hand.                                                        │
+│ 8                                                                            │
+│ 9 ### Tools you need and where they come from                                │
+│10                                                                            │
+│11 A few.                                                                     │
+│12                                                                            │
+│13 ###### As deep as it goes                                                  │
+│14                                                                            │
+│15 Deep.                                                                      │
+│16                                                                            │
+│17 ## Café 漢 字  and `code`                                                    │
+│18                                                                            │
+└───────────────────────────────────────────────────────────────────────  Top  ┘

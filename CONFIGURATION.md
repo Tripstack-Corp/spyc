@@ -135,6 +135,8 @@ include_pager_title = true     # what you copy in the pager starts with a line t
 [pager]
 tab_width = 4                  # how wide a tab is in diffs and output (1 or more); in a file it is 8
 scrollback_line_numbers = false # `^a v` starts with line numbers (`l` turns them on or off)
+outline = true                 # a Markdown file's headings are listed beside it (`O` turns that on or off)
+outline_width = 30             # how wide that list is, in percent of the pager (5 to 60)
 
 [markdown]
 open_as_rendered = true        # show Markdown formatted (`m` shows the source)
@@ -331,6 +333,12 @@ split at its spaces and no shell runs it, so put a pipe or a redirection in a sc
 spyc can tell you when an agent needs you, fails or finishes, by a desktop notification, your
 terminal's bell or a pulsing border. See [notifications](docs/config/notifications.md) for the
 settings and some recipes.
+
+## The pager — `[pager]`
+
+A Markdown file opens with its headings listed at the right, in a pager at least 100 columns
+wide. See [the pager's settings](docs/config/pager.md) to open it without that list or to make the
+list wider, and for tabs and line numbers.
 
 ## Diff — `[diff]`
 

@@ -24,6 +24,8 @@ pub const DEFAULT_TEMPLATE: &str = include_str!("default.spycrc.toml");
 
 mod agent_hud;
 pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+mod pager;
+pub use pager::PagerConfig;
 mod ui;
 pub use ui::{MenuHints, UiConfig};
 
@@ -459,28 +461,6 @@ struct FileYank {
     include_pager_title: Option<bool>,
 }
 
-/// Pager / viewer knobs.
-#[derive(Debug, Clone)]
-pub struct PagerConfig {
-    /// How many columns a tab character expands to in the pager (and
-    /// the `^a v` scrollback). Default 4. `w` reveals each expanded tab
-    /// with a `→` marker; with `w` off the tab is plain indentation.
-    /// Clamped to at least 1 on load (a 0-width tab would vanish).
-    pub tab_width: usize,
-    /// Whether the `^a v` scrollback opens with line numbers. Default off;
-    /// `l` still toggles it once open.
-    pub scrollback_line_numbers: bool,
-}
-
-impl Default for PagerConfig {
-    fn default() -> Self {
-        Self {
-            tab_width: 4,
-            scrollback_line_numbers: false,
-        }
-    }
-}
-
 /// `[mouse] pane_scroll_view` — what a wheel tick does the first time it hits an
 /// agent pane whose own scrollback view (today: codex's `^T`) isn't open yet.
 ///
@@ -543,16 +523,6 @@ impl Default for MouseConfig {
             invert_scroll: false,
         }
     }
-}
-
-/// On-disk shape of `[pager]`. `Option` for the same "didn't set"
-/// distinguishability as the other tables.
-#[derive(Debug, Default, Deserialize)]
-struct FilePager {
-    #[serde(default)]
-    tab_width: Option<usize>,
-    #[serde(default)]
-    scrollback_line_numbers: Option<bool>,
 }
 
 /// `[mouse]` as parsed from the file — every field optional so an absent key
@@ -936,7 +906,7 @@ struct FileConfig {
     layout: FileLayout,
     pane: FilePane,
     yank: FileYank,
-    pager: FilePager,
+    pager: pager::FilePager,
     mouse: FileMouse,
     ui: ui::FileUi,
     markdown: FileMarkdown,
@@ -1322,6 +1292,22 @@ mod tests {
         std::fs::write(&path, "[pager]\ntab_width = 0\n").unwrap();
         let cfg = Config::load_from(&[Some(&path)]).unwrap();
         assert_eq!(cfg.pager.tab_width, 1, "a 0-width tab would vanish");
+    }
+
+    #[test]
+    fn the_outline_starts_open_and_its_width_stays_within_bounds() {
+        let by_default = Config::default().pager;
+        assert!(by_default.outline);
+        assert_eq!(by_default.outline_width, 30);
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("rc.toml");
+        for (width, kept) in [(15, 15), (0, 5), (100, 60)] {
+            let text = format!("[pager]\noutline = false\noutline_width = {width}\n");
+            std::fs::write(&path, text).unwrap();
+            let cfg = Config::load_from(&[Some(&path)]).unwrap();
+            assert!(!cfg.pager.outline);
+            assert_eq!(cfg.pager.outline_width, kept);
+        }
     }
 
     #[test]

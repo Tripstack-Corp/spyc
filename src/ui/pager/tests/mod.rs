@@ -14,6 +14,8 @@ mod below;
 mod fold_search;
 mod hidden;
 mod hits;
+mod outline_cost;
+mod panel;
 mod scroll_cost;
 mod selection;
 mod selection_render;
@@ -920,13 +922,14 @@ fn outline_of(src: &str) -> PagerView {
     let mut v = PagerView::new_styled("doc.md", doc.lines.clone());
     v.markdown_rendered = true;
     v.alt_lines = Some(Vec::new());
-    v.md_fold = Some(Box::new(outline::MarkdownFold {
-        lines: doc.lines,
-        headings: doc.headings,
-        mermaid_blocks: doc.mermaid_blocks,
-        folded: std::collections::BTreeSet::new(),
-        marker: Style::default(),
-    }));
+    v.md_fold = Some(Box::new(outline::MarkdownFold::new(
+        doc.lines,
+        doc.headings,
+        doc.mermaid_blocks,
+        Style::default(),
+        src.into(),
+        60,
+    )));
     v.last_viewport_h.set(OUTLINE_VIEWPORT);
     // `scroll_max` is wrap-aware, so a body width of 0 makes every line wrap
     // into nothing and pins the scroll ceiling at 0. Wide enough here that
@@ -1055,6 +1058,23 @@ fn a_short_page_with_front_matter_opens_again_after_folding_all() {
 
     assert!(v.toggle_fold(TALL));
     assert!(!body_lines(&v).iter().any(|l| l == "alpha"), "One folds");
+    assert!(v.toggle_fold(TALL));
+    assert_eq!(body_lines(&v), original, "and opens");
+}
+
+/// On such a page `za` takes the section gone to in the outline, not the first.
+#[test]
+fn on_a_page_that_all_fits_za_takes_the_section_gone_to() {
+    const TALL: u16 = 40;
+    let mut v = outline_of("---\nname: x\n---\n\n# One\n\nalpha\n\n## Two\n\nbeta\n");
+    v.last_viewport_h.set(TALL);
+    let original = body_lines(&v);
+    v.move_in_outline(1);
+    v.move_in_outline(1);
+    assert!(v.toggle_fold(TALL));
+    let lines = body_lines(&v);
+    assert!(lines.iter().any(|l| l == "alpha"), "One stays: {lines:?}");
+    assert!(!lines.iter().any(|l| l == "beta"), "Two folds: {lines:?}");
     assert!(v.toggle_fold(TALL));
     assert_eq!(body_lines(&v), original, "and opens");
 }

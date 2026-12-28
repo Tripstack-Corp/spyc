@@ -152,6 +152,7 @@ impl PagerView {
             return false;
         };
         self.inside = None;
+        self.give_outline_the_keys(false);
         let old_scroll = self.scroll;
         let old_total = self.lines.len();
         let new_total = alt.len();
@@ -666,6 +667,11 @@ impl PagerView {
     /// of its chunk, hiding the match. Symptom: `/show` then `n n n`
     /// in the help pager left the view stuck at the bottom.
     fn scroll_to_match(&mut self, hit: Hit, viewport_height: u16) {
+        self.put_in_view(hit, viewport_height);
+        self.now_reading(self.section_of(hit.line));
+    }
+
+    fn put_in_view(&mut self, hit: Hit, viewport_height: u16) {
         let line_idx = hit.line;
         let rows = usize::from(viewport_height) / 3;
         let byte = self.first_byte_of(hit);
@@ -693,6 +699,41 @@ impl PagerView {
         if let Some(place) = self.place_if_below_the_screen(line_idx, rows, viewport_height) {
             self.put_on_top(place);
             self.clamp_scroll(viewport_height);
+        }
+    }
+
+    /// The line of the hit `n` was last on.
+    #[cfg(test)]
+    pub fn current_hit_line(&self) -> Option<usize> {
+        match &self.search {
+            Search::Active {
+                matches, cursor, ..
+            } => matches.get(*cursor).map(|hit| hit.line),
+            _ => None,
+        }
+    }
+
+    /// Which hit the search is on, and of how many.
+    pub(super) const fn current_hit(&self) -> Option<(usize, usize)> {
+        match &self.search {
+            Search::Active {
+                matches, cursor, ..
+            } => Some((*cursor, matches.len())),
+            _ => None,
+        }
+    }
+
+    /// Put the search back on `hit` of the same text wrapped anew. A wrap that
+    /// broke or joined one leaves another count, and the search where
+    /// [`Self::find_matches_again`] put it.
+    pub(super) const fn stay_on_hit(&mut self, hit: Option<(usize, usize)>) {
+        if let Search::Active {
+            matches, cursor, ..
+        } = &mut self.search
+            && let Some((on, of)) = hit
+            && matches.len() == of
+        {
+            *cursor = on;
         }
     }
 

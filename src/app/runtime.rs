@@ -62,6 +62,9 @@ pub(super) struct ProjectRuntime {
     /// The large files being read for this project's pagers
     /// (`pager_handler::loading`), drained as `pager_stream` is.
     pub(super) file_loads: Vec<super::pager_handler::FileLoad>,
+    /// Where a markdown page of this project laid out for another width lands
+    /// (`settle_outlines`).
+    pub(super) laid_out: Landing<super::pager_handler::LaidOut>,
     /// The lower-pane stream (agent transcript), drained into this project's
     /// `scroll_pager`. Kept in its own slot so starting a grep or git view
     /// does not kill a transcript still loading. Stashed / restored alongside

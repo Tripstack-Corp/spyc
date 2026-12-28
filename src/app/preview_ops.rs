@@ -31,6 +31,7 @@ pub struct PreviewReloadReq {
     pub theme: crate::ui::theme::Theme,
     pub open_as_rendered: bool,
     pub wrap_width: u16,
+    pub outline: crate::ui::pager::panel::Look,
 }
 
 /// Worker result, applied by [`App::apply_preview_reloads`]. Carries the source
@@ -51,8 +52,10 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
         theme,
         open_as_rendered,
         wrap_width,
+        outline,
     } = req;
-    match pager_handler::build_pager_view(&path, &theme, open_as_rendered, Some(wrap_width)) {
+    let width = Some(wrap_width);
+    match pager_handler::build_pager_view_beside(&path, &theme, open_as_rendered, width, outline) {
         Ok(mut view) => {
             // The preview always rides the right column without a history entry;
             // stamp those here so the apply can install the view verbatim.
@@ -95,6 +98,7 @@ impl App {
             theme: self.view.theme.clone(),
             open_as_rendered: self.state.active_project().config.markdown.open_as_rendered,
             wrap_width: self.right_preview_body_width(),
+            outline: self.outline_look(),
         };
         let results = self
             .runtime

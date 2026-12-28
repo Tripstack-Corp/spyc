@@ -360,6 +360,7 @@ impl App {
         }
         self.prepare_claimers();
         self.prepare_panes(&layout);
+        self.show_outlines_as_asked();
         layout
     }
 

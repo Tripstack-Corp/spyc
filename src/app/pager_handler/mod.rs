@@ -56,14 +56,17 @@ mod image;
 mod loading;
 mod modes;
 mod motion;
+mod outline;
 mod pager_action;
 mod pickers;
+mod pointer;
 
-pub(super) use file_view::build_pager_view;
 use file_view::build_pager_view_on;
+pub(super) use file_view::{build_pager_view, build_pager_view_beside};
 pub(super) use loading::FileLoad;
 #[cfg(test)]
 pub(super) use loading::with_limits;
+pub(super) use outline::{LaidOut, OutlineByHand};
 pub(super) use pager_action::{PagerAction, pager_menu};
 
 /// Which pager slot currently owns input. Decided once by
@@ -169,6 +172,9 @@ impl App {
         if let Some(r) = self.handle_pager_visual(key, viewport) {
             return r;
         }
+        if let Some(r) = self.handle_pager_outline(key) {
+            return r;
+        }
         if let Some(r) = self.refuse_editing_read_only_member(key) {
             return r;
         }
@@ -252,7 +258,10 @@ impl App {
         let Some(view) = self.active_pager_ref().filter(|v| v.let_go.is_none()) else {
             return;
         };
-        let (key, line) = (view.position_key.clone(), view.reading_line() as u64);
+        let (key, line) = (
+            view.position_key.clone(),
+            view.reading_line_as_opened() as u64,
+        );
         let Some(path) = view.source_path.clone() else {
             return;
         };
@@ -529,98 +538,6 @@ impl App {
         }
     }
 
-    /// Which pager, if any, is painted under `(col, row)`.
-    ///
-    /// **This is what gives an open pager priority over the layout region beneath
-    /// it.** `region_at` answers from `compute_layout` geometry, but a pager is
-    /// drawn *over* that geometry: an `Overlay` renders into `frame.area()` and a
-    /// `^a v` scrollback renders into the pane's own rect. Since `region_at` tests
-    /// `layout.pane` first, both used to resolve as `Region::Pane` — so the wheel
-    /// scrolled the agent *behind* a full-screen pager, and a click was forwarded
-    /// to it (which is what made claude start its own selection under the pager).
-    ///
-    /// Answered from each pager's `last_content_area`, the rect the renderer
-    /// actually drew it into — the same source of truth `PagerView::hit_test` uses,
-    /// so "which pager did I click" and "which character did I click" can't
-    /// disagree. Content rect, not the whole box: a press on the border or the
-    /// title starts no selection.
-    ///
-    /// Checked in paint order (topmost first). A slot holding a pager that is not
-    /// currently drawn would carry a stale rect; in practice a pager is `take`n out
-    /// of its slot when it stops being drawn (closed, stashed on tab switch, split
-    /// closed), so an occupied slot is a drawn slot.
-    pub(super) fn pager_slot_at(&self, col: u16, row: u16) -> Option<PagerSlot> {
-        let covers = |v: &PagerView| {
-            let a = v.last_content_area.get();
-            a.width > 0
-                && a.height > 0
-                && col >= a.x
-                && row >= a.y
-                && col < a.x.saturating_add(a.width)
-                && row < a.y.saturating_add(a.height)
-        };
-        // A full-frame modal paints last, so it wins wherever it covers.
-        if let Some(v) = self.view.project().pager.as_ref()
-            && matches!(v.mount, crate::ui::pager::Mount::Overlay)
-            && covers(v)
-        {
-            return Some(PagerSlot::Modal);
-        }
-        if let Some(v) = self
-            .view
-            .project()
-            .scroll_pager
-            .as_ref()
-            .filter(|v| covers(v))
-        {
-            let _ = v;
-            return Some(PagerSlot::Scrollback);
-        }
-        if let Some(v) = self
-            .view
-            .project()
-            .pager_right
-            .as_ref()
-            .or(self.view.project().right_pager.as_ref())
-            .filter(|v| covers(v))
-        {
-            let _ = v;
-            return Some(PagerSlot::Right);
-        }
-        if let Some(v) = self.view.project().pager.as_ref().filter(|v| covers(v)) {
-            let _ = v;
-            return Some(PagerSlot::Top);
-        }
-        None
-    }
-
-    /// Scroll the pager in `slot` by `delta` lines. Targets the slot the pointer is
-    /// over, not the focused one, so the wheel scrolls what you are looking at.
-    pub(super) fn scroll_pager_in_slot(&mut self, slot: PagerSlot, delta: i32) {
-        let viewport = self.pager_viewport();
-        // A wheel-down that can't move in a `^a v` scrollback exits it, the same as
-        // the keyboard's `j` — see `exit_scrollback_past_the_end`. Decided against
-        // THIS slot rather than the focused pager: the wheel follows the pointer, so
-        // the view under it is the one that gets to close.
-        let exit_scrollback = self.pager_in_slot_mut(slot).is_some_and(|view| {
-            // It has yet to go to the place to scroll from.
-            if view.holds_keys() {
-                return false;
-            }
-            // Prefer the height the renderer recorded for THIS pager; `pager_viewport`
-            // reports the focused one, which is a different box when the pointer is
-            // over the other column.
-            let h = view.last_viewport_h.get();
-            let h = if h >= 2 { h } else { viewport };
-            let is_scrollback = view.pane_scroll;
-            let moved = motion::scrolled_down(view, delta, h);
-            is_scrollback && delta > 0 && !moved
-        });
-        if exit_scrollback {
-            self.close_pane_scroll_pager();
-        }
-    }
-
     /// Decide which pager slot owns input — the single source of truth shared by
     /// [`Self::active_pager_ref`] and the `active_pager_mut!` macro. A flat
     /// priority ladder: a full-frame modal first, then the focused region (right
@@ -762,9 +679,9 @@ impl App {
         // With a vertical split open, `D`'s pager renders inside the focused
         // column (the carve scopes `top_unit` to it), so wrap to that column's
         // width — not the full terminal, or the markdown overflows the narrow
-        // column. (`None` = full width, used when there's no split.)
+        // column.
+        let (term_w, _) = self.view.term_size;
         let wrap = self.state.active_project().vsplit.and_then(|v| {
-            let (term_w, _) = self.view.term_size;
             super::vsplit::vsplit_column_widths(term_w, v.width_pct).map(
                 |(left_w, right_w)| match v.focus {
                     state::Side::Left => left_w,
@@ -775,7 +692,7 @@ impl App {
         // Regular file → built + mounted inline (no thread/flicker); a special
         // file → read off-thread so a blocking device can't freeze the input
         // thread.
-        self.plan_pager_open(path, wrap, PagerDest::TopPane)
+        self.plan_pager_open(path, wrap.or(Some(term_w)), PagerDest::TopPane)
     }
 
     /// Load a one-shot preview of the file under the cursor into the right
@@ -888,7 +805,10 @@ impl App {
                 view.file = Stamp::of(&file);
                 view
             }
-            _ => build_pager_view_on(path, &self.view.theme, other_side, wrap_width)?,
+            _ => {
+                let outline = self.outline_look();
+                build_pager_view_on(path, &self.view.theme, other_side, wrap_width, outline)?
+            }
         };
         view.tab_width = self.state.active_project().config.pager.tab_width;
         Ok(view)

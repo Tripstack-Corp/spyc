@@ -659,6 +659,9 @@ pub struct ViewState {
     /// the view in front, and every scrollback mounted after takes it, so a
     /// reload (`r`, `t`) keeps the choice. Session-scoped, defaults to shown.
     pub(super) transcript_show_times: bool,
+    /// Whether pagers show their outline and how wide, where the user said so:
+    /// for every pager until spyc quits.
+    pub(super) outline_by_hand: super::pager_handler::OutlineByHand,
     /// The scrollback source the user flipped to with `T`, and the pane tab id it
     /// was flipped on — ids are stable and never reused, so another tab's `^a v`
     /// can't inherit this choice. Outlives a re-open (`r` reloads the flipped
@@ -827,6 +830,7 @@ impl ViewState {
             pane_view_sent: None,
             transcript_show_tool_calls: true,
             transcript_show_times: true,
+            outline_by_hand: super::pager_handler::OutlineByHand::default(),
             term_size: crossterm::terminal::size().unwrap_or((80, 24)),
         }
     }

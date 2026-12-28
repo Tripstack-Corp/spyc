@@ -80,6 +80,7 @@ impl PagerView {
             display_only: super::DisplayOnly::default(),
             md_fold: None,
             md_kept: Vec::new(),
+            outline: super::panel::Panel::default(),
         }
     }
 
@@ -349,6 +350,12 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("zM", "collapse every section"),
             ("zR", "expand everything"),
             ("[[  ]]", "previous / next heading"),
+            ("O", "show / hide the outline beside the text"),
+            (
+                "Tab",
+                "to the outline and back (j/k move, Enter reads there)",
+            ),
+            ("<  >", "outline narrower / wider (or drag its edge)"),
         ],
     ),
     (

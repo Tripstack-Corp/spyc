@@ -108,9 +108,10 @@ static PANE: [ViewKey; 7] = [
     act(&["^a Space ?"], Action::Help, "help"),
 ];
 
-static PAGER: [ViewKey; 4] = [
+static PAGER: [ViewKey; 5] = [
     own(&["/"], "search forward", "search"),
     own(&["y"], "copy the source to the clipboard", "copy"),
+    own(&["O"], "show / hide the outline beside the text", "outline"),
     own(&["q"], "close the pager", "close"),
     own(&["H"], "the pager's own keys", "keys"),
 ];

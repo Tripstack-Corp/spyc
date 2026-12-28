@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     AgentHudKnown, AgentHudMode, Config, FileClipboard, FileConfig, FileMouse, FileNotify,
-    FilePager, FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, dsl, home_dir,
+    FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, dsl, home_dir,
 };
 
 /// Trust level of a config file. A `Project` (`<cwd>/.spycrc.toml`) file is
@@ -305,12 +305,18 @@ impl Config {
 
     /// `[pager]`, per field. `tab_width` is clamped to at least 1 so a 0 in
     /// the config can't make tabs render as zero-width (invisible).
-    fn merge_pager(&mut self, file: &FilePager) {
+    fn merge_pager(&mut self, file: &super::pager::FilePager) {
         if let Some(w) = file.tab_width {
             self.pager.tab_width = w.max(1);
         }
         if let Some(b) = file.scrollback_line_numbers {
             self.pager.scrollback_line_numbers = b;
+        }
+        if let Some(b) = file.outline {
+            self.pager.outline = b;
+        }
+        if let Some(w) = file.outline_width {
+            self.pager.outline_width = w.clamp(5, 60);
         }
     }
 

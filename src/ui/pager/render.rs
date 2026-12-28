@@ -17,7 +17,7 @@ use crate::ui::{display_width, hidden};
 
 use super::scroll_search::Shown;
 use super::tabs::{column, once_drawn, whole};
-use super::{PagerView, VisualKind};
+use super::{PagerView, VisualKind, panel};
 
 use super::layout::{
     COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
@@ -57,7 +57,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
         } else {
             inner_area.width.saturating_sub(2)
         };
-        record_body_width(view, content_w);
+        let panel_w = view.panel_width(content_w).unwrap_or(0);
+        record_body_width(view, content_w - panel_w);
     }
     // Flash is teal + BOLD against the amber title so help notices
     // (e.g. "truncated at 5000 lines · press p for full file in
@@ -131,6 +132,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     } else {
         (body_area, None)
     };
+
+    let (content_area, panel_area) = view.part_for_the_outline(content_area);
+    if let Some(area) = panel_area {
+        panel::render(frame, area, view, theme);
+    }
 
     // Cache the viewport height the renderer is using *now* so the
     // tick-loop streaming-capture path can call scroll_to_bottom_auto

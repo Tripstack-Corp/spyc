@@ -22,6 +22,7 @@ use crate::fs::WakingSender;
 use crate::fs::file_parts::{FileParts, Stamp};
 use crate::ui::pager::PagerView;
 use crate::ui::pager::below::OtherSide;
+use crate::ui::pager::panel::Look;
 use crate::ui::plain_line;
 use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
@@ -91,6 +92,8 @@ pub(super) struct Request {
     pub other_side: bool,
     /// The columns markdown is wrapped to.
     pub width: u16,
+    /// The outline that is to be beside it, which takes some of them.
+    pub outline: Look,
     pub limits: Limits,
 }
 
@@ -380,7 +383,12 @@ fn lay_out(
             fold: None,
         })
     } else if crate::ui::markdown::is_markdown_path(&request.path) {
-        Some(markdown_side(text, &request.theme, request.width))
+        Some(markdown_side(
+            text,
+            &request.theme,
+            request.width,
+            request.outline,
+        ))
     } else {
         None
     };
@@ -522,6 +530,7 @@ impl App {
             other_side,
             width: wrap_width
                 .unwrap_or_else(|| crate::ui::pager::centered_body_width(self.view.term_size.0)),
+            outline: self.outline_look(),
             limits: Limits::current(),
         };
         let (tx, pieces) = std::sync::mpsc::channel();
@@ -643,6 +652,7 @@ mod tests {
             theme: Theme::default(),
             other_side,
             width: 80,
+            outline: Look::default(),
             limits,
         };
         let send = &mut |piece| {

@@ -310,6 +310,20 @@ In a formatted Markdown file (`m` changes to it from the source):
 | `zM` | Fold every section |
 | `zR` | Unfold everything |
 | `[[` / `]]` | Previous / next heading |
+| `O` | Show or hide the outline, the list of headings beside the text, in every pager until you quit spyc |
+| `Tab` | Move the keyboard to the outline, or back to the text |
+| `<` / `>` | Make the outline narrower / wider, as dragging its edge does |
+
+While the keyboard is in the outline:
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` (`↓` / `↑`) | Next / previous heading. The text follows at once |
+| `g` / `G` (`Home` / `End`) | First / last heading |
+| `Enter` | Read there: what hides it unfolds, and the keyboard is back in the text |
+| `Esc` / `q` | Close the pager, as anywhere in it |
+
+Any other key does what it does in the text.
 
 A folded heading is marked `▸ N lines`. The smaller headings under it fold with it.
 
