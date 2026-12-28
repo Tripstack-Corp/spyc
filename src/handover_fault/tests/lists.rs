@@ -150,6 +150,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          connection (`jar::OwnLink::hand_over`), not `App::hand_over`",
     ),
     (
+        "src/mcp/parked.rs",
+        "await_answer",
+        "upgrade",
+        "`line` is the thread's `Weak<Line>` to its connection: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/jar/watch.rs",
         "told",
         "upgrade",
