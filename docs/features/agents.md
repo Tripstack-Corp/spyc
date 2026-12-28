@@ -232,9 +232,14 @@ a pane is never stranded.
   `:diff`'s view, with the same base rule); `paths` restricts to
   specific files or folders. Each is absolute or relative to `root`, or to the
   worktree's top with no `root`; `.` is that folder. A path outside the
-  repository, one that names nothing and a pattern such as `*.rs` are refused,
-  so an empty answer means that nothing changed. The read for reviewing your
-  own changes before committing.
+  repository, one that names nothing and a pattern such as `*.rs` are refused.
+  So is one in another worktree inside this one, as `.claude/worktrees/x` in
+  the main one, or in a submodule: the error gives the `root` to pass. An empty
+  answer means that there is no change the diff can show. It leaves out ignored
+  files, a new link to a folder, what is behind a link and what a submodule
+  hasn't committed, and doesn't look into another worktree inside a folder you
+  name. On a Mac, a name in another letter case than git has gives an empty
+  answer too. The read for reviewing your own changes before committing.
 
 **Working in another worktree (`root`):** every read/search/git tool
 above (`get_file_content`, `search_paths`, `search_content`,

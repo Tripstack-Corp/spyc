@@ -35,10 +35,17 @@ commits local `main` hasn't pulled. It can't be combined with `cached` or
 Narrow with `paths` when you care about specific files; it's cheaper and the
 output is easier to reason about than filtering a full diff yourself. Each path
 is absolute, or relative to the `root` you pass (to the worktree's top without
-one). They aren't patterns, and one that names nothing is an error.
+one), without the `a/` or `b/` of a diff's header. They aren't patterns, and one
+that names nothing is an error.
 
 `root` can be any folder of a worktree: all three tools answer for the whole
-worktree, with names by its top. An empty answer means that nothing changed.
+worktree, with names by its top.
+
+An empty diff means that there is no change it can show. It leaves out ignored
+files, a new link to a folder, what is behind a link and what a submodule hasn't
+committed. It also leaves out another worktree inside this one, as
+`.claude/worktrees/x` in the main one: pass that folder as `root`. A path in it,
+or in a submodule, is refused with the `root` to pass.
 
 ## When to shell out anyway
 

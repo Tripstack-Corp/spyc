@@ -1,6 +1,6 @@
 //! #2790: the git reads with a `root` below a repository's top, and `paths`
-//! that lead out of it or name nothing. An empty answer means that nothing
-//! changed, so a call that can't be answered says why instead.
+//! that lead out of it or name nothing. An empty answer reads as no change, so
+//! a call that can't be answered says why instead.
 
 use std::path::{Path, PathBuf};
 

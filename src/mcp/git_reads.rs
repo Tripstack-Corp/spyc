@@ -1,8 +1,11 @@
 //! What `git_status`, `git_log` and `git_diff` answer for a folder, and Lua's
 //! git reads with them: the repository the folder is in, whichever folder of
-//! it that is (#2790). An empty answer means that nothing changed, so a call
-//! that can't be answered gives its reason: a folder in no repository, a path
-//! outside it, or one that names nothing there.
+//! it that is (#2790). A call that can't be answered gives its reason, as an
+//! empty answer reads as no change: a folder in no repository, a path outside
+//! it or in another one inside it, or one that names nothing there. An empty
+//! diff still says nothing of what the diff's builder leaves out: an ignored
+//! file, a new link to a folder, what is behind a link and changes inside a
+//! submodule that aren't committed there.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -84,14 +87,8 @@ pub(super) fn git_diff(dir: &Path, args: &Value) -> Result<String, String> {
             )
         })?
     };
-    if let Some(path) = paths.iter().find(|path| !path.is_known(&top, &model)) {
-        return Err(format!(
-            "git_diff: `{}` in `paths` names nothing: {} isn't on disk, in the index or in HEAD. \
-             Write each path by {}, or whole; a pattern such as `*.rs` isn't read as one",
-            path.given,
-            top.join(&path.by_top).display(),
-            from.display()
-        ));
+    if let Some(why) = (paths.iter()).find_map(|path| path.refusal(&from, &top, &model)) {
+        return Err(why);
     }
     Ok(diff_model_to_unified(&model))
 }
@@ -108,18 +105,7 @@ impl Asked {
     /// Those `paths` names, one alone or a list, each written by `from` or
     /// whole.
     fn all(paths: &Value, from: &Path, top: &Path) -> Result<Vec<Self>, String> {
-        let wrong =
-            || "git_diff: `paths` is a list of paths, as `[\"src\", \"a.txt\"]`".to_string();
-        let given: Vec<&str> = match paths {
-            Value::Null => Vec::new(),
-            Value::String(path) => vec![path],
-            Value::Array(paths) => {
-                let each = paths.iter().map(Value::as_str);
-                each.collect::<Option<_>>().ok_or_else(wrong)?
-            }
-            _ => return Err(wrong()),
-        };
-        given
+        super::arguments::paths("git_diff", paths)?
             .into_iter()
             .map(|path| {
                 if path.is_empty() {
@@ -128,7 +114,7 @@ impl Asked {
                             .to_string(),
                     );
                 }
-                let by_top = by_top(path, from, top).ok_or_else(|| {
+                let by_top = by_top(&path, from, top).ok_or_else(|| {
                     format!(
                         "git_diff: `{path}` in `paths` is outside the repository at {}. \
                          Write a path inside it, or pass a folder of the other repository as `root`",
@@ -136,25 +122,97 @@ impl Asked {
                     )
                 })?;
                 Ok(Self {
-                    given: path.to_string(),
+                    given: path,
                     by_top,
                 })
             })
             .collect()
     }
 
-    /// Whether it names something, so that no change to it is an answer: a file
-    /// or folder there is, that the index or `HEAD` has, or that `diff` does.
-    /// A diff cut short may have held it.
-    fn is_known(&self, top: &Path, diff: &DiffModel) -> bool {
+    /// Why `diff`, that of the worktree at `top`, has no answer for it.
+    fn refusal(&self, from: &Path, top: &Path, diff: &DiffModel) -> Option<String> {
+        let given = &self.given;
+        if let Some(inside) = self.repository_inside(top, diff) {
+            return Some(format!(
+                "git_diff: `{given}` in `paths` is in another worktree or repository inside this one, \
+                 whose changes this diff leaves out. Pass `{}` as `root`, and each path by it or whole",
+                inside.display()
+            ));
+        }
+        if self.is_known(top, diff) {
+            return None;
+        }
+        let missing = format!(
+            "git_diff: `{given}` in `paths` names nothing: {} isn't on disk, in the index or in HEAD",
+            top.join(&self.by_top).display()
+        );
+        Some(match self.of_a_header(from, top, diff) {
+            Some(meant) => format!(
+                "{missing}. A diff's header names a file by the repository's top, after `a/` or `b/`: write `{meant}`"
+            ),
+            None => format!(
+                "{missing}. Write each path by {}, or whole; a pattern such as `*.rs` isn't read as one",
+                from.display()
+            ),
+        })
+    }
+
+    /// The top of the innermost repository or worktree it is in below `top`.
+    /// `None` for a submodule itself, whose commit is a change of `top`'s, as
+    /// is a folder that `diff` has.
+    fn repository_inside(&self, top: &Path, diff: &DiffModel) -> Option<PathBuf> {
+        let full = top.join(&self.by_top);
+        let inside = (full.ancestors())
+            .take_while(|at| *at != top && at.starts_with(top))
+            .find(|at| at.join(".git").exists())?;
+        let is_its_own = inside == full
+            && (self.is_in(diff) || crate::git::discovery::is_tracked(top, &self.by_top));
+        (!is_its_own).then(|| inside.to_path_buf())
+    }
+
+    /// What to write for a name copied from a diff's header, with its `a/` or
+    /// `b/` or without, if that is one there is.
+    fn of_a_header(&self, from: &Path, top: &Path, diff: &DiffModel) -> Option<String> {
+        let given = self.given.as_str();
+        [
+            Some(given),
+            given.strip_prefix("a/"),
+            given.strip_prefix("b/"),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|name| !name.is_empty() && !Path::new(name).is_absolute())
+        .find_map(|name| {
+            let meant = Self {
+                given: name.to_string(),
+                by_top: by_top(name, top, top)?,
+            };
+            let write = if from == top {
+                name.to_string()
+            } else {
+                top.join(&meant.by_top).display().to_string()
+            };
+            meant.is_known(top, diff).then_some(write)
+        })
+    }
+
+    /// Whether `diff` has a change of it or under it.
+    fn is_in(&self, diff: &DiffModel) -> bool {
         let one = std::slice::from_ref(&self.by_top);
         let in_diff = |path: &Option<String>| {
             path.as_deref()
                 .is_some_and(|path| crate::git::diff_model::path_selected(path, one))
         };
+        (diff.files.iter()).any(|f| in_diff(&f.old_path) || in_diff(&f.new_path))
+    }
+
+    /// Whether it names something, so that no change to it is an answer: a file
+    /// or folder there is, that the index or `HEAD` has, or that `diff` does.
+    /// A diff cut short may have held it.
+    fn is_known(&self, top: &Path, diff: &DiffModel) -> bool {
         std::fs::symlink_metadata(top.join(&self.by_top)).is_ok()
             || diff.truncated
-            || (diff.files.iter()).any(|f| in_diff(&f.old_path) || in_diff(&f.new_path))
+            || self.is_in(diff)
             || crate::git::discovery::is_tracked(top, &self.by_top)
     }
 }
