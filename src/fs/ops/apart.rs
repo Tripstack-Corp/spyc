@@ -486,7 +486,7 @@ fn removed(at: &Path, tried: io::Result<()>) -> Option<io::Result<()>> {
 /// Remove what a restore unpacked at `at`, if anything: a folder may have the mode
 /// already that keeps its owner from what is in it. exFAT lists an accent in another form
 /// than it was given and may not remove the file by that one, but renames it.
-fn remove_tree(at: &Path) -> io::Result<()> {
+pub fn remove_tree(at: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(at).is_ok_and(|there| there.is_dir()) {
         return remove_file(at);
     }

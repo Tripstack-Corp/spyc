@@ -355,7 +355,10 @@ impl Graveyard {
         // Usually one, by the name we tarred. One that can't be listed is an error, since
         // the entry and the temporary directory go next.
         let held = std::fs::read_dir(temp.path())?.map(|held| held.map(|held| held.path()));
-        to_trash(&held.collect::<std::io::Result<Vec<_>>>()?)
+        to_trash(&held.collect::<std::io::Result<Vec<_>>>()?).inspect_err(|_| {
+            // Its drop can't empty a folder that is closed to writing.
+            let _ = crate::fs::ops::remove_unpacked(temp.path());
+        })
     }
 
     /// FIFO cascade: while total bytes > `cap`, send the oldest
