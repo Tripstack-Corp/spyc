@@ -638,6 +638,7 @@ mod mcp;
 mod mcp_answers;
 mod mcp_bind;
 mod never_twice;
+mod no_agents_guard;
 mod no_colour;
 mod no_threads;
 mod outline_panel;
