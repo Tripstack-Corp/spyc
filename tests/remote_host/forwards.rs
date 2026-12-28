@@ -5,8 +5,9 @@
 use std::io::BufRead;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use std::process::Command;
 
-use spyc::remote::{ForwardRequest, ForwardSpec};
+use spyc::remote::{ForwardRequest, ForwardSpec, Link};
 
 use super::fork_lock::Fork;
 use super::{Far, NAME, connect_bounded, holds_this_build, with_config};
@@ -54,6 +55,31 @@ fn a_host_whose_ssh_config_forwards_ports_already_taken_is_readied() {
     );
 }
 
+/// Whether the master behind `link` holds the forward `spec`, an `-L` or a `-D`
+/// as `flag` says: it is asked to cancel it, and says when it has none such,
+/// though `ssh` ends well either way. The port itself can't tell, as any
+/// program may take a free one meanwhile.
+fn holds(link: &Link, flag: &str, spec: &str) -> bool {
+    let mut ask = Command::new(&link.program);
+    ask.args(["-F", "/dev/null", "-S"])
+        .arg(link.control.as_ref().expect("a link through a master"))
+        .args(["-O", "cancel", flag, spec, &link.alias]);
+    for (key, value) in &link.env {
+        match value {
+            Some(value) => ask.env(key, value),
+            None => ask.env_remove(key),
+        };
+    }
+    let answer = ask.fork_output().expect("run ssh -O cancel");
+    let said = String::from_utf8_lossy(&answer.stderr);
+    let has_none = said.contains("port not forwarded");
+    assert!(
+        has_none || (answer.status.success() && !said.contains("failed")),
+        "the master didn't say whether it holds {flag} {spec}: {said}"
+    );
+    !has_none
+}
+
 /// The same forwards on ports that are free: spyc's master holds none of
 /// them once the host is readied, so the user's own session still can.
 #[test]
@@ -71,13 +97,16 @@ fn a_host_whose_ssh_config_forwards_free_ports_leaves_them_free() {
     let ready =
         connect_bounded(&far).unwrap_or_else(|f| panic!("connect: {f}\n{}", far.host.said()));
     assert!(ready.pushed, "{ready:?}");
-    for port in [local, dynamic] {
-        let bound = TcpListener::bind(("127.0.0.1", port));
-        assert!(
-            bound.is_ok(),
-            "spyc's connection holds the user's forward on {port}: {bound:?}"
-        );
-    }
+    let (link, _) = far.hosts.connected(NAME).expect("the host readied");
+    let mut held = vec![
+        ("-L", format!("127.0.0.1:{local}:127.0.0.1:{sshd}")),
+        ("-D", format!("127.0.0.1:{dynamic}")),
+    ];
+    held.retain(|(flag, spec)| holds(&link, flag, spec));
+    assert!(
+        held.is_empty(),
+        "spyc's connection holds the user's forwards {held:?}"
+    );
 }
 
 /// A forward asked of the master through `Link::forward_command`, an `-L`

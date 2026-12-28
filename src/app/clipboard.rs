@@ -836,21 +836,15 @@ mod copy_tests {
         stub
     }
 
-    /// **A write that fails still reaches the user, after the fact** (#350), in
-    /// place of what they were told as it began.
+    /// Copy "hello" by a helper that is the shell script `body`, "yanked 1 line"
+    /// to be said of it, and give `then` the app.
     #[cfg(unix)]
-    #[test]
-    fn a_failed_write_flashes_its_reason() {
-        use std::os::unix::fs::PermissionsExt;
+    fn copying_by(body: &str, then: impl FnOnce(&mut App)) {
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
-            let stub = tmp.path().join("stub-fail.sh");
-            crate::fork_lock::write_file(&stub, "#!/bin/sh\ncat > /dev/null\nexit 3\n")
+            let stub = tmp.path().join("stub.sh");
+            crate::fork_lock::write_program(&stub, format!("#!/bin/sh\n{body}\n"))
                 .expect("write stub");
-            let mut perms = std::fs::metadata(&stub).unwrap().permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&stub, perms).unwrap();
-
             let mut app = App::test_app(tmp.path().to_path_buf());
             // A local session's yank: over SSH, `via = "auto"` writes OSC 52
             // and runs no helper, so nothing would land.
@@ -858,25 +852,50 @@ mod copy_tests {
             crate::clipboard::with_clipboard_override(&stub, || {
                 app.copy_and_say("hello".into(), "yanked 1 line".into(), SaidIn::Status);
                 assert_eq!(app.flash_text(), Some("copying to the clipboard\u{2026}"));
-
-                let deadline = Instant::now() + Duration::from_secs(20);
-                while Instant::now() < deadline {
-                    if app.apply_clipboard_writes() {
-                        let flash = app.flash_text().unwrap_or_default().to_string();
-                        // It had read all of it, a moment before it failed.
-                        if flash == "yanked 1 line" {
-                            continue;
-                        }
-                        assert!(
-                            flash.contains("clipboard:") && flash.contains("exited"),
-                            "the failure must be said, got {flash:?}"
-                        );
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                panic!("a failed clipboard write never surfaced");
+                then(&mut app);
             });
+        });
+    }
+
+    /// What the next thing to land says.
+    #[cfg(unix)]
+    fn said_next(app: &mut App) -> String {
+        crate::patience::until("the copy to be told of", Duration::from_millis(10), || {
+            app.apply_clipboard_writes()
+        });
+        app.flash_text().unwrap_or_default().to_string()
+    }
+
+    #[cfg(unix)]
+    fn says_why(said: &str) {
+        assert!(
+            said.contains("clipboard:") && said.contains("exited"),
+            "the failure must be said, got {said:?}"
+        );
+    }
+
+    /// **A write that fails still reaches the user, after the fact** (#350), in
+    /// place of what they were told as it began. The helper reads none of the
+    /// text, so it is never said to have it.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_flashes_its_reason() {
+        copying_by("exit 3", |app| says_why(&said_next(app)));
+    }
+
+    /// A helper that has read all may be one that stays to serve the text, so
+    /// the user is told "yanked"; if it fails after all, however late, they are
+    /// told that too.
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_after_the_text_was_read_is_said_when_it_comes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fails = dir.path().join("fails");
+        let held = crate::test_programs::held_until(&fails);
+        copying_by(&format!("cat > /dev/null\n{held}\nexit 3"), |app| {
+            assert_eq!(said_next(app), "yanked 1 line");
+            std::fs::write(&fails, "").expect("let the helper fail");
+            says_why(&said_next(app));
         });
     }
 
