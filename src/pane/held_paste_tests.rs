@@ -759,3 +759,34 @@ fn lines_for_a_shell_on_another_host_never_go_to_what_it_runs() {
     tab.runs(JOB, &format!("{ON}editing"));
     assert!(tab.pane.lines_held().is_some(), "sent to the editor");
 }
+
+/// An editor there that has gone before its shell is seen again let nothing into
+/// what that runs next.
+#[test]
+fn an_editor_out_of_sight_on_another_host_lets_nothing_in() {
+    let mut tab = Tab::far("bash");
+    tab.runs(JOB, &format!("{ON}editing"));
+    assert!(!tab.holds(), "the editor asked");
+    tab.runs(LATER, "reading");
+    assert!(tab.holds(), "to what came after it");
+}
+
+/// A long line for the shell there waits while what that runs is in front, which
+/// has its own at once.
+#[test]
+fn a_long_line_on_another_host_waits_for_the_shell_it_was_pasted_at() {
+    use super::send::Held;
+    let mut tab = Tab::far("bash");
+    tab.prints(&format!("{ON}bash$ "));
+    let long = "x".repeat(5000);
+    let for_the_shell = Held::Paste(long.clone(), tab.pane.pasted_at());
+    tab.runs(JOB, "reading");
+    let for_the_job = Held::Paste(long, tab.pane.pasted_at());
+    for (front, waits) in [(JOB, true), (SHELL, false)] {
+        tab.fronts(front);
+        tab.pane.look_at_the_line(Some(&for_the_shell));
+        let line = |held| tab.pane.waits_for_the_line(held);
+        assert_eq!(line(&for_the_shell), waits, "{front} in front");
+        assert!(!line(&for_the_job), "{front} in front");
+    }
+}
