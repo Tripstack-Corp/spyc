@@ -50,6 +50,7 @@ pub(super) fn up_with(on: &mut Loop, ahead: &str, late: bool) {
     slow.until_held();
     match ahead {
         "^a" => on.ctrl('a'),
+        "^s" => on.ctrl('s'),
         keys => on.keys(keys),
     }
     slow.let_go();

@@ -41,6 +41,13 @@ fn in_view(on: &mut Loop, view: View) -> PathBuf {
     to
 }
 
+/// `key` comes in, and nothing of what it asks for is done: that is given back. What a worker
+/// would take away shows here, however late that worker would be.
+fn asked_by(on: &mut Loop, key: KeyEvent) -> Vec<Effect> {
+    on.app.runtime.inputs_handled += 1;
+    on.app.handle_key(key).unwrap()
+}
+
 /// Each key a terminal sends, bare and with `Ctrl`.
 fn every_key() -> Vec<KeyEvent> {
     let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
@@ -71,10 +78,18 @@ fn every_key() -> Vec<KeyEvent> {
     keys
 }
 
+/// The keys that open a prompt of the list's, beside `:`, `/` and `=`.
+const OPEN_A_PROMPT: &str = "!;cMJFT+O";
+
 /// Whether `key` begins something longer in `view`: a prompt, a chord for elsewhere, or the
-/// way out. `Space` tags in the inventory.
+/// way out. `Space` tags in the inventory, and the graveyard opens none of the prompts.
 fn begins_more(key: KeyEvent, view: View) -> bool {
     match key.code {
+        // It picks rows of the list.
+        KeyCode::Char('T') => view == View::Dir,
+        KeyCode::Char(c) if OPEN_A_PROMPT.contains(c) => {
+            key.modifiers.is_empty() && view != View::Graveyard
+        }
         KeyCode::Char(':' | '/' | '=') => key.modifiers.is_empty(),
         KeyCode::Char('a' | 'w' | 'd') => key.modifiers == KeyModifiers::CONTROL,
         KeyCode::Char(' ') => view != View::Inventory,
@@ -90,11 +105,7 @@ fn only_an_answer_in(view: View) {
         raise(on, &to);
         answer(on, KeyCode::Char('n'));
         assert_eq!(on.said(), "nothing copied");
-        let has = |on: &Loop| {
-            let buried = Graveyard::load().entries.len();
-            (on.app.state.inventory.len(), buried)
-        };
-        let (after_a_no, had) = (drawn(&mut on.app), has(on));
+        let after_a_no = drawn(&mut on.app);
         let is_yes = |key: &KeyEvent| {
             key.modifiers.is_empty() && matches!(key.code, KeyCode::Char('y' | 'Y'))
         };
@@ -106,16 +117,40 @@ fn only_an_answer_in(view: View) {
             raise(on, &to);
             seen(on);
             while a_wait_ends(on) {}
-            on.send(Event::Key(key));
+            let asks = asked_by(on, key);
+            assert!(asks.is_empty(), "{view:?}, {key:?}: {asks:?}");
             assert_eq!(question(on), None, "{view:?}, {key:?}");
             assert_eq!(on.said(), "nothing copied", "{view:?}, {key:?}");
             assert_eq!(drawn(&mut on.app), after_a_no, "{view:?}, {key:?}");
-            assert_eq!(has(on), had, "{view:?}, {key:?}");
             assert!(!on.app.state.resolver.is_pending(), "{view:?}, {key:?}");
             tried += 1;
         }
-        assert!(tried > 130, "only {tried} keys");
+        assert!(tried >= 130, "only {tried} keys");
     });
+}
+
+/// Someone who has read the question goes for a shell command or another place: what they type
+/// is the prompt's, and no `z` or `p` of it is a key of the list's.
+#[test]
+fn a_prompt_opened_at_a_question_that_was_read_takes_what_follows() {
+    let mut wrong = Vec::new();
+    for view in [View::Dir, View::Inventory] {
+        for key in OPEN_A_PROMPT.chars() {
+            if !begins_more(KeyCode::Char(key).into(), view) {
+                continue;
+            }
+            with_loop(|on| {
+                let to = in_view(on, view);
+                raise(on, &to);
+                answer(on, KeyCode::Char(key));
+                on.keys("zpx");
+                if !drawn(&mut on.app).contains("zpx") {
+                    wrong.push((view, key));
+                }
+            });
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 #[test]
@@ -149,16 +184,15 @@ fn a_key_typed_on_takes_nothing_away() {
                 raise(on, &to);
                 seen(on);
                 let had = all_in(&on.here);
-                on.press(KeyCode::Char(key));
+                let asks = asked_by(on, KeyCode::Char(key).into());
                 let half_purged = on.app.view.graveyard_pending_d.is_some();
                 let stays = question(on).is_none()
                     && on.said() == "nothing copied"
                     && !half_purged
-                    && on.app.state.inventory.len() == 1
-                    && Graveyard::load().entries.len() == 1
+                    && asks.is_empty()
                     && all_in(&on.here) == had;
                 if !stays {
-                    does_more.push((view, key, on.said().to_owned()));
+                    does_more.push((view, key, on.said().to_owned(), asks));
                 }
             });
         }
@@ -191,6 +225,68 @@ fn a_removal_half_typed_is_not_for_the_picks_put_back() {
             assert_eq!(on.said(), "nothing copied", "late: {late}");
         });
     }
+}
+
+/// The same with the whole `dd` typed at the question: its first `d` is only a no, so the
+/// second begins another. `3dd` never goes by picks, so it asks as in the list.
+#[test]
+fn a_removal_typed_on_is_not_for_the_picks_put_back() {
+    for (typed, asks) in [("dd", false), ("3dd", true)] {
+        with_loop(|on| {
+            two_of_one_name(on);
+            on.keys("t");
+            let slow = ReadWatch::holding(&on.here.join("notes"));
+            on.keys("c../to\n");
+            slow.until_held();
+            let z = on.here.join("z.txt");
+            on.on(&z);
+            slow.let_go();
+            counted(on);
+            seen(on);
+            assert_eq!(on.app.state.cur().picks.iter().count(), 1, "premise");
+            on.keys(typed);
+            let expected = asks.then_some([z]);
+            assert_eq!(on.asked_to_delete(), expected.as_ref().map(|of| &of[..]));
+        });
+    }
+}
+
+/// `ma` over a mark that is set, with the question between the two keys.
+#[test]
+fn a_mark_half_typed_replaces_none() {
+    with_loop(|on| {
+        let there = on.sub.clone();
+        let mark = crate::state::marks::Mark {
+            dir: there.clone(),
+            focus: None,
+        };
+        on.app.state.marks.set('a', mark);
+        up_with(on, "m", false);
+        on.keys("a");
+        assert_eq!(question(on), None);
+        assert_eq!(on.said(), "nothing copied");
+        assert_eq!(on.app.state.marks.get('a').unwrap().dir, there);
+    });
+}
+
+/// `^s x` with the question between the two keys: an editor open in the second column would
+/// end with it.
+#[test]
+fn a_close_half_typed_leaves_the_second_column() {
+    with_loop(|on| {
+        on.ctrl('s');
+        on.keys("n");
+        while on.app.state.a_folder_is_opening() {
+            on.land();
+        }
+        assert!(on.app.state.active_project().right.is_some(), "premise");
+        on.app.apply(&Action::VsplitFocusLeft).unwrap();
+        up_with(on, "^s", false);
+        on.keys("x");
+        assert_eq!(question(on), None);
+        assert_eq!(on.said(), "nothing copied");
+        assert!(on.app.state.active_project().right.is_some(), "it closed");
+    });
 }
 
 /// `^a` is a no to the first of two questions, and the second comes before the `j`. Typed
@@ -258,12 +354,13 @@ fn a_users_own_key_goes_by_what_it_does() {
         "map K unix touch ran",
         "map ; command_prompt",
     ];
+    let mut does_more = Vec::new();
     for (key, late) in [
-        ("x", false),
-        (":", false),
-        (":", true),
-        ("K", false),
-        ("K", true),
+        ('x', false),
+        (':', false),
+        (':', true),
+        ('K', false),
+        ('K', true),
     ] {
         with_loop(|on| {
             let to = in_view(on, View::Dir);
@@ -271,13 +368,13 @@ fn a_users_own_key_goes_by_what_it_does() {
             raise(on, &to);
             seen(on);
             while late && a_wait_ends(on) {}
-            on.keys(key);
-            let how = format!("{key}, late: {late}");
-            assert_eq!(question(on), None, "{how}");
-            assert_eq!(on.said(), "nothing copied", "{how}");
-            assert_eq!(on.app.state.inventory.len(), 1, "{how}");
+            let asks = asked_by(on, KeyCode::Char(key).into());
+            if question(on).is_some() || on.said() != "nothing copied" || !asks.is_empty() {
+                does_more.push((key, late, on.said().to_owned(), asks));
+            }
         });
     }
+    assert!(does_more.is_empty(), "{does_more:?}");
     with_loop(|on| {
         let to = in_view(on, View::Dir);
         bind(on, &lines);
