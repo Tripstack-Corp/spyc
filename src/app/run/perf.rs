@@ -12,7 +12,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::find_picker::FindPicker;
 use crate::app::{App, Effect, PaneInput, PaneTarget, RunCtx};
+use crate::pane::output_tail::OutputTail;
 use crate::perf::{COLS, ROWS, Scenario, scenario, test_terminal};
+use crate::ui::pager::PagerView;
 
 impl App {
     pub(crate) fn perf_scenarios() -> Vec<Scenario> {
@@ -22,6 +24,7 @@ impl App {
                 ..scenario("json_open_formatted_1mb", 5, json_open)
             },
             scenario("capture_stream_1mb_chunks", 3, |_| capture_stream()),
+            scenario("capture_stream_1mb_line", 3, |_| capture_long_line()),
             Scenario {
                 files: many_files,
                 ..scenario("commander_pick_and_jk_10k_rows", 100, pick_and_step)
@@ -194,18 +197,26 @@ fn json_open(dir: &Path) -> Box<dyn FnMut()> {
     })
 }
 
-/// 1 MB of coloured output parsed incrementally as each 8 KiB chunk arrives.
+/// 1 MB of coloured output shown as each 8 KiB chunk of it arrives.
 fn capture_stream() -> Box<dyn FnMut()> {
     let line = "\x1b[32m   Compiling\x1b[0m some-crate v1.2.3 (/home/user/src/some-crate)\r\n";
-    let output = line.repeat(1_048_576 / line.len());
+    shown_as_it_comes(line.repeat(1_048_576 / line.len()))
+}
+
+/// The same amount as one line with no end.
+fn capture_long_line() -> Box<dyn FnMut()> {
+    let word = "\x1b[32mword\x1b[0m and more ";
+    shown_as_it_comes(word.repeat(1_048_576 / word.len()))
+}
+
+fn shown_as_it_comes(output: String) -> Box<dyn FnMut()> {
     Box::new(move || {
-        let mut inc = crate::app::util::IncrementalAnsiLines::new(crate::app::TASK_BUFFER_CAP);
-        let mut pager_lines = std::collections::VecDeque::new();
-        let mut cursor = crate::app::util::PagerSyncCursor::default();
+        let mut view = PagerView::new_plain("", Vec::new());
+        let mut buffer = OutputTail::default();
         for chunk in output.as_bytes().chunks(8 * 1024) {
-            inc.push_bytes(chunk);
-            inc.sync_to_pager(&mut pager_lines, &mut cursor);
+            buffer.extend_from_slice(chunk);
+            view.read_output(&buffer);
         }
-        std::hint::black_box(pager_lines.len());
+        std::hint::black_box(view.finish_output());
     })
 }

@@ -9,6 +9,8 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::Frame;
 
+use crate::ui::ansi_lines::is_dropped_control;
+
 /// Place the terminal cursor where a pty child put it, in frame coordinates.
 ///
 /// Takes the child's screen and the rect it was drawn into rather than reaching
@@ -187,8 +189,8 @@ pub fn eof_marker_line(tail: &str) -> ratatui::text::Line<'static> {
 ///    after the *last* `\r` -- the same final state a real terminal
 ///    would show. Trailing CRs are excluded from that search: a CR
 ///    moves the cursor to column 0 and erases nothing, so a segment
-///    ending in one keeps its text. Streaming pagers re-run this every
-///    tick, so the user sees live progress (latest frame each redraw).
+///    ending in one keeps its text. A pager that reads a program as it runs
+///    does the same (`ui::ansi_lines`), so the user sees live progress.
 /// 3. Strip stray ASCII control bytes that aren't whitespace or ANSI
 ///    escape. Some `git log` commit messages, mboxen, and old-school
 ///    formatter output carry `\b` (man-page bold trick), `\v`, `\f`,
@@ -203,412 +205,65 @@ pub fn eof_marker_line(tail: &str) -> ratatui::text::Line<'static> {
 /// ANSI escape sequences never embed bare `\r` and never embed the
 /// other control bytes pass 3 strips, so the byte-level passes are
 /// safe.
-const fn is_dropped_control(b: u8) -> bool {
-    matches!(
-        b,
-        0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f | 0x7f
-    )
-}
-
 pub fn strip_crlf(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut line_start = 0usize;
-    let mut pending_crs = false;
-    for &b in bytes {
-        if b == b'\r' {
-            pending_crs = true;
-        } else if b == b'\n' {
-            out.push(b'\n');
-            line_start = out.len();
-            pending_crs = false;
-        } else {
-            if pending_crs {
-                out.truncate(line_start);
-                pending_crs = false;
+    // Pass 1: a RUN of \r immediately before \n -> one \n.
+    let mut step1 = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            let mut end = i;
+            while bytes.get(end) == Some(&b'\r') {
+                end += 1;
             }
-            if !is_dropped_control(b) {
-                out.push(b);
+            if bytes.get(end) == Some(&b'\n') {
+                step1.push(b'\n');
+                i = end + 1;
+                continue;
             }
         }
+        step1.push(bytes[i]);
+        i += 1;
     }
-    out
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Total raw bytes handed to `ansi-to-tui` during a test measurement.
-    static ANSI_BYTES_PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Record `n` bytes passed to `ansi-to-tui` for the counting regression tests.
-#[cfg(test)]
-fn note_ansi_bytes_parsed(n: usize) {
-    ANSI_BYTES_PARSED.with(|c| c.set(c.get() + n));
-}
-
-/// How many bytes were handed to `ansi-to-tui` while `f` ran.
-#[cfg(test)]
-pub fn ansi_bytes_parsed_during(f: impl FnOnce()) -> usize {
-    ANSI_BYTES_PARSED.with(|c| c.set(0));
-    f();
-    ANSI_BYTES_PARSED.with(std::cell::Cell::get)
-}
-
-fn parse_ansi_lines(cleaned: &[u8]) -> Vec<ratatui::text::Line<'static>> {
-    use ansi_to_tui::IntoText;
-    #[cfg(test)]
-    note_ansi_bytes_parsed(cleaned.len());
-    cleaned.into_text().unwrap_or_default().lines
-}
-
-/// Append an SGR sequence that reproduces `style` to `out`. Emits nothing when
-/// `style` is default so plain text carries zero overhead across chunks.
-fn push_style_sgr(style: ratatui::style::Style, out: &mut Vec<u8>) {
-    use ratatui::style::{Color, Modifier};
-    use std::io::Write as _;
-
-    if style == ratatui::style::Style::default() {
-        return;
-    }
-    let start_len = out.len();
-    out.extend_from_slice(b"\x1b[");
-    let mut first = true;
-    let mut push_param = |out: &mut Vec<u8>, code: u8| {
-        if !first {
-            out.push(b';');
-        }
-        first = false;
-        let _ = write!(out, "{code}");
-    };
-    let mut push_color = |out: &mut Vec<u8>, color: Color, is_bg: bool| {
-        let base = if is_bg { 40u8 } else { 30u8 };
-        let bright = if is_bg { 100u8 } else { 90u8 };
-        let ext = if is_bg { 48u8 } else { 38u8 };
-        match color {
-            Color::Reset => push_param(out, base + 9),
-            Color::Black => push_param(out, base),
-            Color::Red => push_param(out, base + 1),
-            Color::Green => push_param(out, base + 2),
-            Color::Yellow => push_param(out, base + 3),
-            Color::Blue => push_param(out, base + 4),
-            Color::Magenta => push_param(out, base + 5),
-            Color::Cyan => push_param(out, base + 6),
-            Color::Gray => push_param(out, base + 7),
-            Color::DarkGray => push_param(out, bright),
-            Color::LightRed => push_param(out, bright + 1),
-            Color::LightGreen => push_param(out, bright + 2),
-            Color::LightYellow => push_param(out, bright + 3),
-            Color::LightBlue => push_param(out, bright + 4),
-            Color::LightMagenta => push_param(out, bright + 5),
-            Color::LightCyan => push_param(out, bright + 6),
-            Color::White => push_param(out, bright + 7),
-            Color::Indexed(n) => {
-                push_param(out, ext);
-                push_param(out, 5);
-                push_param(out, n);
+    // Pass 2: collapse bare \r within each line to the last frame.
+    let step2: Vec<u8> = if step1.contains(&b'\r') {
+        let mut out = Vec::with_capacity(step1.len());
+        let mut first = true;
+        for line in step1.split(|&b| b == b'\n') {
+            if !first {
+                out.push(b'\n');
             }
-            Color::Rgb(r, g, b) => {
-                push_param(out, ext);
-                push_param(out, 2);
-                push_param(out, r);
-                push_param(out, g);
-                push_param(out, b);
-            }
-        }
-    };
-    if let Some(fg) = style.fg {
-        push_color(out, fg, false);
-    }
-    if let Some(bg) = style.bg {
-        push_color(out, bg, true);
-    }
-    let mods = [
-        (Modifier::BOLD, 1u8),
-        (Modifier::DIM, 2),
-        (Modifier::ITALIC, 3),
-        (Modifier::UNDERLINED, 4),
-        (Modifier::SLOW_BLINK, 5),
-        (Modifier::RAPID_BLINK, 6),
-        (Modifier::REVERSED, 7),
-        (Modifier::HIDDEN, 8),
-        (Modifier::CROSSED_OUT, 9),
-    ];
-    for (flag, code) in mods {
-        if style.add_modifier.contains(flag) {
-            push_param(out, code);
-        }
-    }
-    if first {
-        out.truncate(start_len);
-    } else {
-        out.push(b'm');
-    }
-}
-
-/// Cursor tracking how much of an [`IncrementalAnsiLines`] buffer has already
-/// been mirrored into a pager's `lines` deque so streaming updates copy only
-/// newly committed lines plus the live tail.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct PagerSyncCursor {
-    committed: u64,
-    dropped: u64,
-    had_tail: bool,
-}
-
-/// Incremental CRLF/control normalizer and `ansi-to-tui` parser for streaming
-/// `!` captures and background tasks. Each arriving chunk parses only newly
-/// completed lines and the current unterminated line, carrying active SGR
-/// style across chunk boundaries and capping retained lines to `cap_bytes`.
-pub struct IncrementalAnsiLines {
-    committed: std::collections::VecDeque<ratatui::text::Line<'static>>,
-    line_bytes: std::collections::VecDeque<usize>,
-    kept_bytes: usize,
-    pending_line: Vec<u8>,
-    pending_raw_bytes: usize,
-    pending_crs: bool,
-    tail_line: Option<ratatui::text::Line<'static>>,
-    committed_style: ratatui::style::Style,
-    raw_bytes: u64,
-    was_trimmed: bool,
-    total_committed: u64,
-    total_dropped: u64,
-    cap_bytes: usize,
-}
-
-impl IncrementalAnsiLines {
-    /// Create an empty incremental parser bounded at `cap_bytes`.
-    #[must_use]
-    pub const fn new(cap_bytes: usize) -> Self {
-        Self {
-            committed: std::collections::VecDeque::new(),
-            line_bytes: std::collections::VecDeque::new(),
-            kept_bytes: 0,
-            pending_line: Vec::new(),
-            pending_raw_bytes: 0,
-            pending_crs: false,
-            tail_line: None,
-            committed_style: ratatui::style::Style::new(),
-            raw_bytes: 0,
-            was_trimmed: false,
-            total_committed: 0,
-            total_dropped: 0,
-            cap_bytes,
-        }
-    }
-
-    /// Seed an incremental parser from an existing raw buffer.
-    #[must_use]
-    pub fn from_bytes(bytes: &[u8], cap_bytes: usize) -> Self {
-        let mut inc = Self::new(cap_bytes);
-        inc.push_bytes(bytes);
-        inc
-    }
-
-    /// Reset all accumulated state (e.g. when a task's jar replays from scratch).
-    pub fn clear(&mut self) {
-        self.committed.clear();
-        self.line_bytes.clear();
-        self.kept_bytes = 0;
-        self.pending_line.clear();
-        self.pending_raw_bytes = 0;
-        self.pending_crs = false;
-        self.tail_line = None;
-        self.committed_style = ratatui::style::Style::new();
-        self.raw_bytes = 0;
-        self.was_trimmed = false;
-        self.total_committed = 0;
-        self.total_dropped = 0;
-    }
-
-    /// Total raw bytes fed since creation or the last [`Self::clear`].
-    #[must_use]
-    pub const fn raw_bytes(&self) -> u64 {
-        self.raw_bytes
-    }
-
-    /// Whether front-trimming has dropped any committed lines or pending bytes.
-    #[must_use]
-    pub const fn was_trimmed(&self) -> bool {
-        self.was_trimmed
-    }
-
-    /// Feed a newly arrived raw chunk, parsing only its newly completed lines
-    /// and re-parsing the current unterminated line if any bytes remain.
-    pub fn push_bytes(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        self.raw_bytes += bytes.len() as u64;
-        let mut committed_batch = Vec::new();
-        let mut batch_line_bytes = Vec::new();
-
-        for &b in bytes {
-            if b == b'\r' {
-                self.pending_crs = true;
-                self.pending_raw_bytes += 1;
-            } else if b == b'\n' {
-                committed_batch.extend_from_slice(&self.pending_line);
-                committed_batch.push(b'\n');
-                batch_line_bytes.push(self.pending_raw_bytes + 1);
-                self.pending_line.clear();
-                self.pending_raw_bytes = 0;
-                self.pending_crs = false;
-            } else {
-                if self.pending_crs {
-                    self.pending_line.clear();
-                    self.pending_crs = false;
-                }
-                self.pending_raw_bytes += 1;
-                if !is_dropped_control(b) {
-                    self.pending_line.push(b);
-                }
-            }
-        }
-
-        if !committed_batch.is_empty() {
-            self.commit_batch(&committed_batch, &batch_line_bytes);
-        }
-        self.trim_to_cap();
-        self.refresh_tail();
-    }
-
-    fn commit_batch(&mut self, batch: &[u8], line_bytes: &[usize]) {
-        let mut input = Vec::with_capacity(batch.len() + 32);
-        push_style_sgr(self.committed_style, &mut input);
-        input.extend_from_slice(batch);
-        // Trailing sentinel on its own line reveals the exact active Style
-        // after `batch` according to `ansi-to-tui`'s own parser.
-        input.push(b'X');
-
-        let mut parsed = parse_ansi_lines(&input);
-        if let Some(sentinel) = parsed.pop()
-            && let Some(span) = sentinel.spans.first()
-        {
-            self.committed_style = span.style;
-        }
-        let fallback_bytes = line_bytes.last().copied().unwrap_or(1);
-        for (idx, line) in parsed.into_iter().enumerate() {
-            let bytes = line_bytes.get(idx).copied().unwrap_or(fallback_bytes);
-            self.committed.push_back(line);
-            self.line_bytes.push_back(bytes);
-            self.kept_bytes += bytes;
-            self.total_committed += 1;
-        }
-    }
-
-    fn trim_to_cap(&mut self) {
-        if self.cap_bytes == 0 {
-            return;
-        }
-        while self.kept_bytes + self.pending_line.len() > self.cap_bytes
-            && !self.committed.is_empty()
-        {
-            self.committed.pop_front();
-            let dropped = self.line_bytes.pop_front().unwrap_or(0);
-            self.kept_bytes = self.kept_bytes.saturating_sub(dropped);
-            self.total_dropped += 1;
-            self.was_trimmed = true;
-        }
-        if self.pending_line.len() > self.cap_bytes {
-            let drop_n = self.pending_line.len() - self.cap_bytes;
-            self.pending_line.drain(..drop_n);
-            self.was_trimmed = true;
-        }
-    }
-
-    fn refresh_tail(&mut self) {
-        if self.pending_line.is_empty() {
-            self.tail_line = None;
-            return;
-        }
-        let mut input = Vec::with_capacity(self.pending_line.len() + 32);
-        push_style_sgr(self.committed_style, &mut input);
-        input.extend_from_slice(&self.pending_line);
-        self.tail_line = parse_ansi_lines(&input).into_iter().next();
-    }
-
-    /// Snapshot all currently held lines (committed + optional tail) as a new
-    /// deque, e.g. when opening a fresh pager or finalizing an untrimmed capture.
-    #[must_use]
-    pub fn to_deque(&self) -> std::collections::VecDeque<ratatui::text::Line<'static>> {
-        let mut out = self.committed.clone();
-        if let Some(tail) = &self.tail_line {
-            out.push_back(tail.clone());
+            first = false;
+            // A CR at the very end overwrote nothing, so it erases nothing.
+            let end = line.iter().rposition(|&b| b != b'\r').map_or(0, |i| i + 1);
+            let head = &line[..end];
+            let start = head.iter().rposition(|&b| b == b'\r').map_or(0, |i| i + 1);
+            out.extend_from_slice(&head[start..]);
         }
         out
-    }
-
-    /// Move all currently held lines out into a deque without cloning.
-    #[must_use]
-    pub fn into_deque(mut self) -> std::collections::VecDeque<ratatui::text::Line<'static>> {
-        if let Some(tail) = self.tail_line.take() {
-            self.committed.push_back(tail);
-        }
-        self.committed
-    }
-
-    /// Cursor representing a pager that already holds an exact snapshot of the
-    /// current lines (for seeding a newly opened streaming pager).
-    #[must_use]
-    pub const fn synced_cursor(&self) -> PagerSyncCursor {
-        PagerSyncCursor {
-            committed: self.total_committed,
-            dropped: self.total_dropped,
-            had_tail: self.tail_line.is_some(),
-        }
-    }
-
-    /// Apply only the lines added or front-trimmed since `cursor` into `dst`.
-    /// Returns how many lines were popped from the front of `dst` (so callers
-    /// can adjust scroll offsets if needed).
-    pub fn sync_to_pager(
-        &self,
-        dst: &mut std::collections::VecDeque<ratatui::text::Line<'static>>,
-        cursor: &mut PagerSyncCursor,
-    ) -> usize {
-        if cursor.committed > self.total_committed || cursor.dropped > self.total_dropped {
-            *dst = self.to_deque();
-            *cursor = self.synced_cursor();
-            return 0;
-        }
-        if cursor.had_tail {
-            dst.pop_back();
-        }
-        let dropped = usize::try_from(self.total_dropped - cursor.dropped).unwrap_or(usize::MAX);
-        let added = usize::try_from(self.total_committed - cursor.committed).unwrap_or(usize::MAX);
-        if dropped >= dst.len() && added >= self.committed.len() {
-            *dst = self.to_deque();
-            *cursor = self.synced_cursor();
-            return dropped;
-        }
-        for _ in 0..dropped.min(dst.len()) {
-            dst.pop_front();
-        }
-        let start = self.committed.len().saturating_sub(added);
-        for line in self.committed.iter().skip(start) {
-            dst.push_back(line.clone());
-        }
-        if let Some(tail) = &self.tail_line {
-            dst.push_back(tail.clone());
-            cursor.had_tail = true;
-        } else {
-            cursor.had_tail = false;
-        }
-        cursor.committed = self.total_committed;
-        cursor.dropped = self.total_dropped;
-        dropped
-    }
+    } else {
+        step1
+    };
+    // Pass 3: drop other ASCII control bytes (keep \t, \n, ESC).
+    step2
+        .into_iter()
+        .filter(|&b| !is_dropped_control(b))
+        .collect()
 }
 
 /// Turn an accumulated pty buffer into pager lines: normalize CRLF / bare CR
 /// via [`strip_crlf`], then ANSI-parse, falling back to empty on a parse
-/// error. Shared by the background-task pagers (`:fg` re-attach, the static
-/// exited-task view, the live task viewer) and the streaming-capture rebuild,
-/// which all built `strip_crlf(buf) → into_text().unwrap_or_default().lines`
-/// by hand.
+/// error. For text that is all there, as `:events` and `:stderr` have it: a
+/// program's output is read as it comes (`PagerView::read_output`), into the
+/// lines this gives for the whole.
 pub fn buffer_to_lines(buffer: &[u8]) -> Vec<ratatui::text::Line<'static>> {
-    let cleaned = strip_crlf(buffer);
-    parse_ansi_lines(&cleaned)
+    use ansi_to_tui::IntoText;
+    #[cfg(test)]
+    crate::ui::ansi_lines::parsed_in_tests::add(buffer.len());
+    strip_crlf(buffer)
+        .as_slice()
+        .into_text()
+        .unwrap_or_default()
+        .lines
 }
 
 /// Last segment of a path as a displayable String, falling back to the full
@@ -708,68 +363,5 @@ mod tests {
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect();
         assert_eq!(plain, vec!["a", "b", "c"]);
-    }
-
-    /// `IncrementalAnsiLines` produces the exact same styled `Line`s as
-    /// `buffer_to_lines` regardless of how chunks split CRLF, `\r\r\n`, bare
-    /// `\r` progress overwrites, stray control bytes, or cross-line SGR styles.
-    #[test]
-    fn incremental_ansi_lines_matches_buffer_to_lines_at_every_chunk_split() {
-        let corpus = concat!(
-            "\x1b[1;32m   Compiling\x1b[0m spyc v3.1.0\r\n",
-            "debug1: Connecting\r\r\n",
-            "Counting: 18%\rCounting: 50%\rCounting: 100%\r\n",
-            "\x1b[38;5;208;48;2;10;20;30;3;4mstyled line one\n",
-            "continues same style across newline\r\n",
-            "back to \x1b[0mplain\x07\x08text\r\n",
-            "\n",
-            "trailing overwrite\rfresh tail\r",
-        )
-        .as_bytes();
-        let expected = buffer_to_lines(corpus);
-
-        for chunk_size in [1usize, 2, 3, 7, 19, 64, corpus.len()] {
-            let mut inc = IncrementalAnsiLines::new(1024 * 1024);
-            let mut pager = std::collections::VecDeque::new();
-            let mut cursor = PagerSyncCursor::default();
-            for chunk in corpus.chunks(chunk_size) {
-                inc.push_bytes(chunk);
-                inc.sync_to_pager(&mut pager, &mut cursor);
-            }
-            let got: Vec<_> = inc.to_deque().into_iter().collect();
-            assert_eq!(
-                got, expected,
-                "to_deque mismatch for chunk_size={chunk_size}"
-            );
-            let synced: Vec<_> = pager.into_iter().collect();
-            assert_eq!(
-                synced, expected,
-                "sync_to_pager mismatch for chunk_size={chunk_size}"
-            );
-        }
-    }
-
-    /// Front-trimming bounds memory at `cap_bytes` and reports `was_trimmed()`,
-    /// while `sync_to_pager` drops the same leading lines from the pager deque.
-    #[test]
-    fn incremental_ansi_lines_trims_head_at_cap_and_syncs_delta() {
-        let mut inc = IncrementalAnsiLines::new(40);
-        let mut pager = std::collections::VecDeque::new();
-        let mut cursor = PagerSyncCursor::default();
-        for i in 0..20 {
-            inc.push_bytes(format!("line_{i:02}\n").as_bytes());
-            inc.sync_to_pager(&mut pager, &mut cursor);
-        }
-        assert!(inc.was_trimmed());
-        assert_eq!(pager, inc.to_deque());
-        assert!(pager.len() < 20);
-        let last: String = pager
-            .back()
-            .unwrap()
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert_eq!(last, "line_19");
     }
 }

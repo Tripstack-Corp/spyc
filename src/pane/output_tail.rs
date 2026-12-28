@@ -127,7 +127,7 @@ mod tests {
         buf.change(|bytes| bytes.truncate(1));
         assert_eq!(buf.since(read), None, "it changed");
         let read = buf.end();
-        buf.extend_from_slice(&[b'x'; TASK_BUFFER_CAP]);
+        buf.extend_from_slice(&vec![b'x'; TASK_BUFFER_CAP]);
         buf.extend_from_slice(b"y");
         assert!(buf.since(read).is_some(), "not trimmed yet");
         buf.trim();

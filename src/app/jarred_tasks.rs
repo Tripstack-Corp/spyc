@@ -102,8 +102,7 @@ impl App {
                 title: saved.title.clone(),
                 cmd_display: saved.cmd_display.clone(),
                 host,
-                buffer: Vec::new(),
-                lines: super::util::IncrementalAnsiLines::new(super::TASK_BUFFER_CAP),
+                buffer: crate::pane::output_tail::OutputTail::default(),
                 status: TaskStatus::Running,
                 started: std::time::Instant::now(),
                 finished_at: None,
@@ -134,7 +133,6 @@ impl App {
             cmd_display: capture.cmd_display,
             host: capture.host,
             buffer: capture.buffer,
-            lines: capture.lines,
             status: TaskStatus::Exited(end),
             started: capture.started,
             finished_at: Some(std::time::Instant::now()),
@@ -144,7 +142,7 @@ impl App {
             jar_start: None,
             why,
         });
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
+        if let Some(view) = self.view.view_of_capture(capture.pager) {
             view.task_id = Some(id);
             view.no_history = true;
         }
@@ -166,7 +164,6 @@ impl App {
             task.status = TaskStatus::Running;
             // Its jar gives its output again from the oldest byte it holds.
             task.buffer.clear();
-            task.lines.clear();
             task.finished_at = None;
             task.why = None;
             self.state.flash_info(format!("task #{id}: taking it back"));

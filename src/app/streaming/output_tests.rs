@@ -5,21 +5,27 @@ use std::time::Duration;
 
 use ratatui::text::Line;
 
-use crate::app::util::{IncrementalAnsiLines, ansi_bytes_parsed_during, buffer_to_lines};
+use crate::app::pager_handler::PagerAction;
+use crate::app::util::buffer_to_lines;
 use crate::app::{App, TaskStatus};
 use crate::pane::jar::test_dir::TestDir;
+use crate::pane::output_tail::OutputTail;
 use crate::patience::Patience;
-use crate::ui::pager::{PagerView, VisualKind};
+use crate::ui::ansi_lines::parsed_in_tests::during as ansi_bytes_parsed_during;
+use crate::ui::pager::{Output, PagerView, StartShown, VisualKind};
 
 const MIB: usize = 1_048_576;
 
 /// `pieces` as a pager has them once each has come.
 fn as_it_comes<'a>(pieces: impl IntoIterator<Item = &'a [u8]>) -> Vec<Line<'static>> {
-    let mut parser = IncrementalAnsiLines::new(64 * MIB);
+    let mut view = PagerView::new_plain("", Vec::new());
+    let mut tail = OutputTail::default();
     for piece in pieces {
-        parser.push_bytes(piece);
+        tail.extend_from_slice(piece);
+        view.read_output(&tail);
     }
-    parser.into_deque().into()
+    view.finish_output();
+    view.lines.into()
 }
 
 /// Colours over line ends, a `\r` over a coloured line, `\r\r\n`, control
@@ -52,8 +58,8 @@ fn output_cut_at_every_place_is_as_parsed_whole() {
     for output in OUTPUTS {
         let whole = buffer_to_lines(output);
         for cut in 0..=output.len() {
-            let (a, b) = output.split_at(cut);
-            assert_eq!(as_it_comes([a, b]), whole, "{output:?} cut at {cut}");
+            let pieces = [&output[..cut], &output[cut..]];
+            assert_eq!(as_it_comes(pieces), whole, "{output:?} cut at {cut}");
         }
         for size in 1..=5 {
             assert_eq!(as_it_comes(output.chunks(size)), whole, "{output:?} {size}");
@@ -119,6 +125,89 @@ fn made_up_output_in_uneven_pieces_is_as_parsed_whole() {
         let whole = buffer_to_lines(&output);
         assert_eq!(as_it_comes(pieces), whole, "turn {turn}: {output:?}");
     }
+}
+
+/// The author's own output for the parser, at the sizes they cut it to.
+#[test]
+fn incremental_ansi_lines_matches_buffer_to_lines_at_every_chunk_split() {
+    let corpus = concat!(
+        "\x1b[1;32m   Compiling\x1b[0m spyc v3.1.0\r\n",
+        "debug1: Connecting\r\r\n",
+        "Counting: 18%\rCounting: 50%\rCounting: 100%\r\n",
+        "\x1b[38;5;208;48;2;10;20;30;3;4mstyled line one\n",
+        "continues same style across newline\r\n",
+        "back to \x1b[0mplain\x07\x08text\r\n",
+        "\n",
+        "trailing overwrite\rfresh tail\r",
+    )
+    .as_bytes();
+    let expected = buffer_to_lines(corpus);
+    for chunk_size in [1usize, 2, 3, 7, 19, 64, corpus.len()] {
+        let got = as_it_comes(corpus.chunks(chunk_size));
+        assert_eq!(got, expected, "chunk_size={chunk_size}");
+    }
+}
+
+/// A view that shows the last `shows` bytes alone, once `output` has come in
+/// pieces of `size`.
+fn trimmed_view(output: &[u8], size: usize, shows: usize, start: Output) -> PagerView {
+    let mut view = PagerView::new_plain("", Vec::new());
+    view.output = Some(start.showing(shows));
+    let mut tail = OutputTail::default();
+    for piece in output.chunks(size) {
+        tail.extend_from_slice(piece);
+        view.read_output(&tail);
+    }
+    view
+}
+
+#[test]
+fn incremental_ansi_lines_trims_head_at_cap_and_syncs_delta() {
+    let lines: Vec<String> = (0..20).map(|i| format!("line_{i:02}")).collect();
+    let output = lines.join("\n") + "\n";
+    let view = trimmed_view(output.as_bytes(), 8, 40, Output::default());
+    assert!(view.lines.len() < 20);
+    assert_eq!(text(view.lines.back().unwrap()), "line_19");
+}
+
+/// Past the cap, wherever it falls in a colour, the lines shown are the last
+/// ones of the whole output, with no fewer than its last bytes parsed alone
+/// give. The start kept makes them the whole again.
+#[test]
+fn trimmed_at_the_cap_it_shows_the_last_lines_in_their_colours() {
+    let output = b"\x1b[31mred\nred still\r\n\x1b[1;44mbold on blue\nand here\n\x1b[0mplain\nand\x1b[32m green\nlast";
+    let whole = buffer_to_lines(output);
+    for shows in 1..=output.len() {
+        for size in [1, 3, 8, output.len()] {
+            let view = trimmed_view(output, size, shows, Output::default());
+            let shown = Vec::from(view.lines.clone());
+            assert_eq!(shown, whole[whole.len() - shown.len()..], "{shows} {size}");
+            let alone = buffer_to_lines(&output[output.len() - shows..]);
+            assert!(shown.len() >= alone.len(), "{shows} {size}");
+            // Its first line may start in the middle of an escape.
+            let but_first = alone.len().saturating_sub(1);
+            for (line, alone) in shown.iter().rev().zip(alone.iter().rev()).take(but_first) {
+                assert_eq!(text(line), text(alone), "{shows} {size}");
+            }
+
+            let mut view = trimmed_view(output, size, shows, Output::kept_up_to(MIB));
+            let trimmed = view.lines.len() < whole.len();
+            let start = view.finish_output();
+            assert_eq!(start == StartShown::Above, trimmed, "{shows} {size}");
+            assert_eq!(Vec::from(view.lines), whole, "{shows} {size}");
+        }
+    }
+}
+
+/// A task's line with no end holds no more than twice what is shown.
+#[test]
+fn a_line_with_no_end_past_the_cap_keeps_its_last_text() {
+    let output = "\x1b[31mab\u{e9}\x1b[32mcd".repeat(100);
+    let view = trimmed_view(output.as_bytes(), 7, 40, Output::default());
+    let shown = text(&view.lines[0]);
+    assert!((14..=80).contains(&shown.len()), "{}", shown.len());
+    assert!(text(&buffer_to_lines(output.as_bytes())[0]).ends_with(&shown));
+    assert_eq!(view.lines.len(), 1);
 }
 
 /// A line with no end, 1 MB of it, costs what has come and not the line again
@@ -360,5 +449,19 @@ fn a_task_is_parsed_once_someone_looks() {
         let mut shown = Vec::from(pager(app).lines.clone());
         assert!(text(&shown.pop().unwrap()).starts_with("[EOF — exit 0 ("));
         assert_eq!(shown, task(app));
+    });
+}
+
+/// A large capture that is interrupted can be saved, so its start is there.
+#[test]
+fn an_interrupted_large_capture_has_its_start() {
+    with_app(|app| {
+        large(app);
+        app.apply_pager_action(PagerAction::Kill);
+        let view = pager(app);
+        assert!(view.saveable);
+        assert_eq!(view.title, "\u{2717} ! cat — interrupted");
+        assert_eq!(view.lines.len(), LINES);
+        assert!(view.save_content().starts_with("1\n2\n3\n"));
     });
 }

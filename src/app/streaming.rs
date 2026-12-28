@@ -9,9 +9,10 @@
 //! clear-before-read half of the lost-wakeup protocol.
 
 use super::jarred_tasks::{ended_words, say_let_go};
-use super::{App, TASK_BUFFER_CAP, TaskStatus, buffer_to_lines, eof_marker_line};
+use super::{App, TaskStatus, eof_marker_line};
 use crate::pane::TabEntry;
 use crate::pane::pty_host::ExitOutcome;
+use crate::ui::pager::{PagerView, StartShown};
 
 /// A child-exit event, finalized by [`App::apply_exit_event`].
 ///
@@ -32,114 +33,58 @@ enum ExitEvent {
     TaskExited { id: u32, status: ExitOutcome },
 }
 
-/// Front-trim a streaming output buffer to `TASK_BUFFER_CAP`, dropping the
-/// oldest bytes. Shared by the background-task and foreground-`!`-capture
-/// drains so both stay memory-bounded — and so the per-tick `into_text()`
-/// rebuild that re-parses the whole buffer stays O(CAP), not O(total output).
-fn cap_stream_buffer(buf: &mut Vec<u8>) {
-    if buf.len() > TASK_BUFFER_CAP {
-        let drop_n = buf.len() - TASK_BUFFER_CAP;
-        buf.drain(..drop_n);
-    }
-}
-
-/// Backstop for the on-disk capture spill (`PendingCapture::full_log`): far
-/// above any normal command (a full `git log` is ~1.5 MiB) — purely so a
-/// runaway `!yes` can't fill the disk. The spill keeps the HEAD, so for
+/// How much of a capture's output its finished pager has, from the first byte
+/// on: far above any normal command (a full `git log` is ~1.5 MiB) — purely so
+/// a runaway `!yes` can't fill the memory. It is the HEAD that is kept, so for
 /// newest-first output like `git log` it's the newest commits that stay.
-const CAPTURE_SPILL_MAX: u64 = 64 * 1_048_576;
+pub(super) const CAPTURE_KEPT_MAX: usize = 64 * 1_048_576;
 
-/// Bytes to render in the FINISHED capture pager: the full on-disk spill (head
-/// intact) when present and readable, else the front-trimmed live `buffer`. The
-/// `bool` is whether the spill hit [`CAPTURE_SPILL_MAX`] (→ a "tail omitted"
-/// marker). The read/parse happens once, at exit — not per streaming tick — so
-/// being O(total) here is fine where the live path's O(CAP) cap is load-bearing.
-fn finished_capture_lines(
-    spill: Option<&super::capture::CaptureSpill>,
-    capped_buffer: &[u8],
-) -> (Vec<ratatui::text::Line<'static>>, bool) {
-    let spilled = spill.and_then(|s| std::fs::read(&s.path).ok());
-    let lines = buffer_to_lines(spilled.as_deref().unwrap_or(capped_buffer));
-    let hit_cap = spill.is_some_and(|s| s.bytes >= CAPTURE_SPILL_MAX);
-    (lines, hit_cap)
-}
-
-/// Result of reading and ANSI-parsing an exited `!` capture's full on-disk
-/// spill on a worker thread.
-pub(super) struct CaptureSpillLoaded {
-    id: u64,
-    lines: Option<Vec<ratatui::text::Line<'static>>>,
-    exit_info: String,
-    spill_capped: bool,
-}
-
-/// Session-scoped scratch dir and off-thread parse landing for `!` capture
-/// spills. Bundled like `GraveyardWork` / `MakefileReads`.
-#[derive(Default)]
-pub(super) struct CaptureSpills {
-    pub(super) dir: Option<tempfile::TempDir>,
-    next_id: u64,
-    results: super::landing::Landing<CaptureSpillLoaded>,
-}
-
-fn finish_capture_view(
-    view: &mut crate::ui::pager::PagerView,
-    lines: std::collections::VecDeque<ratatui::text::Line<'static>>,
-    exit_info: &str,
-    spill_capped: bool,
-) {
-    view.lines = lines;
-    // If the spill hit its backstop, say so before the EOF frame.
-    if spill_capped {
+/// No more of its capture's output comes to `view`: put the start of it in
+/// place, or say what is missing.
+pub(super) fn finish_with_its_start(view: &mut PagerView) -> StartShown {
+    let start = view.finish_output();
+    if start == StartShown::InsteadOfTheEnd {
         view.lines.push_back(eof_marker_line(&format!(
             "capture exceeded {} MiB — tail omitted",
-            CAPTURE_SPILL_MAX / 1_048_576
+            CAPTURE_KEPT_MAX / 1_048_576
         )));
     }
-    // Anchor an EOF marker to the bottom of content so it's visible even when
-    // output exceeds viewport_h.
+    start
+}
+
+/// Turn the pager of a capture that has ended into one at rest, with
+/// `exit_info` on its last line.
+fn end_capture_view(view: &mut PagerView, title: String, exit_info: &str) {
+    let at_bottom = view.is_at_bottom();
+    let start = finish_with_its_start(view);
+    view.title = title;
+    // Anchor an EOF marker to the bottom of content so it's
+    // visible even when output exceeds viewport_h.
     view.lines.push_back(eof_marker_line(exit_info));
     view.eof_in_content = true;
     view.saveable = true;
     view.streaming = false;
-    view.scroll_to_bottom_auto();
+    // A reader who has scrolled up stays on the line they read when the start
+    // has gone above it.
+    if at_bottom || start != StartShown::Above {
+        view.scroll_to_bottom_auto();
+    }
 }
 
 impl App {
-    /// Install any off-thread capture spill parses that landed since the last
-    /// tick. Stale results (whose pager has already been closed or replaced)
-    /// are discarded.
-    pub(super) fn apply_capture_spills(&mut self) -> bool {
-        let mut drew = false;
-        for loaded in self.runtime.capture_spills.results.drain() {
-            let Some(view) = self.view.project_mut().pager.as_mut() else {
-                continue;
-            };
-            if view.capture_spill_id != Some(loaded.id) {
-                continue;
-            }
-            view.capture_spill_id = None;
-            if let Some(lines) = loaded.lines {
-                finish_capture_view(view, lines.into(), &loaded.exit_info, loaded.spill_capped);
-                view.clamp_state_to_lines();
-                drew = true;
-            }
-        }
-        drew
-    }
-
-    fn finalize_capture_exit(&mut self, status: ExitOutcome) {
+    /// Finalize the capture's exit: its pager at rest, or its task's if its
+    /// program may run on.
+    fn end_pending_capture(&mut self, status: ExitOutcome) {
         let Some(mut capture) = self.runtime.pending_capture.take() else {
             return;
         };
         // One whose program may run on stays, as a task.
         let let_go = match &status {
             ExitOutcome::Ended(end) if TaskStatus::Exited(end.clone()).let_go() => {
-                // What it says goes in the buffer the task keeps.
-                capture.full_log = None;
-                let why = say_let_go(&mut capture.buffer, &capture.host, end);
-                capture.lines =
-                    super::util::IncrementalAnsiLines::from_bytes(&capture.buffer, TASK_BUFFER_CAP);
+                // What it says goes in the buffer the task keeps, and its
+                // pager shows that buffer.
+                let host = &capture.host;
+                let why = capture.buffer.change(|said| say_let_go(said, host, end));
                 Some((end.clone(), why))
             }
             _ => None,
@@ -147,7 +92,8 @@ impl App {
         if let (None, Some(id)) = (&let_go, capture.original_id) {
             self.forget_was_tab(id);
         }
-        // A menu open over the capture offers what only a running capture has.
+        // A menu open over the capture offers what only a running
+        // capture has.
         if self
             .view
             .chord_hint
@@ -156,6 +102,9 @@ impl App {
         {
             self.clear_chord_hint();
         }
+        // Status glyph mirrors the divider's task tags (✓ for exit 0,
+        // ✗ for a failure, ? with no exit to judge by) so the pager
+        // title tells the user at a glance how their command ended.
         let (exit_info, glyph) = match status {
             ExitOutcome::Ended(end) => {
                 let why = let_go.as_ref().and_then(|(_, why)| why.as_deref());
@@ -167,57 +116,9 @@ impl App {
             "{glyph} {} — {exit_info}",
             spyc_jar::clean::shown_name(&capture.title)
         );
-        let need_spill = capture.full_log.as_ref().is_some_and(|s| {
-            capture.lines.was_trimmed()
-                || s.bytes != capture.lines.raw_bytes()
-                || s.bytes >= CAPTURE_SPILL_MAX
-        });
-        if need_spill
-            && self.runtime.pane_wake_tx.is_some()
-            && let Some(spill) = capture.full_log.as_ref()
-        {
-            // Keep the live tail visible right away while a worker reads and
-            // parses the full on-disk spill off the main loop.
-            self.runtime.capture_spills.next_id += 1;
-            let spill_id = self.runtime.capture_spills.next_id;
-            let spill_path = spill.path.clone();
-            let spill_capped = spill.bytes >= CAPTURE_SPILL_MAX;
-            let exit_for_worker = exit_info.clone();
-            if let Some(view) = self.view.project_mut().pager.as_mut() {
-                view.title = title;
-                view.capture_spill_id = Some(spill_id);
-                finish_capture_view(view, capture.lines.to_deque(), &exit_info, false);
-            }
-            let tx = self
-                .runtime
-                .capture_spills
-                .results
-                .sender(self.runtime.pane_wake_tx.clone(), super::Wake::CaptureSpill);
-            super::landing::spawn_worker(
-                tx,
-                move || CaptureSpillLoaded {
-                    id: spill_id,
-                    lines: std::fs::read(&spill_path).ok().map(|b| buffer_to_lines(&b)),
-                    exit_info: exit_for_worker,
-                    spill_capped,
-                },
-                move |_| CaptureSpillLoaded {
-                    id: spill_id,
-                    lines: None,
-                    exit_info: String::new(),
-                    spill_capped: false,
-                },
-            );
-        } else if let Some(view) = self.view.project_mut().pager.as_mut() {
-            view.title = title;
-            let (lines, spill_capped) = if need_spill {
-                let (lines, capped) =
-                    finished_capture_lines(capture.full_log.as_ref(), &capture.buffer);
-                (lines.into(), capped)
-            } else {
-                (capture.lines.to_deque(), false)
-            };
-            finish_capture_view(view, lines, &exit_info, spill_capped);
+        if let Some(view) = self.view.view_of_capture(capture.pager) {
+            view.read_output(&capture.buffer);
+            end_capture_view(view, title, &exit_info);
         }
         if let Some((end, why)) = let_go {
             self.keep_let_go_capture(capture, end, why);
@@ -229,7 +130,7 @@ impl App {
     /// the status.
     fn apply_exit_event(&mut self, ev: ExitEvent) {
         match ev {
-            ExitEvent::CaptureExit { status } => self.finalize_capture_exit(status),
+            ExitEvent::CaptureExit { status } => self.end_pending_capture(status),
             ExitEvent::TaskExited { id, status } => {
                 let Some(task) = self
                     .runtime
@@ -244,11 +145,8 @@ impl App {
                     ExitOutcome::Ended(end) => {
                         let status = TaskStatus::Exited(end.clone());
                         if status.let_go() {
-                            task.why = say_let_go(&mut task.buffer, &task.host, &end);
-                            task.lines = super::util::IncrementalAnsiLines::from_bytes(
-                                &task.buffer,
-                                TASK_BUFFER_CAP,
-                            );
+                            let host = &task.host;
+                            task.why = (task.buffer).change(|said| say_let_go(said, host, &end));
                         }
                         (ended_words(&end, task.why.as_deref()), status)
                     }
@@ -293,29 +191,8 @@ impl App {
             let mut chunks: Vec<Vec<u8>> = Vec::new();
             let drain = capture.host.drain(|bytes| chunks.push(bytes.to_vec()));
             for chunk in chunks {
-                // Tee the raw bytes to the on-disk spill (the full, uncapped
-                // record) BEFORE the in-memory buffer front-trims its head, so
-                // the finished pager can show what the live preview dropped —
-                // e.g. `git log`'s newest commits. Bounded by CAPTURE_SPILL_MAX;
-                // a write error gives up on the spill (fall back to the buffer).
-                if let Some(spill) = capture.full_log.as_mut()
-                    && spill.bytes < CAPTURE_SPILL_MAX
-                {
-                    use std::io::Write;
-                    if spill.file.write_all(&chunk).is_ok() {
-                        spill.bytes += chunk.len() as u64;
-                    } else {
-                        capture.full_log = None;
-                    }
-                }
                 capture.buffer.extend_from_slice(&chunk);
-                capture.lines.push_bytes(&chunk);
                 got_data = true;
-            }
-            if got_data {
-                // Trim once per drain batch instead of memmoving up to 1 MiB
-                // on every individual chunk.
-                cap_stream_buffer(&mut capture.buffer);
             }
             redraw |= got_data;
             if drain.newly_closed {
@@ -333,7 +210,7 @@ impl App {
                     "\u{23f3} {} — running... ({human_time})",
                     spyc_jar::clean::shown_name(&capture.title)
                 );
-                if let Some(view) = self.view.project_mut().pager.as_mut() {
+                if let Some(view) = self.view.view_of_capture(capture.pager) {
                     if view.title != timer_title {
                         redraw = true;
                     }
@@ -341,30 +218,16 @@ impl App {
                 }
             }
             if got_data || capture.finished {
-                // "At bottom" detection uses the actual rendered viewport
-                // height -- before this we hardcoded 40, which under-shoots
-                // on tall terminals and made the streaming-capture auto-tail
-                // leave the top half of the pager showing content with `~`
-                // markers filling the rest until the user manually scrolled.
-                // last_viewport_h is set by the renderer on every frame.
-                let at_bottom = self.view.project().pager.as_ref().is_some_and(|v| {
-                    let h = v.last_viewport_h.get();
-                    let h = if h == 0 { 40 } else { h };
-                    let total = v.line_count();
-                    let page = v.page_lines(h);
-                    v.scroll >= total.saturating_sub(page)
-                });
-                if let Some(view) = self.view.project_mut().pager.as_mut() {
-                    let dropped = capture
-                        .lines
-                        .sync_to_pager(&mut view.lines, &mut capture.pager_sync);
-                    if dropped > 0 && !at_bottom {
-                        view.scroll = view.scroll.saturating_sub(dropped);
-                    }
+                if let Some(view) = self.view.view_of_capture(capture.pager) {
+                    let at_bottom = view.is_at_bottom();
+                    view.read_output(&capture.buffer);
                     if at_bottom {
                         view.scroll_to_bottom_auto();
                     }
                 }
+                // Past its cap, the start of the buffer goes: the pager has
+                // read it, and keeps its lines for the end.
+                capture.buffer.trim();
             }
             if capture.finished {
                 // Bounded reap (the reader already saw EOF, so this returns
@@ -415,16 +278,11 @@ impl App {
             let was_unread = task.has_unread_output;
             let mut chunks: Vec<Vec<u8>> = Vec::new();
             let drain = task.host.drain(|bytes| chunks.push(bytes.to_vec()));
-            let mut got_chunks = false;
             for chunk in chunks {
                 task.buffer.extend_from_slice(&chunk);
-                task.lines.push_bytes(&chunk);
                 task.has_unread_output = true;
-                got_chunks = true;
             }
-            if got_chunks {
-                cap_stream_buffer(&mut task.buffer);
-            }
+            task.buffer.trim();
             // The `[N+]` glyph reflects has_unread_output yes/no, so only its
             // false→true transition needs a redraw — not every chunk.
             if !was_unread && task.has_unread_output {
@@ -489,13 +347,10 @@ impl App {
             if task.has_unread_output || status_changed {
                 task.has_unread_output = false;
                 task.viewed_in_task_viewer = true;
-                let new_view = Self::build_task_viewer_for(viewer_id, task);
                 if let Some(view) = self.view.project_mut().pager.as_mut() {
-                    view.lines = new_view.lines;
-                    view.title = new_view.title;
-                    view.streaming = new_view.streaming;
+                    Self::show_task(view, viewer_id, task);
                     // The task buffer front-trims at TASK_BUFFER_CAP, so the
-                    // rebuilt line count can shrink — drop/clamp a stale
+                    // line count can shrink — drop/clamp a stale
                     // visual selection or search before the next yank/render.
                     view.clamp_state_to_lines();
                 }
@@ -687,97 +542,6 @@ fn drain_held(entry: &mut TabEntry, never_read: &mut Vec<(String, usize)>) -> (b
 #[cfg(test)]
 mod output_tests;
 
-
-#[cfg(test)]
-mod cap_buffer_tests {
-    use super::{TASK_BUFFER_CAP, cap_stream_buffer};
-
-    #[test]
-    fn leaves_small_buffer_untouched() {
-        let mut buf = vec![b'x'; 100];
-        cap_stream_buffer(&mut buf);
-        assert_eq!(buf.len(), 100);
-    }
-
-    #[test]
-    fn front_trims_oversized_buffer_to_cap_keeping_the_tail() {
-        // Oldest bytes (b'A') are dropped; the most-recent CAP bytes survive.
-        let mut buf = vec![b'A'; TASK_BUFFER_CAP];
-        buf.extend(std::iter::repeat_n(b'B', 4096));
-        cap_stream_buffer(&mut buf);
-        assert_eq!(buf.len(), TASK_BUFFER_CAP);
-        // The retained window is the tail: all the new B's plus the most
-        // recent A's, with the oldest 4096 A's dropped from the front.
-        assert_eq!(buf[buf.len() - 4096..], [b'B'; 4096]);
-        assert_eq!(buf[0], b'A');
-    }
-
-    #[test]
-    fn exactly_cap_is_not_trimmed() {
-        let mut buf = vec![b'z'; TASK_BUFFER_CAP];
-        cap_stream_buffer(&mut buf);
-        assert_eq!(buf.len(), TASK_BUFFER_CAP);
-    }
-
-    // The finished pager reads the FULL on-disk spill (head intact), not the
-    // front-trimmed live buffer — the fix for `!git log` losing its newest
-    // commits off the front. Falls back to the buffer when there's no spill,
-    // and flags a spill that hit CAPTURE_SPILL_MAX.
-    #[test]
-    fn finished_capture_prefers_full_spill_over_capped_buffer() {
-        use super::{CAPTURE_SPILL_MAX, finished_capture_lines};
-        use crate::app::capture::CaptureSpill;
-
-        let joined = |lines: &[ratatui::text::Line<'static>]| -> String {
-            lines
-                .iter()
-                .map(|l| {
-                    l.spans
-                        .iter()
-                        .map(|s| s.content.as_ref())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-
-        let tmp = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(tmp.path(), b"HEAD_LINE\nmiddle\nTAIL_LINE\n").unwrap();
-        let spill = CaptureSpill {
-            file: std::fs::File::open(tmp.path()).unwrap(),
-            path: tmp.path().to_path_buf(),
-            bytes: 27,
-        };
-
-        // Live buffer holds only the front-trimmed tail; the full spill wins.
-        let (lines, capped) = finished_capture_lines(Some(&spill), b"TAIL_LINE\n");
-        let text = joined(&lines);
-        assert!(
-            text.contains("HEAD_LINE"),
-            "spill head must be present: {text:?}"
-        );
-        assert!(text.contains("TAIL_LINE"), "spill tail must be present");
-        assert!(!capped, "27 bytes is well under CAPTURE_SPILL_MAX");
-
-        // No spill → fall back to the capped buffer (only the tail).
-        let (fallback, _) = finished_capture_lines(None, b"TAIL_LINE\n");
-        let ftext = joined(&fallback);
-        assert!(
-            ftext.contains("TAIL_LINE") && !ftext.contains("HEAD_LINE"),
-            "no spill → capped buffer only: {ftext:?}"
-        );
-
-        // A spill that reached the cap is flagged (→ truncation marker).
-        let at_cap = CaptureSpill {
-            file: std::fs::File::open(tmp.path()).unwrap(),
-            path: tmp.path().to_path_buf(),
-            bytes: CAPTURE_SPILL_MAX,
-        };
-        let (_, capped2) = finished_capture_lines(Some(&at_cap), b"");
-        assert!(capped2, "spill at CAPTURE_SPILL_MAX is flagged");
-    }
-}
-
 /// The `!` capture and background-task drains, driven the way the loop drives
 /// them: a real child under `/bin/sh` (unit tests never get the user's shell),
 /// drained until the rule under test is observable. Each test names what the
@@ -786,12 +550,12 @@ mod cap_buffer_tests {
 mod drain_tests {
     use std::time::{Duration, Instant};
 
-    use super::{CAPTURE_SPILL_MAX, TASK_BUFFER_CAP};
-    use crate::app::capture::CaptureSpill;
     use crate::app::{App, TaskStatus};
     use crate::pane::jar::test_dir::TestDir;
+    use crate::pane::output_tail::TASK_BUFFER_CAP;
     use crate::pane::pty_host::PtyHost;
     use crate::patience::Patience;
+    use crate::ui::pager::Output;
 
     fn with_app(test: impl FnOnce(&mut App)) {
         let tmp = TestDir::new("js");
@@ -835,13 +599,8 @@ mod drain_tests {
         let mut parts = Vec::new();
         match app.runtime.pending_capture.as_mut() {
             Some(capture) => parts.push(format!(
-                "the capture's child {}; {} bytes arrived ({} in the live buffer); \
-                 its reader finished: {}",
+                "the capture's child {}; {} bytes in the live buffer; its reader finished: {}",
                 child_state(&mut capture.host),
-                capture.full_log.as_ref().map_or_else(
-                    || "no spill, so unknown".to_string(),
-                    |s| s.bytes.to_string()
-                ),
                 capture.buffer.len(),
                 capture.finished
             )),
@@ -1031,40 +790,15 @@ mod drain_tests {
         });
     }
 
-    /// When the full copy on disk can't be written, the capture carries on and
-    /// the pager shows the live buffer instead.
+    /// The lines kept stop at their limit, and the finished pager says the tail
+    /// was cut rather than ending silently.
     #[test]
-    fn an_unwritable_spill_falls_back_to_the_live_buffer() {
+    fn a_capture_past_its_limit_keeps_its_start_and_says_so() {
         with_app(|app| {
-            app.start_landed_capture("printf 'kept\\n'", "kept", "kept");
-            let capture = app.runtime.pending_capture.as_mut().unwrap();
-            let path = capture
-                .full_log
-                .as_ref()
-                .expect("a spill file")
-                .path
-                .clone();
-            // Read-only, so the drain's write fails.
-            capture.full_log = Some(CaptureSpill {
-                file: std::fs::File::open(&path).unwrap(),
-                path,
-                bytes: 0,
-            });
-            drain_capture_to_exit(app);
-            assert_eq!(pager_rows(app), ["kept", "[EOF — exit 0]"]);
-        });
-    }
-
-    /// The on-disk copy stops at its backstop, and the finished pager says the
-    /// tail was cut rather than ending silently.
-    #[test]
-    fn a_spill_at_its_backstop_stops_growing_and_says_so() {
-        with_app(|app| {
-            app.start_landed_capture("printf 'TAIL\\n'", "big", "big");
-            let capture = app.runtime.pending_capture.as_mut().unwrap();
-            let spill = capture.full_log.as_mut().expect("a spill file");
-            std::io::Write::write_all(&mut spill.file, b"HEAD\n").unwrap();
-            spill.bytes = CAPTURE_SPILL_MAX;
+            app.start_landed_capture("printf 'HEAD\nTAIL\n'", "big", "big");
+            let view = app.view.project_mut().pager.as_mut().unwrap();
+            // `HEAD` and a tty's line end.
+            view.output = Some(Output::kept_up_to(6));
             drain_capture_to_exit(app);
             assert_eq!(
                 pager_rows(app),
@@ -1188,7 +922,7 @@ mod drain_tests {
             let chunks = 12usize;
             let payload_line = "x".repeat(500);
             let mut total_bytes = 0usize;
-            let parsed = crate::app::util::ansi_bytes_parsed_during(|| {
+            let parsed = crate::ui::ansi_lines::parsed_in_tests::during(|| {
                 for i in 0..chunks {
                     let marker = format!("CHUNK_{i:02}_{payload_line}\n");
                     total_bytes += marker.len();

@@ -66,7 +66,7 @@ impl App {
         if self.apply_stderr() {
             ctx.draw.mark(3);
         }
-        if self.drain_pending_capture() | self.apply_capture_spills() {
+        if self.drain_pending_capture() {
             ctx.draw.mark(3);
         }
         if self.drain_background_tasks() {
