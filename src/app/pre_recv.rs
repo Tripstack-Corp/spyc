@@ -203,16 +203,9 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // F-finder: drain any candidate batches the walker
-        // worker has pushed since the last tick. Re-rank +
-        // re-render only when something changed (or the walk
-        // completed -- title flips from "scanning..." to a
-        // final count).
-        if let Some(picker) = self.runtime.find_picker.as_mut()
-            && picker.drain_walk()
-        {
-            picker.refilter();
-            self.render_find_picker();
+        // F-finder: drain any candidate batches the walker worker has pushed
+        // since the last tick, updating lines only when the top results change.
+        if self.drain_find_picker() {
             ctx.draw.mark(3);
         }
 

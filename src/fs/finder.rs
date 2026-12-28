@@ -226,6 +226,141 @@ thread_local! {
         std::cell::RefCell::new((Matcher::new(Config::DEFAULT.match_paths()), Vec::new()));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many candidates `rank` / `score_range` passed to `nucleo-matcher`.
+    static SCORED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many candidate paths were scored during `f`.
+#[cfg(test)]
+pub fn scored_during(f: impl FnOnce()) -> usize {
+    SCORED.with(|c| c.set(0));
+    f();
+    SCORED.with(std::cell::Cell::get)
+}
+
+/// Deterministic best-first order for `(score, candidate_index)` pairs:
+/// higher score first, then shorter path, then earlier walk index.
+fn cmp_scored(candidates: &[PathBuf], a: &(u32, usize), b: &(u32, usize)) -> std::cmp::Ordering {
+    b.0.cmp(&a.0)
+        .then_with(|| {
+            candidates[a.1]
+                .as_os_str()
+                .len()
+                .cmp(&candidates[b.1].as_os_str().len())
+        })
+        .then_with(|| a.1.cmp(&b.1))
+}
+
+/// Score `candidates[from..]` against `query`, invoking `on_match(score, idx)`
+/// for every matching candidate.
+fn score_range(
+    candidates: &[PathBuf],
+    from: usize,
+    query: &str,
+    mut on_match: impl FnMut(u32, usize),
+) {
+    let pattern = Pattern::parse(
+        query,
+        nucleo_matcher::pattern::CaseMatching::Smart,
+        nucleo_matcher::pattern::Normalization::Smart,
+    );
+    RANK_SCRATCH.with_borrow_mut(|(matcher, buf)| {
+        for (offset, path) in candidates[from..].iter().enumerate() {
+            #[cfg(test)]
+            SCORED.with(|c| c.set(c.get() + 1));
+            let s = path.to_string_lossy();
+            buf.clear();
+            let haystack = Utf32Str::new(&s, buf);
+            if let Some(sc) = pattern.score(haystack, matcher) {
+                on_match(sc, from + offset);
+            }
+        }
+    });
+}
+
+/// Bounded top-K state for incremental streaming rank.
+///
+/// While the query is unchanged and `candidates` only grows, [`Self::rank_top`]
+/// scores only the newly appended slice and folds matches into the surviving
+/// `limit`, keeping total work linear in candidate count rather than quadratic
+/// across streaming batches.
+#[derive(Default)]
+pub struct TopK {
+    query: Option<String>,
+    scored_len: usize,
+    top: Vec<(u32, usize)>,
+}
+
+impl TopK {
+    /// Update the top `limit` indices for `candidates` and `query`.
+    /// Returns `true` when the ranked index list changed.
+    pub fn rank_top(&mut self, candidates: &[PathBuf], query: &str, limit: usize) -> bool {
+        if limit == 0 {
+            let changed = !self.top.is_empty() || self.query.as_deref() != Some(query);
+            self.top.clear();
+            self.scored_len = candidates.len();
+            self.query = Some(query.to_owned());
+            return changed;
+        }
+        let incremental =
+            self.query.as_deref() == Some(query) && self.scored_len <= candidates.len();
+        if !incremental {
+            self.top.clear();
+            self.scored_len = 0;
+            self.query = Some(query.to_owned());
+        }
+        let start = self.scored_len;
+        if query.is_empty() {
+            let mut pushed = false;
+            if self.top.len() < limit {
+                let end = candidates.len().min(limit);
+                for i in start..end {
+                    self.top.push((0, i));
+                    pushed = true;
+                }
+            }
+            self.scored_len = candidates.len();
+            return !incremental || pushed;
+        }
+        if incremental && start == candidates.len() {
+            return false;
+        }
+        // When `top` is already full and sorted best-first, its last entry is
+        // the threshold any new match must beat to enter the top `limit`.
+        let cutoff = (self.top.len() == limit).then(|| self.top[limit - 1]);
+        let mut pushed = false;
+        score_range(candidates, start, query, |sc, idx| {
+            let entry = (sc, idx);
+            if cutoff.is_none_or(|worst| cmp_scored(candidates, &entry, &worst).is_lt()) {
+                self.top.push(entry);
+                pushed = true;
+            }
+        });
+        self.scored_len = candidates.len();
+        if !incremental || pushed {
+            let by = |a: &(u32, usize), b: &(u32, usize)| cmp_scored(candidates, a, b);
+            if self.top.len() > limit {
+                self.top.select_nth_unstable_by(limit - 1, by);
+                self.top.truncate(limit);
+            }
+            self.top.sort_by(by);
+            return true;
+        }
+        false
+    }
+
+    /// Clone the surviving paths in best-first order.
+    #[must_use]
+    pub fn paths(&self, candidates: &[PathBuf]) -> Vec<PathBuf> {
+        self.top
+            .iter()
+            .map(|&(_, idx)| candidates[idx].clone())
+            .collect()
+    }
+}
+
 /// Rank `candidates` against `query`, returning the top `limit`
 /// paths in score order (best first). An empty query returns the
 /// candidates in their natural walk order, truncated. Scoring is
@@ -239,38 +374,12 @@ pub fn rank(candidates: &[PathBuf], query: &str, limit: usize) -> Vec<(PathBuf, 
             .map(|p| (p.clone(), 0))
             .collect();
     }
-    let pattern = Pattern::parse(
-        query,
-        nucleo_matcher::pattern::CaseMatching::Smart,
-        nucleo_matcher::pattern::Normalization::Smart,
-    );
     // Score into (score, candidate_index): no PathBuf clone for non-winners.
     // At the 100K-candidate cap with a short query this avoids ~100K heap
     // clones per keystroke; we clone only the surviving `limit` at the end.
-    let mut scored: Vec<(u32, usize)> = RANK_SCRATCH.with_borrow_mut(|(matcher, buf)| {
-        candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(i, path)| {
-                let s = path.to_string_lossy();
-                buf.clear();
-                let haystack = Utf32Str::new(&s, buf);
-                pattern.score(haystack, matcher).map(|sc| (sc, i))
-            })
-            .collect()
-    });
-    // Highest score first; tie-break by shorter path (more specific
-    // typically beats deeply-nested in user intent). Captures only the
-    // candidates slice by shared ref, so the closure is `Copy` and can be
-    // reused for both the partial-select and the final sort.
-    let by = |a: &(u32, usize), b: &(u32, usize)| {
-        b.0.cmp(&a.0).then_with(|| {
-            candidates[a.1]
-                .as_os_str()
-                .len()
-                .cmp(&candidates[b.1].as_os_str().len())
-        })
-    };
+    let mut scored: Vec<(u32, usize)> = Vec::new();
+    score_range(candidates, 0, query, |sc, idx| scored.push((sc, idx)));
+    let by = |a: &(u32, usize), b: &(u32, usize)| cmp_scored(candidates, a, b);
     // Keep the top `limit` without a full sort of the whole match set:
     // `select_nth_unstable_by` partitions in O(n), then we sort only the
     // `limit` survivors (O(limit log limit)) instead of O(n log n).
