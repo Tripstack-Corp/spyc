@@ -388,7 +388,10 @@ impl<'a> Claims<'a> {
                 _ => {}
             }
         }
-        let name = name.to_str().unwrap_or_default();
+        // No glob is on a name that isn't UTF-8.
+        let Some(name) = name.to_str() else {
+            return who;
+        };
         for near in &around.near {
             match who {
                 Some(Who::Several) => break,
