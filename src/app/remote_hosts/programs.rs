@@ -7,9 +7,10 @@
 //! and holds up no key.
 //!
 //! `Enter` on a program goes to its tab, or opens it in one, which takes back
-//! what runs and never starts it. One another spyc on this machine has goes the
-//! way of `:attach tab`: that spyc is asked for its session, the user first where
-//! a terminal has it open. A jar is taken only by its token, so one started from
+//! what runs and never starts it. One another spyc on this machine has, or that
+//! another session running here has a tab for, its host disconnected there, say,
+//! goes the way of `:attach tab`: that spyc is asked for its session, the user first
+//! where a terminal has it open. A jar is taken only by its token, so one started from
 //! another machine, or by a spyc on the host itself, is listed and not opened.
 
 use std::collections::{HashMap, HashSet};
@@ -30,12 +31,15 @@ type Answer = Result<Vec<Found>, String>;
 /// What the hosts in the picker said they run.
 #[derive(Default)]
 pub(in crate::app) struct Heard {
-    landed: Landing<(String, Answer)>,
+    landed: Landing<(String, Answer, HashSet<String>)>,
     /// The hosts a worker is out for.
     out: HashSet<String>,
     /// The hosts asked since the picker opened, or they were connected.
     asked: HashSet<String>,
     answers: HashMap<String, Answer>,
+    /// The jars on each host that another session here had a tab for as that host
+    /// answered, by socket there.
+    elsewhere: HashMap<String, HashSet<String>>,
 }
 
 #[cfg(test)]
@@ -48,6 +52,9 @@ impl Heard {
 
 /// The tabs that have a jar on another host: by host and socket there.
 type Holders = HashMap<(String, String), (ProjectId, String)>;
+
+/// What a row says of a program that is another session's.
+const ANOTHERS: &str = "open in another spyc";
 
 /// `jar`'s name for a row.
 fn name_of(jar: &Listed) -> String {
@@ -104,8 +111,9 @@ impl App {
     /// take what has landed.
     pub(in crate::app) fn settle_remote_programs(&mut self) {
         let heard = &mut self.runtime.pickers.hosts.programs;
-        for (host, answer) in heard.landed.drain() {
+        for (host, answer, elsewhere) in heard.landed.drain() {
             heard.out.remove(&host);
+            heard.elsewhere.insert(host.clone(), elsewhere);
             heard.answers.insert(host, answer);
         }
         if !self.picker_in_view(PickerKind::Hosts) {
@@ -133,6 +141,7 @@ impl App {
         heard.asked.insert(host.to_string());
         let sender = (heard.landed).sender(self.runtime.pane_wake_tx.clone(), Wake::Remote);
         let place = self.runtime.jar_place.clone();
+        let others = self.other_sessions();
         let (name, stopped) = (host.to_string(), host.to_string());
         spawn_worker(
             sender,
@@ -145,9 +154,10 @@ impl App {
                     }
                     None => Err("its connection has gone".into()),
                 };
-                (name, answer)
+                let elsewhere = others.far_jars_on(&name);
+                (name, answer, elsewhere)
             }),
-            move |why| (stopped, Err(why)),
+            move |why| (stopped, Err(why), HashSet::new()),
         );
     }
 
@@ -200,7 +210,7 @@ impl App {
             }
             None => return said(format!("{} isn't connected", shown(host))),
         };
-        let holders = self.holders();
+        let (holders, elsewhere) = (self.holders(), heard.elsewhere.get(host));
         let rows = found.iter().map(|found| {
             let jar = &found.jar;
             let tab = holders.get(&(host.to_string(), jar.socket.clone()));
@@ -213,8 +223,11 @@ impl App {
                 }
                 None => match (shut(found), jar.has()) {
                     (Some((why, _)), _) => why.into(),
-                    (None, Has::Another(_)) => "open in another spyc".into(),
-                    (None, _) => "no tab has it".into(),
+                    (None, Has::Another(_)) => ANOTHERS.into(),
+                    _ if elsewhere.is_some_and(|jars| jars.contains(&jar.socket)) => {
+                        ANOTHERS.into()
+                    }
+                    _ => "no tab has it".into(),
                 },
             };
             Program {
@@ -256,36 +269,26 @@ impl App {
             self.state.flash_info(format!("{name} {why}"));
             return Vec::new();
         }
-        if let Has::Another(pid) = found.jar.has() {
-            self.takes_from_another(host, socket, &name, pid);
-            return Vec::new();
+        // Another session's, whether or not its connection is up at this moment.
+        if let Some(session) = self.other_sessions().with_far_jar(host, socket) {
+            self.leaves_the_picker();
+            self.attach_tab(&session);
+        } else if let Has::Another(pid) = found.jar.has() {
+            let pid = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
+            self.state.flash_info(format!(
+                "{name} is open in another spyc{pid}, whose session can't be asked for it: \
+                 leave that spyc first"
+            ));
+        } else {
+            self.leaves_the_picker();
+            self.open_far_program(host, &found, &name);
         }
-        self.leaves_the_picker();
-        self.open_far_program(host, &found, &name);
         Vec::new()
     }
 
     pub(super) fn leaves_the_picker(&mut self) {
         self.clear_pager();
         self.view.needs_full_repaint = true;
-    }
-
-    /// Have the spyc on this machine that has the jar let its session go, as
-    /// `:attach tab` does; say how, when none that can be asked saved it.
-    fn takes_from_another(&mut self, host: &str, socket: &str, called: &str, pid: Option<u32>) {
-        let names = |tab: &crate::state::sessions::SavedTab| {
-            (tab.remote.as_ref()).is_some_and(|r| r.host == host && r.socket == socket)
-        };
-        let Some(session) = self.running_session_with(&names) else {
-            let pid = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
-            self.state.flash_info(format!(
-                "{called} is open in another spyc{pid}, whose session can't be asked for it: \
-                 leave that spyc first"
-            ));
-            return;
-        };
-        self.leaves_the_picker();
-        self.attach_tab(&session);
     }
 
     /// From what runs on `host` back to the hosts, it highlighted.

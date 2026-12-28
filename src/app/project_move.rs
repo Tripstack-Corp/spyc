@@ -53,6 +53,7 @@ use std::time::{Duration, Instant};
 use super::landing::{Landing, spawn_worker};
 
 mod moved_start;
+pub(super) mod others;
 mod take_ask;
 use super::detach::{Unjarred, not_in_its_conversation, unread_tab};
 use super::message::Wake;
@@ -346,32 +347,8 @@ impl Releases {
 }
 
 impl App {
-    /// The sessions running in the directory spyc runs with
-    /// (`Runtime::sessions_dir`); none in the test harness, which has none, so
-    /// a test never reads the user's own (#1567).
     fn running_sessions(&self) -> Vec<crate::pane::jar::attach::Running> {
-        self.runtime
-            .sessions_dir
-            .as_deref()
-            .map_or_default(crate::pane::jar::attach::running)
-    }
-
-    /// The name of another session that runs and whose last save has a tab that
-    /// `holds` says is the one sought.
-    pub(super) fn running_session_with(
-        &self,
-        holds: &dyn Fn(&crate::state::sessions::SavedTab) -> bool,
-    ) -> Option<String> {
-        let running = self.running_sessions();
-        let saved = crate::state::sessions::load_manifests();
-        let has = |name: &str| {
-            let last = saved.iter().filter(|m| m.name == name);
-            (last.max_by_key(|m| m.epoch_secs))
-                .is_some_and(|m| m.projects.iter().flat_map(|p| &p.tabs).any(holds))
-        };
-        (running.into_iter())
-            .find(|r| has(&r.name) && !self.is_this_session(r))
-            .map(|r| r.name)
+        self.other_sessions().all()
     }
 
     /// `:attach`: the other sessions running, each with its projects.
@@ -491,18 +468,8 @@ impl App {
         session.map(|s| (s.name, s.socket))
     }
 
-    /// Whether `running` is this spyc's session: its own jar's, else one whose
-    /// jar runs this spyc as its program. A name says nothing: a plain spyc
-    /// can go by the name of one another spyc bound (#1742).
     fn is_this_session(&self, running: &crate::pane::jar::attach::Running) -> bool {
-        match &self.runtime.own_jar {
-            Some(jar) => running.address == jar.address(),
-            None => crate::pane::jar::place::describe(&running.socket).is_ok_and(|fields| {
-                fields
-                    .iter()
-                    .any(|(k, v)| k == "program_pid" && v.parse() == Ok(std::process::id()))
-            }),
-        }
+        self.other_sessions().is_own(running)
     }
 
     /// Ask session `name`'s spyc to let its session go for this one to take, the
