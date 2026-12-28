@@ -212,7 +212,7 @@ fn a_wait_and_the_call_after_it_both_go_on_as_their_pane_moves() {
             let message = message.to_string();
             let _ = reply.send(McpResponse::Ok { message });
         }
-        heard
+        (heard, waits)
     });
     let context = dir.path().join("context.json");
     std::thread::spawn(move || {
@@ -229,9 +229,11 @@ fn a_wait_and_the_call_after_it_both_go_on_as_their_pane_moves() {
         "name": "wait_for_scope_clear",
         "arguments": {"paths": ["src/a.rs"], "timeout_ms": 600_000}}}),
     );
-    let parked = moved.recv_timeout(Duration::from_secs(30));
+    crate::patience::until("the wait to park", Duration::from_millis(5), || {
+        moved.try_recv().is_ok()
+    });
     agent.say(&call(&json!(2), "list_scopes"));
-    let answered = parked.is_ok() && [1, 2].iter().all(|id| agent.until_answer(&json!(id)));
+    let answered = [1, 2].iter().all(|id| agent.until_answer(&json!(id)));
     let read = agent.done();
     crate::mcp::panes_returned(&[PANE.to_string()]);
     // Wakes the later spyc's accept, at once ended, when the proxy never came.
@@ -245,7 +247,7 @@ fn a_wait_and_the_call_after_it_both_go_on_as_their_pane_moves() {
         assert_eq!(answers.len(), 1, "{id}'s answers: {read:#?}");
         assert_eq!(answers[0]["result"], json!({}), "{}", answers[0]);
     }
-    let heard = main_loop.join().expect("the first spyc's loop ends");
+    let (heard, _waits) = main_loop.join().expect("the first spyc's loop ends");
     assert!(
         !heard.iter().any(|c| c == "ListScopes"),
         "the call after the move ran: {heard:?}"

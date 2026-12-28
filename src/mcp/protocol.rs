@@ -834,14 +834,14 @@ fn ask_the_loop(
     if let McpCommand::WaitForScopeClear { call, .. } = &mut command
         && let Some(line) = &caller.line
     {
-        let (number, reply) = match line.park(id, budget) {
+        let (number, reply) = match line.admit_wait(id, budget) {
             Ok(parked) => parked,
             Err(why) => return send_tool_error(w, id, &why),
         };
         *call = Some(number);
         // The call's thread wakes as the refused request drops its reply, and
         // may answer first: one of the two takes the call off the list.
-        if tx.send(caller.request(command, reply)).is_err() && line.take(number) {
+        if tx.send(caller.request(command, reply)).is_err() && line.strike_off(number) {
             return send_tool_error(w, id, NOT_RUNNING);
         }
         return Ok(());

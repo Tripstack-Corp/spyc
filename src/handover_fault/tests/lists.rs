@@ -518,7 +518,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/mcp/parked.rs",
-        "start",
+        "start_waiting",
         false,
         "waits for the loop's answer to an agent's `wait_for_scope_clear` and writes it to the agent's socket: no file",
     ),

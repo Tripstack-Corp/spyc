@@ -1114,7 +1114,8 @@ fn a_wait_ended_leaves_the_loops_list(
             p.app.runtime.scope_waiters.len() < 2
         });
         assert_eq!(p.app.runtime.scope_waiters.len(), 1, "the other wait stays");
-        p.app.settle_scope_waiters(Instant::now(), &mut ctx);
+        let early = p.app.runtime.scope_waiters[0].deadline - Duration::from_secs(1);
+        p.app.settle_scope_waiters(early, &mut ctx);
         assert_eq!(p.app.runtime.scope_waiters.len(), 1, "it waits on");
         drop((still_open, other));
     });

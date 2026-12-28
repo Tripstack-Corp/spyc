@@ -53,20 +53,24 @@ impl Loop {
 
     /// The reply of the next wait to reach the loop.
     fn wait(&self) -> Sender<McpResponse> {
-        self.waits
-            .recv_timeout(HANG_GUARD)
-            .expect("a wait reaches the loop")
+        coming(&self.waits, "a wait to reach the loop")
     }
 
     /// Return once the loop hears a command of `kind`.
     fn hears(&self, kind: &str) {
-        while let Ok(command) = self.heard.recv_timeout(HANG_GUARD) {
-            if command.starts_with(kind) {
-                return;
-            }
-        }
-        panic!("the loop never heard {kind}");
+        let what = format!("the loop to hear {kind}");
+        while !coming(&self.heard, &what).starts_with(kind) {}
     }
+}
+
+/// The next of `rx`, however long it takes.
+fn coming<T>(rx: &Receiver<T>, what: &str) -> T {
+    let mut next = None;
+    crate::patience::until(what, Duration::from_millis(5), || {
+        next = rx.try_recv().ok();
+        next.is_some()
+    });
+    next.expect("it came")
 }
 
 /// The agent's end of one connection to the server.

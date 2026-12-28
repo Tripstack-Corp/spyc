@@ -85,7 +85,7 @@ impl Line {
     /// Make room for the call `id` and start the thread that waits for its
     /// answer, `budget` at most: the call's number, and where the loop sends
     /// the answer. Else why the call isn't run.
-    pub(super) fn park(
+    pub(super) fn admit_wait(
         self: &Arc<Self>,
         id: &Value,
         budget: Duration,
@@ -110,18 +110,18 @@ impl Line {
             answer,
             budget,
         };
-        match waiting.start() {
+        match waiting.start_waiting() {
             Ok(()) => Ok((call, reply)),
             Err(e) => {
-                self.take(call);
+                self.strike_off(call);
                 Err(format!("not run: {}", crate::threads::refused(&e)))
             }
         }
     }
 
     /// Take `call` off the list: whether it was still there.
-    pub(super) fn take(&self, call: u64) -> bool {
-        take(&mut self.lock().parked, call)
+    pub(super) fn strike_off(&self, call: u64) -> bool {
+        strike(&mut self.lock().parked, call)
     }
 
     /// End the waiting calls `msg` cancels, when it is a cancel, and tell the
@@ -147,7 +147,7 @@ impl Line {
     /// loop. With `moved`, its pane having gone to another spyc, each is
     /// answered "not run" first, so the agent's proxy sends it on there
     /// (`mcp::moved`): a wait that ended changed nothing here.
-    pub(super) fn end(&self, moved: bool, cmd_tx: &Sender<McpRequest>) {
+    pub(super) fn end_waits(&self, moved: bool, cmd_tx: &Sender<McpRequest>) {
         let ended = std::mem::take(&mut self.lock().parked);
         for Parked { id, call } in ended {
             if moved {
@@ -163,9 +163,9 @@ impl Line {
     }
 
     /// Write `frame`, the answer to `call`, unless the call has ended.
-    fn answer(&self, call: u64, frame: &[u8]) -> io::Result<()> {
+    fn answer_wait(&self, call: u64, frame: &[u8]) -> io::Result<()> {
         let mut line = self.lock();
-        if !take(&mut line.parked, call) {
+        if !strike(&mut line.parked, call) {
             return Ok(());
         }
         let wrote = line.stream.write_all(frame);
@@ -173,7 +173,7 @@ impl Line {
     }
 }
 
-fn take(parked: &mut Vec<Parked>, call: u64) -> bool {
+fn strike(parked: &mut Vec<Parked>, call: u64) -> bool {
     let at = parked.iter().position(|p| p.call == call);
     at.map(|at| parked.swap_remove(at)).is_some()
 }
@@ -188,20 +188,20 @@ struct Waiting {
 }
 
 impl Waiting {
-    fn start(self) -> io::Result<()> {
+    fn start_waiting(self) -> io::Result<()> {
         crate::threads::refusable(std::thread::Builder::new())
-            .spawn(move || self.run())
+            .spawn(move || self.await_answer())
             .map(drop)
     }
 
     /// Wait for the loop's answer and write it. A call that ended has its
     /// reply dropped by the loop, which ends the wait here too.
-    fn run(self) {
+    fn await_answer(self) {
         let answer = self.answer.recv_timeout(self.budget).ok();
         let mut frame = Vec::new();
         let written = send_answer(&mut frame, &self.id, answer, self.budget).and_then(|()| {
             let line = self.line.upgrade();
-            line.map_or(Ok(()), |line| line.answer(self.call, &frame))
+            line.map_or(Ok(()), |line| line.answer_wait(self.call, &frame))
         });
         if let Err(e) = written {
             mcp_log(&format!("socket: a waiting call's answer: {e}"));

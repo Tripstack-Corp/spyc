@@ -549,7 +549,7 @@ pub(super) fn handle_connection_of(
     let line = Line::new(stream);
     let mut caller = Caller::connection(number, socket, Arc::clone(&line));
     let served = serve_connection(&mut reader, &line, ctx_path, cmd_tx, &mut caller);
-    line.end(caller.moved() || caller.refused(), cmd_tx);
+    line.end_waits(caller.moved() || caller.refused(), cmd_tx);
     caller.close(cmd_tx);
     served
 }
