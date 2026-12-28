@@ -255,3 +255,46 @@ fn enter(app: &mut App) {
         .expect("Enter");
     run(app, fx);
 }
+
+/// A production host is disconnected only once the user said so, with nothing
+/// open on it, and it isn't forgotten meanwhile. A program there is named by its
+/// host as its tab is closed.
+#[test]
+fn a_production_host_is_disconnected_only_once_asked() {
+    let Some(scene) = Scene::new("rt-prod") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        // Added in spyc rather than named by a file, so that spyc may mark it.
+        (app.state.active_project_mut().config.remote.hosts).remove("rt-prod");
+        let alias = scene.ssh.client().host.to_string();
+        app.dispatch_command(&format!("remote add rt-prod {alias}"));
+        app.dispatch_command("remote production rt-prod");
+        scene.tab(&mut app);
+        app.close_active_tab();
+        let Mode::Prompting(asked_of) = &app.state.mode else {
+            panic!("closed unasked");
+        };
+        let said = asked_of.prefix.clone();
+        assert!(said.contains("production host rt-prod"), "{said}");
+        answer(&mut app, 'y');
+        app.see_closes_out("test");
+        scene.all_ended();
+
+        row_says(&mut app, "rt-prod", "connected");
+        let words = asked(&mut app, "rt-prod");
+        assert!(words.contains("production host rt-prod"), "{words}");
+        answer(&mut app, 'n');
+        for _ in 0..2 {
+            app.dispatch_command("remote remove rt-prod");
+        }
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("isn't forgotten"), "{said}");
+        assert!(crate::remote::ssh::hosts().connected("rt-prod").is_some());
+
+        asked(&mut app, "rt-prod");
+        answer(&mut app, 'y');
+        row_says(&mut app, "rt-prod", "not connected");
+    });
+}

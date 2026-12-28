@@ -195,6 +195,24 @@ mod tests {
         assert!(warnings[0].contains("\"here\""), "{warnings:?}");
     }
 
+    /// A host is marked by the file that names it last, which says all of it, and by
+    /// no file of a project's.
+    #[test]
+    fn a_production_host_is_marked_by_the_users_last_word_on_it() {
+        let mut cfg = RemoteConfig::default();
+        let mut take = |trust, text: &str| {
+            let file: FileRemote = toml::from_str(text).unwrap();
+            cfg.merge(file, Path::new("rc.toml"), trust, &mut Vec::new());
+            Vec::from_iter(cfg.production.iter().cloned())
+        };
+        let marked = "[hosts.shop]\nproduction = true\n[hosts.lab]\n";
+        assert_eq!(take(Trust::Trusted, marked), ["shop"]);
+        let turned = "[hosts.shop]\nproduction = false\n[hosts.lab]\nproduction = true\n";
+        assert_eq!(take(Trust::Project, turned), ["shop"]);
+        let last = take(Trust::Trusted, "[hosts]\nshop = \"other\"\n");
+        assert!(last.is_empty(), "{last:?}");
+    }
+
     /// A project's file maps no host's paths: it would choose which of the
     /// user's files an agent elsewhere reads.
     #[test]
