@@ -54,10 +54,13 @@ pub struct ChordHintLayout {
 }
 
 impl ChordHintLayout {
-    /// Whether `entry` is one of the head's that has no line on this screen.
+    /// Whether `entry` is one of the head's that has no line on this screen, or
+    /// no letter of it on a narrow one.
     pub fn hides(&self, entry: usize) -> bool {
         let mut parts = self.head.iter().flat_map(|row| &row.parts);
-        entry < self.said && !parts.any(|part| part.entry == Some(entry))
+        let mut is_drawn =
+            || parts.any(|part| part.entry == Some(entry) && !part.text.trim().is_empty());
+        entry < self.said && !is_drawn()
     }
 }
 
