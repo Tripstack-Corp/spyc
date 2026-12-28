@@ -320,3 +320,49 @@ fn a_host_that_cant_say_holds_up_no_other() {
         assert!(said.contains("no answer within 15 s"), "{said}");
     });
 }
+
+/// The frame at `width`, as text.
+fn frame(t: &mut Many, width: u16) -> String {
+    t.app.view.term_size = (width, 30);
+    t.app.settle_shown_hosts();
+    let buf = super::projects_attention::draw(&mut t.app, width);
+    let row = |y| (0..width).map(move |x| (x, y));
+    let text = |y| row(y).filter_map(|at| buf.cell(at)).map(|c| c.symbol()).collect::<String>();
+    (0..30).map(text).collect::<Vec<_>>().join("\n")
+}
+
+/// The picker, what runs on a host, the line `a` opens and the disconnect's
+/// question are all seen in a frame, at 120 columns and at 60.
+#[test]
+fn the_picker_and_what_it_asks_are_seen() {
+    with_hosts(&["build", "gpu"], |t| {
+        for width in [120, 60] {
+            picker(t);
+            t.app.runtime.remote_programs.hear("gpu", Ok(vec![found("a", None, true)]));
+            let seen = frame(t, width);
+            println!("{seen}");
+            for words in [OTHERS, "gpu", "1 more running"] {
+                assert!(seen.contains(words), "no {words:?} at {width}:\n{seen}");
+            }
+            press(t, KeyCode::Char('a'));
+            let seen = frame(t, width);
+            assert!(seen.contains(":remote add "), "at {width}:\n{seen}");
+            press(t, KeyCode::Esc);
+
+            let kind = PromptKind::DisconnectHost("gpu".into());
+            let asked = Prompt::simple(kind, "Disconnect gpu? Its 2 tabs stay.".to_string());
+            t.app.state.mode = Mode::Prompting(asked);
+            let seen = frame(t, width);
+            assert!(seen.contains("Its 2 tabs stay"), "at {width}:\n{seen}");
+            press(t, KeyCode::Esc);
+
+            press(t, KeyCode::Char('j'));
+            press(t, KeyCode::Enter);
+            let seen = frame(t, width);
+            println!("{seen}");
+            assert!(seen.contains("no tab has it"), "at {width}:\n{seen}");
+            press(t, KeyCode::Char('q'));
+            press(t, KeyCode::Char('q'));
+        }
+    });
+}
