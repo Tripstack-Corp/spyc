@@ -81,10 +81,21 @@ fn every_key() -> Vec<KeyEvent> {
 /// The keys that open a prompt of the list's, beside `:`, `/` and `=`.
 const OPEN_A_PROMPT: &str = "!;cMJFT+O";
 
-/// Whether `key` begins something longer in `view`: a prompt, a chord for elsewhere, or the
-/// way out. `Space` tags in the inventory, and the graveyard opens none of the prompts.
+/// The first keys of the list's chords, and of a count before one, beside `y`, `^s` and those
+/// for elsewhere.
+const BEGIN_A_CHORD: &str = "'m[]gdHWZ123456789";
+
+/// Whether `key` begins something longer in `view`: a prompt, a chord, or the way out. In the
+/// inventory `Space` tags and `d` removes, and the graveyard opens none of the prompts and has
+/// two chords of its own, `dd` and `gg`.
 fn begins_more(key: KeyEvent, view: View) -> bool {
     match key.code {
+        KeyCode::Char(c) if BEGIN_A_CHORD.contains(c) && key.modifiers.is_empty() => match view {
+            View::Dir => true,
+            View::Inventory => c != 'd',
+            View::Graveyard => "dg".contains(c),
+        },
+        KeyCode::Char('s') if key.modifiers == KeyModifiers::CONTROL => view != View::Graveyard,
         // It picks rows of the list.
         KeyCode::Char('T') => view == View::Dir,
         KeyCode::Char(c) if OPEN_A_PROMPT.contains(c) => {
@@ -125,7 +136,88 @@ fn only_an_answer_in(view: View) {
             assert!(!on.app.state.resolver.is_pending(), "{view:?}, {key:?}");
             tried += 1;
         }
-        assert!(tried >= 130, "only {tried} keys");
+        assert!(tried >= 110, "only {tried} keys");
+    });
+}
+
+/// A chord typed at a question that was read: its first key is a no and begins it, and the
+/// second goes on with it. Alone, `z` empties the inventory, `p` puts it down, and `x` or `d`
+/// removes an item there.
+#[test]
+fn a_chord_typed_at_a_question_that_was_read_goes_on_whole() {
+    let plain = |c| KeyEvent::from(KeyCode::Char(c));
+    let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let mut broken = Vec::new();
+    for view in [View::Dir, View::Inventory] {
+        for (first, second, begun) in [
+            (plain('\''), 'z', "'-"),
+            (plain('m'), 'z', "m-"),
+            (plain('g'), 'p', "g-"),
+            (plain(']'), 'p', "]-"),
+            (plain('['), 'p', "[-"),
+            (plain('H'), 'x', "H-"),
+            (plain('W'), 'd', "W-"),
+            (plain('Z'), 'x', "Z-"),
+            (ctrl_s, 'x', "^s-"),
+            (plain('3'), 'j', "3"),
+        ] {
+            with_loop(|on| {
+                let to = in_view(on, view);
+                raise(on, &to);
+                seen(on);
+                while a_wait_ends(on) {}
+                let first_asks = asked_by(on, first);
+                let is_a_no = question(on).is_none() && on.said() == "nothing copied";
+                let pending = on.app.state.resolver.pending_display();
+                let asks = asked_by(on, plain(second));
+                let takes = asks.iter().any(|asks| matches!(asks, Effect::Inventory(_)));
+                let whole = is_a_no && first_asks.is_empty() && !takes;
+                if !whole || pending.as_deref() != Some(begun) {
+                    broken.push((view, begun, second, pending, asks));
+                }
+            });
+        }
+    }
+    assert!(broken.is_empty(), "{broken:?}");
+}
+
+/// The same of `dd` and `3dd`, which ask as they do in the list: the one for the picks, which
+/// the user has seen put back, and the other for the row the cursor is on.
+#[test]
+fn a_removal_typed_at_a_question_that_was_read_asks_as_in_the_list() {
+    for (typed, picks) in [("dd", true), ("3dd", false)] {
+        with_loop(|on| {
+            let to = two_of_one_name(on);
+            on.keys("t");
+            on.keys("c../to\n");
+            counted(on);
+            assert_eq!(on.app.state.cur().picks.iter().count(), 1, "premise");
+            let (notes, z) = (on.here.join("notes"), on.here.join("z.txt"));
+            on.on(&z);
+            seen(on);
+            while a_wait_ends(on) {}
+            on.keys(typed);
+            let expected = [if picks { notes } else { z }];
+            assert_eq!(on.asked_to_delete(), Some(&expected[..]), "{typed}");
+            assert_eq!(read(to.join("notes/a.txt")), "old a");
+        });
+    }
+}
+
+/// The graveyard's own two: the second `d` is for the entry the first was typed on.
+#[test]
+fn a_purge_typed_at_a_question_that_was_read_takes_both_its_keys() {
+    with_loop(|on| {
+        let to = in_view(on, View::Graveyard);
+        raise(on, &to);
+        seen(on);
+        while a_wait_ends(on) {}
+        let d = KeyEvent::from(KeyCode::Char('d'));
+        assert!(asked_by(on, d).is_empty());
+        assert_eq!(question(on), None);
+        assert_eq!(on.said(), "nothing copied");
+        let asks = asked_by(on, d);
+        assert!(matches!(asks[..], [Effect::Graveyard(_)]), "{asks:?}");
     });
 }
 
