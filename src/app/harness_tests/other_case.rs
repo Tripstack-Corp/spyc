@@ -259,6 +259,95 @@ fn a_copy_that_fails_in_the_other_column_too() {
     });
 }
 
+/// A new form of its own name replaces nothing, so nothing is asked, though what it is or
+/// leads to is a folder that has a file of the old name.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_move_to_a_new_form_of_its_own_name_asks_nothing() {
+    for kind in ["a file", "a folder", "a link"] {
+        with_work(|app, work| {
+            let at = work.join("notes");
+            match kind {
+                "a file" => write(&at, "mine"),
+                "a folder" => write(&at.join("notes"), "mine"),
+                _ => {
+                    write(&work.join("to/notes"), "mine");
+                    std::os::unix::fs::symlink("to", &at).unwrap();
+                }
+            }
+            app.state.refresh_listing();
+            pick(app, Side::Left, &at);
+            let said = asked(app, 'M', "Notes", |_| {});
+            assert!(said.starts_with("moved 1 item"), "{kind}: {said}");
+            let list = Listing::read(work).unwrap();
+            let names: Vec<_> = list.entries.iter().map(|e| e.name.clone()).collect();
+            assert!(names.contains(&"Notes".to_owned()), "{kind}: {names:?}");
+            assert!(!names.contains(&"notes".to_owned()), "{kind}: {names:?}");
+        });
+    }
+}
+
+/// Whatever other programs do between two reads of the folder: a pick by a new path is of
+/// a file that was picked. Each file has a text of its own.
+#[test]
+fn a_pick_goes_over_to_no_file_that_was_not_picked() {
+    use std::collections::HashMap;
+    let mut seed = 0x9e37_79b9_u64;
+    let mut any = move |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % n
+    };
+    let names = ["a", "A", "b", "B", "caf\u{e9}", "cafe\u{301}"];
+    let mut went_over = 0;
+    with_work(|app, work| {
+        let texts = || -> HashMap<PathBuf, String> {
+            let read = Listing::read(work).unwrap().entries.into_iter();
+            read.map(|e| (e.path.clone(), std::fs::read_to_string(&e.path).unwrap()))
+                .collect()
+        };
+        for round in 0..400 {
+            app.state.refresh_listing();
+            let before = texts();
+            for at in before.keys() {
+                if any(3) == 0 {
+                    pick(app, Side::Left, at);
+                }
+            }
+            let picks = app.state.cur().picks.sorted();
+            let mut done = Vec::new();
+            for step in 0..=any(4) {
+                let (from, to) = (names[any(names.len())], names[any(names.len())]);
+                let (at, there) = (work.join(from), work.join(to));
+                match any(4) {
+                    0 => _ = std::fs::remove_file(&at),
+                    1 if !at.exists() => write(&at, &format!("{round}.{step}")),
+                    2 => _ = std::fs::hard_link(&at, &there),
+                    _ => _ = std::fs::rename(&at, &there),
+                }
+                done.push((from, to));
+            }
+            app.state.refresh_listing();
+            let now = texts();
+            for new in app
+                .state
+                .cur()
+                .picks
+                .iter()
+                .filter(|at| !picks.contains(at))
+            {
+                went_over += 1;
+                let mut had = picks.iter().filter_map(|at| before.get(at));
+                assert!(
+                    had.any(|text| *text == now[new]),
+                    "{round}: {picks:?} of {before:?}, then {new:?} of {now:?}: {done:?}"
+                );
+            }
+            app.state.cur_mut().picks.clear();
+        }
+        assert_eq!(went_over > 10, takes_two_for_one(work), "{went_over}");
+    });
+}
+
 mod in_git {
     use super::*;
     use crate::git::test_support::run_git;
@@ -349,6 +438,57 @@ mod in_git {
             let (_, text) = app.land_git_view().unwrap();
             assert!(text.contains("more of notes") && text.contains("more of a"));
             assert!(!text.contains("more of z"), "{text}");
+        });
+    }
+
+    /// As a checkout of one made on Linux has them. Git calls both changed, and the one row
+    /// has both.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn two_forms_in_the_index_are_both_shown_for_the_one_file() {
+        with_work(|app, work| {
+            committed(work, &["notes", "z"]);
+            run_git(work, &["config", "core.ignoreCase", "false"]);
+            run_git(work, &["checkout", "-q", "notes"]);
+            run_git(work, &["update-index", "--add", "--cacheinfo", CACHED]);
+            run_git(work, &["commit", "-q", "-m", "c2"]);
+            run_git(work, &["config", "core.ignoreCase", "true"]);
+            write(&work.join("notes"), "one\nmore\n");
+            for keys in ["gd", "gu"] {
+                let text = shown(app, "notes", keys);
+                assert!(
+                    text.contains("notes") && text.contains("Notes"),
+                    "{keys}: {text}"
+                );
+                assert!(!text.contains("more of z"), "{keys}: {text}");
+            }
+            let blame = shown(app, "notes", "gb");
+            assert!(blame.contains("one"), "{blame}");
+        });
+    }
+
+    /// The blob of `one`, by the other form of `notes`.
+    #[cfg(target_os = "macos")]
+    const CACHED: &str = "100644,5626abf0f72e58d7a153368ba57db4c673c0e171,Notes";
+
+    /// Each repository is asked by its own index.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_repository_in_a_repository_has_its_own_names() {
+        with_work(|app, work| {
+            committed(&work.join("sub"), &["notes"]);
+            committed(work, &["z"]);
+            run_git(&work.join("sub"), &["commit", "-q", "-a", "-m", "c2"]);
+            write(&work.join("sub/notes"), "one\nand again\n");
+            rename(work, "sub", "Sub");
+            rename(work, "Sub/notes", "Sub/Notes");
+            let text = shown(app, "Sub", "gd");
+            assert!(text.contains("sub"), "{text}");
+            assert!(!text.contains("more of z"), "{text}");
+            app.state.chdir(&work.join("Sub")).unwrap();
+            let text = shown(app, "Notes", "gd");
+            assert!(text.contains("and again"), "{text}");
+            assert!(shown(app, "Notes", "gb").contains("one"));
         });
     }
 

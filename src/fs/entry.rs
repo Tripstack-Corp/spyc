@@ -208,3 +208,19 @@ mod target_is_dir_tests {
         assert!(!target_is_dir(&link));
     }
 }
+
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod file_id_tests {
+    use super::*;
+
+    /// As some disks over the network don't, macOS's `/dev` doesn't say when a file was
+    /// made. The number alone may be given again.
+    #[test]
+    fn a_file_whose_disk_does_not_say_when_it_was_made_can_not_be_told() {
+        let of = |at: &std::path::Path| FileId::of(&std::fs::symlink_metadata(at).unwrap());
+        assert_eq!(of(std::path::Path::new("/dev/null")), None);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert!(of(file.path()).is_some());
+    }
+}
