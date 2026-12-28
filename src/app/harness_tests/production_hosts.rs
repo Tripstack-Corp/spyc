@@ -429,7 +429,7 @@ fn an_agent_on_a_production_host_is_marked_on_the_board() {
             let tab = on_host(t, i, host);
             t.says_at(i, tab, AgentActivity::Working, secs);
         }
-        t.edit(0, 0, |info| info.relabel("deploys"));
+        t.edit(0, 0, |info| info.relabel("ops"));
         for width in [160, 80, 60, 40] {
             t.app.clear_pager();
             t.app.view.term_size = (width, 30);
@@ -438,7 +438,7 @@ fn an_agent_on_a_production_host_is_marked_on_the_board() {
                 let row = rows.iter().find(|row| row.contains(name));
                 row.unwrap_or_else(|| panic!("no {name} at {width}: {rows:#?}"))
             };
-            assert!(of("deploys").contains("PROD "), "{width}: {rows:#?}");
+            assert!(of("ops").contains("PROD "), "{width}: {rows:#?}");
             assert!(!of("sh@lab").contains("PROD"), "{width}: {rows:#?}");
             for row in &rows {
                 let fits = crate::ui::display_width(row) <= usize::from(width);
