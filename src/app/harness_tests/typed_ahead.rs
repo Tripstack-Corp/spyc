@@ -49,7 +49,7 @@ fn types(app: &mut App, text: &str) {
 }
 
 /// What a frame shows, row by row.
-fn drawn(app: &App) -> String {
+fn drawn(app: &mut App) -> String {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
     let buf = terminal.backend().buffer();
@@ -185,7 +185,7 @@ fn a_paste_at_a_one_key_question_is_said_to_be_dropped() {
             "premise: it asks"
         );
         assert!(app.handle_paste("yes".into()).is_empty());
-        let shown = drawn(&app);
+        let shown = drawn(&mut app);
         assert!(shown.contains("paste dropped"), "{shown}");
         assert!(matches!(&app.state.mode, Mode::Prompting(p) if p.buffer.is_empty()));
     });
