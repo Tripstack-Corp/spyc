@@ -21,7 +21,7 @@ use crate::ui::room::Room;
 const STEP: u16 = 4;
 
 /// Why the outline of a diff from the history stays as it is.
-const KEPT: &str = "a diff from the history stays as it was laid out: open it again";
+pub(super) const KEPT: &str = "a diff from the history stays as it was laid out: open it again";
 
 /// What the user set with a key or the mouse, for every pager until spyc quits.
 #[derive(Debug, Clone, Copy, Default)]
