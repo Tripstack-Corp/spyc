@@ -799,6 +799,21 @@ fn a_board_nobody_writes_goes_after_thirty_days() {
     assert!(stay.iter().all(|path| path.exists()));
 }
 
+/// Where the file system has no `flock` another spyc may post in the old file as
+/// it is looked at: nothing is removed.
+#[test]
+fn with_no_lock_a_start_removes_no_board() {
+    let place = Place::new();
+    place.holds(1, &[line(1, NOW - 40 * DAY)]);
+    let at = std::time::UNIX_EPOCH + Duration::from_secs((NOW - 40 * DAY) as u64);
+    let file = fs::File::options().write(true).open(place.path()).unwrap();
+    file.set_modified(at).unwrap();
+    disk::with(Fault::NoLock, || sweep(&place.dir, NOW));
+    assert!(place.path().exists());
+    sweep(&place.dir, NOW);
+    assert!(!place.path().exists(), "premise: it is old");
+}
+
 /// The time of a file is the clock's as it was written. What it says is looked
 /// at before it goes, and a later spyc's file, which may be kept for longer, is
 /// not this one's to remove.

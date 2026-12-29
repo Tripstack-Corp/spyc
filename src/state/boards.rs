@@ -58,7 +58,7 @@
 //! Where the file system has no `flock` two may write at the same moment, and
 //! two posts may get one number: both are kept and shown. There nothing is taken
 //! out of a file but by `:board clear` and by `x` on a thread, as a rewrite could
-//! lose the other's post.
+//! lose the other's post, and no old file is removed.
 //!
 //! # How long
 //!
