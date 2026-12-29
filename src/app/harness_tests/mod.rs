@@ -715,6 +715,7 @@ mod upgrade_answers;
 mod view_chords;
 mod view_keys;
 mod view_own_keys;
+mod visits;
 mod vsplit;
 mod why_status;
 mod worktree_commits;
