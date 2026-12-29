@@ -165,7 +165,10 @@ impl App {
                 answers,
                 ..Post::default()
             };
-            return self.post_to_board(project, &pane_id, said, reply);
+            return self.post_to_board(project, &pane_id, conn, said, reply);
+        }
+        if let McpCommand::ReadBoard { pane_id, asked } = command {
+            return self.read_board(project, &pane_id, conn, asked, reply);
         }
         match self.mcp_target(&command, project) {
             Some(target) => self.in_project(target, |app| {

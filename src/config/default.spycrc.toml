@@ -412,6 +412,17 @@
 # suppress_focused_tab = false
 # blocked_detail = false
 
+# ── [board] ── what a project's agents post ───────────────────────────────
+#
+#   agents_read (default true)  an agent can read what the project's other
+#                               agents posted. What it reads goes to the
+#                               company that makes it: a post of Claude's that
+#                               Codex reads goes to OpenAI. false: only you
+#                               read the board. A repo's .spycrc.toml can turn
+#                               this off, never on.
+[board]
+# agents_read = true
+
 # ── [clipboard] ── where a yank actually lands ────────────────────────────
 #
 # `via` (default auto):

@@ -9,7 +9,8 @@
 //! program and the screen scan have already put on each tab, and no screen or
 //! transcript. The branch each agent is on it has looked up off the loop
 //! ([`places`]), and what each agent has posted itself is in the Model
-//! ([`posts`]), which a thread keeps on disk ([`files`]). Under the agents come
+//! ([`posts`]), which a thread keeps on disk ([`files`]) and other agents may
+//! read ([`reads`]). Under the agents come
 //! the threads of the board of the project in view ([`thread`]).
 //!
 //! The board is kept on its pager ([`PagerView::agent_board`]) beside the
@@ -41,11 +42,13 @@ use crate::ui::project_chips::ProjectAttention;
 pub(super) mod files;
 pub(super) mod places;
 mod posts;
+mod reads;
 mod thread;
 
 /// The title with an agent highlighted, and with a thread, whose keys are others.
 const TITLE: &str = "agents — Enter to go, s seen, < later, u posts, / search, q to close";
 const THREAD_TITLE: &str = "agents — Enter opens it, x takes off, / search, q to close";
+const STOPPED_TITLE: &str = "agents — Enter opens it, + lets it go on, x takes off, q to close";
 
 /// What of the boards isn't the Model's.
 #[derive(Default)]
@@ -192,6 +195,7 @@ impl Rows<'_> {
 /// The title of `board` with the highlight on `line`.
 fn title(board: &Board, line: Option<usize>) -> &'static str {
     match board.at(line.unwrap_or(0)) {
+        Some(At::Thread(row)) if row.stopped => STOPPED_TITLE,
         Some(At::Thread(_)) => THREAD_TITLE,
         _ => TITLE,
     }
@@ -363,7 +367,7 @@ impl App {
     /// the threads, over the headings. Enter goes to the agent highlighted, `u`
     /// shows what it has posted, `s` marks its finished turn seen and `<` puts it
     /// off, the highlight going on to the next that needs the user. On a thread
-    /// Enter opens it and `x` takes it off. Other keys fall
+    /// Enter opens it, `x` takes it off and `+` lets it go on. Other keys fall
     /// through to the pager's; one that leaves the cursor on a heading stands
     /// for the agent under it, which the next settle highlights.
     pub(super) fn handle_pager_agent_board(
@@ -378,6 +382,10 @@ impl App {
             KeyCode::Char('x') if !with_ctrl_or_alt(key) => {
                 let whose = self.board_of(self.state.active_project().id);
                 self.ask_to_take_off(whose, thread?);
+            }
+            KeyCode::Char('+') if !with_ctrl_or_alt(key) => {
+                let whose = self.board_of(self.state.active_project().id);
+                self.let_go_on(whose, thread?);
             }
             KeyCode::Char('u' | 's' | '<') if thread.is_some() && !with_ctrl_or_alt(key) => {
                 let view = self.view.project_mut().pager.as_mut()?;

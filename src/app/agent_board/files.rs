@@ -18,7 +18,8 @@ use super::super::landing::Landing;
 use super::super::state::ProjectId;
 use super::super::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use super::posts::{line_of, page};
-use crate::agent::board_posts::{Post, Whose};
+use super::reads::Reads;
+use crate::agent::board_posts::{ANSWERS, Post, Said, Whose};
 use crate::state::boards::{self, Note, TakeOff, Write, newer};
 use crate::ui::agent_board::threads::counted;
 
@@ -40,6 +41,8 @@ pub(in crate::app) struct BoardFiles {
     folder: Option<PathBuf>,
     /// Whether what the thread did was flashed since the last pass.
     has_said: bool,
+    /// What agents asked to read, until the thread has looked at the board.
+    pub(super) reads: Reads,
 }
 
 impl BoardFiles {
@@ -115,7 +118,10 @@ impl App {
     pub(in crate::app) fn apply_board_notes(&mut self) {
         for note in self.runtime.pickers.boards.files.notes.drain() {
             // The frame for the key that asked was drawn before the disk answered.
-            let says = matches!(note, Note::TakenOff(..) | Note::Cleared(..));
+            let says = matches!(
+                note,
+                Note::TakenOff(..) | Note::Cleared(..) | Note::WentOn(..)
+            );
             self.runtime.pickers.boards.files.has_said |= says;
             let posts = &mut self.state.board_posts;
             let unread = &mut self.runtime.pickers.boards.files.unread;
@@ -128,8 +134,7 @@ impl App {
                 Note::More(whose, said) => posts.add(&whose, said),
                 Note::Posted(whose, post) => {
                     self.note_post(&post);
-                    let said = crate::agent::board_posts::Said::Post(*post);
-                    self.state.board_posts.add(&whose, vec![said]);
+                    self.state.board_posts.add(&whose, vec![Said::Post(*post)]);
                 }
                 Note::Unread(whose, why) => {
                     if unread.get(&whose) != Some(&why) {
@@ -138,6 +143,8 @@ impl App {
                         self.runtime.pickers.boards.files.has_said = true;
                     }
                 }
+                Note::Looked(number, looked) => self.answer_read(number, looked),
+                Note::WentOn(whose, root, went) => self.note_went_on(&whose, root, went),
                 Note::TakenOff(thread, gone) => self.note_taken_off(&thread, gone),
                 Note::Cleared(whose, Ok(in_file)) => {
                     let gone = in_file.max(posts.on(&whose).count());
@@ -178,6 +185,20 @@ impl App {
             Err(why) => (format!("#{number} wasn't taken off: {why}"), true),
         };
         self.say_on_the_board(&said, failed);
+    }
+
+    /// Say that the thread of `root` takes answers again, or why it doesn't.
+    fn note_went_on(&mut self, whose: &Whose, root: u64, went: Result<(), String>) {
+        let posts = &mut self.state.board_posts;
+        let shown = posts.thread(whose, root);
+        let number = shown.map_or(root, |thread| thread.posts[0].number);
+        match went {
+            Ok(()) => {
+                posts.add(whose, vec![Said::GoOn { number: root }]);
+                self.say_on_the_board(&format!("#{number} takes {ANSWERS} more answers"), false);
+            }
+            Err(why) => self.say_on_the_board(&format!("#{number} stays stopped: {why}"), true),
+        }
     }
 
     /// Note a post in the session's event log, which has no word of it.
