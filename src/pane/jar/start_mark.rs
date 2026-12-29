@@ -1174,6 +1174,32 @@ mod tests {
         assert_eq!(left(), [false; 3], "its spyc gone");
     }
 
+    /// #2540: a restarted tab's program ends, as at a quit, and its jar's token is
+    /// forgotten. The mark stays while a session's file names the tab by the id
+    /// before, or that session and the tab's own would each start it.
+    #[test]
+    fn an_ended_restarts_mark_stays_while_a_session_names_the_id_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let sessions = place.tokens.with_file_name("sessions");
+        crate::state::private::make_dir(&sessions).unwrap();
+        crate::state::private::make_dir(&place.tokens).unwrap();
+        let named = sessions.join("7.json");
+        let path = super::path_of_tab(&place.tokens, "new");
+        let start = super::Start {
+            program: Some(crate::pane::jar::test_dir::gone_jar()),
+            ..super::Start::unasked_at(&place.socket("new"), "new", vec!["old".into()])
+        };
+        let said = serde_json::to_vec(&super::Starter::this(start)).unwrap();
+        super::mark(&path, &said).unwrap();
+        std::fs::write(&named, r#"{"pane_id":"old"}"#).unwrap();
+        super::forget_in(&place.tokens, &place.socket("new"));
+        assert!(path.exists(), "nothing links the two sessions' tab");
+        std::fs::remove_file(&named).unwrap();
+        super::forget_in(&place.tokens, &place.socket("new"));
+        assert!(!path.exists(), "no session names it so");
+    }
+
     /// #2563: a start that waits for `spyc-jar` is marked as one that got no
     /// further. The mark stays over a save older than the tab and one made as it
     /// waits, goes if the start does, and says so no longer, and stays, once the
