@@ -88,5 +88,12 @@ compression = false
 spyc then asks for nothing, and your ssh configuration decides. After a reload, the
 change holds from the next connection; one that is up stays as it is.
 
+All tabs on a host share one connection and are compressed together. So somebody who can watch
+the network, and can also choose some of what a tab there prints (a web page an agent shows,
+say), may learn from the amount sent whether it matches a secret printed shortly before.
+OpenSSH advises against compression where trusted and untrusted text share a connection: turn it
+off for a host where that matters to you, and have no `Compression yes` for it in your ssh
+configuration.
+
 [`docs/features/pane.md`](../features/pane.md#tabs-on-a-remote-host) has what a
 remote tab does.
