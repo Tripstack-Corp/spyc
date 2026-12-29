@@ -583,3 +583,23 @@ fn a_click_on_the_preview_opens_the_image_and_one_beside_it_does_not() {
         }
     });
 }
+
+/// An `Enter` with a modifier key is a new line in the message, not its end.
+#[test]
+fn a_new_line_in_the_message_keeps_the_preview() {
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        for modifier in [
+            KeyModifiers::ALT,
+            KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL,
+        ] {
+            spyc.press(KeyCode::Enter, modifier);
+            spyc.says(&["first", "second"]);
+            assert!(spyc.preview().is_some(), "{modifier}:\n{}", spyc.screen());
+        }
+        spyc.press(KeyCode::Enter, KeyModifiers::NONE);
+        spyc.frame();
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+    });
+}
