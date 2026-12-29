@@ -246,6 +246,8 @@ impl App {
         if !now.is_some_and(|now| same_save(&now, on_disk.as_ref().unwrap_or(&named))) {
             return false;
         }
+        // A test holds a restore here, its claim still held.
+        crate::pause::at("restore.cuts");
         let written = crate::state::sessions::save_session(&named.without(&jars, &jarless));
         if let Err(e) = &written {
             self.state.note_error(&format!(
