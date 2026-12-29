@@ -465,6 +465,29 @@ mod tests {
         assert_eq!((cut.entries.len(), cut.more), (3, true));
     }
 
+    /// A folder whose names can be read and nothing more, `r--`, is one that
+    /// can't be read, and no empty one.
+    #[test]
+    fn a_folder_that_shows_only_its_names_isnt_empty() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("names");
+        std::fs::create_dir(&dir).unwrap();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o400);
+        let empty = look_at(&dir, 3);
+        mode(0o700);
+        std::fs::write(dir.join("a"), "").unwrap();
+        mode(0o400);
+        let said = look_at(&dir, 3);
+        let root = dir.join("a").symlink_metadata().is_ok();
+        mode(0o700);
+        assert!(matches!(empty, Said::Folder(_)), "{empty:?}");
+        if !root {
+            assert_eq!(said, Said::Refused);
+        }
+    }
+
     /// A host's name for an entry shows harmlessly and is kept as its bytes.
     #[test]
     fn a_listing_shows_a_name_clean_and_keeps_its_bytes() {

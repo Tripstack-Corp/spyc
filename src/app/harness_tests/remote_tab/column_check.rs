@@ -298,6 +298,28 @@ fn where_a_script_went_is_said_as_the_hosts_path() {
     });
 }
 
+/// The `spyc` that lists there changes nothing there, not even who else may
+/// open its own folders, which a `spyc` that starts closes.
+#[test]
+fn listing_a_folder_leaves_the_hosts_own_folders_as_they_are() {
+    use std::os::unix::fs::PermissionsExt as _;
+    with_column("fk-state", |on| {
+        on.far();
+        let home = on.scene.ssh.remote_dir();
+        let own = [".local", ".local/state", ".local/state/spyc"].map(|dir| home.join(dir));
+        std::fs::create_dir_all(&own[2]).unwrap();
+        for dir in &own {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        on.go(":cd .\n");
+        assert_eq!(on.rows().len(), 4, "{}", on.said());
+        for dir in &own {
+            let mode = dir.metadata().unwrap().mode() & 0o777;
+            assert_eq!(mode, 0o755, "{} was changed: {mode:o}", dir.display());
+        }
+    });
+}
+
 /// `W d` counts a column that is on a host as in the last folder here, which
 /// its process, its save and its way back go by.
 #[test]
