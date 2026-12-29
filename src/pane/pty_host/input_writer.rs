@@ -703,15 +703,14 @@ mod tests {
         }
     }
 
-    /// As many keys as wait at most, none of which went before the jar's
-    /// connection ended, all come back.
-    #[test]
-    fn a_full_queue_that_never_went_all_comes_back() {
-        struct Gone(mpsc::Receiver<()>);
+    /// A jar's writer whose connection has ended, each write told so only once the
+    /// sender given has gone, and after `each`.
+    fn gone_after(each: Duration) -> (InputWriter, mpsc::Sender<()>) {
+        struct Gone(mpsc::Receiver<()>, Duration);
         impl Write for Gone {
             fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-                // Closed once let go, so later writes don't wait.
                 let _ = self.0.recv();
+                std::thread::sleep(self.1);
                 Err(never_went("its jar's connection ended"))
             }
             fn flush(&mut self) -> io::Result<()> {
@@ -719,12 +718,32 @@ mod tests {
             }
         }
         let (go, wait) = mpsc::channel();
-        let mut input = InputWriter::with_replies(
-            Box::new(Gone(wait)),
+        let input = InputWriter::with_replies(
+            Box::new(Gone(wait, each)),
             Some(Box::new(io::sink())),
             JarFacts::NONE,
-        )
-        .unwrap();
+        );
+        (input.unwrap(), go)
+    }
+
+    /// What never went comes back though it takes the worker long to try it all: only
+    /// one that gets no further is given up.
+    #[test]
+    fn what_never_went_comes_back_however_long_the_worker_takes() {
+        let (mut input, go) = gone_after(Duration::from_millis(15));
+        // Each is a write of its own.
+        for _ in 0..100 {
+            input.enqueue(b"\r").unwrap();
+        }
+        drop(go);
+        assert_eq!(input.take_unsent().concat().len(), 100);
+    }
+
+    /// As many keys as wait at most, none of which went before the jar's
+    /// connection ended, all come back.
+    #[test]
+    fn a_full_queue_that_never_went_all_comes_back() {
+        let (mut input, go) = gone_after(Duration::ZERO);
         let mut all = Vec::new();
         for key in b"a\r".iter().copied().cycle() {
             if input.enqueue(&[key]).is_err() {
@@ -740,15 +759,17 @@ mod tests {
     /// Keys that stand alone can't be put together, so there is a most of them.
     #[test]
     fn keys_that_stand_alone_cannot_grow_the_queue_without_limit() {
-        let (mut input, started, release, _output) = held_writer();
+        // However long the keys take to queue here, none goes meanwhile.
+        let (mut input, _go) = gone_after(Duration::ZERO);
         input.enqueue(b"first").unwrap();
-        started.recv_timeout(Duration::from_secs(2)).unwrap();
+        crate::patience::until("the first in hand", Duration::from_millis(1), || {
+            input.waiting() == 0
+        });
         let taken = (0..MAX_BATCHES * 2)
             .take_while(|_| input.enqueue(b"\r").is_ok())
             .count();
         let error = input.enqueue(b"\r").unwrap_err();
         assert_eq!(input.waiting(), taken, "a refused key is still counted");
-        release.send(()).unwrap();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         // The one in hand counts too.
         assert_eq!(taken, MAX_BATCHES - 1);
