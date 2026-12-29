@@ -27,6 +27,7 @@ mod copies;
 mod dropped;
 mod ended_away;
 mod files;
+mod had_ended;
 mod joined;
 mod leaving;
 mod lost_start;
