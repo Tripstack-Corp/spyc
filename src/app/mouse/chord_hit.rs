@@ -2,20 +2,25 @@
 //! its body lines draws.
 //!
 //! **`chord_hint_layout` is the single source of truth for the popup's
-//! geometry**, consumed by the renderer (`render/overlays.rs`), by the mouse,
-//! which gives a click on the box to the menu instead of to whatever the layout
-//! says lies beneath it, and by a menu's `←`/`→`, which [`entry_across`] moves
-//! over the columns drawn. The rule [`super::tab_hit`] states for the tab bar
+//! geometry**, and [`ChordHint::laid_out`] adds its border's words. That is what
+//! the renderer draws (`render/overlays.rs`), what the mouse goes by, which
+//! gives a click on the box to the menu instead of to whatever the layout says
+//! lies beneath it, and what a menu's `←`/`→` goes by, which [`entry_across`]
+//! moves over the columns drawn. The rule [`super::tab_hit`] states for the tab bar
 //! holds here: a hit-test that re-derived the box would drift from the one
 //! drawn, and a click aimed at the menu would land beside it.
 //!
-//! A menu may say who claimed its entry above its rows: [`head`].
+//! A menu may say who claimed its entry above its rows: [`head`], or in its
+//! top border: [`border`].
 
+mod border;
 mod fire;
 pub(in crate::app) mod head;
 
 use ratatui::layout::Rect;
 
+use crate::app::ChordHint;
+use crate::app::menus::About;
 use crate::app::render::overlays::{place_clear_of_line, wrap_label};
 use head::{HeadLine, HeadRow};
 
@@ -45,6 +50,9 @@ pub struct ChordHintLayout {
     pub label_w: usize,
     /// One cell's width, ` <key>  <label> `.
     pub col_w: usize,
+    /// The top border's words, from the cell after its corner. They may be wider
+    /// than the box, which ends them.
+    pub border: HeadRow,
     /// The lines above the columns, each as wide as the box is inside.
     pub head: Vec<HeadRow>,
     /// How many of the first entries are the head's, drawn or not.
@@ -129,10 +137,36 @@ pub fn chord_hint_layout(
         key_w: body.key_w,
         label_w: body.label_w + spare,
         col_w: body.col_w + spare,
+        border: HeadRow::default(),
         head: head::lay_out(&head, &keys, inner_w),
         said,
         columns,
     })
+}
+
+impl ChordHint {
+    /// The popup laid out by [`chord_hint_layout`], its border too: what is drawn
+    /// and what a click hits.
+    pub(in crate::app) fn laid_out(
+        &self,
+        area: Rect,
+        h_divider_row: Option<u16>,
+        v_divider_col: Option<u16>,
+    ) -> Option<ChordHintLayout> {
+        let rows = self.row_refs();
+        let mut layout = chord_hint_layout(&self.head, &rows, area, h_divider_row, v_divider_col)?;
+        let unsaid: &[HeadLine] = if layout.head.is_empty() {
+            &self.head
+        } else {
+            &[]
+        };
+        let keys: Vec<&str> = rows.iter().take(layout.said).map(|(k, _)| *k).collect();
+        let about = self.menu.as_ref().and_then(|menu| menu.about.as_ref());
+        let name = about.and_then(About::entry_name).unwrap_or(&self.title);
+        let width = usize::from(layout.rect.width).saturating_sub(2);
+        layout.border = border::lay_out(&self.title, name, unsaid, &keys, width);
+        Some(layout)
+    }
 }
 
 /// The entries that flow into columns, before they do.
@@ -173,19 +207,22 @@ impl Body {
 }
 
 /// The entry drawn at (`col`, `row`): the cell under a click, mapped through
-/// the same columns the renderer stitches. `None` on the border, past a
-/// column's last line, on a line of the head that is no entry's, or outside the
-/// box.
+/// the same columns the renderer stitches. `None` past a column's last
+/// line, on a line of the head or a part of the border that is no entry's, or
+/// outside the box.
 pub fn entry_at(layout: &ChordHintLayout, col: u16, row: u16) -> Option<usize> {
     let rect = layout.rect;
     let inside = col > rect.x
-        && row > rect.y
+        && row >= rect.y
         && col < rect.right().saturating_sub(1)
         && row < rect.bottom().saturating_sub(1);
     if !inside {
         return None;
     }
     let across = usize::from(col - rect.x - 1);
+    if row == rect.y {
+        return layout.border.entry_at(across);
+    }
     let column = across / layout.col_w.max(1);
     let line = usize::from(row - rect.y - 1);
     let Some(line) = line.checked_sub(layout.head.len()) else {

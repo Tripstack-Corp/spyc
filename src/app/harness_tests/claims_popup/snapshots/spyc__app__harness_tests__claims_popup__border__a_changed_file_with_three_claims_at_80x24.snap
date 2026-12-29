@@ -1,0 +1,28 @@
+---
+source: src/app/harness_tests/claims_popup/border.rs
+expression: "popup(t).join(\"\\n\")"
+---
+┌ a.rs · claimed: ^a 1 claude +2 · ? all keys ───┐
+│  Enter  enter dir / pager on text file         │
+│      e  enter dir / editor on file (suspends   │
+│         TUI)                                   │
+│      V  open editor in top pane (bottom pane   │
+│         stays visible)                         │
+│      D  open $PAGER in top pane (bottom pane   │
+│         stays visible)                         │
+│      t  toggle pick                            │
+│     yy  take into inventory                    │
+│     yf  yank path of file or dir under cursor  │
+│         (or picks) to clipboard                │
+│      c  copy (prompt)                          │
+│      M  move (prompt)                          │
+│     dd  remove (confirm)                       │
+│     gd  git diff HEAD (staged + unstaged +     │
+│         new)                                   │
+│     gb  git blame (cursor file)                │
+│ :chmod  chmod add bits                         │
+│   ^a s  send selection to pane                 │
+│   ^a P  pipe file contents to pane             │
+│      O  new file in editor (prompt)            │
+│      +  make directory (prompt)                │
+└────────────────────────────────────────────────┘

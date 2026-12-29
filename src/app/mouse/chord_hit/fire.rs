@@ -3,7 +3,7 @@
 
 use crossterm::event::MouseEvent;
 
-use super::{ChordHintLayout, chord_hint_layout, entry_at};
+use super::{ChordHintLayout, entry_at};
 use crate::app::{App, Effect, FrameLayout};
 use crate::keymap::live_key::Place;
 
@@ -83,9 +83,7 @@ impl App {
         frame: ratatui::layout::Rect,
     ) -> Option<ChordHintLayout> {
         let hint = self.view.chord_hint.as_ref()?;
-        chord_hint_layout(
-            &hint.head,
-            &hint.row_refs(),
+        hint.laid_out(
             frame,
             layout.divider.map(|r| r.y),
             layout.vdivider.map(|r| r.x),
