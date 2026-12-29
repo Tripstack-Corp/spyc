@@ -73,3 +73,27 @@ fn a_far_command_never_heard_stays_ended_over_two_restores() {
         }
     });
 }
+
+/// The host says, as spyc quits, that a program it had no link to has gone. The
+/// quit ended nothing, so its save goes on saying that the program ran.
+#[test]
+fn a_quit_that_finds_a_far_command_gone_doesnt_say_it_ran_nothing() {
+    let Some(scene) = Scene::new("rt-gone-at-quit") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let first = scene.tab(&mut app);
+        app.save_session();
+        let info = tabs(&mut app).active_info();
+        let (id, far) = (info.id.clone(), info.far.clone().expect("a far tab"));
+        far.jar_gone();
+        app.save_far_ends(&[(id, far)]);
+        let saved = crate::state::sessions::load_manifests().remove(0);
+        let tab = &saved.projects[0].tabs[0];
+        assert_eq!(tab.program_state, SavedProgramState::Running, "{tab:?}");
+        let remote = tab.remote.as_ref().expect("a far tab's");
+        assert!(remote.socket.is_empty(), "it would be asked for: {tab:?}");
+        kill(first);
+    });
+}
