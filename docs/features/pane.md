@@ -1266,7 +1266,8 @@ colour. Where it can give the tab [its tools](#spycs-tools-for-an-agent-on-a-hos
 
 A tab that prints a lot doesn't hold up what you type, even on a slow connection. In return,
 a tab that comes back after the connection dropped can take some seconds more to show its
-screen there.
+screen there. `^c` stops a flood of output on a slow connection within seconds. On a fast
+connection to a distant host, a very large file takes longer to print than it could.
 
 Some things don't work for a remote tab:
 

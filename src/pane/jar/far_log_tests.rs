@@ -207,7 +207,7 @@ mod checks {
     }
 
     fn far_flags() -> String {
-        format!("--ring {}", far_jar::RING)
+        format!("--ring {} --window {}", far_jar::RING, far_jar::WINDOW)
     }
 
     /// Taken back from a snapshot older than what was printed since, a tab
