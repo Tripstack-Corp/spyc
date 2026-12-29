@@ -339,6 +339,10 @@ pub(super) fn unstamp(stamped: &[u8]) -> Option<&[u8]> {
 }
 
 #[cfg(test)]
+#[path = "far_copies_tests.rs"]
+mod far_copies_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pane::jar::fake::{Heard, host_in_fake_jar};
