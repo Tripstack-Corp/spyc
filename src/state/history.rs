@@ -4,6 +4,7 @@
 //! `$HOME/.local/state/spyc/history`), one command per line.
 //! Deduplicates consecutive repeats.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 const MAX_ENTRIES: usize = 1000;
@@ -17,6 +18,9 @@ pub struct History {
     /// The text the user had typed before starting to browse — restored
     /// if they cycle past the end (back to the "live" buffer).
     stashed: String,
+    /// What the user made of the entries shown while browsing, by index. The
+    /// entries stay as they were run.
+    edits: HashMap<usize, String>,
     /// Filename within the state dir (e.g. "history", "pane_history").
     filename: String,
 }
@@ -51,6 +55,7 @@ impl History {
             entries,
             nav: None,
             stashed: String::new(),
+            edits: HashMap::new(),
             filename: filename.to_string(),
         }
     }
@@ -72,29 +77,35 @@ impl History {
         let _ = self.save();
     }
 
-    /// Start (or continue) browsing. `current_text` is the live buffer
-    /// so we can stash it on first browse.
+    /// Start (or continue) browsing from `current_text`, the line as it stands,
+    /// which is kept ([`Self::keep`]). `None` with nothing older.
     pub fn prev(&mut self, current_text: &str) -> Option<&str> {
-        if self.entries.is_empty() {
-            return None;
-        }
+        let idx = self.nav.unwrap_or(self.entries.len()).checked_sub(1)?;
+        self.keep(current_text);
+        self.nav = Some(idx);
+        self.shown(idx)
+    }
+
+    /// Keep `current_text`, the line as it stands, for when the user comes back
+    /// to it: what they typed, or what they made of the entry shown.
+    pub fn keep(&mut self, current_text: &str) {
         match self.nav {
-            None => {
-                self.stashed = current_text.to_string();
-                let idx = self.entries.len() - 1;
-                self.nav = Some(idx);
-                Some(&self.entries[idx])
+            None => self.stashed = current_text.to_string(),
+            Some(i) if self.shown(i) != Some(current_text) => {
+                self.edits.insert(i, current_text.to_string());
             }
-            Some(i) if i > 0 => {
-                let idx = i - 1;
-                self.nav = Some(idx);
-                Some(&self.entries[idx])
-            }
-            _ => None, // Already at the oldest entry.
+            Some(_) => {}
         }
     }
 
-    /// Move forward through history. Returns None when past the newest
+    /// The entry at `idx`, as the user left it.
+    fn shown(&self, idx: usize) -> Option<&str> {
+        let edited = self.edits.get(&idx);
+        edited.or_else(|| self.entries.get(idx)).map(String::as_str)
+    }
+
+    /// Move forward through history, the line shown kept before
+    /// ([`Self::keep`]). Returns None when past the newest
     /// entry — caller should restore the stashed text.
     pub fn next(&mut self) -> Option<&str> {
         let Some(i) = self.nav else {
@@ -103,7 +114,7 @@ impl History {
         if i + 1 < self.entries.len() {
             let idx = i + 1;
             self.nav = Some(idx);
-            Some(&self.entries[idx])
+            self.shown(idx)
         } else {
             // Past the newest — return to live buffer.
             self.nav = None;
@@ -122,9 +133,11 @@ impl History {
         &self.stashed
     }
 
-    /// Reset the browse position (call when the prompt is dismissed).
+    /// Reset the browse position and forget what was typed on the entries (call
+    /// when the prompt is dismissed).
     pub fn reset_nav(&mut self) {
         self.nav = None;
+        self.edits.clear();
         self.stashed.clear();
     }
 
@@ -165,6 +178,7 @@ mod tests {
             entries: Vec::new(),
             nav: None,
             stashed: String::new(),
+            edits: HashMap::new(),
             filename: "history".to_string(),
         }
     }
