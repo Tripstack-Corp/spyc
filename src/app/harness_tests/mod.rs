@@ -417,6 +417,7 @@ fn paste_into_open_finder_filters_not_pane() {
             limit: 200,
             walk_rx: None,
             walk_complete: true,
+            top: crate::fs::finder::TopK::default(),
         });
         app.handle_paste("foo\n".to_string());
         let picker = app
@@ -593,6 +594,7 @@ mod error_drawn_first;
 mod esc_guard;
 mod far_agent;
 mod file_work;
+mod finder_batches;
 mod focused_column;
 mod folder_opening;
 mod git_looks;
