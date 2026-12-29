@@ -1477,6 +1477,8 @@ always means that one. A relative path (`:cd buildbox:src`) starts from your hom
 - **What goes by a folder here** goes by the last one the column was in: what your
   [session](projects.md) keeps, the folder of a tab an agent opens, and the second column's.
   A session that you leave on a host opens again in that folder, and connects nothing.
+- **When you disconnect the host**, the column keeps the list it has. Its folders open again once
+  you connect the host, or `:cd` there by its name.
 - **An agent's tools** don't read the host. `get_spyc_context` says which folder you look at, and
   a search needs a `root` of its own.
 
