@@ -599,7 +599,7 @@ impl App {
 
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
-    pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
+    pub(in crate::app) fn header_parts(&self) -> (String, status_flags::Suffix) {
         self.header_parts_with(true, true)
     }
 

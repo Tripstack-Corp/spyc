@@ -153,7 +153,7 @@ pub(super) fn with_column(name: &'static str, test: impl FnOnce(&mut Column)) {
 fn a_column_browses_a_folder_on_a_host() {
     with_column("fc-browse", |on| {
         on.far();
-        assert_eq!(on.rows(), ["sub", "a.rs", "b.txt", "link"]);
+        assert_eq!(on.rows(), ["sub/", "a.rs", "b.txt", "link"]);
         on.keys("j");
         assert_eq!(on.under(), "a.rs");
         on.keys("G");
@@ -173,12 +173,12 @@ fn a_column_browses_a_folder_on_a_host() {
             on.app.clear_pager();
         }
 
-        on.on("sub");
+        on.on("sub/");
         on.go("\n");
         assert_eq!(on.title(), on.named("srv/sub"), "{}", on.said());
         assert_eq!(on.rows(), ["inner.txt"]);
         on.go("u");
-        assert_eq!((on.title(), on.under()), (on.named("srv"), "sub".into()));
+        assert_eq!((on.title(), on.under()), (on.named("srv"), "sub/".into()));
         on.on("link");
         on.go("\n");
         assert_eq!(on.title(), on.named("srv/sub"), "a link is followed there");
@@ -234,10 +234,11 @@ fn a_key_that_would_act_on_the_file_is_refused() {
         on.on("a.rs");
         let col = |on: &Column| on.app.state.cur().picks.len();
         for keys in [
-            "R", "dd", "M", "C", "yy", "Y", "p", "yf", "yd", "t", "T", "+x", "!", ";", "$", "V",
-            "D", "L", "F", "ma", "gd", "gb", "gP", ":!touch ran\n", ":;touch ran\n",
-            ":exec\n", ":grep one\n", ":make\n", ":longlist\n", ":chmod 600\n", ":project .\n",
-            ":startdir .\n", ":archive a.tar b.txt\n",
+            "R", "dd", "M", "c", "O", "yy", "Y", "p", "z", "i", "yf", "yd", "t", "T", "+", "x",
+            "!", ";", "$", "V", "D", "L", "F", " m", "ma", "gd", "gb", "gM", "gw", "gP", "gS",
+            ":!touch ran\n", ":;touch ran\n", ":exec\n", ":grep one\n", ":make\n",
+            ":longlist\n", ":chmod 600\n", ":project .\n", ":startdir .\n",
+            ":archive a.tar b.txt\n", ":undo\n", ":diff\n",
         ] {
             on.app.state.flash = None;
             on.go(keys);
@@ -290,7 +291,7 @@ fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
     with_column("fc-odd", |on| {
         on.far();
         let held = on.scene.ssh.hold_far("id", "");
-        on.on("sub");
+        on.on("sub/");
         on.app.state.flash = None;
         on.keys("\n");
         held.wait_began(|| on.scene.ssh.said());
@@ -326,7 +327,7 @@ fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
         std::fs::set_permissions(&shut, mode(0o700)).unwrap();
 
         crate::remote::ssh::hosts().end(on.scene.name);
-        on.on("sub");
+        on.on("sub/");
         on.go("\n");
         assert!(on.said().contains(":remote connect fc-odd"), "{}", on.said());
         assert_eq!(on.title(), on.named("srv"));
@@ -351,7 +352,7 @@ fn a_name_that_is_a_trick_is_shown_as_what_it_is() {
         for at in 0..rows.len() {
             on.app.state.cur_mut().cursor.index = at;
             let row = &on.app.state.cur().rows[at];
-            if row.kind != crate::fs::EntryKind::Dir || row.display == "sub" {
+            if row.kind != crate::fs::EntryKind::Dir || row.display == "sub/" {
                 continue;
             }
             on.go("\n");
