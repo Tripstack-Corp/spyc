@@ -360,7 +360,9 @@ group is read as output comes, never on a timer. A shell's line typed before it
 ever asked counts against its asking, so that a job behind a bash that never
 asks doesn't answer for it. An asking seen only once it is over lets in what its group runs, not
 the group, until something is sent to that group with the marks on: a wrong hold
-costs a chord, a wrong send runs commands.
+costs a chord, a wrong send runs commands. The program that asked may be over
+before its output is read and the next of its line in front, so a group first
+seen that way is let in only in the tab of a shell that asks at each prompt.
 
 A paste can also wait for the jar's replay, and another program is in front by
 the time it goes. So it keeps who it was pasted at, by process group and the
