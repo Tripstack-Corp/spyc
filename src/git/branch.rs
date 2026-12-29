@@ -102,20 +102,15 @@ fn branch_status_in(repo: &gix::Repository, tip: &str, base: &str) -> Option<Bra
 }
 
 /// Count commits reachable from `tip` but not from `hidden` (`git rev-list
-/// --count hidden..tip`).
+/// --count hidden..tip`). `None` where one can't be read: a count without it
+/// can make a branch pass for merged.
 fn count_reachable(
     repo: &gix::Repository,
     tip: gix::ObjectId,
     hidden: gix::ObjectId,
 ) -> Option<usize> {
-    Some(
-        repo.rev_walk([tip])
-            .with_hidden([hidden])
-            .all()
-            .ok()?
-            .filter_map(Result::ok)
-            .count(),
-    )
+    let mut walk = repo.rev_walk([tip]).with_hidden([hidden]).all().ok()?;
+    walk.try_fold(0, |count, commit| commit.ok().map(|_| count + 1))
 }
 
 /// Where `HEAD` left a base: the commit a branch's own changes are counted
