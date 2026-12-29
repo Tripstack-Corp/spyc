@@ -616,7 +616,7 @@ For more, see [Mouse](features/mouse.md).
 | Gesture | Action |
 |-----|--------|
 | Left click | Give that part the keyboard. A program that uses the mouse gets the click too |
-| Left click on a file row | Move the cursor there, and copy the name. With `Ctrl`, copy the full path |
+| Left click on a file row | Move the cursor there. To copy names, [drag](#drag) |
 | `Ctrl` + left click (pane) | Only gives the pane the keyboard; the program doesn't get the click: see [Ctrl+drag](config/mouse.md#ctrldrag) |
 | Left click on a pane tab | Go to that tab |
 | Left click on a project's name (status bar) | Go to that project, as `Space N` does. On the count (`2/4`), list the projects, as `Space j` does |
@@ -638,7 +638,7 @@ For more, see [Mouse](features/mouse.md).
 
 | Gesture | Action |
 |-----|--------|
-| Left drag | Select text, and copy it when you let go. In the file list, copy names |
+| Left drag | Select text, and copy it when you let go. In the file list, copy the names of the rows you drag over |
 | `Ctrl` + left drag (list) | Copy full paths instead of names |
 | `Ctrl` + left drag (pane) | Select in a program that uses the mouse itself. The pane holds still until you let go. Your terminal must pass it on: see [Selecting text](config/mouse.md#selecting-text) |
 | Drag a project's name along the status bar | Move that project, as `:order` does |

@@ -10,8 +10,8 @@
 //! `(read x)`: that copy reads its paste.
 //!
 //! A program in `$(…)` or its startup files is in the bash's own group. While the
-//! marks are on they may be that program's (`$(fzf)`), and a paste is for it.
-//! While they are off it is taken for one that helps to make the prompt
+//! marks it asked for are on (`$(fzf)`), a paste is for it. With none on, or those
+//! of a group that has gone, it is taken for one that helps to make the prompt
 //! (`PS1='$(git …)'`): the bash would run the paste a moment later.
 //!
 //! Anything that can't be read is no such bash. Nor is one on another host,
@@ -19,15 +19,17 @@
 //! than on macOS.
 
 /// Whether that bash is in front now, with the marks on or off, in the terminal of
-/// group `said`, the last said to be there. A jar looks again only once something is
-/// printed or sent, so a bash that starts, or a `cat` run from it, is in front unsaid.
+/// any of `there`, the first of them that still runs. A jar names another group only
+/// once something is printed or sent, so a bash that starts, or a `cat` run from it, is
+/// in front unsaid, and the group last named may have gone.
 #[cfg(target_os = "macos")]
-pub(super) fn reads_in_front(said: u32, marks_on: bool) -> bool {
-    crate::proc_group::in_front_of(said).is_some_and(|now| never_asks(now, marks_on))
+pub(super) fn reads_in_front(there: [u32; 2], marks_on: bool) -> bool {
+    (there.into_iter().find_map(crate::proc_group::in_front_of))
+        .is_some_and(|now| never_asks(now, marks_on))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) const fn reads_in_front(_said: u32, _marks_on: bool) -> bool {
+pub(super) const fn reads_in_front(_there: [u32; 2], _marks_on: bool) -> bool {
     false
 }
 
@@ -41,8 +43,8 @@ pub(super) fn never_asks(group: u32, marks_on: bool) -> bool {
     {
         return false;
     }
-    let members = crate::proc_group::members(group);
-    (members.iter().find(|member| member.pid == group))
-        .and_then(|leader| leader.argv.split_first())
-        .is_some_and(|(_, args)| super::runs_input::bash_reads_the_terminal(args))
+    crate::proc_group::own_args::args_of(group).is_some_and(|argv| {
+        (argv.split_first())
+            .is_some_and(|(_, args)| super::runs_input::bash_reads_the_terminal(args))
+    })
 }

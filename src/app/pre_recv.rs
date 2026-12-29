@@ -407,6 +407,9 @@ impl App {
         // most that window. Armed only while dirty ⇒ idle stays 0 dps. It marks
         // a redraw itself when it flashes a failed save.
         self.settle_autosave(now_pre, ctx);
+        // A folder entered since the last pass (or a write of the list that
+        // landed, `Wake::Visits`): nothing to draw.
+        self.settle_visits();
 
         // An `$EDITOR` (or an agent) writing a member spyc extracted leaves no
         // trace but the file's own stats, so notice it here and record it —

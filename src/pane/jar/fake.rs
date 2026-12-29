@@ -86,6 +86,12 @@ impl FakeJar {
         drop(self.vanish_leaving_files());
     }
 
+    /// Send `bytes` as they are: part of a frame, or several.
+    pub fn send_raw(&mut self, bytes: &[u8]) {
+        let sent = self.to_owner.write_all(bytes);
+        sent.expect("the owner is connected");
+    }
+
     /// [`Self::vanish`], its files left in what this returns, for the owner to
     /// look at.
     pub fn vanish_leaving_files(mut self) -> test_dir::TestDir {

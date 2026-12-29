@@ -18,6 +18,7 @@ mod counts;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use self::counts::{Begun, Counts};
 use super::landing::{Landing, spawn_worker};
@@ -35,7 +36,7 @@ pub(super) struct GraveyardWork {
     /// `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes` drains it
     /// every pre-recv scan. Concurrent ops each land their own.
     pub(super) results: Landing<(ProjectId, GraveyardOutcome)>,
-    /// The counts for a delete's question that haven't landed.
+    /// The counts for a delete's question.
     counts: Counts,
 }
 
@@ -80,7 +81,7 @@ pub enum GraveyardOp {
 /// The result of a [`GraveyardOp`], applied by [`App::apply_graveyard_outcomes`].
 #[derive(Debug)]
 pub enum GraveyardOutcome {
-    /// `None` when the count stopped on a panic.
+    /// `None` when the count stopped, its question closed or on a panic.
     Counted { ask: u64, removal: Option<Removal> },
     Archived {
         archived: usize,
@@ -161,7 +162,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
     match op {
         GraveyardOp::Count { ask, paths } => GraveyardOutcome::Counted {
             ask,
-            removal: Some(Removal::count(&paths)),
+            removal: Removal::count(&paths, &AtomicBool::new(false)),
         },
         GraveyardOp::Archive { paths } => remove_each(&paths).0,
         GraveyardOp::Restore { entry, dest } => {
@@ -252,22 +253,15 @@ fn items(count: usize) -> String {
 impl App {
     /// Run `op` on a detached worker. Its outcome lands on `graveyard.results`
     /// and wakes the loop; `apply_graveyard_outcomes` (pre-recv scan) does the
-    /// flash + refresh. A count may be another's to make, or not be made
+    /// flash + refresh. A count may have to wait for its turn
     /// ([`Counts::begin`]).
     pub(crate) fn spawn_graveyard_op(&mut self, op: GraveyardOp) {
-        let counts = match &op {
-            GraveyardOp::Count { ask, paths } => {
-                match self.runtime.graveyard.counts.begin(*ask, paths) {
-                    Begun::Counts => Some(*ask),
-                    Begun::Shares => return,
-                    Begun::Refused => {
-                        self.state.show_uncounted(*ask);
-                        return;
-                    }
-                }
-            }
-            _ => None,
-        };
+        if let GraveyardOp::Count { ask, paths } = op {
+            let disks = self.state.disks_of(&paths);
+            self.runtime.graveyard.counts.want(ask, paths, disks);
+            self.begin_count();
+            return;
+        }
         let origin = self.state.active;
         let results = self
             .runtime
@@ -287,8 +281,8 @@ impl App {
                 Some(format!("the move of {name} to the system trash"))
             }
             GraveyardOp::PurgeAll { .. } => Some("the emptying of the graveyard".to_string()),
-            // A count only reads. The trimming is spyc's own, at its start: the
-            // next one goes on with it.
+            // A count only reads, and has gone its own way. The trimming is spyc's
+            // own, at its start: the next one goes on with it.
             GraveyardOp::Count { .. } | GraveyardOp::CascadeToCap { .. } => None,
         };
         let cooking = what.map_or_else(|| self.start_cooking(), |what| self.start_file_work(what));
@@ -309,17 +303,33 @@ impl App {
             let _cooking = cooking;
             (origin, run_for(op, picks))
         });
-        if let Some(ask) = counts {
-            // One that panics, or gets no thread, lands too, or it would keep its place.
-            let stopped = GraveyardOutcome::Counted { ask, removal: None };
-            spawn_worker(results, work, move |_| (origin, stopped));
-        } else {
-            spawn_worker(results, work, move |why| {
-                let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
-                let failed = GraveyardOutcome::Failed(format!("{asked}: {why}"));
-                (origin, failed.of(picks))
-            });
-        }
+        spawn_worker(results, work, move |why| {
+            let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
+            let failed = GraveyardOutcome::Failed(format!("{asked}: {why}"));
+            (origin, failed.of(picks))
+        });
+    }
+
+    /// Start the count that a delete's question wants, if it can be started
+    /// now.
+    fn begin_count(&mut self) {
+        let Some(Begun { ask, paths, stop }) = self.runtime.graveyard.counts.begin() else {
+            return;
+        };
+        let origin = self.state.active;
+        let results = self
+            .runtime
+            .graveyard
+            .results
+            .sender_awaited(self.loop_waker(Wake::Graveyard));
+        let cooking = self.start_cooking();
+        let counted = move |removal| (origin, GraveyardOutcome::Counted { ask, removal });
+        let work = crate::state::on_this_root(move || {
+            let _cooking = cooking;
+            counted(Removal::count(&paths, &stop))
+        });
+        // One that panics, or gets no thread, lands too, or it would keep its place.
+        spawn_worker(results, work, move |_| counted(None));
     }
 
     /// Drain + apply every landed graveyard outcome (flash + listing / graveyard
@@ -330,10 +340,12 @@ impl App {
     /// was kicked.
     pub(crate) fn apply_graveyard_outcomes(&mut self) -> bool {
         let mut applied = false;
+        let up = self.state.removal_up();
+        self.runtime.graveyard.counts.only_for(up);
         for (origin, outcome) in self.runtime.graveyard.results.drain() {
             // The question is the user's, whichever project is in view.
             if let GraveyardOutcome::Counted { ask, removal } = outcome {
-                let ask = self.runtime.graveyard.counts.landed(ask);
+                self.runtime.graveyard.counts.landed(ask);
                 applied |= match removal {
                     Some(removal) => self.state.show_removal(ask, removal),
                     None => self.state.show_uncounted(ask),
@@ -353,6 +365,7 @@ impl App {
                 self.reload_graveyard_rows();
             }
         }
+        self.begin_count();
         applied
     }
 

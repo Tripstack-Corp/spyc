@@ -194,11 +194,12 @@ use super::silent_shell::reads_in_front;
 
 /// A test's groups are silent as it says; any other is a process, read as one.
 #[cfg(test)]
-fn reads_in_front(group: u32, marks_on: bool) -> bool {
+fn reads_in_front(there: [u32; 2], marks_on: bool) -> bool {
+    let group = there[1];
     if STARTS.with(|starts| starts.borrow().contains_key(&group)) {
         SILENT.with(|silent| silent.borrow().contains(&group))
     } else {
-        super::silent_shell::reads_in_front(group, marks_on)
+        super::silent_shell::reads_in_front(there, marks_on)
     }
 }
 
@@ -287,8 +288,13 @@ impl Pane {
     pub(super) fn look_for_a_silent_shell(&mut self) {
         let front =
             (self.foreground_pgrp()).filter(|_| self.pastes.guarded && !self.host.runs_far());
-        let on = self.bracketed_paste_enabled();
-        self.pastes.silent = front.map(|group| (group, reads_in_front(group, on)));
+        // Marks another group left on are none of what is in front.
+        let on = self.bracketed_paste_enabled() && self.pastes.knew.who.marks_are_its_own();
+        let program = self.host.program_group();
+        self.pastes.silent = front.map(|group| {
+            let there = [program.unwrap_or(group), group];
+            (group, reads_in_front(there, on))
+        });
     }
 
     /// The same for a paste held, once for each group in front and each asking.

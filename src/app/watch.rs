@@ -78,10 +78,7 @@ fn is_of_the_own_log(ev: &notify::Event, is_it: impl Fn(&Path) -> bool) -> bool 
         ev.kind,
         EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_))
     );
-    writes
-        && !ev.need_rescan()
-        && !ev.paths.is_empty()
-        && ev.paths.iter().all(|path| is_it(path))
+    writes && !ev.need_rescan() && !ev.paths.is_empty() && ev.paths.iter().all(|path| is_it(path))
 }
 
 /// What the watcher asks to hear: everything but opens and reads. Dropped here

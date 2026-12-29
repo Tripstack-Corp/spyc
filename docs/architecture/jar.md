@@ -555,8 +555,9 @@ quit that waits for the start.
   since the last owner, the jar never read again. `spyc attach` stayed blank,
   a discard said the program didn't end, and a restart waited on its exit for
   good. So each such client sends an `ack` of where it asked from right after
-  its `replay`; the jar takes one past its newest byte as that byte. A tab
-  taken back replays from its snapshot, and acknowledges what comes.
+  its `replay`; the jar takes one past its newest byte as that byte. A tab taken
+  back does too: where its snapshot, or what it had read, ends at the newest
+  byte, nothing comes for it to acknowledge.
 
 <!-- SPYC-TRAP: attach-window-back -->
 - **A window that changed size and came back is told of by its pixels**

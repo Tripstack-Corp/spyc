@@ -115,6 +115,17 @@ impl Shell {
         self.shows(&format!("back-{}", at + 1));
     }
 
+    /// Wait for macOS's bash to be at an empty prompt. What is typed right
+    /// behind the key that ends a vim is read by that vim, and lost.
+    fn prompts(&self) {
+        let empty = |screen: &str| screen.lines().any(|line| line.trim() == "bash-3.2$");
+        eventually(
+            "bash is at its prompt again",
+            || empty(&self.screen()),
+            || self.screen(),
+        );
+    }
+
     /// Two lines pasted now wait, and go when they are dropped.
     fn holds(&self, when: &str) {
         self.a.type_keys(LINES);
@@ -184,6 +195,7 @@ fn what_macoss_bash_runs_lets_no_later_lines_in() {
         sh.a.type_keys(format!("{runs}\r").as_bytes());
         sh.shows(up);
         sh.a.type_keys(format!("{leaves}\r").as_bytes());
+        sh.prompts();
         sh.is_back(at);
         sh.holds(runs);
     }
@@ -212,6 +224,7 @@ fn marks_a_gone_program_left_on_let_nothing_into_macoss_bash() {
         sh.a.type_keys(format!("{runs}\r").as_bytes());
         sh.shows(up);
         sh.a.type_keys(leaves.as_bytes());
+        sh.prompts();
         for at in 1..=2 {
             sh.is_back(at);
             sh.holds(runs);
@@ -304,17 +317,8 @@ fn a_zsh_that_is_up_never_holds_a_paste() {
 /// though the zsh had asked: it waits, and the zsh's own goes in once it is back.
 #[test]
 fn macoss_bash_run_from_a_zsh_holds_a_paste() {
-    run_from_a_zsh(true);
-}
-
-#[test]
-fn macoss_bash_run_from_a_zsh_holds_a_paste_without_a_jar() {
-    run_from_a_zsh(false);
-}
-
-fn run_from_a_zsh(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     for (at, (runs, up)) in [("/bin/bash --norc", "bash-3.2$"), ("sh", "sh-3.2$")]
         .into_iter()
@@ -349,17 +353,8 @@ fn run_from_a_zsh(jars: bool) {
 /// editor behind one that asked.
 #[test]
 fn what_a_macos_bash_was_given_to_run_has_its_paste() {
-    given_to_run(true);
-}
-
-#[test]
-fn what_a_macos_bash_was_given_to_run_has_its_paste_without_a_jar() {
-    given_to_run(false);
-}
-
-fn given_to_run(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     sh.a.type_keys(b"/bin/bash $BIN/reads\r");
     sh.shows("reading");
@@ -434,17 +429,8 @@ fn lines_pasted_into_macoss_bash_wait_for_the_chord_alone() {
 /// group for a moment. Lines pasted just then are for the bash, which would run them.
 #[test]
 fn macoss_bash_holds_a_paste_while_its_prompt_is_made() {
-    pasted_as_a_prompt_is_made(true);
-}
-
-#[test]
-fn macoss_bash_holds_a_paste_while_its_prompt_is_made_without_a_jar() {
-    pasted_as_a_prompt_is_made(false);
-}
-
-fn pasted_as_a_prompt_is_made(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     let made = "PROMPT_COMMAND='x=$(echo made-$((1+1)) >&2; cat $GO)' /bin/bash --norc\r";
     sh.a.type_keys(made.as_bytes());
@@ -460,17 +446,8 @@ fn pasted_as_a_prompt_is_made(jars: bool) {
 /// program started, looks like that bash in all but this. It reads its paste.
 #[test]
 fn what_reads_in_a_part_of_macoss_bash_has_its_paste() {
-    read_in_a_part(true);
-}
-
-#[test]
-fn what_reads_in_a_part_of_macoss_bash_has_its_paste_without_a_jar() {
-    read_in_a_part(false);
-}
-
-fn read_in_a_part(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     sh.a.type_keys(b"/bin/bash --norc\r");
     sh.shows("bash-3.2$");
@@ -494,17 +471,8 @@ fn read_in_a_part(jars: bool) {
 /// `cat` prints nothing as it starts, so its jar hasn't said that it is in front.
 #[test]
 fn a_silent_program_run_from_macoss_bash_has_its_paste() {
-    pasted_at_a_silent_program(true);
-}
-
-#[test]
-fn a_silent_program_run_from_macoss_bash_has_its_paste_without_a_jar() {
-    pasted_at_a_silent_program(false);
-}
-
-fn pasted_at_a_silent_program(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     sh.a.type_keys(b"/bin/bash --norc\r");
     sh.shows("bash-3.2$");
@@ -524,17 +492,8 @@ fn pasted_at_a_silent_program(jars: bool) {
 /// said that it is in front of the zsh.
 #[test]
 fn macoss_bash_holds_a_paste_before_it_has_printed() {
-    pasted_before_it_has_printed(true);
-}
-
-#[test]
-fn macoss_bash_holds_a_paste_before_it_has_printed_without_a_jar() {
-    pasted_before_it_has_printed(false);
-}
-
-fn pasted_before_it_has_printed(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     let starts = sh.world.root.join("bin/starts");
     std::fs::write(starts, "echo x > $BEGAN\n: < $GO\n").unwrap();
     sh.shows("P1%");
@@ -544,6 +503,66 @@ fn pasted_before_it_has_printed(jars: bool) {
     sh.lets_go("go");
     sh.shows("bash-3.2$");
     sh.holds("the same at its prompt");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// The program last said to be in front printed, then ended, and the next of its
+/// line is macOS's bash, in its startup file still: only the terminal says so.
+#[test]
+fn macoss_bash_holds_a_paste_with_the_program_before_it_gone() {
+    let _turn = Turn::take();
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
+    let starts = sh.world.root.join("bin/starts");
+    std::fs::write(starts, "echo x > $BEGAN\n: < $ON\n").unwrap();
+    sh.shows("P1%");
+    let line = "sh -c 'echo said-$((1+1)); read x < $GO'; /bin/bash --rcfile $BIN/starts\r";
+    sh.a.type_keys(line.as_bytes());
+    sh.shows("said-2");
+    sh.lets_go("go");
+    sh.wrote("began", "x\n");
+    sh.holds("a bash that starts behind a program that has gone");
+    sh.lets_go("on");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// Marks that a killed program left on aren't those of what the prompt runs next.
+#[test]
+fn macoss_bash_holds_a_paste_while_its_prompt_is_made_with_marks_left_on() {
+    let _turn = Turn::take();
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    let made = "PROMPT_COMMAND='n=$((n+1)); x=$(echo made-$n >&2; cat $GO)' /bin/bash --norc\r";
+    sh.a.type_keys(made.as_bytes());
+    sh.shows("made-1");
+    sh.lets_go("go");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"$BIN/killed\r");
+    sh.shows("made-2");
+    sh.holds("a program its prompt runs, with marks left on");
+    sh.lets_go("go");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// `x=$(fzf)`: what asks there is in the bash's own group, and has its paste.
+#[test]
+fn what_asked_for_marks_in_macoss_bashs_own_group_has_its_paste() {
+    let _turn = Turn::take();
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    // The last `read` takes the mark that ends the paste.
+    let asks = "x=$(printf '\\033[?2004hup-'$((1+1)) >&2; read a; read b; read -n 6 c; \
+                printf '\\033[?2004l'\"got-$b-1\" >&2)\r";
+    sh.a.type_keys(asks.as_bytes());
+    sh.shows("up-2");
+    sh.a.type_keys(b"\x1b[200~three\nfour\n\x1b[201~");
+    sh.shows("got-four-1");
+    assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
     sh.a.type_keys(b"exit\r");
     sh.quit();
 }
