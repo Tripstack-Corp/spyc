@@ -36,6 +36,8 @@ pub use arrive::move_or_copy_new;
 pub use arrive::unpack_for;
 pub use arrive::{new_file, unpack_new};
 pub use in_the_way::{InTheWay, as_listed};
+#[cfg(test)]
+pub use moved::nothing_is_given;
 pub use one_name::{Skipped, Why, is_new_form};
 pub use own_source::Copies;
 pub use replaces::{Look, May, Stopped, lands_at};

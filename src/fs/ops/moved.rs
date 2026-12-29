@@ -100,7 +100,7 @@ impl Copies {
 fn mode_as(was: &Metadata, to: &Path) -> Option<u32> {
     let _ = chown(to, None, Some(was.gid()));
     let now = fs::metadata(to).ok()?;
-    let same_group = now.gid() == was.gid();
+    let same_group = now.gid() == was.gid() && !gives_nothing();
     let mut mode = mode_for(was.mode() & 0o777, same_group);
     if was.is_dir() {
         mode |= was.mode() & 0o1000;
@@ -128,10 +128,37 @@ pub(super) fn times(was: &Metadata, to: &Path) {
 
 fn give_attributes(from: &Path, to: &Path) {
     for name in attributes(from) {
-        if let Some(value) = attribute(from, &name) {
+        if let Some(value) = attribute(from, &name)
+            && !gives_nothing()
+        {
             let _ = rustix::fs::setxattr(to, name.as_slice(), &value, XattrFlags::empty());
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static GIVES_NOTHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test-only: run `run` with no group and no attribute given to what this thread moves, as
+/// on a disk that holds none.
+#[cfg(test)]
+pub fn nothing_is_given<T>(run: impl FnOnce() -> T) -> T {
+    GIVES_NOTHING.set(true);
+    let done = run();
+    GIVES_NOTHING.set(false);
+    done
+}
+
+#[cfg(test)]
+fn gives_nothing() -> bool {
+    GIVES_NOTHING.get()
+}
+
+#[cfg(not(test))]
+const fn gives_nothing() -> bool {
+    false
 }
 
 /// The names of the attributes the file or folder at `path` has.
