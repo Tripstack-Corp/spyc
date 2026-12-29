@@ -202,7 +202,7 @@ impl App {
     }
 
     /// [`Self::open_file`] with the read that `dest` takes.
-    pub(in crate::app) fn open_here(&mut self, path: &Path, dest: PagerDest) -> Vec<Effect> {
+    pub(in crate::app) fn open_where_asked(&mut self, path: &Path, dest: PagerDest) -> Vec<Effect> {
         let seek = self.seek_for(path, dest);
         let read = self.open_file(path, seek, dest, None);
         read.map(Effect::FileOp).into_iter().collect()

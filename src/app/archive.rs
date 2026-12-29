@@ -727,7 +727,7 @@ impl App {
     /// where they asked, so it opens as a file outside an archive does.
     fn do_with_staged(&mut self, then: MaterializeThen, staged: &Path) -> Vec<Effect> {
         match then {
-            MaterializeThen::OpenPager(dest) => self.open_here(staged, dest),
+            MaterializeThen::OpenPager(dest) => self.open_where_asked(staged, dest),
             then => self.do_after_materialize(then, staged),
         }
     }
