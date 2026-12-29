@@ -641,7 +641,7 @@ fn is_mark(name: &str) -> bool {
 /// another session's file names the tab by an id it had before (#2540): the
 /// mark alone says which program that file's tab is now. Those files.
 fn taken_by_a_save(dir: &Path, manifest: &Manifest) -> OtherSaves {
-    let others = OtherSaves::beside(dir, manifest.id);
+    let others = OtherSaves::beside(dir, Some(manifest.id));
     let tabs = || {
         let closed = manifest.closed_projects.iter().map(|c| &c.project);
         (manifest.projects.iter().chain(closed)).flat_map(|p| &p.tabs)
@@ -668,8 +668,14 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) -> OtherSaves {
         }
     }
     for task in &manifest.tasks {
-        if starter_running_in(dir, &task.jar_socket).is_none() {
-            forget_in(dir, &task.jar_socket);
+        let Some(path) = path_in(dir, &task.jar_socket) else {
+            continue;
+        };
+        // One that was a tab may be named so in another session's file.
+        let said = read(&path);
+        let named = |said: &Starter| others.name(&said.start.replaces);
+        if !(said.iter()).any(|said| said.names_another_running().is_some() || named(said)) {
+            unmark(&path);
         }
     }
     // A failed start's whose tab no save lists, closed since, or one's with no
@@ -677,7 +683,8 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) -> OtherSaves {
     // failed says nothing of it.
     let before = |start: &Start| {
         tabs().any(|t| {
-            start.replaces.contains(&t.pane_id) || (t.pane_id == start.tab && mid_start(t))
+            start.replaces.contains(&t.pane_id)
+                || (t.pane_id == start.tab && (mid_start(t) || others.name(&start.replaces)))
         })
     };
     for path in marks_in(dir) {
@@ -738,8 +745,14 @@ pub(super) fn end_seen(place: &Place, socket: &Path) {
     let Some(path) = path_in(&place.tokens, socket) else {
         return;
     };
+    let links = links(&place.tokens, &path);
     let _changing = changing();
-    if read(&path).is_some_and(|said| said.start.told) {
+    if !read(&path).is_some_and(|said| said.start.told) {
+        return;
+    }
+    if links {
+        super::tokens::forget_token_in(&place.tokens, socket);
+    } else {
         forget_told(&place.tokens, socket, &path);
     }
 }
@@ -970,11 +983,23 @@ fn remove(path: &Path) {
 }
 
 /// No spyc is starting the jar at `socket` now, whose mark is in the tokens
-/// directory `dir`: its token is forgotten, or a save lists it.
+/// directory `dir`: its token is forgotten. A mark that [`links`] stays.
 pub(super) fn forget_in(dir: &Path, socket: &Path) {
-    if let Some(path) = path_in(dir, socket) {
+    if let Some(path) = path_in(dir, socket).filter(|path| !links(dir, path)) {
         unmark(&path);
     }
+}
+
+/// Whether the mark at `path`, in the tokens directory `dir`, is of a tab whose
+/// program has ended and that a session's file names by an id it had before.
+///
+/// SPYC-TRAP(restarts-mark-outlives-its-save): without it that session and the
+/// tab's own would each start the tab.
+fn links(dir: &Path, path: &Path) -> bool {
+    read(path).is_some_and(|said| {
+        said.start.program.is_some_and(ended)
+            && OtherSaves::beside(dir, None).name(&said.start.replaces)
+    })
 }
 
 /// The pid of the spyc starting the jar at `socket`, when its mark names one

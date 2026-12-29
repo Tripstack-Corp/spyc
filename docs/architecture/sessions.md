@@ -308,7 +308,10 @@ restart, whose mark then says them too. It holds them whether or not a mark says
 them, as none does after a restart that failed, and a restored tab's stand-in
 reads them from the mark. The files are read once a save, as text: one
 that can't be read or parsed counts as naming the tab. The mark goes with the first
-save made once no other file does, or with its jar's token. No saved session has
+save made once no other file does, or once no tab of the session has its id.
+It outlives its jar's token, once the program has ended, and a tab made a task:
+each session would else start the tab again, one by the old id and one by the new.
+No saved session has
 a field for it, so a spyc that takes the mark at its own save, as every one
 before this did, loses the link as before.
 

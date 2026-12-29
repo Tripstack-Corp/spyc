@@ -85,16 +85,17 @@ pub(super) fn follow_each_other(sessions: &mut [Manifest]) {
 /// The files of the sessions but one, read once, when first asked.
 pub struct OtherSaves {
     sessions: PathBuf,
-    own: String,
+    own: Option<String>,
     texts: OnceCell<Option<Vec<String>>>,
 }
 
 impl OtherSaves {
-    /// Those beside the tokens directory `tokens`, but session `own`'s.
-    pub fn beside(tokens: &Path, own: u64) -> Self {
+    /// Those beside the tokens directory `tokens`, but session `own`'s, where it
+    /// is known.
+    pub fn beside(tokens: &Path, own: Option<u64>) -> Self {
         Self {
             sessions: tokens.with_file_name("sessions"),
-            own: super::session_file_name(own),
+            own: own.map(super::session_file_name),
             texts: OnceCell::new(),
         }
     }
@@ -123,7 +124,7 @@ impl OtherSaves {
             files => files?,
         };
         let others = (files.into_iter())
-            .filter(|f| f.name != self.own.as_str())
+            .filter(|f| self.own.as_ref().is_none_or(|own| f.name != own.as_str()))
             .filter(|f| f.path.extension().is_some_and(|x| x == "json"));
         let mut texts = Vec::new();
         for file in others {
