@@ -996,7 +996,7 @@ spyc never runs its program outside a jar. Put it right, then press `^a R` in th
 - **The directory for jars can't be made, or isn't yours alone.** Mend it, or set
   `$XDG_RUNTIME_DIR` to a directory of yours, or `$TMPDIR` where that isn't set, and start
   spyc again. One whose path is too long for a socket needs a shorter one, set the same way.
-  `^a R` on a tab that still runs then ends nothing: its program runs on.
+  Until then `^a R` ends no program that still runs.
 - **spyc's state directory can't be written.** spyc notes each tab's start there. Mend it, or
   set `$XDG_STATE_HOME` to a directory of yours and start spyc again.
 - **The machine is short** of processes, memory, open files or room on disk. Free some.
