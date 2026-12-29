@@ -167,6 +167,32 @@ fn a_detach_asks_about_keys_that_wait_in_spycs_own_queue() {
     });
 }
 
+/// What waits in spyc's own queue is unread by itself: the jar was given less than a
+/// terminal holds, and the terminal is empty.
+#[test]
+fn keys_that_wait_in_spycs_own_queue_alone_are_unread() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), HOLD);
+        let (got, jar) = copying_tab(&mut app, dir.path());
+        kill_process(jar, Signal::STOP).unwrap();
+        // An Enter goes by itself, and what follows it waits for the jar's answer.
+        types(&mut app, "\r");
+        let few = tabs(&mut app).active().host.input_queued_past_terminal();
+        types(&mut app, &format!("\r{}", "k".repeat(9000)));
+        let outran = tabs(&mut app).active().host.input_outran_terminal();
+        let asks = app.unread_input();
+        kill_process(jar, Signal::CONT).unwrap();
+        types(&mut app, ".");
+        let read = read_to(&mut app, &got, ".", usize::MAX);
+        end(&mut app);
+        assert!(!few, "one key is few");
+        assert!(!outran, "premise: the jar was given little");
+        assert!(asks.is_some(), "`^d` would leave them behind");
+        assert_eq!(read.len(), 9003);
+    });
+}
+
 /// A paste at a question that one key answers is no answer: the question stays
 /// and says that the paste was dropped.
 #[test]

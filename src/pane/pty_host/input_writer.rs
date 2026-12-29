@@ -619,6 +619,123 @@ mod tests {
         assert_eq!(writes.concat(), all);
     }
 
+    /// Keys, mouse reports, pastes and replies in a random order, queued while the
+    /// writer takes them now fast and now not at all: what is typed goes in its
+    /// order, with and without a jar, and what stands alone has a write of its own.
+    #[test]
+    fn any_mix_of_input_goes_whole_and_in_order() {
+        struct Gate(Arc<Mutex<()>>, mpsc::Sender<Vec<u8>>);
+        impl Write for Gate {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                drop(self.0.lock().unwrap());
+                let _ = self.1.send(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let paste = [b"\x1b[200~", [b'p'; 40_000].as_slice(), b"\x1b[201~"].concat();
+        let kinds: [&[u8]; 9] = [
+            b"a",
+            b"b",
+            "\u{e9}".as_bytes(),
+            b"\r",
+            b"\x03",
+            b"\x1b",
+            b"\x1b[<0;3;4M",
+            b"\x1b[A",
+            &paste,
+        ];
+        for (seed, jar) in [(1_u64, true), (2, true), (3, false), (4, false)] {
+            let mut state = seed;
+            let mut next = |below: u64| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                (state >> 33) % below
+            };
+            let gate = Arc::new(Mutex::new(()));
+            let (tx, output) = mpsc::channel();
+            let (replies_tx, replies) = mpsc::channel();
+            let answers = Gate(Arc::default(), replies_tx);
+            let mut input = InputWriter::with_replies(
+                Box::new(Gate(Arc::clone(&gate), tx)),
+                jar.then(|| Box::new(answers) as Box<dyn Write + Send>),
+                JarFacts::NONE,
+            )
+            .unwrap();
+            let reply = input.reply_writer();
+            let (mut all, mut many, mut answered) = (Vec::new(), 0, 0);
+            for _ in 0..12 {
+                let shut = gate.lock().unwrap();
+                for _ in 0..next(3000) {
+                    let kind = match next(1000) {
+                        0 => 8,
+                        n => usize::try_from(n % 8).unwrap(),
+                    };
+                    input.enqueue(kinds[kind]).unwrap();
+                    all.extend_from_slice(kinds[kind]);
+                    if jar && next(50) == 0 {
+                        reply.send(b"reply".to_vec()).unwrap();
+                        answered += 5;
+                    }
+                }
+                many += usize::from(input.outstanding.batches.load(Ordering::Acquire) > FEW);
+                drop(shut);
+                for _ in 0..next(200) {
+                    input.enqueue(b"f").unwrap();
+                    all.push(b'f');
+                }
+            }
+            drop((input, reply));
+            let writes: Vec<Vec<u8>> = output.iter().collect();
+            assert!(many > 3, "premise: many waited");
+            for key in [b'\r', 0x03] {
+                let alone = |w: &Vec<u8>| w == &[key] || !w.contains(&key);
+                assert!(writes.iter().all(alone), "{seed}: {key} went with others");
+            }
+            let open = |w: &Vec<u8>| w != b"\x1b" && w.ends_with(b"\x1b");
+            assert!(!writes.iter().any(open), "{seed}: an Esc ends a write");
+            assert!(writes.concat() == all, "{seed}: lost or out of order");
+            assert_eq!(replies.iter().map(|r| r.len()).sum::<usize>(), answered);
+        }
+    }
+
+    /// As many keys as wait at most, none of which went before the jar's
+    /// connection ended, all come back.
+    #[test]
+    fn a_full_queue_that_never_went_all_comes_back() {
+        struct Gone(mpsc::Receiver<()>);
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                // Closed once let go, so later writes don't wait.
+                let _ = self.0.recv();
+                Err(never_went("its jar's connection ended"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (go, wait) = mpsc::channel();
+        let mut input = InputWriter::with_replies(
+            Box::new(Gone(wait)),
+            Some(Box::new(io::sink())),
+            JarFacts::NONE,
+        )
+        .unwrap();
+        let mut all = Vec::new();
+        for key in [b'a', b'\r'].into_iter().cycle() {
+            if input.enqueue(&[key]).is_err() {
+                break;
+            }
+            all.push(key);
+        }
+        assert!(all.len() >= MAX_BATCHES - 1, "premise: {}", all.len());
+        drop(go);
+        assert!(input.take_unsent().concat() == all);
+    }
+
     /// Keys that stand alone can't be put together, so there is a most of them.
     #[test]
     fn keys_that_stand_alone_cannot_grow_the_queue_without_limit() {
