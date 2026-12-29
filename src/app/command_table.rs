@@ -297,6 +297,41 @@ mod tests {
         );
     }
 
+    /// Commands `?` has no row for, each with the key whose row there says
+    /// what the command does too.
+    const LEFT_TO_THEIR_KEY: &[(&str, &str)] =
+        &[("images", "^a g"), ("longlist", "L"), ("quit", "Q")];
+
+    /// `?` names each `:` command, or the key that does the same.
+    #[test]
+    fn every_command_is_in_the_help_overlay() {
+        let rows = crate::ui::help::rows_as_text();
+        let in_help = |name: &str| rows.iter().any(|row| names_command(row, name));
+        let left = |name: &str| {
+            LEFT_TO_THEIR_KEY
+                .iter()
+                .any(|(command, _)| *command == name)
+        };
+        let missing: Vec<&str> = super::COMMAND_TABLE
+            .iter()
+            .map(|c| c.name)
+            .filter(|name| !in_help(name) && !left(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "`:` commands the `?` overlay (src/ui/help.rs) has no row for: {missing:?}. Add one, \
+             or put the command in LEFT_TO_THEIR_KEY with the key that does the same."
+        );
+        for (name, key) in LEFT_TO_THEIR_KEY {
+            assert!(super::lookup(name).is_some(), ":{name} is no command");
+            assert!(!in_help(name), "`?` names :{name}, so it isn't left out");
+            assert!(
+                crate::ui::help::key_column().any(|(_, keys)| keys.split("  ").any(|k| k == *key)),
+                "`?` has no row for {key}, which :{name} is left to"
+            );
+        }
+    }
+
     #[test]
     fn a_command_is_not_named_by_a_longer_one() {
         assert!(names_command("run `:task 3`", "task"));
