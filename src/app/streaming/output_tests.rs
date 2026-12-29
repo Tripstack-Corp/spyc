@@ -13,7 +13,7 @@ use crate::pane::jar::test_dir::TestDir;
 use crate::pane::output_tail::OutputTail;
 use crate::patience::Patience;
 use crate::ui::ansi_lines::parsed_in_tests::during as ansi_bytes_parsed_during;
-use crate::ui::pager::{Output, PagerView, StartShown, VisualKind};
+use crate::ui::pager::{Output, PagerView, VisualKind};
 
 const MIB: usize = 1_048_576;
 
@@ -201,9 +201,7 @@ fn trimmed_at_the_cap_it_shows_the_last_lines_in_their_colours() {
             }
 
             let mut view = trimmed_view(output, size, shows, Output::kept_up_to(MIB, MIB));
-            let trimmed = view.lines.len() < whole.len();
-            let start = view.finish_output();
-            assert_eq!(start == StartShown::Above, trimmed, "{shows} {size}");
+            assert!(!view.finish_output(), "{shows} {size}");
             assert_eq!(Vec::from(view.lines), whole, "{shows} {size}");
         }
     }
@@ -253,7 +251,7 @@ fn an_escape_with_no_end_past_the_cap_is_let_go_of() {
 fn no_more_lines_are_kept_than_the_limit() {
     let output = b"y\n".repeat(1_000);
     let mut view = trimmed_view(&output, 20, 40, Output::kept_up_to(MIB, 100));
-    assert_eq!(view.finish_output(), StartShown::InsteadOfTheEnd);
+    assert!(view.finish_output());
     let lines = view.lines.len();
     assert!((100..=200).contains(&lines), "{lines}");
     assert!(view.lines.iter().all(|line| text(line) == "y"));

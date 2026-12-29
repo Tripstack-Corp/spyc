@@ -32,7 +32,7 @@ pub use construct::{build_pager_help, build_scrollback_help};
 pub use display_only::{DisplayOnly, TIME_GUTTER_COLS};
 pub use layout::pager_inner_area;
 pub use layout::{centered_body_width, centered_col_width};
-pub use output::{Output, StartShown};
+pub use output::Output;
 pub use render::render;
 pub use tabs::{TabStops, tabs_as_spaces};
 

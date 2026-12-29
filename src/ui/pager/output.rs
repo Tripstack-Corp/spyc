@@ -42,18 +42,6 @@ enum Start {
     Full(Vec<Line<'static>>),
 }
 
-/// What [`PagerView::finish_output`] did about the lines above those shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartShown {
-    /// None were kept.
-    NoneKept,
-    /// They are above the lines there were.
-    Above,
-    /// There was more output than is kept: the view has the start of it, and
-    /// not the lines it had.
-    InsteadOfTheEnd,
-}
-
 impl Default for Output {
     fn default() -> Self {
         Self {
@@ -186,28 +174,29 @@ impl PagerView {
     }
 
     /// The output is over: put the lines kept from its start above, where they
-    /// move nothing the reader sees, has selected or has searched for.
-    pub fn finish_output(&mut self) -> StartShown {
+    /// move nothing the reader sees, has selected or has searched for. True if
+    /// there was more output than is kept: the view then has the start of it,
+    /// and not the lines it had.
+    pub fn finish_output(&mut self) -> bool {
         let Some(mut output) = self.output.take() else {
-            return StartShown::NoneKept;
+            return false;
         };
         output.parser.finish(&mut self.lines);
-        let start = match output.start {
+        let is_cut = matches!(output.start, Start::Full(_));
+        match output.start {
             Start::Kept { lines, .. } if !lines.is_empty() => {
                 self.prepend(lines, DisplayOnly::default(), Vec::new());
-                StartShown::Above
             }
             Start::Full(lines) => {
                 self.lines = lines.into();
                 self.clamp_state_to_lines();
-                StartShown::InsteadOfTheEnd
             }
-            Start::Dropped | Start::Kept { .. } => StartShown::NoneKept,
-        };
+            Start::Dropped | Start::Kept { .. } => {}
+        }
         if self.lines.is_empty() {
             // As text with nothing in it has: one line, empty.
             self.lines.push_back(Line::default());
         }
-        start
+        is_cut
     }
 }

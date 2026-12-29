@@ -12,7 +12,7 @@ use super::jarred_tasks::{ended_words, say_let_go};
 use super::{App, TaskStatus, eof_marker_line};
 use crate::pane::TabEntry;
 use crate::pane::pty_host::ExitOutcome;
-use crate::ui::pager::{Output, PagerView, StartShown};
+use crate::ui::pager::{Output, PagerView};
 
 /// A child-exit event, finalized by [`App::apply_exit_event`].
 ///
@@ -52,7 +52,8 @@ pub(super) fn capture_output() -> Output {
 /// No more of its capture's output comes to `view`: put the start of it in
 /// place, or show what is missing.
 pub(super) fn finish_with_its_start(view: &mut PagerView) {
-    if view.finish_output() == StartShown::InsteadOfTheEnd {
+    let is_cut = view.finish_output();
+    if is_cut {
         let limit = if view.lines.len() > CAPTURE_LINES_MAX {
             format!("{} million lines", CAPTURE_LINES_MAX / 1_000_000)
         } else {
