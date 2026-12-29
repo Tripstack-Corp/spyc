@@ -75,6 +75,8 @@ pub enum PickerKind {
     History,
     JumpHistory,
     Agents,
+    /// One thread of a project's board, over the board.
+    Thread,
     Hosts,
     /// `F`: its keys are the finder's before any pager's.
     Finder,
@@ -329,6 +331,8 @@ pub struct PagerView {
     /// The agent board's rows, on the pager that shows them: `lines` is drawn
     /// from these and the two change together.
     pub agent_board: Option<crate::ui::agent_board::Board>,
+    /// Which thread of a board the pager shows, and which post each line is of.
+    pub board_thread: Option<crate::ui::agent_board::threads::ThreadPage>,
     /// The remote hosts the picker shows, kept beside `lines` as the board is.
     pub remote_hosts: Option<crate::ui::remote_hosts::Board>,
     /// What runs on one of them, while the picker lists that instead.

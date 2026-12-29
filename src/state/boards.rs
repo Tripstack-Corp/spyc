@@ -27,20 +27,22 @@
 //! ```text
 //! {"post":38,"at":1798495200,"kind":"result","title":"…","tab":"…","agent":"codex","place":"web:3","branch":"feat/csv"}
 //! {"tab":"…","was":"…","at":1798495200}
+//! {"off":38,"at":1798495200}
 //! ```
 //!
-//! The second is a tab that goes on under another id, as `^a R` gives it one.
+//! A post with more to it has `body`, the whole result, Markdown or a diff, as
+//! one string, and one that answers another `answers`, that one's number. The
+//! second line is a tab that goes on under another id, as `^a R` gives it one.
+//! The third says that the thread of #38 was taken off, its own lines gone by a
+//! rewrite.
 //!
 //! These names are taken, so a later spyc can write them in a file that this
 //! one reads, with no new version:
 //!
 //! | Line | Says |
 //! |---|---|
-//! | a post's `body` | the whole result, Markdown or a diff, as one string |
-//! | a post's `answers` | the number of the post it answers |
 //! | a post's `kind` `note` | the user wrote it; its `agent` is `user` |
 //! | `{"go_on":38,"at":…}` | the thread of #38 may take more answers |
-//! | `{"off":38,"at":…}` | the post #38 was taken off, its own line gone by a rewrite |
 //!
 //! A reader passes over a field, a kind and a line it doesn't know, and still
 //! counts such a post's number. A rewrite keeps them as they are written, and
@@ -55,7 +57,8 @@
 //!
 //! Where the file system has no `flock` two may write at the same moment, and
 //! two posts may get one number: both are kept and shown. There nothing is taken
-//! out of a file but by `:board clear`, as a rewrite could lose the other's post.
+//! out of a file but by `:board clear` and by `x` on a thread, as a rewrite could
+//! lose the other's post.
 //!
 //! # How long
 //!
@@ -116,10 +119,23 @@ pub enum Write {
         was: String,
         tab: String,
     },
+    /// Take the thread of the post `root` off this board.
+    TakeOff(TakeOff),
     /// Take every post off this board.
     Clear(Whose),
     /// Answer once everything told before this is done.
     Flush(Sender<()>),
+}
+
+/// A thread to be taken off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakeOff {
+    pub whose: Whose,
+    pub root: u64,
+    /// The number it was shown by: its first post's that this spyc can show.
+    pub number: u64,
+    /// The number of its last post, as it was shown: with a later one it stays.
+    pub newest: u64,
 }
 
 /// A post to be written.
@@ -162,6 +178,10 @@ pub enum Note {
     Unread(Whose, String),
     /// A post of this spyc's was written.
     Posted(Whose, Box<Post>),
+    /// The thread was taken off its board, so many posts of it, or why it
+    /// wasn't. What the board says without it has landed by then, but that
+    /// of a board in memory.
+    TakenOff(TakeOff, Result<usize, String>),
     /// A board was cleared of so many posts, or why it wasn't.
     Cleared(Whose, Result<usize, String>),
 }
@@ -185,6 +205,16 @@ pub fn spawn(
     let thread = std::thread::Builder::new().name("boards".into());
     crate::threads::refusable(thread).spawn(move || run(dir.as_deref(), &rx, &clock, &notes))?;
     Ok(tx)
+}
+
+/// Why an answer to post `number` isn't posted.
+pub fn not_there(number: u64) -> String {
+    format!("`answers` names #{number}, which isn't on your project's board")
+}
+
+/// Why a thread that post `number` came in stays.
+pub fn newer(number: u64) -> String {
+    format!("#{number} came in it since")
 }
 
 /// Every board the thread has been told of.
@@ -219,6 +249,7 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
             Write::Look(all) => all.iter().for_each(|whose| boards.look(whose)),
             Write::Post(posting) => boards.post(*posting),
             Write::Renamed { whose, was, tab } => boards.renamed(&whose, &was, &tab),
+            Write::TakeOff(thread) => boards.take_off(thread),
             Write::Clear(whose) => boards.clear(whose),
             Write::Flush(done) => {
                 let _ = done.send(());
@@ -310,6 +341,17 @@ impl Boards<'_> {
         if let Some(Ok(read)) = self.file(whose).map(|file| file.renamed(was, tab, at)) {
             self.say(whose, read);
         }
+    }
+
+    fn take_off(&mut self, thread: TakeOff) {
+        let at = (self.clock)();
+        // A board in memory is the loop's to take it off.
+        let taken = self
+            .file(&thread.whose)
+            .map(|file| file.take_off(thread.root, thread.newest, at));
+        let (read, gone) = taken.unwrap_or((Read::Same, Ok(0)));
+        self.say(&thread.whose, read);
+        let _ = self.notes.send(Note::TakenOff(thread, gone));
     }
 
     fn clear(&mut self, whose: Whose) {

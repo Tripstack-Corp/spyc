@@ -1770,7 +1770,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/boards/file.rs",
-        "clear",
+        "drop_leftovers",
         "a project's board of agents' posts, which says where no program runs",
     ),
     (

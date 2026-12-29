@@ -495,7 +495,7 @@ lists its keys.
 | `Space 1`..`Space 9` | Go to project N |
 | `Space ]` / `Space [` | Next / previous project; goes round at the end |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: first the one that waits longest, then one that failed, then one that finished and you haven't seen. Again, for the next |
-| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
+| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, on a [thread](features/projects.md#read-a-whole-result) `Enter` opens it and `x` takes it off the project's board, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
 | `Space h` | The remote hosts with their addresses, this project's first (`j`/`k` move, `Enter` lists what runs there and opens it, `t` opens a shell tab there, `c` connects, `D` disconnects, `a` adds a host, `P` marks a production host, `x` takes one off the list, `/` searches, `q` closes) |
 | `:order [N]` | Move this project to place N. Alone, show the order |
 

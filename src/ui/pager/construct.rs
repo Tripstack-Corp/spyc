@@ -48,6 +48,7 @@ impl PagerView {
             picker_cursor: None,
             picker: None,
             agent_board: None,
+            board_thread: None,
             remote_hosts: None,
             remote_programs: None,
             picker_edit_cursor: None,
