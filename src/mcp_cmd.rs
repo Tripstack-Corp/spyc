@@ -383,7 +383,14 @@ pub enum McpCommand {
         pane: Option<usize>,
         paths: Vec<String>,
         timeout_ms: u64,
+        /// Its number, by which [`Self::WaitEnded`] ends it; `None` from a
+        /// door for an agent on another host.
+        call: Option<u64>,
     },
+    /// The waiting call numbered `call` ended with no answer: its agent
+    /// cancelled it, or its connection closed. The loop drops it from its list.
+    /// The reply is ignored.
+    WaitEnded { call: u64 },
     /// Bind a connection, once, at the `initialize` that names its pane or cwd
     /// (#99): to the live tab carrying `pane_id`, in whichever project holds
     /// it; else to the open project whose root holds `cwd`; else to the active
@@ -552,7 +559,8 @@ impl McpCommand {
     }
 
     /// Whether serving it changes nothing a frame shows but the activity
-    /// overlay's counts: it reads the session, or tells of a tool call. A
+    /// overlay's counts: it reads the session, or tells of a tool call or a
+    /// wait's end. A
     /// post for the agent board is one, as a board in view asks for its own
     /// frame (`App::settle_agent_board`).
     /// `GetPaneInfo` isn't one: its worker may last until spyc shows it cooks.
@@ -563,6 +571,7 @@ impl McpCommand {
                 | Self::CallerContext { .. }
                 | Self::ListScopes
                 | Self::PostToBoard { .. }
+                | Self::WaitEnded { .. }
                 | Self::HoldsJars { .. }
                 | Self::Far {
                     ask: FarAsk::About | FarAsk::Claims,
@@ -572,7 +581,7 @@ impl McpCommand {
     }
 
     /// A command that records something (a connection's start or end, a tool
-    /// call's tally, a statusline report, an older spyc's word), or
+    /// call's tally, a statusline report, a wait's end, an older spyc's word), or
     /// `spyc shutdown`'s ask to save and quit.
     pub const fn is_notice(&self) -> bool {
         matches!(
@@ -584,6 +593,7 @@ impl McpCommand {
                 | Self::ConnectionInitialized { .. }
                 | Self::ConnectionBound { .. }
                 | Self::ConnectionClosed { .. }
+                | Self::WaitEnded { .. }
                 | Self::ToolCalled { .. }
         )
     }

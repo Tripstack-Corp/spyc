@@ -1,0 +1,4 @@
+#!/bin/sh
+# What the user's own `claude` is to `no_agents_guard`: further along PATH than
+# the stand-ins, and never to be reached. It says so if it is.
+[ -z "${SPYC_TEST_REACHED:-}" ] || echo "claude $*" >> "$SPYC_TEST_REACHED"

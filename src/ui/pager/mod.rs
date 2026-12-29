@@ -18,6 +18,7 @@ pub mod held_keys;
 mod hits;
 mod layout;
 pub mod outline;
+mod output;
 pub mod panel;
 mod place;
 mod render;
@@ -31,6 +32,7 @@ pub use construct::{build_pager_help, build_scrollback_help};
 pub use display_only::{DisplayOnly, TIME_GUTTER_COLS};
 pub use layout::pager_inner_area;
 pub use layout::{centered_body_width, centered_col_width};
+pub use output::Output;
 pub use render::render;
 pub use tabs::{TabStops, tabs_as_spaces};
 
@@ -328,6 +330,10 @@ pub struct PagerView {
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,
     /// When true, suppress [EOF] and tilde markers (content is still arriving).
     pub streaming: bool,
+    /// Which capture this is the pager of (`PendingCapture::pager`).
+    pub capture: Option<u32>,
+    /// What it reads a program's output with, while more may come.
+    pub output: Option<Output>,
     /// The load that fills this view from a large file, while it runs.
     pub loading: Option<below::Loading>,
     /// The copy that waited for the lines of a load, now that they are in.

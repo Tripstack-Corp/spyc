@@ -174,6 +174,24 @@ budget, raise that one in a commit of its own that says what grew and why: a
 new dependency, a feature, a toolchain change. Set it about 10% over the new
 size, so the next notable growth is noticed too.
 
+### Programs for remote hosts
+
+A release archive also carries `spyc` and `spyc-jar` for the other two platforms,
+under `lib/spyc/targets`, for a [remote host](docs/features/pane.md#remote-hosts) of
+theirs. `make install` installs none, and takes away what another build left there. To
+open a tab on a Linux host from a local build, install its programs too:
+
+```sh
+make install && make install-targets
+```
+
+That needs the cross-linker above. It builds both Linux targets on a Mac, and the
+other Linux one on Linux, which can't build the Mac's.
+
+`scripts/release_archives.py` packs the archives, from programs that are built
+already. Nothing sets a budget for an archive's size: it holds the six programs, each
+within its own, and the packing prints each archive's.
+
 ## Debian package
 
 `make deb` wraps a built Linux binary into a `.deb` (requires

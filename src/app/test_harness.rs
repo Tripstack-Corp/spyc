@@ -20,6 +20,9 @@ impl App {
         // waits: a pane start that took it first would spend the wait inside
         // one, and fail the test after its bound (#1911).
         crate::test_jars::take_slot();
+        // On the test's own thread too: a start on a worker's would fail there,
+        // and the test wait for it.
+        crate::fork_lock::no_agents::in_place();
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
         // receivers, so both `mcp.arriving` and `git_worker.results` are `None`

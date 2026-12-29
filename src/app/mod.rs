@@ -254,10 +254,9 @@ use pager_history::PagerHistory;
 use proc::{ForegroundExec, spawn_input_reader};
 pub use prompt::{OrphanDiscard, Prompt, PromptKind};
 use scheduler::{Deadline, Scheduler, arm_resume_deadlines};
-use tasks::{BackgroundTasks, TASK_BUFFER_CAP, TaskStatus};
+use tasks::{BackgroundTasks, TaskStatus};
 use util::{
-    buffer_to_lines, eof_marker_line, format_elapsed_hms, format_uptime, path_basename_display,
-    user_host_string,
+    eof_marker_line, format_elapsed_hms, format_uptime, path_basename_display, user_host_string,
 };
 
 /// Which collection the user is looking at.

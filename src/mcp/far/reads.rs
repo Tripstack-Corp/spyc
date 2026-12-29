@@ -18,7 +18,7 @@ use super::super::deadline::READ_TOOL_TIMEOUT;
 use super::super::protocol::call_with_timeout;
 use super::super::readers::{grep_matches_to_json, read_file_content};
 use super::Reading;
-use super::git::Repository;
+use super::git::{NoPatch, Repository, Unanswered};
 use crate::config::remote_map::PathMap;
 use crate::fs::GitFolders;
 use crate::git::discovery::is_git_folder;
@@ -148,16 +148,32 @@ impl Read<'_> {
     /// `git_diff`: the patch.
     pub(super) fn diff(&self, reading: Arc<Reading>) -> Result<String, String> {
         let (repo, mut args) = (self.repository()?, self.args.clone());
-        args["paths"] = self.paths_by_top(&repo.top)?.into();
-        timed("git_diff", reading, move || repo.diff(&args))?
-            .map_err(|why| pathless("git_diff", &why))
+        let given = super::super::arguments::paths("git_diff", &self.args["paths"])?;
+        args["paths"] = self.paths_by_top(&given, &repo.top)?.into();
+        timed("git_diff", reading, move || repo.diff(&args))?.map_err(|why| match why {
+            NoPatch::Unread(why) => pathless("git_diff", &why),
+            NoPatch::Path(index, Unanswered::Inside(inside)) => format!(
+                "refused: `{}` in `paths` is in another worktree or repository inside this one, \
+                 whose changes this diff leaves out. Pass that one as `root`: it is `{inside}` by \
+                 this one's top",
+                given[index]
+            ),
+            NoPatch::Path(index, Unanswered::Nothing) => format!(
+                "refused: `{}` in `paths` names nothing a diff has: it isn't on disk, in the index \
+                 or in HEAD, or it is behind a link or in a git folder. A pattern such as `*.rs` \
+                 isn't read as one, and a diff's headers name a file by the repository's top, \
+                 after `a/` or `b/`",
+                given[index]
+            ),
+        })
     }
 
-    /// `git_diff`'s `paths`, each by `top`, the repository's: `.` for `top`
+    /// `paths`, `git_diff`'s, each by `top`, the repository's: `.` for `top`
     /// itself. One is written by `root`, or by `top` with none given, or is a
-    /// whole path there. Only its text is looked at, and one that climbs above
-    /// `top` is refused, so nothing is told of what is outside.
-    fn paths_by_top(&self, top: &Path) -> Result<Vec<String>, String> {
+    /// whole path there, which may reach `top` through a link in the map. One
+    /// that climbs above `top` is refused by its text, so nothing is told of
+    /// what is outside.
+    fn paths_by_top(&self, paths: &[String], top: &Path) -> Result<Vec<String>, String> {
         let from = if self.args["root"].is_null() {
             PathBuf::new()
         } else {
@@ -169,7 +185,8 @@ impl Read<'_> {
                 let (within, here) = self.map.holding(there)?;
                 let real = std::fs::canonicalize(within).ok()?;
                 let here = real.join(here.strip_prefix(within).ok()?);
-                here.strip_prefix(top).ok()?.to_path_buf()
+                let below = here.strip_prefix(top).map(Path::to_path_buf).ok();
+                below.or_else(|| self.through_a_link(there, top))?
             } else {
                 let mut below = from.clone();
                 for part in Path::new(there).components() {
@@ -184,7 +201,6 @@ impl Read<'_> {
             let below = below.to_str()?;
             Some(if below.is_empty() { "." } else { below }.to_string())
         };
-        let paths = super::super::arguments::paths("git_diff", &self.args["paths"])?;
         let each = paths.iter().map(|there| {
             let found = by_top(there).filter(|_| !there.is_empty());
             found.ok_or_else(|| {
@@ -196,6 +212,19 @@ impl Read<'_> {
             })
         });
         each.collect()
+    }
+
+    /// `there`, a whole path on the host, by `top` where a link in the map leads
+    /// to it: through the first that does, as a link below `top` is itself.
+    fn through_a_link(&self, there: &str, top: &Path) -> Option<PathBuf> {
+        let there = Path::new(there);
+        let mut ways: Vec<&Path> = there.ancestors().collect();
+        ways.reverse();
+        ways.into_iter().find_map(|way| {
+            let real = self.place(way.to_str()?).ok()?.here;
+            let rest = there.strip_prefix(way).ok()?;
+            Some(real.strip_prefix(top).ok()?.join(rest))
+        })
     }
 
     fn limit(&self, usual: usize, most: usize) -> usize {

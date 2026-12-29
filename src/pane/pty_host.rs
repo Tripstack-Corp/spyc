@@ -290,6 +290,10 @@ impl PtyHost {
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
         );
 
+        // No test's tab finds a real agent.
+        #[cfg(test)]
+        crate::fork_lock::no_agents::tell(&mut env);
+
         let mut argv = vec![shell];
         argv.extend(shell_args);
         // SPYC-TRAP(jar-or-nothing): a program asked for in a jar runs in one

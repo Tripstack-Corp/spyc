@@ -248,9 +248,10 @@ impl App {
             pane,
             paths,
             timeout_ms,
+            call,
         } = command
         {
-            self.handle_scope_wait(pane_id, pane, paths, timeout_ms, reply);
+            self.handle_scope_wait(pane_id, pane, paths, timeout_ms, reply, call);
         } else if let McpCommand::NavigateTo { path } = command {
             self.navigate_for(&path, reply);
         } else if let McpCommand::OpenWorktree { path } = command {
@@ -568,6 +569,7 @@ mod tests {
             pane,
             paths: vec!["src/a.rs".into()],
             timeout_ms: 10,
+            call: None,
         }
     }
 

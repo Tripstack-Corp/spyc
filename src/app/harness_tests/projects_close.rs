@@ -244,6 +244,7 @@ fn closing_drops_its_tabs_claims_and_answers_their_waits() {
             paths: vec!["src/lib.rs".into()],
             deadline: Instant::now() + Duration::from_secs(600),
             reply,
+            call: None,
         });
 
         leader_from_pane(app, 'x');

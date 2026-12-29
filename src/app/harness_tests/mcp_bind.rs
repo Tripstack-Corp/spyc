@@ -104,6 +104,7 @@ fn a_scope_wait_from_a_connection_bound_to_no_tab_is_refused() {
                 pane: None,
                 paths: vec!["src/a.rs".into()],
                 timeout_ms: 10,
+                call: None,
             },
         );
         assert!(matches!(answer, McpResponse::Error { .. }), "{answer:?}");

@@ -169,7 +169,7 @@ class ReleaseWaitsForTests(unittest.TestCase):
         publish = "    name: Sign + publish release\n"
         calls = "    uses: ./.github/workflows/ci.yml\n"
         for old, new in (
-            ("    needs: [tests, macos, ", "    needs: [macos, "),
+            ("    needs: [tests, archives, ", "    needs: [archives, "),
             (crates + "    needs: publish\n", crates),
             (crates + "    needs: publish\n", crates + "    needs: [macos, linux]\n"),
             (crates, crates + "    if: always()\n"),

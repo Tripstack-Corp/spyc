@@ -21,6 +21,7 @@ use super::super::deadline::{REPLY_BUDGETS_META, published_budgets, reply_budget
 use super::super::framing::{
     send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
 };
+use super::super::tool_schemas;
 use super::super::{PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION};
 use super::reads::{self, Read};
 use super::{Inside, LOOP_WAIT, Reading};
@@ -101,11 +102,16 @@ pub(super) fn answer(w: &mut impl Write, message: &str, door: &Arc<Inside>) -> i
     }
 }
 
-/// The listed tools of the catalogue.
+/// The listed tools of the catalogue, their text without what a door doesn't do.
 fn listed_tools() -> Value {
-    let mut all = super::super::tool_schemas::tools();
+    let mut all = tool_schemas::tools();
     if let Some(tools) = all["tools"].as_array_mut() {
         tools.retain(|tool| tool["name"].as_str().is_some_and(|n| LISTED.contains(&n)));
+        for tool in tools {
+            if let Some(says) = tool["description"].as_str() {
+                tool["description"] = says.replace(tool_schemas::READ_ON, "").into();
+            }
+        }
     }
     all
 }
@@ -188,6 +194,7 @@ fn answer_call(name: &str, args: Value, door: &Arc<Inside>) -> Result<Answer, St
                 pane: None,
                 paths,
                 timeout_ms: scope_wait_ms(args),
+                call: None,
             };
             let answer = door.send(command, reply_budget(name, args))?;
             let mut answer: Value =
@@ -370,6 +377,19 @@ fn hide_others(others: &mut Value, map: &PathMap) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A door answers its connection's next call once the wait has ended, and
+    /// hears no cancel before: the tool's text there promises neither (#817).
+    #[test]
+    fn the_scope_waits_text_promises_nothing_the_door_doesnt_do() {
+        let all = listed_tools();
+        let mut tools = all["tools"].as_array().unwrap().iter();
+        let wait = tools.find(|t| t["name"] == "wait_for_scope_clear");
+        let says = wait.unwrap()["description"].as_str().unwrap();
+        assert!(says.contains("hard cap 10m"), "{says}");
+        assert!(!says.contains("while it waits"), "{says}");
+        assert!(!says.contains("cancelling"), "{says}");
+    }
 
     /// Another tab's claim shows the paths the map gives, as the host's, and no
     /// other path, owner or PR of this machine's.

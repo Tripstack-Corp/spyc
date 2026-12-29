@@ -327,9 +327,8 @@ impl App {
             | McpCommand::ConnectionInitialized { .. }
             | McpCommand::ConnectionBound { .. }
             | McpCommand::ConnectionClosed { .. }
-            | McpCommand::ToolCalled { .. } => McpResponse::Ok {
-                message: "ok".into(),
-            },
+            | McpCommand::WaitEnded { .. }
+            | McpCommand::ToolCalled { .. } => noted(),
             McpCommand::MalformedSocketMessage { detail } => self.note_malformed(&detail),
         }
     }
@@ -438,6 +437,11 @@ impl App {
                     message: "ok".into(),
                 }
             }
+            McpCommand::WaitEnded { call } => {
+                let waiters = &mut self.runtime.scope_waiters;
+                waiters.retain(|w| w.call != Some(call));
+                noted()
+            }
             McpCommand::ToolCalled { name, conn } => {
                 if let Some(c) = conn.and_then(|c| self.view.activity.mcp_connections.get_mut(&c)) {
                     c.calls += 1;
@@ -473,6 +477,7 @@ impl App {
         paths: Vec<String>,
         timeout_ms: u64,
         reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
+        call: Option<u64>,
     ) {
         use crate::mcp_cmd::McpResponse;
         if paths.is_empty() {
@@ -519,6 +524,7 @@ impl App {
             paths,
             deadline,
             reply,
+            call,
         });
     }
 
@@ -578,6 +584,13 @@ impl App {
             Some(when) => ctx.scheduler.arm(super::Deadline::ScopeWait, when),
             None => ctx.scheduler.disarm(super::Deadline::ScopeWait),
         }
+    }
+}
+
+/// The answer to a notice, which nobody reads.
+fn noted() -> crate::mcp_cmd::McpResponse {
+    crate::mcp_cmd::McpResponse::Ok {
+        message: "ok".into(),
     }
 }
 

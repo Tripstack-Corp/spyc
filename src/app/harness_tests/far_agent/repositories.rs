@@ -364,3 +364,131 @@ fn a_far_agents_diff_reads_paths_by_its_root() {
         }
     });
 }
+
+/// As for an agent here, a path that names nothing the diff could show is
+/// refused: a pattern, one in another case, one in a git folder. One behind a
+/// link is refused alike whether or not anything is there, as that may be
+/// outside the map. One that is there and unchanged isn't refused.
+#[test]
+fn a_far_agents_path_that_names_nothing_is_refused() {
+    with_far(|far| {
+        let repo = far.repository();
+        run_git(&repo.join("src"), &["init", "-q", "--bare", "mirror.git"]);
+        symlink(far.base.join("secret"), repo.join("out")).unwrap();
+        std::fs::write(repo.join(".git/info/exclude"), "ignored\n").unwrap();
+        std::fs::write(repo.join("ignored"), "mine\n").unwrap();
+        for unchanged in ["src", "src/a.rs", "ignored"] {
+            let args = json!({ "paths": [unchanged] });
+            assert_eq!(far.call("git_diff", args), json!(""), "{unchanged}");
+        }
+        std::fs::write(repo.join("src/a.rs"), "fn changed() {}\n").unwrap();
+        let mut faults = Vec::new();
+        for (tool, scope) in git_calls().into_iter().filter(|(t, _)| *t == "git_diff") {
+            for path in [
+                "no/such",
+                "*.rs",
+                ":(top)src",
+                ":!src",
+                "src/a.rs\n",
+                "SRC/a.rs",
+                "b/src/a.rs",
+                "src/a.rs/more",
+                ".git/config",
+                ".git/none",
+                "src/mirror.git/config",
+                "/srv/app/no/such",
+            ] {
+                let mut args = scope.clone();
+                // Beside one that is answered: part of an answer misleads too.
+                args["paths"] = json!(["src", path]);
+                let reply = far.reply(tool, args);
+                let said = text_of(&reply);
+                far.shows_nothing_here(&said);
+                let refused = reply["result"]["isError"] == true;
+                // A reply writes the end of a line as `\n`.
+                let named = format!("`{}`", path.replace('\n', "\\n"));
+                if !refused || !said.contains(&named) {
+                    faults.push(format!("{scope} {path:?}: {said:?}"));
+                }
+            }
+            let mut behind = ["out/key", "out/none", "out/key/x"].map(|path| {
+                let mut args = scope.clone();
+                args["paths"] = json!([path]);
+                let reply = far.reply(tool, args);
+                let refused = reply["result"]["isError"] == true;
+                (refused, text_of(&reply).replace(path, "PATH"))
+            });
+            behind.sort();
+            if !behind[0].0 || behind[0] != behind[2] {
+                faults.push(format!("{scope} behind a link: {behind:?}"));
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    });
+}
+
+/// A path in a worktree or a submodule inside the repository is refused with
+/// where that is, as this repository's diff has none of its changes. The
+/// submodule itself is this one's.
+#[test]
+fn a_far_agents_path_in_a_repository_inside_is_refused() {
+    with_far(|far| {
+        let origin = far.base.join("origin");
+        std::fs::create_dir(&origin).unwrap();
+        std::fs::write(origin.join("in.rs"), "fn inner() {}\n").unwrap();
+        commit_all(&origin);
+        let repo = far.repository();
+        add_submodule(&repo, &origin);
+        run_git(&repo, &["worktree", "add", "-q", "-b", "side", "trees/x"]);
+        std::fs::write(repo.join("sub/in.rs"), "fn other() {}\n").unwrap();
+        std::fs::write(repo.join("trees/x/src/a.rs"), "fn other() {}\n").unwrap();
+        let mut faults = Vec::new();
+        for (path, inside) in [
+            ("sub/in.rs", "sub"),
+            ("/srv/app/sub/in.rs", "sub"),
+            ("trees/x", "trees/x"),
+            ("trees/x/src/a.rs", "trees/x"),
+        ] {
+            let reply = far.reply("git_diff", json!({ "paths": [path] }));
+            let said = text_of(&reply);
+            far.shows_nothing_here(&said);
+            let refused = reply["result"]["isError"] == true;
+            if !refused
+                || !said.contains(&format!("`{path}`"))
+                || !said.contains(&format!("`{inside}`"))
+            {
+                faults.push(format!("{path}: {said:?}"));
+            }
+            let args = json!({ "root": format!("/srv/app/{inside}") });
+            let patch = far.call("git_diff", args).to_string();
+            assert!(patch.contains("+fn other() {}"), "{inside}: {patch}");
+        }
+        assert_eq!(far.call("git_diff", json!({ "paths": ["sub"] })), json!(""));
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    });
+}
+
+/// A whole path may reach the repository through a link in the map, as `root`
+/// may; one that leads out of the map is refused.
+#[test]
+fn a_far_agents_whole_path_goes_through_a_link_in_the_map() {
+    with_far(|far| {
+        let repo = far.repository();
+        std::fs::write(repo.join("src/a.rs"), "fn changed() {}\n").unwrap();
+        let all = far.base.join("all");
+        std::fs::create_dir(&all).unwrap();
+        std::fs::rename(&repo, all.join("app")).unwrap();
+        symlink("app", all.join("alias")).unwrap();
+        symlink(far.base.join("secret"), all.join("out")).unwrap();
+        far.map(&[("/srv", "all")]);
+        for path in ["/srv/out/key", "/srv/out/none", "/srv/out"] {
+            far.refused("git_diff", json!({ "root": "/srv/alias", "paths": [path] }));
+        }
+        for path in ["/srv/app/src/a.rs", "/srv/alias/src/a.rs", "/srv/alias/src"] {
+            let args = json!({ "root": "/srv/alias", "paths": [path] });
+            let patch = far.call("git_diff", args).to_string();
+            assert!(patch.contains("+fn changed() {}"), "{path}: {patch}");
+            assert!(!patch.contains("beside"), "{path}: {patch}");
+        }
+    });
+}
