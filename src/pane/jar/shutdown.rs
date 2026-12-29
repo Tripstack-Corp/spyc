@@ -4,7 +4,8 @@
 //! is the session's spyc, and what that spyc says of itself (`spyc/unwritten`):
 //! the archives whose unwritten changes it would drop, and what isn't finished,
 //! such as a copy or an open editor, in `:q`'s words (#2785). It asks first
-//! unless `-y`. The session's spyc is asked on its MCP socket
+//! unless `-y`, and again for what began while it asked (`agreed`). The
+//! session's spyc is asked on its MCP socket
 //! (`spyc/shutdown`), and one too old to know the
 //! request says so rather than nothing. It drops the changes there were when it
 //! was asked and keeps an archive changed since (`app::archive::kept`). It saves the
@@ -82,10 +83,11 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     };
     if yes {
         eprint!("{}{}", unwritten.unfinished(), unwritten.unsaid());
-    } else if !confirmed(
+    } else if !agreed(
         &chosen,
         &tabs,
         &unwritten,
+        || Unwritten::from(crate::mcp::ask_unwritten(pid, &token)),
         &mut std::io::stdin().lock(),
         &mut std::io::stderr(),
     )? {
@@ -217,18 +219,22 @@ impl Unwritten {
         }
     }
 
+    /// What was named as unfinished.
+    fn not_finished(&self) -> &[String] {
+        match self {
+            Self::Named(ends) => ends.unfinished.as_deref().unwrap_or_default(),
+            Self::CantSay | Self::DidntSay(_) => &[],
+        }
+    }
+
     /// The lines that name what isn't finished; empty when nothing was named.
     fn unfinished(&self) -> String {
-        match self {
-            Self::Named(WouldEnd {
-                unfinished: Some(what),
-                ..
-            }) if !what.is_empty() => {
-                let what = lines(what.iter().map(String::as_str));
-                format!("It ends what isn't finished:\n{what}")
-            }
-            _ => String::new(),
+        let what = self.not_finished();
+        if what.is_empty() {
+            return String::new();
         }
+        let what = lines(what.iter().map(String::as_str));
+        format!("It ends what isn't finished:\n{what}")
     }
 
     /// What becomes of what the session's spyc didn't name; empty when it
@@ -390,6 +396,37 @@ fn held_by(socket: &Path) -> Option<u32> {
     }
 }
 
+/// [`confirmed`], and then again for what another `look` finds unfinished that
+/// no question named, such as a copy begun while one waited: a yes ends only
+/// what it was told of.
+fn agreed(
+    session: &Running,
+    tabs: &[String],
+    unwritten: &Unwritten,
+    mut look: impl FnMut() -> Unwritten,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> anyhow::Result<bool> {
+    if !confirmed(session, tabs, unwritten, input, output)? {
+        return Ok(false);
+    }
+    let mut named = unwritten.not_finished().to_vec();
+    loop {
+        let now = look();
+        let new = now.not_finished().iter().filter(|w| !named.contains(w));
+        let new: Vec<String> = new.cloned().collect();
+        if new.is_empty() {
+            return Ok(true);
+        }
+        let what = lines(new.iter().map(String::as_str));
+        write!(output, "What isn't finished has changed since:\n{what}")?;
+        if !says_yes(input, output)? {
+            return Ok(false);
+        }
+        named.extend(new);
+    }
+}
+
 /// Say what ends with `session` and ask: no unless the answer starts with `y`.
 fn confirmed(
     session: &Running,
@@ -399,6 +436,11 @@ fn confirmed(
     output: &mut impl Write,
 ) -> anyhow::Result<bool> {
     write!(output, "{}", what_ends(session, tabs, unwritten))?;
+    says_yes(input, output)
+}
+
+/// Ask whether to shut it down, and read the answer.
+fn says_yes(input: &mut impl BufRead, output: &mut impl Write) -> anyhow::Result<bool> {
     write!(output, "Shut it down? [y/N] ")?;
     output.flush()?;
     let mut line = String::new();
@@ -712,6 +754,38 @@ mod tests {
         }
         let nothing = said(&ends(Some(&[])));
         assert!(!nothing.contains("finished") && !nothing.contains("copy"));
+    }
+
+    /// #2785: what began while the question waited is asked about once more, and
+    /// what ended, or a spyc that no longer says, asks nothing more.
+    #[test]
+    fn a_yes_is_asked_for_again_when_more_has_begun() {
+        let ends = |unfinished: &[&str]| {
+            Unwritten::from(Ok(Some(WouldEnd {
+                archives: Vec::new(),
+                unfinished: Some(unfinished.iter().map(|s| (*s).to_string()).collect()),
+            })))
+        };
+        let silent = || Unwritten::from(Err(anyhow::anyhow!("no answer")));
+        let asks = |first: &Unwritten, then: &dyn Fn() -> Unwritten, answers: &str| {
+            let (mut said, mut typed) = (Vec::new(), std::io::Cursor::new(answers));
+            let yes = agreed(&session(None), &[], first, then, &mut typed, &mut said).unwrap();
+            (yes, String::from_utf8(said).unwrap())
+        };
+        let count = |said: &str| said.matches("[y/N]").count();
+        let copy = || ends(&["the copy to \u{1b}[2Jb"]);
+
+        let (yes, said) = asks(&ends(&[]), &copy, "y\n");
+        assert!(!yes && count(&said) == 2, "{said}");
+        let second = said.split("[y/N]").nth(1).unwrap();
+        assert!(second.contains("the copy to "), "{said}");
+        assert!(!said.contains('\u{1b}'), "a name reached the terminal raw");
+        let (yes, said) = asks(&ends(&[]), &copy, "y\ny\n");
+        assert!(yes && count(&said) == 2, "{said}");
+        for then in [&copy as &dyn Fn() -> Unwritten, &|| ends(&[]), &silent] {
+            let (yes, said) = asks(&copy(), then, "y\n");
+            assert!(yes && count(&said) == 1, "{said}");
+        }
     }
 
     #[test]
