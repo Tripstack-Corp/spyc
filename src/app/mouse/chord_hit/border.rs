@@ -35,7 +35,20 @@ pub fn lay_out(
     keys: &[&str],
     width: usize,
 ) -> HeadRow {
-    let shortest = forms(unsaid).pop().unwrap_or_default();
+    let all_keys = title.strip_prefix(name).unwrap_or_default();
+    claimed(name, all_keys, unsaid, keys, width).unwrap_or_else(|| plain(title))
+}
+
+/// [`lay_out`] with who claimed the entry, `all_keys` being the title after its
+/// name; `None` where nobody did or a directory's has no room.
+fn claimed(
+    name: &str,
+    all_keys: &str,
+    unsaid: &[HeadLine],
+    keys: &[&str],
+    width: usize,
+) -> Option<HeadRow> {
+    let shortest = forms(unsaid).pop()?;
     let Some(HeadLine::Short {
         heading,
         entry,
@@ -43,7 +56,7 @@ pub fn lay_out(
         more,
     }) = shortest.first()
     else {
-        return plain(title);
+        return None;
     };
     let is_inside = *heading == INSIDE;
     let word = if is_inside {
@@ -66,7 +79,6 @@ pub fn lay_out(
     let agent_w = display_width(agent);
     let mut after = String::new();
     let mut parts = if agent_w.min(AGENT_LEAST) <= agent_room {
-        let all_keys = title.strip_prefix(name).unwrap_or_default();
         if around + agent_w + display_width(all_keys) <= room {
             all_keys.clone_into(&mut after);
         }
@@ -78,7 +90,7 @@ pub fn lay_out(
     } else {
         let left = room.saturating_sub(display_width(&format!(" · {word}")) + count_w);
         if left == 0 || (is_inside && display_width(name) > left) {
-            return plain(title);
+            return None;
         }
         vec![
             part(None, Part::Plain, format!(" {} · ", cut_end(name, left))),
@@ -90,5 +102,5 @@ pub fn lay_out(
         parts.push(part(Some(entry), Part::Plain, words));
     }
     parts.push(part(None, Part::Plain, format!("{after} ")));
-    HeadRow { parts }
+    Some(HeadRow { parts })
 }
