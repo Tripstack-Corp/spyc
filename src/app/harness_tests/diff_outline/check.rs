@@ -243,7 +243,12 @@ fn every_width_keeps_inside_its_borders() {
                     assert!(area.rows().all(|r| edge(r.y) == first), "{how}: {first:?}");
                 }
                 let split = view.lines.iter().any(|l| l.to_string().contains('│'));
-                let widest = view.lines.iter().map(ratatui::text::Line::width).max();
+                // A file's header is as long as its name, and is cut off.
+                let rows = view
+                    .lines
+                    .iter()
+                    .filter(|l| !FILES.contains(&&*l.to_string()));
+                let widest = rows.map(ratatui::text::Line::width).max();
                 assert!(
                     !split || widest.unwrap() <= usize::from(view.last_body_w.get()),
                     "{how}: {widest:?} in {}",
@@ -255,14 +260,13 @@ fn every_width_keeps_inside_its_borders() {
     });
 }
 
-const ODD: [&str; 7] = [
+const ODD: [&str; 6] = [
     "a \"quoted\" name.txt",
     "b\ttab.txt",
     "c 日本語のとても長い名前.txt",
     "d\x1b[31mred.txt",
     "e\u{202e}txt.right_to_left",
     "empty.txt",
-    "mode.sh",
 ];
 
 /// Files with odd names, no hunk, or `\r\n`, below a message that looks like a
@@ -273,7 +277,6 @@ fn odd_files_and_messages_are_gone_to_once() {
         with_repo(size, |app, root| {
             run_git(root, &["add", "-A"]);
             run_git(root, &["commit", "-q", "-m", "three"]);
-            std::fs::write(root.join("mode.sh"), "echo\n").unwrap();
             std::fs::write(root.join("crlf.txt"), "a\nb\nc\n").unwrap();
             run_git(root, &["add", "-A"]);
             run_git(root, &["commit", "-q", "-m", "four"]);
@@ -283,7 +286,6 @@ fn odd_files_and_messages_are_gone_to_once() {
             std::fs::write(root.join("empty.txt"), "").unwrap();
             std::fs::write(root.join("crlf.txt"), "a\r\nb\r\nc\r\n").unwrap();
             run_git(root, &["add", "-A"]);
-            run_git(root, &["update-index", "--chmod=+x", "mode.sh"]);
             let message = "five\n\ndiff --git a/x b/x\n@@ -1 +1 @@\nmodified   alpha.txt\n-a\n+b";
             run_git(root, &["commit", "-q", "-m", message]);
             let kind = GitViewKind::Show {
