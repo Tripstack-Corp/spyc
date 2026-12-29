@@ -165,7 +165,8 @@ impl App {
         if !on_thread && !on_body {
             return None;
         }
-        if key.code == KeyCode::Char('v') && !with_ctrl_or_alt(key) {
+        // With Alt it is the pager's `v` too; `^v` marks a block.
+        if key.code == KeyCode::Char('v') && !key.modifiers.contains(KeyModifiers::CONTROL) {
             // An editor's return would leave these titles over any text.
             let instead = if on_thread {
                 "Enter opens a body, and s there saves it"
