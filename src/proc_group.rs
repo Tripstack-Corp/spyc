@@ -36,6 +36,8 @@ mod boot;
 pub mod exact;
 mod left_running;
 mod looks;
+#[cfg(target_os = "macos")]
+pub mod own_args;
 pub mod table;
 #[cfg(not(all(test, target_os = "linux")))]
 use crate::running::signalable;
