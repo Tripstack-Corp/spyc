@@ -119,7 +119,7 @@ impl<'a> BackFrom<'a> {
 
 /// Whether a command saved as it ran, no quit having told it to end, is left
 /// ended whatever ended it since: a crash or a restart of the machine too.
-const LEAVES_WHAT_RAN: bool = false;
+const LEAVES_WHAT_RAN: bool = true;
 
 /// Whether a command saved as ended is left so, after a quit as after a crash:
 /// spyc saw it end, or its start ran nothing.

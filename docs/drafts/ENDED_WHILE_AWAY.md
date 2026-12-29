@@ -1,6 +1,6 @@
 # A command that ended with no spyc there
 
-A design for [#2788](https://github.com/Tripstack-Corp/spyc/issues/2788); nothing here is built. The rule: spyc never starts a program twice, and never drops its last record of a program that may still run. Red tests: `tests/jar_adopt/ended_away.rs`. "Read" marks what no run has shown.
+A design for [#2788](https://github.com/Tripstack-Corp/spyc/issues/2788). Part C is built on a branch and waits for the owner's answers to questions 1 and 2. Part B and question 3 aren't built. What follows describes spyc before it. The rule: spyc never starts a program twice, and never drops its last record of a program that may still run. Red tests: `tests/jar_adopt/ended_away.rs`. "Read" marks what no run has shown.
 
 **In short.** The 60 seconds aren't the fault. `spyc -r` starts a command whenever its program has ended, whoever ended it. It should start again only what a quit ended. That needs no new file, jar byte or saved field. A longer wait in the jar then keeps the exit code and the last screen.
 

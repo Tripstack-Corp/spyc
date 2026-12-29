@@ -248,7 +248,7 @@ fn a_copys_tabs_attached_keep_the_held_program_unstarted() {
 }
 
 /// Once `^a R` has started it, the tab is saved as any other: a later
-/// restore of the copy's record starts it.
+/// restore of the copy's record starts it, the copy having quit.
 #[test]
 fn a_held_program_started_by_a_restart_is_started_by_a_later_restore() {
     let tmp = short_dir();
@@ -267,6 +267,7 @@ fn a_held_program_started_by_a_restart_is_started_by_a_later_restore() {
         app.save_session();
         let path = copys_record_path();
         end_copy(app, &path);
+        set_on_tab(&path, HELD, "program_state", "told_to_end".into());
         std::fs::remove_file(&ran).expect("premise: the program noted it ran");
         let record = record_at(&path);
         let mut again = App::test_app_in_jars(dir, &tmp);

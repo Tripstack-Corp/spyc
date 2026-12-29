@@ -25,7 +25,7 @@ are about a tab in a jar on this machine.
 | 7 | Being taken back | "Taking this tab's program back from its jar…" | `Pane::starting` with its jar named: a restore, or `retake_tab` after a lapsed lease |
 | 8 | Restarting | "Ending this tab's program in its jar, then starting it again…" | `Pane::starting` with the old jar named; "told" once the kill has gone |
 | 9 | Ended, seen | `[exited N]`, `[exited signal N]` | `Earlier::Ended`, with the exit |
-| 10 | Ended, its exit not known | `[exit unknown]` | `Earlier::Ended`: the jar couldn't learn the exit, or the tab came back ended from a handover (`came_back_ended`) |
+| 10 | Ended, its exit not known | `[exit unknown]` | `Earlier::Ended`: the jar couldn't learn the exit, or the tab came back ended, from a handover or, a command's, from a crash (`came_back_ended`) |
 | 11 | Refused, its program named | the label of its jar (13 or 14) and the `kill` that ends what runs | `JarFacts::looks_for` or `Forget::left_to_end` names the program |
 | 12 | Refused, nothing named | the label of its jar and that it can't be restarted | `Earlier::Unknown`, or a restart in the place of 3 |
 | 13 | Detached | `[detached]` and why | `Lost::Held`: the jar runs, and this spyc isn't its owner |
@@ -103,6 +103,11 @@ program they told to end as `told_to_end` (`App::save_what_a_quit_told`,
 jar that says that signal 9 or 15 ended its program is taken to speak of a quit
 only then. Else the tab shows that signal (9).
 
+**A command saved `running` isn't run again** (#2788), so where the table says
+"starts", it comes back ended (10), and is only ever taken back while its jar is
+there (`BackFrom::leaves_ended`). A bare shell and an agent start
+(`shell_tab::runs_a_command`).
+
 | # | Saved as | `spyc -r` after a quit or a crash | After a handover |
 |---|---|---|---|
 | 1 | `unopened` | tried again | tried again |
@@ -133,7 +138,7 @@ The save names no program, so the mark that the start wrote decides:
 
 | The mark says | The tab |
 |---|---|
-| the program | is taken back while it runs. Once it has ended the tab starts, or after a handover comes back ended |
+| the program | is taken back while it runs. Once it has ended the tab starts, or after a handover, or when it runs a command, comes back ended |
 | that the start got no further, and the spyc that wrote it has gone | starts |
 | that no spyc asked the jar for a program, and the jar has gone | starts; after a handover, comes back ended |
 | that a jar was asked, and it names no program | is taken back while a jar is there, else refused (12) |
@@ -213,7 +218,9 @@ it.
 
 - 5, 7 and 16 don't exist. 13 is what a tab becomes whose jar still runs.
 - `^d` and `:upgrade` are refused while such a tab runs. A program that
-  outlives spyc is looked for by its pid before the tab starts again.
+  outlives spyc is looked for by its pid before the tab starts again. A command
+  saved `running` is refused a start while its program runs, and comes back ended
+  once that has ended (`App::left_if_ended`).
 - `[exited ?]` is a state of its own: the terminal closed and the program's
   end wasn't seen. It may run on, so `^a x`, `:pane-to-task`, `Space x` and
   `:q` ask before they end it, and `^d` and `:upgrade` refuse for it
@@ -232,5 +239,6 @@ tab whatever its pane shows (SPYC-TRAP `remote-never-local`).
 - A tab that waits for its host holds up no handover (`waits_for_its_host`), and no
   quit (`close_far_tabs`): the next spyc asks the host for it.
 - The save names the host and no jar, process or program of this machine.
-  `restore_far_tab` brings it back from what the host says.
+  `restore_far_tab` brings it back from what the host says. A command saved
+  `running` that the host says has ended isn't started there (`Why::LeftEnded`).
 - [Remote hosts](remote.md) has the rest.

@@ -269,9 +269,9 @@ fn a_restore_on_a_machine_sharing_the_home_starts_nothing() {
 }
 
 /// The host restarted, its files kept: every program it had has gone with that
-/// boot, so the tab starts again as after any crash.
+/// boot, so its command is left ended as after any crash, and `^a R` runs it.
 #[test]
-fn a_restarted_hosts_program_starts_again() {
+fn a_restarted_hosts_command_is_left_ended() {
     let Some(scene) = Scene::new("rt-reboot") else {
         return;
     };
@@ -288,6 +288,9 @@ fn a_restarted_hosts_program_starts_again() {
         elsewhere(scene, None);
         let mut app = scene.app();
         app.restore_session(&manifest);
+        let says = "so it wasn't run again";
+        super::ended_away::left_ended(scene, &mut app, "[exit unknown]", says);
+        app.restart_tab_now(0);
         lands_jarred(&mut app);
         scene.start(2);
         scene.close(&mut app);

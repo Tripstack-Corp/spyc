@@ -1011,8 +1011,8 @@ systemd's own default is `yes`, and distributions differ. To keep spyc running:
 terminal open while you are away, or set `instanceIdleTimeout = -1` under `[general]` in
 `%UserProfile%\.wslconfig`.
 
-After either, `spyc -r` brings the session back from its last save and starts its
-programs afresh.
+After either, `spyc -r` brings the session back from its last save. It starts the shells
+and agents afresh. A tab that ran a command comes back ended, and `^a R` runs it again.
 
 **macOS.** Access to devices on your local network belongs to the app that a program was
 started from. A session you started from a terminal app has that app's permission. Once

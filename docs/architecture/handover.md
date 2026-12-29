@@ -91,7 +91,8 @@ handover too, whosever pid is in it: `spyc attach` starts it for a session
 whose spyc went with its terminal. So an `:upgrade` from 3.0.0 or 3.0.1 starts
 nothing either. The new spyc's first save has its own pid: a crash before it
 leaves the handover for `spyc -r` to finish by this rule, and one after it is a
-crash like any other.
+crash like any other. After a crash a command comes back ended too, and a shell
+and an agent start ([Tab states](tab-states.md#how-each-is-saved-and-comes-back)).
 
 In a handover (`session_restore/unsent.rs`) a tab saved `ended`, or saved
 `running` or `told_to_end` with its jar and its program gone since, comes back on a stand-in,

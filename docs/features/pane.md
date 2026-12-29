@@ -703,11 +703,21 @@ window or a dropped connection ends spyc quietly, with no crash report. A `!` co
 that was running comes back as a background task. If no saved session has it, spyc
 offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
 
-- If a tab's program ended while no spyc had its tab, its jar keeps the end for a minute.
-  Within that minute the tab comes back with it, such as `[exited 0]` or
-  `[exited signal 9]`, and `^a R` starts it again.
-- **After that minute, `spyc -r` starts the program again,** even one that had finished
-  its work. After `spyc attach` such a tab stays ended.
+- **A command that ended while no spyc had its tab isn't run again,** since it may be a
+  deploy. `spyc -r` brings the tab back ended, and so does `spyc attach`. `^a R` runs it
+  again, and [`:start-held`](projects.md#start-the-tabs-that-a-restore-left) runs all
+  such tabs of the project. That is so for a dev server too, and for whatever ended the
+  command: itself, a signal, a crash or a restart of the machine.
+- If the command ended less than a minute before you were back, its jar still has the
+  end. The tab then shows its last screen, a line that says so and how it ended, such as
+  `[exited 0]`. After that minute the tab reads `[exit unknown]`, and says when the
+  machine has restarted since.
+- **`spyc -r` runs a command again only when you had quit,** or closed its project, while
+  it ran. A session that 3.0 saved as you quit doesn't say so: its commands come back
+  ended, once.
+- **A shell or an agent starts again,** and the agent goes back to its conversation. If
+  the jar still has the end, the tab shows that instead, and `^a R` starts it. After
+  `spyc attach`, only `^a R` starts one that has ended.
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
   back. `^d` and `:upgrade` ask first, since it would be lost. If the program you pasted
   lines at has ended by then, [the lines wait](#paste-lines-into-a-shell) for its shell.
@@ -885,7 +895,8 @@ file. `spyc -r` then goes by what the session says of the program:
 
 - If the program or anything it started still runs, the tab is `[detached]` and nothing
   starts.
-- If all of it has ended, the tab starts again.
+- If all of it has ended, a shell or an agent starts again. A command comes back ended,
+  unless you had quit spyc.
 - If the session didn't record the program, or was saved while the tab was starting, the
   tab is `[jar unreachable]` and nothing starts.
 
@@ -954,9 +965,10 @@ it asks whether to discard their jars.
 leaves out a jar that another spyc has taken or saved since, or whose session a
 `spyc -r` is restoring now, and names the spyc that has it. If you end the jars of a
 session while the list of another `spyc -r` is open and then choose that session there,
-it says that each program ended, not by this spyc, and starts its tab again. A tab that
-is restored just as another spyc ends its jar says that its program has ended, waits for
-the jar to go and starts again.
+it says that each program ended, not by this spyc. A shell or an agent starts again, and
+a command's tab comes back ended. A shell or an agent that is restored just as another
+spyc ends its jar says that its program has ended, waits for the jar to go and starts
+again.
 
 **Some jars aren't offered,** because another spyc or a restore is using them.
 `spyc --jars` lists every jar. These are left out:
@@ -1205,7 +1217,8 @@ and stays `[not started]`.
 may be running there, and asks the host. It takes the program once the host says that it
 runs. It starts another only once the host says that it never ran or has gone.
 
-**The host only restarted.** The tab starts again, as `spyc -r` does any other.
+**The host only restarted.** `spyc -r` does as it does for a tab here: a shell or an
+agent starts again, and a command's tab comes back ended.
 
 ### When the host can't say what happened to the program
 
