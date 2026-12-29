@@ -145,7 +145,7 @@ fn what_gives_way_does_so_in_order() {
 }
 
 /// On every screen a claim is said once: in lines, or in the border where those
-/// have no room. A directory's stays off a border it doesn't fit in.
+/// have no room.
 #[test]
 fn a_claim_is_in_the_lines_or_in_the_border_never_both() {
     files(|t| {
@@ -163,8 +163,7 @@ fn a_claim_is_in_the_lines_or_in_the_border_never_both() {
                 let lines = drawn[1].starts_with("│ Claimed");
                 let word = if dir { "claimed inside" } else { "claimed" };
                 let border = drawn[0].contains(&format!(" · {word}"));
-                let fits = !dir || w >= 27;
-                if lines == border && (lines || fits) {
+                if lines == border {
                     wrong.push(format!("{w}x{h}: {:?}", &drawn[..2]));
                 }
                 if border && !drawn[0].contains(" +2 ") {
@@ -197,7 +196,8 @@ fn a_directorys_border_says_what_is_claimed_inside() {
         let want = "┌ src · claimed inside: ^a 1 jar_campaign +1 ";
         assert!(drawn[0].starts_with(want), "{}", drawn[0]);
         assert_eq!(top(t, 27), "┌ src · claimed inside +1 ┐");
-        assert_eq!(top(t, 26), "┌ src · ? all keys ──────┐");
+        assert_eq!(top(t, 26), "┌ s… · claimed inside +1 ┐");
+        assert_eq!(top(t, 24), "┌ claimed inside +1 ───┐");
         claims(t, 0, 1, &["src"]);
         let itself = top(t, 80);
         assert!(
@@ -329,6 +329,54 @@ fn odd_names_keep_the_border_whole() {
             assert!(seen > 60, "premise: {seen}");
         });
     }
+}
+
+/// Where the box's left edge falls on the second half of a wide character of the
+/// list, the edge is drawn, not that character.
+#[test]
+fn a_box_over_wide_names_has_its_whole_edge() {
+    files(|t| {
+        let name = "数据处理的文件名".repeat(6) + ".rs";
+        claimed(t, &name, &["claude"]);
+        let mut wrong = Vec::new();
+        for w in 60..=140 {
+            t.app.view.term_size.0 = w;
+            open_menu(t);
+            let frame = ratatui::layout::Rect::new(0, 0, w, 24);
+            let menu = t.app.chord_hint_drawn(&t.app.frame_layout(frame), frame);
+            let rect = menu.expect("a menu").rect;
+            let buf = drawn(&mut t.app);
+            let edge = (rect.top()..rect.bottom()).map(|y| buf[(rect.x, y)].symbol());
+            let edge: String = edge.collect();
+            let whole = "│".repeat(usize::from(rect.height) - 2);
+            if edge != format!("┌{whole}└") {
+                wrong.push(format!("{w}: {edge}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// A tab that closes or moves with the menu open: the border has the key that
+/// goes to the agent now, and none once its tab has closed.
+#[test]
+fn the_borders_key_follows_its_tab() {
+    pointed(|t| {
+        t.agent(0);
+        changed(t, "a.rs", &["other", "claude"]);
+        claims(t, 0, 1, &["src/a.rs"]);
+        assert!(top(t, 80).contains("claimed: ^a 2 claude "));
+        t.close(0, 0);
+        assert!(popup(t)[0].contains("claimed: ^a 1 claude "));
+        t.agent(0);
+        t.close(0, 0);
+        let gone = popup(t);
+        assert!(gone[0].contains("claimed: claude "), "{gone:?}");
+        let at = drawn_at(&mut t.app, "claude · ?");
+        click(&mut t.app, at);
+        let flash = t.app.state.flash.as_ref().map(|f| f.text.clone());
+        assert_eq!(flash.as_deref(), Some("that tab has closed"));
+    });
 }
 
 /// The pop-up of a mark is all lines of claims, and has one on the least screen,

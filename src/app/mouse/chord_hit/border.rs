@@ -104,3 +104,74 @@ fn claimed(
     parts.push(part(None, Part::Plain, format!("{after} ")));
     Some(HeadRow { parts })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::head::{Facts, ON_IT};
+    use super::*;
+
+    /// What a head of `agents` agents under `heading`, the first named `agent`,
+    /// has.
+    fn head(heading: &'static str, agent: &str, agents: usize) -> Vec<HeadLine> {
+        let mut head = vec![
+            HeadLine::Heading(heading),
+            HeadLine::Agent {
+                entry: 0,
+                name: agent.to_owned(),
+                facts: Facts::default(),
+            },
+        ];
+        if agents > 1 {
+            let more = agents - 1;
+            head.push(HeadLine::More { entry: 1, more });
+        }
+        head
+    }
+
+    /// In every box, from the least to one 200 columns wide, a claim is said,
+    /// with its count, and nothing runs into the corner.
+    #[test]
+    fn a_claim_and_its_count_are_said_at_every_width() {
+        let long = "a_long_name_".repeat(12);
+        let names = [
+            "a.rs",
+            ".",
+            " ",
+            "",
+            " · claimed",
+            "数据处理的文件名",
+            &long,
+        ];
+        let mut wrong = Vec::new();
+        for (heading, word) in [(ON_IT, "claimed"), (INSIDE, "claimed inside")] {
+            for (name, agent, agents) in names.iter().flat_map(|name| {
+                let each = names
+                    .iter()
+                    .flat_map(|agent| [1, 2, 10].map(|n| (*agent, n)));
+                each.map(move |(agent, n)| (*name, agent, n))
+            }) {
+                let head = head(heading, agent, agents);
+                let title = format!("{name} · ? all keys");
+                for (width, key) in (22..=198).flat_map(|w| ["^a 1", ""].map(|key| (w, key))) {
+                    let row = lay_out(&title, name, &head, &[key, ""], width);
+                    let text: String = row.parts.iter().map(|part| part.text.as_str()).collect();
+                    let words = text.strip_prefix(&format!(" {name}")).unwrap_or(&text);
+                    let count = format!(" +{} ", agents - 1);
+                    let is_whole = display_width(&text) <= width
+                        && words.contains(word)
+                        && (agents == 1 || words.contains(&count));
+                    if !is_whole {
+                        wrong.push(format!("{width}: {text:?} of {agents}"));
+                    }
+                }
+            }
+        }
+        let some = &wrong[..wrong.len().min(12)];
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            some.join("\n")
+        );
+    }
+}
