@@ -21,6 +21,8 @@ mod handed_states;
 mod mid_start;
 #[path = "not_begun.rs"]
 mod not_begun;
+#[path = "restored_in_part_twice.rs"]
+mod restored_in_part_twice;
 #[path = "waiting_starts.rs"]
 mod waiting_starts;
 #[path = "waits_for_its_jar.rs"]
