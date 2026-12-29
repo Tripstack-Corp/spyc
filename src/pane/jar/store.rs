@@ -129,7 +129,7 @@ pub const UNTOUCHED: Duration = Duration::from_hours(24);
 /// started meanwhile: 72 at once took up to 15.8 s. A binary that can't run
 /// fails at once.
 const BUILD_INFO_POLL: Duration = Duration::from_millis(5);
-/// How often [`binary_while`] asks whether to wait on.
+/// How often [`Look::binary_while`] asks whether to wait on.
 const BINARY_POLL: Duration = Duration::from_millis(50);
 
 /// Copy `source` into the store at `root`, check it, and say what jars start
@@ -553,8 +553,8 @@ impl Look {
 /// next to ask starts it again when it found no usable `spyc-jar`, which may
 /// have been mended, or when the one it found is gone. With no thread to be had
 /// it is an error, what the last worker found stands and the next to ask starts
-/// it.
-pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) -> anyhow::Result<()> {
+/// it. Whether this ask started it.
+pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) -> anyhow::Result<bool> {
     start_unless(&SESSION, root, source, sockets)
 }
 
@@ -564,11 +564,11 @@ pub(super) fn start_unless(
     root: PathBuf,
     source: PathBuf,
     sockets: PathBuf,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let mut started = look.started.lock().unwrap_or_else(PoisonError::into_inner);
     let last = look.ready();
     if *started && (look.given_up() || !last.as_ref().is_some_and(Binary::worth_another_look)) {
-        return Ok(());
+        return Ok(false);
     }
     // Before the worker starts: it may be done before `spawn` returns.
     look.set_since(Some(Instant::now()));
@@ -611,7 +611,26 @@ pub(super) fn start_unless(
         }
     }
     drop(started);
-    Ok(())
+    Ok(true)
+}
+
+/// What jars start from this session, for a start that asks now, `start` as
+/// [`start`] is; `None` once `wait_on` says no more, as [`Look::binary_while`].
+pub fn ask(
+    start: impl Fn() -> anyhow::Result<bool>,
+    wait_on: impl FnMut() -> bool,
+) -> anyhow::Result<Option<Binary>> {
+    ask_of(&SESSION, start, wait_on)
+}
+
+/// [`ask`], of `look`.
+pub(super) fn ask_of(
+    look: &Look,
+    start: impl Fn() -> anyhow::Result<bool>,
+    mut wait_on: impl FnMut() -> bool,
+) -> anyhow::Result<Option<Binary>> {
+    start()?;
+    Ok(look.binary_while(&mut wait_on))
 }
 
 /// What jars start from this session, once the worker [`start`]ed has it;
@@ -637,11 +656,4 @@ pub fn give_up() {
 /// Whether spyc goes, and so waits for no binary ([`give_up`]).
 pub fn given_up() -> bool {
     SESSION.given_up()
-}
-
-/// What jars start from this session, waiting for the worker [`start`]ed
-/// while `wait_on`, asked every [`BINARY_POLL`], says so; `None` once it
-/// doesn't.
-pub fn binary_while(wait_on: impl FnMut() -> bool) -> Option<Binary> {
-    SESSION.binary_while(wait_on)
 }

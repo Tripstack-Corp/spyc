@@ -328,4 +328,37 @@ mod checks {
         let got = LOOK.ready();
         assert!(matches!(got, Some(store::Binary::None(_))), "{got:?}");
     }
+
+    /// #1612: `^a R` once `spyc-jar` is mended, while a look that read it
+    /// before is still at work: the tab starts from the one there now, and isn't
+    /// told what that look found.
+    #[test]
+    fn a_start_asked_during_a_look_goes_by_what_is_there_as_it_asks() {
+        static LOOK: store::Look = store::Look::new();
+        let dir = TestDir::new("jst");
+        let at = |name: &str| dir.path().join(name);
+        let (ran, go) = (at("ran"), at("go"));
+        crate::fork_lock::write_program(at("old"), "#!/bin/sh\necho feedc0ffee\n").unwrap();
+        let held = crate::test_programs::gated_jar(Some(&ran), &go, &at("old"));
+        crate::fork_lock::write_program(at("spyc-jar"), held).unwrap();
+        let start = || store::start_unless(&LOOK, at("jar-bin"), at("spyc-jar"), at("jars"));
+        assert!(start().expect("a look"), "premise: it began");
+        let mut mended = false;
+        let got = store::ask_of(&LOOK, start, || {
+            if !mended {
+                crate::patience::until(
+                    "the look to run the old one",
+                    std::time::Duration::from_millis(5),
+                    || ran.exists(),
+                );
+                std::fs::remove_file(at("spyc-jar")).unwrap();
+                stand_in(dir.path(), ":");
+                std::fs::write(&go, "").unwrap();
+                mended = true;
+            }
+            true
+        });
+        let got = got.expect("a thread");
+        assert!(matches!(got, Some(store::Binary::Entry(_))), "{got:?}");
+    }
 }
