@@ -11,6 +11,7 @@ use crate::state::name_hold::NameHold;
 use crate::state::{Harpoon, History, Inventory, Marks};
 use crate::ui::theme::Theme;
 
+use super::config::ConfigReads;
 use super::runtime::GitWorker;
 use super::{App, FlashMessage, Mode, Runtime, ViewState, state, user_host_string};
 
@@ -51,7 +52,7 @@ impl App {
         colour: &crate::ui::color_depth::Hints,
     ) -> Self {
         let (cwd, start_error) = launch_dir();
-        let (config, load_note) = launch_config(&cwd);
+        let (config_reads, config, load_note) = read_at_launch(&cwd);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
         // Resolve the render colour depth: `--color` (cli_color) > `[layout]
@@ -199,6 +200,7 @@ impl App {
             runtime: Runtime::new(git_worker, Some(mcp_cmd_rx), active),
         };
         app.runtime.mcp.far_tools = mcp_running.then_some(mcp_cmd_tx);
+        app.view.config_reads = config_reads;
         app.view.local_tz = jiff::tz::TimeZone::system();
         app.state.rebuild_rows();
         // Resolve + cache the repo root at startup so the first git read
@@ -354,6 +356,12 @@ fn launch_dir() -> (PathBuf, Option<String>) {
     let _ = std::env::set_current_dir(&home);
     let said = "cwd not accessible, started in $HOME".to_string();
     (home, Some(said))
+}
+
+/// [`launch_config`], and what the loop is to know of the files it read.
+pub(super) fn read_at_launch(cwd: &std::path::Path) -> (ConfigReads, Config, Option<String>) {
+    let (config, note) = launch_config(cwd);
+    (ConfigReads::default(), config, note)
 }
 
 /// The launch project's config, read at `cwd` as for any project, with the
