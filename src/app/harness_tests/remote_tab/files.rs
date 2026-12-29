@@ -572,6 +572,8 @@ fn gf_says_which_newer_path_it_couldnt_place() {
 /// then, nor is its other side made. They come behind, as for a file here.
 #[test]
 fn a_large_file_shows_before_it_is_laid_out() {
+    // Each is just over what is read behind.
+    const TIMES: usize = 14_000;
     let Some(scene) = Scene::new("rf-large") else {
         return;
     };
@@ -580,8 +582,8 @@ fn a_large_file_shows_before_it_is_laid_out() {
         let src = tab_in(scene, &mut app, "src");
         let mut early = Vec::new();
         for (name, text) in [
-            ("a.rs", "fn a() -> u8 { 1 }\n".repeat(20_000)),
-            ("a.md", "# A\n\nSome *words*.\n\n".repeat(20_000)),
+            ("a.rs", "fn a() -> u8 { 1 }\n".repeat(TIMES)),
+            ("a.md", "# A\n\nSome *words*.\n\n".repeat(TIMES)),
         ] {
             std::fs::write(src.join(name), &text).unwrap();
             picked(&mut app, name);
@@ -597,7 +599,7 @@ fn a_large_file_shows_before_it_is_laid_out() {
                 let pager = app.view.project().pager.as_ref().expect("it stays open");
                 pager.loading.is_none()
             });
-            assert!(coloured(&app) >= 20_000, "{name} has its colours");
+            assert!(coloured(&app) >= TIMES, "{name} has its colours");
             let pager = app.view.project().pager.as_ref().unwrap();
             assert_eq!(pager.markdown_rendered, name == "a.md");
         }

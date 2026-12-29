@@ -11,10 +11,14 @@ use std::time::Duration;
 
 /// Set `path`'s modification time to `secs` ago, never opening it.
 fn aged(path: &Path, secs: u64) {
+    dated(path, crate::sysinfo::epoch_secs() - secs);
+}
+
+/// Set `path`'s modification time to `at`, never opening it.
+fn dated(path: &Path, at: u64) {
     use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
-    let now = crate::sysinfo::epoch_secs();
     let at = Timespec {
-        tv_sec: i64::try_from(now - secs).unwrap(),
+        tv_sec: i64::try_from(at).unwrap(),
         tv_nsec: 0,
     };
     let times = Timestamps {
@@ -35,7 +39,9 @@ pub(super) struct Trees {
 /// A `.gitignore` no read of which ends before the test lets it go.
 pub(super) struct Silent {
     fifo: PathBuf,
-    /// How many seconds old the tree's newest file is.
+    /// When the tree's newest file was written. By the clock as the tree went
+    /// silent: the list's own is of its opening, so a file aged after that
+    /// would be younger than the list says for good.
     files: u64,
 }
 
@@ -80,9 +86,9 @@ impl Silent {
         let tree = self.fifo.parent().unwrap();
         let plain = tree.with_extension("plain");
         std::fs::write(&plain, "").unwrap();
-        aged(&plain, self.files);
+        dated(&plain, self.files);
         std::fs::rename(&plain, &self.fifo).unwrap();
-        aged(tree, self.files);
+        dated(tree, self.files);
         drop(held);
     }
 }
@@ -145,8 +151,9 @@ impl Trees {
             .fork_status()
             .unwrap();
         assert!(made.success());
-        aged(&fifo, files);
-        aged(&self.path(name), files);
+        let files = crate::sysinfo::epoch_secs() - files;
+        dated(&fifo, files);
+        dated(&self.path(name), files);
         Silent { fifo, files }
     }
 
