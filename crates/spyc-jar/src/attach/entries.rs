@@ -10,18 +10,19 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const LONGEST: usize = 16;
 
 /// The entries left by the output shown so far.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(super) struct Entries {
     /// On the main screen and on the alternate one.
     keyboard: [usize; 2],
     alternate: bool,
-    title: usize,
-    /// The titles went around tmux, to the terminal it is in.
-    around_tmux: bool,
+    /// Of the terminal, and of the one that tmux, being it, is in.
+    titles: [usize; 2],
     /// A sequence's start, that the output so far ended in.
     begun: Vec<u8>,
     /// Its escape came doubled, as in what tmux passes on.
     doubled: bool,
+    /// The terminal is the shell's again.
+    given_back: bool,
 }
 
 /// What a signal's handler is to take off, each number at most 255.
@@ -32,6 +33,8 @@ pub struct Left {
     /// On the main screen, once the alternate one is left.
     pub keyboard_below: u8,
     pub title: u8,
+    /// On the terminal that tmux is in.
+    pub title_around_tmux: u8,
 }
 
 /// [`Left`], a byte each.
@@ -39,15 +42,30 @@ static LEFT: AtomicU32 = AtomicU32::new(0);
 
 /// What the program has on the terminal's stacks now. A signal's handler may ask.
 pub fn left() -> Left {
-    let [keyboard, keyboard_below, title, _] = LEFT.load(Ordering::SeqCst).to_le_bytes();
+    let [keyboard, keyboard_below, title, title_around_tmux] =
+        LEFT.load(Ordering::SeqCst).to_le_bytes();
     Left {
         keyboard,
         keyboard_below,
         title,
+        title_around_tmux,
     }
 }
 
 impl Entries {
+    /// The terminal is the shell's again, with nothing of the program's on it.
+    pub(super) fn give_back(&mut self) {
+        *self = Self {
+            given_back: true,
+            ..Self::default()
+        };
+    }
+
+    /// Whether it is, so that nothing more is shown.
+    pub(super) const fn given_back(&self) -> bool {
+        self.given_back
+    }
+
     /// `bytes` of the program's output are shown.
     pub(super) fn shown(&mut self, bytes: &[u8]) {
         for &byte in bytes {
@@ -71,6 +89,7 @@ impl Entries {
     /// Count the sequence that has ended.
     fn count(&mut self) {
         let keyboard = &mut self.keyboard[usize::from(self.alternate)];
+        let titles = &mut self.titles[usize::from(self.doubled)];
         match &self.begun[1..] {
             b"[?1049h" => self.alternate = true,
             b"[?1049l" => self.alternate = false,
@@ -79,11 +98,8 @@ impl Entries {
                 let many = std::str::from_utf8(many).ok().and_then(|n| n.parse().ok());
                 *keyboard = keyboard.saturating_sub(many.unwrap_or(1));
             }
-            b"[22;0t" => {
-                self.title += 1;
-                self.around_tmux = self.doubled;
-            }
-            b"[23;0t" => self.title = self.title.saturating_sub(1),
+            b"[22;0t" => *titles += 1,
+            b"[23;0t" => *titles = titles.saturating_sub(1),
             _ => {}
         }
     }
@@ -102,7 +118,8 @@ impl Entries {
     pub(super) fn tell(&self) {
         let byte = |many: usize| u8::try_from(many).unwrap_or(u8::MAX);
         let (keyboard, below) = self.keyboards();
-        let left = [byte(keyboard), byte(below), byte(self.title), 0];
+        let [title, around_tmux] = self.titles.map(byte);
+        let left = [byte(keyboard), byte(below), title, around_tmux];
         LEFT.store(u32::from_le_bytes(left), Ordering::SeqCst);
     }
 
@@ -114,15 +131,13 @@ impl Entries {
             many => format!("\x1b[<{many}u"),
         };
         let (keyboard, below) = self.keyboards();
-        let title = if self.around_tmux {
-            "\x1bPtmux;\x1b\x1b[23;0t\x1b\\"
-        } else {
-            "\x1b[23;0t"
-        };
+        let [title, around_tmux] = self.titles;
+        let titles =
+            "\x1b[23;0t".repeat(title) + &"\x1bPtmux;\x1b\x1b[23;0t\x1b\\".repeat(around_tmux);
         reset
             .replace("\x1b[<1u", &pop(keyboard))
             .replace(LEAVE, &format!("{LEAVE}{}", pop(below)))
-            .replace("\x1b[23;0t", &title.repeat(self.title))
+            .replace("\x1b[23;0t", &titles)
     }
 }
 
@@ -194,6 +209,19 @@ mod tests {
             (
                 "\x1bPtmux;\x1b\x1b[22;0t\x1b\\",
                 "\x1b[?1049l\x1bPtmux;\x1b\x1b[23;0t\x1b\\",
+            ),
+            // One on each of the two terminals.
+            (
+                "\x1bPtmux;\x1b\x1b[22;0t\x1b\\\x1b[22;0t",
+                "\x1b[?1049l\x1b[23;0t\x1bPtmux;\x1b\x1b[23;0t\x1b\\",
+            ),
+            (
+                "\x1bPtmux;\x1b\x1b[22;0t\x1b\\\x1b[22;0t\x1b[23;0t",
+                "\x1b[?1049l\x1bPtmux;\x1b\x1b[23;0t\x1b\\",
+            ),
+            (
+                "\x1b[22;0t\x1bPtmux;\x1b\x1b[23;0t\x1b\\",
+                "\x1b[?1049l\x1b[23;0t",
             ),
         ] {
             let mut entries = Entries::default();

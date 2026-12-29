@@ -49,9 +49,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// What the picker and the `:remote` commands keep between two looks.
 #[derive(Default)]
 pub(super) struct Known {
-    /// The hosts whose connection the user ended, and what stopped that, if
-    /// anything did. Woken by `Wake::Remote`; [`App::apply_remote_ends`] drains it.
-    ended: Landing<(String, Option<String>)>,
+    /// The hosts the user disconnected, and whether that ended the connection, or
+    /// what stopped it. Woken by `Wake::Remote`; [`App::apply_remote_ends`] drains it.
+    ended: Landing<(String, Result<bool, String>)>,
     /// The hosts added in spyc, as last read (`state::remote_hosts`).
     added: kept::Added,
     /// Production hosts with a tab open that nothing names any more
@@ -341,10 +341,10 @@ impl App {
             sender,
             move || {
                 let _cooking = cooking;
-                ssh::hosts().end_cut_off(&name);
-                (name, None)
+                let ended = ssh::hosts().end_cut_off(&name);
+                (name, Ok(ended))
             },
-            move |why| (stopped, Some(why)),
+            move |why| (stopped, Err(why)),
         );
     }
 
@@ -353,13 +353,15 @@ impl App {
     pub(super) fn apply_remote_ends(&mut self) -> bool {
         let landed = self.runtime.pickers.hosts.ended.drain();
         let any = self.apply_ssh_names() | !landed.is_empty();
-        for (name, trouble) in landed {
+        for (name, ended) in landed {
             let name = shown(&name);
-            match trouble {
-                None => self
+            match ended {
+                Ok(true) => self
                     .state
                     .flash_info(format!("remote {name}: disconnected")),
-                Some(why) => self
+                // The user has asked for the host again since.
+                Ok(false) => {}
+                Err(why) => self
                     .state
                     .flash_error(format!("remote {name}: the disconnect stopped: {why}")),
             }

@@ -331,6 +331,8 @@ pub struct PagerView {
     /// The agent board's rows, on the pager that shows them: `lines` is drawn
     /// from these and the two change together.
     pub agent_board: Option<crate::ui::agent_board::Board>,
+    /// Whose board's posts the pager shows (`:board`).
+    pub board_page: Option<crate::agent::board_posts::Whose>,
     /// Which thread of a board the pager shows, and which post each line is of.
     pub board_thread: Option<crate::ui::agent_board::threads::ThreadPage>,
     /// The remote hosts the picker shows, kept beside `lines` as the board is.

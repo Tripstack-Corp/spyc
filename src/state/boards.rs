@@ -36,7 +36,8 @@
 //! second line is a tab that goes on under another id, as `^a R` gives it one.
 //! The third says that the thread of #38 was taken off, its own lines gone by a
 //! rewrite, and the fourth that the user lets it take more answers: the lines
-//! after it are counted anew ([`ANSWERS`]).
+//! after it are counted anew ([`ANSWERS`]). A line with `at` alone gives the time
+//! of lines that have gone, for a later one that a clock set back wrote.
 //!
 //! This name is taken, so a later spyc can write it in a file that this
 //! one reads, with no new version:
@@ -59,7 +60,7 @@
 //! Where the file system has no `flock` two may write at the same moment, and
 //! two posts may get one number: both are kept and shown. There nothing is taken
 //! out of a file but by `:board clear` and by `x` on a thread, as a rewrite could
-//! lose the other's post.
+//! lose the other's post, and no old file is removed.
 //!
 //! # How long
 //!
@@ -113,9 +114,11 @@ pub enum Write {
     Open(Whose),
     /// Look at these boards again, as their files may have changed.
     Look(Vec<Whose>),
+    /// Look at this board again for `:board`, and say once it is done.
+    LookFor(Whose),
     /// Put this on the board, under the next number and the time.
     Post(Box<Posting>),
-    /// The tab `was` goes on under the id `tab`.
+    /// The tab `was` goes on under the id `tab`: written on a board that names it.
     Renamed {
         whose: Whose,
         was: String,
@@ -182,6 +185,9 @@ pub enum Note {
     More(Whose, Vec<Said>),
     /// A board's file can't be read, and why.
     Unread(Whose, String),
+    /// A board was looked at, as [`Write::LookFor`] asked: what it says, or why it
+    /// can't be read, has landed by then.
+    LookedFor(Whose),
     /// A post of this spyc's was written.
     Posted(Whose, Box<Post>),
     /// The board was looked at for the read of this number, and what it says has
@@ -247,12 +253,9 @@ struct Boards<'a> {
 }
 
 fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSender<Note>) {
+    let mut untold = dir;
+    tell_folder(&mut untold, notes);
     if let Some(dir) = dir {
-        // A folder that can't be made is said to the first who posts.
-        if crate::state::private::make_dir(dir).is_ok() {
-            let heard = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            let _ = notes.send(Note::Folder(heard));
-        }
         file::sweep(dir, clock());
     }
     let mut boards = Boards {
@@ -266,6 +269,11 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
         match told {
             Write::Open(whose) => boards.open(&whose),
             Write::Look(all) => all.iter().for_each(|whose| boards.look(whose)),
+            Write::LookFor(whose) => {
+                boards.look(&whose);
+                boards.say_unread();
+                let _ = notes.send(Note::LookedFor(whose));
+            }
             Write::Post(posting) => boards.post(*posting),
             Write::Renamed { whose, was, tab } => boards.renamed(&whose, &was, &tab),
             Write::Read(whose, number) => boards.read(&whose, number),
@@ -277,6 +285,19 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
             }
         }
         boards.say_unread();
+        tell_folder(&mut untold, notes);
+    }
+}
+
+/// Tell of the folder that is `untold`, once it is there. That it can't be made is
+/// said to the first who posts.
+fn tell_folder(untold: &mut Option<&Path>, notes: &WakingSender<Note>) {
+    if let Some(dir) = *untold
+        && crate::state::private::make_dir(dir).is_ok()
+    {
+        let heard = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let _ = notes.send(Note::Folder(heard));
+        *untold = None;
     }
 }
 

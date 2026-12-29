@@ -765,6 +765,28 @@ fn a_shell_run_from_another_on_its_host_gets_the_lines_pasted_at_it() {
     assert_eq!(tab.sent(), format!("{MARKED}z"));
 }
 
+/// Pasted at a program that is over, or out of sight on another host, as an editor
+/// is in front with its marks on: they wait for the tab's shell.
+#[test]
+fn an_editor_gets_no_lines_pasted_at_what_was_there_before_it() {
+    for far in [true, false] {
+        let mut tab = if far {
+            Tab::far("bash")
+        } else {
+            Tab::new("bash")
+        };
+        tab.runs(JOB, "starting");
+        tab.pane.send_paste(LINES).unwrap();
+        assert!(tab.pane.lines_held().is_some(), "premise, far: {far}");
+        GONE.with(|gone| gone.borrow_mut().push(JOB));
+        tab.runs(LATER, &format!("{ON}editing"));
+        assert!(tab.pane.lines_held().is_some(), "to the editor, far: {far}");
+        tab.prints(OFF);
+        tab.runs(SHELL, &format!("{ON}bash$ "));
+        assert_eq!(tab.sent(), format!("{MARKED}z"), "far: {far}");
+    }
+}
+
 /// Marks that an editor there asked for, on or left on, let nothing into the
 /// shell it was run from, nor into what that runs next.
 #[test]

@@ -66,25 +66,24 @@ pub fn stop_for_good() -> ! {
 ///
 /// The terminal's.
 pub fn write(out: impl AsFd, bytes: &[u8]) -> io::Result<()> {
-    write_then(out, bytes, || ())
+    write_told(out, bytes, |_| ())
 }
 
-/// [`write`], and `then` once all of it was taken: the handler has the last word after
-/// both.
+/// [`write`], with each part of `bytes` `told` once the terminal has taken it: the
+/// handler has the last word after both, also where the rest is cut.
 ///
 /// # Errors
 ///
 /// The terminal's.
-pub fn write_then(out: impl AsFd, bytes: &[u8], then: impl FnOnce()) -> io::Result<()> {
+pub fn write_told(out: impl AsFd, bytes: &[u8], mut told: impl FnMut(&[u8])) -> io::Result<()> {
     let begun = Begun::now(&WRITING);
     for piece in bytes.chunks(PIECE) {
         if CUT.load(Ordering::SeqCst) {
             drop(begun);
             stop_for_good();
         }
-        write_whole(&out, piece)?;
+        write_whole(&out, piece, &mut told)?;
     }
-    then();
     Ok(())
 }
 
@@ -95,12 +94,16 @@ pub fn set_modes<T>(set: impl FnOnce() -> T) -> T {
     set()
 }
 
-fn write_whole(out: impl AsFd, mut bytes: &[u8]) -> io::Result<()> {
+fn write_whole(out: impl AsFd, mut bytes: &[u8], told: &mut impl FnMut(&[u8])) -> io::Result<()> {
     use rustix::event::{PollFd, PollFlags, poll};
     while !bytes.is_empty() {
         match rustix::io::write(&out, bytes) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-            Ok(n) => bytes = &bytes[n..],
+            Ok(n) => {
+                let (taken, rest) = bytes.split_at(n);
+                told(taken);
+                bytes = rest;
+            }
             Err(rustix::io::Errno::INTR) => {}
             // A descriptor someone else made non-blocking: wait until it
             // takes more.

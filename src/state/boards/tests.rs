@@ -574,6 +574,56 @@ fn a_thread_goes_thirty_days_after_its_last_post() {
     assert_eq!(post(&mut place.board(), "next"), Ok(7), "numbers go on");
 }
 
+/// The line that a tab goes on under another id is kept with the posts it is
+/// about, whichever way they are kept, and goes with the last of them.
+#[test]
+fn a_restarted_tabs_posts_stay_its_own_as_the_board_is_trimmed() {
+    let goes_on =
+        |was: &str, tab: &str, days| json!({"tab": tab, "was": was, "at": NOW - days * DAY});
+    let (old, second) = (goes_on("t", "u", 40), goes_on("u", "v", 39));
+    let first = |at, body: usize| {
+        let mut line = line(1, at);
+        line["body"] = json!("x".repeat(body));
+        line
+    };
+    let mut answer = line(3, NOW);
+    answer["answers"] = json!(1);
+    answer["tab"] = json!("another");
+    // By age, its thread answered since, and by size, with a thread before it.
+    let aged = [
+        first(NOW - 41 * DAY, 0),
+        old.clone(),
+        second.clone(),
+        answer,
+    ];
+    let mut big = line(2, NOW);
+    big["body"] = json!("x".repeat(3 << 20));
+    let full = [
+        big,
+        first(NOW, 1 << 20),
+        goes_on("t", "u", 0),
+        goes_on("u", "v", 0),
+    ];
+    for lines in [&aged[..], &full] {
+        let place = Place::new();
+        place.holds(1, lines);
+        for _ in 0..2 {
+            let Read::Whole(said) = place.board().open(NOW).unwrap() else {
+                panic!("a first look says all");
+            };
+            let (mut posts, whose) = (Posts::default(), Whose::Home(place.home.clone()));
+            posts.replace(&whose, said);
+            assert_eq!(posts.newest("v").map(|post| post.number), Some(1));
+        }
+    }
+    let place = Place::new();
+    let mut last = line(4, NOW);
+    last["tab"] = json!("another");
+    place.holds(1, &[first(NOW - 41 * DAY, 0), old, second, last]);
+    assert_eq!(found(&place, NOW), [4]);
+    assert_eq!(place.lines().len(), 2, "{:?}", place.lines());
+}
+
 /// A spyc that runs for a month trims as it posts, and says what is left.
 #[test]
 fn posts_age_while_spyc_runs() {
@@ -702,6 +752,27 @@ fn a_post_from_a_clock_set_back_stays() {
     assert_eq!(found(&place, NOW), [1, 2]);
     assert_eq!(found(&place, NOW + 30 * DAY), [1, 2]);
     assert_eq!(found(&place, NOW + 30 * DAY + 1), [0; 0]);
+}
+
+/// It is as young as those before it once they have gone too: with a full board, or
+/// taken off.
+#[test]
+fn a_post_from_a_clock_set_back_outlives_the_ones_before_it() {
+    let mut big = line(1, NOW);
+    big["body"] = json!("x".repeat(CAP as usize));
+    let last = line(3, NOW - 40 * DAY);
+    let full = Place::new();
+    full.holds(1, &[big, last.clone()]);
+    let taken_off = Place::new();
+    taken_off.holds(1, &[line(1, NOW), last]);
+    assert_eq!(taken_off.board().take_off(1, 1, NOW).1, Ok(1));
+    for place in [full, taken_off] {
+        assert_eq!(found(&place, NOW), [3]);
+        let size = place.text().len();
+        assert_eq!(found(&place, NOW + 30 * DAY), [3]);
+        assert_eq!(place.text().len(), size, "written once");
+        assert_eq!(found(&place, NOW + 30 * DAY + 1), [0; 0]);
+    }
 }
 
 /// A clock a year ahead for one post keeps that one alone for longer.
@@ -865,6 +936,21 @@ fn a_board_nobody_writes_goes_after_thirty_days() {
     sweep(&place.dir, NOW);
     assert!(gone.iter().all(|path| !path.exists()));
     assert!(stay.iter().all(|path| path.exists()));
+}
+
+/// Where the file system has no `flock` another spyc may post in the old file as
+/// it is looked at: nothing is removed.
+#[test]
+fn with_no_lock_a_start_removes_no_board() {
+    let place = Place::new();
+    place.holds(1, &[line(1, NOW - 40 * DAY)]);
+    let at = std::time::UNIX_EPOCH + Duration::from_secs((NOW - 40 * DAY) as u64);
+    let file = fs::File::options().write(true).open(place.path()).unwrap();
+    file.set_modified(at).unwrap();
+    disk::with(Fault::NoLock, || sweep(&place.dir, NOW));
+    assert!(place.path().exists());
+    sweep(&place.dir, NOW);
+    assert!(!place.path().exists(), "premise: it is old");
 }
 
 /// The time of a file is the clock's as it was written. What it says is looked
@@ -1082,6 +1168,31 @@ fn the_thread_notes_a_post_and_then_answers() {
             Note::Posted(whose, Box::new(posted))
         ]
     );
+}
+
+/// A folder that can't be made as the thread starts is told of once it can, so that
+/// the watcher hears what other spycs post there.
+#[test]
+fn a_folder_made_later_is_told_of() {
+    let place = Place::new();
+    let whose = Whose::Home(place.home.clone());
+    fs::remove_dir(&place.dir).unwrap();
+    fs::write(&place.dir, "in its place").unwrap();
+    let (tx, notes) = channel();
+    let waking = WakingSender::new(tx, std::sync::Arc::new(|| {}));
+    let writer = spawn(Some(place.dir.clone()), Box::new(|| NOW), waking).unwrap();
+    let post = || {
+        let (write, answer) = posting(&whose, Duration::ZERO);
+        writer.send(write).unwrap();
+        answer.recv().unwrap()
+    };
+    assert!(post().is_err());
+    fs::remove_file(&place.dir).unwrap();
+    assert_eq!(post(), Ok(1));
+    drop(writer);
+    let folders = notes.iter().filter(|note| matches!(note, Note::Folder(_)));
+    let folders: Vec<Note> = folders.collect();
+    assert_eq!(folders, [Note::Folder(place.dir)]);
 }
 
 /// An agent whose connection has all but given up is told so, and its post
