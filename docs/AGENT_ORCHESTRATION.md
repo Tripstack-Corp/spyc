@@ -597,7 +597,8 @@ slides, and holds what this spyc has read of each project's board. The board is
 a file in the state directory that every spyc on the project shares
 (`src/state/boards.rs`). A thread of its own writes it, and the agent is
 answered once its post is in the file, so what was answered is there after
-`:upgrade`, a crash and `spyc -r`. `^a R` gives the tab another id and its posts
+`:upgrade`, a crash and `spyc -r`. A project with no home has its board in memory
+alone, which the answer says. `^a R` gives the tab another id and its posts
 go along. The event log says that a post came, its number and its length, never
 a word of it. A post asks for no frame of its own. The board in view draws it as it settles
 before the loop's next wait, once for all that came, and with the board closed

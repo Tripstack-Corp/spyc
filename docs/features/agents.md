@@ -164,9 +164,10 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
   most, which you [open from the board](projects.md#read-a-whole-result). `answers` is the
   number of the post that this one answers. A text that is too long is refused, never cut. A post doesn't touch the dot and notifies nobody. Other agents
   don't see it. A tab can post 10 times a minute. After that, the refusal says how long to
-  wait. spyc keeps the posts on disk for thirty days, on
-  [the project's board](projects.md#the-projects-board), and answers the agent once its
-  post is there.
+  wait. spyc keeps the posts on disk for thirty days, or fewer once there are more than
+  4 MB of them, on [the project's board](projects.md#the-projects-board), and answers the
+  agent once its post is there. A project with no home folder keeps them only while spyc
+  runs.
 
 An agent can report its status, post, claim files and wait for others' claims only in the
 name of its own tab. A call that names another tab is refused. So is one for a tab that has closed,
