@@ -48,7 +48,7 @@ fn type_keys(app: &mut App, text: &str) {
     }
 }
 
-fn ctrl_a(app: &mut App, code: KeyCode) {
+pub(super) fn ctrl_a(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL))
         .unwrap();
     press(app, code);
@@ -450,6 +450,24 @@ fn lines_that_wait_arent_sent_unmarked_as_a_shell_first_asks() {
         end(&mut app);
         assert!(held.is_some(), "sent with no marks: {:?}", slow.got());
         assert!(line.contains("2 lines"), "{line:?}");
+    });
+}
+
+/// #2785: `spyc shutdown` loses the lines as `:q` does, so it is told of them in
+/// the words `:q` asks in.
+#[test]
+fn a_shutdown_is_told_of_the_lines_held() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("bash", "ready");
+        tabs(&mut app).active_info_mut().label = "bash".to_string().into();
+        paste(&mut app, "one\ntwo\n");
+        let told = super::file_work::told_unfinished(&mut app);
+        let asked = app.what_quitting_ends().unwrap_or_default();
+        end(&mut app);
+        let what = "bash hasn't read 2 lines held for it, which would be lost";
+        assert!(asked.contains(what), "premise: {asked}");
+        assert!(told.to_string().contains(what), "it says less: {told}");
     });
 }
 

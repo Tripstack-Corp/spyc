@@ -63,8 +63,8 @@ fn a_gone_sessions_terminal_is_swept() {
         stale_socket(&gone);
         let _live = std::os::unix::net::UnixListener::bind(&live).unwrap();
         for socket in [&gone, &live] {
-            let named = crate::terminal::named::Named::default();
-            super::super::session::name_terminal(socket, &named, None).unwrap();
+            let said = super::super::session::Said::default();
+            super::super::session::name_terminal(socket, &said).unwrap();
         }
         let kept = |name: &str| {
             let root = crate::state::state_root().unwrap();
@@ -1257,8 +1257,6 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
         debug_dump: false,
         exec_replace: false,
         capture_launch_env: false,
-        record: None,
-        record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
         jar: Some(super::super::Spec {

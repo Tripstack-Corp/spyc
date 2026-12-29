@@ -177,6 +177,9 @@ mod tests {
                 .expect("the name's lock file");
             flock(&file, FlockOperation::NonBlockingLockExclusive).unwrap();
             assert!(NameHold::given("SAGE_MACE").is_none(), "held with no lock");
+            // Let go, not only closed: a child another test forks has a copy of
+            // the file until it runs its program.
+            flock(&file, FlockOperation::Unlock).unwrap();
             drop(file);
             let hold = NameHold::given("SAGE_MACE").expect("a free name");
             assert!(hold.lock.is_some(), "held with no lock");

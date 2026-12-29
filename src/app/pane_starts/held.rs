@@ -98,13 +98,14 @@ impl App {
     }
 
     /// A start of the tab `tab` in `slot`, and the ids of the tab it
-    /// replaces there, which its mark says (#2541).
+    /// replaces there, or that a restored one had before, which its mark says
+    /// (#2541).
     pub(in crate::app) fn forget_in(&self, slot: TabSlot, tab: &str) -> (Forget, Vec<String>) {
         let forget = Forget::default();
         forget.of_tab(tab);
         let replaced = match slot {
             TabSlot::Replace(idx) => self.ids_of(idx),
-            TabSlot::Append => Vec::new(),
+            TabSlot::Append => self.replaced_before(tab),
         };
         forget.replacing(replaced.iter().cloned());
         (forget, replaced)
@@ -117,9 +118,15 @@ impl App {
         tabs.and_then(|tabs| tabs.tabs().get(idx))
             .map_or_else(Vec::new, |entry| {
                 let mut ids = entry.pane.host.forget.replaced();
-                ids.push(entry.info.id.clone());
+                jar::start_mark::also(&mut ids, self.replaced_before(&entry.info.id));
+                jar::start_mark::also(&mut ids, [entry.info.id.clone()]);
                 ids
             })
+    }
+
+    /// The ids the tab `tab` had before, as its last start's mark says.
+    fn replaced_before(&self, tab: &str) -> Vec<String> {
+        jar::start_mark::replaced_before(self.runtime.jar_place.as_ref(), tab)
     }
 
     /// What the active project's tab whose jar is at `socket` knows of it.

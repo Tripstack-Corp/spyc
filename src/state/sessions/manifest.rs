@@ -171,6 +171,14 @@ pub struct SavedProject {
     /// reaches the file.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+    /// The remote hosts on the project's list, by name (`app::remote_hosts`). A 3.0
+    /// spyc passes over it. One that can't be read is no list.
+    #[serde(
+        default,
+        deserialize_with = "super::remote::hosts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub remote_hosts: Vec<String>,
 }
 
 impl SavedProject {
@@ -597,8 +605,14 @@ impl Manifest {
     /// another spyc took from it (#2037). The project the user was in, gone,
     /// gives way to the first one left.
     pub fn without_jars(&self, gone: &HashSet<PathBuf>) -> Self {
+        self.without(gone, &HashSet::new())
+    }
+
+    /// [`Self::without_jars`], and without each tab that names no jar and whose
+    /// id is one of `jarless` (#2743).
+    pub fn without(&self, gone: &HashSet<PathBuf>, jarless: &HashSet<String>) -> Self {
         let mut kept = self.clone();
-        if gone.is_empty() {
+        if gone.is_empty() && jarless.is_empty() {
             return kept;
         }
         let named = |s: Option<&Path>| s.is_some_and(|s| gone.contains(s));
@@ -608,7 +622,8 @@ impl Manifest {
         for project in &mut kept.projects {
             let had = project.tabs.len();
             project.tabs.retain(|t| {
-                let goes = named(t.jar_socket.as_deref());
+                let by_id = t.jar_socket.is_none() && jarless.contains(&t.pane_id);
+                let goes = by_id || named(t.jar_socket.as_deref());
                 if goes && !t.claim_owner.is_empty() {
                     owners.insert(t.claim_owner.clone());
                 }
@@ -647,6 +662,7 @@ impl Manifest {
             active_tab: v1.active_tab,
             agent_hud: v1.agent_hud,
             env: BTreeMap::new(),
+            remote_hosts: Vec::new(),
         };
         Self {
             version: MANIFEST_VERSION,
@@ -706,6 +722,7 @@ impl Manifest {
             active_tab: 0,
             agent_hud: None,
             env: BTreeMap::new(),
+            remote_hosts: Vec::new(),
         };
         Self {
             version: MANIFEST_VERSION,
@@ -1089,6 +1106,7 @@ mod tests {
             active_tab: 0,
             agent_hud: None,
             env: BTreeMap::new(),
+            remote_hosts: Vec::new(),
         }
     }
 
@@ -1535,8 +1553,6 @@ mod tests {
                 watch: None,
                 info: Vec::new(),
             }),
-            record: None,
-            record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
             keep_unfinished: false,
@@ -1791,8 +1807,6 @@ mod tests {
                 watch: None,
                 info: Vec::new(),
             }),
-            record: None,
-            record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
             keep_unfinished: false,
@@ -2105,8 +2119,6 @@ mod tests {
                     watch: None,
                     info: Vec::new(),
                 }),
-                record: None,
-                record_process: None,
                 earlier: crate::pane::earlier::Earlier::None,
                 forget: crate::pane::earlier::Forget::default(),
                 keep_unfinished: false,
@@ -2295,8 +2307,6 @@ mod tests {
                 watch: None,
                 info: Vec::new(),
             }),
-            record: None,
-            record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
             keep_unfinished: false,

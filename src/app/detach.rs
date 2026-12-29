@@ -553,7 +553,7 @@ impl App {
             "attach: the handover to the spyc that asked wasn't confirmed ({why}): \
              spyc keeps its tabs{more}"
         );
-        eprintln!("spyc: {said}");
+        crate::stderr_capture::say(format_args!("spyc: {said}"));
         self.state.note_event(&said);
         self.state.flash_error(said);
     }
@@ -687,6 +687,7 @@ impl App {
         } else {
             Point::DetachReleased
         };
+        self.flush_boards();
         let leaving = if *in_place {
             self.flush_events();
             "upgrade"
@@ -888,7 +889,11 @@ impl App {
                 message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
             },
             McpCommand::UnwrittenArchives => McpResponse::Ok {
-                message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
+                message: serde_json::json!({
+                    "archives": self.unwritten_named(),
+                    "unfinished": self.unfinished(),
+                })
+                .to_string(),
             },
             McpCommand::Upgrade { ask } => self.accept_upgrade(ask),
             McpCommand::Detach { ask } => self.accept_detach(ask),
@@ -1031,7 +1036,7 @@ mod tests {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             let mut app = App::test_app(dir.clone());
             app.state.session_name = Some("ANISE".into());
-            assert!(app.open_pane_tab_in("sh", &dir));
+            app.open_tab_outside_a_jar("sh", &dir);
             let (flash, prompt) = quit_warnings(&mut app);
             assert!(
                 flash.contains("press again") && !flash.contains("^d"),
@@ -1318,7 +1323,7 @@ mod tests {
             let mut app = App::test_app(tmp.path().to_path_buf());
             app.state.session_id = Some(77);
             app.state.session_name = Some("SAME_NAME".into());
-            app.open_pane_tab("cat");
+            app.open_tab_outside_a_jar("cat", tmp.path());
             no_jars_in(&mut app, tmp.path());
             app.autosave_now();
             // Its clock starts before any time spyc reads below.
@@ -1504,7 +1509,7 @@ mod tests {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             let mut app = App::test_app(dir);
             app.state.session_name = Some("ANISE".into());
-            app.start_capture("exec cat", "cat", "cat");
+            app.capture_outside_a_jar();
             let capture = app.runtime.pending_capture.as_ref().expect("a capture");
             assert!(!capture.host.jarred(), "premise: no jar");
             app.detach();
@@ -1521,7 +1526,7 @@ mod tests {
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             let mut app = App::test_app(dir.clone());
-            assert!(app.open_pane_tab_in("sh", &dir));
+            app.open_tab_outside_a_jar("sh", &dir);
             app.detach();
             assert_eq!(app.take_handover(), None);
             assert!(!app.state.should_quit, "a refused detach doesn't quit");

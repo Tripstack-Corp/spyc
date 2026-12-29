@@ -27,6 +27,8 @@ mod test_programs;
 
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
+#[path = "common/screen.rs"]
+mod screen;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
@@ -703,11 +705,23 @@ impl Attached {
         extra: &[(&str, &Path)],
         answers: &'static [(&'static [u8], &'static [u8])],
     ) -> Self {
+        Self::start_sized(dirs, program, args, extra, answers, (30, 100))
+    }
+
+    /// [`Self::start_answering`], its terminal of `rows` by `cols`.
+    fn start_sized(
+        dirs: &Dirs,
+        program: &Path,
+        args: &[&str],
+        extra: &[(&str, &Path)],
+        answers: &'static [(&'static [u8], &'static [u8])],
+        (rows, cols): (u16, u16),
+    ) -> Self {
         use portable_pty::PtySize;
         use std::io::Read;
         let pair = openpty_unforked(PtySize {
-            rows: 30,
-            cols: 100,
+            rows,
+            cols,
             pixel_width: 0,
             pixel_height: 0,
         })
@@ -887,68 +901,6 @@ fn spyc_runs(jar: &Jar) -> bool {
     jar.described("program_pid")
         .and_then(|p| p.parse::<i32>().ok())
         .is_some_and(running::runs)
-}
-
-/// #1874: an attached terminal squeezed to every size from 0x0 to 4x12, one
-/// at a time, past the 3x10 floor on both sides. The session's spyc hears
-/// each size, draws for it and lives through it, and draws its frame again
-/// once the terminal grows back.
-#[test]
-fn an_attached_session_lives_through_every_size_up_to_4x12() {
-    let dirs = Dirs::new();
-    let jar = session(&dirs, NAME);
-    let mut term = Attached::start(&dirs, &["attach", NAME]);
-    term.wait_drawn(NAME);
-    let mut heard = 0;
-    for rows in 0..=4u16 {
-        for cols in 0..=12u16 {
-            let printed = jar.printed();
-            term.resize(rows, cols);
-            let size = format!("{rows}x{cols}");
-            eventually(&format!("the session to hear {size} and draw"), || {
-                assert!(
-                    spyc_runs(&jar),
-                    "the session's spyc ended at {size}; the terminal showed:\n{:?}",
-                    term.text()
-                );
-                jar.described("size").as_deref() == Some(size.as_str()) && jar.printed() > printed
-            });
-            heard += 1;
-        }
-    }
-    assert_eq!(heard, 5 * 13, "every size from 0x0 to 4x12 was heard");
-    let mark = term.text().len();
-    term.resize(30, 100);
-    patience::until_seen(
-        "the frame drawn again at 30x100",
-        Duration::from_millis(50),
-        || term.text().get(mark..).is_some_and(|t| t.contains(NAME)),
-        || format!("the terminal showed:\n{:?}", term.text().get(mark..)),
-    );
-    term.quit_spyc();
-}
-
-/// #1874: an attached session below the floor takes no key but detach. `Q Q`
-/// and `:q` typed there quit nothing, and `^d` detaches, the session's spyc
-/// running on.
-#[test]
-fn an_attached_session_below_the_floor_takes_only_detach() {
-    let dirs = Dirs::new();
-    let jar = session(&dirs, NAME);
-    let mut term = Attached::start(&dirs, &["attach", NAME]);
-    term.wait_drawn(NAME);
-    let printed = jar.printed();
-    term.resize(2, 9);
-    eventually("the session to hear 2x9 and draw", || {
-        jar.described("size").as_deref() == Some("2x9") && jar.printed() > printed
-    });
-    term.type_keys(b"QQ:q\ry\r\x04");
-    let _ = term.exit();
-    assert!(
-        spyc_runs(&jar),
-        "the keys typed below the floor ended the session's spyc: {:?}",
-        term.text()
-    );
 }
 
 #[test]
@@ -1335,11 +1287,7 @@ fn a_detach_that_cant_bind_its_session_leaves_spyc_running_with_its_tabs() {
     use std::os::unix::fs::PermissionsExt;
     let dirs = Dirs::new();
     let _sessions = EndSessions(&dirs);
-    std::fs::write(
-        dirs.home.join(".spycrc.toml"),
-        "[pane]\njars = true\ntabs = [\"cat\"]\n",
-    )
-    .unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\ntabs = [\"cat\"]\n").unwrap();
     let mut plain = Attached::start(&dirs, &[]);
     plain.wait_drawn(&dirs.mark());
     let jars = dirs.runtime.join("spyc/jars");
@@ -1493,7 +1441,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let dirs = Dirs::new();
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
-        "[pane]\njars = true\ntabs = [\"sh -c 'printf ready-mark; exec cat'\"]\n",
+        "[pane]\ntabs = [\"sh -c 'printf ready-mark; exec cat'\"]\n",
     )
     .unwrap();
     let mut plain = Attached::start(&dirs, &[]);
@@ -2589,7 +2537,7 @@ fn detached_and_held_at(
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
+            "[pane]\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
             starts.display()
         ),
     )
@@ -2899,11 +2847,7 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
 fn spycs_started_together_each_save_a_session_of_their_own() {
     const TOGETHER: usize = 8;
     let dirs = Dirs::new();
-    std::fs::write(
-        dirs.home.join(".spycrc.toml"),
-        "[pane]\njars = false\ntabs = [\"cat\"]\n",
-    )
-    .unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\ntabs = [\"cat\"]\n").unwrap();
     let (mut spycs, gates): (Vec<_>, Vec<_>) = (0..TOGETHER)
         .map(|n| {
             let pause = dirs.root.path().join(format!("pause-{n}"));
@@ -2941,6 +2885,18 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
 
 #[path = "session_jar/archives.rs"]
 mod archives;
+#[path = "session_jar/attached_agents.rs"]
+mod attached_agents;
+#[path = "session_jar/attached_answers.rs"]
+mod attached_answers;
+#[path = "session_jar/attached_input.rs"]
+mod attached_input;
+#[path = "session_jar/attached_programs.rs"]
+mod attached_programs;
+#[path = "session_jar/attached_sizes.rs"]
+mod attached_sizes;
+#[path = "session_jar/attached_ways_out.rs"]
+mod attached_ways_out;
 #[path = "session_jar/came_back.rs"]
 mod came_back;
 #[path = "session_jar/copied_in.rs"]
@@ -2979,6 +2935,8 @@ mod read_back_unread;
 mod rebuilt;
 #[path = "session_jar/session_over.rs"]
 mod session_over;
+#[path = "session_jar/shells_own.rs"]
+mod shells_own;
 #[path = "session_jar/shut_down.rs"]
 mod shut_down;
 #[path = "session_jar/stalled.rs"]

@@ -40,7 +40,7 @@ fn dirs_hosting(rest: &str, agent: &str) -> Dirs {
     std::fs::write(
         d.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\n\n[[pane.tab]]\ncommand = \"sh -c 'echo $$ > {}; {rest}'\"\nagent = \"{agent}\"\n",
+            "[[pane.tab]]\ncommand = \"sh -c 'echo $$ > {}; {rest}'\"\nagent = \"{agent}\"\n",
             d.pidfile.display()
         ),
     )

@@ -25,6 +25,6 @@ pub(super) fn say_once(path: &Path, line: &str) -> bool {
     }
     said.push(path.to_path_buf());
     drop(said);
-    eprintln!("{line}");
+    crate::stderr_capture::say(line);
     true
 }

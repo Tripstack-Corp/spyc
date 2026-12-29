@@ -149,8 +149,7 @@ it would not even remove the `unsafe`, because the main thread still calls
 `begin_update` on the terminal, so the handle still crosses threads either way.
 
 <!-- SPYC-TRAP: pty-open-cloexec -->
-A PTY spyc opens for a program of its own (an overlay, or a tab or capture
-without a jar) is close-on-exec from its open: `pty_host::native::open` opens
+A PTY spyc opens for a program of its own (an overlay's) is close-on-exec from its open: `pty_host::native::open` opens
 the master with `O_CLOEXEC` (macOS's `posix_openpt` passes it to its
 `open("/dev/ptmx")`) and the slave by name with `O_CLOEXEC`. spyc starts
 processes from many threads; a PTY marked close-on-exec only after it was
@@ -356,7 +355,9 @@ was read. The marks are on for that group alone: a lost `ssh` or a killed editor
 leaves them on for a shell that would run marked lines too. A group that runs
 under one that asked is let in with it; once a group is back in front, what was
 above it is forgotten, its asking too, and so is a group that has gone. The
-group is read as output comes, never on a timer. A shell's line typed before it
+group is read as output comes, never on a timer. In a tab on another host the
+group goes by its number there and is never looked up here, so one that is no
+longer in front counts as gone, its asking with it. A shell's line typed before it
 ever asked counts against its asking, so that a job behind a bash that never
 asks doesn't answer for it. An asking seen only once it is over counts only in
 the tab of a shell that asks at each prompt (a zsh or fish that the tab names),

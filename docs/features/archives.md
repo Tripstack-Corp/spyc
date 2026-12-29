@@ -49,9 +49,12 @@ An archive stays mounted when you leave it. `Enter` takes you back in without
 reading it again, and your pending changes are still there.
 
 spyc keeps eight archives mounted. When you open another, it unmounts the one you
-used longest ago. It never unmounts one that has pending changes, that a column is
-in or that holds another mounted archive, so there can be more than eight for a
-while.
+used longest ago. It never unmounts one that has pending changes, that has a save
+from an editor which spyc couldn't take back, that a column is in or that holds
+another mounted archive, so there can be more than eight for a while. If you had
+opened one of its members in an editor, the editor's copy goes too and spyc says
+so: an editor that is still open then has to save the file elsewhere. A save you
+made before that is a pending change, so it keeps the archive mounted.
 
 You can also come back to a place inside an archive by a mark (`ma`), by a
 harpoon slot (`Ha`) or by restoring the session you quit from. spyc mounts the
@@ -454,6 +457,10 @@ archive again, or one that an editor you left open saves later. If a member was
 saved both before that read and during it, the last save is the pending one. spyc
 puts the earlier one in a directory like
 [those above](#changes-spyc-keeps-for-you).
+
+Until spyc has read the archive again, you can't put, copy, move or rename a file there, and
+`:archive write`, `discard`, `unmount` and `info` do nothing but say so. Try again a moment
+later. If that read fails, leave the archive (`u`) and open it again.
 
 **After a write or `:archive discard`.** A save is a pending change, even to a
 member that nobody has opened since.

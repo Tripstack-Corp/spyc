@@ -34,6 +34,15 @@ pub(super) fn crate_dir(rel: &str) -> PathBuf {
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
+/// Put the user in a folder of this crate before `app`'s loop goes round: it
+/// moves the process, every test's, to where they are.
+pub(super) fn stay_in_the_crate(app: &mut App) {
+    let ours = crate_dir("");
+    if app.state.cur().listing.dir != ours {
+        app.state.chdir(&ours).unwrap();
+    }
+}
+
 /// An app whose column lists `dir`.
 fn app_in(dir: &Path) -> App {
     let mut app = App::test_app(dir.to_path_buf());

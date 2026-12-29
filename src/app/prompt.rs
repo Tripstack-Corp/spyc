@@ -130,6 +130,8 @@ pub enum PromptKind {
     /// destination are different. Holds the entries there were as it asked:
     /// one buried since is kept.
     GraveyardPurgeAllConfirm(Vec<crate::state::graveyard::Entry>),
+    /// Confirm taking every post off this board, `:board clear`.
+    BoardClearConfirm(crate::agent::board_posts::Whose),
     SetEnv,
     /// `!` — capture command output with ANSI colours, show in in-app pager.
     ShellCmdCaptured,
@@ -234,11 +236,6 @@ pub enum PromptKind {
     /// other key) requests the abort. Raised from the runaway watchdog
     /// (`settle_lua_runaway`); the worker's hard ceiling is the backstop.
     LuaRunaway,
-    /// Jars are on, and no `spyc-jar` this session can start is usable
-    /// (`app::jarless`): run tabs without jars this session? `y` does, and
-    /// starts again each tab that failed for it; `n` or `Esc` leaves them
-    /// `[not started]`; any other key re-raises it.
-    JarlessFallback,
     /// `:upgrade` found an older spyc installed (`detach::upgrade_ask`): move
     /// the session to it? Only `y` does; any other key stays.
     OlderUpgrade,
@@ -246,6 +243,9 @@ pub enum PromptKind {
     /// (`project_move::take_ask`): take it? Only `y` does; any other key leaves
     /// it there.
     TakeSession,
+    /// `D` in `Space h`, or `:remote disconnect`, on a host with tabs: only `y`
+    /// ends the connection to the host named.
+    DisconnectHost(String),
     /// `:start-held`: start the held tabs of `project`, each named? Only `y`
     /// does; any other key starts none.
     StartHeld {
@@ -294,9 +294,9 @@ impl PromptKind {
             self,
             Self::HookConsent { .. }
                 | Self::ProjectTabsConsent { .. }
-                | Self::JarlessFallback
                 | Self::OlderUpgrade
                 | Self::TakeSession
+                | Self::DisconnectHost(_)
                 | Self::StartHeld { .. }
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }

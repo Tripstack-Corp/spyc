@@ -145,8 +145,14 @@ pub struct Running {
 
 /// `spyc attach [NAME]`: attach to the session `name`, or the one running,
 /// until this terminal detaches or spyc quits.
-/// `detach` takes one from the terminal it is attached or open in.
-pub fn run(name: Option<&str>, detach: bool, force: bool) -> anyhow::Result<()> {
+/// `detach` takes one from the terminal it is attached or open in. A quit there
+/// writes the directory it leaves to `cwd_file`.
+pub fn run(
+    name: Option<&str>,
+    detach: bool,
+    force: bool,
+    cwd_file: Option<PathBuf>,
+) -> anyhow::Result<()> {
     if !force && let Some(why) = inside_spyc_here() {
         anyhow::bail!(
             "{why}: attaching here would show spyc inside itself. `spyc attach --force` attaches anyway"
@@ -213,9 +219,9 @@ pub fn run(name: Option<&str>, detach: bool, force: bool) -> anyhow::Result<()> 
     // Here for once this terminal has detached: spyc's screen is over it at once,
     // and the session's spyc says it there.
     if let Some(line) = &elsewhere {
-        eprintln!("spyc: {line}");
+        crate::stderr_capture::say(format_args!("spyc: {line}"));
     }
-    name_this_terminal(&chosen.socket, elsewhere.as_deref());
+    name_this_terminal(&chosen.socket, elsewhere, cwd_file);
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
     crate::pause::at("attach.connects");
@@ -230,7 +236,7 @@ pub fn run(name: Option<&str>, detach: bool, force: bool) -> anyhow::Result<()> 
         let died = super::session::token_of(&chosen.socket).as_deref() == Some(token.as_slice());
         super::session::forget_this_token(&chosen.socket, &token);
         if let Some(said) = session_over(&chosen.name, died) {
-            eprintln!("spyc: {said}");
+            crate::stderr_capture::say(format_args!("spyc: {said}"));
         }
     }
     attached.map_err(|e| way_on::or_lost(&chosen.name, e))
@@ -359,14 +365,21 @@ fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<Str
     }
 }
 
-/// Say what this terminal is, and the `line` to show on it, where the spyc of
+/// Say what this terminal is, the `line` to show on it and its `cwd_file`, where the spyc of
 /// the session at `socket` looks as it hears it attach (#1864). Just before the
 /// attach, so one that ends sooner leaves what the attached terminal said.
-fn name_this_terminal(socket: &Path, line: Option<&str>) {
+fn name_this_terminal(socket: &Path, line: Option<String>, cwd_file: Option<PathBuf>) {
     use crate::terminal::named;
     named::have_tmux_pass_on();
-    if let Err(e) = super::session::name_terminal(socket, &named::Named::of_process(), line) {
-        eprintln!("spyc: the session isn't told what terminal this is: {e:#}");
+    let said = super::session::Said {
+        named: named::Named::of_process(),
+        line,
+        cwd_file: Some(cwd_file.unwrap_or_default()),
+    };
+    if let Err(e) = super::session::name_terminal(socket, &said) {
+        crate::stderr_capture::say(format_args!(
+            "spyc: the session isn't told all of what terminal this is: {e:#}"
+        ));
     }
 }
 
@@ -380,7 +393,9 @@ fn follow_this_agent(address: &str) {
     };
     let link = ssh_agent::session_link(&dir, address);
     if let Err(e) = agent.and_then(|a| ssh_agent::point(&link, &a)) {
-        eprintln!("spyc: the session's tabs keep the SSH agent they have: {e:#}");
+        crate::stderr_capture::say(format_args!(
+            "spyc: the session's tabs keep the SSH agent they have: {e:#}"
+        ));
     }
 }
 
@@ -525,7 +540,9 @@ fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<
         }
         // A refusal is said, and the terminal attaches to the session as it is.
         Err(e) => {
-            eprintln!("spyc: {name} isn't upgrading: {e:#}; attaching as it is");
+            crate::stderr_capture::say(format_args!(
+                "spyc: {name} isn't upgrading: {e:#}; attaching as it is"
+            ));
             Ok(())
         }
     }

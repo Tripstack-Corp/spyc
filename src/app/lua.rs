@@ -397,8 +397,9 @@ impl App {
         }
     }
 
-    /// Apply a script's requests in order. Those after one that opens a folder
-    /// wait until it is open ([`Self::land_folder`]). `:cd` and the like open theirs
+    /// Apply a script's requests in order, up to a pick that is refused: what
+    /// follows would be of the files that were picked before. Those after one that
+    /// opens a folder wait until it is open ([`Self::land_folder`]). `:cd` and the like open theirs
     /// in the effects returned, after every request has run.
     ///
     /// One may change the focused cwd or PROJECT_HOME, now or in the effects
@@ -413,7 +414,18 @@ impl App {
         let mut requests = requests.into_iter();
         while let Some(request) = requests.next() {
             let asked = self.state.folders.asked;
-            effects.extend(self.apply_lua_request(request));
+            match self.apply_lua_request(request) {
+                Ok(asked_for) => self.extend_from_here(&mut effects, asked_for),
+                Err(why) => {
+                    let dropped = if requests.as_slice().is_empty() {
+                        ""
+                    } else {
+                        "the rest of the script was dropped: "
+                    };
+                    self.flash_lua_error(dropped, &why);
+                    break;
+                }
+            }
             // A prompt it opened is on what is selected here, not where the next
             // request goes.
             self.state.note_asked_on();
@@ -429,9 +441,10 @@ impl App {
 
     /// Translate one finished-script request into spyc's existing vocabulary,
     /// reusing `execute_mcp_command` for the overlapping mutations, `apply` for
-    /// built-in actions, and `dispatch_command` for `:` commands.
-    fn apply_lua_request(&mut self, req: LuaRequest) -> Vec<Effect> {
-        match req {
+    /// built-in actions, and `dispatch_command` for `:` commands. An error is why the
+    /// requests after it can't be carried out; any other failure is only said.
+    fn apply_lua_request(&mut self, req: LuaRequest) -> Result<Vec<Effect>, String> {
+        Ok(match req {
             LuaRequest::Action { name, count } => self.run_lua_action(&name, count),
             LuaRequest::Command(line) => self.dispatch_command(&line),
             LuaRequest::Navigate(path) => {
@@ -444,19 +457,19 @@ impl App {
                 Vec::new()
             }
             LuaRequest::Pick(patterns) => {
-                self.run_lua_mcp(McpCommand::PickFiles { patterns });
+                self.run_lua_mcp(McpCommand::PickFiles { patterns })?;
                 Vec::new()
             }
             LuaRequest::ClearPicks => {
-                self.run_lua_mcp(McpCommand::ClearPicks);
+                self.say_lua_mcp(McpCommand::ClearPicks);
                 Vec::new()
             }
             LuaRequest::Filter(pattern) => {
-                self.run_lua_mcp(McpCommand::SetFilter { pattern });
+                self.say_lua_mcp(McpCommand::SetFilter { pattern });
                 Vec::new()
             }
             LuaRequest::ReportStatus(status) => {
-                self.run_lua_mcp(McpCommand::ReportStatus {
+                self.say_lua_mcp(McpCommand::ReportStatus {
                     pane_id: None,
                     pane: None,
                     status,
@@ -477,7 +490,7 @@ impl App {
                 self.state.flash_error(msg);
                 Vec::new()
             }
-        }
+        })
     }
 
     /// Run a built-in action named by its canonical snake_case name, `count`
@@ -517,19 +530,32 @@ impl App {
     }
 
     /// Run an MCP-vocabulary mutation, surfacing an error response as a flash.
+    fn say_lua_mcp(&mut self, cmd: McpCommand) {
+        if let Err(why) = self.run_lua_mcp(cmd) {
+            self.flash_lua_error("", &why);
+        }
+    }
+
+    /// Say why a request failed, after what came of the script if anything did. `why` names
+    /// what the script passed: a path, a pattern.
+    fn flash_lua_error(&mut self, dropped: &str, why: &str) {
+        let why = spyc_jar::clean::shown_joined(why, spyc_jar::client::SHOWN_AT_MOST);
+        self.state.flash_error(format!("lua: {dropped}{why}"));
+    }
+
+    /// Run an MCP-vocabulary mutation: why, for one that is refused.
     ///
     /// An agent's picks are refused while a folder opens. A script's are not:
     /// what it asks for next counts on them.
-    fn run_lua_mcp(&mut self, cmd: McpCommand) {
+    fn run_lua_mcp(&mut self, cmd: McpCommand) -> Result<(), String> {
         let openings = self.state.hide_openings();
         let done = self.execute_mcp_command(cmd);
         for (side, opening) in openings {
             self.state.col_mut(side).opening = Some(opening);
         }
-        if let McpResponse::Error { message } = done {
-            // It names what the script passed: a path, a pattern.
-            let why = spyc_jar::clean::shown_joined(&message, spyc_jar::client::SHOWN_AT_MOST);
-            self.state.flash_error(format!("lua: {why}"));
+        match done {
+            McpResponse::Error { message } => Err(message),
+            McpResponse::Ok { .. } => Ok(()),
         }
     }
 

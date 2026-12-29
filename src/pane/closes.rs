@@ -408,12 +408,13 @@ impl super::tabs::TabEntry {
     }
 
     /// The host its program may run on yet, its pane showing none: its link
-    /// dropped, say. `None` once its end was seen, and for a tab of this machine.
+    /// dropped, say. `None` once its end was seen, for a tab of this machine and
+    /// for one whose program another spyc has.
     pub(crate) fn may_run_unseen_on(&mut self) -> Option<&str> {
         self.pane.try_harvest_exit_status();
         let far = self.info.far.as_ref()?;
         let shows_none = self.pane.is_closed() && !self.pane.starting();
-        (shows_none && !self.pane.host.saw_program_end() && far.jar().may_run())
+        (shows_none && !self.pane.host.saw_program_end() && far.ends_its_own())
             .then_some(far.host.as_str())
     }
 
@@ -435,7 +436,14 @@ impl super::tabs::TabEntry {
         self.pane.starting() && far.is_some_and(|far| far.jar().away())
     }
 
-    /// Whether [`Self::host_away`] may have changed since last asked.
+    /// Whether [`Self::host_away`] is so because the user disconnected the host.
+    pub(crate) fn host_cut_off(&self) -> bool {
+        let far = self.info.far.as_ref();
+        self.pane.starting() && far.is_some_and(|far| far.jar().cut_off())
+    }
+
+    /// Whether [`Self::host_away`] or [`Self::host_cut_off`] may have changed
+    /// since last asked.
     pub(crate) fn take_away_change(&self) -> bool {
         let far = self.info.far.as_ref();
         far.is_some_and(crate::pane::jar::remote::FarTab::take_away_change)

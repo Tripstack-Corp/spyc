@@ -147,14 +147,6 @@
 # new_tab_cwd = "project_home"
 # claude_transcript_scrollback = false
 # agy_transcript_scrollback = true
-# Run each pane tab's program in a spyc-jar, which holds its terminal and
-# outlives spyc. Read from your own config files only, not a repo's. A tab opened while it's
-# on keeps its jar until it closes, and if spyc dies, `spyc -r` takes the
-# running program back. false is spyc without jars: every program ends with
-# spyc. With no usable spyc-jar, spyc says to check its installation and
-# offers to run tabs without jars for that session. Running without jars is
-# deprecated, and goes in 3.1.
-# jars = true
 # preview_pasted_images = true
 # Strip under Codex, Claude Code and Antigravity tabs: "full" is four rows, "compact" two and
 # "off" none. Read from your own config files only, not a repo's; no agent setting is changed.
@@ -524,11 +516,20 @@
 #
 # As a table, a host also has a `map`: which directory there is which one
 # here. An agent there may read everything in those directories here, and
-# nothing else of this machine's.
+# nothing else of this machine's. The connection is compressed; with
+# `compression = false`, spyc leaves that to your ssh configuration.
 #
 # [remote.hosts.gpu]
 # alias = "gpubox"
 # map = { "/home/me/src/app" = "~/src/app" }
+# compression = false
+#
+# `production = true` marks a host red wherever a tab on it shows, and has
+# spyc ask before it closes or restarts one or disconnects the host.
+#
+# [remote.hosts.shop]
+# alias = "shop-prod-1"
+# production = true
 
 # ── prompts ───────────────────────────────────────────────────────────
 # Prompt templates: a message typed into the active pane tab by

@@ -53,6 +53,7 @@ fn the_librarys_ssh_starts_while_no_test_writes_a_program() {
             interval_secs: 1,
             count: 2,
         },
+        compression: true,
     };
     let (go, gone) = std::sync::mpsc::channel();
     let connects = std::thread::spawn(move || {

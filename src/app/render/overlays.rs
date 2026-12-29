@@ -90,19 +90,19 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[n] ", "no, leave it", KeyCode::Char('n')),
             ],
         ),
+        PromptKind::DisconnectHost(_) => (
+            " spyc — disconnect a host ",
+            76,
+            &[
+                ("[y] ", "disconnect     ", KeyCode::Char('y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
         PromptKind::StartHeld { .. } => (
             " spyc — start held tabs ",
             100,
             &[
                 ("[y] ", "start them     ", KeyCode::Char('y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
-        PromptKind::JarlessFallback => (
-            " spyc — no usable spyc-jar ",
-            76,
-            &[
-                ("[y] ", "run without jars     ", KeyCode::Char('y')),
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),

@@ -291,6 +291,7 @@ pub(in crate::app) fn build_far_view(
     view.title = title;
     view.saveable = true;
     view.far = Some(OnHost {
+        production: look.production,
         host: host.to_string(),
         path: named.to_path_buf(),
     });
@@ -312,6 +313,8 @@ fn whole_part(bytes: &[u8]) -> &[u8] {
 /// How a far file's pager is to look, taken where it is asked for.
 #[derive(Debug)]
 pub(in crate::app) struct FarLook {
+    /// Its host is a production one.
+    pub production: bool,
     pub theme: crate::ui::theme::Theme,
     pub rendered: bool,
     pub wrap: u16,
@@ -584,7 +587,7 @@ mod tests {
                 "{name}: blame"
             );
 
-            let diff = crate::git::diff_model::diff_head_to_worktree(&root, &[]).unwrap();
+            let diff = crate::git::diff_model::diff_head_to_worktree(&root, &[]).expect("a diff");
             let DiffKind::Text(hunks) = &diff.files[0].kind else {
                 panic!("{name}: a text diff: {:?}", diff.files[0].kind);
             };
@@ -615,6 +618,7 @@ mod tests {
     /// The view of a file of a host's that holds `bytes`.
     fn far_paged(name: &str, bytes: &[u8]) -> PagerView {
         let look = super::FarLook {
+            production: false,
             theme: crate::ui::theme::Theme::default(),
             rendered: false,
             wrap: 80,

@@ -270,14 +270,13 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     let marks: BTreeSet<(String, String)> = [
         ("pane/jar/start_mark.rs", "connects"),
         ("pane/jar/take.rs", "try_once"),
-        ("pane/pty_host.rs", "spawn_native"),
     ]
     .into_iter()
     .map(|(f, n)| (f.to_string(), n.to_string()))
     .collect();
     assert_eq!(
         marked_by, marks,
-        "what has a start's mark name a program: a welcome, a take-back or a spawn's pid (#2563)"
+        "what has a start's mark name a program: a welcome, or a take-back (#2563)"
     );
     // Beside a survivor the look has just found (#1910), in place of a start
     // that never looked (#2494) or that failed once its jar's welcome had named

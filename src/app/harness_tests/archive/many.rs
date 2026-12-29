@@ -6,8 +6,10 @@ use crate::app::state::Side;
 use crate::archive::mount::MAX_MOUNTS;
 
 mod deeper;
+mod editors;
 mod moved;
 mod pressed;
+mod refused;
 mod taken;
 
 /// A directory of archives, `z0.zip` and on.

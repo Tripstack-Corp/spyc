@@ -79,6 +79,7 @@ impl ProjectAction {
             | Self::List
             | Self::Attention
             | Self::Board
+            | Self::Hosts
             | Self::Last
             | Self::Next
             | Self::Prev

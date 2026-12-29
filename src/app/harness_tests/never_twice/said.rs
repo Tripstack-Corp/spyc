@@ -178,36 +178,10 @@ fn restart_says(app: &mut App) -> String {
     format!("^a R: {asked}{flashed} | :hooks on!: {hooks}")
 }
 
-/// A tab saved as told to end whose jar still runs, restored by a spyc that
-/// runs tabs without jars, is left to its jar, and never says its program
-/// still runs, nor do `^a R` and `:hooks on!` on it: a kill went, its end
-/// wasn't seen, and the jar is held (the never-twice rule).
-#[test]
-fn a_told_tab_restored_with_jars_off_never_says_its_program_still_runs() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, socket, saved) = told_save(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        crash_away(&mut app, &socket);
-        app.state.active_project_mut().config.pane.jars = false;
-        let said = restored_says(&mut app, dir.path(), &saved);
-        assert_eq!(
-            starts(dir.path()),
-            vec![first],
-            "premise: nothing started: {said}"
-        );
-        let then = restart_says(&mut app);
-        assert!(
-            !says_it_runs(&said) && !says_it_runs(&then),
-            "a tab whose kill went, its end unseen, said its program still runs: {said} || {then}"
-        );
-    });
-}
-
-/// The same tab restored with jars on by a spyc without its jar's token: it
-/// is left to its jar, and never says its program still runs, nor do `^a R`
-/// and `:hooks on!` on it.
+/// A tab saved as told to end whose jar still runs, restored by a spyc without
+/// its jar's token, is left to its jar, and never says its program still runs,
+/// nor do `^a R` and `:hooks on!` on it: a kill went, its end wasn't seen, and
+/// the jar is held (the never-twice rule).
 #[test]
 fn a_told_tab_restored_without_its_token_never_says_its_program_still_runs() {
     let dir = short_dir();

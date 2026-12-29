@@ -392,7 +392,6 @@ fn a_mode_named_holds_in_every_project_open_and_opened_after() {
             assert!(said.contains("every project"), "{said}");
 
             app.open_project_now(&made(dir, "new"));
-            app.jars_in_every_project();
             open_claude(app, dir);
             assert_eq!(app.active_strip(), crate::ui::agent_hud::Strip::Asked(mode));
             let at = made(dir, "reopened");
@@ -548,7 +547,8 @@ fn a_file_with_a_mistake_still_turns_the_strip_off() {
                     assert_eq!(launched.pane.agent_hud, want, "{users} {own:?}");
                     let places = crate::config::ConfigPlaces::here();
                     let new = NewProject::read(&repo, &repo, &places);
-                    assert!(new.problem.is_some(), "premise");
+                    let wrong = new.problem.or_else(|| new.config.problems(false));
+                    assert!(wrong.is_some(), "premise");
                     assert_eq!(new.config.pane.agent_hud, want, "{users} {own:?}");
                 });
             });

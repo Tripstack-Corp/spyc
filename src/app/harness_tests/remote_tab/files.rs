@@ -12,7 +12,7 @@ use crate::config::remote_map::PathMap;
 
 /// `:tab @<host>` running [`Scene::noting`] in `~/<folder>`, which is made.
 /// The folder, as the program's own process knows it.
-fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
+pub(super) fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
     let dir = scene.ssh.remote_dir().join(folder);
     std::fs::create_dir_all(&dir).unwrap();
     let command = format!("tab @{} cd {folder}; {}", scene.name, scene.noting());
@@ -24,7 +24,7 @@ fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
 
 /// Have the tab's program print `line`. Its last word shows, wrapped itself
 /// where the folder it names has a long path, as macOS's temporary one has.
-fn prints(app: &mut App, line: &str) {
+pub(super) fn prints(app: &mut App, line: &str) {
     type_into(app, format!("{line}\r").as_bytes());
     let word = line.split_whitespace().next_back().unwrap();
     let screen = |app: &mut App| {
@@ -47,7 +47,7 @@ fn fresh(app: &mut App) {
     app.set_pane_focus(true);
 }
 
-fn gf(app: &mut App, open_at_line: bool) {
+pub(super) fn gf(app: &mut App, open_at_line: bool) {
     fresh(app);
     app.execute_pane_text(
         PaneTextKind::Pickable(200),
@@ -57,14 +57,14 @@ fn gf(app: &mut App, open_at_line: bool) {
 }
 
 /// `^a u`, then the uppercase label of `path`.
-fn picked(app: &mut App, path: &str) {
+pub(super) fn picked(app: &mut App, path: &str) {
     fresh(app);
     app.jump_to_pane_path(path);
     app.land_open_folders();
 }
 
 /// `J`, then `target` and `Enter`.
-fn jump(app: &mut App, target: &str) {
+pub(super) fn jump(app: &mut App, target: &str) {
     fresh(app);
     app.set_pane_focus(false);
     for effect in app.jump_to(target) {
@@ -81,13 +81,13 @@ fn said(app: &App) -> String {
 }
 
 /// The pager's title, its first line shown and its text.
-fn paged(app: &App) -> (String, usize, String) {
+pub(super) fn paged(app: &App) -> (String, usize, String) {
     let pager = app.view.project().pager.as_ref();
     let pager = pager.unwrap_or_else(|| panic!("no pager opened: {}", said(app)));
     (pager.title.clone(), pager.scroll, pager.save_content())
 }
 
-fn assert_nothing_opened(app: &App, why: &str) {
+pub(super) fn assert_nothing_opened(app: &App, why: &str) {
     assert!(app.view.project().pager.is_none(), "a pager opened");
     assert!(said(app).contains(why), "{why:?} isn't in {:?}", said(app));
 }
@@ -714,6 +714,42 @@ fn a_folder_printed_last_hides_neither_path_gf_passed_by() {
         let pager = app.view.project().pager.as_ref().expect("old.rs opens");
         let why = pager.flash.clone().unwrap_or_default();
         assert!(why.contains("characters that don't show"), "{why:?}");
+        scene.close(&mut app);
+    });
+}
+
+/// A file of a production host's says so in its title, at any width; one of another
+/// host's doesn't.
+#[test]
+fn a_production_hosts_file_says_so_in_its_title() {
+    let Some(scene) = Scene::new("rf-prod") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let src = tab_in(scene, &mut app, "src");
+        std::fs::write(src.join("a.rs"), "one\n").unwrap();
+        // The pane's divider names the host too, so only the pager's title counts.
+        let title = |app: &mut App, width: u16| {
+            let buf = super::super::projects_attention::draw(app, width);
+            let row = |y| {
+                let cells = (0..width).map(|x| buf[(x, y)].symbol());
+                cells.collect::<String>()
+            };
+            let rows: Vec<String> = (0..buf.area.height).map(row).collect();
+            let titled = rows.iter().find(|row| row.contains("rf-prod:/"));
+            let titled = titled.unwrap_or_else(|| panic!("no title: {rows:#?}"));
+            titled.clone()
+        };
+        jump(&mut app, "rf-prod:a.rs");
+        assert!(!title(&mut app, 160).contains("PRODUCTION"));
+        let remote = &mut app.state.active_project_mut().config.remote;
+        remote.production.insert("rf-prod".into());
+        jump(&mut app, "rf-prod:a.rs");
+        for width in [160, 80] {
+            let title = title(&mut app, width);
+            assert!(title.contains("PRODUCTION"), "{title:?}");
+        }
         scene.close(&mut app);
     });
 }

@@ -34,7 +34,6 @@ mod screens;
 use givers::took_over_from_pid;
 pub use givers::{a_giver_runs, took_over_from};
 pub use no_jar::NoJarToTake;
-pub use screens::held_says;
 pub(super) use screens::no_token_told;
 use screens::{
     cant_tell, letting_go, met_tab, no_token, owned_elsewhere, refused_tab, unreached_tab,
@@ -158,6 +157,11 @@ pub(super) const OWNER_SPYC: &str = "owner_spyc";
 pub fn own_spyc() -> &'static str {
     static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     OWN.get_or_init(|| me().word())
+}
+
+/// Whose an owner's `word` is, to this spyc.
+pub(super) fn whose(word: &str) -> Read {
+    owner_word::read(word, me())
 }
 
 /// This spyc, as its word names it.
@@ -831,7 +835,7 @@ pub(super) fn take(
     };
     let replay = from.max(base);
     let resume = Resume {
-        pid: if far.is_some() { 0 } else { child_pid },
+        pid: child_pid,
         replay,
         offsets,
         gate: ReplayGate::until(head),

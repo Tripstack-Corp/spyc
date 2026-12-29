@@ -61,7 +61,7 @@ fn a_quit_ends_the_wait_for_a_spyc_jar_that_never_answers() {
 fn a_second_ctrl_d_ends_the_wait_for_a_spyc_jar_that_never_answers() {
     let dirs = dirs();
     // No tab: one still starting is another reason to stay.
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let mut left = Leftovers(Vec::new());
     let (mut spyc, _) = beside_a_silent_spyc_jar(&dirs, &mut left);
     spyc.eventually("spyc draws", || spyc.shows("<Empty>"));

@@ -444,9 +444,8 @@ pub(super) struct Runtime {
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
-    /// The branch and worktree of each agent on the board in view, landed with
-    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
-    pub(super) board_places: super::agent_board::places::Places,
+    /// What the agent board and the remote hosts have learnt off the loop.
+    pub(super) pickers: Pickers,
     /// What each scope claim covers and where each open column is
     /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
     /// `apply_claim_looks`.
@@ -539,9 +538,6 @@ pub(super) struct Runtime {
     /// The place every tab's jar starts in: this user's when `None`, a
     /// test's own otherwise.
     pub(super) jar_place: Option<crate::pane::jar::Place>,
-    /// Whether this session runs tabs without jars, there being no usable
-    /// one, and the tabs waiting on the user's answer (`app::jarless`).
-    pub(super) jarless: super::jarless::Jarless,
     /// The newest of each kind of request only the newest of which counts.
     pub(super) latest: Latest,
     /// The watcher's events a worker judges by the exclude files, and those
@@ -621,6 +617,15 @@ impl TabAgent {
     }
 }
 
+/// What two pickers have learnt off the loop.
+#[derive(Default)]
+pub(super) struct Pickers {
+    /// What the agent board looks up off the loop, and the boards on disk.
+    pub(super) boards: super::agent_board::Boards,
+    /// What the remote hosts' picker knows (`Space h`).
+    pub(super) hosts: super::remote_hosts::Known,
+}
+
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
     /// `git_worker` / `mcp_cmd_rx` are the one real
@@ -683,7 +688,7 @@ impl Runtime {
             git_looks: Landing::default(),
             cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
-            board_places: super::agent_board::places::Places::default(),
+            pickers: Pickers::default(),
             claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
@@ -711,7 +716,6 @@ impl Runtime {
             released: false,
             release_on_quit: None,
             jar_place: None,
-            jarless: super::jarless::Jarless::default(),
             latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
             shell_looks: super::shell_agents::Looks::default(),
@@ -763,8 +767,6 @@ impl Runtime {
     /// `pane` is a tab's, whose earlier ids are `ids` (#2541): a stand-in too,
     /// even one that refused the start. What changed is saved without delay.
     pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
-        #[cfg(test)]
-        super::harness_tests::jarless_guard::check_tab(pane);
         pane.host.forget.replacing(ids);
         self.autosave.start_landed = true;
     }
@@ -798,6 +800,11 @@ impl Runtime {
         self.projects
             .iter_mut()
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
+    }
+
+    /// Whether a project has a `:remote connect` of `host` under way.
+    pub(super) fn connects_to(&self, host: &str) -> bool {
+        (self.projects.values()).any(|project| project.remote_connecting.contains(host))
     }
 
     /// Every open project's runtime, by project.

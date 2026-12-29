@@ -117,7 +117,7 @@ fn a_shell_tabs_long_command_is_its_foreground_and_the_shell_what_started() {
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        app.open_tab_outside_a_jar("sh", &dir);
         let shell = tabs(&mut app)
             .active()
             .process_id()

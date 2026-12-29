@@ -119,17 +119,18 @@ impl OwnJar {
     /// client didn't is taken for the terminal spyc started in. The line that
     /// `spyc attach` left to show on it, if any, and that client's pid.
     pub fn follow_terminal(&self) -> Option<(i32, String)> {
-        let client = super::place::describe(&self.socket)
-            .ok()
-            .and_then(|fields| {
-                let (_, pid) = fields.iter().find(|(k, _)| k == "owner_pid")?;
-                pid.parse::<i32>().ok()
-            });
-        let (named, line) = client
-            .and_then(|pid| terminal_file::terminal_named(&self.socket, pid))
-            .unzip();
+        let client = self.client();
+        let said = client.and_then(|pid| terminal_file::said_by(&self.socket, pid));
+        let (named, line) = said.map(|said| (said.named, said.line)).unzip();
         crate::terminal::named::attached(named);
         client.zip(line.flatten())
+    }
+
+    /// The pid of the client attached now.
+    fn client(&self) -> Option<i32> {
+        let fields = super::place::describe(&self.socket).ok()?;
+        let (_, pid) = fields.iter().find(|(k, _)| k == "owner_pid")?;
+        pid.parse().ok()
     }
 
     /// Why the terminal attached last left, as the jar recorded it. `None`
@@ -208,7 +209,10 @@ impl OwnJar {
                             // `jar-client-rule`): no terminal is reached through it.
                             if let Some(met) = spyc_jar::client::met_in(&e) {
                                 attached.store(false, Ordering::SeqCst);
-                                eprintln!("spyc: own jar {}: {met}", socket.display());
+                                crate::stderr_capture::say(format_args!(
+                                    "spyc: own jar {}: {met}",
+                                    socket.display()
+                                ));
                                 wake();
                             }
                             return;
@@ -275,8 +279,8 @@ use named::{ended_by, locks_named};
 use own_link::link;
 pub use own_link::link_own;
 use stop::{end_own, stop_own, stop_running};
-pub use terminal_file::name_terminal;
 pub(super) use terminal_file::sweep_terminals;
+pub use terminal_file::{Said, name_terminal};
 
 /// The socket of session `name`'s own jar in `sessions`, when one can be
 /// bound there: a session whose socket is longer can't start its jar.

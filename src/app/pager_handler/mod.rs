@@ -164,6 +164,9 @@ impl App {
         if let Some(r) = self.handle_pager_project_pick(key, viewport) {
             return r;
         }
+        if let Some(r) = self.handle_pager_remote_hosts(key, viewport) {
+            return r;
+        }
         if let Some(r) = self.handle_pager_agent_board(key, viewport) {
             return r;
         }
@@ -451,8 +454,6 @@ impl App {
                 shell: None,
                 ssh_agent: None,
                 jar: None,
-                record: None,
-                record_process: None,
                 earlier: crate::pane::earlier::Earlier::None,
                 forget: crate::pane::earlier::Forget::default(),
             },

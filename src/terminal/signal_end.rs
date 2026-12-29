@@ -154,11 +154,60 @@ fn put_the_settings_back() {
     }
 }
 
+/// The most entries a signal takes off one stack.
+const MOST: usize = 9;
+
+/// What gives a `spyc attach`'s terminal back, for its handler: spyc's restore apart
+/// from what takes an entry off a stack, of which it writes as many as its session's
+/// spyc has there ([`spyc_jar::attach::left`]). One more would be the shell's.
+struct ClientRestore {
+    /// Up to the alternate screen's end, and after it.
+    parts: [String; 2],
+    /// [`MOST`] pops of the keyboard's stack, and of the title's.
+    pops: [String; 2],
+}
+
+static CLIENT_RESTORE: std::sync::OnceLock<ClientRestore> = std::sync::OnceLock::new();
+
+const POP_KEYBOARD: &str = "\x1b[<1u";
+const LEAVE: &str = "\x1b[?1049l";
+
+/// Have the handler give the terminal back as a `spyc attach`'s: `restore`, which ends
+/// with `pop_title`.
+pub(super) fn restore_as_client(restore: &str, pop_title: &str) {
+    let (first, rest) = restore
+        .split_once(&format!("{POP_KEYBOARD}{LEAVE}"))
+        .expect("the restore pops the keyboard's entry and leaves the screen");
+    let rest = rest
+        .strip_suffix(pop_title)
+        .expect("the restore pops the title last");
+    let _ = CLIENT_RESTORE.set(ClientRestore {
+        parts: [first, rest].map(String::from),
+        pops: [POP_KEYBOARD, pop_title].map(|pop| pop.repeat(MOST)),
+    });
+}
+
+impl ClientRestore {
+    fn words(&self, left: spyc_jar::attach::Left) -> [&str; 6] {
+        let [first, rest] = &self.parts;
+        let [keyboard, title] = &self.pops;
+        let many = |pops: &'_ str, many: u8| pops.len() / MOST * usize::from(many).min(MOST);
+        [
+            first,
+            &keyboard[..many(keyboard, left.keyboard)],
+            LEAVE,
+            &keyboard[..many(keyboard, left.keyboard_below)],
+            rest,
+            &title[..many(title, left.title)],
+        ]
+    }
+}
+
 /// What the terminal is still to be sent: what gives it back, and for a `spyc attach`
 /// ended by SIGTERM why.
-struct LastWords([&'static [u8]; 2]);
+struct LastWords<const N: usize>([&'static [u8]; N]);
 
-impl LastWords {
+impl LastWords<7> {
     /// Nothing for a signal that comes before the terminal is taken.
     fn of(sig: libc::c_int) -> Self {
         let in_tmux = super::RESTORE_IN_TMUX.load(Ordering::SeqCst);
@@ -166,9 +215,16 @@ impl LastWords {
         let said = super::TERMINATED_SAYS
             .get()
             .filter(|_| sig == libc::SIGTERM);
-        Self([restore, said].map(|text| text.map_or(&[][..], |text| text.as_bytes())))
+        let said = said.map_or("", String::as_str);
+        let [first, keyboard, leave, below, rest, titles] = CLIENT_RESTORE.get().map_or_else(
+            || [restore.map_or("", String::as_str), "", "", "", "", ""],
+            |client| client.words(spyc_jar::attach::left()),
+        );
+        Self([first, keyboard, leave, below, rest, titles, said].map(str::as_bytes))
     }
+}
 
+impl<const N: usize> LastWords<N> {
     /// Write on from where the last write ended, until the terminal has no room: whether
     /// that was all of it, or no one is there to take it.
     fn said(&mut self) -> bool {

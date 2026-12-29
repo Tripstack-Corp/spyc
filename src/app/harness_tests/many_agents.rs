@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use super::jar_start::short_dir;
 use super::project_tabs::{agent_tab_in, report_at};
 use super::*;
+use crate::pane::jar::test_dir::TestDir;
 use crate::pane::{AgentActivity, TabInfo};
 
 /// The name the builder gives the session.
@@ -22,7 +23,7 @@ pub(super) const SESSION: &str = "SAFFRON_CUMIN";
 pub(super) struct Many {
     pub(super) app: App,
     pub(super) ids: Vec<state::ProjectId>,
-    homes: Vec<PathBuf>,
+    pub(super) homes: Vec<PathBuf>,
     /// When the first agent's tab opened.
     start: Option<Instant>,
     /// The latest report's time, which the next may not come before.
@@ -30,6 +31,32 @@ pub(super) struct Many {
 }
 
 impl Many {
+    /// `homes` open as projects in that order, the user in the one at `in_view`,
+    /// with stand-in jars in `jars`.
+    fn over(homes: Vec<PathBuf>, in_view: usize, jars: &TestDir) -> Self {
+        let mut app = App::test_app_in_jars(homes[0].clone(), jars);
+        let first = app.state.active;
+        app.ready_test_project(first, &homes[0]);
+        let mut ids = vec![first];
+        ids.extend(homes[1..].iter().map(|home| app.add_test_project(home)));
+        app.make_active(ids[in_view]);
+        app.state.session_name = Some(SESSION.to_string());
+        Self {
+            app,
+            ids,
+            homes,
+            start: None,
+            latest: Duration::ZERO,
+        }
+    }
+
+    /// Another spyc on the same projects, with the same state directory and
+    /// jars of its own.
+    pub(super) fn beside(&self) -> (Self, TestDir) {
+        let jars = short_dir();
+        (Self::over(self.homes.clone(), 0, &jars), jars)
+    }
+
     /// Give project `i` an agent tab, and return its tab index.
     pub(super) fn agent(&mut self, i: usize) -> usize {
         self.opened(i).0
@@ -133,20 +160,7 @@ pub(super) fn with_projects(names: &[&str], in_view: usize, test: impl FnOnce(&m
     }
     crate::state::with_state_root(&state_dir, || {
         crate::config::with_home_root(&rc_home, || {
-            let mut app = App::test_app_in_jars(homes[0].clone(), &tmp);
-            let first = app.state.active;
-            app.ready_test_project(first, &homes[0]);
-            let mut ids = vec![first];
-            ids.extend(homes[1..].iter().map(|home| app.add_test_project(home)));
-            app.make_active(ids[in_view]);
-            app.state.session_name = Some(SESSION.to_string());
-            test(&mut Many {
-                app,
-                ids,
-                homes,
-                start: None,
-                latest: Duration::ZERO,
-            });
+            test(&mut Many::over(homes, in_view, &tmp));
         });
     });
 }

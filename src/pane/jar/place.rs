@@ -101,6 +101,10 @@ pub(super) fn this_users_dirs() -> Vec<PathBuf> {
     )
 }
 
+/// What to do about a directory for jars' sockets that can't be used.
+pub(super) const INSTEAD: &str = "Mend that, or set $XDG_RUNTIME_DIR to a directory of yours, or \
+                                  $TMPDIR where that isn't set, and start spyc again";
+
 impl Place {
     /// This user's: the jar beside the running spyc, sockets in the runtime
     /// directory, tokens in spyc's state directory.
@@ -112,12 +116,12 @@ impl Place {
     /// while `wait_on` says so; an error once it doesn't.
     pub fn for_this_user_while(wait_on: impl FnMut() -> bool) -> anyhow::Result<Self> {
         let dirs = this_users_dirs();
-        start_store()?;
-        let ready = super::store::binary_while(wait_on)
+        let ready = super::store::ask(start_store, wait_on)?
             .context("stopped waiting for spyc-jar to start; nothing was started")?;
         let binary = match ready {
             super::store::Binary::Entry(e) | super::store::Binary::Beside(e, _) => e,
             super::store::Binary::None(why) => return Err(super::NoUsableJar(why).into()),
+            super::store::Binary::Short(why) => return Err(super::not_started::short(&why)),
         };
         let tokens = tokens_dir()?;
         Ok(Self {
@@ -181,16 +185,16 @@ impl Place {
     }
 
     /// Make the socket directories this user's alone, or say why they can't
-    /// be trusted.
+    /// be made or trusted, and what to do.
     pub fn prepare(&self) -> anyhow::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         for dir in &self.dirs {
             match std::fs::DirBuilder::new().mode(0o700).create(dir) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
+                Err(e) => anyhow::bail!("{} can't be made: {e}. {INSTEAD}", dir.display()),
             }
-            private_dir(dir)?;
+            private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
         }
         Ok(())
     }
@@ -228,7 +232,7 @@ pub const HOLD: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Start this user's jar binary store (`super::store`), once a session:
 /// at spyc's start when jars are on, so the first jar needn't wait.
-pub fn start_store() -> anyhow::Result<()> {
+pub fn start_store() -> anyhow::Result<bool> {
     let source = std::env::current_exe()
         .context("where spyc runs from")?
         .with_file_name("spyc-jar");

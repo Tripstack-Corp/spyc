@@ -28,7 +28,7 @@ them all at once, and `init.lua` too. A few settings wait until they are next ne
 
 - startup tabs, for the next start or the next project you open;
 - `color_depth`, for the next start;
-- `jars`, `codex_daemon` and `new_tab_cwd`, for the next tab.
+- `codex_daemon` and `new_tab_cwd`, for the next tab.
 
 ## Where settings live
 
@@ -67,12 +67,12 @@ alone, which are `~/.spycrc.toml` and those in `~/.config/spyc/projects/`:
   [actions](docs/config/keymap.md#action-names) that type into the pane;
 - [`[prompts]`](#prompt-templates--prompts), the text you have typed to your agent;
 - [`[clipboard] command`](#clipboard), which runs each time you copy;
-- `jars`, `agent_hud`, `[remote.hosts]` and a startup tab's `host`;
+- `agent_hud`, `[remote.hosts]` and a startup tab's `host`;
 - [`blocked_detail = true`](docs/config/notifications.md#what-the-tool-acts-on-blocked_detail)
   under `[notify]`, which puts more of what an agent does in a notification;
 - a [scan pattern](#quick-select-patterns--scanpatterns)'s `url`, unless it is a web page.
 
-spyc warns you when it leaves one out, but not for a key, `agent_hud` or `jars`.
+spyc warns you when it leaves one out, but not for a key or `agent_hud`.
 
 A repo's [startup tabs](#startup-tabs--pane-tabs) would run with no key pressed. So they open
 only once you approve that list. The rest of a repo's file counts, such as its colours, its
@@ -133,8 +133,6 @@ ctrl_w_prefix = true           # `^w` works as `^a` does, and `^w ^w` sends one 
 agent_hud = "full"             # the strip below an agent: "full", "compact" or "off". With no such line,
                                # "full" where there is room
 agent_hud_resets = "clock"     # when a plan limit resets: "clock" (3:40pm) or "countdown" (2h05m)
-jars = true                    # programs run on if spyc crashes or detaches; false: they end with spyc
-                               # (false is deprecated: 3.1 removes it)
 
 [yank]
 include_pager_title = true     # what you copy in the pager starts with a line that says where it is from

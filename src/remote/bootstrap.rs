@@ -36,6 +36,7 @@ use std::sync::{Mutex, PoisonError};
 use crate::pane::jar::{far_name, place};
 
 use super::ssh::{Hosts, Master, Ran, Ssh};
+use super::standing::Connecting;
 use super::{Failure, Source, Target};
 
 /// This build's binaries for a target, and the build its `spyc-jar` says
@@ -95,6 +96,8 @@ pub struct Ready {
     pub jar: String,
     /// The SHA-256 `jar` must have to be run.
     pub jar_sha256: String,
+    /// The SHA-256 of the `spyc` beside it.
+    pub spyc_sha256: String,
     pub sockets: String,
     /// The far user's home, as its `$HOME` says it: empty when unset, and,
     /// as no script names it, no [`word`].
@@ -111,6 +114,32 @@ pub struct Ready {
 /// the push when its store lacks this build. `sources` says where this
 /// build's binaries for a target are.
 pub fn connect(
+    hosts: &Hosts,
+    ssh: &Ssh,
+    name: &str,
+    alias: &str,
+    sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
+) -> Result<Ready, Failure> {
+    let mut noted = Connecting::new(hosts, name);
+    let went = loop {
+        let cuts = hosts.cuts(name);
+        let went = connect_noted(hosts, ssh, name, alias, sources);
+        // Whatever a disconnect cut short says no more of the host.
+        if hosts.is_cut_off(name) {
+            break Err(Failure::CutOff);
+        }
+        // The user has asked for the host again since that disconnect, and was told
+        // that this connect is under way.
+        let cut_short = hosts.cuts(name) != cuts || matches!(went, Err(Failure::CutOff));
+        if went.is_ok() || !cut_short {
+            break went;
+        }
+    };
+    noted.failed = went.as_ref().err().cloned();
+    went
+}
+
+fn connect_noted(
     hosts: &Hosts,
     ssh: &Ssh,
     name: &str,
@@ -166,6 +195,7 @@ fn ready_host(
         entry: entry.clone(),
         jar: jar.clone(),
         jar_sha256: wanted.jar_sha256.clone(),
+        spyc_sha256: wanted.spyc_sha256.clone(),
         sockets: far.sockets.clone(),
         home: far.home.clone(),
         here: far.here.clone(),

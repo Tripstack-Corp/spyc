@@ -9,7 +9,7 @@ use super::*;
 
 /// The session's record, with a project more whose directory is away: a restore
 /// of the session leaves that one in the record.
-fn with_a_project_away(world: &World, name: &str) {
+pub fn with_a_project_away(world: &World, name: &str) {
     let mut saved = record(world, name);
     let mut away = saved["projects"][0].clone();
     away["id"] = "01a2b32c-0000-7000-8000-000000000001".into();
@@ -36,7 +36,7 @@ enum Then {
 fn restored_again_as_the_first_waits(then: Then) {
     let _turn = Turn::take();
     let world = world_pausing_at("none-such");
-    let home = home_running(&world, STUBBORN, true);
+    let home = home_running(&world, STUBBORN);
     let (mut a, go, name) = waiting_with(&world, &home, 1, &[], gated);
     crash(&mut a);
     with_a_project_away(&world, &name);
@@ -109,7 +109,7 @@ fn chk2_a_restarted_tab_restored_in_part_runs_once() {
     let _turn = Turn::take();
     let by = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let world = world_pausing_at("autosave");
-    let mut a = one_tab_in(&world, &home_running(&world, STUBBORN, true));
+    let mut a = one_tab_in(&world, &home_running(&world, STUBBORN));
     saved_as(&world, "running", &a);
     let name = session_name(&world);
     let save = fifo(&world, "autosave");

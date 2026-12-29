@@ -151,6 +151,7 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `project_list` | list the open projects, to go to one (`Space j`) |
 | `project_attention` | go to the agent that needs you, in any project (`Space !`, `^a !`) |
 | `agent_board` | list every agent in every open project, and why each needs you (`Space b`) |
+| `remote_hosts` | list the remote hosts, this project's first (`Space h`) |
 | `project_last` | go to the project you were in last (`Space Space`) |
 | `project_next` | go to the next open project; after the last comes the first (`Space ]`) |
 | `project_prev` | go to the previous open project; before the first comes the last (`Space [`) |
