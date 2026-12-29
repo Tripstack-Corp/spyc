@@ -332,6 +332,10 @@ impl App {
             && view.title == title
             && agents.iter().eq(view.lines.iter().take(agents.len()))
         {
+            // Kept all the same: it knows until when its rows are right.
+            if let Some(view) = self.view.project_mut().pager.as_mut() {
+                view.agent_board = Some(board);
+            }
             return false;
         }
         let lines = board.with_threads(agents);

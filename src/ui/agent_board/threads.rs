@@ -93,8 +93,9 @@ pub struct MadeFor {
     pub heading: Color,
 }
 
-/// The threads of a board, at least one, and the lines they draw.
-#[derive(Debug, PartialEq, Eq)]
+/// The threads of a board, at least one, and the lines they draw. Two are equal
+/// that show the same.
+#[derive(Debug)]
 pub struct Threads {
     pub made_for: MadeFor,
     /// The seconds since 1970 from which, and before which, the ages are right.
@@ -104,6 +105,14 @@ pub struct Threads {
     /// A heading, then a line for each row.
     lines: Vec<Line<'static>>,
 }
+
+impl PartialEq for Threads {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.rows, &self.lines) == (&other.rows, &other.lines)
+    }
+}
+
+impl Eq for Threads {}
 
 impl Threads {
     /// The rows of `threads` as they are at `now`, in seconds since 1970.
