@@ -313,6 +313,22 @@ impl App {
                 && jar::held(pane.jar_socket(), pane.host.jar_facts().process).is_some()
     }
 
+    /// Whether a restart of the tab at `idx` is refused, saying why, as spyc
+    /// can't keep a token for the start in its place: the program that its jar
+    /// holds would end for nothing. The start's worker looks again before it ends
+    /// it, but a tab handed to a start is no longer as it was.
+    pub(in crate::app) fn has_no_room_to_restart(&mut self, idx: usize) -> bool {
+        if self.held_jar_of(idx).is_none() {
+            return false;
+        }
+        let Err(e) = jar::takes_a_token(self.runtime.jar_place.as_ref()) else {
+            return false;
+        };
+        self.state
+            .flash_error(format!("restart: the program runs on: {e:#}"));
+        true
+    }
+
     /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
     /// jar may still hold its program, and nothing of it runs here.
     pub(in crate::app) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {
