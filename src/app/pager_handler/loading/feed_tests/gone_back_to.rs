@@ -128,26 +128,115 @@ fn keys_at_once_after_going_back_act_from_the_old_place() {
             draw(app);
             keys(app, typed);
             wait_for(app);
-            let state = |app: &App| {
-                let view = pager(app);
-                let ends = view.visual.map(|v| (v.anchor, v.cursor));
-                (place(app), ends, view.current_match_line())
-            };
-            let early = state(app);
-            // What the file at rest gives.
-            keys(app, "\u{1b}");
-            if app.view.project().pager.is_none() {
-                app.dispatch_command("bprev");
-                wait_for(app);
-            }
-            let view = app.view.project_mut().pager.as_mut().unwrap();
-            view.cancel_search();
-            keys(app, ":15000\n");
-            assert_eq!(place(app), (14_999, 0));
-            keys(app, typed);
-            assert_eq!(early, state(app), "{typed:?}");
+            assert_as_at_rest(app, typed);
         });
     }
+}
+
+/// That `typed`, pressed early, has left the view where it leaves one at rest.
+#[track_caller]
+fn assert_as_at_rest(app: &mut App, typed: &str) {
+    let state = |app: &App| {
+        let view = pager(app);
+        let ends = view.visual.map(|v| (v.anchor, v.cursor));
+        (place(app), ends, view.current_match_line())
+    };
+    let early = state(app);
+    // What the file at rest gives.
+    keys(app, "\u{1b}");
+    if app.view.project().pager.is_none() {
+        app.dispatch_command("bprev");
+        wait_for(app);
+    }
+    let view = app.view.project_mut().pager.as_mut().unwrap();
+    view.cancel_search();
+    keys(app, ":15000\n");
+    assert_eq!(place(app), (14_999, 0));
+    keys(app, typed);
+    assert_eq!(early, state(app), "{typed:?}, early and at rest");
+}
+
+/// The file a view goes back to, read `part` bytes at a time and handed over a
+/// piece at a time in place of what its worker reads.
+fn by_the_piece(app: &mut App, path: &Path, part: usize) -> Feed {
+    let request = request(path, BIG);
+    let mut pieces = VecDeque::from([Piece::Found(look_again(path).unwrap())]);
+    let wanted = Arc::new(());
+    load(&request, part, &Arc::downgrade(&wanted), &mut |piece| {
+        pieces.push_back(piece);
+        true
+    })
+    .unwrap();
+    pieces.push_back(Piece::Done);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.runtime.project_mut().file_loads[0].pieces = rx;
+    let whole = load_whole(&request).unwrap();
+    Feed { tx, pieces, whole }
+}
+
+/// They do so too when the loop has the line they act from before it has the
+/// rest, and when it has every line but not the word that it is the last.
+#[test]
+fn keys_at_once_after_going_back_act_alike_however_the_file_comes_in() {
+    let pages = " ".repeat(50);
+    let mut differ = Vec::new();
+    for part in [64 * 1024, NEXT] {
+        for typed in [
+            "j",
+            "Gk",
+            "Gkk",
+            "VVjj",
+            "VVGk",
+            ":19000\nk",
+            "/00019000\nk",
+            "?line\nn",
+            &pages,
+        ] {
+            let ran = std::panic::catch_unwind(|| {
+                with_one_let_go(|app, path| {
+                    app.dispatch_command("bprev");
+                    let mut feed = by_the_piece(app, path, part);
+                    draw(app);
+                    keys(app, typed);
+                    while feed.next(app) {
+                        app.take_due_copy();
+                    }
+                    assert_as_at_rest(app, typed);
+                });
+            });
+            if ran.is_err() {
+                differ.push((part, typed));
+            }
+        }
+    }
+    assert!(differ.is_empty(), "in parts of, and typed: {differ:?}");
+}
+
+/// `j` needs no more than the lines about it, so it waits for no others. `G`
+/// waits for the last one, what is pressed after it waits with it, and `Esc`
+/// still closes the view.
+#[test]
+fn a_key_waits_for_the_rest_only_if_it_needs_it() {
+    with_one_let_go(|app, path| {
+        app.dispatch_command("bprev");
+        let mut feed = by_the_piece(app, path, 64 * 1024);
+        draw(app);
+        keys(app, "jG");
+        while place(app) == (0, 0) {
+            assert!(feed.next(app), "premise: its line comes");
+            app.take_due_copy();
+        }
+        assert!(pager(app).more_below(), "premise: more is to come");
+        keys(app, "k");
+        assert_eq!(place(app), (15_000, 0), "`j` alone acted");
+        let said = flash(app);
+        assert!(said.starts_with("the keys wait"), "{said:?}");
+        keys(app, "\u{1b}");
+        assert!(
+            app.view.project().pager.is_none(),
+            "`Esc` waits for nothing"
+        );
+    });
 }
 
 /// So is what they select copied, once.
