@@ -169,20 +169,22 @@ fn a_disk_that_never_answers_holds_one_count() {
     });
 }
 
-/// With as many counts out as may be, the question about another folder says
-/// that its files aren't counted. One that stopped on a panic gives up its
-/// place.
+/// A disk that doesn't answer keeps no other disk's files from being counted.
+/// A count that stopped on a panic gives up its place, and a question it was
+/// for says that its files aren't counted.
 #[test]
-fn a_question_past_the_most_counts_says_that_it_counts_nothing() {
+fn a_question_about_another_disk_is_counted_while_one_does_not_answer() {
     in_a_folder(|app, dir| {
-        let folders: Vec<_> = (0..33).map(|n| dir.join(format!("{n:02}"))).collect();
+        let folders = ["dead", "here"].map(|name| dir.join(name));
         for folder in &folders {
             std::fs::create_dir(folder).unwrap();
         }
-        let _held: Vec<_> = (folders.iter())
-            .map(|folder| crate::app::state::removal::held::hold(folder))
-            .collect();
+        let held = crate::app::state::removal::held::hold(&folders[0]);
         app.state.refresh_listing();
+        // As if each were a mount.
+        for (disk, entry) in (1..).zip(&mut app.state.cur_mut().listing.entries) {
+            entry.disk = Some(disk);
+        }
         let ask = |app: &mut App, row: usize| {
             app.state.cur_mut().cursor.index = row;
             let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
@@ -190,23 +192,26 @@ fn a_question_past_the_most_counts_says_that_it_counts_nothing() {
                 panic!("nothing counts it");
             };
             app.spawn_graveyard_op(count);
-            let said = says(app);
-            app.handle_key(key('n')).unwrap();
-            said
         };
-        for row in 0..32 {
-            let said = ask(app, row);
-            assert!(said.contains("counting its files…"), "{row}: {said}");
+        ask(app, 0);
+        app.handle_key(key('n')).unwrap();
+        ask(app, 1);
+        let mut patience = crate::patience::Patience::new("the count on the disk that answers");
+        while !says(app).contains("0 file(s)") {
+            patience.tick(|| says(app));
+            app.apply_graveyard_outcomes();
+            std::thread::sleep(Duration::from_millis(5));
         }
-        let said = ask(app, 32);
-        assert!(said.contains("its files not counted"), "{said}");
+        app.handle_key(key('n')).unwrap();
+        ask(app, 0);
+        let up = app.state.removal_up().unwrap();
         app.file_graveyard_outcome(GraveyardOutcome::Counted {
-            ask: 1,
+            ask: up,
             removal: None,
         });
-        assert!(!app.apply_graveyard_outcomes(), "its question has closed");
-        let said = ask(app, 32);
-        assert!(said.contains("counting its files…"), "{said}");
+        assert!(app.apply_graveyard_outcomes());
+        assert!(says(app).contains("its files not counted"), "{}", says(app));
+        drop(held);
     });
 }
 
