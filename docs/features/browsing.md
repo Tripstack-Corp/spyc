@@ -746,8 +746,10 @@ on the folder you are in, and after a moment the prompt row says `opening`.
   keys are dropped. A file reached by a link then stays closed, so no editor takes the
   keyboard from you.
 - **If one of those keys removes files** or brings some back, those after it wait until
-  that is done, so `j` starts from the rows that are left. The prompt row says so, and
-  `Esc` drops what waits. It doesn't stop the removal.
+  that is done, so `j` starts from the rows that are left. The prompt row says so for as
+  long as it takes, and `Esc` drops what waits. So does going to the pane, the other column
+  or another project, which take your keys at once, and moving the cursor with the mouse.
+  None of these stops the removal.
 - **`Esc`** gives up and stays where you are. It drops the keys you typed since. If
   you [started spyc with commands](shell.md#command-line), and one of them
   asked for the folder, those after it are dropped too.
