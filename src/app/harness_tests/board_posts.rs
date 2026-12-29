@@ -19,7 +19,10 @@ const TOOL: &str = "post_to_board";
 
 /// Serve what `client` asks over one connection as the loop does. Returns
 /// whether a post asked for a frame, too.
-fn wire<T: Send>(app: &mut App, client: impl FnOnce(&mut Conn) -> T + Send) -> (T, bool) {
+pub(super) fn wire<T: Send>(
+    app: &mut App,
+    client: impl FnOnce(&mut Conn) -> T + Send,
+) -> (T, bool) {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut conn = Conn::open(app.view.project().context_path.clone(), tx);
     let mut ctx = RunCtx::for_test();
@@ -38,12 +41,12 @@ fn wire<T: Send>(app: &mut App, client: impl FnOnce(&mut Conn) -> T + Send) -> (
     (answer, draws)
 }
 
-fn pane_id(t: &mut Many, i: usize, tab: usize) -> String {
+pub(super) fn pane_id(t: &mut Many, i: usize, tab: usize) -> String {
     t.edit(i, tab, |info| info.id.clone())
 }
 
 /// The whole reply to `args` posted over a connection naming `pane`.
-fn reply_to(app: &mut App, pane: Option<&str>, args: Value) -> Value {
+pub(super) fn reply_to(app: &mut App, pane: Option<&str>, args: Value) -> Value {
     let pane = pane.map(str::to_owned);
     let ask = move |c: &mut Conn| {
         c.initialize(pane.as_deref());
@@ -52,13 +55,13 @@ fn reply_to(app: &mut App, pane: Option<&str>, args: Value) -> Value {
     wire(app, ask).0
 }
 
-fn said(reply: &Value) -> String {
+pub(super) fn said(reply: &Value) -> String {
     let text = reply["result"]["content"][0]["text"].as_str();
     text.unwrap_or_else(|| panic!("{reply}")).to_owned()
 }
 
 /// Why `args` were refused.
-fn refusal(app: &mut App, pane: Option<&str>, args: Value) -> String {
+pub(super) fn refusal(app: &mut App, pane: Option<&str>, args: Value) -> String {
     let reply = reply_to(app, pane, args);
     assert_eq!(reply["result"]["isError"], json!(true), "served: {reply}");
     said(&reply)
