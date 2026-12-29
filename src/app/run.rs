@@ -11,6 +11,8 @@ mod frame_tests;
 mod input;
 mod pace;
 mod perf;
+#[cfg(test)]
+mod preview_tests;
 
 use crate::spyc_debug;
 
