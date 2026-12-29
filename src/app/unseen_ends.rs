@@ -257,6 +257,20 @@ impl App {
     pub(super) fn unseen_everywhere(&mut self) -> Option<String> {
         said_of(self.runtime.every_tab_set_mut().map(|(_, tabs)| tabs))
     }
+
+    /// The tabs that run with no jar on this machine, on a host or outside a jar:
+    /// `spyc shutdown` lists tabs by their jars here, and `:q` only counts these.
+    pub(super) fn running_without_a_jar_here(&mut self) -> Vec<String> {
+        (self.runtime.every_tab_set_mut())
+            .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
+            .filter(|tab| tab.info.far.is_some() || !tab.pane.jarred())
+            .filter_map(|tab| {
+                let runs = !tab.pane.is_closed() && tab.out_of_reach_on().is_none();
+                let label = tab.info.shown_label();
+                runs.then(|| format!("the tab {label} is running, and this ends it"))
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

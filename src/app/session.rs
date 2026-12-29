@@ -616,10 +616,17 @@ impl App {
     }
 
     /// What isn't finished and ends with spyc, for `spyc shutdown`'s question, in
-    /// the words of a quit's.
-    pub(super) fn unfinished(&self) -> Vec<String> {
-        let what = [self.still_open(), self.work_cut_short()];
-        what.into_iter().flatten().collect()
+    /// the words of a quit's, and the tabs whose jars that can't find.
+    pub(super) fn unfinished(&mut self) -> Vec<String> {
+        let what = [
+            self.still_open(),
+            self.work_cut_short(),
+            self.unseen_everywhere(),
+            self.held_everywhere(),
+        ];
+        let mut what: Vec<String> = what.into_iter().flatten().collect();
+        what.extend(self.running_without_a_jar_here());
+        what
     }
 
     /// `Q` and `ZZ`: the first press arms a 2-second window and flashes what

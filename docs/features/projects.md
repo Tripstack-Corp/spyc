@@ -1186,8 +1186,10 @@ If there are several, it asks which, and lists those open in another terminal to
   be lost, then asks. Only a yes ends the session. An archive that changed after the
   question is kept ([Archives](archives.md)).
 - It also names a copy, a move, other work on files or a Lua script that is still
-  running, which it cuts short, and an editor that is open over the file list. If the
-  session's spyc is older and can't tell, the question says so.
+  running, which it cuts short, and an editor that is open over the file list. So are a
+  tab on another host, a program that may still run after its tab closed and lines you
+  pasted that still wait. If the session's spyc is older and can't tell, the question says
+  so.
 - With `-y` it doesn't ask. It still names the work it cuts short, and says afterwards
   which changes it dropped. With several sessions, give the name too, or it still asks
   which.
