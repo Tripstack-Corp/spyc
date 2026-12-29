@@ -97,8 +97,8 @@ In a handover (`session_restore/unsent.rs`) a tab saved `ended`, or saved
 `running` or `told_to_end` with its jar and its program gone since, comes back on a stand-in,
 `[exit unknown]`. One whose jar is there is only ever taken back
 (`Record::TakingBack`), since its program may end before the jar is asked: a
-restore after a quit starts again what a signal ended (`quit_ended.rs`), and no
-quit sent this one. A jar that still holds an ended program tells its exit and
+restore after a quit starts again what the quit's signal ended (`quit_ended.rs`),
+and no quit sent this one. A jar that still holds an ended program tells its exit and
 shows its last screen; the save has neither, so a tab saved ended shows none. A
 tab caught as it started, a `^a R` still ending the program before it included,
 comes back as after a quit: the person asked for that start. One only being

@@ -475,9 +475,11 @@ fn a_remote_tab_quit_and_restored_starts_again_on_its_host() {
     scene.run(|scene| {
         let mut app = scene.app();
         let first = scene.tab(&mut app);
-        let (manifest, _) = saved(&mut app);
+        let (mut manifest, _) = saved(&mut app);
         app.run_teardown();
         assert!(!alive(first), "the quit left the program running");
+        // As the quit's own save has it, once it has told the program (#2788).
+        manifest.projects[0].tabs[0].program_state = SavedProgramState::ToldToEnd;
         drop(app);
 
         let mut app = scene.app();

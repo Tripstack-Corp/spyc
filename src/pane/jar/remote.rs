@@ -100,6 +100,8 @@ pub struct FarJar {
     /// Its jar was heard, or a save says its program ran: a host with no
     /// record of it has lost it, not never had it.
     heard: bool,
+    /// A quit told its program to end, says the save it comes from.
+    told: bool,
     /// Why its host couldn't say that it has gone.
     pub doubt: Option<Doubt>,
     /// The doubt `^a R` last asked the user about, for a yes to answer that one
@@ -172,7 +174,7 @@ impl FarTab {
     /// The tab `id` a saved session records as `saved`, in the far directory
     /// `cwd`, its program `ran` so.
     pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path, ran: SavedProgramState) -> Self {
-        use SavedProgramState::{Running, ToldToEnd};
+        use SavedProgramState::{Running, StartingTold, ToldToEnd};
         let tab = Self::new(id, &saved.host, cwd.to_str());
         *tab.lock() = FarJar {
             socket: saved.socket.clone(),
@@ -180,6 +182,7 @@ impl FarTab {
             gone: ran == SavedProgramState::Ended,
             asked: true,
             heard: matches!(ran, Running | ToldToEnd) || !saved.instance.is_empty(),
+            told: matches!(ran, ToldToEnd | StartingTold),
             ..FarJar::default()
         };
         tab
@@ -801,6 +804,7 @@ impl Reached<'_> {
                 Err(e) => return self.not_taken(&e, &forward),
             };
         if matches!(self.start.reason, Why::Restored | Why::OnlyBack)
+            && jar.told
             && !own
             && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| self.unanswered(&e))?
         {
@@ -810,6 +814,7 @@ impl Reached<'_> {
             .connected(client, welcome, &forward, own)
             .and_then(|jarred| Self::names_tools(tools, &jarred).map(|()| jarred))
             .map_err(|e| self.unanswered(&e))?;
+        tab.lock().told = false;
         tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
     }

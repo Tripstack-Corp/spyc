@@ -358,7 +358,10 @@ A quit saves the session, then ends what it saved. A start still under way then
 is waited for, and what it had begun by its end is saved after it
 (`App::save_what_a_quit_ended`): the program its jar ran, or that it ran
 nothing, so the tab starts again. Without that, such a tab would be
-refused for good (#2594).
+refused for good (#2594). The programs that ran are saved as told to end once the
+quit has told them (`App::save_what_a_quit_told`), since nothing else shows that
+a signal was the quit's (#2788). A spyc killed between the two saves leaves them
+`running`.
 
 A start that lands, or fails, is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That

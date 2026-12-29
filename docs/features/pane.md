@@ -703,18 +703,15 @@ window or a dropped connection ends spyc quietly, with no crash report. A `!` co
 that was running comes back as a background task. If no saved session has it, spyc
 offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
 
-- If a tab's program was killed or terminated after spyc stopped, `spyc -r` starts the
-  tab again. After `spyc attach`, only `^a R` does.
-- If the program ended by itself while no spyc had its tab, its jar keeps the end for a
-  minute. Within that minute the tab comes back with it, such as `[exited 0]`, and
-  `^a R` starts it again. A program that caught the signal and then exited, often with
-  `[exited 143]`, counts as one that ended by itself.
+- If a tab's program ended while no spyc had its tab, its jar keeps the end for a minute.
+  Within that minute the tab comes back with it, such as `[exited 0]` or
+  `[exited signal 9]`, and `^a R` starts it again.
 - **After that minute, `spyc -r` starts the program again,** even one that had finished
-  its work. It does the same for a tab that had ended before the crash. After
-  `spyc attach` such a tab stays ended.
+  its work. After `spyc attach` such a tab stays ended.
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
   back. `^d` and `:upgrade` ask first, since it would be lost. If the program you pasted
   lines at has ended by then, [the lines wait](#paste-lines-into-a-shell) for its shell.
+- A tab that had ended before the crash starts again. After `spyc attach` it stays ended.
 - If spyc can't tell whether the program read the last thing you sent, it doesn't send
   it twice. It says how much may be missing.
 - For a few seconds at most, your keys may wait until the jar says which program asked
