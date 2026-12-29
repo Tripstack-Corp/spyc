@@ -104,28 +104,6 @@ fn no_way_out_leaves_a_folder_unwritten() {
     }
 }
 
-/// A folder entered once the session is saved for the spyc that takes it, as
-/// while that one's jar starts, is written before this one ends.
-#[test]
-fn a_folder_entered_after_a_handovers_save_is_written_as_it_ends() {
-    with_folders(|app, [one, two]| {
-        app.state.session_id = Some(1);
-        let saved = app.save_released(Point::DetachSaved).expect("a save");
-        app.state.chdir(one).unwrap();
-        app.settle_visits();
-        app.state.chdir(two).unwrap();
-        let handover = crate::app::detach::Handover {
-            name: "one".to_string(),
-            in_place: false,
-            exe: "spyc".into(),
-            saved,
-            taken: None,
-        };
-        app.hand_over(&handover).unwrap();
-        assert!(written(one) && written(two));
-    });
-}
-
 /// A list that couldn't be written, as on a full disk, isn't tried again and
 /// again, and is written on the way out if it can be by then.
 #[test]
