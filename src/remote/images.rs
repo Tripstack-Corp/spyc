@@ -13,9 +13,10 @@
 //!
 //! It blocks, so it runs on a worker.
 
+use std::fmt::Write as _;
 use std::sync::Weak;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::Link;
 use super::bootstrap::{CHECK_DIR, word};
@@ -41,6 +42,8 @@ pub struct Spot<'a> {
     pub dir: &'a str,
     /// The image's file in that, which no other image has had.
     pub file: &'a str,
+    /// The images there that go once this one has come whole.
+    pub old: &'a [String],
 }
 
 /// The script that puts the `size` bytes after `mark` at `spot`. A trapped signal
@@ -49,7 +52,16 @@ pub struct Spot<'a> {
 /// It holds no single quote, backslash, `!` or line end, as the far user's own
 /// shell reads it first.
 fn script(spot: Spot, size: usize, mark: &str) -> String {
-    let Spot { kept, dir, file } = spot;
+    let Spot {
+        kept,
+        dir,
+        file,
+        old,
+    } = spot;
+    let mut goes = String::new();
+    for file in old {
+        let _ = write!(goes, "rm -f \"{file}\"; ");
+    }
     format!(
         "u=$(id -u) || exit 3; x=; {CHECK_DIR}; umask 077; \
          p=; until [ \"$p\" = {mark} ]; do \
@@ -63,7 +75,7 @@ fn script(spot: Spot, size: usize, mark: &str) -> String {
          trap gone EXIT; trap \"exit 1\" HUP INT TERM PIPE; \
          set -C; head -c {size} > \"$f\" || exit 6; set -- $(wc -c < \"$f\"); \
          test \"$1\" -eq {size} || {{ echo {SHORT}; exit 6; }}; \
-         echo {KEPT} && k=1"
+         {goes}echo {KEPT} && k=1"
     )
 }
 
@@ -81,10 +93,14 @@ fn input(image: &[u8], mark: &str) -> Vec<u8> {
 ///
 /// It ends once `wanted` has nobody holding it, or the link has gone, and by no
 /// clock: a slow link takes as long as it takes. The error says why there is no
-/// image there.
+/// image there: the outermost with no path and no word of the host's, which are
+/// in what it wraps.
 pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<()> {
-    for path in [spot.kept, spot.dir, spot.file] {
-        word(path).map_err(|e| anyhow!("{e}"))?;
+    let old = spot.old.iter().map(String::as_str);
+    for path in [spot.kept, spot.dir, spot.file].into_iter().chain(old) {
+        word(path)
+            .map_err(|e| anyhow!("{e}"))
+            .context("its path there can't be used")?;
     }
     let mark = new_mark();
     let script = script(spot, image.len(), &mark);
@@ -102,7 +118,7 @@ pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<(
                      Press the key again once the tab is back"
                 ),
                 Ended::TooMuch | Ended::TooLong => anyhow!("the host gave no answer spyc can use"),
-                Ended::Failed(why) => return Err(why),
+                Ended::Failed(why) => return Err(why.context("ssh couldn't be run for it")),
             };
             // The script may have had it whole, its answer unread.
             remove(link, spot.file);
@@ -118,7 +134,6 @@ pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<(
         bail!("a start-up file there (`.zshenv` or `.bashrc`) reads the input meant for spyc");
     }
     let error = last_line(&String::from_utf8_lossy(&ran.err));
-    let shown = |text: &str| spyc_jar::clean::shown(text, spyc_jar::client::SHOWN_AT_MOST);
     if said == SHORT && error.is_empty() {
         bail!("it didn't come whole, so it was taken away there");
     }
@@ -127,7 +142,8 @@ pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<(
     } else {
         error
     };
-    bail!("the host couldn't keep it: {}", shown(&why))
+    let why = spyc_jar::clean::shown(&why, spyc_jar::client::SHOWN_AT_MOST);
+    Err(anyhow!("{why}").context("the host couldn't keep it"))
 }
 
 /// Take `path`, a file or a directory of images there, away, if the link is
@@ -146,13 +162,23 @@ mod tests {
     const MARK: &str = "spyc-asks-1-2";
 
     fn spot<'a>(kept: &'a str, dir: &'a str, file: &'a str) -> Spot<'a> {
-        Spot { kept, dir, file }
+        Spot {
+            kept,
+            dir,
+            file,
+            old: &[],
+        }
     }
 
     /// The far user's own shell reads the script inside single quotes first.
     #[test]
     fn the_script_holds_nothing_a_login_shell_would_read() {
-        let script = script(spot("/r/m1", "/r/m1/t", "/r/m1/t/i.png"), 7, MARK);
+        let old = ["/r/m1/t/g.png".to_string(), "/r/m1/t/h.png".to_string()];
+        let spot = Spot {
+            old: &old,
+            ..spot("/r/m1", "/r/m1/t", "/r/m1/t/i.png")
+        };
+        let script = script(spot, 7, MARK);
         for c in ['\'', '\\', '!', '\n'] {
             assert!(!script.contains(c), "{c:?} in {script}");
         }

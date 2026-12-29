@@ -55,6 +55,26 @@ struct Dir {
     path: String,
     host: String,
     link: Link,
+    /// The images there, the oldest first, and the size of each.
+    images: Vec<(String, u64)>,
+}
+
+/// The most images a tab keeps there, and the most bytes of them: a host often
+/// has them in its memory.
+const MOST_IMAGES: usize = 20;
+const MOST_BYTES: u64 = 100 * 1024 * 1024;
+
+/// How many of `images`, the oldest first, go as one of `size` comes.
+fn making_room(images: &[(String, u64)], size: u64) -> usize {
+    let mut bytes = size + images.iter().map(|(_, size)| size).sum::<u64>();
+    let mut left = images.len() + 1;
+    let goes = |(_, size): &&(String, u64)| {
+        let goes = left > MOST_IMAGES || bytes > MOST_BYTES;
+        left -= 1;
+        bytes -= size;
+        goes
+    };
+    images.iter().take_while(goes).count()
 }
 
 impl Dir {
@@ -114,6 +134,7 @@ impl Images {
             path: new.clone(),
             host: host.to_string(),
             link: link.clone(),
+            images: Vec::new(),
         });
         drop(state);
         drop(was);
@@ -122,6 +143,30 @@ impl Images {
 
     fn has_dir(&self, path: &str) -> bool {
         self.lock().dir.as_ref().is_some_and(|dir| dir.path == path)
+    }
+
+    /// The images in the directory `path` that go as one of `size` comes.
+    fn old_in(&self, path: &str, size: u64) -> Vec<String> {
+        let state = self.lock();
+        let dir = state.dir.as_ref().filter(|dir| dir.path == path);
+        let images = dir.map_or(&[][..], |dir| &dir.images);
+        let old = images[..making_room(images, size)].iter();
+        old.map(|(file, _)| file.clone()).collect()
+    }
+
+    /// `file`, of `size`, came to the directory `path`, and `old` went from it.
+    fn came(&self, path: &str, (file, size): (&str, u64), old: &[String]) {
+        let mut state = self.lock();
+        if let Some(dir) = state.dir.as_mut().filter(|dir| dir.path == path) {
+            dir.images.retain(|(file, _)| !old.contains(file));
+            dir.images.push((file.to_string(), size));
+        }
+    }
+
+    fn went(&self, file: &str) {
+        if let Some(dir) = &mut self.lock().dir {
+            dir.images.retain(|(other, _)| other != file);
+        }
     }
 }
 
@@ -182,9 +227,10 @@ impl FarTab {
         })
     }
 
-    /// Take the image at `path` there, which came once it was given up, away.
-    /// On a worker.
+    /// Take the image at `path` there, which came and isn't pasted, away. On a
+    /// worker.
     pub fn remove_image(&self, path: &str) {
+        self.tools.images.went(path);
         if let Some((link, _)) = ssh::hosts().connected(&self.host) {
             remove(&link, path);
         }
@@ -203,32 +249,68 @@ impl FarTab {
     /// Put `image`, paste `number`, on the tab's host: its path there. On a
     /// worker: it waits for the host for as long as the image is wanted. It
     /// never connects to one that isn't connected.
+    ///
+    /// Of an error the outermost says why in spyc's words, and what it wraps may
+    /// name the host, a path there or what the host said.
     pub fn put_image(&self, number: u64, image: &[u8]) -> anyhow::Result<String> {
         let images = &self.tools.images;
         let (host, hosts) = (&self.host, ssh::hosts());
         let wanted = images.wanted(number).ok_or_else(|| anyhow!("given up"))?;
         let Some((link, at)) = hosts.connected(host) else {
             if hosts.is_cut_off(host) {
-                bail!("you disconnected it: :remote connect {host} first");
+                let how = anyhow!(":remote connect {host} first");
+                return Err(how.context("you disconnected it"));
             }
             bail!("spyc has no link to it now. Press the key again once the tab is back");
         };
         let new = format!("m{}", random()?);
         let kept = hosts
             .tools_dir(host, &link, &at, &new)
-            .map_err(|e| anyhow!("it can't have a directory there: {e}"))?;
+            .map_err(|e| anyhow!("{e}").context("it can't have a directory there"))?;
         let dir = images.dir_in(&kept, number, host, &link)?;
-        let file = format!("{dir}/{}.png", random()?);
+        let (file, size) = (format!("{dir}/{}.png", random()?), image.len() as u64);
+        let old = images.old_in(&dir, size);
         let spot = Spot {
             kept: &kept,
             dir: &dir,
             file: &file,
+            old: &old,
         };
         let went = put(&link, spot, image, &wanted);
+        if went.is_ok() {
+            images.came(&dir, (&file, size), &old);
+        }
         // The tab closed meanwhile, and the script may have made it since.
         if !images.has_dir(&dir) {
             remove(&link, &dir);
         }
         went.map(|()| file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The oldest go, no more than need to, for the number or for the bytes.
+    #[test]
+    fn the_oldest_go_past_either_limit() {
+        const MIB: u64 = 1024 * 1024;
+        let of =
+            |sizes: &[u64]| -> Vec<_> { sizes.iter().map(|n| (String::new(), n * MIB)).collect() };
+        let cases: [(&[u64], u64, usize); 9] = [
+            (&[], 20, 0),
+            (&[1; 19], 1, 0),
+            (&[1; 20], 1, 1),
+            (&[1; 22], 1, 3),
+            (&[20; 4], 20, 0),
+            (&[20; 5], 20, 1),
+            (&[1, 20, 20, 20, 20, 19], 20, 2),
+            (&[5, 20, 20, 20, 20], 20, 1),
+            (&[1, 1, 20, 20, 20, 20], 20, 2),
+        ];
+        for (sizes, size, goes) in cases {
+            assert_eq!(making_room(&of(sizes), size * MIB), goes, "{sizes:?}");
+        }
     }
 }
