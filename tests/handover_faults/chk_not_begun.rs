@@ -307,7 +307,7 @@ fn a_later_restore_by(then: Then, by: &Path) {
     std::fs::create_dir(&home).unwrap();
     let note = format!("echo $$ $(pwd -P) >> {}", world.starts_file().display());
     let tab = format!("\"sh -c '{}'\"", STUBBORN.replace("NOTE", &note));
-    let config = format!("[pane]\njars = true\ntabs = [{tab}, {tab}]\n");
+    let config = format!("[pane]\ntabs = [{tab}, {tab}]\n");
     std::fs::write(home.join(".spycrc.toml"), config).unwrap();
     let name = went_on(&world, &home, 2);
     let id = tabs_of(&record(&world, &name))[0]["pane_id"].clone();
@@ -406,7 +406,7 @@ fn chk_r_a_kept_jar_killed_leaves_its_program_the_only_one() {
 fn restored_in_part(point: Option<&str>, hold_saved: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at("autosave");
-    let home = home_running(&world, STUBBORN, true);
+    let home = home_running(&world, STUBBORN);
     let name = if let Some(point) = point {
         let (mut a, go, name) =
             waiting_with(&world, &home, 1, &[("SPYC_HANDOVER_FAULT", point)], gated);
@@ -491,10 +491,10 @@ fn chk_a_part_restored_session_killed_as_it_asks_and_as_it_saved_starts_nothing_
 
 /// Two `spyc -r` of the session at once: one stands with it read while the
 /// other starts the tab, and is killed before its own save or lives on.
-fn two_at_once(killed: bool, jars: bool) {
+fn two_at_once(killed: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at("none-such");
-    let name = killed_waiting(&world, &home_running(&world, STUBBORN, true));
+    let name = killed_waiting(&world, &home_running(&world, STUBBORN));
     let pauses = world.root.join("rp");
     std::fs::create_dir(&pauses).unwrap();
     let read = pauses.join("restore.read");
@@ -509,11 +509,6 @@ fn two_at_once(killed: bool, jars: bool) {
     let go = fifo(&world, "restore.started");
     let home = world.root.join("hy");
     std::fs::create_dir(&home).unwrap();
-    std::fs::write(
-        home.join(".spycrc.toml"),
-        format!("[pane]\njars = {jars}\n"),
-    )
-    .unwrap();
     let mut y = Spyc::start_with(
         &world,
         Path::new(env!("CARGO_BIN_EXE_spyc")),
@@ -526,15 +521,11 @@ fn two_at_once(killed: bool, jars: bool) {
     let held = hold(&go, "the second stands before its save, the tab started");
     started(&world, 1, &y);
     let program = world.starts()[0].0;
-    if jars {
-        marked_as_running(&world, program, &y);
-    }
+    marked_as_running(&world, program, &y);
     if killed {
-        let jar = jars.then(|| jar_of_program(&world, program));
+        let jar = jar_of_program(&world, program);
         crash(&mut y);
-        if let Some(jar) = jar {
-            kill_now(jar);
-        }
+        kill_now(jar);
     }
     drop(held);
     std::fs::remove_file(&go).unwrap();
@@ -569,17 +560,12 @@ fn two_at_once(killed: bool, jars: bool) {
 
 #[test]
 fn chk_two_restores_at_once_start_one() {
-    two_at_once(false, true);
+    two_at_once(false);
 }
 
 #[test]
 fn chk_two_restores_at_once_the_winner_killed_start_one() {
-    two_at_once(true, true);
-}
-
-#[test]
-fn chk_two_restores_at_once_the_winner_killed_with_jars_off_start_one() {
-    two_at_once(true, false);
+    two_at_once(true);
 }
 
 /// Both let go at one moment, five times over.
@@ -683,7 +669,7 @@ fn chk_marks_that_cant_be_listed_overrule_the_save() {
 fn marks_spoilt(spoil: impl Fn(&World, &[(PathBuf, String)])) {
     let _turn = Turn::take();
     let world = world_pausing_at("autosave");
-    let name = went_on(&world, &home_running(&world, STUBBORN, true), 1);
+    let name = went_on(&world, &home_running(&world, STUBBORN), 1);
     let program = world.starts()[0].0;
     kill_now(jar_of_program(&world, program));
     assert!(alive(program), "premise: the program runs on");
@@ -986,7 +972,7 @@ fn chk_a_released_spyc_between_starts_nothing_twice() {
         for ran in [false, true] {
             let _turn = Turn::take();
             let world = world_pausing_at("autosave");
-            let home = home_running(&world, STUBBORN, true);
+            let home = home_running(&world, STUBBORN);
             let name = if ran {
                 let name = went_on(&world, &home, 1);
                 kill_now(jar_of_program(&world, world.starts()[0].0));

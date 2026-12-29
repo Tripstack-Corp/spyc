@@ -256,7 +256,6 @@ fn second_project(scene: &Scene, app: &mut App) {
     ));
     app.switch_project(id);
     let config = &mut app.state.active_project_mut().config;
-    config.pane.jars = true;
     (config.remote.hosts).insert(scene.name.into(), scene.ssh.client().host.to_string());
 }
 

@@ -24,14 +24,14 @@ mod saved_sessions;
 use crate::fork_lock::{Fork, openpty_unforked, pty_command, spawn_on, tool, write_program};
 
 /// How long one look for an event waits before the wait's patience is told.
-const POLL: Duration = Duration::from_millis(50);
+pub const POLL: Duration = Duration::from_millis(50);
 
 /// The released spyc, `SPYC_OLD_BIN`, else this build's.
 fn released_spyc() -> PathBuf {
     std::env::var_os(OLD_SPYC).map_or_else(this_spyc, PathBuf::from)
 }
 
-fn this_spyc() -> PathBuf {
+pub fn this_spyc() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_spyc"))
 }
 
@@ -47,7 +47,7 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
 
 /// One spyc on a PTY: what it prints, kept, and its queries answered as a
 /// terminal answers them.
-struct Spyc {
+pub struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -55,7 +55,7 @@ struct Spyc {
 }
 
 impl Spyc {
-    fn start(binary: &Path, dirs: &Dirs, args: &[&str]) -> Self {
+    pub fn start(binary: &Path, dirs: &Dirs, args: &[&str]) -> Self {
         Self::start_with_env(binary, dirs, args, &[])
     }
 
@@ -115,15 +115,15 @@ impl Spyc {
         }
     }
 
-    fn pid(&self) -> i32 {
+    pub fn pid(&self) -> i32 {
         i32::try_from(self.child.process_id().expect("spyc's pid")).expect("a pid")
     }
 
-    fn shows(&self, needle: &str) -> bool {
+    pub fn shows(&self, needle: &str) -> bool {
         String::from_utf8_lossy(&lock(&self.seen)).contains(needle)
     }
 
-    fn type_keys(&self, keys: &[u8]) {
+    pub fn type_keys(&self, keys: &[u8]) {
         let mut w = lock(&self.keys);
         w.write_all(keys).expect("type");
         w.flush().expect("type");
@@ -131,7 +131,7 @@ impl Spyc {
 
     /// Poll until `done` holds, saying what spyc last drew and logged if the
     /// hang guard ends the wait: a clock never decides that it won't.
-    fn eventually(&self, what: &str, done: impl FnMut() -> bool) {
+    pub fn eventually(&self, what: &str, done: impl FnMut() -> bool) {
         patience::until_seen(what, POLL, done, || {
             let seen = String::from_utf8_lossy(&lock(&self.seen)).into_owned();
             let from = seen.char_indices().rev().nth(3000).map_or(0, |(at, _)| at);
@@ -146,12 +146,12 @@ impl Spyc {
         });
     }
 
-    fn exited(&mut self) -> bool {
+    pub fn exited(&mut self) -> bool {
         self.child.try_wait().expect("try_wait").is_some()
     }
 
     /// `kill -9`, then reap it.
-    fn crash(mut self) {
+    pub fn crash(mut self) {
         kill(self.pid());
         let _ = self.child.wait();
     }
@@ -246,13 +246,13 @@ fn warm(binary: &Path) {
     }
 }
 
-fn kill(pid: i32) {
+pub fn kill(pid: i32) {
     if let Some(p) = rustix::process::Pid::from_raw(pid) {
         let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
     }
 }
 
-fn alive(pid: i32) -> bool {
+pub fn alive(pid: i32) -> bool {
     crate::running::runs(pid)
 }
 
@@ -268,9 +268,9 @@ fn found<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
 
 /// Every directory of the spycs under test, and the file the tab's program
 /// writes its pid to, a line each time it starts.
-struct Dirs {
-    root: tempfile::TempDir,
-    home: PathBuf,
+pub struct Dirs {
+    pub root: tempfile::TempDir,
+    pub home: PathBuf,
     state: PathBuf,
     config: PathBuf,
     runtime: PathBuf,
@@ -281,7 +281,7 @@ struct Dirs {
 impl Dirs {
     /// Directories for a spyc whose one jarred tab notes its pid, then runs
     /// `rest`.
-    fn running(rest: &str) -> Self {
+    pub fn running(rest: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::Builder::new()
             .prefix("jcs")
@@ -305,7 +305,7 @@ impl Dirs {
         std::fs::write(
             d.home.join(".spycrc.toml"),
             format!(
-                "[pane]\njars = true\ntabs = [\"sh -c 'echo $$ >> {}; {rest}'\"]\n",
+                "[pane]\ntabs = [\"sh -c 'echo $$ >> {}; {rest}'\"]\n",
                 d.pidfile.display()
             ),
         )
@@ -331,7 +331,7 @@ impl Dirs {
     }
 
     /// Every pid the tab's program noted, one each time it started.
-    fn started(&self) -> Vec<i32> {
+    pub fn started(&self) -> Vec<i32> {
         std::fs::read_to_string(&self.pidfile)
             .unwrap_or_default()
             .lines()
@@ -340,7 +340,7 @@ impl Dirs {
     }
 
     /// The tab's program, once it has started, and only once.
-    fn program(&self) -> i32 {
+    pub fn program(&self) -> i32 {
         let pids = found("the tab's program starts", || {
             Some(self.started()).filter(|p| !p.is_empty())
         });
@@ -366,6 +366,25 @@ impl Dirs {
                     Some(PathBuf::from(&rest[start..end]))
                 })
         })
+    }
+
+    /// The sockets of the tabs' jars.
+    pub fn jars(&self) -> Vec<PathBuf> {
+        (std::fs::read_dir(self.runtime.join("spyc/jars")).into_iter())
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "sock"))
+            .collect()
+    }
+
+    /// Wait for a saved session that names the program `pid`.
+    pub fn saved_with(&self, pid: i32) {
+        found("the session records the tab's program", || {
+            (saved_sessions::saved_session_files(&self.state).into_iter())
+                .filter_map(|path| std::fs::read_to_string(path).ok())
+                .find(|text| text.replace(' ', "").contains(&format!("\"pid\":{pid},")))
+        });
     }
 
     /// The session jar a `^d` started, once one answers: its name and socket.
@@ -442,7 +461,7 @@ fn described(socket: &Path, key: &str) -> Option<String> {
 
 /// Ends whatever the test leaves running, even when it fails.
 #[derive(Default)]
-struct Leftovers(Vec<i32>);
+pub struct Leftovers(pub Vec<i32>);
 
 impl Drop for Leftovers {
     fn drop(&mut self) {

@@ -892,10 +892,6 @@ one that you closed while it was starting.
 - **An editor or anything else is open above the pane or in column `b`.** spyc says what
   is open and in which project. Close it first. From its own jar `^d` ends none of these
   and doesn't refuse.
-- **A tab runs outside a jar.** spyc names it, with its project if that is another one.
-  This includes an `[exited ?]` tab outside a jar while its program may still run. Close
-  the tab first. A tab whose program has ended doesn't count. From its own jar `^d`
-  doesn't refuse for this.
 - **A Claude isn't back in its conversation yet.** After `^a R` or `spyc -r`, spyc types
   `/resume` about two seconds after Claude starts, and presses `Enter` again while
   Claude hasn't taken it. That takes 8 seconds or so at most. Try again a moment later.
@@ -984,7 +980,7 @@ as far as spyc can tell. So you need `-d` there too.
 When spyc was started in the other terminal and never detached, `-d` may be unable to
 take it. It then changes nothing and says why:
 
-- a tab runs outside a jar or is still starting, or a `^d` or `:upgrade` there waits for
+- a tab runs outside a jar, as a spyc before 3.1 could run one, or is still starting, or a `^d` or `:upgrade` there waits for
   one
 - an archive has pending changes
 - a copy or other work on files is still running
@@ -1109,7 +1105,8 @@ default.
 It says why it can't upgrade, and attaches to the session as it is, when:
 
 - there is no newer spyc where the session's spyc runs from
-- a tab is outside a jar, or was just moved there and is still being taken back. It
+- a tab is outside a jar, as a spyc before 3.1 could run one, or was just moved there and
+  is still being taken back. It
   waits a moment for one of those first.
 - an editor or anything else is open above the pane or in column `b`
 - a Claude isn't back in its conversation yet
@@ -1159,7 +1156,7 @@ here again.
 spyc refuses when:
 
 - it is the only project open. `^d` detaches all of spyc.
-- a tab is outside a jar or still starting
+- a tab is still starting
 - a Claude isn't back in its conversation yet. Try again a moment later.
 - an editor is open. spyc names its file.
 - a program hasn't read all its input
@@ -1187,7 +1184,7 @@ nothing and spyc says why. Give the command again.
 spyc refuses when one of those projects is open here too. It also refuses when that
 session has:
 
-- a tab outside a jar
+- a tab outside a jar, as a spyc before 3.1 could run one
 - a Claude that isn't back in its conversation yet
 - an editor open
 - a program that hasn't read all its input
@@ -1213,7 +1210,7 @@ claims and whether it was waiting for you, and the new session answers its next 
 with no error. The project stays here. The new session has a copy of the project with
 only that tab, so `spyc attach NAME` shows the tab where it was.
 
-spyc doesn't move a tab that is outside a jar, that is still starting or has ended,
+spyc doesn't move a tab that is still starting or has ended,
 whose Claude isn't back in its conversation yet, or whose program hasn't read all its
 input.
 

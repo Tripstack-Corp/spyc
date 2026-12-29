@@ -31,9 +31,6 @@ pub(super) enum Taking {
         /// knew of its program (`Record::Lost`).
         lost: Option<Box<(PathBuf, jar::JarFacts)>>,
     },
-    /// End the program in the jar at this socket, then start the tab's on a
-    /// PTY of spyc's: a restart with jars off.
-    Native(PathBuf, Option<jar::JarProcess>, Option<jar::OwnLink>),
     /// Take back the jar at this socket, which ended the tab's lease or
     /// couldn't be reached; and whether its program wants pastes marked, when
     /// the tab knew.
@@ -51,7 +48,7 @@ impl Taking {
             } => replacing
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
-            Self::Native(socket, ..) | Self::Retake(socket, ..) => Some(socket),
+            Self::Retake(socket, ..) => Some(socket),
         }
     }
 
@@ -59,7 +56,6 @@ impl Taking {
     pub(super) const fn only_takes_back(&self) -> bool {
         match self {
             Self::Start { back_only, .. } => *back_only,
-            Self::Native(..) => false,
             Self::Retake(..) => true,
         }
     }
@@ -79,7 +75,7 @@ impl Taking {
     /// The replaced tab's own connection to the jar this start ends first.
     pub(super) const fn own(&self) -> Option<&jar::OwnLink> {
         match self {
-            Self::Start { own, .. } | Self::Native(_, _, own) => own.as_ref(),
+            Self::Start { own, .. } => own.as_ref(),
             Self::Retake(..) => None,
         }
     }
@@ -87,10 +83,6 @@ impl Taking {
     /// Hand that connection to this start (`jar::OwnLink::hand_over`), whose
     /// `stand_in` knows whether the program is another spyc's.
     pub(super) fn hand_over(&mut self, stand_in: &mut Pane) {
-        #[cfg(test)]
-        if matches!(self, Self::Native(..)) {
-            crate::app::harness_tests::jarless_guard::check();
-        }
         let restores = matches!(
             self,
             Self::Start {
@@ -102,7 +94,7 @@ impl Taking {
         if !restores {
             stand_in.is_for_a_start();
         }
-        if let Self::Start { own: Some(own), .. } | Self::Native(_, _, Some(own)) = self {
+        if let Self::Start { own: Some(own), .. } = self {
             own.hand_over();
         }
     }
@@ -119,7 +111,7 @@ impl Taking {
                 Some(_) => *replacing_process,
                 None => restoring.as_ref()?.jar_process,
             },
-            Self::Native(_, process, _) | Self::Retake(_, process, _) => *process,
+            Self::Retake(_, process, _) => *process,
         }
     }
 
@@ -176,7 +168,7 @@ impl Taking {
                 replacing: None,
                 ..
             } => jar_there(saved, tab, place),
-            Self::Start { .. } | Self::Native(..) => false,
+            Self::Start { .. } => false,
             Self::Retake(..) => true,
         }
     }
@@ -186,8 +178,7 @@ impl Taking {
         match self {
             Self::Start {
                 replacing: Some(_), ..
-            }
-            | Self::Native(..) => "Ending this tab's program in its jar, then starting it again…",
+            } => "Ending this tab's program in its jar, then starting it again…",
             Self::Start {
                 restoring: Some(_), ..
             }

@@ -371,7 +371,6 @@ impl AppState {
             | PromptKind::RestoreElsewhere(..)
             | PromptKind::RestartPane
             | PromptKind::LuaRunaway
-            | PromptKind::JarlessFallback
             | PromptKind::OlderUpgrade
             | PromptKind::TakeSession
             | PromptKind::DisconnectHost(_)

@@ -379,7 +379,7 @@ fn note(notes: &NoteBook, dir: &Path, text: String) {
     if notes.dirs.iter().any(|d| d == dir) {
         return;
     }
-    eprintln!("spyc: {text}");
+    crate::stderr_capture::say(format_args!("spyc: {text}"));
     notes.dirs.push(dir.to_path_buf());
     notes.said.push(text);
 }

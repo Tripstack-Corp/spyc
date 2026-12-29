@@ -218,7 +218,7 @@ fn dead_with_no_word() -> (World, Wordless, Before, String) {
         .arg("--version")
         .fork_output();
     let held = Wordless::hold(&world);
-    let (mut a, name, _) = super::saved_since::running(&world, true);
+    let (mut a, name, _) = super::saved_since::running(&world);
     let before = running(&world, &[(a.pid(), TABS)]);
     every_tab_started(&world, &a);
     a.type_keys(b"\x04");

@@ -177,8 +177,6 @@ fn beside_sage(tabs: &[usize], test: impl FnOnce(&mut App, &Sage, &mut Manifest)
     for private in [&state, &run, &sessions, &tokens] {
         std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    // A project brought here takes its settings from there.
-    std::fs::write(home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
     crate::config::with_home_root(&home, || {
         crate::state::with_state_root(&state, || {
             let mut app = App::test_app_in_jars(here.clone(), &tmp);

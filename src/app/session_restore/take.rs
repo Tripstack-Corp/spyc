@@ -260,12 +260,8 @@ impl App {
 
     /// The ids of the tabs this spyc has now, for those the record names with
     /// no jar: a start that waited for `spyc-jar` as it was saved names none
-    /// (#2743). None with jars off, where a later restore starts such a tab
-    /// again beside the first, as it always did.
+    /// (#2743).
     fn ids_taken(&self) -> HashSet<String> {
-        if !self.jars_wanted() {
-            return HashSet::new();
-        }
         (self.runtime.every_tab_set())
             .flat_map(|(_, tabs)| tabs.tabs())
             .map(|entry| entry.info.id.clone())

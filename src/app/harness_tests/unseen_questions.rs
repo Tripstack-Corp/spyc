@@ -105,22 +105,6 @@ fn a_running_scripts_question_waits_to_be_drawn() {
     );
 }
 
-/// The offer waits for another prompt to close, and comes up in a pass of its
-/// own.
-#[test]
-fn the_offer_to_run_without_jars_waits_to_be_drawn() {
-    only_once_drawn(
-        |app| {
-            app.state.mode =
-                Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, "remove? [y/N] "));
-            app.capture_has_no_usable_jar("it isn't there");
-            app.state.mode = Mode::Normal;
-        },
-        "no usable spyc-jar",
-        KeyCode::Char('y'),
-    );
-}
-
 #[test]
 fn a_large_pipes_question_waits_to_be_drawn() {
     only_once_drawn(

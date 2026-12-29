@@ -456,7 +456,6 @@ impl App {
             };
             extra_env.push(("CODEX_HOME", home));
         }
-        let jars = self.state.active_project().config.pane.jars;
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
@@ -473,8 +472,6 @@ impl App {
             shell: shell.as_deref(),
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
-            record: None,
-            record_process: None,
             earlier: self.earlier_of(tab_idx),
             forget,
         };
@@ -482,7 +479,7 @@ impl App {
         let lost = self.lost_jar_of(tab_idx);
         between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
         let record = Record::replacing(replaced.as_ref(), lost.as_ref());
-        match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
+        match self.launch_tab_pane(launch, &pane_id, record, wake) {
             Ok(p) => {
                 self.runtime.started(&p, ids);
                 super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);

@@ -1,5 +1,5 @@
 //! #1882: two `spyc -r` restores of one saved session at once. The spyc
-//! that saved it, without jars, has gone, so a restore takes the session as its own: the
+//! that saved it has quit, so a restore takes the session as its own: the
 //! file adopted, each tab's program started again. Only one may. The first
 //! restore is held with the session read, before it acts on it
 //! (`restore.read`), while the second restores the session whole; let go,
@@ -7,18 +7,16 @@
 //! says which spyc took the session.
 
 use super::dead_owner::restore_noted;
-use super::detach_window::{
-    crash, hold, ownerless, picker_status, signal, spyc_r_picks, spyc_r_row_in,
-};
-use super::saved_since::{self, codex_home_saved, starts_of, tabs_saved_by};
+use super::detach_window::{crash, hold, ownerless, picker_status, spyc_r_picks, spyc_r_row_in};
+use super::saved_since::{self, codex_home_saved, quit, starts_of, tabs_saved_by};
 use super::*;
 
 /// The point a restore stands at with its session read, before it acts.
 const READ: &str = "restore.read";
 
-/// A session saved by a spyc that ran its [`TABS`] tabs without jars, each
-/// a program that marks its start, and was killed: nothing of it runs. The
-/// session's name and the path of its file.
+/// A session of [`TABS`] tabs, each a program that marks its start, whose
+/// spyc quit: nothing of it runs. The session's name and the path of its
+/// file.
 fn saved_by_a_gone_spyc(world: &World) -> (String, PathBuf) {
     let home = world.root.join("hz");
     std::fs::create_dir(&home).unwrap();
@@ -29,7 +27,7 @@ fn saved_by_a_gone_spyc(world: &World) -> (String, PathBuf) {
     let tabs = vec![tab; TABS].join(", ");
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!("[pane]\njars = false\ntabs = [{tabs}]\n"),
+        format!("[pane]\ntabs = [{tabs}]\n"),
     )
     .unwrap();
     let dir = world.project("alpha");
@@ -42,13 +40,12 @@ fn saved_by_a_gone_spyc(world: &World) -> (String, PathBuf) {
     );
     let mine = |m: &Saved| m.pid == Some(gone.pid()) && m.held == TABS;
     eventually(
-        "premise: a spyc without jars saves its session",
+        "premise: a spyc saves its session",
         || world.saved().iter().any(mine) && world.starts().len() == TABS,
         || gone.tail(),
     );
     let name = (world.saved().into_iter().find(mine)).unwrap().name;
-    signal(gone.pid(), rustix::process::Signal::KILL);
-    let _ = gone.exit();
+    quit(world, &mut gone);
     let path = session_file(world, &name);
     (name, path)
 }
@@ -209,7 +206,7 @@ fn a_codex_tab_saved_without_its_conversation_is_taken_back_not_started_afresh()
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut owner, name, file) = saved_since::running(&world, true);
+    let (mut owner, name, file) = saved_since::running(&world);
     let (copy, _, number) = spyc_r_row_in(&world, &name, "hc");
     spyc_r_picks(&world, &copy, number);
     let of_copy = |m: &Saved| m.pid == Some(copy.pid());

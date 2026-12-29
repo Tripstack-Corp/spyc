@@ -14,7 +14,7 @@ use super::manifest_v2::{
     write_manifest,
 };
 use super::projects_close::leader_from_pane;
-use super::projects_open::{self, Three, leader, open};
+use super::projects_open::{Three, leader, open, with_three};
 use super::*;
 use ratatui::style::Modifier;
 use serde_json::{Value, json};
@@ -27,15 +27,6 @@ const P5: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f5b05";
 const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada72701";
 const UUID2: &str = "019e8b21-9e7c-7553-a118-d1cdada72702";
 const UUID3: &str = "019e8b21-9e7c-7553-a118-d1cdada72703";
-
-/// The three projects, a reopened one's tabs in jars too: it takes its settings
-/// from the user's rc.
-fn with_three(test: impl FnOnce(&mut Three)) {
-    projects_open::with_three(|t| {
-        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
-        test(t);
-    });
-}
 
 /// Wait for the stand-in jars of the projects just closed to go. Nothing takes
 /// a tab back from a stand-in, so for reopening them to start their programs

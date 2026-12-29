@@ -61,8 +61,6 @@ mod checks {
                 watch,
                 info: Vec::new(),
             }),
-            record: None,
-            record_process: None,
             earlier,
             forget: Forget::default(),
             keep_unfinished: false,

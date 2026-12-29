@@ -33,7 +33,7 @@ fn a_paste_as_spyc_is_continued_reaches_the_program_whole() {
     );
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [{program:?}]\n"),
+        format!("[pane]\ntabs = [{program:?}]\n"),
     )
     .unwrap();
     let a = Spyc::start(&world, spyc, (&home, &world.project("alpha")), &[], None);

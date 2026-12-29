@@ -124,7 +124,6 @@ impl App {
             PromptKind::ArchiveWriteConfirm { .. } => Self::handle_archive_write_confirm_key,
             PromptKind::ArchiveMountConfirm { .. } => Self::handle_archive_mount_confirm_key,
             PromptKind::LuaRunaway => Self::handle_lua_runaway_confirm_key,
-            PromptKind::JarlessFallback => Self::handle_jarless_fallback_key,
             PromptKind::OlderUpgrade => Self::handle_older_upgrade_key,
             PromptKind::TakeSession => Self::handle_take_session_key,
             PromptKind::DisconnectHost(_) => Self::handle_disconnect_host_key,

@@ -76,7 +76,6 @@ fn a_project_file_configures_the_project_it_names() {
                 "keymap = [\"map j unix make %\"]\n[pane]\ntabs = [\"cat\"]\n",
             );
             std::fs::write(t.z_home.join(".spycrc.toml"), "[pane]\ntabs = [\"sh\"]\n").unwrap();
-            std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
             open(&mut t.app, &t.z_home);
             t.app.land_started_pane();
             let app = &t.app;
@@ -928,29 +927,37 @@ fn project_name_leaves_a_file_an_editor_may_hold() {
     });
 }
 
-/// #1611: running tabs without jars is deprecated, said at start and by the
-/// reload that first turns jars off, not over every later reload's own note.
+/// #1612: `[pane] jars = false` in your own file does nothing, which is said
+/// once: by the start, or by the reload that first reads it. No later reload
+/// says it over its own note, and no project opened beside says it again.
 #[test]
-fn a_reload_says_jars_off_is_deprecated_only_when_it_is_new() {
-    let tmp = tempfile::tempdir().unwrap();
-    crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
-        let jarless = || {
-            let mut config = crate::config::Config::default();
-            config
-                .warnings
-                .push(crate::pane::jar::JARLESS_DEPRECATED.into());
-            config
-        };
-        app.adopt_config(jarless());
-        let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("deprecated"), "the first says it: {flash}");
-        app.state.note_flash_drawn();
-        app.adopt_config(jarless());
-        let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(
-            flash.contains("reloaded"),
-            "a later one says its own: {flash}"
-        );
+fn a_line_that_turns_jars_off_is_said_once() {
+    with_three(|t| {
+        with_config(t, |t, _config| {
+            let home = t.home.join(".spycrc.toml");
+            std::fs::write(&home, "[pane]\njars = false\n").unwrap();
+            let app = &mut t.app;
+            let flash = |app: &App| app.flash_text().unwrap_or_default().to_string();
+            app.reload_config();
+            assert!(
+                flash(app).contains("jars = false does nothing"),
+                "the first reload says it: {}",
+                flash(app)
+            );
+            app.state.note_flash_drawn();
+            app.reload_config();
+            assert!(
+                flash(app).contains("reloaded"),
+                "a later one says its own: {}",
+                flash(app)
+            );
+            app.state.note_flash_drawn();
+            open(app, &t.z_home);
+            assert!(
+                flash(app).contains("opened project"),
+                "a project opened beside: {}",
+                flash(app)
+            );
+        });
     });
 }
