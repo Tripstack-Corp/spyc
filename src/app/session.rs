@@ -556,6 +556,7 @@ impl App {
         self.agree_to_drop();
         self.state
             .note_event("quit: the session saved, its tabs and tasks ended");
+        self.follow_cwd_file();
         self.end_session();
         self.write_cwd_file();
     }

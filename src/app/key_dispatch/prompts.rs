@@ -127,7 +127,7 @@ impl App {
     /// For an active search, re-run the match incrementally against the original
     /// cursor position, so typing narrows towards a result but backspace widens
     /// again.
-    fn follow_search(&mut self) {
+    pub(super) fn follow_search(&mut self) {
         let search_info = if let Mode::Prompting(Prompt {
             kind: PromptKind::Search { saved_cursor },
             buffer,
