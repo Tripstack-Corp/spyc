@@ -194,11 +194,11 @@ use super::silent_shell::never_asks;
 
 /// A test's groups are silent as it says; any other is a process, read as one.
 #[cfg(test)]
-fn never_asks(group: u32) -> bool {
+fn never_asks(group: u32, marks_on: bool) -> bool {
     if STARTS.with(|starts| starts.borrow().contains_key(&group)) {
         SILENT.with(|silent| silent.borrow().contains(&group))
     } else {
-        super::silent_shell::never_asks(group)
+        super::silent_shell::never_asks(group, marks_on)
     }
 }
 
@@ -287,7 +287,8 @@ impl Pane {
     pub(super) fn look_for_a_silent_shell(&mut self) {
         let front =
             (self.foreground_pgrp()).filter(|_| self.pastes.guarded && !self.host.runs_far());
-        self.pastes.silent = front.map(|group| (group, never_asks(group)));
+        let on = self.bracketed_paste_enabled();
+        self.pastes.silent = front.map(|group| (group, never_asks(group, on)));
     }
 
     /// The same for a paste held, once for each group in front and each asking.

@@ -51,8 +51,9 @@ fn macoss_bash_and_sh_with_nothing_to_run_never_ask() {
         let shell = Leads::run(line);
         // `/bin/sh` is itself for a moment before it is a bash.
         until("the bash known", Duration::from_millis(5), || {
-            never_asks(shell.0.id())
+            never_asks(shell.0.id(), true)
         });
+        assert!(never_asks(shell.0.id(), false), "{line:?}");
     }
 }
 
@@ -66,22 +67,26 @@ fn no_other_program_is_taken_for_it() {
         &["/bin/bash", "/dev/fd/0"],
     ] {
         let other = Leads::run(line);
-        assert!(!never_asks(other.0.id()), "{line:?}");
+        for marks_on in [true, false] {
+            assert!(!never_asks(other.0.id(), marks_on), "{line:?}");
+        }
     }
-    assert!(!never_asks(u32::MAX), "nobody");
+    assert!(!never_asks(u32::MAX, false), "nobody");
 }
 
-/// `x=$(fzf)`, or `tmux` in a startup file: it is in the bash's group.
+/// `x=$(fzf)`, or `tmux` in a startup file, is in the bash's group: marks that
+/// are on may be its. With none on it may be what helps to make the prompt.
 #[test]
-fn a_bash_with_another_program_in_its_group_isnt_at_its_prompt() {
+fn a_program_in_the_bashs_group_has_its_paste_while_marks_are_on() {
     let mut shell = Leads::run(&["/bin/bash", "--norc"]);
     let group = shell.0.id();
     until("the bash known", Duration::from_millis(5), || {
-        never_asks(group)
+        never_asks(group, true)
     });
     shell.reads("x=$(exec cat)\n");
     until("the program beside it", Duration::from_millis(5), || {
         crate::proc_group::group_pids(group).len() > 1
     });
-    assert!(!never_asks(group));
+    assert!(!never_asks(group, true), "the marks may be the program's");
+    assert!(never_asks(group, false), "the bash reads next");
 }

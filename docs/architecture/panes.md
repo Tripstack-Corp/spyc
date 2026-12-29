@@ -372,9 +372,12 @@ On macOS one shell is known by what it is: the system's own bash, which `/bin/sh
 runs as well, never asks. So marks that are on aren't its, and a zsh that ran it, or
 gave way to it by `exec`, doesn't speak for it. As lines are pasted, `pane::silent_shell`
 reads which file the leader of the group in front runs, and holds them if that is
-`/bin/bash`, given no script or command and alone in its group. A program in its
-`$(…)` or its startup files is in that group too and may have asked, so there the rest of
-the rules decide, as they do where nothing can be read. Lines that wait are looked at
+`/bin/bash`, given no script or command. A leader that never started a program is a copy
+that the bash made to run a part of a line, such as `(read x)`, and reads its paste. A
+program in its `$(…)` or its startup files is in the bash's own group. While the marks are
+on they may be that program's, so there the rest of the rules decide, as they do where
+nothing can be read. While they are off the lines are held, as the program may help to
+make the prompt (`PS1='$(git …)'`) and the bash reads next. Lines that wait are looked at
 again only when another group is in front or marks are asked for. A jar on another host
 says neither the file nor the group's members, so nothing is concluded there.
 

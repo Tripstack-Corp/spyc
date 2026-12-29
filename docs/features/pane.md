@@ -181,9 +181,9 @@ in marked.
   asked for them and still runs.
 - **In a tab on another host,** in such a shell that you run from a zsh or an editor
   there.
-- **On Linux, in a shell that never asks,** such as `dash`, that you run from a bash, a
-  zsh or an editor, or where a lost `ssh` left its marks on before you used `^d` and
-  `spyc attach`.
+- **In another shell that never asks,** such as `dash`, `ksh` or `tcsh`, that you run from
+  a bash, a zsh or an editor, or where a lost `ssh` left its marks on before you used `^d`
+  and `spyc attach`.
 
 ## Suspend a program
 

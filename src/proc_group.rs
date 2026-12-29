@@ -674,6 +674,17 @@ pub fn own_start_secs() -> Option<u64> {
     Some(*OWN.get_or_init(|| secs))
 }
 
+/// Whether process `pid` has started a program (`exec`): not a copy that its
+/// parent made to do a part of its own work.
+#[cfg(target_os = "macos")]
+pub fn became_a_program(pid: u32) -> bool {
+    /// `PROC_FLAG_EXEC` of `sys/proc_info.h`.
+    const EXEC: u32 = 0x4000;
+    (i32::try_from(pid).ok())
+        .and_then(|pid| libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0).ok())
+        .is_some_and(|info| info.pbi_flags & EXEC != 0)
+}
+
 /// The processes in group `pgid`, by pid alone.
 #[cfg(target_os = "macos")]
 pub fn group_pids(pgid: u32) -> Vec<u32> {

@@ -5,29 +5,36 @@
 //!
 //! It is known by its file: `/bin/sh` runs `/bin/bash` too, and a bash from
 //! elsewhere is a recent one, which asks. It is at a prompt only if it was given
-//! no script or command and is alone in its group. What it runs at its prompt
-//! has a group of its own, but a program in `$(…)` or its startup files is in
-//! the bash's, and may have asked: a paste is for that one.
+//! no script or command. What it runs at its prompt has a group of its own, led
+//! by a program, or by a copy of the bash that never became one, as for
+//! `(read x)`: that copy reads its paste.
+//!
+//! A program in `$(…)` or its startup files is in the bash's own group. While the
+//! marks are on they may be that program's (`$(fzf)`), and a paste is for it.
+//! While they are off it is taken for one that helps to make the prompt
+//! (`PS1='$(git …)'`): the bash would run the paste a moment later.
 //!
 //! Anything that can't be read is no such bash. Nor is one on another host,
 //! whose jar says neither its file nor who is in its group, nor any elsewhere
 //! than on macOS.
 
-/// Whether group `group`, in front, is that bash.
+/// Whether group `group`, in front with the marks on or off, is that bash.
 #[cfg(target_os = "macos")]
-pub(super) fn never_asks(group: u32) -> bool {
+pub(super) fn never_asks(group: u32, marks_on: bool) -> bool {
     let bash = std::path::Path::new("/bin/bash");
     if super::jar::image::exe(group).is_none_or(|file| file != bash)
-        || crate::proc_group::group_pids(group) != [group]
+        || (marks_on && crate::proc_group::group_pids(group) != [group])
+        || !crate::proc_group::became_a_program(group)
     {
         return false;
     }
     let members = crate::proc_group::members(group);
-    (members.first().and_then(|member| member.argv.split_first()))
+    (members.iter().find(|member| member.pid == group))
+        .and_then(|leader| leader.argv.split_first())
         .is_some_and(|(_, args)| super::runs_input::bash_reads_the_terminal(args))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) const fn never_asks(_group: u32) -> bool {
+pub(super) const fn never_asks(_group: u32, _marks_on: bool) -> bool {
     false
 }
