@@ -151,6 +151,7 @@ impl App {
         };
         let sender = self
             .runtime
+            .pastes
             .far_images
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Remote);
         let cooking = self.start_cooking();
@@ -203,7 +204,7 @@ impl App {
     /// Pre-recv drain: what came of each paste. Whether any did, and what is to
     /// be done for it.
     pub(super) fn apply_far_images(&mut self) -> (bool, Vec<Effect>) {
-        let landed = self.runtime.far_images.drain();
+        let landed = self.runtime.pastes.far_images.drain();
         let any = !landed.is_empty();
         let mut effects = Vec::new();
         for ImageLanded { paste, what } in landed {

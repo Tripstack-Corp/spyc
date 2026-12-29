@@ -175,7 +175,11 @@ impl FarTab {
     pub fn gives_image_up(&self) -> Option<GivenUp> {
         let going = self.tools.images.lock().going.take()?;
         let sent = going.size.is_some();
-        Some(if sent { GivenUp::OnItsWay } else { GivenUp::Unread })
+        Some(if sent {
+            GivenUp::OnItsWay
+        } else {
+            GivenUp::Unread
+        })
     }
 
     /// Take the image at `path` there, which came once it was given up, away.
@@ -212,7 +216,7 @@ impl FarTab {
         let new = format!("m{}", random()?);
         let kept = hosts
             .tools_dir(host, &link, &at, &new)
-            .map_err(|e| anyhow!("{e}"))?;
+            .map_err(|e| anyhow!("it can't have a directory there: {e}"))?;
         let dir = images.dir_in(&kept, number, host, &link)?;
         let file = format!("{dir}/{}.png", random()?);
         let spot = Spot {

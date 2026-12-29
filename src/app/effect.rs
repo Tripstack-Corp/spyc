@@ -314,7 +314,7 @@ pub enum Effect {
 
     /// Connect to a remote host and ready it, end its connection or send it a
     /// pasted image, on a worker; it lands on the project's `remote_results`,
-    /// `pickers.hosts.ended` or `runtime.far_images`, with
+    /// `pickers.hosts.ended` or `runtime.pastes.far_images`, with
     /// `Message::Wake(Wake::Remote)`.
     Remote(super::remote_host::Work),
 

@@ -143,8 +143,8 @@ fn images_there(scene: &Scene) -> Vec<PathBuf> {
 /// Whether `text` is drawn.
 fn on_screen(app: &mut App, text: &str) -> bool {
     let buf = drawn(app);
-    let cells: String = buf.content.iter().map(ratatui::buffer::Cell::symbol).collect();
-    cells.contains(text)
+    let cells = buf.content.iter().map(ratatui::buffer::Cell::symbol);
+    cells.collect::<String>().contains(text)
 }
 
 /// The image reaches the host whole, in a directory of the tab's that nobody
@@ -371,7 +371,9 @@ fn a_restarted_tab_isnt_given_the_last_programs_image() {
 
 /// Wait till a worker has landed what it did, with none of it looked at yet.
 fn landed(app: &mut App) {
-    eventually("a worker to land", || !app.runtime.far_images.is_empty());
+    eventually("a worker to land", || {
+        !app.runtime.pastes.far_images.is_empty()
+    });
 }
 
 /// `Esc` gives it up from the first, before the clipboard has been read, and
@@ -489,6 +491,9 @@ fn an_image_that_cant_go_says_why() {
             says(&mut app, "20M");
         });
         with_image(Some((bytes(9_000), (30, 100))), || {
+            // One that goes, so the connection's directory there is made.
+            ctrl_v(&mut app);
+            given(&mut app, &got);
             let start_up = scene.ssh.remote_dir().join("start-up");
             std::fs::write(&start_up, "cat > /dev/null").unwrap();
             ctrl_v(&mut app);
@@ -499,8 +504,14 @@ fn an_image_that_cant_go_says_why() {
             says(&mut app, "didn't come whole");
             std::fs::remove_file(scene.ssh.far_bin().join("wc")).unwrap();
         });
-        assert_eq!(images_there(scene), [] as [PathBuf; 0]);
-        had_nothing(&mut app, &got);
+        assert_eq!(images_there(scene).len(), 1, "only the one that went");
+        let had = read(&got);
+        press(&mut app, KeyCode::Char('k'), KeyModifiers::NONE);
+        eventually("the agent to have a key", || {
+            round(&mut app);
+            read(&got) != had
+        });
+        assert_eq!(read(&got), had + "k");
         scene.close(&mut app);
     });
 }
