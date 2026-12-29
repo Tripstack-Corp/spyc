@@ -551,9 +551,13 @@ pub fn reattach(
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     set_modes(enable_raw_mode)?;
+    // The terminal may hold spyc's keyboard entry on its alternate screen: one that a
+    // program just gave back (`resume_tui`), or one whose client came back to the jar
+    // that had dropped it. `ask_at_start` pushes it anew.
     execute!(
         terminal.backend_mut(),
         EnterAlternateScreen,
+        PopKeyboardEnhancementFlags,
         Clear(ClearType::All),
         MoveTo(0, 0),
         EnableBracketedPaste,
