@@ -350,6 +350,17 @@ impl PtyHost {
             || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
     }
 
+    /// Whether input waits in spyc's own queue that, with what the jar was given,
+    /// is more than a terminal surely holds. As [`Self::input_outran_terminal`],
+    /// never of a program on another host.
+    pub(crate) fn input_queued_past_terminal(&self) -> bool {
+        let waiting = self.input.waiting();
+        self.jar.is_some()
+            && !self.runs_far()
+            && waiting > 0
+            && self.input.given() + waiting > crate::pane::unread::SURE
+    }
+
     /// Whether spyc is still sending the jar input.
     pub(crate) fn input_writing(&self) -> bool {
         self.jar.is_some() && self.input.writing()

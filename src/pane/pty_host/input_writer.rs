@@ -9,6 +9,11 @@
 //! one key an answer would fall further behind with each key once keys come
 //! faster than answers (#2349). A PTY's write answers at once, so there each
 //! batch is a write of its own.
+//!
+//! Past [`FEW`] batches that wait, input that may go together is put together
+//! as it is queued: a paste from a terminal that marks none comes as a key
+//! for each letter, and a limit on keys would cut it (#2645). So the limit is
+//! on bytes, and on keys that stand alone, each a batch however many wait.
 
 use std::borrow::Cow;
 use std::io::{self, Write};
@@ -19,7 +24,10 @@ use std::time::{Duration, Instant};
 use crate::pane::jar::JarFacts;
 use crate::pane::unread;
 
-const MAX_BATCHES: usize = 512;
+/// Up to here each batch waits by itself.
+const FEW: usize = 512;
+/// The most batches that wait: what stands alone costs far more than its byte.
+const MAX_BATCHES: usize = 1 << 17;
 pub const MAX_BYTES: usize = 8 * 1_048_576;
 /// The most input that goes together: well under one of a jar's frames, which
 /// the jar takes whole or not at all.
@@ -31,8 +39,8 @@ const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) struct InputWriter {
     /// `None`: nothing reads what is typed ([`Self::nowhere`]).
-    tx: Option<mpsc::SyncSender<Batch>>,
-    outstanding: Arc<AtomicUsize>,
+    queue: Option<Queue>,
+    outstanding: Arc<Outstanding>,
     /// Input none of which went, its jar's connection ended
     /// ([`never_went`]), in the order it was typed.
     unsent: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -56,28 +64,109 @@ pub fn never_went(why: &str) -> io::Error {
 /// The terminal's answers to the child's queries, queued behind the same limit
 /// as input. A second producer: its batches interleave with input whole.
 pub struct ReplyWriter {
-    tx: Option<mpsc::SyncSender<Batch>>,
-    outstanding: Arc<AtomicUsize>,
+    queue: Option<Queue>,
+    outstanding: Arc<Outstanding>,
+}
+
+/// What was queued and isn't done with yet.
+#[derive(Default)]
+struct Outstanding {
+    bytes: AtomicUsize,
+    batches: AtomicUsize,
+    /// The bytes of the write in hand.
+    in_hand: AtomicUsize,
+}
+
+impl Outstanding {
+    fn release(&self, bytes: usize) {
+        self.bytes.fetch_sub(bytes, Ordering::AcqRel);
+    }
+}
+
+/// Text that joins the last batch that waits: `None` once that has been taken.
+type More = Arc<Mutex<Option<Vec<u8>>>>;
+
+/// The producers' end of the queue.
+#[derive(Clone)]
+struct Queue {
+    tx: mpsc::Sender<Batch>,
+    /// The last batch's, if more may join it.
+    last: Arc<Mutex<Option<More>>>,
+}
+
+impl Queue {
+    /// Queue `batch` behind what waits, in one batch with the last of that when
+    /// many wait and they may go together. Neither lock is held over a write.
+    fn put(&self, mut batch: Batch) -> io::Result<()> {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if batch.joins()
+            && let Some(more) = last.as_ref()
+            && let Some(text) = more.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
+            && text.len() + batch.bytes.len() <= MAX_TOGETHER
+        {
+            // Released with the batch it is part of now.
+            text.append(&mut batch.bytes);
+            return Ok(());
+        }
+        let waiting = batch.outstanding.batches.load(Ordering::Acquire);
+        if waiting > MAX_BATCHES {
+            return Err(queue_full());
+        }
+        if batch.joins() && waiting > FEW {
+            batch.more = Some(Arc::new(Mutex::new(Some(Vec::new()))));
+        }
+        last.clone_from(&batch.more);
+        let sent = self.tx.send(batch);
+        drop(last);
+        sent.map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "child input writer closed"))
+    }
 }
 
 impl ReplyWriter {
     pub fn send(&self, bytes: Vec<u8>) -> io::Result<()> {
-        send(self.tx.as_ref(), &self.outstanding, bytes, false, true)
+        send(self.queue.as_ref(), &self.outstanding, bytes, false, true)
     }
 }
 
 struct Batch {
     bytes: Vec<u8>,
+    /// What was queued behind it since, to go with it.
+    more: Option<More>,
     /// An answer to one of the child's queries, not a keystroke.
     reply: bool,
     /// Closes once the batch is done with, for whoever waits for that.
     _done: Option<mpsc::Sender<()>>,
     /// A confirmed file pipe.
     confirmed: bool,
-    outstanding: Arc<AtomicUsize>,
+    outstanding: Arc<Outstanding>,
 }
 
 impl Batch {
+    fn new(bytes: Vec<u8>, outstanding: &Arc<Outstanding>, done: Option<mpsc::Sender<()>>) -> Self {
+        outstanding.batches.fetch_add(1, Ordering::AcqRel);
+        Self {
+            bytes,
+            more: None,
+            reply: false,
+            _done: done,
+            confirmed: false,
+            outstanding: Arc::clone(outstanding),
+        }
+    }
+
+    /// Taken from the queue: nothing joins it any more.
+    fn taken(mut self) -> Self {
+        self.close();
+        self
+    }
+
+    fn close(&mut self) {
+        if let Some(more) = self.more.take() {
+            let more = more.lock().unwrap_or_else(PoisonError::into_inner).take();
+            self.bytes.extend(more.unwrap_or_default());
+        }
+    }
+
     /// Whether this may go in one write with the input around it.
     fn joins(&self) -> bool {
         !self.reply && !self.confirmed && !stands_alone(&self.bytes)
@@ -106,6 +195,7 @@ fn queued_with(first: &Batch, rx: &mpsc::Receiver<Batch>, held: &mut Option<Batc
     while first.joins()
         && let Ok(next) = rx.try_recv()
     {
+        let next = next.taken();
         len += next.bytes.len();
         if !next.joins() || len > MAX_TOGETHER {
             *held = Some(next);
@@ -118,8 +208,9 @@ fn queued_with(first: &Batch, rx: &mpsc::Receiver<Batch>, held: &mut Option<Batc
 
 impl Drop for Batch {
     fn drop(&mut self) {
-        self.outstanding
-            .fetch_sub(self.bytes.len(), Ordering::AcqRel);
+        self.close();
+        self.outstanding.release(self.bytes.len());
+        self.outstanding.batches.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -186,10 +277,12 @@ impl InputWriter {
         mut replies: Option<Box<dyn Write + Send>>,
         jar: JarFacts,
     ) -> io::Result<Self> {
-        let (tx, rx) = mpsc::sync_channel::<Batch>(MAX_BATCHES);
+        let (tx, rx) = mpsc::channel::<Batch>();
         let unsent = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&unsent);
         let given = Arc::new(AtomicUsize::new(0));
+        let outstanding = Arc::<Outstanding>::default();
+        let in_hand = Arc::clone(&outstanding);
         let counted = Given {
             bytes: Arc::clone(&given),
             jar,
@@ -202,7 +295,10 @@ impl InputWriter {
             .name("pty-input".into())
             .spawn(move || {
                 let mut held = None;
-                while let Some(batch) = held.take().or_else(|| counted.next(&rx)) {
+                let next = |held: &mut Option<Batch>| {
+                    held.take().or_else(|| counted.next(&rx).map(Batch::taken))
+                };
+                while let Some(batch) = next(&mut held) {
                     // Kept until the write is done, so the queue's limit
                     // counts them meanwhile.
                     let rest = if replies.is_some() {
@@ -216,6 +312,7 @@ impl InputWriter {
                         let all = std::iter::once(&batch).chain(&rest);
                         Cow::Owned(all.flat_map(|b| &b.bytes).copied().collect())
                     };
+                    in_hand.in_hand.store(bytes.len(), Ordering::Release);
                     if replies.is_some() {
                         counted.add(bytes.len());
                     }
@@ -233,10 +330,15 @@ impl InputWriter {
                                 .push(bytes.into_owned());
                         }
                     }
+                    in_hand.in_hand.store(0, Ordering::Release);
                 }
             })?;
         Ok(Self {
-            tx: Some(tx),
+            queue: Some(Queue {
+                tx,
+                last: Arc::default(),
+            }),
+            outstanding,
             unsent,
             given,
             ..Self::nowhere()
@@ -246,7 +348,7 @@ impl InputWriter {
     /// The input of a tab with no program: taken and dropped, on no thread.
     pub(super) fn nowhere() -> Self {
         Self {
-            tx: None,
+            queue: None,
             outstanding: Arc::default(),
             unsent: Arc::default(),
             given: Arc::default(),
@@ -267,32 +369,27 @@ impl InputWriter {
 
     /// How much of what was queued here is still being written.
     pub(super) fn queued(&self) -> usize {
-        self.outstanding.load(Ordering::Acquire)
+        self.outstanding.bytes.load(Ordering::Acquire)
+    }
+
+    /// How much of that waits behind the write in hand.
+    pub(super) fn waiting(&self) -> usize {
+        let in_hand = self.outstanding.in_hand.load(Ordering::Acquire);
+        self.queued().saturating_sub(in_hand)
     }
 
     /// The input queued since its jar's connection ended, which never went,
     /// once the worker has tried it all: whole and in order, or, should the
     /// worker not get to its end, none.
     pub(super) fn take_unsent(&self) -> Vec<Vec<u8>> {
-        let Some(tx) = &self.tx else {
+        let Some(queue) = &self.queue else {
             return Vec::new();
         };
         let until = Instant::now() + UNSENT_WAIT;
         let (done, tried) = mpsc::channel();
-        let mut last = Batch {
-            bytes: Vec::new(),
-            reply: false,
-            confirmed: false,
-            _done: Some(done),
-            outstanding: Arc::clone(&self.outstanding),
-        };
-        while let Err(mpsc::TrySendError::Full(again)) = tx.try_send(last) {
-            if Instant::now() >= until {
-                return Vec::new();
-            }
-            last = again;
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        let last = Batch::new(Vec::new(), &self.outstanding, Some(done));
+        // It ends the tab's input, so no limit is asked of it.
+        let _ = queue.tx.send(last);
         let left = until.saturating_duration_since(Instant::now());
         if tried.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Timeout) {
             crate::spyc_debug!("input typed as the jar's connection ended was dropped");
@@ -315,7 +412,7 @@ impl InputWriter {
 
     pub(super) fn reply_writer(&self) -> ReplyWriter {
         ReplyWriter {
-            tx: self.tx.clone(),
+            queue: self.queue.clone(),
             outstanding: Arc::clone(&self.outstanding),
         }
     }
@@ -328,23 +425,30 @@ impl InputWriter {
 
     #[allow(clippy::needless_pass_by_ref_mut)]
     fn enqueue_owned(&mut self, bytes: Vec<u8>, confirmed: bool) -> io::Result<()> {
-        send(self.tx.as_ref(), &self.outstanding, bytes, confirmed, false)
+        send(
+            self.queue.as_ref(),
+            &self.outstanding,
+            bytes,
+            confirmed,
+            false,
+        )
     }
 }
 
 fn send(
-    tx: Option<&mpsc::SyncSender<Batch>>,
-    outstanding: &Arc<AtomicUsize>,
+    queue: Option<&Queue>,
+    outstanding: &Arc<Outstanding>,
     bytes: Vec<u8>,
     confirmed: bool,
     reply: bool,
 ) -> io::Result<()> {
-    let Some(tx) = tx.filter(|_| !bytes.is_empty()) else {
+    let Some(queue) = queue.filter(|_| !bytes.is_empty()) else {
         return Ok(());
     };
     // Include the in-flight batch. A confirmed oversized pipe must be the
     // only outstanding batch; it cannot accumulate behind a stuck child.
     outstanding
+        .bytes
         .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
             if confirmed && bytes.len() > MAX_BYTES {
                 (used == 0).then_some(bytes.len())
@@ -354,21 +458,9 @@ fn send(
             }
         })
         .map_err(|_| queue_full())?;
-    let batch = Batch {
-        bytes,
-        reply,
-        _done: None,
-        confirmed,
-        outstanding: Arc::clone(outstanding),
-    };
-    match tx.try_send(batch) {
-        Ok(()) => Ok(()),
-        Err(mpsc::TrySendError::Full(_)) => Err(queue_full()),
-        Err(mpsc::TrySendError::Disconnected(_)) => Err(io::Error::new(
-            io::ErrorKind::BrokenPipe,
-            "child input writer closed",
-        )),
-    }
+    let mut batch = Batch::new(bytes, outstanding, None);
+    (batch.reply, batch.confirmed) = (reply, confirmed);
+    queue.put(batch)
 }
 
 #[cfg(test)]
@@ -500,30 +592,50 @@ mod tests {
         ));
     }
 
+    /// Keys that wait are put together, so many of them are no reason to refuse
+    /// one, and all go in order (#2645).
     #[test]
-    fn many_small_inputs_cannot_grow_the_queue_without_limit() {
+    fn many_small_inputs_wait_together_and_go_in_order() {
         let (mut input, started, release, output) = held_writer();
         input.enqueue(b"first").unwrap();
         started.recv_timeout(Duration::from_secs(2)).unwrap();
-        for _ in 0..MAX_BATCHES {
-            input.enqueue(b"x").unwrap();
+        let mut all = Vec::new();
+        for n in 0..FEW * 20 {
+            // Some stand alone: those keep a write of their own.
+            let key = if n % 97 == 0 {
+                b'\r'
+            } else {
+                b'a' + (n % 26) as u8
+            };
+            input.enqueue(&[key]).unwrap();
+            all.push(key);
         }
-        let error = input.enqueue(b"overflow").unwrap_err();
+        assert!(input.outstanding.batches.load(Ordering::Acquire) < FEW * 2);
+        assert_eq!(input.waiting(), all.len());
+        release.send(()).unwrap();
+        drop(input);
+        let writes: Vec<Vec<u8>> = output.iter().skip(1).collect();
+        assert!(writes.iter().all(|w| w == b"\r" || !w.contains(&b'\r')));
+        assert_eq!(writes.concat(), all);
+    }
+
+    /// Keys that stand alone can't be put together, so there is a most of them.
+    #[test]
+    fn keys_that_stand_alone_cannot_grow_the_queue_without_limit() {
+        let (mut input, started, release, _output) = held_writer();
+        input.enqueue(b"first").unwrap();
+        started.recv_timeout(Duration::from_secs(2)).unwrap();
+        let taken = (0..MAX_BATCHES * 2)
+            .take_while(|_| input.enqueue(b"\r").is_ok())
+            .count();
+        let error = input.enqueue(b"\r").unwrap_err();
+        assert_eq!(input.waiting(), taken, "a refused key is still counted");
         release.send(()).unwrap();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-        drop(input);
-        assert_eq!(
-            output.recv_timeout(Duration::from_secs(2)).unwrap(),
-            b"first"
-        );
-        for _ in 0..MAX_BATCHES {
-            assert_eq!(output.recv_timeout(Duration::from_secs(2)).unwrap(), b"x");
-        }
-        assert!(matches!(
-            output.recv_timeout(Duration::from_secs(2)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        ));
+        // The one in hand counts too.
+        assert_eq!(taken, MAX_BATCHES - 1);
     }
+
     #[test]
     fn oversized_input_is_not_reported_as_a_retryable_full_queue() {
         let (mut input, _started, _release, output) = held_writer();

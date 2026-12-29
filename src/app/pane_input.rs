@@ -133,6 +133,7 @@ impl App {
             .focus_chord_completed
             .is_some_and(|(_, code)| code == key.code)
         {
+            self.view.focus_chord_completed = None;
             return Vec::new();
         }
         // A key whose press spyc took: a pane chord's keys, a binding's.

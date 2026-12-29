@@ -110,6 +110,10 @@ spyc looks up the directory the tab's program is in at the moment you press `^a 
 - A yes is refused while other input still waits to reach the pane. Otherwise it goes as
   one paste, and the pane takes no other input until it is written.
 - An ordinary paste of more than 8 MiB is refused.
+- What you type while a program is busy waits for it, up to 8 MiB. So does a paste from a
+  terminal that sends it as plain typing. Past that, typing stops at one place and spyc
+  says so. Nothing you type after it is sent until you press `^c`, so the program never
+  gets a text with a piece missing in the middle.
 - A tab in a jar takes at most 16 MiB at once. spyc refuses a larger one and sends none
   of it.
 - What `^a P` and `^a i` send always goes marked as a paste. spyc doesn't hold it for a
@@ -158,8 +162,8 @@ as `cat`, gets it at once, and spyc says that the terminal may have cut it.
 **When the lines go in by themselves:** once the shell asks for paste marks, and they go
 in marked.
 
-- If you had typed a command ahead, that is at the prompt after it. If something else
-  read what you typed, such as a question in a startup file, the lines wait for `^a >`.
+- If you had typed commands ahead, that is at the prompt after the last of them. If
+  something else read what you typed, such as a question in a startup file, the lines wait for `^a >`.
 - What you run from such a shell may ask for marks: vim, the editor of `git commit`, a
   zsh. That says nothing of the shell, so lines you paste once you are back wait again.
   They also do when that program left its marks on, as a lost `ssh`, an editor that was
@@ -271,6 +275,9 @@ answer holds for every project.
 - **Any other key, or a paste,** puts the question off until the next launch, and goes on
   to the agent. The pane already has the keyboard when the question shows, so what you
   type to the agent must not answer it.
+
+A `y` or `n` you hold down answers this question only, not the next one. If your terminal
+can't tell a held key from one pressed again, a few letters may land in the agent's prompt.
 
 An agent finds new tools only when it starts, and Codex and Antigravity their hooks too.
 So if one was already running when you connected it, spyc says to restart it, once for
@@ -755,7 +762,8 @@ meanwhile.
   never asks for paste marks gets them only by `^a >`.
 - If the program doesn't start, or you close or restart the tab first, none of it is sent
   and spyc says how much it was.
-- A tab holds up to 1 MiB, and says so when that is reached.
+- A tab holds up to 1 MiB, and says so when that is reached. If you were typing, `^c`
+  starts again from nothing.
 
 When one spyc hands its tabs to another, by `^d`, `:upgrade`, `:detach` or `:attach`,
 only `^a R` starts a tab whose program has ended.

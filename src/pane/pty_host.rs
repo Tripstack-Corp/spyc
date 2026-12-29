@@ -54,7 +54,7 @@ pub use exit::ExitOutcome;
 use exit::digest_exit;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
-pub use input_writer::{ReplyWriter, never_went};
+pub use input_writer::{NOT_SENT, ReplyWriter, never_went};
 #[cfg(test)]
 pub use native::for_a_test as pty_for_a_test;
 pub use program_end::{ProgramEnd, Verdict};

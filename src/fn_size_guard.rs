@@ -34,10 +34,6 @@ const FUNCTION: Rule = Rule {
         ("src/app/bootstrap.rs::App::new", 131),
         ("src/app/effect/executor.rs::App::run_effects", 118),
         ("src/app/file_ops.rs::run_file_op", 130),
-        (
-            "src/app/key_dispatch/prompts.rs::App::handle_vi_prompt_key",
-            133,
-        ),
         ("src/app/mcp.rs::App::execute_mcp_command", 143),
         (
             "src/app/pager_handler/motion.rs::App::handle_pager_motion",

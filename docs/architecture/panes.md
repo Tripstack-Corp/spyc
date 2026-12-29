@@ -71,9 +71,15 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   socket was full: then the program runs on.
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
-  Ordinary input is bounded to 512 waiting batches and 8 MiB including the
-  batch being written. A single larger paste is rejected with a size-limit
-  error; queue pressure has a separate retryable error. File piping (`^a P`)
+  Ordinary input is bounded to 8 MiB including the batch being written. Past 512
+  waiting batches, keys, pastes and mouse reports are put together as they are
+  queued, so a paste that comes as keys isn't cut by their number (#2645). `Esc`,
+  Enter and the interrupt keys keep a write of their own, and 131,072 batches are
+  the most that wait. A single larger paste is rejected with a size-limit
+  error; queue pressure has a separate error, and what it refuses is refused
+  whole. A key that finds the queue full stops the typing: nothing typed or pasted
+  after it is taken, though there is room again, until `^c`, so the program never
+  reads a text with a hole in it (`Pane::send_key`). File piping (`^a P`)
   above that limit asks for explicit confirmation of the payload size. A
   confirmed large pipe requires an empty queue and moves its existing allocation
   to the worker as one exclusive batch, preserving its bracketed-paste envelope.
