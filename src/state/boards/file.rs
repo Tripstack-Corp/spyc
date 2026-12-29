@@ -166,11 +166,11 @@ impl File {
         (others, written)
     }
 
-    /// Write that the tab `was` goes on as `tab`, on a board there is.
+    /// Write that the tab `was` goes on as `tab`, on a board that names it.
     pub(super) fn renamed(&mut self, was: &str, tab: &str, at: i64) -> Result<Read, String> {
         let held = lock(&self.dir).map_err(|e| not_locked(&e))?;
         let read = self.read()?;
-        if self.seen.is_some() {
+        if self.seen.is_some() && self.text().is_ok_and(|(_, rest)| lines::names(&rest, was)) {
             // One that isn't written costs an old post its place on a row.
             let _ = self.append(&lines::of_renamed(was, tab, at), held.is_some());
         }

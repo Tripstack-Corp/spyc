@@ -202,7 +202,15 @@ impl App {
     /// The tab `was` goes on under the id `tab`, as `^a R` has it: so do its
     /// posts, here and in the files.
     pub(in crate::app) fn rename_poster(&mut self, was: &str, tab: &str) {
-        for whose in self.state.board_posts.renamed(was, tab) {
+        let mut on = self.state.board_posts.renamed(was, tab);
+        // A post of its that waits for the disk is on no board here yet. Whether
+        // there is one the thread sees, once it has written it.
+        let own = self.board_of(self.state.active);
+        let writes = self.runtime.pickers.boards.files.writer.is_some();
+        if writes && matches!(own, Whose::Home(_)) && !on.contains(&own) {
+            on.push(own);
+        }
+        for whose in on {
             // One that isn't written costs its old posts their place on the
             // row after a restart of spyc, not the posts.
             let _ = self.write_on_board(Write::Renamed {

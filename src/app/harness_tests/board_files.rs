@@ -15,6 +15,7 @@ use super::board_posts::{pane_id, refusal, reply_to, said};
 use super::many_agents::{Many, with_projects};
 use super::*;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
+use crate::pane::TabInfo;
 
 /// The agent in `tab` of project `i` posts `text`. Returns the post's number,
 /// as the agent is told it.
@@ -432,6 +433,50 @@ fn the_loop_never_waits_for_the_disk() {
         assert!(matches!(&answered, McpResponse::Ok { message } if message.contains("#2")));
         assert_eq!(file().len(), 3);
         assert_eq!(shown(t, "held up").len(), 2);
+    });
+}
+
+/// A tab is restarted, twice, while its first post waits for the disk: the file says
+/// that the tab goes on, so the post is its own for the next spyc too. One that never
+/// posted is no line of it.
+#[test]
+fn a_post_that_waits_as_its_tab_is_restarted_stays_its_own() {
+    use rustix::fs::{FlockOperation, flock};
+    with_projects(THREE, 0, |t| {
+        let (quiet, tab) = (t.agent(0), t.agent(0));
+        assert_eq!(number(t, 0, quiet, "of another tab"), 1);
+        let restart = |t: &mut Many| {
+            t.edit(0, tab, |info| {
+                *info = TabInfo {
+                    id: info.id.clone(),
+                    ..TabInfo::new("cat", "/tmp")
+                };
+            });
+            t.app.restart_active_tab_now();
+            pane_id(t, 0, tab)
+        };
+        let silent = restart(t);
+        let lock = std::fs::File::open(boards().join("changing.lock")).unwrap();
+        flock(&lock, FlockOperation::LockExclusive).unwrap();
+        let (reply, answer) = std::sync::mpsc::channel();
+        t.app.route_mcp_request(asks(&silent, "held up", reply));
+        let (second, third) = (restart(t), restart(t));
+        flock(&lock, FlockOperation::Unlock).unwrap();
+        assert!(matches!(answer.recv(), Ok(McpResponse::Ok { .. })));
+        t.app.flush_boards();
+        let lines = file();
+        let renamed: Vec<_> = lines
+            .iter()
+            .filter(|line| line["was"].is_string())
+            .collect();
+        let ids = |line: &&Value| (line["was"].clone(), line["tab"].clone());
+        assert_eq!(
+            renamed.iter().map(ids).collect::<Vec<_>>(),
+            [
+                (json!(silent), json!(second)),
+                (json!(second), json!(third))
+            ]
+        );
     });
 }
 

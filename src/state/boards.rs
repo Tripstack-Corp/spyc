@@ -113,7 +113,7 @@ pub enum Write {
     Look(Vec<Whose>),
     /// Put this on the board, under the next number and the time.
     Post(Box<Posting>),
-    /// The tab `was` goes on under the id `tab`.
+    /// The tab `was` goes on under the id `tab`: written on a board that names it.
     Renamed {
         whose: Whose,
         was: String,

@@ -154,6 +154,20 @@ pub(super) fn has(text: &str, wanted: u64) -> bool {
     })
 }
 
+/// Whether a line of `text` is by the tab `tab`, or says that one goes on as it.
+pub(super) fn names(text: &str, tab: &str) -> bool {
+    /// A line, for its tab alone.
+    #[derive(serde::Deserialize)]
+    struct Of<'a> {
+        #[serde(borrow)]
+        tab: Option<std::borrow::Cow<'a, str>>,
+    }
+    let mut lines = text.lines();
+    lines.any(|line| {
+        serde_json::from_str::<Of<'_>>(line).is_ok_and(|line| line.tab.as_deref() == Some(tab))
+    })
+}
+
 /// What taking a thread off leaves.
 pub(super) enum Without {
     /// The lines there are then, and how many posts went.
