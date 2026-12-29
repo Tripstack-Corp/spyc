@@ -15,10 +15,14 @@
 //! when logging is *off* (the common case) it neither formats its
 //! arguments nor locks the global mutex — both were paid on per-wake /
 //! per-fs-event hot paths regardless of whether logging was active.
+//!
+//! The watcher logs each change it hears of, so it leaves this file out
+//! ([`own_name`]): in a watched folder each line would ask for the next.
 
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 struct LogState {
     file: Option<std::fs::File>,
@@ -34,6 +38,14 @@ static LOG: Mutex<LogState> = Mutex::new(LogState {
 /// log file is successfully opened; stays false otherwise. Reading it is a
 /// single relaxed load — cheap enough for the hottest paths.
 static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// The log's file name, once there is one.
+static NAME: OnceLock<OsString> = OnceLock::new();
+
+/// The name of the file this spyc logs to, if it logs. It takes no lock.
+pub fn own_name() -> Option<&'static OsStr> {
+    NAME.get().map(OsString::as_os_str)
+}
 
 fn log_file_name() -> String {
     let ts = crate::sysinfo::epoch_secs();
@@ -67,6 +79,7 @@ pub fn init(flag: bool) -> Option<String> {
     state.file = Some(f);
     state.path = Some(path.clone());
     drop(state);
+    let _ = NAME.set(name.into());
     ENABLED.store(true, Ordering::Relaxed);
     Some(path)
 }
