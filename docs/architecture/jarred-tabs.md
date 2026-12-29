@@ -130,8 +130,11 @@ decides what a build does by its version (`src/version_guard.rs`).
   build, or one that doesn't speak spyc's wire version fails the tab with
   `jar::NoUsableJar`: it ends `[not started]`, saying to check spyc's
   installation. A runtime directory that can't be made, or isn't this user's
-  alone, fails it with what to set instead (`Place::prepare`). `^a R` starts
-  it once that is mended: a store that found no usable `spyc-jar` looks again
+  alone, fails it with what to set instead (`Place::prepare`). A restart looks
+  at the tokens' folder before it ends the program it replaces
+  (`jar::takes_a_token`): on the loop, so a refused tab stays as it was, and
+  again on the start's worker. It can't see a full disk. `^a R` starts
+  the tab once that is mended: a store that found no usable `spyc-jar` looks again
   for the next start (`store::start`). No unit test starts a jar in the user's
   own runtime directory (`pane_starts::this_users`).
 - **What a spyc before 3.1 left outside a jar is still looked for.** A session

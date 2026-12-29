@@ -45,11 +45,13 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
 /// Where the owner of the token for the jar at `socket` in the tokens
 /// directory `dir` is kept: `jar-token-owners/` beside it, by the same name.
 fn owner_path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
-    Some(
-        dir.parent()?
-            .join("jar-token-owners")
-            .join(socket.file_stem()?),
-    )
+    dir.parent()?;
+    Some(owners_beside(dir).join(socket.file_stem()?))
+}
+
+/// The folder of who keeps each token, beside the tokens directory `dir`.
+pub(super) fn owners_beside(dir: &Path) -> PathBuf {
+    dir.with_file_name("jar-token-owners")
 }
 
 /// Who keeps the token for the jar at `socket` in `dir`, named, when it is

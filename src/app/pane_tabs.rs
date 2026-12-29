@@ -763,6 +763,9 @@ impl App {
                 return;
             }
         };
+        if self.has_no_room_to_restart(idx) {
+            return;
+        }
         let last = self.last_program_of(idx);
         let replaced = self.held_jar_of(idx);
         let lost = self.lost_jar_of(idx);

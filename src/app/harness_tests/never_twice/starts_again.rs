@@ -307,15 +307,15 @@ fn a_tabs_start_that_fails_once_its_jar_runs_leaves_its_mark_and_token() {
     }
 }
 
-/// #2563: `^a R` while the tokens folder can't be written ends the program and
-/// starts nothing. Once it can be, `^a R` starts the tab, and so does a restore
-/// of what was saved meanwhile.
+/// #2563: `^a R` while the tokens folder can't be written ends nothing: the
+/// program runs on. Once it can be, `^a R` ends it and starts one copy, and a
+/// restore of what was saved meanwhile takes it back.
 fn restarted_with_no_place_for_a_token(restore: bool) {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, _, _) = hup_tab(&mut app, dir.path());
+        let (first, socket, _) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         let tokens = app.runtime.jar_place.as_ref().unwrap().tokens.clone();
         let mode = |m| std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(m));
@@ -325,17 +325,14 @@ fn restarted_with_no_place_for_a_token(restore: bool) {
         app.handle_key(key('y')).unwrap();
         lands(&mut app);
         mode(0o700).unwrap();
-        assert!(!runs(first), "premise: the restart ended the program");
+        assert!(runs(first), "the restart ended the program");
         assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
         if restore {
-            let saved = saved_and_crashed(&mut app);
+            let saved = saved_now(&mut app);
+            crash_away(&mut app, &socket);
             let shown = restored(&mut app, dir.path(), &saved, 1);
-            let _started = Ends(starts(dir.path()));
-            eventually("the restored tab to start or refuse", || {
-                app.apply_pane_starts();
-                starts(dir.path()).len() > 1 || held_text(&mut app).contains("can't be restarted")
-            });
-            assert_eq!(starts(dir.path()).len(), 2, "{shown}");
+            assert!(tabs(&mut app).active().adopted(), "{shown}");
+            assert_eq!(starts(dir.path()), vec![first], "{shown}");
         } else {
             starts_one_copy(&mut app, dir.path(), first);
         }
