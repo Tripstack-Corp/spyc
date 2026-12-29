@@ -112,7 +112,8 @@ fn listed_under(leader: u32) -> std::io::Result<Listed> {
     let mut listed = Listed::default();
     let mut pids: Vec<u32> = Vec::new();
     for entry in std::fs::read_dir("/proc")? {
-        pids.extend(entry?.file_name().to_str().and_then(|n| n.parse().ok()));
+        let name = entry?.file_name();
+        pids.extend(name.to_str().and_then(|n| n.parse::<u32>().ok()));
     }
     for pid in pids.into_iter().rev() {
         match group_and_session(pid)? {
