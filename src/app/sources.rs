@@ -231,6 +231,7 @@ impl App {
         // (cwd-level paths + the open preview file survive) — see
         // `drop_gitignored_fs_events`.
         self.drop_gitignored_fs_events(&mut ctx.fs_pending);
+        let mut board_event = false;
         let mut git_event = false;
         let mut preview_event = false;
         let projects_dir = crate::config::project_file::dir();
@@ -245,6 +246,7 @@ impl App {
                 ctx.watched_config.clear();
                 needs_reload = true;
             }
+            board_event |= self.runtime.boards.files.hears(&ev);
             git_event |= ev.paths.iter().any(|p| self.is_gitdir_status_path(p));
             preview_event |= ev.paths.iter().any(|p| self.is_preview_path(p));
             // A working-tree edit (any path that is NOT a `.git/index`/`HEAD`
@@ -265,6 +267,10 @@ impl App {
                 &mut ctx.last_event_at,
                 &mut ctx.first_event_after_refresh,
             );
+        }
+        // Another spyc posted, or this one: only a look tells.
+        if board_event {
+            self.look_at_boards();
         }
         if self.settle_config(needs_reload, now_pre, ctx) {
             needs_draw = true;

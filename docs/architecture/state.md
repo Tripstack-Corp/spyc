@@ -15,6 +15,10 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   has no maintainer. It only moves things there, and an entry is deleted
   once the trash has it.
 - `harpoon/` — per-project pinned lists (`<basename>.<hash>.toml`).
+- `boards/` — what agents posted (#817): one `<basename>.<hash>.jsonl` for each
+  project, shared by the spycs on it under `changing.lock`. The form of its
+  lines, what a later spyc may add to them and how long a post is kept are in
+  `src/state/boards.rs`.
 - `marks.toml` — vi-style `m{a-z}` marks.
 - `history` / `pane_history` — plain-text prompt history files
   (one entry per line).

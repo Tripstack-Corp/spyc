@@ -1,0 +1,257 @@
+//! The loop's side of the boards on disk (#817): the thread that reads and
+//! writes them ([`crate::state::boards`]) told of each project, post and change
+//! the watcher hears, and what it says taken into the Model.
+//!
+//! The thread starts with the first project that has a home, and is started
+//! again after it ended. `:board` shows all that is on the project's board,
+//! whoever wrote it, and `:board clear` takes it off.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::text::Line;
+
+use super::super::landing::Landing;
+use super::super::state::ProjectId;
+use super::super::{App, Effect, Mode, Prompt, PromptKind, Wake};
+use super::posts::{line_of, page};
+use crate::agent::board_posts::{Post, Whose};
+use crate::state::boards::{self, Note, Write};
+
+/// How long spyc on its way out waits for what it was given to post to be in
+/// the file: an append to a local file.
+const FLUSH_WAIT: Duration = Duration::from_secs(2);
+
+/// The boards' thread, as the loop knows it.
+#[derive(Default)]
+pub(in crate::app) struct BoardFiles {
+    /// Told what to do; `None` until it starts.
+    writer: Option<Sender<Write>>,
+    notes: Landing<Note>,
+    /// The board of each open project that the thread was told of.
+    opened: HashMap<ProjectId, Whose>,
+    /// Why a board's file can't be read, until it can.
+    unread: HashMap<Whose, String>,
+    /// The folder the files are in, once it is there.
+    folder: Option<PathBuf>,
+}
+
+impl BoardFiles {
+    /// The folder to watch.
+    pub(in crate::app) fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
+    /// Whether `event` may be a board's file changing. The lock's is none:
+    /// every look opens that file to write and closes it, which inotify tells,
+    /// so each look would ask for the next.
+    pub(in crate::app) fn hears(&self, event: &notify::Event) -> bool {
+        self.folder().is_some_and(|folder| {
+            event.need_rescan()
+                || event.paths.iter().any(|path| {
+                    path.parent() == Some(folder) && path.extension().is_some_and(|e| e == "jsonl")
+                })
+        })
+    }
+}
+
+impl App {
+    /// Whose board the project `id` posts on.
+    pub(super) fn board_of(&self, id: ProjectId) -> Whose {
+        let home = self.state.project(id).and_then(|p| p.home.clone());
+        match home.filter(|_| crate::state::state_root().is_some()) {
+            Some(home) => Whose::Home(home),
+            None => Whose::Project(id),
+        }
+    }
+
+    /// Have the thread do `what`, started if it doesn't run. `Err` says why it
+    /// can't.
+    pub(super) fn write_on_board(&mut self, what: Write) -> Result<(), String> {
+        let what = match &self.runtime.boards.files.writer {
+            Some(writer) => match writer.send(what) {
+                Ok(()) => return Ok(()),
+                Err(unsent) => unsent.0,
+            },
+            None => what,
+        };
+        let dir = crate::state::state_root().map(|root| root.join("boards"));
+        let notes = &self.runtime.boards.files.notes;
+        let notes = notes.sender_waking(self.loop_waker(Wake::BoardFiles));
+        let writer =
+            boards::spawn(dir, boards::clock(), notes).map_err(|e| crate::threads::refused(&e))?;
+        let sent = writer.send(what);
+        self.runtime.boards.files.writer = Some(writer);
+        sent.map_err(|_| "the thread that writes the boards has stopped".to_owned())
+    }
+
+    /// Take what the thread said, and have it read the board of each project
+    /// opened, or given another home, since the last pass. `tabs` are the ids
+    /// of those open.
+    pub(in crate::app) fn settle_boards(&mut self, tabs: &HashSet<String>) {
+        self.apply_board_notes();
+        let open = self.state.open_projects().map(|p| p.id);
+        let mut opened: HashMap<_, _> = open.map(|id| (id, self.board_of(id))).collect();
+        opened.retain(|id, whose| {
+            // Refused a thread, it asks again at the next pass.
+            self.runtime.boards.files.opened.get(id) == Some(&*whose)
+                || matches!(whose, Whose::Project(_))
+                || self.write_on_board(Write::Open(whose.clone())).is_ok()
+        });
+        let here = opened.values().cloned().collect();
+        self.runtime.boards.files.opened = opened;
+        self.state.board_posts.keep_only(tabs, &here);
+    }
+
+    /// Take what the thread said into the Model. A board in view asks for its
+    /// own frame (`App::settle_agent_board`).
+    pub(in crate::app) fn apply_board_notes(&mut self) {
+        for note in self.runtime.boards.files.notes.drain() {
+            let posts = &mut self.state.board_posts;
+            let unread = &mut self.runtime.boards.files.unread;
+            if let Note::Whole(whose, _) | Note::More(whose, _) | Note::Posted(whose, _) = &note {
+                unread.remove(whose);
+            }
+            match note {
+                Note::Folder(folder) => self.runtime.boards.files.folder = Some(folder),
+                Note::Whole(whose, said) => posts.replace(&whose, said),
+                Note::More(whose, said) => posts.add(&whose, said),
+                Note::Posted(whose, post) => {
+                    self.note_post(&post);
+                    let said = crate::agent::board_posts::Said::Post(*post);
+                    self.state.board_posts.add(&whose, vec![said]);
+                }
+                Note::Unread(whose, why) => {
+                    if unread.get(&whose) != Some(&why) {
+                        self.state.flash_error(format!("board: {why}"));
+                        unread.insert(whose, why);
+                    }
+                }
+                Note::Cleared(whose, Ok(in_file)) => {
+                    let gone = in_file.max(posts.on(&whose).count());
+                    posts.replace(&whose, Vec::new());
+                    self.state
+                        .flash_info(format!("board: cleared of {}", counted(gone)));
+                }
+                Note::Cleared(_, Err(why)) => self
+                    .state
+                    .flash_error(format!("board: nothing was taken off: {why}")),
+            }
+        }
+    }
+
+    /// Note a post in the session's event log, which has no word of it.
+    fn note_post(&mut self, post: &Post) {
+        let origin = self.tab_origin(&post.tab);
+        let long = post.text.chars().count();
+        let said = format!("#{} {}, {long} characters", post.number, post.kind.name());
+        self.noting_from(Some(origin), |app| app.state.note_event(&said));
+    }
+
+    /// Look at the open projects' boards again.
+    pub(in crate::app) fn look_at_boards(&mut self) {
+        let opened = self.runtime.boards.files.opened.values();
+        let kept = opened.filter(|whose| matches!(whose, Whose::Home(_)));
+        let kept: Vec<Whose> = kept.cloned().collect();
+        if !kept.is_empty() {
+            // With no thread the next pass opens them.
+            let _ = self.write_on_board(Write::Look(kept));
+        }
+    }
+
+    /// The tab `was` goes on under the id `tab`, as `^a R` has it: so do its
+    /// posts, here and in the files.
+    pub(in crate::app) fn rename_poster(&mut self, was: &str, tab: &str) {
+        for whose in self.state.board_posts.renamed(was, tab) {
+            // One that isn't written costs its old posts their place on the
+            // row after a restart of spyc, not the posts.
+            let _ = self.write_on_board(Write::Renamed {
+                whose,
+                was: was.to_owned(),
+                tab: tab.to_owned(),
+            });
+        }
+    }
+
+    /// On the way out: wait until every post taken is in its file and its agent
+    /// answered, or [`FLUSH_WAIT`] on a disk that hangs. Note them for the log.
+    pub(in crate::app) fn flush_boards(&mut self) {
+        let Some(writer) = &self.runtime.boards.files.writer else {
+            return;
+        };
+        let (done, written) = std::sync::mpsc::channel();
+        if writer.send(Write::Flush(done)).is_ok() {
+            let _ = written.recv_timeout(FLUSH_WAIT);
+        }
+        self.apply_board_notes();
+    }
+
+    /// `:board clear`'s confirm: `y` clears it, anything else leaves it.
+    pub(in crate::app) fn handle_board_clear_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let asked = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        if let Mode::Prompting(Prompt {
+            kind: PromptKind::BoardClearConfirm(whose),
+            ..
+        }) = asked
+            && matches!(key.code, KeyCode::Char('y' | 'Y'))
+            && let Err(why) = self.write_on_board(Write::Clear(whose))
+        {
+            self.state
+                .flash_error(format!("board: nothing was taken off: {why}"));
+        }
+        Vec::new()
+    }
+}
+
+/// `n` posts, in words.
+fn counted(n: usize) -> String {
+    format!("{n} post{}", if n == 1 { "" } else { "s" })
+}
+
+/// `:board`: all that is on the project's board, the latest first. `:board
+/// clear` takes every post off it, after a question.
+pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
+    let args = args.trim();
+    if !matches!(args, "" | "clear") {
+        let got = crate::shell::assignments::without_values(args);
+        app.state
+            .flash_error(format!("usage: :board [clear]  (got `{got}`)"));
+        return Vec::new();
+    }
+    // The watcher tells of another spyc's posts; without one this does.
+    app.look_at_boards();
+    let project = app.state.active_project();
+    let (id, label) = (project.id, spyc_jar::clean::shown_name(&project.label()));
+    let whose = app.board_of(id);
+    let posts = app.state.board_posts.on(&whose);
+    let posts: Vec<Line<'static>> = posts.map(|post| line_of(post, true)).collect();
+    let empty = posts.is_empty();
+    if args == "clear" {
+        // Asked with nothing read, too: a file may hold what this spyc can't
+        // show.
+        app.state.mode = Mode::Prompting(Prompt::simple(
+            PromptKind::BoardClearConfirm(whose),
+            format!(
+                "take {} off the board of {label}, for every agent and for good? [y/N] ",
+                counted(posts.len())
+            ),
+        ));
+        return Vec::new();
+    }
+    let why = app.runtime.boards.files.unread.get(&whose).cloned();
+    if !posts.is_empty() {
+        let title = format!("the board of {label}, newest first \u{2014} q to close");
+        app.set_pager(page(title, posts));
+    }
+    match why {
+        Some(why) => app.state.flash_error(format!("board: {why}")),
+        None if empty => app
+            .state
+            .flash_info(format!("nothing is on the board of {label}")),
+        None => {}
+    }
+    Vec::new()
+}

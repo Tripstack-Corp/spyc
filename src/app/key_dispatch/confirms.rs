@@ -111,6 +111,7 @@ impl App {
         let answer: Answer = match kind {
             PromptKind::RemoveConfirm => Self::handle_remove_confirm_key,
             PromptKind::GraveyardPurgeAllConfirm(_) => Self::handle_graveyard_purge_all_confirm,
+            PromptKind::BoardClearConfirm(_) => Self::handle_board_clear_confirm_key,
             PromptKind::HookConsent { .. } => Self::handle_hook_consent_key,
             PromptKind::SkillUpdate { .. } => Self::handle_skill_update_key,
             PromptKind::ProjectTabsConsent { .. } => Self::handle_project_tabs_consent_key,

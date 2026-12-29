@@ -9,7 +9,7 @@
 //! program and the screen scan have already put on each tab, and no screen or
 //! transcript. The branch each agent is on it has looked up off the loop
 //! ([`places`]), and what each agent has posted itself is in the Model
-//! ([`posts`]).
+//! ([`posts`]), which a thread keeps on disk ([`files`]).
 //!
 //! The board is kept on its pager ([`PagerView::agent_board`]) beside the
 //! lines drawn from it. A project switched away from keeps its pager, so rows
@@ -37,10 +37,21 @@ use crate::ui::agent_board::{Board, Dot, Group, Row, Says, age, next_age};
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::project_chips::ProjectAttention;
 
+pub(super) mod files;
 pub(super) mod places;
 mod posts;
 
 const TITLE: &str = "agents — Enter to go, s seen, < later, u posts, / search, q to close";
+
+/// What of the boards isn't the Model's.
+#[derive(Default)]
+pub(super) struct Boards {
+    /// The branch and worktree of each agent on the board in view, landed with
+    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
+    pub(super) places: places::Places,
+    /// The thread that keeps the boards on disk, and what it says of them.
+    pub(super) files: files::BoardFiles,
+}
 
 /// What a key on a row says once its tab is gone.
 pub(super) const CLOSED: &str = "that tab has closed";
@@ -194,7 +205,7 @@ impl App {
         let tabs: HashMap<ProjectId, &PaneTabs> = self.runtime.every_tab_set().collect();
         let mut rows = Rows {
             projects: &projects,
-            places: &self.runtime.board_places,
+            places: &self.runtime.boards.places,
             posts: &self.state.board_posts,
             now,
             list: Vec::new(),

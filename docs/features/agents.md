@@ -162,7 +162,9 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
   on the [agent board](projects.md#what-an-agent-says): what the agent is starting, a
   `result`, or a `question`. It doesn't touch the dot and notifies nobody. Other agents
   don't see it. A tab can post 10 times a minute. After that, the refusal says how long to
-  wait. spyc keeps the posts in memory only, so none is there after you quit or detach.
+  wait. spyc keeps the posts on disk for thirty days, on
+  [the project's board](projects.md#the-projects-board), and answers the agent once its
+  post is there.
 
 An agent can report its status, post, claim files and wait for others' claims only in the
 name of its own tab. A call that names another tab is refused. So is one for a tab that has closed,

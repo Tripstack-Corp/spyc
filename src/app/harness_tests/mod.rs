@@ -556,6 +556,7 @@ mod away_recap;
 mod blocked_label;
 mod board_background;
 mod board_checkouts;
+mod board_files;
 mod board_later;
 mod board_news;
 mod board_places;

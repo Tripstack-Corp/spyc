@@ -62,7 +62,7 @@ fn looked(t: &mut Many, secs: u64) {
         Duration::from_millis(5),
         || {
             settle(t, secs, &mut RunCtx::for_test());
-            t.app.runtime.board_places.all_landed()
+            t.app.runtime.boards.places.all_landed()
         },
         String::new,
     );
