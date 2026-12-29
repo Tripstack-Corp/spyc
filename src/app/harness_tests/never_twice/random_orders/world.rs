@@ -873,8 +873,10 @@ impl World {
                     slot.may = slot.starts().len() + 1;
                     slot.over = None;
                     // A command is left ended that no quit told to end (#2788).
+                    // One that runs and has yet to note its start is taken back.
                     let ran = tab.program_state == SavedProgramState::Running;
-                    if ran && slot.kind != Kind::Claude {
+                    let runs = tab.jar_program.is_some_and(crate::pane::jar::runs);
+                    if ran && !runs && slot.kind != Kind::Claude {
                         slot.may = slot.starts().len();
                         slot.over = Some(slot.may);
                     }
