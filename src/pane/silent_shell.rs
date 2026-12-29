@@ -43,8 +43,8 @@ pub(super) fn never_asks(group: u32, marks_on: bool) -> bool {
     {
         return false;
     }
-    let members = crate::proc_group::members(group);
-    (members.iter().find(|member| member.pid == group))
-        .and_then(|leader| leader.argv.split_first())
-        .is_some_and(|(_, args)| super::runs_input::bash_reads_the_terminal(args))
+    crate::proc_group::own_args::args_of(group).is_some_and(|argv| {
+        (argv.split_first())
+            .is_some_and(|(_, args)| super::runs_input::bash_reads_the_terminal(args))
+    })
 }
