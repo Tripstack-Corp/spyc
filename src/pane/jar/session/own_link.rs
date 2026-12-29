@@ -188,7 +188,7 @@ fn wait_for_link(socket: &Path) -> Waited {
         });
     let waited = match linking {
         Ok(_) => wait_on(&heard, || {
-            crate::stderr_capture::say(Named::of(socket).waiting())
+            crate::stderr_capture::say(Named::of(socket).waiting());
         }),
         Err(e) => {
             crate::spyc_debug!("own jar: linked on the starting thread: {e:#}");
