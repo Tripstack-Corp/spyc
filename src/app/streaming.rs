@@ -50,10 +50,9 @@ pub(super) fn capture_output() -> Output {
 }
 
 /// No more of its capture's output comes to `view`: put the start of it in
-/// place, or say what is missing.
-pub(super) fn finish_with_its_start(view: &mut PagerView) -> StartShown {
-    let start = view.finish_output();
-    if start == StartShown::InsteadOfTheEnd {
+/// place, or show what is missing.
+pub(super) fn finish_with_its_start(view: &mut PagerView) {
+    if view.finish_output() == StartShown::InsteadOfTheEnd {
         let limit = if view.lines.len() > CAPTURE_LINES_MAX {
             format!("{} million lines", CAPTURE_LINES_MAX / 1_000_000)
         } else {
@@ -62,15 +61,14 @@ pub(super) fn finish_with_its_start(view: &mut PagerView) -> StartShown {
         view.lines.push_back(eof_marker_line(&format!(
             "capture exceeded {limit} — tail omitted"
         )));
+        view.scroll_to_bottom_auto();
     }
-    start
 }
 
 /// Turn the pager of a capture that has ended into one at rest, with
 /// `exit_info` on its last line.
 fn end_capture_view(view: &mut PagerView, title: String, exit_info: &str) {
-    let at_bottom = view.is_at_bottom();
-    let start = finish_with_its_start(view);
+    finish_with_its_start(view);
     view.title = title;
     // Anchor an EOF marker to the bottom of content so it's
     // visible even when output exceeds viewport_h.
@@ -78,11 +76,9 @@ fn end_capture_view(view: &mut PagerView, title: String, exit_info: &str) {
     view.eof_in_content = true;
     view.saveable = true;
     view.streaming = false;
-    // A reader who has scrolled up stays on the line they read when the start
-    // has gone above it.
-    if at_bottom || start != StartShown::Above {
-        view.scroll_to_bottom_auto();
-    }
+    // No key or wheel scrolls a running capture, so no reader has a place in
+    // it to keep.
+    view.scroll_to_bottom_auto();
 }
 
 impl App {
