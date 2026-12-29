@@ -490,17 +490,19 @@ impl Dice {
 
     /// A colour code of any codes, some of them wrong.
     fn sgr(&mut self) -> Vec<u8> {
+        use std::fmt::Write as _;
         let mut code = String::from("\x1b[");
         for i in 0..self.below(5) {
             if i > 0 {
                 code.push(self.one_of(&[';', ';', ';', ';', ':']));
             }
-            code += &match self.below(8) {
-                0 => format!("38;2;{};{};7", self.below(300), self.below(9)),
-                1 => format!("48;5;{}", self.below(300)),
-                2 => String::new(),
-                _ => self.below(110).to_string(),
-            };
+            let (n, small) = (self.below(300), self.below(9));
+            match self.below(8) {
+                0 => write!(code, "38;2;{n};{small};7").unwrap(),
+                1 => write!(code, "48;5;{n}").unwrap(),
+                2 => {}
+                _ => write!(code, "{}", n % 110).unwrap(),
+            }
         }
         code.push('m');
         code.into_bytes()
