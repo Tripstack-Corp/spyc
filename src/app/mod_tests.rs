@@ -995,6 +995,7 @@ mod guard_tests {
             "session",
             "sources",
             "state",
+            "streaming",
             "key_dispatch",
             "navigate",
             "pager_handler",
