@@ -2457,46 +2457,6 @@ fn startup_tabs_each_get_a_jar_of_their_own() {
     assert_eq!(noted(&dirs.pidfile).len(), 2, "both programs ran");
 }
 
-/// Jars are on by default; a spyc installed without its `spyc-jar` starts
-/// no tab's program, says to check its installation, and offers to run tabs
-/// without jars. Taken, the tab's program runs.
-#[test]
-fn a_spyc_with_no_spyc_jar_beside_it_offers_to_run_tabs_without_jars() {
-    let dirs = dirs();
-    std::fs::write(
-        dirs.home.join(".spycrc.toml"),
-        format!(
-            "[pane]\ntabs = [\"sh -c 'echo $$ > {}; exec cat'\"]\n",
-            dirs.pidfile.display()
-        ),
-    )
-    .unwrap();
-    // The spyc this build made, alone in a directory: linked, so macOS
-    // doesn't scan a new copy on its first run.
-    let alone = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let binary = alone.path().join("spyc");
-    if std::fs::hard_link(env!("CARGO_BIN_EXE_spyc"), &binary).is_err() {
-        copy_program(env!("CARGO_BIN_EXE_spyc"), &binary).unwrap();
-    }
-    let mut left = Leftovers(Vec::new());
-    let spyc = Spyc::start_from(&binary, &dirs, &[]);
-    left.0.push(spyc.pid());
-    eventually("spyc offers to run tabs without jars", || {
-        spyc.shows("run without jars")
-    });
-    assert!(spyc.shows("installation"), "says to check the installation");
-    assert!(!dirs.pidfile.exists(), "a program ran before the answer");
-    spyc.type_keys(b"y");
-    spyc.eventually("the tab's program runs", || {
-        !noted(&dirs.pidfile).is_empty()
-    });
-    left.0.extend(noted(&dirs.pidfile));
-    assert!(
-        sockets_under(&dirs.runtime.join("spyc").join("jars")).is_empty(),
-        "no jar was started"
-    );
-}
-
 /// `spyc --jars` lists this user's jars by what each holds: a tab's by its
 /// label and project, with its owner; after a `kill -9` of spyc, with none,
 /// so a jar no spyc takes back can be found.
@@ -2637,6 +2597,8 @@ mod moved_held;
 mod moves;
 #[path = "jar_adopt/nested.rs"]
 mod nested;
+#[path = "jar_adopt/no_jar.rs"]
+mod no_jar;
 #[path = "jar_adopt/older_install.rs"]
 mod older_install;
 #[path = "jar_adopt/slow_spyc_jar.rs"]
