@@ -241,6 +241,31 @@ fn a_closed_column_ends_what_it_asked_the_host() {
     });
 }
 
+/// From the moment the user disconnects the host its column asks it for
+/// nothing, though the connection is still to end. A `:cd` that names it asks
+/// for it again.
+#[test]
+fn a_host_being_disconnected_is_asked_for_no_folder() {
+    with_column("fk-going", |on| {
+        on.far();
+        let hosts = crate::remote::ssh::hosts();
+        hosts.cut_off("fk-going");
+        assert!(hosts.connected("fk-going").is_some(), "premise: it is up");
+        for name in ["sub/", "a.rs"] {
+            on.on(name);
+            on.go("\n");
+            assert!(on.app.view.project().pager.is_none(), "{name} was read");
+            assert_eq!(on.title(), on.named("srv"), "{name} was opened");
+            let said = on.said();
+            assert!(said.contains("you disconnected fk-going"), "{said}");
+        }
+        on.far();
+        on.on("sub/");
+        on.go("\n");
+        assert_eq!(on.title(), on.named("srv/sub"), "{}", on.said());
+    });
+}
+
 /// A host that stands still in the middle: the key is done at once, the list
 /// stays and `Esc` gives up. Back again, it lists.
 #[test]
