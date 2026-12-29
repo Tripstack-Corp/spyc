@@ -153,7 +153,13 @@ fn a_session_attached_from_a_terminal_with_no_size_is_drawn_and_works() {
         term.wait_drawn(NAME);
         let heard = format!("{}x{}", taken.0, taken.1);
         assert_eq!(jar.described("size"), Some(heard), "{none:?}");
-        assert!(screen_from(&term, 0, taken).contains(NAME), "{none:?}");
+        // The window's title says the name before the first frame does.
+        patience::until_seen(
+            &format!("the session's name on the screen of {none:?}"),
+            Duration::from_millis(50),
+            || screen_from(&term, 0, taken).contains(NAME),
+            || screen_from(&term, 0, taken),
+        );
         eventually("the tab's program to be told its room", || {
             last_told(&log).is_some_and(|(_, cols)| cols + 2 >= taken.1 && cols <= taken.1)
         });
