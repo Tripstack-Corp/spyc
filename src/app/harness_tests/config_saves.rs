@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::broken_config::{hud, modes};
+use super::jar_start::short_dir;
 use super::projects_open::{Three, with_three};
 use super::*;
 use crate::app::FlashKind;
@@ -49,6 +50,81 @@ impl Loop {
             each(app);
         }
     }
+}
+
+/// The project in view as a launch in its folder leaves it.
+fn launched(t: &mut Three) -> Loop {
+    let (reads, config, _) = crate::app::bootstrap::read_at_launch(&t.x_home);
+    t.app.view.config_reads = reads;
+    t.app.state.active_project_mut().config = config;
+    t.app.state.flash = None;
+    let ctx = RunCtx::for_test();
+    let now = ctx.last_refresh;
+    let rc = t.home.join(".spycrc.toml");
+    Loop { ctx, now, rc }
+}
+
+/// macOS may tell a new watcher of a file written just before it: the launch
+/// has read that one, so it isn't read again, nor said to be. An edit is.
+#[test]
+fn a_file_the_launch_read_is_not_said_again() {
+    for own in [false, true] {
+        let config = short_dir();
+        crate::state::with_config_root(config.path(), || {
+            with_three(|t| {
+                std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
+                if own {
+                    let dir = config.path().join("projects");
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let text = format!("home = {:?}\n", t.x_home);
+                    std::fs::write(dir.join("other-name.toml"), text).unwrap();
+                }
+                // The other project was open before: the launch opens one alone.
+                t.app.state.projects.retain(|p| p.id == t.x);
+                let mut spyc = launched(t);
+                spyc.hears(&mut t.app);
+                let quiet = |app: &App| assert_eq!(app.flash_text(), None, "{own}");
+                spyc.runs_on(&mut t.app, quiet);
+                std::fs::write(&spyc.rc, "[pager]\ntab_width = 3\n").unwrap();
+                spyc.hears(&mut t.app);
+                spyc.runs_on(&mut t.app, |_| ());
+                let said = t.app.flash_text().unwrap_or_default().to_string();
+                assert!(said.starts_with("reloaded"), "{own}: {said}");
+                let width = t.app.state.active_project().config.pager.tab_width;
+                assert_eq!(width, 3, "{own}: an edit counts");
+            });
+        });
+    }
+}
+
+/// As one more folder is watched the watcher may tell again of what it told
+/// of before. A project's files are read as it opens, and one that closes
+/// changes none.
+#[test]
+fn a_project_opened_or_closed_has_no_file_said_again() {
+    with_three(|t| {
+        std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
+        let rc = t.z_home.join(".spycrc.toml");
+        std::fs::write(&rc, "[pager]\ntab_width = 3\n").unwrap();
+        t.app.state.projects.retain(|p| p.id == t.x);
+        let mut spyc = launched(t);
+        t.app.open_project_now(&t.z_home);
+        let z = t.app.state.active;
+        assert_ne!(z, t.x, "premise");
+        t.app.state.flash = None;
+        let quiet = |app: &App| assert_eq!(app.flash_text(), None);
+        spyc.hears(&mut t.app);
+        spyc.runs_on(&mut t.app, quiet);
+        std::fs::remove_file(&rc).unwrap();
+        spyc.hears(&mut t.app);
+        spyc.runs_on(&mut t.app, |_| ());
+        let width = t.app.state.active_project().config.pager.tab_width;
+        assert_ne!(width, 3, "a file that goes counts");
+        t.app.close_project_now(z);
+        t.app.state.flash = None;
+        spyc.hears(&mut t.app);
+        spyc.runs_on(&mut t.app, quiet);
+    });
 }
 
 /// The file as each kind of save leaves it for a moment: gone, empty, or its
