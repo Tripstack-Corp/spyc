@@ -458,6 +458,9 @@ saved both before that read and during it, the last save is the pending one. spy
 puts the earlier one in a directory like
 [those above](#changes-spyc-keeps-for-you).
 
+Until spyc has read the archive again, `:archive write`, `discard`, `unmount` and `info`
+in it do nothing but say so. Type the command again a moment later.
+
 **After a write or `:archive discard`.** A save is a pending change, even to a
 member that nobody has opened since.
 

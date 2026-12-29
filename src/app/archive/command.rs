@@ -228,12 +228,31 @@ impl App {
         }
     }
 
+    /// Whether the archive the user is in is being read again after its write, saying
+    /// so when it is. No mount is of it meanwhile, so what they ask for would be done
+    /// to the one outside it.
+    fn refuse_while_read_again(&mut self) -> bool {
+        let dir = self.state.asked_dir();
+        let Some(name) = self.state.mounts.read_again_at(dir).map(display_name) else {
+            return false;
+        };
+        self.state.flash_error(format!(
+            "archive: {name} is being read after its write — try again in a moment"
+        ));
+        true
+    }
+
     /// `:archive [info|list|unmount]`.
     pub(crate) fn cmd_archive(&mut self, arg: &str) -> Vec<Effect> {
         // Anything about to be reported — or written — should account for edits
         // made outside spyc's own ops, including to members the user never opened.
         self.scan_archive_edits();
-        match arg.trim() {
+        let arg = arg.trim();
+        let of_this_one = matches!(arg, "" | "info" | "write" | "discard" | "unmount");
+        if of_this_one && self.refuse_while_read_again() {
+            return Vec::new();
+        }
+        match arg {
             "" | "info" => {
                 self.archive_info();
                 Vec::new()
