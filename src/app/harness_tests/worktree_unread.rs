@@ -30,7 +30,6 @@ fn w_d(tree: &Path) -> Result<String, String> {
     match run_worktree_job(WorktreeJob::RemoveClean(tree.to_path_buf())).response {
         McpResponse::Ok { message } => Ok(message),
         McpResponse::Error { message } => Err(message),
-        _ => panic!("a removal gives a message"),
     }
 }
 

@@ -312,21 +312,50 @@ fn a_view_of_a_shallow_clone_is_shown() {
         std::fs::write(to.join("f.txt"), "here\n").unwrap();
         to.to_path_buf()
     };
-    says_what_it_lacks(shallow, &[]);
+    says_what_it_lacks(shallow, &[("gb", "shallow clone")]);
+}
+
+/// `repo` with `out/` left out of its working tree, and `index` for how its
+/// index has that.
+fn sparse(repo: &Path, index: &str) -> std::path::PathBuf {
+    std::fs::create_dir(repo.join("out")).unwrap();
+    std::fs::write(repo.join("out/o.txt"), "out\n").unwrap();
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-q", "-m", "two"]);
+    run_git(repo, &["sparse-checkout", "set", "--cone", index, "in"]);
+    std::fs::write(repo.join("f.txt"), "here\n").unwrap();
+    repo.to_path_buf()
 }
 
 #[test]
 fn a_view_of_a_sparse_checkout_is_shown() {
-    let sparse: Make = |repo, _| {
-        std::fs::create_dir(repo.join("out")).unwrap();
-        std::fs::write(repo.join("out/o.txt"), "out\n").unwrap();
-        run_git(repo, &["add", "."]);
-        run_git(repo, &["commit", "-q", "-m", "two"]);
-        run_git(repo, &["sparse-checkout", "set", "--sparse-index", "in"]);
-        std::fs::write(repo.join("f.txt"), "here\n").unwrap();
-        repo.to_path_buf()
-    };
-    says_what_it_lacks(sparse, &[]);
+    says_what_it_lacks(|repo, _| sparse(repo, "--no-sparse-index"), &[]);
+}
+
+/// gix doesn't compare such an index, and git makes it whole in one command.
+#[test]
+fn a_view_over_a_sparse_index_says_how_to_make_it_whole() {
+    let way_on = "git sparse-checkout reapply --no-sparse-index";
+    let lacks = ["gd", "gD", "gu", "gm"].map(|key| (key, way_on));
+    says_what_it_lacks(|repo, _| sparse(repo, "--sparse-index"), &lacks);
+}
+
+/// A commit changes the folders its files are in too, and none is a file.
+#[test]
+fn a_commit_lists_no_folder_as_a_file() {
+    with_harm(("nothing", |_| String::new()), |repo, _| {
+        let file = repo.join("some/deep/o.txt");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for text in ["added\n", "changed\n"] {
+            std::fs::write(&file, text).unwrap();
+            run_git(repo, &["add", "."]);
+            run_git(repo, &["commit", "-q", "-m", "a folder"]);
+            let text = shown(repo, "show").unwrap();
+            println!("{text}");
+            assert!(text.contains("some/deep/o.txt"), "{text}");
+            assert!(!text.contains("unavailable"), "{text}");
+        }
+    });
 }
 
 /// The worktree is named, which still leads to where its repository was.
