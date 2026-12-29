@@ -722,21 +722,23 @@ fn take_mark(dir: &Path, path: &Path, said: Option<Starter>) {
             return;
         }
         if let Some(socket) = said.start.socket.as_deref() {
-            return forget_told(dir, socket, path);
+            return forget_told(dir, socket, path, false);
         }
     }
     remove(path);
 }
 
 /// The jar at `socket`, told to end by its failed start, has gone: its token
-/// goes, then its mark at `path`, [`CHANGING`] held.
-fn forget_told(dir: &Path, socket: &Path, path: &Path) {
+/// goes, then its mark at `path`, unless that one [`links`], [`CHANGING`] held.
+fn forget_told(dir: &Path, socket: &Path, path: &Path, links: bool) {
     let _step = crate::handover_fault::step();
     if !super::tokens::forget_token_in(dir, socket) {
         return;
     }
     crate::handover_fault::reached(crate::handover_fault::Point::StartForgotten);
-    remove(path);
+    if !links {
+        remove(path);
+    }
 }
 
 /// The end of the jar at `socket` was seen: one its failed start told to end
@@ -747,13 +749,8 @@ pub(super) fn end_seen(place: &Place, socket: &Path) {
     };
     let links = links(&place.tokens, &path);
     let _changing = changing();
-    if !read(&path).is_some_and(|said| said.start.told) {
-        return;
-    }
-    if links {
-        super::tokens::forget_token_in(&place.tokens, socket);
-    } else {
-        forget_told(&place.tokens, socket, &path);
+    if read(&path).is_some_and(|said| said.start.told) {
+        forget_told(&place.tokens, socket, &path, links);
     }
 }
 
