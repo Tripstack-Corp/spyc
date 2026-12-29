@@ -2,6 +2,7 @@
 //! run again by `spyc -r`, unless a quit ended it.
 
 use super::*;
+use crate::state::sessions::SavedTab;
 
 /// What is left of a tab's command once its program has ended there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -15,11 +16,16 @@ pub(super) enum Left {
 /// A tab's program ends on its host with no spyc here, its save saying
 /// `state`, and `left` of it; then a restore, landed.
 pub(super) fn ended_with_no_spyc(scene: &Scene, state: SavedProgramState, left: Left) -> App {
+    ended_saved_as(scene, left, |tab| tab.program_state = state)
+}
+
+/// [`ended_with_no_spyc`], its save, which says that it runs, changed by `edit`.
+pub(super) fn ended_saved_as(scene: &Scene, left: Left, edit: impl FnOnce(&mut SavedTab)) -> App {
     let mut app = scene.app();
     let first = scene.tab(&mut app);
     let (mut manifest, tab) = saved(&mut app);
     assert_eq!(tab.program_state, SavedProgramState::Running, "premise");
-    manifest.projects[0].tabs[0].program_state = state;
+    edit(&mut manifest.projects[0].tabs[0]);
     let socket = PathBuf::from(tab.remote.expect("premise: a far tab").socket);
     crate::remote::ssh::hosts().end(scene.name);
     tabs(&mut app).active().host.sever_jar();
@@ -37,17 +43,22 @@ pub(super) fn ended_with_no_spyc(scene: &Scene, state: SavedProgramState, left: 
     }
     let mut app = scene.app();
     app.restore_session(&manifest);
-    eventually("the tab to land", || {
-        app.apply_pane_starts();
-        app.drain_pane_output();
-        tabs(&mut app).mark_exited();
-        let pane = tabs(&mut app).active();
-        !pane.starting() && (pane.is_closed() || pane.process_id().is_some() || pane.jarred())
-    });
+    lands(&mut app);
     app
 }
 
-fn kill(pid: i32) {
+/// Do what the loop does until the active tab has landed.
+pub(super) fn lands(app: &mut App) {
+    eventually("the tab to land", || {
+        app.apply_pane_starts();
+        app.drain_pane_output();
+        tabs(app).mark_exited();
+        let pane = tabs(app).active();
+        !pane.starting() && (pane.is_closed() || pane.process_id().is_some() || pane.jarred())
+    });
+}
+
+pub(super) fn kill(pid: i32) {
     let pid = rustix::process::Pid::from_raw(pid).expect("a pid");
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
 }

@@ -290,6 +290,7 @@ fn a_restarted_hosts_command_is_left_ended() {
         let mut app = scene.app();
         app.restore_session(&manifest);
         let says = "so it wasn't run again";
+        super::ended_away::lands(&mut app);
         super::ended_away::left_ended(scene, &mut app, "[exit unknown]", says);
         app.restart_tab_now(0);
         lands_jarred(&mut app);

@@ -73,8 +73,23 @@ fn start_held(app: &mut App) -> Option<String> {
     Some(asked)
 }
 
+/// `saved` restored, its tab's start held between the look at its jar and the
+/// take-back, until the caller sends.
+fn restore_held(app: &mut App, saved: &Manifest) -> std::sync::mpsc::Sender<()> {
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let hold = Box::new(move || {
+        let _ = held.recv();
+    });
+    let id = saved.projects[0].tabs[0].pane_id.clone();
+    let before = &crate::app::pane_starts::BEFORE_LAUNCH;
+    before.lock().unwrap().push((id, hold));
+    app.restore_session(saved);
+    assert!(tabs(app).active().starting(), "premise: not yet back");
+    go
+}
+
 /// The jar goes between the restore's look at it and the take-back: that finds
-/// no jar, and starts nothing in its place.
+/// no jar, and starts nothing in its place. Nor does the next restore.
 #[test]
 fn a_command_whose_jar_goes_as_it_is_taken_back_isnt_run_again() {
     let dir = short_dir();
@@ -84,22 +99,56 @@ fn a_command_whose_jar_goes_as_it_is_taken_back_isnt_run_again() {
         let saved = saved_running(&mut app);
         crash_away(&mut app, &socket);
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
-        // Held between the look, which found the jar, and the take-back.
-        let (go, held) = std::sync::mpsc::channel::<()>();
-        let hold = Box::new(move || {
-            let _ = held.recv();
-        });
-        let id = saved.projects[0].tabs[0].pane_id.clone();
-        let before = &crate::app::pane_starts::BEFORE_LAUNCH;
-        before.lock().unwrap().push((id, hold));
-        app.restore_session(&saved);
-        assert!(tabs(&mut app).active().starting(), "premise: not yet back");
+        let go = restore_held(&mut app, &saved);
         end_it(first);
         end_it(jar);
         go.send(()).unwrap();
         settles(&mut app);
         assert_eq!(starts(dir.path()), [first], "it ran a second time");
         assert!(label(&mut app).ends_with(']'), "{}", label(&mut app));
+
+        let mut saved = app.build_manifest();
+        left_by_a_gone_spyc(&mut saved);
+        app.runtime.project_mut().pane_tabs = None;
+        restore(&mut app, &saved);
+        let said = held_text(&mut app);
+        assert_eq!(starts(dir.path()), [first], "the next ran it: {said}");
+    });
+}
+
+/// A quit as the tab is taken back tells its program to end only where that
+/// still runs: one that had ended by itself isn't said to be ended by the quit.
+#[test]
+fn a_quit_as_an_ended_command_is_taken_back_doesnt_say_it_ended_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let saved = saved_running(&mut app);
+        crash_away(&mut app, &socket);
+        let go = restore_held(&mut app, &saved);
+        end_it(first);
+        has_the_end(&socket, "signal 9");
+        app.save_session();
+        // Let go once the quit has ended the tab's stand-in, so that the start
+        // gives up; one let go sooner lands, and is saved as it is.
+        let lets_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            go.send(()).unwrap();
+        });
+        app.run_teardown();
+        lets_go.join().unwrap();
+        let saved = the_quits_save();
+        let state = saved.projects[0].tabs[0].program_state;
+        assert_ne!(
+            state,
+            SavedProgramState::ToldToEnd,
+            "the quit ended nothing"
+        );
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        restore(&mut app, &saved);
+        let said = held_text(&mut app);
+        assert_eq!(starts(dir.path()), [first], "it ran again: {said}");
     });
 }
 

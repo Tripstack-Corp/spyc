@@ -94,9 +94,7 @@ fn a_command_whose_restart_began_nothing_is_run_again() {
             let read = crate::state::sessions::load_manifests().remove(0);
             restore(&mut app, &read);
             if own {
-                eventually("the command to run again", || {
-                    starts(dir.path()).len() == 1
-                });
+                eventually("the command to run again", || starts(dir.path()).len() == 1);
                 end(&mut app);
             } else {
                 let said = held_text(&mut app);
