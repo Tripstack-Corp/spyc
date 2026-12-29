@@ -458,6 +458,14 @@ impl Forget {
         left.jar.filter(|_| socket == Some(at.as_path()))
     }
 
+    /// The jar it left so, where the program it ran is named, and that jar's
+    /// socket: a tab whose start had no jar to ask first has it nowhere else.
+    #[must_use]
+    pub fn left_jar(&self) -> Option<(&Path, Option<JarProcess>)> {
+        let (left, at) = self.0.2.left.get().filter(|_| self.forgot())?;
+        left.program.map(|_| (at.as_path(), left.jar))
+    }
+
     /// The start asks for the jar at `jar`, which the tab keeps once it
     /// has forgotten its program.
     pub fn asks(&self, jar: PathBuf) {

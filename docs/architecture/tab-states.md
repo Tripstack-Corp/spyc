@@ -54,7 +54,7 @@ press. "Silent" means that no question comes first.
 | 8 | asks; never starts a second program beside the first restart's | asks, starts nothing and, once told, says so and names the jar | asks, waits, ends it | `^d` waits as in 3, an upgrade in place as in 7 |
 | 9 | starts it, silent | closes, silent | silent | goes |
 | 10 | as 9 | as 9 | as 9 | goes |
-| 11 | looks again: refuses while the program runs, else starts it | closes, silent; the program runs on | silent; the program runs on | goes |
+| 11 | looks again: refuses while the program runs, else starts it. A program that a failed start told to end is ended first in that start's jar, while the jar is there | closes, silent; the program runs on | silent; the program runs on | goes |
 | 12 | never starts it | closes; `^a c` opens a new tab in its place | silent | goes |
 | 13 | asks, ends the program in its jar, then starts it. Refuses where another spyc owns the jar, or this one has no token for it or can't reach it. One that couldn't be reached before and now can is taken back, its program untouched | closes, silent; the program runs on | silent; the program runs on | goes |
 | 14 | as 11 when its program is named, else as 12 | closes, silent; what still runs is left | silent; what still runs is left | goes; a paste held for its program is asked about, or refused for, each time. `:detach project` and `:attach` say once that it is lost, then go |
