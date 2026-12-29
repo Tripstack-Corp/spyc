@@ -105,8 +105,9 @@ pub struct FarJar {
     heard: bool,
     /// This spyc told its program to end over a connection of its own.
     pub ended_from_here: bool,
-    /// A quit told its program to end, says the save it comes from.
-    told: bool,
+    /// A signal such as a quit's that ended its program starts it again: a quit told
+    /// it to end, says the save it comes from, or it is no command (#2788).
+    signal_restarts: bool,
     /// Why its host couldn't say that it has gone.
     pub doubt: Option<Doubt>,
     /// The doubt `^a R` last asked the user about, for a yes to answer that one
@@ -766,7 +767,7 @@ impl Reached<'_> {
             };
         let reason = self.start.reason;
         if matches!(reason, Why::Restored | Why::OnlyBack)
-            && jar.told
+            && jar.signal_restarts
             && !own
             && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| self.unanswered(&e))?
         {
@@ -778,7 +779,7 @@ impl Reached<'_> {
             .connected(client, welcome, &forward, own, ended_away)
             .and_then(|jarred| Self::names_tools(tools, &jarred).map(|()| jarred))
             .map_err(|e| self.unanswered(&e))?;
-        tab.lock().told = false;
+        tab.lock().signal_restarts = false;
         tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
     }

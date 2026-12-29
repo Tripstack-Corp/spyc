@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use super::pane_tabs::TabSlot;
+use super::session_restore::shell_tab::runs_a_command;
 use super::session_restore::unsent::{HAD_ENDED, RUNS_AGAIN};
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::jar::remote::kept::Found;
@@ -388,7 +389,10 @@ impl App {
             );
             return self.open_far_ended(info, &why, Lost::Unstarted);
         }
-        let far = FarTab::from_saved(&info.id, saved, &tab.cwd, tab.program_state);
+        let mut far = FarTab::from_saved(&info.id, saved, &tab.cwd, tab.program_state);
+        if !runs_a_command(tab) {
+            far = far.runs_no_command();
+        }
         let far = self.far_tab(far);
         let nothing_there = !far.jar().may_run() && !far.start_kept();
         info.far = Some(far);

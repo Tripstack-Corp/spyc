@@ -177,7 +177,7 @@ pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use spec::{Spec, caught_starting, jar_of, spec_for};
+pub use spec::{AfterQuit, Spec, caught_starting, jar_of, spec_for};
 pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
@@ -763,7 +763,7 @@ fn take_back_or_look(
             take::Back::Taken(jarred) => return Ok(ControlFlow::Break(jarred)),
             // The jar said its program ended, so what the save names is looked
             // for: only a jar that went with no word may have run another.
-            take::Back::EndedByQuit => earlier = spec.after_quit.unwrap_or(earlier),
+            take::Back::EndedByQuit => earlier = spec.after_quit.map_or(earlier, |a| a.saved),
             take::Back::Gone => {}
         }
     }

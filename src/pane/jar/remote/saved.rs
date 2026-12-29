@@ -17,10 +17,18 @@ impl FarTab {
             gone: ran == SavedProgramState::Ended,
             asked: true,
             heard: matches!(ran, Running | ToldToEnd) || !saved.instance.is_empty(),
-            told: matches!(ran, ToldToEnd | StartingTold),
+            signal_restarts: matches!(ran, ToldToEnd | StartingTold),
             ..FarJar::default()
         };
         tab
+    }
+
+    /// This tab, just read from a save, a shell's or an agent's: a signal that no
+    /// quit sent starts it again too.
+    #[must_use]
+    pub fn runs_no_command(self) -> Self {
+        self.lock().signal_restarts = true;
+        self
     }
 
     /// What a saved session records of it: no jar once that has gone.

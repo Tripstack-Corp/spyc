@@ -100,8 +100,9 @@ that was starting as the project closed is then what its start began
 **A quit says what it ended** (#2788). A quit, and a project's closing, save each
 program they told to end as `told_to_end` (`App::save_what_a_quit_told`,
 `App::say_what_closing_tells`), and nothing else shows that the end was theirs. A
-jar that says that signal 9 or 15 ended its program is taken to speak of a quit
-only then. Else the tab shows that signal (9).
+jar that says that signal 9 or 15 ended a command is taken to speak of a quit only
+then. Else the tab shows that signal (9). A bare shell and an agent start again
+whoever sent it (`jar::AfterQuit`).
 
 **A command saved `running` isn't run again** (#2788), so where the table says
 "starts", it comes back ended (10), and is only ever taken back while its jar is
@@ -119,7 +120,7 @@ which process it was.
 | 1 | `unopened` | tried again | tried again |
 | 2 | `ended`; a copy's with `copy_of` | held again; one that ran nothing starts | held again; one that ran nothing comes back ended (10) |
 | 3 | `starting`. A quit then saves what the start began: `told_to_end` with its program, or `ended`, naming nothing | after a quit, starts. After a crash, [as its mark says](#a-tab-saved-as-it-started) | as its mark says |
-| 4 | `running`, with its jar and program; `told_to_end` once a quit has told it | taken back while the jar is there. It starts again when the jar and the program have gone or, saved `told_to_end`, when a signal such as a quit sends ended the program | taken back while the jar is there, else ended (10) |
+| 4 | `running`, with its jar and program; `told_to_end` once a quit has told it | taken back while the jar is there. It starts again when the jar and the program have gone, or when a signal such as a quit sends ended the program: a command's only where it is saved `told_to_end` | taken back while the jar is there, else ended (10) |
 | 5 | as 4 | as 4, once the jar answers | as 4 |
 | 6 | as 4; the save doesn't say that it is stopped | as 4, and shown stopped: its jar knows | as 4, and shown stopped |
 | 7 | as 4, or `told_to_end` once told, by a quit or a closing too. A `spyc -r` that starts it once its program has ended saves `starting` | as 4 | as 4; one saved `starting` starts once its program has ended |

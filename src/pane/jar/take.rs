@@ -54,10 +54,9 @@ use super::owner_word::{self, Read, Spyc};
 use super::place::{SocketState, socket_state};
 use super::watch::Watch;
 use super::{
-    ADOPT_WAIT, Adoption, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose, connect,
-    offsets, snapshots, tokens,
+    ADOPT_WAIT, Adoption, AfterQuit, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose,
+    connect, offsets, snapshots, tokens,
 };
-use crate::pane::earlier::Earlier;
 
 /// How often a wait for a jar to let a connection of this spyc's go asks it.
 pub(super) const LET_GO_POLL: Duration = Duration::from_millis(100);
@@ -523,8 +522,8 @@ enum Try {
 
 /// One ask of the jar at `socket` to be taken for `spec`'s tab; `known`, the
 /// jar as a process, is read from the owner connection's peer if not known
-/// yet. Only a session's restore (`after_quit`) of a program told to end finds
-/// it ended by a quit.
+/// yet. Only a session's restore finds it ended by a quit, and only where
+/// [`AfterQuit::starts_again`] lets it.
 fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<JarProcess>) -> Try {
     let place = &spec.place;
     // A socket file gone a moment (its jar binds it again) is a silence; a
@@ -560,7 +559,7 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
             .and_then(super::process_of);
     }
     if let Msg::Welcome { child_pid, .. } = welcome
-        && spec.after_quit.is_some_and(Earlier::told)
+        && spec.after_quit.is_some_and(AfterQuit::starts_again)
     {
         match super::quit_ended::ended_by_quit(&mut client, child_pid) {
             Ok(true) => return Try::EndedByQuit,

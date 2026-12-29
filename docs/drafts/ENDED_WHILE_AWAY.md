@@ -76,7 +76,7 @@ The machine has restarted since: it may not have finished.
 ^a R runs it again, and :start-held all such tabs of this project.
 ```
 
-**A shell or an agent** whose end nothing has starts again, the agent in its conversation: no work is repeated. Where the jar has the end, the tab shows it, as within the 60 s today.
+**A shell or an agent** whose end nothing has starts again, the agent in its conversation: no work is repeated. Where the jar has the end, the tab shows it, as within the 60 s today. Where that end is signal 9 or 15 it starts again, as today.
 
 ## 4. Older spycs and jars
 

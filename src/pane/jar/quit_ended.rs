@@ -5,10 +5,12 @@
 //! owner, its program ended by the quit's signal. Taken back, its tab would
 //! stand at `[exited signal 15]` where its agent should resume; the tab is
 //! started again instead, as one whose jar has gone is. Only a session's
-//! restore asks (`Spec::after_quit`), and only of a program its save says was
-//! told to end, as a quit's save does (#2788): any other signal is the
-//! system's or a `kill`'s. A live tab's jar and one no spyc owned show how
-//! their program ended, whatever signal ended it (#2131).
+//! restore asks (`Spec::after_quit`). A command starts again only where its save
+//! says that it was told to end, as a quit's save does (#2788): any other signal
+//! is the system's or a `kill`'s, and it may be a deploy. A shell and an agent do
+//! no work twice, so they start again whoever sent the signal. A live tab's jar
+//! and one no spyc owned show how their program ended, whatever signal ended it
+//! (#2131).
 //!
 //! Version 1 has no word for a jar told to end, so the exit decides, as the
 //! jar gives it over the owner connection the take-back just made. A clock
@@ -45,8 +47,8 @@ const QUITS: [Signal; 2] = [Signal::TERM, Signal::KILL];
 /// the jar is taken back, and says it later.
 const REAP_WAIT: Duration = Duration::from_secs(5);
 
-/// Whether the program of the jar `client` just became the owner of, whose
-/// pid is `program`, ended by a quit's signal, as the jar says. The jar is
+/// Whether the program of the jar `client` just became the owner of, whose pid
+/// is `program`, ended by a signal such as a quit's, as the jar says. The jar is
 /// told that its exit was read, so it goes.
 pub(super) fn ended_by_quit(client: &mut Client, program: u32) -> anyhow::Result<bool> {
     let quit = exit_of(client, program)?.is_some_and(|exit| is_a_quits(&exit));
@@ -180,6 +182,7 @@ mod tests {
 
     use super::*;
     use crate::fork_lock::Fork;
+    use crate::pane::jar::AfterQuit;
 
     /// Only the quit's own signals are a quit's end: a program that crashed,
     /// was interrupted, or ended by itself shows how it did.
@@ -295,6 +298,14 @@ mod tests {
         }
     }
 
+    /// What a restore goes by for a tab that runs a command, its save saying `saved`.
+    fn of_a_command(saved: Earlier) -> AfterQuit {
+        AfterQuit {
+            saved,
+            untold_too: false,
+        }
+    }
+
     /// A restore's take-back of a jar whose program a signal ended, up to
     /// its exit being read: the tab's stand-in and the take-back, its jar's
     /// lock held until what's returned with them is dropped.
@@ -310,7 +321,7 @@ mod tests {
         let (tab, watch) = crate::pane::jar::starting_watched("", Some(&socket), (24, 80));
         let spec = crate::pane::jar::spec_for(Some(place), "jqe", None)
             .unwrap()
-            .after_a_quit(Some(told_and_ended()))
+            .after_a_quit(Some(of_a_command(told_and_ended())))
             .watched(Some(watch));
         let back = std::thread::spawn(move || {
             crate::pane::jar::take::back(&spec, &socket, (24, 80))
@@ -389,13 +400,13 @@ mod tests {
         );
     }
 
-    /// Whether a restored tab starts, the program its save names being `saved`.
+    /// Whether a restored tab starts, by what its save says, `saved`.
     /// Its jar was held as the restore looked, so the start is told only that
     /// the program's end wasn't seen (#2494); it is what `serve` makes of it,
     /// and goes once that is done.
     fn starts_after<T>(
         dir: &str,
-        saved: Earlier,
+        saved: AfterQuit,
         serve: impl FnOnce(&Path) -> std::thread::JoinHandle<T>,
     ) -> anyhow::Result<bool> {
         let dir = crate::pane::jar::test_dir::TestDir::new(dir);
@@ -425,9 +436,10 @@ mod tests {
     /// stays refused, where that one's goes on.
     #[test]
     fn a_jar_gone_with_no_word_isnt_one_a_quit_ended() {
-        let quit = starts_after("jqq", told_and_ended(), |s| jar(s, 0, &["signal 15"]));
+        let told = of_a_command(told_and_ended());
+        let quit = starts_after("jqq", told, |s| jar(s, 0, &["signal 15"]));
         assert!(quit.unwrap(), "premise: after a quit's end the tab starts");
-        let gone = starts_after("jqg", told_and_ended(), |s| {
+        let gone = starts_after("jqg", told, |s| {
             let listener = UnixListener::bind(s).unwrap();
             std::thread::spawn(move || drop(listener.accept().unwrap()))
         });
@@ -438,10 +450,10 @@ mod tests {
         );
     }
 
-    /// SPYC-TRAP `jar-never-twice`: a quit ended the program the jar had, and
-    /// the one the save names still runs. The start looks for that one, and is
-    /// refused beside it. A program of its own, leading its group as a tab's
-    /// does: a look never counts spyc's own process.
+    /// SPYC-TRAP `jar-never-twice`: a signal ended the program the jar had, a
+    /// quit's or, a shell's tab, another's, and the one the save names still runs.
+    /// The start looks for that one, and is refused beside it. A program of its own,
+    /// leading its group as a tab's does: a look never counts spyc's own process.
     #[test]
     fn a_start_after_a_quits_end_looks_for_the_program_the_save_names() {
         // Ends once its input does, so with the test's process too.
@@ -450,17 +462,20 @@ mod tests {
             .process_group(0)
             .fork_spawn()
             .expect("spawn cat");
-        let saved = Earlier::Ran {
-            program: crate::pane::jar::process_of(program.id()).unwrap(),
-            told: true,
-            jarred: true,
-        };
-        let start = starts_after("jqr", saved, |s| jar(s, 0, &["signal 15"]));
-        let beside = (start.as_ref().err())
-            .and_then(crate::pane::earlier::refused)
-            .and_then(|refused| refused.program)
-            .map(|program| program.pid);
-        assert_eq!(beside, Some(program.id()), "{start:?}");
+        for untold_too in [false, true] {
+            let saved = Earlier::Ran {
+                program: crate::pane::jar::process_of(program.id()).unwrap(),
+                told: !untold_too,
+                jarred: true,
+            };
+            let saved = AfterQuit { saved, untold_too };
+            let start = starts_after("jqr", saved, |s| jar(s, 0, &["signal 15"]));
+            let beside = (start.as_ref().err())
+                .and_then(crate::pane::earlier::refused)
+                .and_then(|refused| refused.program)
+                .map(|program| program.pid);
+            assert_eq!(beside, Some(program.id()), "{untold_too}: {start:?}");
+        }
         assert!(program.wait().is_ok(), "its input closed, it ends");
     }
 

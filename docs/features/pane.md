@@ -723,9 +723,11 @@ offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
 - **`spyc -r` runs a command again only when you had quit,** or closed its project, while
   it ran. A session that 3.0 saved as you quit doesn't say so: its commands come back
   ended, once.
-- **A shell or an agent starts again,** and the agent goes back to its conversation. If
-  the jar still has the end, the tab shows that instead, and `^a R` starts it. After
-  `spyc attach`, only `^a R` starts one that has ended.
+- **A shell or an agent starts again,** and the agent goes back to its conversation. That
+  is so when it was killed or terminated too. If it ended by itself less than a minute
+  before you were back, the tab shows how, such as `[exited 0]`, and `^a R` starts it. One
+  that caught the signal and then exited, often with `[exited 143]`, counts as ended by
+  itself. After `spyc attach`, only `^a R` starts one that has ended.
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
   back. `^d` and `:upgrade` ask first, since it would be lost. If the program you pasted
   lines at has ended by then, [the lines wait](#paste-lines-into-a-shell) for its shell.

@@ -88,11 +88,12 @@ pub struct Spec {
     /// A restored tab whose program a restore never starts again: with its jar
     /// gone, the start fails. It waits for its jar as any restored tab does.
     pub only_back: bool,
-    /// A session's restore: a jar it finds whose program a quit's signal
-    /// ended goes, and the tab starts again (#2480), once what the program its
-    /// save names, this one, left has ended too. Any other take-back, such as
-    /// an orphan's (#2131), shows how its program ended.
-    pub after_quit: Option<Earlier>,
+    /// A session's restore: a jar it finds whose program a signal such as a
+    /// quit's ended goes, and the tab starts again (#2480) where
+    /// [`AfterQuit::starts_again`] says so, once what the program its save names
+    /// left has ended too. Any other take-back, such as an orphan's (#2131),
+    /// shows how its program ended.
+    pub after_quit: Option<AfterQuit>,
     /// A lapsed capture's or task's: the jar offset its host had read to,
     /// from which the replay starts rather than at the jar's oldest byte, so
     /// what it already shows isn't shown twice.
@@ -107,6 +108,25 @@ pub struct Spec {
     /// tell it, said in its start: the jar knows it before its program can
     /// run, so a spyc that ends before telling it leaves it named (#2230).
     pub info: spyc_jar::cli::Info,
+}
+
+/// What a session's restore goes by where the jar it finds has only its program's
+/// end.
+#[derive(Debug, Clone, Copy)]
+pub struct AfterQuit {
+    /// The tab's program, as its save says.
+    pub saved: Earlier,
+    /// The tab is a shell's or an agent's, which starts again after a signal
+    /// that no quit sent too (#2788).
+    pub untold_too: bool,
+}
+
+impl AfterQuit {
+    /// Whether the tab starts again after a signal such as a quit's: a command
+    /// only where the save says that it was told to end.
+    pub const fn starts_again(self) -> bool {
+        self.untold_too || self.saved.told()
+    }
 }
 
 /// Whether `saved` was taken as its tab's jar started, and the jar at `own`,
@@ -138,10 +158,10 @@ impl Spec {
         self
     }
 
-    /// This spec for a session's restore, `saved` its tab's program as the
-    /// save says, or for any other start.
+    /// This spec for a session's restore, `saved` what its save says, or for any
+    /// other start.
     #[must_use]
-    pub const fn after_a_quit(mut self, saved: Option<Earlier>) -> Self {
+    pub const fn after_a_quit(mut self, saved: Option<AfterQuit>) -> Self {
         self.after_quit = saved;
         self
     }
