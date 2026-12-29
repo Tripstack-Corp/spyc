@@ -410,6 +410,13 @@ mod tests {
             ("$SHELL", false),
             ("zsh -c cat", false),
             ("ssh far", false),
+            ("zsh -c 'exec /bin/bash --norc'", false),
+            ("zsh -ic 'x; exec bash'", false),
+            ("fish -c bash", false),
+            ("/bin/bash --norc; zsh", false),
+            ("sudo -i; zsh", false),
+            ("zsh +Z", false),
+            ("zsh -o vi; fish -C 'set x 1'", true),
         ] {
             assert_eq!(asks_at_each_prompt(command), asks, "{command:?}");
         }
