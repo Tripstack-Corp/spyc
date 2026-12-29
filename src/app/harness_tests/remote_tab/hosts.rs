@@ -450,6 +450,26 @@ fn a_file_opens_on_a_connected_host_with_no_tab() {
     });
 }
 
+/// From the moment the user disconnects a host no file is read there, though its
+/// connection is still to end.
+#[test]
+fn a_host_being_disconnected_is_asked_for_no_file() {
+    let Some(scene) = Scene::new("rt-going") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        std::fs::write(scene.ssh.remote_dir().join("a.rs"), "one\n").unwrap();
+        connects("rt-going");
+        let hosts = crate::remote::ssh::hosts();
+        hosts.cut_off("rt-going");
+        assert!(hosts.connected("rt-going").is_some(), "premise: it is up");
+        jump(&mut app, "rt-going:~/a.rs");
+        assert_nothing_opened(&app, "you disconnected rt-going");
+        hosts.end_cut_off("rt-going");
+    });
+}
+
 /// `D`, then `c`: a tab's paths are read over the connection made last.
 #[test]
 fn a_tabs_file_opens_over_the_connection_made_last() {
