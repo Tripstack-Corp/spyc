@@ -1,5 +1,5 @@
 """The Homebrew formula asks for the macOS spyc is built for, installs spyc-jar
-beside spyc, and keeps an Intel Mac on the last release built for one.
+beside spyc and the other targets' programs where spyc looks, and keeps an Intel Mac on the last release built for one.
 
 `.cargo/config.toml` sets `MACOSX_DEPLOYMENT_TARGET`, and
 `.github/workflows/homebrew.yml` writes `depends_on macos: :$MACOS_MIN` into
@@ -183,7 +183,7 @@ class HomebrewMacosFloor(unittest.TestCase):
                 self.assertEqual(out.count("-macos-aarch64.tar.gz"), 1, f"run {run}")
                 self.assertIn('shell_output("#{bin}/spyc --version")', out)
 
-    def test_the_rewrite_installs_spyc_jar_beside_spyc_once(self):
+    def test_the_rewrite_installs_spyc_jar_and_the_other_targets_once(self):
         macos, script = rewrite_step()
         script = script.replace("${{ steps.ver.outputs.version }}", "2.5.0")
         with tempfile.TemporaryDirectory() as d:
@@ -198,7 +198,10 @@ class HomebrewMacosFloor(unittest.TestCase):
                 out = formula.read_text(encoding="utf-8")
                 # Not from 2.x's tarball, which has none and which an Intel Mac installs.
                 self.assertIn('    else\n      bin.install "spyc"\n'
-                              '      bin.install "spyc-jar" if version >= "3.0.0"\n    end\n', out, f"run {run}")
+                              '      bin.install "spyc-jar" if version >= "3.0.0"\n'
+                              # Nor before 3.1.0, whose archives are the first to carry them.
+                              '      (lib/"spyc").install "lib/spyc/targets" if version >= "3.1.0"\n    end\n',
+                              out, f"run {run}")
                 self.assertEqual(out.count("bin.install"), 2, f"run {run}: {out}")
 
     def test_an_intel_mac_stays_on_the_version_the_first_3x_bump_found(self):

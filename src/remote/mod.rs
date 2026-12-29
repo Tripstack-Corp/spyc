@@ -78,6 +78,9 @@ pub enum Failure {
     NoBuild { uname: String },
     /// This spyc carries no build for the far side's target.
     NotCarried { target: Target, looked: PathBuf },
+    /// The programs for the far side's target beside this spyc are another
+    /// build's. Nothing is sent.
+    OtherBuild { target: Target },
     /// The file at spyc's path `at` isn't the one this spyc runs, or there is
     /// none (`gone`): an install since it started. Nothing is sent.
     Replaced { at: PathBuf, gone: bool },
@@ -133,8 +136,15 @@ impl fmt::Display for Failure {
             }
             Self::NotCarried { target, looked } => write!(
                 f,
-                "this spyc carries no build for {target} (looked in {})",
+                "this spyc carries no build for {target} (looked in {}): \
+                 add the package spyc-targets where apt installed spyc, \
+                 else install spyc with Homebrew or from a release archive (INSTALL.md)",
                 looked.display()
+            ),
+            Self::OtherBuild { target } => write!(
+                f,
+                "the programs for {target} beside this spyc are of another build: \
+                 install spyc again (INSTALL.md)"
             ),
             Self::Replaced { at, gone } => write!(
                 f,
@@ -209,5 +219,21 @@ mod tests {
             assert!(shown.contains(r"\u{202e} way"), "{shown:?}");
             assert!(shown.contains("more chars)"), "not cut: {shown:?}");
         }
+    }
+
+    /// A spyc without the host's programs says how to get them, for each way
+    /// spyc is installed.
+    #[test]
+    fn a_spyc_that_carries_no_build_says_what_to_install() {
+        let failure = Failure::NotCarried {
+            target: Target::LinuxX86_64,
+            looked: "/opt/lib/spyc/targets/x".into(),
+        };
+        let said = failure.to_string();
+        assert!(said.contains("(looked in /opt/lib/spyc/targets/x): "));
+        for way in ["apt", "spyc-targets", "Homebrew", "a release archive"] {
+            assert!(said.contains(way), "no {way}: {said}");
+        }
+        assert!(said.ends_with("(INSTALL.md)"), "{said}");
     }
 }

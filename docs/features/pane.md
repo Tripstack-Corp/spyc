@@ -1083,8 +1083,16 @@ Otherwise it says one of these:
 - **`the connection was lost while …`**. Try again.
 - **`it runs <system>, and spyc has no build for it`** or
   **`this spyc carries no build for …`**. spyc has builds for Linux on x86_64 and ARM64
-  and for macOS on Apple silicon. If yours doesn't carry the host's system, it starts
-  nothing there.
+  and for macOS on Apple silicon. Homebrew and the release tarballs install all of them,
+  and apt has the others in a package of its own, `spyc-targets`. A spyc built by Cargo
+  or from source has only this machine's ([Installing spyc](../../INSTALL.md),
+  [BUILD.md](../../BUILD.md#programs-for-remote-hosts)). If yours doesn't carry the
+  host's, it starts nothing there.
+- **`the programs for … beside this spyc are of another build`**. spyc was installed
+  over an older or newer one, and that one's programs for remote hosts are still there.
+  It sends none of them. Install spyc again, with all its archive holds
+  ([Installing spyc](../../INSTALL.md)). For a spyc you built, run `make install` and
+  `make install-targets`.
 - **`restart spyc, then connect again`**. spyc was upgraded, or its file moved, while it
   ran. It sends nothing until you restart it.
 - **`can't write spyc's store`** or **`can't run there`**. spyc's state directory on the

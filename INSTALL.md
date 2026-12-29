@@ -30,7 +30,8 @@ brew install Tripstack-Corp/tap/spyc
 ```
 
 This installs the latest signed release for your platform. `brew upgrade spyc`
-gets a newer one.
+gets a newer one. It includes what spyc puts on a
+[remote host](docs/features/pane.md#remote-hosts) of another system.
 
 On an Intel Mac, Homebrew installs the last 2.x release and stays on it. spyc has
 no Intel build from 3.0 on.
@@ -52,6 +53,14 @@ sudo apt install spyc
 
 From then on, `sudo apt upgrade` brings new releases. There are packages for
 `amd64` and `arm64`.
+
+To open tabs on a [remote host](docs/features/pane.md#remote-hosts) whose system or
+processor is another than this machine's, install one more package. It holds the
+programs spyc puts there, and a server that is only such a host doesn't need it:
+
+```sh
+sudo apt install spyc-targets
+```
 
 ## Pre-built binary (any platform)
 
@@ -77,16 +86,26 @@ From then on, `sudo apt upgrade` brings new releases. There are packages for
 
    On a Mac without `sha256sum`, use `shasum -a 256` in its place.
 
-3. Unpack the tarball and install both binaries:
+3. Unpack the tarball and install what it holds. To upgrade, do the same again:
 
    ```sh
-   tar xzf spyc-<tag>-<platform>.tar.gz
-   mkdir -p ~/.local/bin
+   mkdir spyc-<tag>
+   tar xzf spyc-<tag>-<platform>.tar.gz -C spyc-<tag>
+   cd spyc-<tag>
+   mkdir -p ~/.local/bin ~/.local/lib/spyc
+   rm -rf ~/.local/lib/spyc/targets
    install -m 755 spyc spyc-jar ~/.local/bin/
+   cp -R lib/spyc/targets ~/.local/lib/spyc/
    ```
 
 Keep `spyc` and `spyc-jar` in the same directory. spyc runs each tab's program in
 a `spyc-jar`, and looks for it beside itself.
+
+`lib/spyc/targets` holds spyc's programs for the other systems, which it puts on a
+[remote host](docs/features/pane.md#remote-hosts). spyc looks for it beside the
+directory it is in: a spyc in `/usr/local/bin` looks in `/usr/local/lib/spyc/targets`.
+You can leave it out if you use no such host. An older release's are no use there:
+spyc puts only its own build's programs on a host, and says so when it finds others.
 
 That directory has to be on your `PATH`. If your shell doesn't find `spyc`, add this
 to its startup file, which on macOS is `~/.zshrc` (or `~/.bash_profile`):
@@ -107,6 +126,11 @@ cargo install spyc
 The C compiler is for Lua, spyc's scripting engine, which is built from source.
 The pre-built binaries above are faster to install. On Linux they also avoid
 [a rare crash](#a-crash-in-a-spyc-built-by-cargo).
+
+A spyc built by Cargo has no programs for a
+[remote host](docs/features/pane.md#remote-hosts) of another system or processor. It
+says `this spyc carries no build for` that system, and starts nothing there. For such
+a host, install spyc in one of the ways above.
 
 ## Build from source
 
@@ -337,7 +361,8 @@ If neither list rules spyc out, it is allowed. To allow it by name:
    configuration and puts your own status line back. Otherwise the agents report an
    MCP server that fails to start.
 3. **Remove spyc** the way you installed it, such as with `brew uninstall spyc` or
-   `sudo apt remove spyc`.
+   `sudo apt remove spyc spyc-targets`. If you unpacked a tarball, delete
+   `~/.local/bin/spyc`, `~/.local/bin/spyc-jar` and `~/.local/lib/spyc`.
 4. **Delete the copies of `spyc-jar`** in `jar-bin/`, in spyc's state directory.
    That directory is `$XDG_STATE_HOME/spyc`, or `~/.local/state/spyc` if the
    variable isn't set. It also holds your saved sessions and the graveyard.
