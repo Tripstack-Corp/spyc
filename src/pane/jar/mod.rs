@@ -921,6 +921,13 @@ fn connect(
         .split_queued(PING_EVERY, WRITE_STALL)
         .map_err(|unsplit| unsplit.error)?;
     out.send(&Msg::Replay { from: from.replay })?;
+    // SPYC-TRAP(new-owner-caught-up): with nothing to replay, nothing else
+    // tells the jar that this owner isn't as far behind as the last one.
+    if from.replay > 0 {
+        out.send(&Msg::Ack {
+            offset: from.replay,
+        })?;
+    }
     // The jar names its owner's MCP socket to the pane's proxy and hooks, which
     // follow it to this spyc after a crash, a handover or an upgrade. The jar
     // forgets it when this connection goes.
