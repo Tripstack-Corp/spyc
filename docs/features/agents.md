@@ -233,7 +233,8 @@ too, or from the start directory.
   worktree at the time.
 - A claimed worktree is refused. So is one with something in it that spyc can't look at, such
   as a folder that is closed to you and that Git doesn't ignore. The answer names it.
-- **Commits made in a submodule of the worktree and not pushed are gone for good.**
+- One with commits that nothing else has is refused too: made while on no branch, or in a
+  submodule and not pushed. The answer names a commit. Give it a branch, or push it.
 - A column that shows it goes to `PROJECT_HOME`.
 - If a program still writes there, such as a build into `target/`, or an ignored folder is
   closed to you, some files can be left, and the answer says where. If a removal was cut

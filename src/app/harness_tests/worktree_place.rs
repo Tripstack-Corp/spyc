@@ -3,7 +3,6 @@
 
 use super::worktree_unread::{add_submodule, has_branch, removed, w_d, with_tree};
 use crate::git::test_support::{fresh_repo, run_git};
-use crate::git::worktree;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 

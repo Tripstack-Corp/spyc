@@ -233,7 +233,7 @@ pub fn make_status_platform(
 ///   column.
 #[must_use]
 pub fn repo_status(repo_root: &Path) -> Option<Vec<StatusEntry>> {
-    Some(walk(&Opened::own(repo_root).ok()?).ok()?.entries)
+    Some(walk(&Opened::own(repo_root).ok()?, None).ok()?.entries)
 }
 
 /// [`repo_status`], whole or with the cause of the failure.
@@ -254,15 +254,19 @@ pub fn repo_status_result(repo_root: &Path) -> anyhow::Result<Vec<StatusEntry>> 
 /// [`repo_status_result`] of a repository already open, less what its reader
 /// isn't shown.
 pub fn status_of(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {
-    status_and_unlisted(repo).map(|(entries, _)| entries)
+    status_and_unlisted(repo, None).map(|(entries, _)| entries)
 }
 
-/// [`status_of`], and whether a folder it would look in couldn't be listed.
-pub fn status_and_unlisted(repo: &Opened) -> anyhow::Result<(Vec<StatusEntry>, bool)> {
+/// [`status_of`], by `index` where one is given in place of the repository's
+/// own, and whether a folder it would look in couldn't be listed.
+pub fn status_and_unlisted(
+    repo: &Opened,
+    index: Option<&gix::index::File>,
+) -> anyhow::Result<(Vec<StatusEntry>, bool)> {
     // The walk doesn't name what of `HEAD` it can't read.
     super::discovery::head_tree(repo)?;
     super::walk::whole(repo, || {
-        let walked = walk(repo)?;
+        let walked = walk(repo, index)?;
         match walked.cut_short {
             None => Ok((walked.entries, walked.unlisted)),
             Some(cut_short) => Err(cut_short).context(WALKING),
@@ -294,7 +298,7 @@ struct Walked {
 }
 
 /// The walk of [`status_of`].
-fn walk(repo: &Opened) -> anyhow::Result<Walked> {
+fn walk(repo: &Opened, index: Option<&gix::index::File>) -> anyhow::Result<Walked> {
     use gix::bstr::ByteSlice;
     use gix::diff::index::ChangeRef;
     use gix::status::index_worktree::Item as IwItem;
@@ -305,7 +309,10 @@ fn walk(repo: &Opened) -> anyhow::Result<Walked> {
     // an untracked file inside a tracked dir individually. See the doc comment
     // above for why this is `Collapsed`, not `Files`. Rename-detection config
     // is shared with `collect_worktree_plan` via `make_status_platform`.
-    let platform = make_status_platform(repo, UntrackedFiles::Collapsed)?;
+    let mut platform = make_status_platform(repo, UntrackedFiles::Collapsed)?;
+    if let Some(index) = index {
+        platform = platform.index(index.clone().into());
+    }
 
     // Accumulate per repo-relative path: the staged column (TreeIndex) and the
     // unstaged/untracked column (IndexWorktree) for the same path merge into

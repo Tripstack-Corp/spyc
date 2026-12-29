@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::archive::given::fold;
 use crate::fs::ops::copy_tree;
 use crate::git::reach::Opened;
-use crate::git::{removal_look, worktree};
+use crate::git::{only_here, removal_look, worktree};
 use crate::state::graveyard::Graveyard;
 
 /// What a successful safe-remove preserved / did.
@@ -48,7 +48,7 @@ pub struct SafeRemoveReport {
 /// Archive the worktree's untracked + uncommitted-tracked content to the
 /// graveyard, force-remove it, then delete its branch iff merged. Errors —
 /// changing nothing — when `path` isn't a readable git worktree, is claimed
-/// (locked), or archiving fails.
+/// (locked), has the only name of a commit, or archiving fails.
 ///
 /// `repo_hint` is any dir inside the worktree's repo. It finds a worktree
 /// whose `.git` is already gone (an earlier removal that failed partway), so
@@ -87,8 +87,11 @@ pub fn safe_remove_worktree(
         )));
     } else {
         worktree::refuse_unless_its_own(path)?;
-        (Opened::own(path).and_then(|repo| removal_look::changes(&repo)))
-            .map_err(|e| std::io::Error::other(format!("reading worktree status: {e:#}")))?
+        let reading = |e| std::io::Error::other(format!("reading worktree status: {e:#}"));
+        let repo = Opened::own(path).map_err(reading)?;
+        let statuses = removal_look::changes(&repo).map_err(reading)?;
+        only_here::refuse(&repo).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+        statuses
     };
 
     // Honour a lease BEFORE archiving — don't archive then refuse. A claim is

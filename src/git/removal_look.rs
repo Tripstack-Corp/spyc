@@ -2,12 +2,16 @@
 //! repository's settings have it pass over and a folder it can't list, which is
 //! right for a view; here each would be deleted with nobody told.
 
+use std::ffi::OsStr;
 use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use anyhow::Context;
 use gix::bstr::ByteSlice;
+use gix::index::entry::Flags;
 
+use super::only_here;
 use super::reach::Opened;
 use super::status::{StatusEntry, status_and_unlisted};
 use crate::ui::list_view::GitChange;
@@ -15,12 +19,13 @@ use crate::ui::list_view::GitChange;
 /// All that changed in the working tree of `repo`, a submodule with anything of
 /// its own in it included, or what of it can't be looked at.
 pub fn changes(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {
-    let (mut entries, unlisted) = status_and_unlisted(repo)?;
+    let workdir = repo.workdir().context("it has no working tree")?;
+    let index = super::walk::index(repo)?;
+    let unmarked = without_marks(workdir, &index);
+    let (mut entries, unlisted) = status_and_unlisted(repo, unmarked.as_ref())?;
     if unlisted {
         return Err(unlisted_folder(repo));
     }
-    let workdir = repo.workdir().context("it has no working tree")?;
-    let index = super::walk::index(repo)?;
     let submodules = (index.entries().iter()).filter(|e| e.mode == gix::index::entry::Mode::COMMIT);
     for entry in submodules {
         let path = entry.path(&index).to_str_lossy().into_owned();
@@ -37,7 +42,48 @@ pub fn changes(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {
             });
         }
     }
+    for entry in &entries {
+        ensure_named(workdir, entry)?;
+    }
     Ok(entries)
+}
+
+/// The marks that have git pass over an entry: `git add -N`,
+/// `update-index --assume-unchanged` and `--skip-worktree`, which a sparse
+/// checkout sets too.
+const MARKS: Flags = Flags::INTENT_TO_ADD
+    .union(Flags::ASSUME_VALID)
+    .union(Flags::SKIP_WORKTREE);
+
+/// `index` with no mark on a file that is there, so that each is compared.
+/// `None` where it has none.
+fn without_marks(workdir: &Path, index: &gix::index::File) -> Option<gix::index::File> {
+    let marked = |entry: &gix::index::Entry| entry.flags.intersects(MARKS);
+    if !index.entries().iter().any(marked) {
+        return None;
+    }
+    let mut index = index.clone();
+    for (entry, path) in index.entries_mut_with_paths() {
+        let there = || {
+            let path = workdir.join(OsStr::from_bytes(path));
+            path.symlink_metadata().is_ok()
+        };
+        if marked(entry) && there() {
+            entry.flags.remove(MARKS);
+        }
+    }
+    Some(index)
+}
+
+/// Refuse a file whose name spyc can't hold: it would be taken for one that
+/// isn't there and deleted with no copy made.
+fn ensure_named(workdir: &Path, entry: &StatusEntry) -> anyhow::Result<()> {
+    let name = &entry.rela_path;
+    let lost = name.contains(char::REPLACEMENT_CHARACTER)
+        && entry.unstaged != Some(GitChange::Deleted)
+        && workdir.join(name).symlink_metadata().is_err();
+    anyhow::ensure!(!lost, "the name of {name} isn't UTF-8, so it can't be kept");
+    Ok(())
 }
 
 /// Whether the submodule at `dir` has anything but `commit` in it.
@@ -56,7 +102,10 @@ fn submodule_has_work(dir: &Path, commit: gix::ObjectId) -> anyhow::Result<bool>
     }
     let submodule = Opened::own(dir)?;
     let at = super::discovery::head_commit(&submodule)?.map(|head| head.id);
-    Ok(at != Some(commit) || !changes(&submodule)?.is_empty())
+    // A clone added as it is has its history here, not in the main repository.
+    Ok(at != Some(commit)
+        || dir.join(".git").is_dir() && only_here::unpushed(&submodule)?.is_some()
+        || !changes(&submodule)?.is_empty())
 }
 
 /// Which folder the walk of `repo` couldn't list. A status counts them alone; a

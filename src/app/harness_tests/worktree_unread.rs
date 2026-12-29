@@ -185,20 +185,6 @@ fn a_closed_folder_in_a_submodule_keeps_the_tree() {
     });
 }
 
-/// The commits made in a worktree's submodule are in the worktree's part of the
-/// repository, which goes with it: git refuses such a worktree, and so does
-/// `W d`.
-#[test]
-fn w_d_keeps_a_tree_with_a_submodules_own_history() {
-    with_tree(|repo, tree| {
-        add_submodule(repo, tree, "");
-        let why = w_d(tree).unwrap_err();
-        println!("{why}");
-        assert!(why.contains("submodule"), "{why}");
-        assert!(tree.join("sub/f.txt").exists());
-    });
-}
-
 /// A link that leads nowhere is work as another is.
 #[test]
 fn a_link_that_leads_nowhere_is_archived() {

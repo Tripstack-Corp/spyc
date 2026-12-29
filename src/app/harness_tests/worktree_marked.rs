@@ -77,6 +77,22 @@ fn a_marked_file_that_didnt_change_keeps_no_tree() {
     });
 }
 
+/// A name that isn't UTF-8, which a Mac's disk doesn't take, would be looked
+/// for by another name, not found and deleted.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_isnt_utf_8_keeps_the_tree() {
+    use std::os::unix::ffi::OsStrExt;
+    with_tree(|repo, tree| {
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        std::fs::write(tree.join(name), "work\n").unwrap();
+        w_d(tree).expect_err("W d");
+        let why = removed(repo, tree).map(|report| format!("{report:?}"));
+        assert!(why.unwrap_err().contains("UTF-8"));
+        assert!(tree.join(name).exists());
+    });
+}
+
 /// A repository set not to show untracked files has them still.
 #[test]
 fn untracked_files_a_setting_hides_are_kept() {

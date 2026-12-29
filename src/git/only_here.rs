@@ -1,0 +1,114 @@
+//! The commits that go with a worktree: those that only its own `HEAD` leads
+//! to, and those of its submodules, whose repositories are in its part of the
+//! main one.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+
+/// The names that belong to one worktree and go with it.
+const OWN_NAMES: [&str; 3] = ["refs/bisect/", "refs/worktree/", "refs/rewritten/"];
+
+/// Refuse to delete the worktree `repo` is of while it has the only name of a
+/// commit.
+pub fn refuse(repo: &gix::Repository) -> anyhow::Result<()> {
+    if let Some(commit) = on_no_name(repo).context("looking for what else has HEAD's commit")? {
+        anyhow::bail!(
+            "HEAD is at {}, which no branch or tag has: `git branch <name>` in it keeps it",
+            commit.to_hex_with_len(7)
+        );
+    }
+    let mut submodules = Vec::new();
+    let modules = repo.git_dir().join("modules");
+    repositories_in(&modules, &mut submodules)?;
+    for dir in submodules {
+        let name = dir.strip_prefix(&modules).unwrap_or(&dir).display();
+        let look = || format!("looking for unpushed commits in the submodule {name}");
+        let submodule = gix::open(&dir).with_context(look)?;
+        if let Some(commit) = unpushed(&submodule).with_context(look)? {
+            anyhow::bail!(
+                "commit {} of the submodule {name} isn't pushed, and would go with the worktree",
+                commit.to_hex_with_len(7)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The commit a detached `HEAD` is at, where no name that stays leads to it.
+fn on_no_name(repo: &gix::Repository) -> anyhow::Result<Option<gix::ObjectId>> {
+    if !repo.head()?.is_detached() {
+        return Ok(None);
+    }
+    let head = repo.head_id()?.detach();
+    let stays = |name: &str| !OWN_NAMES.iter().any(|own| name.starts_with(own));
+    beyond(repo, vec![head], commits_of(repo, stays)?)
+}
+
+/// A commit that a branch, the stash or `HEAD` of `repo` leads to and no branch
+/// of a remote does.
+pub fn unpushed(repo: &gix::Repository) -> anyhow::Result<Option<gix::ObjectId>> {
+    let remote = |name: &str| name.starts_with("refs/remotes/");
+    let mut tips = commits_of(repo, |name| {
+        name.starts_with("refs/heads/") || name == "refs/stash"
+    })?;
+    if !repo.head()?.is_unborn() {
+        tips.push(repo.head_id()?.detach());
+    }
+    beyond(repo, tips, commits_of(repo, remote)?)
+}
+
+/// The commits that the names `wanted` picks lead to. One that leads to
+/// something else holds none.
+fn commits_of(
+    repo: &gix::Repository,
+    wanted: impl Fn(&str) -> bool,
+) -> anyhow::Result<Vec<gix::ObjectId>> {
+    let mut commits = Vec::new();
+    for reference in repo.references()?.all()? {
+        let mut reference = reference.map_err(|e| anyhow::anyhow!("reading a name: {e}"))?;
+        if wanted(&reference.name().as_bstr().to_string())
+            && let Ok(commit) = reference.peel_to_commit()
+        {
+            commits.push(commit.id);
+        }
+    }
+    Ok(commits)
+}
+
+/// The first commit that `tips` lead to and `held` don't.
+fn beyond(
+    repo: &gix::Repository,
+    mut tips: Vec<gix::ObjectId>,
+    held: Vec<gix::ObjectId>,
+) -> anyhow::Result<Option<gix::ObjectId>> {
+    tips.retain(|tip| !held.contains(tip));
+    if tips.is_empty() {
+        return Ok(None);
+    }
+    let mut walk = repo.rev_walk(tips).with_hidden(held).all()?;
+    let first = walk.next().transpose()?;
+    Ok(first.map(|commit| commit.id))
+}
+
+/// The repositories in `dir`, a submodule's own submodules included. Its name
+/// may have folders in it.
+fn repositories_in(dir: &Path, found: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+    if super::discovery::is_git_folder(dir) {
+        found.push(dir.to_path_buf());
+        return repositories_in(&dir.join("modules"), found);
+    }
+    let listing = || format!("listing {}", dir.display());
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        entries => entries.with_context(listing)?,
+    };
+    for entry in entries {
+        let entry = entry.with_context(listing)?;
+        if entry.file_type().with_context(listing)?.is_dir() {
+            repositories_in(&entry.path(), found)?;
+        }
+    }
+    Ok(())
+}
