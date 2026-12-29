@@ -561,6 +561,9 @@ before it removes any here, so that it waits for the disk once and not for each.
   far as the other disk can hold them and you may set them. On macOS, a folder's ACL entries
   and flags aren't kept. A folder that was there already keeps what it has, also when you
   make a failed `M` again.
+- **A group or attributes that couldn't be kept** don't stop the move. spyc says so once at
+  its end, with the first file and how many more there are:
+  `moved 3 item(s) to /media/usb; not kept: the group of src/a.txt and 11 more`.
 - **What was left out stays here,** and so does all of the folder it is in:
   `all of src is kept`. The rest of that folder is on the other disk too.
 - **An exFAT disk,** as many USB sticks are, may refuse to remove a file with an accent in

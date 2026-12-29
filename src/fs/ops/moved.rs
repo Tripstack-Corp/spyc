@@ -1,13 +1,13 @@
 //! What a move to another disk gives its copy, since a rename would have kept it and the
 //! source is about to go: times, extended attributes (on Linux an ACL is one), the group
 //! and a folder's mode. A disk may hold none of one kind, or another user's group can't
-//! be given: the copy has all its bytes without, so it isn't an error. It is never open
-//! to more than its source is.
+//! be given: the copy has all its bytes without, so it isn't an error. It is said at the
+//! end, in one line for all ([`NotKept`]). A copy is never open to more than its source is.
 //!
 //! `std::fs::copy` gives a file its mode, and on macOS its attributes and times too.
 
-use super::mode_for;
 use super::own_source::Copies;
+use super::{in_brief, mode_for};
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, Timespec, Timestamps, XattrFlags, utimensat};
 use std::fs::{self, DirBuilder, File, Metadata, Permissions};
 use std::io;
@@ -18,11 +18,67 @@ use std::path::{Path, PathBuf};
 /// that lets not even its owner write there.
 pub(super) type Closes = (PathBuf, u32);
 
-/// Give the file `to`, a copy of `from`, which was as `was` says, what it is without. One
-/// that `replaces` another has that one's owner, group and mode.
-pub(super) fn file(from: &Path, was: &Metadata, to: &Path, replaces: bool) {
-    let mode = if replaces {
-        fs::metadata(to).map(|now| now.mode() & 0o7777).ok()
+/// What a copy is still without that it was to be given.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Lacks {
+    pub(super) group: bool,
+    pub(super) attributes: bool,
+}
+
+/// The files and folders whose copies lack something, for one line at the end.
+#[derive(Debug, Default)]
+pub struct NotKept {
+    group: Few,
+    attributes: Few,
+}
+
+/// The first of some, and how many there are.
+#[derive(Debug, Default)]
+struct Few(Option<PathBuf>, usize);
+
+impl Few {
+    fn add(&mut self, at: &Path) {
+        self.0.get_or_insert_with(|| at.to_path_buf());
+        self.1 += 1;
+    }
+
+    fn in_words(&self, what: &str) -> Option<String> {
+        let first = in_brief(self.0.as_ref()?);
+        Some(match self.1 {
+            1 => format!("the {what} of {first}"),
+            n => format!("the {what} of {first} and {} more", n - 1),
+        })
+    }
+}
+
+impl NotKept {
+    /// The copy of `at` is without what `lacks` says.
+    pub(super) fn note(&mut self, at: &Path, lacks: Lacks) {
+        if lacks.group {
+            self.group.add(at);
+        }
+        if lacks.attributes {
+            self.attributes.add(at);
+        }
+    }
+
+    /// `None` when nothing is lost.
+    pub fn in_words(&self) -> Option<String> {
+        let each = [
+            self.group.in_words("group"),
+            self.attributes.in_words("attributes"),
+        ];
+        let each: Vec<String> = each.into_iter().flatten().collect();
+        (!each.is_empty()).then(|| format!("not kept: {}", each.join(", ")))
+    }
+}
+
+/// Give the file `to`, a copy of `from`, which was as `was` says, what it is without, and
+/// say what it couldn't be given. One that `replaces` another has that one's owner, group
+/// and mode.
+pub(super) fn file(from: &Path, was: &Metadata, to: &Path, replaces: bool) -> Lacks {
+    let (mode, group) = if replaces {
+        (fs::metadata(to).map(|now| now.mode() & 0o7777).ok(), false)
     } else {
         mode_as(was, to)
     };
@@ -31,11 +87,13 @@ pub(super) fn file(from: &Path, was: &Metadata, to: &Path, replaces: bool) {
         let _ = fs::set_permissions(to, Permissions::from_mode(0o600));
         give_attributes(from, to);
     }
+    let attributes = lacks_attributes(from, to);
     // An ACL brings a mode of its own.
     if let Some(mode) = mode {
         let _ = fs::set_permissions(to, Permissions::from_mode(mode));
     }
     times(was, to);
+    Lacks { group, attributes }
 }
 
 /// Make the folder `to`, a copy of one that is as `was` says, by a move or a plain copy.
@@ -76,7 +134,10 @@ pub(super) fn close_as(was: &Metadata, to: &Path) {
 /// what `from` has. A mode that would close it to a second try is left for later.
 pub(super) fn folder(from: &Path, was: &Metadata, to: &Path, copies: &mut Copies) {
     give_attributes(from, to);
-    if let Some(mode) = mode_as(was, to) {
+    let attributes = lacks_attributes(from, to);
+    let (mode, group) = mode_as(was, to);
+    copies.not_kept.note(from, Lacks { group, attributes });
+    if let Some(mode) = mode {
         let _ = fs::set_permissions(to, Permissions::from_mode(mode | 0o700));
         if mode & 0o700 != 0o700 {
             copies.closes.push((to.to_path_buf(), mode));
@@ -96,10 +157,13 @@ impl Copies {
 }
 
 /// Give `to`, new, the group that `was` has, and say which mode it is then to have: that
-/// one's, but no more for another group or as another user than for anyone.
-fn mode_as(was: &Metadata, to: &Path) -> Option<u32> {
+/// one's, but no more for another group or as another user than for anyone. And whether it
+/// has another group.
+fn mode_as(was: &Metadata, to: &Path) -> (Option<u32>, bool) {
     let _ = chown(to, None, Some(was.gid()));
-    let now = fs::metadata(to).ok()?;
+    let Ok(now) = fs::metadata(to) else {
+        return (None, false);
+    };
     let same_group = now.gid() == was.gid() && !gives_nothing();
     let mut mode = mode_for(was.mode() & 0o777, same_group);
     if was.is_dir() {
@@ -108,7 +172,7 @@ fn mode_as(was: &Metadata, to: &Path) -> Option<u32> {
     if same_group && now.uid() == was.uid() {
         mode |= was.mode() & 0o6000;
     }
-    Some(mode)
+    (Some(mode), !same_group)
 }
 
 /// Give what is at `to`, a link itself, the times that `was` has.
@@ -134,6 +198,29 @@ fn give_attributes(from: &Path, to: &Path) {
             let _ = rustix::fs::setxattr(to, name.as_slice(), &value, XattrFlags::empty());
         }
     }
+}
+
+/// Whether `to` is without an attribute that `from` has from its user.
+fn lacks_attributes(from: &Path, to: &Path) -> bool {
+    let mut had = attributes(from);
+    had.retain(|name| is_the_users(name));
+    if had.is_empty() {
+        return false;
+    }
+    let there = attributes(to);
+    had.iter().any(|name| !there.contains(name))
+}
+
+/// Not one that a system gives each file by itself, and lets no one copy.
+fn is_the_users(name: &[u8]) -> bool {
+    let given: [&[u8]; 3] = [
+        b"system.posix_acl_access",
+        b"system.posix_acl_default",
+        b"security.capability",
+    ];
+    let own: [&[u8]; 2] = [b"com.apple.provenance", b"com.apple.macl"];
+    let of_the_system = name.starts_with(b"system.") || name.starts_with(b"security.");
+    given.contains(&name) || !of_the_system && !own.contains(&name)
 }
 
 #[cfg(test)]
