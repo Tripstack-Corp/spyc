@@ -352,6 +352,38 @@ fn hooks_found_in_place_by_a_look_are_drawn() {
     });
 }
 
+/// The agent a look was of has ended, and another runs in its tab by the time
+/// it lands: what it read is not of that one.
+#[test]
+fn a_look_says_nothing_of_the_agent_started_since() {
+    use crate::state::sessions::AgentKind;
+    in_a_folder(|app, dir| {
+        let env = super::shell_agents::wiring_env(dir);
+        crate::wiring::with_env(env.clone(), || {
+            crate::state::wiring_consent::set(AgentKind::Agy, Some(true));
+            crate::wiring::install(AgentKind::Agy, &env).expect("agy is wired here");
+            assert!(app.open_landed_tab_in("sh", dir));
+            let (wake, woken) = std::sync::mpsc::channel();
+            app.runtime.pane_wake_tx = Some(wake);
+            let agent = |pid| crate::pane::RunningAgent {
+                kind: AgentKind::Agy,
+                pid,
+                started_epoch_secs: 1,
+                backgrounded: false,
+                on_shared_daemon: false,
+            };
+            app.apply_shell_agent_change(0, crate::app::shell_agents::Change::Started(agent(1)));
+            let wakes = |woke| matches!(woke, crate::app::Message::Wake(Wake::Wiring));
+            assert!(woken.iter().any(wakes), "the look lands");
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.tabs_mut()[0].info.running = Some(agent(2));
+            assert!(!app.apply_wiring_outcomes(), "a frame for nothing");
+            let tabs = app.runtime.project_mut().pane_tabs.as_ref().unwrap();
+            assert!(!tabs.tabs()[0].info.status_hooks_at_spawn);
+        });
+    });
+}
+
 #[test]
 fn an_autosave_reads_nothing_on_the_loop() {
     in_a_folder(|app, dir| {
