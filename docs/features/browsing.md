@@ -795,7 +795,9 @@ size, or `reading` for a file on a slow disk, and the file opens once it is all 
   takes no keys until it shows. If you go to the pane, the other column or another project
   first, the file stays closed.
 - **`^s |`** leaves the list's keys to the list. The split opens once its file is there, and
-  the same key on the same file gives up too.
+  the same key on the same file gives up too. `^s f`, `^a +` and `^a l` work on the split
+  before it opens. What you type after `^a l` waits for it.
+- **`m`** in a table keeps the table until its text is there. A second `m` gives up.
 
 This goes for `Enter`, `D`, `gF`, `^s |`, `m` in a table and the way back from your editor.
 

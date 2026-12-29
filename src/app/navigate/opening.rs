@@ -459,8 +459,12 @@ impl App {
 
     /// Hold what was `typed` until the list, or the view that has opened over
     /// it, is ready for it.
-    fn type_ahead(&mut self, side: Side, typed: Vec<Event>, to: InputSink) {
+    pub(in crate::app) fn type_ahead(&mut self, side: Side, typed: Vec<Event>, to: InputSink) {
         if typed.is_empty() {
+            return;
+        }
+        if self.state.in_background {
+            self.say_dropped();
             return;
         }
         self.state.folders.typed_ahead = Some(TypedAhead {
@@ -688,7 +692,7 @@ impl App {
         let col = self.state.cur();
         let ahead = self.state.folders.typed_ahead.is_some();
         if col.opening.is_none() && !ahead {
-            return self.gives_up_the_splits_file(event);
+            return self.is_the_splits(event);
         }
         let agents = col.opening.as_ref().is_some_and(|o| o.want.agents);
         let acts_on_rows = agents && !ahead && !col.unread;
@@ -716,17 +720,24 @@ impl App {
         true
     }
 
-    /// Whether `event` is the `Esc` that gives up the file the split waits for.
-    /// The list goes on meanwhile, so it takes every other key.
-    fn gives_up_the_splits_file(&mut self, event: &Event) -> bool {
-        let gives_up = matches!(event, Event::Key(key)
-            if key.code == KeyCode::Esc && key.modifiers.is_empty())
-            && self.split_waits()
-            && !self.state.resolver.is_pending();
-        if gives_up {
-            self.give_up_beside();
+    /// Whether `event` is for the file the split waits for: the `Esc` that gives
+    /// it up, and what is typed once the split is to have the keys. The list goes
+    /// on until then.
+    fn is_the_splits(&mut self, event: &Event) -> bool {
+        if !self.split_waits() {
+            return false;
         }
-        gives_up
+        if let Event::Key(key) = event {
+            let chord = self.state.resolver.is_pending();
+            if crate::app::util::is_spyc_meta_when_pane_focused(*key, chord, true) {
+                return false;
+            }
+            if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+                self.give_up_beside();
+                return true;
+            }
+        }
+        self.held_for_split(event)
     }
 
     /// Stay in the folder the column is in. The read may never end: its worker

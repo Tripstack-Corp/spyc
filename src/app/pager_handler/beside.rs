@@ -6,9 +6,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crossterm::event::Event;
+
 use super::arriving::{FileSeek, waits_for};
+use crate::app::route::InputSink;
 use crate::app::state::folder::{Found, Seek};
-use crate::app::state::{Side, VSplit};
+use crate::app::state::{Focus, Side, VSplit};
 use crate::app::vsplit::mode_label;
 use crate::app::{App, Effect};
 use crate::ui::pager::{Mount, PagerView};
@@ -22,6 +25,8 @@ pub(in crate::app) struct Beside {
     /// The prompt row, or the table, says so.
     pub shown: bool,
     pub to_download: Option<u64>,
+    /// Keys and pastes typed for the split before it is there.
+    typed: Vec<Event>,
     place: Place,
 }
 
@@ -102,6 +107,47 @@ impl App {
         }
     }
 
+    /// The split that is to open, whose own keys set it before it is there.
+    pub(in crate::app) fn coming_split(&mut self) -> Option<&mut VSplit> {
+        if self.split_is_taken() {
+            return None;
+        }
+        match &mut self.view.project_mut().beside.as_mut()?.place {
+            Place::Split { opens, .. } => opens.as_mut(),
+            Place::Turned { .. } => None,
+        }
+    }
+
+    /// Hold what is typed at a split that has the keys (`^a l`) but not its file
+    /// yet. Whether it does.
+    pub(in crate::app) fn held_for_split(&mut self, event: &Event) -> bool {
+        let has_the_keys = |split: &mut VSplit| split.focus == Side::Right;
+        if !self.coming_split().is_some_and(has_the_keys) {
+            return false;
+        }
+        if let Some(beside) = self.view.project_mut().beside.as_mut() {
+            beside.typed.push(event.clone());
+        }
+        true
+    }
+
+    /// Give the pane the keys it had before `beside`, which doesn't open, was to
+    /// have them.
+    fn back_from_split(&mut self, beside: &Beside) {
+        let had_the_keys = matches!(beside.place,
+            Place::Split { opens: Some(split), .. } if split.focus == Side::Right);
+        let has_tabs = self.runtime.project().pane_tabs.is_some();
+        let project = self.state.active_project_mut();
+        if had_the_keys
+            && has_tabs
+            && project.focus == Focus::FileList
+            && project.pane.vsplit_left_was_pane
+        {
+            project.focus = Focus::Pane;
+            self.view.needs_full_repaint = true;
+        }
+    }
+
     /// Whether the split is waiting for `path`.
     pub(in crate::app) fn split_waits_for(&self, path: &Path) -> bool {
         let beside = self.view.project().beside.as_ref();
@@ -110,7 +156,9 @@ impl App {
 
     /// Have the open view of `path` give way to the file's text, or its table.
     pub(super) fn turn_to(&mut self, path: &Path, to_table: bool) {
+        // The key again on a file still on its way: as it was.
         if self.is_turning() {
+            self.give_up_turning();
             return;
         }
         let seek = self.file_seek(path, None).on_side(to_table);
@@ -129,6 +177,7 @@ impl App {
             asked: Instant::now(),
             shown: false,
             to_download: None,
+            typed: Vec::new(),
             place,
         });
         let project = self.view.project_mut();
@@ -159,6 +208,9 @@ impl App {
     pub(in crate::app) fn give_up_beside(&mut self) {
         let given_up = self.view.project_mut().beside.take();
         self.drop_blank_split();
+        if let Some(beside) = &given_up {
+            self.back_from_split(beside);
+        }
         self.say_given_up(given_up);
     }
 
@@ -183,7 +235,7 @@ impl App {
         let project = self.view.project_mut();
         let its = |beside: &mut Beside| beside.is(number);
         let beside = project.beside.take_if(its);
-        let Some(beside) = beside.or_else(|| project.turning.take_if(its)) else {
+        let Some(mut beside) = beside.or_else(|| project.turning.take_if(its)) else {
             return Vec::new();
         };
         if self.is_leaving() {
@@ -209,9 +261,15 @@ impl App {
         let view = found.and_then(|found| self.view_of_found(&beside.path, *found));
         if let Some(view) = view {
             match beside.place {
-                Place::Split { opens, restored } => self.show_preview(view, opens, restored),
+                Place::Split { opens, restored } => {
+                    self.show_preview(view, opens, restored);
+                    let typed = std::mem::take(&mut beside.typed);
+                    self.type_ahead(self.state.focused_side(), typed, InputSink::PagerKey);
+                }
                 Place::Turned { .. } => self.show_turned(&beside, view),
             }
+        } else {
+            self.back_from_split(&beside);
         }
         self.drop_blank_split();
         Vec::new()

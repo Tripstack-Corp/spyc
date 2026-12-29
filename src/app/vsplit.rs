@@ -115,12 +115,20 @@ impl App {
         self.close_vsplit();
     }
 
+    /// The split, or the one that opens once its file is read.
+    fn split_mut(&mut self) -> Option<&mut state::VSplit> {
+        if self.state.active_project().vsplit.is_none() {
+            return self.coming_split();
+        }
+        self.state.active_project_mut().vsplit.as_mut()
+    }
+
     /// `^s f` — flip an open split's height: full-height ⇄ top-only. Width and
     /// focused column carry across. Applies to whatever the right column holds —
     /// a `^s |` preview or a second commander (`^s n`), which opens top-only but
     /// can be made full-height from here.
     pub(super) fn toggle_vsplit_height(&mut self) {
-        let Some(v) = self.state.active_project_mut().vsplit.as_mut() else {
+        let Some(v) = self.split_mut() else {
             self.state.flash_info("no vertical split (^s | opens one)");
             return;
         };
@@ -203,7 +211,7 @@ impl App {
     /// straight into it (leaving the pane). In top-only the pane is full-width
     /// below both columns, so h/l stay inert (use `^a k` to leave the pane).
     pub(super) fn vsplit_focus(&mut self, side: state::Side) {
-        let Some(mode) = self.state.active_project().vsplit.map(|v| v.mode) else {
+        let Some(mode) = self.split_mut().map(|v| v.mode) else {
             return; // no split: nothing to switch
         };
         // A `V`/`D` overlay/pager stays pinned to its own column (`overlay_column`),
@@ -221,6 +229,9 @@ impl App {
         }
         if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
             v.focus = side;
+        }
+        if let Some(coming) = self.coming_split() {
+            coming.focus = side;
         }
         // Right column owns input via the (file-pane) row; left restores the
         // remembered vertical position (the bottom pane if it left from there).
@@ -299,11 +310,11 @@ impl App {
     /// Context-sensitive `^a +`/`^a -`: resize the vertical split's width when
     /// a column is focused, else the bottom pane's height (`resize_pane`).
     pub(super) fn resize_focused_split(&mut self, delta_pct: i32) {
-        if self.state.active_project().vsplit.is_some() && !self.state.pane_focused() {
-            if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
-                v.width_pct = (i32::from(v.width_pct) + delta_pct).clamp(20, 80) as u16;
-                self.view.needs_full_repaint = true;
-            }
+        if !self.state.pane_focused()
+            && let Some(v) = self.split_mut()
+        {
+            v.width_pct = (i32::from(v.width_pct) + delta_pct).clamp(20, 80) as u16;
+            self.view.needs_full_repaint = true;
         } else {
             self.resize_pane(delta_pct);
         }
