@@ -28,6 +28,7 @@ mod control;
 pub mod far_jar;
 pub mod files;
 pub mod given_up;
+mod may_know;
 pub mod own_session;
 pub mod programs;
 mod said;
@@ -60,11 +61,15 @@ pub struct Way {
 }
 
 impl Way {
-    /// spyc's own way to `alias`: `ssh` as the user runs it, and the binaries
-    /// this spyc carries ([`binaries::for_target`]).
-    pub fn system(alias: &str) -> Self {
+    /// spyc's own way to `alias`: `ssh` as the user runs it, asked for
+    /// `compression` or not, and the binaries this spyc carries
+    /// ([`binaries::for_target`]).
+    pub fn system(alias: &str, compression: bool) -> Self {
         Self {
-            ssh: Ssh::system(Ssh::this_users_control_dir()),
+            ssh: Ssh {
+                compression,
+                ..Ssh::system(Ssh::this_users_control_dir())
+            },
             alias: alias.to_string(),
             sources: Arc::new(binaries::for_target),
         }

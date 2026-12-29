@@ -128,7 +128,8 @@ impl App {
         if hosts.has_way(host) {
             return true;
         }
-        hosts.note_way(host, crate::remote::Way::system(&alias));
+        let compression = self.state.active_project().config.remote.compresses(host);
+        hosts.note_way(host, crate::remote::Way::system(&alias, compression));
         true
     }
 

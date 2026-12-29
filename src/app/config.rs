@@ -256,6 +256,11 @@ impl App {
                 self.state.active_project_mut().pane.agent_hud.choice = None;
             }
         }
+        // A tab that waits for its host connects by the way noted when it was asked for.
+        for (name, alias) in &new_config.remote.hosts {
+            let compresses = new_config.remote.compresses(name);
+            crate::remote::ssh::hosts().set_compression(name, alias, compresses);
+        }
         self.state.active_project_mut().config = new_config;
         if !(moved && same_masks) {
             let sides: Vec<_> = self.state.active_sides().collect();

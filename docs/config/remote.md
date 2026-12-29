@@ -97,5 +97,31 @@ host's path for a file you selected here, and refuses one outside the mapped dir
 Give this machine's side by its real path, not through a link, or `^a s` won't know the files
 under it. A path with `..` in it is always read from the host.
 
+## A compressed connection: `compression`
+
+spyc asks ssh to compress its connection to a host, so a tab's output takes less of a slow
+link. It asks even where your ssh configuration has `Compression no`. A host or an `ssh`
+that can't compress is connected all the same, without it.
+
+Compressing takes processor time at both ends. Typing feels the same, but on a fast local
+network a large file that is already compressed, such as an archive or a video, can take
+several times as long to come across. To turn it off for a host:
+
+```toml
+[remote.hosts.buildbox]
+alias = "buildbox"
+compression = false
+```
+
+spyc then asks for nothing, and your ssh configuration decides. After a reload, the
+change holds from the next connection; one that is up stays as it is.
+
+All tabs on a host share one connection and are compressed together. So somebody who can watch
+the network, and can also choose some of what a tab there prints (a web page an agent shows,
+say), may learn from the amount sent whether it matches a secret printed shortly before.
+OpenSSH advises against compression where trusted and untrusted text share a connection: turn it
+off for a host where that matters to you, and have no `Compression yes` for it in your ssh
+configuration.
+
 [`docs/features/pane.md`](../features/pane.md#tabs-on-a-remote-host) has what a
 remote tab does.

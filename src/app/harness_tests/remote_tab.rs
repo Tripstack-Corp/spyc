@@ -147,6 +147,7 @@ impl Scene {
                     interval_secs: self.keepalive,
                     count: 2,
                 },
+                compression: true,
             },
             alias: client.host.to_string(),
             sources: Arc::new(this_build),

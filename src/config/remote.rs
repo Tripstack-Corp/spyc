@@ -23,6 +23,8 @@ pub struct RemoteConfig {
     /// `[remote.hosts.<name>] production = true`: the hosts marked so
     /// (`app::remote_hosts::production`).
     pub production: BTreeSet<String>,
+    /// The hosts with `compression = false`.
+    pub uncompressed: BTreeSet<String>,
 }
 
 /// On-disk shape of `[remote]`.
@@ -33,7 +35,8 @@ pub(super) struct FileRemote {
 }
 
 /// One entry of `[remote.hosts]`: an ssh alias, or a table with the alias (the
-/// host's name when it gives none), the path map and the production mark.
+/// host's name when it gives none), the path map, the production mark and
+/// whether the connection is compressed.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum FileHost {
@@ -44,10 +47,17 @@ enum FileHost {
         map: BTreeMap<String, String>,
         #[serde(default)]
         production: bool,
+        compression: Option<bool>,
     },
 }
 
 impl RemoteConfig {
+    /// Whether spyc asks for compression on its connection to host `name`;
+    /// if not, the user's ssh configuration decides.
+    pub fn compresses(&self, name: &str) -> bool {
+        !self.uncompressed.contains(name)
+    }
+
     /// Take `file`'s hosts, from a trusted file only; a name or an alias
     /// spyc can't use is left out with a warning.
     pub(super) fn merge(
@@ -68,13 +78,17 @@ impl RemoteConfig {
             return;
         }
         for (name, host) in file.hosts {
-            let (alias, map, production) = match host {
-                FileHost::Alias(alias) => (alias, BTreeMap::new(), false),
+            let (alias, map, production, compression) = match host {
+                FileHost::Alias(alias) => (alias, BTreeMap::new(), false, None),
                 FileHost::Table {
                     alias,
                     map,
                     production,
-                } => (alias.unwrap_or_else(|| name.clone()), map, production),
+                    compression,
+                } => {
+                    let alias = alias.unwrap_or_else(|| name.clone());
+                    (alias, map, production, compression)
+                }
             };
             match usable(&name, &alias) {
                 Ok(()) => {
@@ -88,6 +102,11 @@ impl RemoteConfig {
                         self.production.insert(name.clone());
                     } else {
                         self.production.remove(&name);
+                    }
+                    if compression == Some(false) {
+                        self.uncompressed.insert(name.clone());
+                    } else {
+                        self.uncompressed.remove(&name);
                     }
                     self.hosts.insert(name, alias);
                 }
@@ -211,6 +230,36 @@ mod tests {
         assert_eq!(take(Trust::Project, turned), ["shop"]);
         let last = take(Trust::Trusted, "[hosts]\nshop = \"other\"\n");
         assert!(last.is_empty(), "{last:?}");
+    }
+
+    /// A host's connection is compressed unless its table says otherwise. The
+    /// file that names the host last says so, and a project's file can't.
+    #[test]
+    fn a_hosts_table_turns_compression_off() {
+        let (mut cfg, warnings) = read(
+            Trust::Trusted,
+            r"
+            [hosts.build]
+            compression = false
+            [hosts.gpu]
+            [hosts.on]
+            compression = true
+            ",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let compresses = |cfg: &RemoteConfig| ["build", "gpu", "on"].map(|h| cfg.compresses(h));
+        assert_eq!(compresses(&cfg), [false, true, true]);
+        let mut merge = |text: &str, trust| {
+            let file: FileRemote = toml::from_str(text).unwrap();
+            let mut warnings = Vec::new();
+            cfg.merge(file, Path::new("rc.toml"), trust, &mut warnings);
+            (compresses(&cfg), warnings)
+        };
+        let (kept, warnings) = merge("[hosts.gpu]\ncompression = false\n", Trust::Project);
+        assert_eq!(kept, [false, true, true], "a project's file");
+        assert!(warnings[0].contains("ignored"), "{warnings:?}");
+        let (last, _) = merge("[hosts]\nbuild = \"b\"\n", Trust::Trusted);
+        assert_eq!(last, [true; 3], "the file that names it last");
     }
 
     /// A project's file maps no host's paths: it would choose which of the
