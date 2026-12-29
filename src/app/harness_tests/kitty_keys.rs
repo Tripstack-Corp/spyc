@@ -247,6 +247,33 @@ fn a_pane_chords_last_key_is_let_go_to_spyc() {
     });
 }
 
+/// So is the last key of the chord that moved to the pane (`^a j`), held or not. The
+/// program that has the keys then gets the next press of it, and its release.
+#[test]
+fn a_focus_chords_last_key_takes_one_release_and_no_later_one() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = pane_running(&tmp, &dir, "printf '\\033[>3uready\\n'\nexec cat\n");
+        assert!(app.key_releases_wanted());
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        let j = |kind| KeyEvent::new_with_kind(KeyCode::Char('j'), KeyModifiers::NONE, kind);
+        let ctrl_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        app.handle_key(ctrl_a).unwrap();
+        app.handle_key(j(KeyEventKind::Press)).unwrap();
+        assert!(app.state.pane_focused(), "premise: the chord");
+        let repeat = app.handle_key(j(KeyEventKind::Repeat)).unwrap();
+        assert!(repeat.is_empty(), "the chord's key, held");
+        assert!(app.handle_key_release(j(KeyEventKind::Release)).is_empty());
+        let typed = app.handle_key(j(KeyEventKind::Press)).unwrap();
+        assert!(!typed.is_empty(), "a plain j is the program's");
+        assert!(
+            !app.handle_key_release(j(KeyEventKind::Release)).is_empty(),
+            "the program's own j let go"
+        );
+    });
+}
+
 /// A key spyc took while a program wanted releases is forgotten once none
 /// does: its release, which the terminal no longer reports, never comes, and
 /// a later release of that key, pressed for a program that asked again, is
