@@ -46,8 +46,9 @@ through. Removing the filter silently reintroduces the storm on Linux/WSL.
 The callback drops a write to this spyc's own debug log too
 (`is_of_the_own_log`). With `--debug` spyc logs each event it hears, and the
 state directory can be below a folder it watches: each line would then be the
-event that writes the next one. Another spyc's log is a file like any other, so
-two spycs that log and watch each other's folder do wake each other.
+event that writes the next one. The log is known by its device and inode, as a
+copy of it has the same name and is a file like any other. So is another spyc's
+log: two spycs that log and watch each other's folder do wake each other.
 
 inotify's queue holds 16,384 events and drops what comes past them, saying only
 that it did. spyc then reads both columns again and counts the trees it watches

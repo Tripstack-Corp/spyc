@@ -69,19 +69,16 @@ pub(super) const fn is_readonly_access(kind: EventKind) -> bool {
     )
 }
 
-/// Whether `ev` says only that `log` was written to, the file this spyc logs
-/// to, if it does. It logs each event it hears of, so one of these would ask
-/// for the next (`debug_log`). It goes by the name, as the watcher can name the
-/// file through a link. Its removal writes nothing, and is a change like any other.
-fn is_of_the_own_log(ev: &notify::Event, log: Option<&std::ffi::OsStr>) -> bool {
-    let Some(log) = log else {
-        return false;
-    };
-    let is_it = |path: &PathBuf| path.file_name() == Some(log);
-    !matches!(ev.kind, EventKind::Remove(_))
-        && !ev.need_rescan()
-        && !ev.paths.is_empty()
-        && ev.paths.iter().all(is_it)
+/// Whether `ev` says only that the file this spyc logs to was written to, which
+/// `is_it` tells. It logs each event it hears of, so one of these would ask for
+/// the next (`debug_log`). To remove or rename it writes nothing, and is a change
+/// like any other.
+fn is_of_the_own_log(ev: &notify::Event, is_it: impl Fn(&Path) -> bool) -> bool {
+    let writes = !matches!(
+        ev.kind,
+        EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_))
+    );
+    writes && !ev.need_rescan() && !ev.paths.is_empty() && ev.paths.iter().all(|path| is_it(path))
 }
 
 /// What the watcher asks to hear: everything but opens and reads. Dropped here
@@ -308,7 +305,7 @@ pub fn spawn_watch_worker(
         }
         if let Ok(ev) = res
             && !is_readonly_access(ev.kind)
-            && !is_of_the_own_log(&ev, crate::debug_log::own_name())
+            && !is_of_the_own_log(&ev, crate::debug_log::is_own)
         {
             let _ = watcher_tx.send(Message::FsEvent(ev));
         }
@@ -1190,11 +1187,11 @@ mod tests {
     }
 
     /// A write to this spyc's own debug log is no news, by whatever path it is
-    /// named. All else is: what comes with it, another spyc's log, and its
-    /// removal.
+    /// named. All else is: what comes with it, another spyc's log, and what
+    /// removes or renames it.
     #[test]
     fn only_a_write_to_the_own_log_is_no_news() {
-        let log = Some(std::ffi::OsStr::new("spyc-debug-7.log"));
+        let log = |path: &Path| path.ends_with("spyc-debug-7.log");
         let event = |kind, names: &[&str]| {
             let event = notify::Event::new(kind);
             let add = |event: notify::Event, name| event.add_path(PathBuf::from("/a").join(name));
@@ -1210,12 +1207,16 @@ mod tests {
             (written, &["spyc-debug-8.log"]),
             (written, &[]),
             (EventKind::Remove(notify::event::RemoveKind::File), &[own]),
+            (
+                EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)),
+                &[own],
+            ),
         ] {
             assert!(!is_of_the_own_log(&event(kind, names), log), "{names:?}");
         }
         let missed = event(EventKind::Other, &[own]).set_flag(notify::event::Flag::Rescan);
         assert!(!is_of_the_own_log(&missed, log), "events were dropped");
-        assert!(!is_of_the_own_log(&event(written, &[own]), None));
+        assert!(!is_of_the_own_log(&event(written, &[own]), |_| false));
     }
 
     #[test]
