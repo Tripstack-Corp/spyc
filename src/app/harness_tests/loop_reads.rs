@@ -106,11 +106,38 @@ fn a_count_that_lands_leaves_the_question_to_what_was_typed_ahead() {
     });
 }
 
+/// `n` ends the count, which may have 50,000 files to go: here it had yet to
+/// look at the first (#2704).
+#[test]
+fn a_count_stops_when_its_question_closes() {
+    in_a_folder(|app, dir| {
+        let deep = dir.join("deep");
+        std::fs::create_dir(&deep).unwrap();
+        app.state.refresh_listing();
+        for closes in ['n', 'y'] {
+            let held = crate::app::state::removal::held::hold(&deep);
+            let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+            let Some(Effect::Graveyard(count)) = asked.pop() else {
+                panic!("nothing counts it");
+            };
+            app.spawn_graveyard_op(count);
+            app.handle_key(key(closes)).unwrap();
+            app.apply_graveyard_outcomes();
+            drop(held);
+            let results = &mut app.runtime.graveyard.results;
+            results.wait_for_one();
+            let whole = |(_, outcome): &(_, GraveyardOutcome)| matches!(outcome, GraveyardOutcome::Counted { removal, .. } if removal.is_some());
+            assert!(!results.any(whole), "it went on after `{closes}`");
+            app.apply_graveyard_outcomes();
+        }
+    });
+}
+
 /// `R` and `n` over and over on a folder whose disk doesn't answer: a count
-/// that has begun can't be stopped, so each would leave a thread. The question
+/// stops only once the disk does, so each would leave a thread. The question
 /// asked last is still told, once the disk answers.
 #[test]
-fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
+fn a_disk_that_never_answers_holds_one_count() {
     in_a_folder(|app, dir| {
         let dead = dir.join("dead");
         std::fs::create_dir(&dead).unwrap();
@@ -131,7 +158,7 @@ fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
         }
         ask(app);
         let out = app.runtime.cooking.count() - before;
-        assert!((1..=4).contains(&out), "{out} counts wait on the disk");
+        assert_eq!(out, 1, "counts that wait on the disk");
         drop(held);
         let mut patience = crate::patience::Patience::new("the count of the question up");
         while !says(app).contains("1 file(s)") {
