@@ -826,6 +826,7 @@ fn typing_past_what_a_starting_tab_holds_goes_on_once_that_is_dropped() {
         assert!(said.contains("^a Del") && !said.contains("^c"), "{said}");
     }
     assert!(tab.pane.drop_held_lines().is_some());
+    tab.prints(&format!("{ON}zsh% "));
     assert_eq!(tab.sent(), "z");
 }
 

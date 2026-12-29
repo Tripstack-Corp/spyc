@@ -635,7 +635,7 @@ mod tests {
                 Ok(())
             }
         }
-        let paste = [b"\x1b[200~", [b'p'; 40_000].as_slice(), b"\x1b[201~"].concat();
+        let paste = format!("\x1b[200~{}\x1b[201~", "p".repeat(40_000));
         let kinds: [&[u8]; 9] = [
             b"a",
             b"b",
@@ -645,7 +645,7 @@ mod tests {
             b"\x1b",
             b"\x1b[<0;3;4M",
             b"\x1b[A",
-            &paste,
+            paste.as_bytes(),
         ];
         for (seed, jar) in [(1_u64, true), (2, true), (3, false), (4, false)] {
             let mut state = seed;
@@ -683,9 +683,10 @@ mod tests {
                 }
                 many += usize::from(input.outstanding.batches.load(Ordering::Acquire) > FEW);
                 drop(shut);
-                for _ in 0..next(200) {
-                    input.enqueue(b"f").unwrap();
-                    all.push(b'f');
+                for n in 0..next(200) {
+                    let key = b'0' + (n % 10) as u8;
+                    input.enqueue(&[key]).unwrap();
+                    all.push(key);
                 }
             }
             drop((input, reply));
@@ -725,7 +726,7 @@ mod tests {
         )
         .unwrap();
         let mut all = Vec::new();
-        for key in [b'a', b'\r'].into_iter().cycle() {
+        for key in b"a\r".iter().copied().cycle() {
             if input.enqueue(&[key]).is_err() {
                 break;
             }
