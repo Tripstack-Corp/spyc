@@ -993,8 +993,12 @@ spyc never runs its program outside a jar. Put it right, then press `^a R` in th
 - **No `spyc-jar` beside spyc works:** it isn't there, may not run or is another build's.
   Install spyc again, `spyc-jar` with it. If you upgraded spyc while it ran, start it
   again.
-- **The directory for jars can't be made, or isn't yours alone.** Set `$XDG_RUNTIME_DIR`
-  to a directory of yours, or `$TMPDIR` where that isn't set, and start spyc again.
+- **The directory for jars can't be made, or isn't yours alone.** Mend it, or set
+  `$XDG_RUNTIME_DIR` to a directory of yours, or `$TMPDIR` where that isn't set, and start
+  spyc again. One whose path is too long for a socket needs a shorter one, set the same way.
+- **spyc's state directory can't be written.** spyc notes each tab's start there. Mend it, or
+  set `$XDG_STATE_HOME` to a directory of yours and start spyc again.
+- **The machine is short** of processes, memory, open files or room on disk. Free some.
 - When spyc's own copy of `spyc-jar` can't run, spyc uses the one beside it for the
   session, and says so once.
 - When `spyc-jar` is only slow to start, tabs and `!` commands wait for it. After a

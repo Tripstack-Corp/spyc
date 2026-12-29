@@ -1,5 +1,6 @@
-//! Why a program wasn't started: no `spyc-jar` to run it ([`NoUsableJar`]),
-//! which callers know by its type.
+//! Why a program wasn't started, and what to do: no `spyc-jar` to run it
+//! ([`NoUsableJar`]), which callers know by its type, a machine out of the
+//! means to ([`short`]), or a state directory that keeps nothing ([`unkept`]).
 
 /// No `spyc-jar` this session can start: none beside spyc, one that can't
 /// run, or another build's. A tab or capture fails with it, saying what to do.
@@ -14,3 +15,52 @@ impl std::fmt::Display for NoUsableJar {
 }
 
 impl std::error::Error for NoUsableJar {}
+
+/// The error of the OS under `e`, when one is.
+fn os_error(e: &anyhow::Error) -> Option<i32> {
+    e.chain().find_map(|cause| {
+        let io = cause.downcast_ref::<std::io::Error>();
+        let errno = cause.downcast_ref::<rustix::io::Errno>();
+        io.and_then(std::io::Error::raw_os_error)
+            .or_else(|| errno.map(|e| e.raw_os_error()))
+    })
+}
+
+/// Whether `e` says that this machine is out of processes, memory, open files or
+/// room on disk.
+pub(super) fn out_of_means(e: &anyhow::Error) -> bool {
+    use rustix::io::Errno;
+    os_error(e).is_some_and(|os| {
+        [
+            Errno::AGAIN,
+            Errno::NOMEM,
+            Errno::MFILE,
+            Errno::NFILE,
+            Errno::NOSPC,
+            Errno::DQUOT,
+            Errno::FBIG,
+        ]
+        .iter()
+        .any(|errno| errno.raw_os_error() == os)
+    })
+}
+
+/// No jar can start for `why`, with no means left on this machine.
+pub(super) fn short(why: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "no jar can start: {why}. This machine is short of processes, memory, open files or room \
+         on disk. Free some"
+    )
+}
+
+/// `e`, why the start's token or mark couldn't be kept, with what to do where
+/// the OS refused it.
+pub(super) fn unkept(e: anyhow::Error) -> anyhow::Error {
+    if os_error(&e).is_none() {
+        return e;
+    }
+    anyhow::anyhow!(
+        "{e:#}. spyc notes a tab's start in its state directory: mend that, or set \
+         $XDG_STATE_HOME to a directory of yours, and start spyc again"
+    )
+}

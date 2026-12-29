@@ -101,6 +101,10 @@ pub(super) fn this_users_dirs() -> Vec<PathBuf> {
     )
 }
 
+/// What to do about a directory for jars' sockets that can't be used.
+pub(super) const INSTEAD: &str = "Mend that, or set $XDG_RUNTIME_DIR to a directory of yours, or \
+                                  $TMPDIR where that isn't set, and start spyc again";
+
 impl Place {
     /// This user's: the jar beside the running spyc, sockets in the runtime
     /// directory, tokens in spyc's state directory.
@@ -118,6 +122,7 @@ impl Place {
         let binary = match ready {
             super::store::Binary::Entry(e) | super::store::Binary::Beside(e, _) => e,
             super::store::Binary::None(why) => return Err(super::NoUsableJar(why).into()),
+            super::store::Binary::Short(why) => return Err(super::not_started::short(&why)),
         };
         let tokens = tokens_dir()?;
         Ok(Self {
@@ -184,8 +189,6 @@ impl Place {
     /// be made or trusted, and what to do.
     pub fn prepare(&self) -> anyhow::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
-        const INSTEAD: &str = "Mend that, or set $XDG_RUNTIME_DIR to a directory of yours, or \
-                               $TMPDIR where that isn't set, and start spyc again";
         for dir in &self.dirs {
             match std::fs::DirBuilder::new().mode(0o700).create(dir) {
                 Ok(()) => {}

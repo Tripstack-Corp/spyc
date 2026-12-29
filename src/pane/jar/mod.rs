@@ -663,9 +663,11 @@ pub fn spawn(
     {
         store::touch(entry);
     }
-    let token = start_token::StartToken::save_new(place, &socket, starting)?;
+    let token = start_token::StartToken::save_new(place, &socket, starting)
+        .map_err(not_started::unkept)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
-    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())?;
+    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())
+        .map_err(not_started::unkept)?;
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).

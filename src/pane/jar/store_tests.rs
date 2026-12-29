@@ -278,15 +278,16 @@ mod checks {
     /// the next jar asks again instead of waiting for a worker that never was.
     #[test]
     fn a_store_no_thread_could_be_had_for_is_started_by_the_next_to_ask() {
+        static LOOK: store::Look = store::Look::new();
         let dir = TestDir::new("jst");
         let at = |name: &str| dir.path().join(name);
-        let started = std::sync::Mutex::new(false);
-        let refused = crate::threads::with_no_threads(|| {
-            store::start_unless(&started, at("jar-bin"), at("spyc-jar"), at("jars"))
-        });
+        let look = || store::start_unless(&LOOK, at("jar-bin"), at("spyc-jar"), at("jars"));
+        let refused = crate::threads::with_no_threads(look);
         let said = format!("{:#}", refused.expect_err("no thread to be had"));
         assert!(said.contains("no thread"), "{said}");
-        assert!(!*started.lock().unwrap(), "marked as started");
+        look().expect("the next to ask starts it");
+        let got = LOOK.binary_while(|| true);
+        assert!(matches!(got, Some(store::Binary::None(_))), "{got:?}");
     }
 
     /// #1612: a tab waits on the outcome while another asks for a new look. With
@@ -294,14 +295,14 @@ mod checks {
     /// waits hears why, rather than wait for a worker that never was.
     #[test]
     fn a_new_look_no_thread_could_be_had_for_leaves_the_last_outcome() {
+        static LOOK: store::Look = store::Look::new();
         let dir = TestDir::new("jst");
         let at = |name: &str| dir.path().join(name);
-        let started = std::sync::Mutex::new(false);
-        let look = || store::start_unless(&started, at("jar-bin"), at("spyc-jar"), at("jars"));
+        let look = || store::start_unless(&LOOK, at("jar-bin"), at("spyc-jar"), at("jars"));
         look().expect("a first look");
         let none = |got: Option<store::Binary>| matches!(got, Some(store::Binary::None(_)));
-        assert!(none(store::binary_while(|| true)), "premise: there is none");
+        assert!(none(LOOK.binary_while(|| true)), "premise: there is none");
         assert!(crate::threads::with_no_threads(look).is_err(), "premise");
-        assert!(none(store::ready()), "who waits on it would wait for good");
+        assert!(none(LOOK.ready()), "who waits on it would wait for good");
     }
 }
