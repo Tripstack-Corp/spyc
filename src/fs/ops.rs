@@ -896,6 +896,8 @@ mod disk_tests;
 #[cfg(test)]
 mod ending_tests;
 #[cfg(test)]
+mod flushed_tests;
+#[cfg(test)]
 mod folder_mode_tests;
 #[cfg(test)]
 mod given_tests;

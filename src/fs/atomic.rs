@@ -79,6 +79,7 @@ fn write_atomic_inner(
 /// whole sync (`F_FULLFSYNC` on macOS, which some network mounts do) gets a
 /// plain `fsync`, and one with no sync at all is written as it can be.
 pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    unless_failing()?;
     let synced = match file.sync_all() {
         Err(e) if has_no_sync(&e) => rustix::fs::fsync(file).map_err(std::io::Error::from),
         synced => synced,
@@ -92,6 +93,7 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
 /// for them has said so. Lighter than [`sync_file`] on macOS: a power cut may
 /// still lose them.
 pub fn flush_file(file: &std::fs::File) -> std::io::Result<()> {
+    unless_failing()?;
     where_there_is_one(rustix::fs::fsync(file).map_err(std::io::Error::from))?;
     did(Step::FileSynced);
     Ok(())
@@ -100,6 +102,7 @@ pub fn flush_file(file: &std::fs::File) -> std::io::Result<()> {
 /// What was renamed in `dir` on disk before this returns, on a filesystem
 /// that syncs a directory.
 pub fn sync_dir(dir: &impl std::os::fd::AsFd) -> std::io::Result<()> {
+    unless_failing()?;
     where_there_is_one(rustix::fs::fsync(dir).map_err(std::io::Error::from))?;
     did(Step::DirSynced);
     Ok(())
@@ -141,6 +144,35 @@ pub enum Step {
 #[cfg(test)]
 thread_local! {
     static STEPS: std::cell::RefCell<Vec<Step>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static UNTIL_ONE_FAILS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test-only: of this thread's next syncs, the one after `n` others fails, as on a disk
+/// that is going. How many were still to come is given back by the next call.
+#[cfg(test)]
+pub fn fail_a_sync_after(n: Option<usize>) -> Option<usize> {
+    UNTIL_ONE_FAILS.replace(n)
+}
+
+#[cfg(test)]
+fn unless_failing() -> std::io::Result<()> {
+    match UNTIL_ONE_FAILS.take() {
+        Some(0) => Err(rustix::io::Errno::IO.into()),
+        n => {
+            UNTIL_ONE_FAILS.set(n.map(|n| n - 1));
+            Ok(())
+        }
+    }
+}
+
+#[cfg(not(test))]
+#[allow(clippy::unnecessary_wraps)]
+const fn unless_failing() -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Note `step` for [`steps_of`]; nothing outside a test.
