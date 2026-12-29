@@ -313,3 +313,44 @@ fn a_quit_through_the_client_writes_the_cwd_file_of_that_terminal() {
         );
     }
 }
+
+/// Each terminal has its own file, though it names it by a path from its own folder, and
+/// a link there is replaced, never followed. One that names none has none written, not
+/// the last one's either, and a detach writes nothing.
+#[test]
+fn a_quit_writes_the_cwd_file_of_the_last_terminal_alone() {
+    for names_one in [true, false] {
+        let dirs = Dirs::new();
+        let jar = session(&dirs, NAME);
+        let at = |name: &str| dirs.root.path().join(name);
+        let (first, second, linked) = (at("first"), at("second"), at("linked"));
+        for file in [&first, &linked] {
+            std::fs::write(file, "as it was").unwrap();
+        }
+        std::os::unix::fs::symlink(&linked, &second).unwrap();
+        let mut one = Attached::start_env(&dirs, &["attach", NAME], &[("SPYC_CWD_FILE", &first)]);
+        one.wait_drawn(NAME);
+        one.type_keys(b"\x04");
+        assert!(one.exit().success(), "{:?}", one.text());
+        let_go(&dirs, &jar);
+        let folder = dirs.project.file_name().unwrap().to_str().unwrap();
+        let by_its_folder = format!("../{folder}/../second");
+        let args: &[&str] = if names_one {
+            &["--cwd-file", &by_its_folder, "attach", NAME]
+        } else {
+            &["attach", NAME]
+        };
+        let mut two = Attached::start(&dirs, args);
+        two.wait_drawn(NAME);
+        two.quit_spyc();
+        let read = |file: &Path| std::fs::read_to_string(file).unwrap();
+        assert_eq!(read(&first), "as it was", "the first terminal's");
+        assert_eq!(read(&linked), "as it was", "what the link led to");
+        let is_link = std::fs::symlink_metadata(&second).unwrap().is_symlink();
+        assert_eq!(is_link, !names_one);
+        if names_one {
+            let project = dirs.project.canonicalize().unwrap();
+            assert_eq!(PathBuf::from(read(&second)), project);
+        }
+    }
+}
