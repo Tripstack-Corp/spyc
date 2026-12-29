@@ -727,9 +727,7 @@ fn parse(parser: &Mutex<PaneEngine>, bytes: &[u8], front: Option<u32>) -> (bool,
     let mut p = parser
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if front.is_some() {
-        p.modes().read_with_in_front(front);
-    }
+    p.modes().read_with_in_front(front);
     p.process(bytes);
     (p.synchronized_update(), p.take_replies())
 }

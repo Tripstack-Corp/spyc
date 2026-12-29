@@ -495,3 +495,56 @@ fn marks_on_and_off_in_one_write_were_asked_for() {
         assert!(!holds, "held from what a shell that asked runs");
     });
 }
+
+/// The same with the command seen in front before spyc has read the asking: the
+/// jar says who is in front at spyc's next word, and reads the output after it.
+#[test]
+fn marks_asked_for_before_a_command_already_seen_in_front_were_the_shells() {
+    use crate::fork_lock::Fork as _;
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let dir = slow.dir.path().to_path_buf();
+        let (point, go) = (dir.join("output-logged"), dir.join("go"));
+        let made = std::process::Command::new("mkfifo")
+            .args([&point, &go])
+            .fork_status()
+            .unwrap();
+        assert!(made.success());
+        // It stops after each read of the program's output while `point` is there.
+        let held_jar = format!(
+            "SPYC_JAR_PAUSE=output-logged SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            dir.display(),
+            built_jar().display()
+        );
+        let jar = script(&dir, "held-jar", &held_jar);
+        let body = format!(
+            "stty raw -echo\nset -m\nprintf starting\n: < '{}'\n\
+             printf '\\033[?2004h\\033[?2004l'\n\
+             /bin/sh -c 'printf ready; exec cat > /dev/null'\n",
+            go.display()
+        );
+        let program = script(&dir, "zsh", &body).display().to_string();
+        let mut app = jar_app(&dir, jar, crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&program, &dir));
+        land(&mut app);
+        shows(&mut app, "starting");
+        let mut held = None;
+        eventually("the jar held between two reads", || {
+            held = spyc_jar::pause::Gate::open_now(&point).ok();
+            held.is_some()
+        });
+        slow.goes_on();
+        eventually("the command in front", || {
+            let pane = tabs(&mut app).active();
+            (pane.foreground_pgrp()).is_some_and(|front| Some(front) != pane.process_id())
+        });
+        app.drain_pane_output();
+        std::fs::remove_file(&point).unwrap();
+        drop(held);
+        shows(&mut app, "ready");
+        paste(&mut app, "one\ntwo\n");
+        let holds = tabs(&mut app).active().holds_a_paste();
+        end(&mut app);
+        assert!(!holds, "held from what a shell that asked runs");
+    });
+}

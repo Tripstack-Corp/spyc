@@ -467,6 +467,52 @@ fn a_shell_with_a_command_typed_ahead_lets_that_have_its_paste() {
     assert!(!two.holds(), "in two");
 }
 
+/// The same with that command seen in front first, its shell's asking read after:
+/// a shell at its prompt asks before it runs anything. What the command may have
+/// asked for itself, once it has printed or its shell's asking was read, lets
+/// nothing in.
+#[test]
+fn an_asking_read_once_the_command_is_seen_in_front_is_the_shells() {
+    let blink = format!("{ON}{OFF}");
+    for text in [format!("{blink}running"), format!("zsh% {blink}")] {
+        let mut tab = Tab::new("zsh");
+        tab.prints("starting");
+        tab.front(JOB);
+        tab.prints(&text);
+        assert!(!tab.holds(), "the shell's asking, in {text:?}");
+    }
+    let mut printed = Tab::new("zsh");
+    printed.front(JOB);
+    printed.prints("running");
+    printed.prints(&blink);
+    assert!(printed.holds(), "it had printed: the asking is its own");
+    let mut asked = Tab::new("zsh");
+    asked.enter();
+    asked.enter();
+    asked.prints(&blink);
+    asked.front(JOB);
+    asked.prints(&blink);
+    assert!(asked.holds(), "the shell's asking had been read");
+    let mut back = Tab::new("zsh");
+    back.front(JOB);
+    back.runs(LATER, "running");
+    back.front(JOB);
+    back.prints(&blink);
+    assert!(back.holds(), "what it ran had printed");
+    let mut next = Tab::taken_back("zsh", 0);
+    printed = Tab::new("zsh");
+    printed.front(JOB);
+    printed.prints("running");
+    next.pane.carry_held_input(printed.pane.take_held_input());
+    next.front(JOB);
+    next.prints(&blink);
+    assert!(next.holds(), "it had printed in the pane before");
+    let mut never = Tab::new("bash");
+    never.front(JOB);
+    never.prints(&blink);
+    assert!(never.holds(), "that shell may never ask");
+}
+
 /// A shell that isn't the tab's own program (`su`, `sudo -i`) is known by its
 /// group in the same way.
 #[test]
