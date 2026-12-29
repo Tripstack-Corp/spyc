@@ -19,6 +19,8 @@ const MIB: usize = 1_048_576;
 /// `pieces` as a pager has them once each has come.
 fn as_it_comes<'a>(pieces: impl IntoIterator<Item = &'a [u8]>) -> Vec<Line<'static>> {
     let mut view = PagerView::new_plain("", Vec::new());
+    // As a capture's has before anything is printed.
+    view.output = Some(Output::default());
     let mut tail = OutputTail::default();
     for piece in pieces {
         tail.extend_from_slice(piece);
