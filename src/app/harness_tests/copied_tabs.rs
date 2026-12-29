@@ -19,7 +19,7 @@ fn paged(app: &mut App, work: &Path, name: &str, text: &str) {
     let path = work.join(name);
     std::fs::write(&path, text).unwrap();
     untitled(app);
-    let view = app.build_pager_view_for_file(&path, None).expect("a view");
+    let view = app.view_of_file_now(&path, None);
     app.set_pager(view);
     drawn(app);
 }

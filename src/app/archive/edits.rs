@@ -505,18 +505,12 @@ impl App {
         Some(mount.archive().join(rel))
     }
 
-    /// Open an already-extracted member. The pager's own planner takes it from
-    /// here — by now it's an ordinary local file, so `D`'s top pane gets what
-    /// `D` on a file gets.
-    /// The pager reads it through the held state root (`build_pager_view`).
+    /// Open an already-extracted member, or a file that is no archive after
+    /// all, as `Enter` and `D` do any file. It is read through the held state
+    /// root (`FileSeek::read`).
     pub(super) fn open_staged_in_pager(&mut self, real: &Path, dest: PagerDest) {
-        let op = match dest {
-            PagerDest::TopPane => self.plan_display_in_pane(real),
-            PagerDest::Overlay { .. } => self.plan_pager_open(real, None, dest),
-        };
-        if let Some(op) = op {
-            self.spawn_file_op(op);
-        }
+        let op = self.page_file(real, dest);
+        self.spawn_file_op(op);
     }
 
     /// Stat every pending addition into its mount's `staged` map.

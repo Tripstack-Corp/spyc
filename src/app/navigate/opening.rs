@@ -22,6 +22,7 @@ use crate::Tui;
 use crate::app::file_ops::FileOp;
 use crate::app::file_ops::PagerDest;
 use crate::app::navigate::FarFile;
+use crate::app::pager_handler::{Beside, FoundFile, waits_for};
 use crate::app::route::{InputKind, InputSink, route_input};
 use crate::app::scheduler::Deadline;
 use crate::app::state::folder::{
@@ -68,9 +69,9 @@ fn failure(prefix: &str, why: &str) -> String {
 
 /// What an agent is told whose call has to wait for `opening`.
 fn refused_for(opening: &Opening) -> McpResponse {
-    let folder = opening.shown_as();
+    let (what, shown) = (opening.what(), opening.shown_as());
     McpResponse::Error {
-        message: format!("a folder is opening, {folder}: try again once it has"),
+        message: format!("{what} is opening, {shown}: try again once it has"),
     }
 }
 
@@ -214,7 +215,7 @@ impl App {
         read: Result<Found, String>,
     ) -> Vec<Effect> {
         let Some((side, opening)) = self.state.end_opening(number) else {
-            return Vec::new();
+            return self.land_beside(number, read);
         };
         if let After::Project(focus, sink) = opening.want.after {
             return self.land_project(side, opening, (focus, sink), read);
@@ -351,19 +352,30 @@ impl App {
             printed,
             said,
             far,
+            file,
             ..
         } = found;
         let Opening {
-            want, mut typed, ..
+            mut want,
+            mut typed,
+            asked,
+            effects,
+            requests,
+            ..
         } = opening;
         let of_the_path = said.clone();
         if folder {
-            self.arrive(side, row.clone().or(want.focus), said.or(want.on_ok));
+            self.arrive(side, row.clone().or(want.focus), said.or(want.on_ok.take()));
         }
         if agents {
             typed.clear();
         }
-        let mut to_pager = !folder;
+        let mut to = if folder {
+            InputSink::Resolver
+        } else {
+            InputSink::PagerKey
+        };
+        let openings = self.state.folders.asked;
         let mut then = match want.after {
             _ if far.is_some() => {
                 self.far_file_landed(far, here);
@@ -373,12 +385,28 @@ impl App {
                 self.open_landed(&want.path, intent, here, from_lua)
             }
             After::OpenEntry(path, intent) => {
-                to_pager = true;
+                to = InputSink::PagerKey;
                 self.open_landed(&path, intent, here, from_lua)
             }
             After::Printed { open } => {
-                to_pager = open && printed.is_some();
+                if open && printed.is_some() {
+                    to = InputSink::PagerKey;
+                } else {
+                    to = InputSink::Resolver;
+                }
                 self.printed_opened(printed, of_the_path, open, here)
+            }
+            After::Shows(dest) => {
+                let file = file.filter(|_| here && self.may_show(dest, from_lua));
+                if let Some(file) = file {
+                    let shown = self.file_landed(&want.path, *file, dest, want.on_ok.take());
+                    to = shown.1;
+                    shown.0.into_iter().collect()
+                } else {
+                    typed.clear();
+                    self.say_not_opened(&want.path);
+                    Vec::new()
+                }
             }
             After::Remember(typed) => {
                 self.state.jump_history.push(&typed);
@@ -413,16 +441,26 @@ impl App {
             }
             return then;
         }
-        then.extend(opening.effects);
+        // It led to a file, which is opening now: what followed it follows that.
+        if self.state.folders.asked != openings
+            && let Some(file) = self.state.col_mut(side).opening.as_mut()
+        {
+            file.asked = asked;
+            file.typed = typed;
+            file.effects = effects;
+            file.requests = requests;
+            return then;
+        }
+        then.extend(effects);
         // What the script asked for after the folder is for the folder.
-        then.extend(self.answering(None, |app| app.apply_lua_requests(opening.requests)));
+        then.extend(self.answering(None, |app| app.apply_lua_requests(requests)));
         if !typed.is_empty() {
             self.state.folders.typed_ahead = Some(TypedAhead {
                 project: self.state.active,
                 side,
                 dir: self.state.col(side).listing.dir.clone(),
                 events: typed,
-                to_pager,
+                to,
                 after_a_chord: false,
             });
         }
@@ -452,6 +490,36 @@ impl App {
         Vec::new()
     }
 
+    /// Whether a file that landed may take the screen for `dest`: not one of a
+    /// user who has left the list ([`Self::open_landed`]), or who is leaving.
+    fn may_show(&mut self, dest: PagerDest, from_lua: bool) -> bool {
+        let from_anywhere = from_lua || matches!(dest, PagerDest::Back { .. });
+        !self.is_leaving() && (from_anywhere || self.keys_go_to() == InputSink::Resolver)
+    }
+
+    /// Show the file that landed, and `said` of it: what is to follow, and what
+    /// takes the keys typed meanwhile. An image's are the list's until it shows.
+    fn file_landed(
+        &mut self,
+        path: &Path,
+        file: FoundFile,
+        dest: PagerDest,
+        said: Option<String>,
+    ) -> (Option<Effect>, InputSink) {
+        let shown = self.show_file(path, file, dest);
+        if let Some(said) = said
+            && let Some(pager) = self.view.project_mut().pager.as_mut()
+        {
+            pager.flash = Some(said);
+        }
+        let to = match self.keys_go_to() {
+            // Nothing could show it: they aren't for the list.
+            InputSink::Resolver if shown.is_none() => InputSink::PagerKey,
+            sink => sink,
+        };
+        (shown, to)
+    }
+
     /// `gf` and `gF` have landed: the pane leaves its scrollback, and the file
     /// `printed` opens at its line or the line is said. None is printed when it
     /// was a folder. What there is to say `of_the_path` is said where it shows.
@@ -479,17 +547,13 @@ impl App {
             return Vec::new();
         }
         // Not `activate_file`: an archive or an image the pane names is shown
-        // as text, at its line. A device is read on a worker.
+        // as text, at its line.
         let dest = PagerDest::Overlay {
             scroll: line.map(|line| line.saturating_sub(1)),
         };
-        let off_thread = self.plan_pager_open(&path, None, dest);
-        if let Some(said) = of_the_path
-            && let Some(pager) = self.view.project_mut().pager.as_mut()
-        {
-            pager.flash = Some(said);
-        }
-        off_thread.map(Effect::FileOp).into_iter().collect()
+        let seek = self.file_seek(&path, None);
+        let read = self.open_file(&path, seek, dest, of_the_path);
+        read.map(Effect::FileOp).into_iter().collect()
     }
 
     /// The pane leaves its scrollback, a path in it having been opened, if the
@@ -531,7 +595,7 @@ impl App {
     }
 
     /// Whether a quit, a detach or a handover is asked for.
-    const fn is_leaving(&self) -> bool {
+    pub(in crate::app) const fn is_leaving(&self) -> bool {
         self.state.should_quit
             || self.runtime.detach_pending
             || self.runtime.handover_state.asked
@@ -539,10 +603,10 @@ impl App {
     }
 
     /// Why an agent or a script may not pick or filter now: it would be in the
-    /// folder being left, and go as the other lands.
+    /// folder being left, and go as the other lands. A file leaves the list as it is.
     pub(in crate::app) fn no_picks_while_opening(&self) -> Option<McpResponse> {
         let opening = self.state.col(self.agents_column()).opening.as_ref()?;
-        Some(refused_for(opening))
+        (!opening.is_file()).then(|| refused_for(opening))
     }
 
     /// The column an agent's calls are for: the `b` one is opening, which the
@@ -571,12 +635,14 @@ impl App {
     /// rows are about to be another folder's, and it isn't one of the list's
     /// own keys, which are held.
     pub(in crate::app) fn refused_while_opening(&mut self) -> bool {
-        let refused = self.folder_is_opening(self.state.focused_side());
-        if refused {
-            self.state
-                .flash_error("a folder is opening: try again once it has, or Esc in the list");
+        let opening = self.state.cur().opening.as_ref();
+        let what = opening.filter(|o| !o.want.agents).map(Opening::what);
+        if let Some(what) = what {
+            self.state.flash_error(format!(
+                "{what} is opening: try again once it has, or Esc in the list"
+            ));
         }
-        refused
+        what.is_some()
     }
 
     /// Whether `side`'s rows are about to give way to another folder's, as the
@@ -604,7 +670,7 @@ impl App {
         let col = self.state.cur();
         let ahead = self.state.folders.typed_ahead.is_some();
         if col.opening.is_none() && !ahead {
-            return false;
+            return self.gives_up_the_splits_file(event);
         }
         let agents = col.opening.as_ref().is_some_and(|o| o.want.agents);
         let acts_on_rows = agents && !ahead && !col.unread;
@@ -630,6 +696,19 @@ impl App {
             ahead.events.push(event.clone());
         }
         true
+    }
+
+    /// Whether `event` is the `Esc` that gives up the file the split waits for.
+    /// The list goes on meanwhile, so it takes every other key.
+    fn gives_up_the_splits_file(&mut self, event: &Event) -> bool {
+        let gives_up = matches!(event, Event::Key(key)
+            if key.code == KeyCode::Esc && key.modifiers.is_empty())
+            && self.split_waits()
+            && !self.state.resolver.is_pending();
+        if gives_up {
+            self.give_up_beside();
+        }
+        gives_up
     }
 
     /// Stay in the folder the column is in. The read may never end: its worker
@@ -676,15 +755,10 @@ impl App {
         };
         ctx.draw.mark(2);
         let sink = self.keys_go_to();
-        let theirs = if ahead.to_pager {
-            InputSink::PagerKey
-        } else {
-            InputSink::Resolver
-        };
         let still_there = self.state.active == ahead.project
             && self.state.focused_side() == ahead.side
             && self.state.cur().listing.dir == ahead.dir
-            && sink == theirs;
+            && sink == ahead.to;
         let moves_on = still_there && self.folder_is_opening(ahead.side);
         // A chord that opens another folder isn't what the keys before it were
         // for. An effect that came with this one is.
@@ -705,7 +779,7 @@ impl App {
             }
             let Some(event) = events.next() else { break };
             self.settle_unseen_frame(terminal);
-            crate::key_trace::log(if ahead.to_pager {
+            crate::key_trace::log(if ahead.to == InputSink::PagerKey {
                 "  given to the pager"
             } else {
                 "  given to the list"
@@ -741,17 +815,25 @@ impl App {
     /// changed.
     pub(in crate::app) fn settle_folder_notice(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
         let opening = self.state.cur_mut().opening.as_mut();
-        let Some(opening) = opening.filter(|opening| !opening.shown) else {
+        let opening = opening.map(|opening| (opening.asked, &mut opening.shown));
+        let beside = self.view.project_mut().beside.as_mut();
+        let beside = beside.map(|beside| (beside.asked, &mut beside.shown));
+        let waiting = opening.into_iter().chain(beside);
+        let first = waiting
+            .filter(|(_, shown)| !**shown)
+            .min_by_key(|(asked, _)| *asked);
+        let Some((asked, shown)) = first else {
             ctx.scheduler.disarm(Deadline::FolderNotice);
             return false;
         };
-        let due = opening.asked + NOTICE_AFTER;
+        let due = asked + NOTICE_AFTER;
         if now < due {
             ctx.scheduler.arm(Deadline::FolderNotice, due);
             return false;
         }
-        opening.shown = true;
+        *shown = true;
         ctx.scheduler.disarm(Deadline::FolderNotice);
+        self.say_turning();
         ctx.draw.mark(3);
         true
     }
@@ -762,10 +844,26 @@ impl App {
         if let Some(notice) = self.worktrees_notice() {
             return Some(notice);
         }
-        let opening = self.state.cur().opening.as_ref()?;
+        let Some(opening) = self.state.cur().opening.as_ref() else {
+            let beside = self.view.project().beside.as_ref();
+            return beside.and_then(Beside::notice);
+        };
         opening.shown.then(|| {
+            if opening.is_file() {
+                return waits_for(&opening.want.path, opening.to_download);
+            }
             let folder = opening.shown_as();
             format!("opening (Esc gives up): {folder}")
         })
+    }
+
+    /// What tells whether the prompt row's notice has changed.
+    pub(in crate::app) fn notice_shown(&self) -> Option<(bool, Option<u64>)> {
+        let opening = self.state.cur().opening.as_ref();
+        let beside = || self.view.project().beside.as_ref();
+        opening
+            .map(|opening| (opening.shown, opening.to_download))
+            .or_else(|| beside().map(|beside| (beside.shown, beside.to_download)))
+            .filter(|(shown, _)| *shown)
     }
 }

@@ -275,7 +275,11 @@ impl App {
         loop {
             self.settle_gone_columns();
             let looking = |p: &runtime::ProjectRuntime| !p.gone_looks.is_empty();
-            if !self.state.a_folder_is_opening() && !self.runtime.projects.values().any(looking) {
+            let beside = self.view.projects.values().any(|v| v.beside.is_some());
+            if !beside
+                && !self.state.a_folder_is_opening()
+                && !self.runtime.projects.values().any(looking)
+            {
                 self.settle_folder_answers();
                 return follows;
             }

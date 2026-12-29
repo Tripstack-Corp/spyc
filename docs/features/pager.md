@@ -63,6 +63,10 @@ The pager shows up to 64 MB or a million lines of a file. Past that its title sa
 changes while spyc reads it, you can see some old lines and some new ones. The title then
 says `changed as it was read`. Open the file again to read it anew.
 
+A file that is slow to come, as one still in iCloud is, opens once it is there. The rest of
+spyc goes on, and `Esc` gives it up ([When a file is slow to
+come](browsing.md#when-a-file-is-slow-to-come)).
+
 ### Read a CSV file as a table
 
 A `.csv` or `.tsv` file opens as a table. Its columns line up under a header, the file's first

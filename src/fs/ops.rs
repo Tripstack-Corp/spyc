@@ -848,7 +848,8 @@ pub fn is_decodable_image(path: &Path) -> bool {
     })
 }
 
-fn read_head(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
+/// The first `cap` bytes of the file at `path`, or fewer.
+pub fn read_head(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
     use std::io::Read as _;
     #[cfg(test)]
     super::read_watch::on_read(path);

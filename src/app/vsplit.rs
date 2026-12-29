@@ -4,7 +4,7 @@
 //! right-region preview content lives in `ViewState.right_pager`. The opening
 //! shape + the height flip are pure and unit-tested (the `route.rs`/`focus.rs`
 //! template). The cursor-file validation + preview load live with the other
-//! pager-build code (`pager_handler::{previewable_cursor_path, load_right_preview}`).
+//! pager-build code (`pager_handler::beside`).
 
 use super::navigate::{OpenB, USERS_B};
 use super::{App, state};
@@ -45,7 +45,7 @@ pub(super) fn opening_vsplit(mode: crate::config::VsplitMode) -> state::VSplit {
 
 /// Flash label for a split's height — the one place the two modes are named for
 /// the user, so `^s |` and `^s f` can't word them differently.
-const fn mode_label(mode: state::VsplitMode) -> &'static str {
+pub(super) const fn mode_label(mode: state::VsplitMode) -> &'static str {
     match mode {
         state::VsplitMode::TopOnly => "top-only",
         state::VsplitMode::FullHeight => "full-height",
@@ -75,6 +75,14 @@ impl App {
             return;
         }
         let cursor_file = self.previewable_cursor_path();
+        // The key again on a file still on its way: not that one.
+        if cursor_file
+            .as_deref()
+            .is_some_and(|path| self.split_waits_for(path))
+        {
+            self.give_up_beside();
+            return;
+        }
         if self.state.active_project().vsplit.is_none() {
             // Opening: require a previewable file under the cursor.
             let Some(path) = cursor_file else {
@@ -82,18 +90,8 @@ impl App {
                 return;
             };
             let shape = opening_vsplit(self.state.active_project().config.layout.vsplit_mode);
-            self.state.active_project_mut().vsplit = Some(shape);
-            // If the file couldn't be read/rendered, `load_right_preview`
-            // flashed its own error and left the slot as-is — don't leave a
-            // blank split open.
-            if !self.load_right_preview(&path) {
-                self.state.active_project_mut().vsplit = None;
-                return;
-            }
-            let label = mode_label(shape.mode);
-            self.state
-                .flash_info(format!("vsplit: {label} (^s f flips height)"));
-            self.view.needs_full_repaint = true;
+            // The split opens once the file is read: never a blank one.
+            self.ask_for_preview(&path, Some(shape));
             return;
         }
 
@@ -108,18 +106,7 @@ impl App {
         if let Some(path) = cursor_file
             && Some(&path) != preview_path.as_ref()
         {
-            // Only announce the new file if the swap actually landed —
-            // `load_right_preview` keeps the old content and flashes its own
-            // error on failure, so a "preview: X" flash would lie about what's
-            // shown.
-            if self.load_right_preview(&path) {
-                let name = path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
-                self.state.flash_info(format!("preview: {name}"));
-            }
-            self.view.needs_full_repaint = true;
+            self.ask_for_preview(&path, None);
             return;
         }
 
@@ -203,6 +190,9 @@ impl App {
     pub(super) fn close_vsplit(&mut self) {
         self.state.active_project_mut().vsplit = None;
         self.view.project_mut().right_pager = None;
+        if self.split_waits() {
+            self.view.project_mut().beside = None;
+        }
         self.view.needs_full_repaint = true;
         self.state.flash_info("vsplit: off");
     }
@@ -253,15 +243,16 @@ impl App {
 
     /// Approximate width of the right preview column — the markdown wrap
     /// target. Mirrors `carve_vsplit`'s `right_w` (terminal width × width_pct),
-    /// so the preview wraps to the column it lands in. (`build_pager_view_for_file`
+    /// so the preview wraps to the column it lands in. (`markdown_side`
     /// subtracts the gutter/padding from this.) Falls back to ~half on no split.
     pub(super) fn right_preview_body_width(&self) -> u16 {
+        self.right_width(self.state.active_project().vsplit)
+    }
+
+    /// The width of the right column of a split of this `shape`.
+    pub(super) fn right_width(&self, shape: Option<state::VSplit>) -> u16 {
         let (term_w, _) = self.view.term_size;
-        let pct = self
-            .state
-            .active_project()
-            .vsplit
-            .map_or(DEFAULT_VSPLIT_PCT, |v| v.width_pct);
+        let pct = shape.map_or(DEFAULT_VSPLIT_PCT, |v| v.width_pct);
         // Derive from the same helper `carve_vsplit` uses, so the wrap width
         // matches the actual column. Too-narrow falls back to the full width.
         vsplit_column_widths(term_w, pct).map_or(term_w, |(_, right_w)| right_w)

@@ -783,6 +783,21 @@ it opens. spyc says `<Empty>` only of a folder it has read that holds nothing.
   What one that failed or was refused left undone is picked again, unless you have picked
   other files or left the folder by then.
 
+### When a file is slow to come
+
+A file in iCloud that isn't on your Mac is downloaded when you open it. That can take
+minutes, and nothing else waits for it. The prompt row says `downloading` with the file's
+size, or `reading` for a file on a slow disk, and the file opens once it is all there.
+
+- **`Esc`** gives up at once, and the file then stays closed. macOS may still finish the
+  download.
+- **What you type meanwhile** is for the file: `Enter` and then `G` goes to its end. If you
+  go to the pane, the other column or another project first, the file stays closed.
+- **`^s |`** leaves the list's keys to the list. The split opens once its file is there, and
+  the same key on the same file gives up too.
+
+This goes for `Enter`, `D`, `gF`, `^s |`, `m` in a table and the way back from your editor.
+
 ### On a disk that stops answering
 
 The markers and the branch stay as they were until it answers again. The panes, `Esc` and a
@@ -791,7 +806,6 @@ few seconds, without what is said of its own tab.
 
 Some things do wait for the disk, and all of spyc with them:
 
-- `Enter` on a file there, `D`, `gb` (Git blame) and `^s |`
 - a start in a folder there, before spyc has drawn anything
 - restoring a session with a folder or a tab there
 

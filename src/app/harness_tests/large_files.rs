@@ -24,7 +24,7 @@ fn with_file(name: &str, bytes: &[u8], test: impl FnOnce(&mut App, &Path)) {
 
 fn open(app: &mut App, path: &Path) {
     let dest = PagerDest::Overlay { scroll: None };
-    assert!(app.plan_pager_open(path, None, dest).is_none());
+    app.open_file_now(path, None, dest);
     draw(app);
 }
 
@@ -205,7 +205,7 @@ fn a_large_file_opens_where_the_reader_was() {
         let dest = PagerDest::Overlay {
             scroll: Some(14_999),
         };
-        assert!(app.plan_pager_open(path, None, dest).is_none());
+        app.open_file_now(path, None, dest);
         land(app);
         assert_eq!(pager(app).scroll, 14_999);
     });
@@ -516,11 +516,12 @@ fn a_closed_file_of_a_host_says_how_to_read_it_again() {
 fn a_file_that_outgrows_the_limit_once_closed_is_let_go_of() {
     with_file("slow.log", numbered(40_000).as_bytes(), |app, path| {
         with_room(ROOM, || {
+            let found = app.file_seek(path, None).read(path).unwrap();
             let watch = ReadWatch::holding(path);
             let dest = PagerDest::Overlay {
                 scroll: Some(29_999),
             };
-            assert!(app.plan_pager_open(path, None, dest).is_none());
+            assert!(app.show_file(path, found, dest).is_none());
             draw(app);
             watch.until_held();
             press(app, "q");
@@ -587,7 +588,7 @@ fn unreadable(path: &Path) -> PathBuf {
 fn a_file_that_is_gone_leaves_no_pager() {
     with_file("big.log", b"x", |app, path| {
         let dest = PagerDest::Overlay { scroll: None };
-        app.plan_pager_open(&unreadable(path), None, dest);
+        app.open_file_now(&unreadable(path), None, dest);
         land(app);
         assert!(app.view.project().pager.is_none());
         assert!(app.flash_text().is_some());

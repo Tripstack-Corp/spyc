@@ -43,7 +43,7 @@ fn with_page(test: impl FnOnce(&mut App, &Path)) {
 
 fn open(app: &mut App, path: &Path) {
     let dest = PagerDest::Overlay { scroll: None };
-    assert!(app.plan_pager_open(path, None, dest).is_none());
+    app.open_file_now(path, None, dest);
     app.recompute_focus();
     settle(app);
 }
@@ -563,7 +563,7 @@ fn the_preview_has_an_outline_where_it_is_wide_enough() {
         app.state.active_project_mut().vsplit = Some(crate::app::vsplit::opening_vsplit(
             crate::config::VsplitMode::FullHeight,
         ));
-        assert!(app.load_right_preview(&path));
+        app.show_preview_now(&path);
         settle(app);
         let names = |app: &mut App| -> bool {
             let buf = drawn(app);

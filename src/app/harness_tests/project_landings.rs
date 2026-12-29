@@ -1103,8 +1103,10 @@ pub(super) fn write_png(dir: &Path) -> PathBuf {
 
 /// Open `path` from the project in view, leaving the worker's outcome filed.
 /// `picker: None` is a terminal with no image protocol.
-fn kick_image(app: &App, path: &Path, picker: Option<ratatui_image::picker::Picker>) {
-    let Some(Effect::OpenImage(op)) = app.plan_image_open(path) else {
+fn kick_image(app: &mut App, path: &Path, picker: Option<ratatui_image::picker::Picker>) {
+    let look = app.file_seek(path, None).or_picture().read(path).unwrap();
+    let dest = PagerDest::Overlay { scroll: None };
+    let Some(Effect::OpenImage(op)) = app.show_file(path, look, dest) else {
         panic!("{} opens as an image", path.display());
     };
     app.file_image_outcome(image_ops::open_image_file(op, picker));

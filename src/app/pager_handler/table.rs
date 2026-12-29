@@ -81,6 +81,12 @@ impl App {
     ) -> Option<Vec<Effect>> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let view = active_pager_mut!(self)?;
+        let ours = is_table_file(view);
+        if key.code == KeyCode::Esc && ours && self.is_turning() {
+            self.give_up_beside();
+            return Some(Vec::new());
+        }
+        let view = active_pager_mut!(self)?;
         if key.code == KeyCode::Char('m') && !ctrl && is_table_file(view) {
             self.turn_table_and_text();
             return Some(Vec::new());
@@ -129,24 +135,8 @@ impl App {
             return;
         };
         let to_table = view.table.is_none();
-        let line = view.reading_line();
-        let Some(path) = view.source_path.clone() else {
-            return;
-        };
-        match self.view_of_file(&path, None, to_table) {
-            Ok(mut new) => {
-                if let Some(old) = active_pager_mut!(self) {
-                    new.look_like(old);
-                    new.no_history = old.no_history;
-                    new.position_key.clone_from(&old.position_key);
-                    new.outline.look = old.outline.look;
-                    new.covered = old.covered.take();
-                    new.open_at(line);
-                    new.clamp_scroll_auto();
-                    *old = new;
-                }
-            }
-            Err(e) => self.state.flash_error(e),
+        if let Some(path) = view.source_path.clone() {
+            self.turn_to(&path, to_table);
         }
     }
 }

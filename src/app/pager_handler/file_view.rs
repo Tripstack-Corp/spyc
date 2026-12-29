@@ -22,24 +22,6 @@ use crate::ui::theme::Theme;
 /// A file's tabs reach to the next stop of this many columns.
 pub(super) const TAB_STOPS: TabStops = TabStops::Line(8);
 
-/// Read `path` off disk, whole, and build a `PagerView` of it (markdown
-/// render / syntax highlight / truncation banner / binary hex-dump), wrapping
-/// markdown to `wrap_width` (or the centred-overlay body width when `None`).
-/// No `&mut self` — `theme` and `open_as_rendered` are passed in — so the
-/// live-reload worker can call it on a detached thread. Returns the error
-/// string (instead of flashing) on a read failure; the caller decides where it
-/// surfaces. Does NOT restore the per-file scroll position (the `&mut self`
-/// wrapper does that, and the reload path preserves its own).
-pub(in crate::app) fn build_pager_view(
-    path: &Path,
-    theme: &Theme,
-    open_as_rendered: bool,
-    wrap_width: Option<u16>,
-) -> Result<PagerView, String> {
-    let other_side = opens_on_its_other_side(path, open_as_rendered);
-    build_pager_view_on(path, theme, other_side, wrap_width, Look::default())
-}
-
 /// Whether `view`, of the file at `path`, is to show the file's other side once
 /// it is read again: the side the reader is on, or for one that had no other
 /// the side it opens on.
@@ -55,33 +37,55 @@ pub(in crate::app) fn side_to_read_again(
     }
 }
 
-/// [`build_pager_view`], opened on the file's other side if `other_side`, its
-/// markdown laid out beside an `outline`.
+/// The view of the file at `path` as it opens, its markdown wrapped to `width`
+/// columns or to an overlay's.
+pub(in crate::app) fn build_pager_view(
+    path: &Path,
+    theme: &Theme,
+    open_as_rendered: bool,
+    width: Option<u16>,
+) -> Result<PagerView, String> {
+    let other_side = opens_on_its_other_side(path, open_as_rendered);
+    let width = width.unwrap_or_else(|| {
+        let (term_w, _) = crossterm::terminal::size().unwrap_or((80, 24));
+        crate::ui::pager::centered_body_width(term_w)
+    });
+    build_pager_view_on(path, theme, other_side, width, Look::default())
+}
+
+/// The view of the file at `path`, opened on its other side if `other_side`,
+/// its markdown wrapped to `width` columns beside an `outline`.
 pub(in crate::app) fn build_pager_view_on(
     path: &Path,
     theme: &Theme,
     other_side: bool,
-    wrap_width: Option<u16>,
+    width: u16,
     outline: Look,
 ) -> Result<PagerView, String> {
+    build_view(&Request {
+        path: path.to_path_buf(),
+        theme: theme.clone(),
+        other_side,
+        width,
+        outline,
+        limits: Limits::current(),
+    })
+}
+
+/// Read the file `request` names off disk, whole, and build a view of it: its
+/// markdown rendered, its colours, the banner of one cut short or a binary's
+/// hex dump. It blocks, so a worker runs it. The place kept for the file is
+/// not the view's yet.
+pub(super) fn build_view(request: &Request) -> Result<PagerView, String> {
+    let path = &request.path;
     // A file under the state root, as an archive member's staged copy is, is
     // read through the held root (`state::private::member_path`), and the
     // view keeps the name the user knows it by.
     let read = crate::state::private::member_path(path)
         .map_err(|e| format!("{}: {e:#}", path.display()))?;
     refuse_what_blocks(&read)?;
-    let mut view = load_whole(&Request {
-        path: path.to_path_buf(),
-        theme: theme.clone(),
-        other_side,
-        width: wrap_width.unwrap_or_else(|| {
-            let (term_w, _) = crossterm::terminal::size().unwrap_or((80, 24));
-            crate::ui::pager::centered_body_width(term_w)
-        }),
-        outline,
-        limits: Limits::current(),
-    })?;
-    view.outline.look = outline;
+    let mut view = load_whole(request)?;
+    view.outline.look = request.outline;
     view.position_key = Some(PagerPositions::key(path));
     Ok(view)
 }
@@ -229,7 +233,7 @@ pub(super) fn hex_view(path: &Path, name: &str, theme: &Theme) -> Result<PagerVi
 /// (`remote::files::MOST`).
 const FIRST_PART: &str = " \u{26a0} the first 5 MB";
 
-fn name_of(path: &Path) -> String {
+pub(super) fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }
@@ -796,7 +800,7 @@ mod tests {
     fn pressed(path: &std::path::Path, keys: &str) -> Vec<Effect> {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let mut app = App::test_app(path.parent().unwrap().to_path_buf());
-        let view = app.build_pager_view_for_file(path, None).expect("it opens");
+        let view = app.view_of_file_now(path, None);
         app.set_pager(view);
         let press = |k| app.handle_pager_key(KeyEvent::new(KeyCode::Char(k), KeyModifiers::NONE));
         keys.chars().map(press).last().expect("a key")

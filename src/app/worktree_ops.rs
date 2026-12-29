@@ -557,7 +557,7 @@ impl App {
     /// removal. PROJECT_HOME stays: it anchors the project, not a worktree.
     fn leave_removed_tree(&mut self, tree: &std::path::Path, to: std::path::PathBuf) {
         let col = self.state.cur();
-        if col.opening.is_none() && col.listing.dir.starts_with(tree) {
+        if !col.is_leaving() && col.listing.dir.starts_with(tree) {
             self.open_folder(Want::new(to, Seek::Folder, "chdir"));
         }
     }

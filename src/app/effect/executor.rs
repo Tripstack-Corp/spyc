@@ -8,6 +8,7 @@ use crate::ui::pager::PagerView;
 
 use super::Effect;
 use crate::app::clipboard::SaidIn;
+use crate::app::file_ops::PagerDest;
 use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops};
 
 impl App {
@@ -372,25 +373,14 @@ impl App {
                 mount,
                 pane_scroll,
             } => {
-                // Reuse `build_pager_view_for_file` so a markdown file
-                // edited via `v` re-renders on return. Reported by JRob:
-                // open a .md (rendered), `v` to edit, quit $EDITOR — file
-                // came back as plain text with no `m`-toggle (the inline
-                // rebuild here used `PagerView::new_plain` and skipped the
-                // markdown / alt_lines branch entirely).
-                if let Some(mut view) = self.build_pager_view_for_file(&path, None) {
-                    // Override the position restored from the per-file
-                    // cache with the scroll we explicitly stashed before
-                    // launching $EDITOR — it's the more recent intent for
-                    // this round-trip.
-                    view.open_at(scroll);
-                    view.mount = mount;
-                    view.pane_scroll = pane_scroll;
-                    if pane_scroll {
-                        self.restore_scroll_pager_view(view);
-                    } else {
-                        self.set_pager(view);
-                    }
+                let seek = self.file_seek(&path, None);
+                let dest = PagerDest::Back {
+                    scroll,
+                    mount,
+                    pane_scroll,
+                };
+                if let Some(op) = self.open_file(&path, seek, dest, None) {
+                    self.spawn_file_op(op);
                 }
             }
         }

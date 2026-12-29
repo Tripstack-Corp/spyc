@@ -8,6 +8,7 @@ pub mod finder;
 pub mod grep;
 pub mod listing;
 pub mod long_listing;
+pub mod not_here;
 pub mod ops;
 pub mod picture;
 #[cfg(test)]

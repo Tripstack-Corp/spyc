@@ -1,4 +1,5 @@
-//! How many folder reads may wait on disks that don't answer (#60). A read that
+//! How many reads of folders and files may wait on disks that don't answer
+//! (#60, #2837). What is said here of a folder goes for a file too. A read that
 //! has begun can't be stopped, so each opening given up leaves its thread until
 //! the disk answers. A few are let out for one folder, since a share that was
 //! mounted again answers a new read and never the old ones. A further try then
@@ -31,11 +32,13 @@ pub(in crate::app) struct ReadOut {
     asked: Option<FolderAsked>,
     /// An agent asked.
     agents: bool,
+    /// It is of a file to be downloaded, this large.
+    to_download: Option<u64>,
 }
 
 impl App {
     /// The read to start for `open`, if it is to have one of its own.
-    pub(in crate::app) fn let_out(&mut self, open: Box<FolderOpen>) -> Option<FileOp> {
+    pub(in crate::app) fn let_out(&mut self, open: Box<FolderOpen>) -> Option<Box<FolderOpen>> {
         let (project, number) = (self.state.active, open.number);
         let asked = open.asked();
         let same =
@@ -52,9 +55,13 @@ impl App {
         let full = most.is_some();
         let given_up = reads
             .iter()
-            .rposition(|read| same(read) && !self.state.is_opening(project, read.serves));
+            .rposition(|read| same(read) && !self.is_awaited(project, read.serves));
         if let Some(at) = given_up.filter(|_| full || out >= FOR_ONE_FOLDER) {
-            self.runtime.listing_refresh.out[at].serves = number;
+            let read = &mut self.runtime.listing_refresh.out[at];
+            read.serves = number;
+            if let Some(size) = read.to_download {
+                self.note_download(number, size);
+            }
             // It began before this was asked for.
             for side in self.state.active_sides() {
                 let opening = self.state.col_mut(side).opening.as_mut();
@@ -65,7 +72,8 @@ impl App {
             return None;
         }
         if let Some(most) = most {
-            let why = format!("{most} folders haven't answered: try again once their disk does");
+            let why =
+                format!("{most} folders or files haven't answered: try again once their disk does");
             let read = Err(why);
             let results = self
                 .runtime
@@ -80,8 +88,55 @@ impl App {
             project,
             asked,
             agents,
+            to_download: None,
         });
-        Some(FileOp::OpenFolder(open))
+        Some(open)
+    }
+
+    /// The read of `open`, which says so first if its file has to be downloaded.
+    pub(in crate::app) fn telling(&self, mut open: Box<FolderOpen>) -> FileOp {
+        let (project, number) = (self.state.active, open.number);
+        let results = self
+            .runtime
+            .file_results
+            .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
+        open.tells(Box::new(move |size| {
+            let _ = results.send((project, FileOutcome::NotHere { number, size }));
+        }));
+        FileOp::OpenFolder(open)
+    }
+
+    /// Whether opening `number` of `project`, or a file beside, still waits.
+    fn is_awaited(&self, project: ProjectId, number: u64) -> bool {
+        let views = self.view.projects.get(&project);
+        let beside = views.and_then(|views| views.beside.as_ref());
+        self.state.is_opening(project, number) || beside.is_some_and(|beside| beside.is(number))
+    }
+
+    /// The read `number` is of a file to be downloaded: what waits on it says so.
+    pub(in crate::app) fn heard_not_here(&mut self, number: u64, size: u64) {
+        let reads = &mut self.runtime.listing_refresh.out;
+        if let Some(read) = reads.iter_mut().find(|read| read.number == number) {
+            read.to_download = Some(size);
+            let serves = read.serves;
+            self.note_download(serves, size);
+        }
+    }
+
+    fn note_download(&mut self, number: u64, size: u64) {
+        for side in self.state.active_sides() {
+            let opening = self.state.col_mut(side).opening.as_mut();
+            if let Some(opening) = opening.filter(|o| o.is(number)) {
+                opening.to_download = Some(size);
+            }
+        }
+        let beside = self.view.project_mut().beside.as_mut();
+        if let Some(beside) = beside.filter(|beside| beside.is(number)) {
+            beside.to_download = Some(size);
+            if beside.shown {
+                self.say_turning();
+            }
+        }
     }
 
     /// Whether opening `number` of the project in hand is an agent's.

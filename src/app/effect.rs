@@ -10,7 +10,7 @@
 //! the event loop under the anti-monolith ceiling
 //! (`app::guard_tests::mod_rs_stays_decomposed`): the vocabulary here, and
 //! `run_effects` in the `executor` child, an `impl App` block that reaches
-//! App's private state and helpers (`set_pager`, `build_pager_view_for_file`)
+//! App's private state and helpers (`set_pager`, `open_file`)
 //! via the descendant-module rule — same pattern as `actions` / `key_dispatch`.
 
 use std::path::PathBuf;
@@ -815,7 +815,7 @@ pub mod matchers {
                 | FileOp::GitRestore { .. }
                 | FileOp::LongList { .. }
                 | FileOp::FileType { .. }
-                | FileOp::OpenSpecialFile { .. }
+                | FileOp::PageFile { .. }
                 | FileOp::RefreshListing { .. }
                 | FileOp::Relist { .. }
                 | FileOp::FindGone { .. }

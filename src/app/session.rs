@@ -22,6 +22,7 @@ use crate::ui::pager::{self, PagerView};
 
 use super::App;
 use super::navigate::DraftSplit;
+use super::pager_handler::Beside;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 
 mod autosave;
@@ -273,6 +274,13 @@ impl App {
         }
         let (preview, b) = (view.right_pager.as_ref(), self.state.get_col(Side::Right));
         let shape = self.state.active_project().vsplit;
+        if let Some((shape, path)) = view.beside.as_ref().and_then(Beside::split_to_open)
+            && b.is_none()
+        {
+            let mut split = super::navigate::draft_split(shape, None, None);
+            split.0.preview_path = Some(path.to_path_buf());
+            return Some(split);
+        }
         shape.map(|shape| super::navigate::draft_split(shape, preview, b))
     }
 
@@ -419,6 +427,8 @@ impl App {
         self.state.hash_column(Side::Right, h);
         // What a save keeps of the split until `b` has opened isn't `b`.
         self.view.project().before_b.is_some().hash(h);
+        let beside = self.view.project().beside.as_ref();
+        (beside.and_then(Beside::split_to_open).map(|(_, path)| path)).hash(h);
         project.pane.agent_hud.choice.hash(h);
     }
 

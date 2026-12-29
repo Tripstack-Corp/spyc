@@ -414,6 +414,7 @@ fn a_column_b_that_never_opens_puts_back_what_was_there() {
             on.on(&z);
             on.ctrl('s');
             on.keys("|");
+            on.land();
             assert!(on.app.view.project().right_pager.is_some(), "premise");
             let shape = on.app.state.active_project().vsplit;
             try_b(on);

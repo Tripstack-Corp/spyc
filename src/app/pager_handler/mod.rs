@@ -12,14 +12,12 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::fs::file_parts::Stamp;
 use crate::pane::Pane;
 use crate::shell;
-use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager;
 use crate::ui::pager::held_keys::Held;
 
-use super::file_ops::{FileOp, PagerDest};
+use super::file_ops::PagerDest;
 use super::{App, Effect, EntryKind, PagerView, state};
 
 /// `&mut` selector for the focused-region pager — the macro companion to
@@ -50,6 +48,8 @@ macro_rules! active_pager_mut {
     }};
 }
 
+mod arriving;
+mod beside;
 mod closed;
 mod file_view;
 mod image;
@@ -62,6 +62,8 @@ mod pickers;
 mod pointer;
 mod table;
 
+pub(super) use arriving::{FileAsked, FileSeek, FoundFile, Tell, waits_for};
+pub(super) use beside::Beside;
 pub(super) use file_view::{
     FarLook, build_far_view, build_pager_view, build_pager_view_on, side_to_read_again,
 };
@@ -661,7 +663,7 @@ impl App {
     /// `^a-k` back to scroll.
     ///
     /// It opens the in-app pager, and `$PAGER` in a pty top overlay only for a
-    /// file past `MAX_PAGER_BYTES` (`plan_display_in_pane`). The in-app pager is
+    /// file past `MAX_PAGER_BYTES` (`seek_for_top_pane`). The in-app pager is
     /// more capable on every axis we care about (search, jump, syntax
     /// highlighting, range yank, markdown render, hex dump for binaries), and
     /// mounts at `Mount::TopPane`.
@@ -673,9 +675,7 @@ impl App {
             return Vec::new();
         };
         let path = row.path.clone();
-        if row.kind == EntryKind::Dir
-            || (row.kind == EntryKind::Symlink && crate::fs::target_is_dir(&path))
-        {
+        if row.kind == EntryKind::Dir {
             self.state.flash_error("D: cannot page a directory");
             return Vec::new();
         }
@@ -687,227 +687,22 @@ impl App {
                 crate::app::archive_ops::MaterializeThen::OpenPager(PagerDest::TopPane),
             );
         }
-        self.plan_display_in_pane(&path)
+        let seek = self.seek_for_top_pane(&path);
+        self.open_file(&path, seek, PagerDest::TopPane, None)
             .map(Effect::FileOp)
             .into_iter()
             .collect()
     }
 
-    /// `D` on `path`, a file on disk: the in-app pager in the focused column's
-    /// top pane, or `$PAGER` in the top overlay for a file past
-    /// `MAX_PAGER_BYTES`, or a table's own limit, since `less` streams from disk while the in-app
-    /// pager holds what it shows in memory. A special file
-    /// comes back as the off-thread read to run.
-    pub(super) fn plan_display_in_pane(&mut self, path: &Path) -> Option<FileOp> {
-        let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
-        // A char device reports length 0, so it never lands here. `$PAGER`
-        // takes a pty, which in a project out of view would wait unseen; the
-        // in-app pager shows the file's first lines there instead.
-        if !loading::has_room_for(path, file_size) && !self.state.in_background {
-            self.spawn_pager_overlay_for_path(path);
-            return None;
-        }
-        // With a vertical split open, `D`'s pager renders inside the focused
-        // column (the carve scopes `top_unit` to it), so wrap to that column's
-        // width — not the full terminal, or the markdown overflows the narrow
-        // column.
-        let (term_w, _) = self.view.term_size;
-        let wrap = self.state.active_project().vsplit.and_then(|v| {
-            super::vsplit::vsplit_column_widths(term_w, v.width_pct).map(
-                |(left_w, right_w)| match v.focus {
-                    state::Side::Left => left_w,
-                    state::Side::Right => right_w,
-                },
-            )
-        });
-        // Regular file → built + mounted inline (no thread/flicker); a special
-        // file → read off-thread so a blocking device can't freeze the input
-        // thread.
-        self.plan_pager_open(path, wrap.or(Some(term_w)), PagerDest::TopPane)
-    }
-
-    /// Load a one-shot preview of the file under the cursor into the right
-    /// column of a vertical split (`view.right_pager`, `Mount::RightPane`).
-    /// Mirrors `display_in_pane`'s dir/size checks; a directory or oversized
-    /// file leaves the right region blank (the split still opens). It is
-    /// re-rendered when the file changes on disk (`preview_ops.rs`).
-    /// The path under the cursor if it's previewable in the right split — a
-    /// readable file, **not** a directory (huge files page truncated). `None`
-    /// for a directory (or no row); the caller flashes the warning.
+    /// The path under the cursor, if the right split may preview it: not a
+    /// folder's. What a link leads to is for the read to find.
     pub(super) fn previewable_cursor_path(&self) -> Option<std::path::PathBuf> {
         let col = self.state.cur();
         let row = col.rows.get(col.cursor.index)?;
-        let path = row.path.clone();
-        let is_dir = row.kind == EntryKind::Dir
-            || (row.kind == EntryKind::Symlink && crate::fs::target_is_dir(&path));
-        (!is_dir).then_some(path)
+        (row.kind != EntryKind::Dir).then(|| row.path.clone())
     }
 
-    /// Load `path` into the right-split preview slot (`Mount::RightPane`),
-    /// wrapping markdown to the right column's width (not the full terminal,
-    /// or long lines overflow the narrow column). Caller has already checked
-    /// `previewable_cursor_path`. Returns `true` iff the file loaded and the
-    /// slot was (re)assigned; on a read/render failure `build_pager_view_for_file`
-    /// flashes the error, this leaves any existing preview untouched, and it
-    /// returns `false` — so callers can avoid announcing a file they didn't
-    /// actually show, or restoring a split that never gained content.
-    pub(super) fn load_right_preview(&mut self, path: &std::path::Path) -> bool {
-        let wrap = self.right_preview_body_width();
-        if let Some(mut view) = self.build_pager_view_for_file(path, Some(wrap)) {
-            view.mount = crate::ui::pager::Mount::RightPane;
-            view.no_history = true;
-            self.view.project_mut().right_pager = Some(view);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Build a `PagerView` from a file on disk. Handles text (with
-    /// markdown rendering / syntax highlighting / truncation banner
-    /// for big files) and binary (hex dump). Flashes a read error
-    /// and returns `None` on failure. The returned view has
-    /// `mount = Overlay` (the default); callers override for
-    /// `TopPane` / `LowerPane` mounts. Extracted from the old
-    /// inline body of `ActivateIntent::Display` so both `Enter` /
-    /// `d` (overlay) and `D` (top pane) share the same loading
-    /// path.
-    ///
-    /// A large file comes back as a view that a worker fills (`loading`).
-    ///
-    /// The heavy load+render is the pure free fn [`build_pager_view`] (no
-    /// `&mut self`), so the live-reload worker (`preview_ops`) can run it
-    /// off-thread; this method adds the `&mut self` glue — flash on error,
-    /// and the per-file scroll-position restore — that only makes sense on
-    /// the main thread.
-    pub fn build_pager_view_for_file(
-        &mut self,
-        path: &Path,
-        wrap_width: Option<u16>,
-    ) -> Option<PagerView> {
-        let open_as_rendered = self.state.active_project().config.markdown.open_as_rendered;
-        let other_side = loading::opens_on_its_other_side(path, open_as_rendered);
-        let key = PagerPositions::key(path);
-        let saved = self.view.pager_positions.get_by(&key);
-        match self.view_of_file(path, wrap_width, other_side) {
-            Ok(mut view) if view.loading.is_some() || view.table.is_some() => {
-                view.position_key = Some(key);
-                if let Some(saved) = saved {
-                    view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));
-                }
-                Some(view)
-            }
-            Ok(mut view) => {
-                // Restore the scroll position from the previous visit (if any).
-                if let Some(saved) = saved {
-                    let last = view.lines.len().saturating_sub(1);
-                    view.scroll = usize::try_from(saved).unwrap_or(usize::MAX).min(last);
-                    // Then clamp to the document END for the viewport, not just
-                    // the last line — a saved row near the bottom (e.g. from a
-                    // taller/wider column) would otherwise sit at the viewport
-                    // TOP with everything below EOF blank. Uses the last rendered
-                    // height (or a 40-row guess on the first frame). Keeps EOF
-                    // pinned to the bottom so the last page fills the view.
-                    view.clamp_scroll_auto();
-                }
-                Some(view)
-            }
-            Err(e) => {
-                self.state.flash_error(e);
-                None
-            }
-        }
-    }
-
-    /// The view of the file at `path`, at its top: read here if it is small,
-    /// else filled by a worker.
-    pub(super) fn view_of_file(
-        &mut self,
-        path: &Path,
-        wrap_width: Option<u16>,
-        other_side: bool,
-    ) -> Result<PagerView, String> {
-        let file = std::fs::metadata(path)
-            .ok()
-            .filter(std::fs::Metadata::is_file);
-        let mut view = match file {
-            Some(file) if file.len() > loading::READ_BEHIND => {
-                let mut view = self.view_loading(path, wrap_width, other_side, false);
-                view.file = Stamp::of(&file);
-                view
-            }
-            _ => {
-                let outline = self.outline_look();
-                build_pager_view_on(path, &self.view.theme, other_side, wrap_width, outline)?
-            }
-        };
-        view.tab_width = self.state.active_project().config.pager.tab_width;
-        Ok(view)
-    }
-
-    /// An `Effect::OpenImage` for `path` when it's an image spyc can decode.
-    ///
-    /// Detection is by magic bytes, not extension: a screenshot saved without a
-    /// suffix is still an image, and a `.png` holding text is not. Callers put
-    /// this ahead of their normal open so an image lands in the full-screen
-    /// overlay rather than a hex dump.
-    pub(crate) fn plan_image_open(&self, path: &Path) -> Option<Effect> {
-        if !crate::fs::ops::is_decodable_image(path) {
-            return None;
-        }
-        let (cols, rows) = self.view.term_size;
-        Some(Effect::OpenImage(crate::app::image_ops::ImageOpenOp {
-            path: path.to_path_buf(),
-            cols,
-            // Leave the footer row to the overlay's verb hints.
-            rows: rows.saturating_sub(1),
-        }))
-    }
-
-    /// Plan opening `path` in a pager at `dest`, off-loading the read of a
-    /// *non-regular* file (char/block device, …) onto the file-op worker so a
-    /// blocking read can't freeze the input thread. Returns:
-    ///
-    /// * `None` — `path` is a regular file (the common case): its view was
-    ///   installed **inline**, here. A small one is read synchronously (no
-    ///   thread spawn, no one-frame "computing" flicker, an immediate read
-    ///   error flashes), a large one behind its view (`loading`). A stat
-    ///   failure also counts as "regular" so a missing/typo'd path flashes its
-    ///   real error now rather than after a worker round-trip.
-    /// * `Some(op)` — `path` is non-regular: the caller runs `op` (a pure-side
-    ///   caller wraps it in `Effect::FileOp`; the executor-layer `gF` caller
-    ///   passes it to [`App::spawn_file_op`]). The worker reads it (sampling a
-    ///   readable device, parking on a blocking one) and the drain installs the
-    ///   result at `dest`.
-    ///
-    /// `fs::metadata` follows symlinks (a symlink to a device is non-regular),
-    /// matching `build_pager_view`'s special-file guard.
-    pub(crate) fn plan_pager_open(
-        &mut self,
-        path: &Path,
-        wrap: Option<u16>,
-        dest: PagerDest,
-    ) -> Option<FileOp> {
-        let is_regular = std::fs::metadata(path).map_or(true, |m| m.is_file());
-        if is_regular {
-            if let Some(view) = self.build_pager_view_for_file(path, wrap) {
-                self.install_pager_at_dest(view, dest);
-            }
-            return None;
-        }
-        Some(FileOp::OpenSpecialFile {
-            path: path.to_path_buf(),
-            theme: self.view.theme.clone(),
-            open_as_rendered: self.state.active_project().config.markdown.open_as_rendered,
-            wrap,
-            dest,
-        })
-    }
-
-    /// Install an already-built `view` at `dest`. Shared by the inline regular
-    /// path ([`Self::plan_pager_open`]) and the off-thread special-file drain
-    /// ([`Self::apply_file_outcomes`]), so the mount + scroll handling can't
-    /// drift between them.
+    /// Install an already-built `view` at `dest`.
     pub(crate) fn install_pager_at_dest(&mut self, mut view: PagerView, dest: PagerDest) {
         match dest {
             PagerDest::Overlay { scroll } => {
@@ -925,6 +720,22 @@ impl App {
                 view.no_history = true;
                 self.install_top_pager(view);
             }
+            PagerDest::Back {
+                scroll,
+                mount,
+                pane_scroll,
+            } => {
+                // Where the reader was when the editor started, rather than
+                // the place kept for the file.
+                view.open_at(scroll);
+                view.mount = mount;
+                view.pane_scroll = pane_scroll;
+                if pane_scroll {
+                    self.restore_scroll_pager_view(view);
+                } else {
+                    self.set_pager(view);
+                }
+            }
         }
     }
 }
@@ -932,7 +743,7 @@ impl App {
 impl App {
     /// Pre-v1.5 `D` behaviour: spawn `\$PAGER` as a top overlay pty.
     /// Now used only as the huge-file fallback path from
-    /// `plan_display_in_pane` — files past `MAX_PAGER_BYTES` benefit from
+    /// `seek_for_top_pane` — files past `MAX_PAGER_BYTES` benefit from
     /// `less`'s stream-from-disk over our in-memory pager.
     pub fn spawn_pager_overlay_for_path(&mut self, path: &Path) {
         let argv = shell::resolve_pager();

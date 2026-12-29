@@ -7,6 +7,7 @@ use anyhow::{Context as _, Result, bail};
 
 use super::{ProjectFound, ProjectSeek};
 use crate::app::navigate::{FarFile, FarPlace, FarSeek};
+use crate::app::pager_handler::{FileSeek, FoundFile};
 use crate::pane::pathref::PathRef;
 use crate::spyc_debug;
 
@@ -33,6 +34,8 @@ pub(in crate::app) enum Seek {
     Printed(Vec<String>, Bases),
     /// It is on another host: a tab there printed it, or it was typed as one.
     Far(Box<FarSeek>),
+    /// It is a file, to be read for a view.
+    File(Box<FileSeek>),
     /// It is to be a project: `Space n`, and a closed one in `Space j`.
     Project(ProjectSeek),
 }
@@ -68,6 +71,7 @@ pub(super) enum Place {
     NotAFolder,
     /// A file on another host.
     Far(Box<FarFile>),
+    File(Box<FoundFile>),
     Project(Box<ProjectFound>),
 }
 
@@ -165,6 +169,10 @@ impl Seek {
             Self::Far(seek) => match seek.follow()? {
                 FarPlace::Here { at, bases, passed } => bases.showing(at, passed),
                 FarPlace::There(file) => Ok(Place::Far(file)),
+            },
+            Self::File(seek) => match seek.read(path) {
+                Ok(found) => Ok(Place::File(Box::new(found))),
+                Err(why) => bail!(why),
             },
             Self::Project(seek) => Ok(Place::Project(Box::new(seek.find(path)?))),
         }
