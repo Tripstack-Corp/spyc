@@ -37,7 +37,11 @@ impl App {
                 }
             }
             // A mouse event comes only while `[mouse] capture` is on.
-            Event::Paste(_) | Event::Mouse(_) => self.act_on(ev, now, ctx, run)?,
+            // A click and the wheel move the cursor, which the context file names.
+            Event::Paste(_) | Event::Mouse(_) => {
+                self.view.project_mut().context_dirty = true;
+                self.act_on(ev, now, ctx, run)?;
+            }
             Event::Resize(cols, rows) => {
                 ctx.draw.mark(2);
                 self.follow_window(Some((cols, rows)));
