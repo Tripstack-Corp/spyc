@@ -658,14 +658,21 @@ Extended attributes, ACLs and macOS resource forks don't, and the file belongs t
 restores it. A link comes back as a link. A folder that has the graveyard itself in it, such
 as `~/.local`, is not removed.
 
-A restore brings all of a file or a folder back, or none of it. One that fails, as on a
-full disk, or is cut short, as when the terminal closes, leaves nothing, and the entry stays
-in the graveyard. spyc unpacks it in a hidden `.spyc-copy-` folder, as with
-[`c`](#file-operations). When spyc ends it waits a second at most for that folder to go, so
-a large one may stay until the next restore, `c` or `p` there.
+Where nothing of its name is, a restore brings all of a file or a folder back, or none of it.
+One that fails, as on a full disk, or is cut short, as when the terminal closes, leaves
+nothing, and the entry stays in the graveyard. spyc unpacks it in a hidden `.spyc-copy-`
+folder, as with [`c`](#file-operations). When spyc ends it waits a second at most for that
+folder to go, so a large one may stay until the next restore, `c` or `p` there.
 
 If a folder of the same name is there, it takes what it hasn't got. But if a file is in
-both, nothing is restored.
+both, nothing is restored, unless the two are the same: bytes, permissions and time. Then the
+one that is there stays.
+
+Into such a folder the parts go one by one. One that can't go in takes the others out again.
+But if spyc ends in the middle, those that are in stay. The entry is still in the graveyard,
+so the next `:undo` brings the rest. If you changed one of them meanwhile, that is a file in
+both: spyc names it, and `p` restores the entry somewhere else. A quit asks first while an
+`:undo` runs.
 
 ## Marks
 

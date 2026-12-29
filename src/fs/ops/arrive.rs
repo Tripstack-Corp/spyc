@@ -3,7 +3,8 @@
 //! ([`super::apart`]) and moved in from there, never over what another program put
 //! at the name meanwhile.
 
-use super::apart::{Apart, There, UntilEnding, is_beside_a_file, reached};
+use super::again::is_restored;
+use super::apart::{Apart,There, UntilEnding, is_beside_a_file, reached};
 #[cfg(any(not(target_os = "macos"), test))]
 use super::{Copies, copy_tree_by, remove_tree};
 use super::{atomic, kept};
@@ -37,7 +38,8 @@ pub fn new_file<T>(
 
 /// Unpack the tarball `from`, of a file or a folder `name`, into `dest`. A folder
 /// that is there already takes what it hasn't got; anything else there refuses all
-/// of it. One that fails leaves nothing.
+/// of it. One that fails leaves nothing. One whose process ends while the parts go into
+/// such a folder leaves those that are in, and the next one brings the others.
 pub fn unpack_new(from: impl io::Read, name: &str, dest: &Path) -> io::Result<()> {
     let at = dest.join(name);
     let there = fs::symlink_metadata(&at).is_ok_and(|there| there.is_dir());
@@ -49,9 +51,20 @@ pub fn unpack_new(from: impl io::Read, name: &str, dest: &Path) -> io::Result<()
     let mut apart = Apart::default();
     // In the folder it joins, which may be on another disk than `dest`, or be the
     // only one of the two that takes a new file.
-    let tree = apart.for_a_tree(if there { &at } else { dest }, &elsewhere)?;
+    let mut refused = None;
+    let tree = match apart.for_a_tree(if there { &at } else { dest }, &elsewhere) {
+        // An earlier restore may have brought all of it and closed the folder again.
+        Err(e) if there && e.kind() == io::ErrorKind::PermissionDenied => {
+            refused = Some(e);
+            apart.for_a_tree(dest, &elsewhere)?
+        }
+        tree => tree?,
+    };
     unpack(from, name, &tree)?;
-    let joined = move_all_in(&tree, dest)?;
+    let joined = move_all_in(&tree, dest).map_err(|e| match refused {
+        Some(refused) if e.kind() == refused.kind() => refused,
+        _ => e,
+    })?;
     drop(apart);
     // Last, the innermost first: one may be read-only. A folder of another user's
     // that this one may write to keeps its own.
@@ -161,7 +174,8 @@ fn went_along(at: &Path) -> bool {
 }
 
 /// Each move that brings what `from` holds into the folder `to`, and each folder
-/// that is in both, outermost first. An error when something else is.
+/// that is in both, outermost first. What an earlier restore brought before it was cut
+/// short needs none (#2701). An error when something else is in both.
 fn what_goes_where(
     from: &Path,
     to: &Path,
@@ -176,6 +190,9 @@ fn what_goes_where(
         let to = to.join(from.file_name().expect("it was listed"));
         let is_folder = |at: &Path| fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
         if !is_folder(&from) || !is_folder(&to) {
+            if is_restored(&from, &to) {
+                continue;
+            }
             nothing_at(&to)?;
             moves.push((from, to));
             continue;
