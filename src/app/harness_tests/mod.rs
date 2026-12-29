@@ -690,6 +690,7 @@ mod remote_hosts;
 mod remote_tab;
 mod restart_resume;
 mod restore_prompts;
+mod row_clicks;
 mod saved_in_time;
 mod script_work;
 mod second_commander;
