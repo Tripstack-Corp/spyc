@@ -1,0 +1,180 @@
+//! #2743: a session restored in part, and again by a second `spyc -r` while
+//! the first one's start of a tab is still to do anything. The tab was saved
+//! as its start waited for `spyc-jar`, so the record names no jar of it: only
+//! the first restore knows that it has the tab.
+
+use super::super::dead_owner::restore_noted;
+use super::super::two_restores::{fifos, session_file};
+use super::chk_not_begun::{end_all, gated, marks, r_with, record, shown, waiting_with};
+use super::chk_not_begun_2::with_a_project_away;
+use super::*;
+
+/// The points the first restore is held at: its start about to look whether
+/// the tab's program has ended, marked nowhere; that start marked, its jar not
+/// started; and its own session saved, the first one's record still whole.
+const LOOKS: &str = "start.looks";
+const MARKED: &str = "jar-marked";
+const SAVED: &str = "restore.saved";
+
+/// A session whose spyc was killed as its one tab's start waited, and a
+/// project of it whose directory is away: the session's name and the tab's id.
+fn left_waiting(world: &World) -> (String, String) {
+    let home = home_running(world, STUBBORN, true);
+    let (mut a, _, name) = waiting_with(world, &home, 1, &[], gated);
+    crash(&mut a);
+    with_a_project_away(world, &name);
+    let tab = &record(world, &name)["projects"][0]["tabs"][0];
+    assert!(tab["jar_socket"].is_null(), "premise: no jar named: {tab}");
+    let id = tab["pane_id"].as_str().unwrap().to_string();
+    shown(world, &name, "its spyc killed as the start waited");
+    (name, id)
+}
+
+/// The first `spyc -r`, which restores what it can of session `name` and is
+/// held at each of `points`; with the directory of their FIFOs.
+fn first_restore(world: &World, name: &str, points: &[&str]) -> (Spyc, PathBuf) {
+    let pauses = fifos(world, "px", points);
+    let vars = [
+        ("SPYC_PAUSE", &*points.join(",")),
+        ("SPYC_PAUSE_DIR", pauses.to_str().unwrap()),
+    ];
+    let x = r_with(world, "hx", &vars);
+    let (status, number) = judged_row(&x, name);
+    println!("first row {status}");
+    x.type_keys(&[number]);
+    (x, pauses)
+}
+
+/// A second `spyc -r` that restores session `name` with every directory back;
+/// what it noted of that.
+fn second_restore(world: &World, name: &str) -> (Spyc, String) {
+    std::fs::create_dir(world.root.join("away")).unwrap();
+    let y = r_with(world, "hy", &[("SPYC_PAUSE", "none-such")]);
+    let (status, number) = judged_row(&y, name);
+    println!("second row {status}");
+    y.type_keys(&[number]);
+    let said = restore_noted(world, &y);
+    // Long enough for a start of its own to run.
+    std::thread::sleep(Duration::from_secs(4));
+    shown(world, name, "restored by the second");
+    println!("second: {said}\n{}", y.tail());
+    (y, said)
+}
+
+/// The file and record of the session spyc `r` saves.
+fn saved_by(world: &World, r: &Spyc) -> serde_json::Value {
+    let dir = world.state().join("spyc/sessions");
+    (std::fs::read_dir(dir).unwrap().flatten())
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .find(|saved| saved["pid"] == r.pid())
+        .unwrap_or_else(|| panic!("no session of {}", r.pid()))
+}
+
+/// Whether session `saved` has a tab by the id `tab`.
+fn has(saved: &serde_json::Value, tab: &str) -> bool {
+    (saved["projects"].as_array().unwrap().iter())
+        .flat_map(|p| p["tabs"].as_array().unwrap())
+        .any(|t| t["pane_id"] == tab)
+}
+
+/// The first restore stands before its start says anything, its own session
+/// saved. The second takes what the first left, and not the tab: its program
+/// starts once.
+#[test]
+fn a_tab_one_restore_is_about_to_start_isnt_started_by_the_next() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("none-such");
+    let (name, tab) = left_waiting(&world);
+    let (x, pauses) = first_restore(&world, &name, &[LOOKS]);
+    let looks = hold(&pauses.join(LOOKS), "the first restore's start stands");
+    restore_noted(&world, &x);
+    assert!(
+        has(&saved_by(&world, &x), &tab),
+        "premise: the first has it"
+    );
+    let (y, said) = second_restore(&world, &name);
+    let by_second = world.starts().len();
+    let seconds = has(&saved_by(&world, &y), &tab);
+    drop(looks);
+    eventually(
+        "the first restore's start goes on",
+        || world.starts().len() > by_second,
+        || x.tail(),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    let all = (by_second, world.starts().len());
+    end_all(&world);
+    assert_eq!(all, (0, 1), "(by the second, in all): {said}");
+    assert!(!seconds, "the second has the tab too: {said}");
+}
+
+/// The mirror: the first restore's start is marked as the second reads the
+/// session. The second opens no tab it could only close, and leaves the mark:
+/// the first killed there, a restore of its session starts the tab, once.
+#[test]
+fn a_tab_one_restore_has_marked_isnt_opened_by_the_next() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("none-such");
+    let (name, tab) = left_waiting(&world);
+    let (mut x, pauses) = first_restore(&world, &name, &[MARKED]);
+    let marked = hold(&pauses.join(MARKED), "the first restore's start is marked");
+    restore_noted(&world, &x);
+    let firsts = saved_by(&world, &x);
+    assert!(has(&firsts, &tab), "premise: the first has it: {firsts}");
+    let (y, said) = second_restore(&world, &name);
+    let seconds = has(&saved_by(&world, &y), &tab);
+    let left = marks(&world);
+    crash(&mut x);
+    drop(marked);
+    let (z, status, number) = spyc_r_row_in(&world, firsts["name"].as_str().unwrap(), "hz");
+    println!("the first one's session: {status}");
+    z.type_keys(&[number]);
+    restore_noted(&world, &z);
+    std::thread::sleep(Duration::from_secs(4));
+    shown(&world, &name, "the first killed, its session restored");
+    let all = world.starts().len();
+    end_all(&world);
+    assert!(!seconds, "the second has a tab it can't start: {said}");
+    assert!(left.iter().any(|(_, m)| m.contains(&tab)), "{left:?}");
+    assert_eq!(all, 1, "{}", z.tail());
+}
+
+/// The first restore can't write what it took out of the record, which goes on
+/// naming the tab: it keeps its claim, and the second restores only a copy,
+/// which starts no tab's program.
+#[test]
+fn a_restore_that_cant_say_what_it_took_keeps_its_claim() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _turn = Turn::take();
+    let world = world_pausing_at("none-such");
+    let (name, tab) = left_waiting(&world);
+    let (x, pauses) = first_restore(&world, &name, &[LOOKS, SAVED]);
+    let saved = hold(&pauses.join(SAVED), "the first has saved its own session");
+    let looks = hold(&pauses.join(LOOKS), "the first restore's start stands");
+    let dir = session_file(&world, &name).parent().unwrap().to_path_buf();
+    let mode = |mode| {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o500);
+    drop(saved);
+    restore_noted(&world, &x);
+    mode(0o700);
+    assert!(
+        has(&record(&world, &name), &tab),
+        "premise: it names the tab"
+    );
+    let (_y, said) = second_restore(&world, &name);
+    let by_second = world.starts().len();
+    drop(looks);
+    eventually(
+        "the first restore's start goes on",
+        || world.starts().len() > by_second,
+        || x.tail(),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    let all = (by_second, world.starts().len());
+    end_all(&world);
+    assert_eq!(all, (0, 1), "(by the second, in all): {said}");
+    assert!(said.contains("a copy"), "{said}");
+}
