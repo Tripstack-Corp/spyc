@@ -375,6 +375,11 @@ impl ForegroundExec {
     }
 }
 
+/// What to say when `program` didn't start in `folder`, for `e`.
+pub(super) fn not_started(program: &str, _folder: &std::path::Path, e: &anyhow::Error) -> String {
+    format!("{program}: {e:#}")
+}
+
 /// Where a foreground child starts, and what it adds to spyc's environment.
 pub(super) struct ChildPlace<'a> {
     /// `None`: where spyc is.
@@ -1110,6 +1115,20 @@ mod foreground_path_tests {
         );
         assert_eq!(cmd.get_program(), want.as_os_str());
         assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["arg"]);
+    }
+
+    /// The system says the same of a program that isn't there and of a folder that isn't: a
+    /// script's shell may open in one that has gone since the script started.
+    #[test]
+    fn a_program_whose_folder_has_gone_doesnt_say_that_it_is_missing_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gone = tmp.path().join("gone");
+        for (folder, named) in [(gone.as_path(), true), (tmp.path(), false)] {
+            let e = anyhow::Error::from(std::io::Error::from_raw_os_error(2));
+            let said = super::not_started("/bin/sh", folder, &e);
+            assert!(said.starts_with("/bin/sh"), "{said}");
+            assert_eq!(said.contains("gone"), named, "{said}");
+        }
     }
 
     /// The name the program was asked by stays its `argv[0]`: a program that
