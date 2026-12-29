@@ -1,0 +1,357 @@
+//! What must hold of a column on another host however it is worked (#2182): no
+//! key and no command changes a file there or the file here of the same name,
+//! and what it began on the host ends with it.
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt as _;
+
+use strum::IntoEnumIterator as _;
+
+use super::column::{Column, with_column};
+use super::*;
+use crate::app::command_table::COMMAND_TABLE;
+use crate::remote::far_path;
+
+/// Each path under `dir`, with what a write would change of it.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, (u32, i64, i64, Vec<u8>)> {
+    let mut found = BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let at = path.symlink_metadata().unwrap();
+            let held = if at.is_file() {
+                std::fs::read(&path).unwrap()
+            } else {
+                Vec::new()
+            };
+            if at.is_dir() {
+                dirs.push(path.clone());
+            }
+            found.insert(path, (at.mode(), at.mtime(), at.mtime_nsec(), held));
+        }
+    }
+    found
+}
+
+/// Give the folder here files of the same names as the host's.
+fn same_names_here(on: &Column) {
+    std::fs::write(on.here.join("a.rs"), "here\n").unwrap();
+    std::fs::create_dir(on.here.join("sub")).unwrap();
+    std::fs::write(on.here.join("sub/inner.txt"), "here\n").unwrap();
+}
+
+/// Put the user back in the host's `srv`, on `a.rs`, with one column.
+fn back_there(on: &mut Column) {
+    on.keys("\u{1b}\u{1b}");
+    on.app.clear_pager();
+    if on.app.state.active_project().right.is_some() {
+        on.app.apply(&Action::CloseSecondCommander).unwrap();
+    }
+    on.app.set_pane_focus(false);
+    if on.title() != on.named("srv") {
+        on.far();
+    }
+    on.on("a.rs");
+}
+
+/// Whether `effect` reaches files or programs of this machine by the list.
+fn acts_here(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Graveyard(_)
+            | Effect::Inventory(_)
+            | Effect::ForegroundExec { .. }
+            | Effect::Worktree(_)
+            | Effect::Archive(_)
+            | Effect::CopyToClipboard { .. }
+    )
+}
+
+#[test]
+fn no_key_of_the_list_changes_a_file_there_or_here() {
+    with_column("fk-keys", |on| {
+        same_names_here(on);
+        let was = (tree(&on.srv), tree(&on.here));
+        on.far();
+        for action in Action::iter() {
+            if matches!(action, Action::Quit | Action::Detach) {
+                continue;
+            }
+            back_there(on);
+            let effects = on.app.apply(&action).unwrap();
+            assert!(!effects.iter().any(acts_here), "{action:?}: {effects:?}");
+            on.run(effects);
+            on.app.land_open_folders();
+            // What it asks is answered with a name that is in both folders.
+            if matches!(on.app.state.mode, Mode::Prompting(_)) {
+                on.go("a.rs\n");
+            }
+            assert!(
+                (tree(&on.srv), tree(&on.here)) == was,
+                "{action:?} changed a file"
+            );
+        }
+        assert!(on.app.state.inventory.items().next().is_none());
+        assert!(on.app.runtime.project().pane_tabs.is_none(), "a tab opened");
+    });
+}
+
+#[test]
+fn no_command_changes_a_file_there_or_here() {
+    with_column("fk-commands", |on| {
+        same_names_here(on);
+        let was = (tree(&on.srv), tree(&on.here));
+        on.far();
+        // These leave spyc, or are of its own set-up.
+        let others = [
+            "attach", "detach", "hooks", "lua", "name", "q", "quit", "remote", "skill", "upgrade",
+        ];
+        for spec in COMMAND_TABLE {
+            if others.contains(&spec.name) {
+                continue;
+            }
+            for args in ["", " .", " a.rs", " sub", " +x"] {
+                back_there(on);
+                let line = format!("{}{args}", spec.name);
+                let effects = on.app.dispatch_command(&line);
+                assert!(!effects.iter().any(acts_here), ":{line}: {effects:?}");
+                on.run(effects);
+                on.app.land_open_folders();
+                assert!(
+                    (tree(&on.srv), tree(&on.here)) == was,
+                    ":{line} changed a file"
+                );
+            }
+        }
+        assert!(on.app.runtime.project().pane_tabs.is_none(), "a tab opened");
+        assert_eq!(on.app.state.open_projects().count(), 1, "a project opened");
+    });
+}
+
+/// A line that names no command is said to be that, as it is here.
+#[test]
+fn a_line_that_is_no_command_isnt_refused_as_one() {
+    with_column("fk-unknown", |on| {
+        on.far();
+        on.go(":\n");
+        assert_eq!(on.said(), "", "an empty line does nothing");
+        on.go(":nosuch thing\n");
+        assert!(on.said().contains("unknown"), "{}", on.said());
+    });
+}
+
+/// With `a` there and `b` here on files of the same names, a removal in `b` is
+/// of the file here, and `a` refuses its own. A save keeps a folder here for
+/// both, and a restore goes there without asking the host.
+#[test]
+fn two_columns_with_the_same_names_are_told_apart() {
+    with_column("fk-two", |on| {
+        same_names_here(on);
+        let there = tree(&on.srv);
+        on.far();
+        let effects = on.app.apply(&Action::OpenSecondCommander).unwrap();
+        on.run(effects);
+        on.app.land_open_folders();
+        let to = format!(":cd {}\n", on.here.display());
+        on.go(&to);
+        assert_eq!(on.app.focused_side(), crate::app::state::Side::Right);
+        assert_eq!(on.app.state.cur().listing.dir, on.here, "{}", on.said());
+
+        on.app.vsplit_focus(crate::app::state::Side::Left);
+        assert_eq!(on.title(), on.named("srv"));
+        on.on("a.rs");
+        on.go("dd");
+        assert!(on.said().contains("fk-two:"), "{}", on.said());
+        on.go("y");
+        assert!(on.here.join("a.rs").exists(), "`a` removed `b`'s file");
+
+        on.app.vsplit_focus(crate::app::state::Side::Right);
+        on.on("a.rs");
+        on.go("dd");
+        assert!(
+            matches!(on.app.state.mode, Mode::Prompting(_)),
+            "{}",
+            on.said()
+        );
+        on.go("y");
+        let gone = on.here.join("a.rs");
+        eventually("the file here to go", || !gone.exists());
+        assert!(tree(&on.srv) == there, "`b` changed a file there");
+
+        // The other way about: `b` there, `a` here.
+        on.far();
+        on.app.vsplit_focus(crate::app::state::Side::Left);
+        on.go(&to);
+        let project = on.app.closed_snapshot(on.app.state.active).project;
+        assert_eq!(project.left_cwd.as_deref(), Some(on.here.as_path()));
+        let split = project.vsplit.expect("two columns are saved");
+        assert_eq!(split.right_cwd.as_deref(), Some(on.here.as_path()));
+
+        let mut manifest = on.app.build_manifest();
+        left_by_a_gone_spyc(&mut manifest);
+        crate::remote::ssh::hosts().end(on.scene.name);
+        let mut next = on.scene.app();
+        next.restore_session(&manifest);
+        next.land_open_folders();
+        for side in next.state.active_sides() {
+            assert_eq!(next.state.col(side).listing.dir, on.here, "{side:?}");
+        }
+        assert!(
+            crate::remote::ssh::hosts()
+                .connected(on.scene.name)
+                .is_none(),
+            "a restore connected the host"
+        );
+    });
+}
+
+/// The `ssh`s this process runs for `scene`.
+fn sshs(scene: &Scene) -> usize {
+    let mine = std::process::id().to_string();
+    let of_it = scene.dir.path().display().to_string();
+    let out = std::process::Command::new("pgrep")
+        .args(["-P", &mine, "-f", &of_it])
+        .fork_output()
+        .expect("pgrep runs");
+    String::from_utf8_lossy(&out.stdout).lines().count()
+}
+
+/// A column closed while its host lists a folder ends that `ssh`.
+#[test]
+fn a_closed_column_ends_what_it_asked_the_host() {
+    with_column("fk-closed", |on| {
+        let effects = on.app.apply(&Action::OpenSecondCommander).unwrap();
+        on.run(effects);
+        on.app.land_open_folders();
+        on.far();
+        let before = sshs(on.scene);
+        let held = on.scene.ssh.hold_far("id", "");
+        on.on("sub/");
+        on.keys("\n");
+        held.wait_began(|| on.scene.ssh.said());
+        assert_eq!(sshs(on.scene), before + 1, "premise: an ssh asks");
+        on.app.apply(&Action::CloseSecondCommander).unwrap();
+        assert!(on.app.state.active_project().right.is_none());
+        eventually("the closed column's ssh to end", || {
+            sshs(on.scene) == before
+        });
+        on.app.land_open_folders();
+        assert_eq!(on.app.state.cur().listing.dir, on.here);
+    });
+}
+
+/// A host that stands still in the middle: the key is done at once, the list
+/// stays and `Esc` gives up. Back again, it lists.
+#[test]
+fn a_host_that_stands_still_and_comes_back() {
+    let Some(mut scene) = Scene::new("fk-stall") else {
+        return;
+    };
+    scene.keepalive = 60;
+    scene.run(|scene| {
+        let mut on = Column::new(scene);
+        on.far();
+        let stall = scene.ssh.stall_link();
+        on.on("sub/");
+        on.keys("\n");
+        assert!(on.app.state.a_folder_is_opening(), "{}", on.said());
+        assert_eq!(on.title(), on.named("srv"));
+        on.keys("\u{1b}");
+        assert!(on.said().starts_with("gave up opening"), "{}", on.said());
+        on.go(&format!(":cd {}\n", on.here.display()));
+        assert_eq!(on.app.state.cur().listing.dir, on.here, "{}", on.said());
+        drop(stall);
+        on.far();
+        on.on("sub/");
+        on.go("\n");
+        assert_eq!(on.rows(), ["inner.txt"], "{}", on.said());
+    });
+}
+
+/// `Enter` on a file whose name can't be asked about says that, not that it is
+/// no folder.
+#[test]
+fn a_file_with_an_odd_name_is_said_to_have_one() {
+    with_column("fk-odd", |on| {
+        std::fs::write(on.srv.join("a\nb"), "x").unwrap();
+        on.far();
+        let odd = (on.rows().into_iter())
+            .find(|row| row.contains("u{a}") || row.contains("\\n"))
+            .expect("its row");
+        on.on(&odd);
+        on.go("\n");
+        assert!(on.said().contains("doesn't show"), "{}", on.said());
+        assert_eq!(on.title(), on.named("srv"));
+    });
+}
+
+/// Where a script or an agent went is said as the host's path.
+#[test]
+fn where_a_script_went_is_said_as_the_hosts_path() {
+    with_column("fk-said", |on| {
+        on.far();
+        on.app.navigate("sub", "lua: navigate failed");
+        on.app.land_open_folders();
+        assert_eq!(on.title(), on.named("srv/sub"), "{}", on.said());
+        assert!(on.said().contains(&on.named("srv/sub")), "{}", on.said());
+    });
+}
+
+/// `W d` counts a column that is on a host as in the last folder here, which
+/// its process, its save and its way back go by.
+#[test]
+fn a_worktree_a_far_column_was_last_in_isnt_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let tree = std::fs::canonicalize(tmp.path()).unwrap().join("wt");
+        let sub = tree.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut app = App::test_app(tree);
+        app.open_second_commander_at(&sub);
+        app.vsplit_focus(crate::app::state::Side::Left);
+        let project = app.state.active_project_mut();
+        project.left.git.info = Some("main".to_string());
+        let right = project.right.as_mut().unwrap();
+        right.listing.dir = far_path::held("box", Path::new("/srv")).unwrap();
+        right.last_local = Some(sub);
+        app.apply(&Action::WorktreeDelete).unwrap();
+        assert!(
+            matches!(app.state.mode, Mode::Normal),
+            "it asks to remove it"
+        );
+    });
+}
+
+/// Screens of two columns, one there and one here, at 80 and 200 columns: the
+/// top line is of the one with the keys, and names the host only for the one
+/// that is there.
+#[test]
+fn the_screen_says_which_of_two_columns_is_there() {
+    with_column("buildbox", |on| {
+        same_names_here(on);
+        on.far();
+        let effects = on.app.apply(&Action::OpenSecondCommander).unwrap();
+        on.run(effects);
+        on.app.land_open_folders();
+        on.go(&format!(":cd {}\n", on.here.display()));
+        for (side, there) in [
+            (crate::app::state::Side::Left, true),
+            (crate::app::state::Side::Right, false),
+        ] {
+            on.app.vsplit_focus(side);
+            for width in [80, 200] {
+                on.app.state.flash = None;
+                let buf = super::super::projects_attention::draw(&mut on.app, width);
+                let row = |y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>();
+                println!("--- the keys in {side:?}, {width} wide");
+                for y in 0..buf.area.height {
+                    println!("{}", row(y).trim_end());
+                }
+                let top = row(0);
+                assert_eq!(top.contains("buildbox:/"), there, "{top}");
+                assert_eq!(top.contains("read only"), there, "{top}");
+            }
+        }
+    });
+}
