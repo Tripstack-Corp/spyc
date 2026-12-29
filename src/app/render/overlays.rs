@@ -247,7 +247,7 @@ impl App {
             layout::Rect,
             style::{Modifier, Style},
             text::Span,
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Some(menu) = self.view.harpoon_menu.as_ref() else {
             return;
@@ -271,7 +271,7 @@ impl App {
             width,
             height,
         };
-        frame.render_widget(Clear, rect);
+        clear_box(frame, rect);
 
         let title = format!(
             " harpoon — {} ",
@@ -333,7 +333,7 @@ impl App {
             layout::Rect,
             style::{Color, Modifier, Style},
             text::{Line, Span},
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Some(g) = self.view.image_gallery.as_ref() else {
             return;
@@ -363,7 +363,7 @@ impl App {
             width,
             height,
         };
-        frame.render_widget(Clear, rect);
+        clear_box(frame, rect);
 
         let title = if pending.is_empty() {
             format!(" agent images — {} received ", g.received.len())
@@ -490,7 +490,7 @@ impl App {
             layout::Rect,
             style::{Modifier, Style},
             text::{Line, Span},
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Mode::Prompting(prompt) = &self.state.mode else {
             return;
@@ -541,7 +541,7 @@ impl App {
             width,
             height,
         };
-        frame.render_widget(Clear, rect);
+        clear_box(frame, rect);
 
         let block = Block::default()
             .borders(Borders::ALL)
@@ -623,7 +623,7 @@ impl App {
         use ratatui::{
             style::{Modifier, Style},
             text::{Line, Span},
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Some(hint) = self.view.chord_hint.as_ref() else {
             return;
@@ -639,7 +639,7 @@ impl App {
             .add_modifier(Modifier::BOLD);
         let label_style = Style::default().fg(self.view.theme.status_path);
 
-        frame.render_widget(Clear, layout.rect);
+        clear_box(frame, layout.rect);
         let title = layout.border.parts.iter().map(|it| match it.part {
             Part::Key => Span::styled(it.text.as_str(), key_style),
             Part::Plain | Part::Dim => Span::raw(it.text.as_str()),
@@ -700,6 +700,22 @@ impl App {
             lines.push(Line::from(spans));
         }
         frame.render_widget(Paragraph::new(lines), inner);
+    }
+}
+
+/// Clear the cells of a box about to be drawn at `rect`. A wide character that
+/// reaches into them from the left goes too, as a terminal would draw it over
+/// the box's edge.
+fn clear_box(frame: &mut Frame, rect: ratatui::layout::Rect) {
+    frame.render_widget(ratatui::widgets::Clear, rect);
+    let Some(x) = rect.x.checked_sub(1) else {
+        return;
+    };
+    for y in rect.top()..rect.bottom() {
+        let cell = frame.buffer_mut().cell_mut((x, y));
+        if let Some(cell) = cell.filter(|cell| crate::ui::display_width(cell.symbol()) > 1) {
+            cell.set_symbol(" ");
+        }
     }
 }
 
