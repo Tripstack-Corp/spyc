@@ -150,3 +150,61 @@ fn a_tab_opened_once_spycs_copy_of_spyc_jar_has_gone_starts() {
     assert!(!noted(&ran).is_empty(), "the tab didn't start");
     a.crash();
 }
+
+/// The way a tab shows that its start failed: `says` in it, and nothing run.
+fn says_and_runs_nothing(a: &Spyc, dirs: &Dirs, says: &[&str]) {
+    let shows =
+        |what: &str| squeezed(&String::from_utf8_lossy(&a.seen.lock().unwrap())).contains(what);
+    a.eventually(
+        "the tab says that it didn't start, why and what to do",
+        || shows("[notstarted]") && says.iter().all(|what| shows(what)),
+    );
+    assert!(noted(&dirs.pidfile).is_empty(), "a program ran");
+}
+
+/// A disk with no room, here a limit of 0 bytes on what spyc and its children
+/// write to any file: spyc's own log can't be written either, and the tab
+/// still hears that it has no jar.
+#[test]
+fn with_no_room_on_disk_a_tab_says_why() {
+    let dirs = dirs();
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let full = bin.path().join("spyc");
+    let script = format!(
+        "#!/bin/sh\ntrap '' XFSZ\nulimit -f 0\nexec '{}' \"$@\"\n",
+        env!("CARGO_BIN_EXE_spyc")
+    );
+    write_program(&full, &script).unwrap();
+    let mut left = Leftovers(Vec::new());
+    let a = Spyc::start_from(&full, &dirs, &[]);
+    left.0.push(a.pid());
+    says_and_runs_nothing(&a, &dirs, &["Filetoolarge", "Freesome"]);
+    a.crash();
+}
+
+/// Where no token can be kept, the tab says what to do, not only what failed.
+#[test]
+fn with_no_token_to_be_kept_a_tab_says_what_to_do_and_starts_once_mended() {
+    // Root writes in any directory.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let dirs = dirs();
+    let spycs = dirs.state.join("spyc");
+    let tokens = spycs.join("jar-tokens");
+    std::fs::create_dir_all(&tokens).unwrap();
+    set_mode(&spycs, 0o700);
+    set_mode(&tokens, 0o500);
+    let mut left = Leftovers(Vec::new());
+    let a = Spyc::start(&dirs, &[]);
+    left.0.push(a.pid());
+    says_and_runs_nothing(&a, &dirs, &["Permissiondenied", "set$XDG_STATE_HOME"]);
+    set_mode(&tokens, 0o700);
+    a.type_keys(b"\x01R");
+    a.eventually("^a R starts the tab's program", || {
+        !noted(&dirs.pidfile).is_empty()
+    });
+    left.0.extend(noted(&dirs.pidfile));
+    assert_eq!(noted(&dirs.pidfile).len(), 1, "it ran twice");
+    a.crash();
+}
