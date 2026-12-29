@@ -177,3 +177,42 @@ fn a_script_ends_at_a_pattern_that_isnt_valid_in_a_folder_it_opened() {
         assert!(!is_executable(on, "sub/inner.txt"), "{:?}", on.said());
     });
 }
+
+/// Where the program that `mine` starts runs, the user having gone to `other` since. As the
+/// executor has it: `None` is the folder the column is in by then.
+fn shells_folder(init: &str, check: impl FnOnce(&Loop, Option<PathBuf>)) {
+    with_script(init, |on| {
+        on.keys(":mine\n");
+        let other = on.other();
+        on.app.state.chdir(&other).unwrap();
+        let mut asked = Vec::new();
+        crate::patience::until("the script", Duration::from_millis(1), || {
+            asked.extend(on.app.handle_lua_done().1);
+            on.app.runtime.lua_inflight.is_none()
+        });
+        let shell = asked.into_iter().find_map(|effect| match effect {
+            Effect::ForegroundExec { cwd, .. } => Some(cwd),
+            _ => None,
+        });
+        check(on, shell.expect("a shell"));
+    });
+}
+
+#[test]
+fn a_scripts_shell_opens_where_the_script_started() {
+    let init = "spyc.command('mine', function() spyc.action('start_shell') end)";
+    shells_folder(init, |on, folder| {
+        assert_eq!(on.dir(), on.other(), "premise");
+        assert_eq!(folder.as_deref(), Some(&*on.here));
+    });
+}
+
+/// It waits for the folder, and is for that one.
+#[test]
+fn a_scripts_shell_after_a_cd_opens_where_that_went() {
+    let init = "spyc.command('mine', function()
+        spyc.cmd('cd sub')
+        spyc.action('start_shell')
+    end)";
+    shells_folder(init, |_, folder| assert_eq!(folder, None));
+}
