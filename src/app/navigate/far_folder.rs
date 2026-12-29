@@ -175,6 +175,13 @@ impl FarOpen {
         };
         let folder = match said {
             Said::Folder(folder) => folder,
+            // `follow` asks for the folder where it can't ask for a file.
+            Said::NotAFolder if self.how == How::OrFile && !files::askable(path) => {
+                return self.no(
+                    path,
+                    "has a name that doesn't show as it is, so spyc doesn't ask for the file",
+                );
+            }
             Said::NotAFolder => return self.no(path, "isn't a folder"),
             Said::Gone => return self.no(path, GONE),
             Said::Refused => return self.no(path, REFUSED),

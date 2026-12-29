@@ -93,7 +93,9 @@ impl App {
         }
 
         let (name, args) = command_table::split_name_args(input.trim());
-        if let Some(why) = self.state.command_refusal(name) {
+        // One nobody knows is said to be that, as in a folder here.
+        let known = command_table::lookup(name).is_some() || name.starts_with(['!', ';']);
+        if let Some(why) = self.state.command_refusal(name).filter(|_| known) {
             self.state.flash_error(why);
             return Vec::new();
         }
