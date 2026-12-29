@@ -544,3 +544,42 @@ fn the_setting_that_turns_the_capture_off_hides_the_preview() {
         assert!(!spyc.press(KeyCode::Char('v'), KeyModifiers::CONTROL));
     });
 }
+
+/// A click on the preview opens the image as `Enter` in the gallery does, and
+/// reaches nothing under it. One beside it goes to the pane, as ever.
+#[test]
+fn a_click_on_the_preview_opens_the_image_and_one_beside_it_does_not() {
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        spyc.paste(png(300, 600));
+        let shown = spyc
+            .preview()
+            .unwrap_or_else(|| panic!("{}", spyc.screen()));
+        let beside = [
+            (shown.x - 1, shown.y),
+            (shown.x, shown.y - 1),
+            (shown.x, shown.bottom()),
+        ];
+        for (x, y) in beside {
+            spyc.app.state.active_project_mut().focus = state::Focus::FileList;
+            spyc.click(x, y);
+            spyc.frame();
+            assert!(spyc.app.view.image_view.is_none(), "{x},{y}");
+            assert!(spyc.app.state.pane_focused(), "{x},{y}");
+        }
+        let corners = [(shown.x, shown.y), (shown.right() - 1, shown.bottom() - 1)];
+        for (x, y) in corners {
+            spyc.app.state.active_project_mut().focus = state::Focus::FileList;
+            spyc.click(x, y);
+            spyc.frame();
+            let opened = spyc.app.view.image_view.as_ref();
+            let opened = opened.unwrap_or_else(|| panic!("{x},{y} opened nothing"));
+            assert_eq!(opened.dims, (300, 600), "the newest");
+            assert!(opened.origin.label().contains("pasted image 2"));
+            assert!(!spyc.app.state.pane_focused(), "the click went on");
+            spyc.press(KeyCode::Char('q'), KeyModifiers::NONE);
+            spyc.frame();
+            assert!(spyc.preview().is_some(), "{}", spyc.screen());
+        }
+    });
+}
