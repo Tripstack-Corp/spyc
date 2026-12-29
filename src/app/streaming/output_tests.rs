@@ -495,12 +495,12 @@ impl Dice {
             if i > 0 {
                 code.push(self.one_of(&[';', ';', ';', ';', ':']));
             }
-            match self.below(8) {
-                0 => code += &format!("38;2;{};{};7", self.below(300), self.below(9)),
-                1 => code += &format!("48;5;{}", self.below(300)),
-                2 => {}
-                _ => code += &self.below(110).to_string(),
-            }
+            code += &match self.below(8) {
+                0 => format!("38;2;{};{};7", self.below(300), self.below(9)),
+                1 => format!("48;5;{}", self.below(300)),
+                2 => String::new(),
+                _ => self.below(110).to_string(),
+            };
         }
         code.push('m');
         code.into_bytes()
