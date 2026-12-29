@@ -446,3 +446,33 @@ fn a_member_and_a_false_archive_are_read_off_the_loop() {
         assert_eq!(title(on), "README.md");
     });
 }
+
+/// What is typed as a member opens that was extracted before is for its view,
+/// as for a file outside an archive.
+#[test]
+fn keys_typed_as_an_extracted_member_opens_are_its_views() {
+    with_loop(|on| {
+        let zip = on.here.join("true.zip");
+        build_zip(&zip);
+        on.app.state.refresh_listing();
+        on.on(&zip);
+        on.keys("\n");
+        crate::patience::until("the mount", Duration::from_millis(1), || {
+            on.pass();
+            on.dir() == zip
+        });
+        on.on(&zip.join("README.md"));
+        on.keys("\n");
+        crate::patience::until("the member", Duration::from_millis(1), || {
+            on.pass();
+            pager(on).is_some()
+        });
+        on.keys("q");
+        on.keys("\nq");
+        assert!(!on.app.state.should_quit, "`q` is the view's");
+        land_file(on);
+        on.settle();
+        assert!(pager(on).is_none(), "`q` closed it");
+        assert!(!on.app.state.should_quit);
+    });
+}
