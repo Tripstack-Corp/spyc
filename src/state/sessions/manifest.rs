@@ -1083,6 +1083,7 @@ mod tests {
                     copy_of: None,
                     built_by_spyc: false,
                     remote: None,
+                    vim: None,
                 })
                 .collect(),
             active_tab: 0,

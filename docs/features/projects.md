@@ -164,6 +164,7 @@ in four groups:
 |---|---|
 | `j` and `k` | Move from agent to agent |
 | `Enter` | Goes to the agent, as `Space !` would |
+| `u` | Shows all that the agent has [posted](#what-an-agent-says) |
 | `s` | Marks a finished turn as seen |
 | `<` | Puts the agent off for later, or brings it back |
 | `/` | Searches |
@@ -174,7 +175,8 @@ new**, and rows that say `tab closed` or `ended`, have no mark. `web:2` is tab 2
 project `web`, and with one project open you see `tab 2`. Then come how long it has been
 so, why, and the git branch it works on. An agent in a worktree other than the project's
 has that too: `feat/login in web-login`. In a narrow window the names are cut, then the
-worktree goes, then the branch.
+worktree goes, then the branch. Last comes [what the agent says](#what-an-agent-says), if
+it has posted anything. It takes the room of the branch in a narrow window.
 
 An agent that finishes again before you have looked shows the age of its last finish,
 and keeps the place that its first one gave it.
@@ -194,6 +196,26 @@ one: `waiting: CI · 1 shell`. A helper is a subagent. Anything else counts as
 `1 other task`, or as `1 background task` when there are no shells or helpers. You see
 only the number, never what the work is. Claude Code gives it as its turn ends, so it
 goes when the next turn begins. Antigravity gives it all the time. Codex gives none.
+
+### What an agent says
+
+An agent can post a line to you, with spyc's [`post_to_board`](agents.md#say-how-it-is-going)
+tool: what it is starting, a result or a question. Its row shows the latest one, after
+`says:`, or `asks:` for a question. Those are the agent's words, and spyc hasn't checked
+them. A post never moves the row, changes the mark or notifies you.
+
+**`u`** opens all that the highlighted agent has posted, the latest first, with the time
+and the kind of each. Each further row of a long one starts with `>`. `q` goes back to the
+board. For what came since, press `u` again.
+
+- You can't answer from the board. A question says `(answer in its tab)`, until the
+  agent posts something else: press `Enter` and type your answer there.
+- In a narrow window the row cuts a long post, or leaves it out. `u` shows it whole.
+- A tab in which spyc knows of no agent is on the board once something in it has posted.
+  Its row says `posted`.
+- spyc keeps the latest 200 posts of each tab, in memory only. They stay when you restart
+  the tab with `^a R`. They go when the tab closes or becomes a task, when you quit or
+  detach (`^d`), at `:upgrade`, and when the tab's project moves to another spyc.
 
 ### Mark an agent seen, or put it off
 
@@ -480,7 +502,8 @@ details for each agent.
 A command such as `claude "fix the tests"` or `claude -p` would send its prompt again if
 spyc started it again. So spyc holds such a Claude, `agy` or zot tab back, unless it can
 go back to the conversation without the prompt. The tab says so and the message counts
-it. `^a R` starts it, and sends any prompt again.
+it. `^a R` starts it, and sends any prompt again, so it asks first. `:start-held` starts
+all such tabs of the project in view, also once you press `y`.
 
 - **When spyc knows the conversation** of a Claude or `agy` tab, the tab goes back to it
   without the prompt. So does `^a R`, and the tab is saved without the prompt from then
@@ -494,9 +517,31 @@ it. `^a R` starts it, and sends any prompt again.
   a prompt from the option's value. It holds the tab and says so. It also holds one
   where it can't tell a resume flag from another option's value, such as
   `claude --new-option -c "fix it"`, even when it knows the conversation.
-- **When the command doesn't begin with the agent,** as in `cd api && claude "fix it"` or
-  `sh -c '…'`, spyc doesn't see that it starts one. It starts the tab again and the
-  prompt is sent again.
+- **When spyc can't tell where a `$(…)` ends,** it holds a tab whose command names an
+  agent. That is so when a here-document in it has no last line of its own, when it has
+  a `case` or a `)` within `${…}` in it and for a `$((…))` over several lines.
+- **When the command doesn't begin with the agent,** as in `sh -c 'claude "fix it"'` or
+  `cat notes | claude -p`, spyc finds the agent in the command line and holds the tab the
+  same way, for Codex too. So it does for an agent in a group or a loop that is given a
+  file or a pipe, as in `sh -c '(cd api && claude) < notes'`. It can't take the prompt out of such a command.
+- **When only the shell knows the program,** as in `$PYTHON run.py`, `$(which node) app.js`
+  or `env $(cat .env) npm run dev`, the tab starts again like any other. spyc holds it only
+  if something in the command makes it think of an agent:
+  - the command names one anywhere, as in `env $(cat .env) claude "fix it"` or
+    `${TOOL:-claude} fix`
+  - the variable has an agent's name or `agent` in its own, as in `$MY_AGENT fix` or
+    `$myAgent fix`
+  - the first thing the program is given has a space in it, as a prompt has:
+    `$TOOL "fix it"`. Code after `-c`, `-e`, `-lc`, `-uc` or `-pe` doesn't count.
+
+  The tab then says that spyc can't tell what the command starts. An agent named with no
+  prompt, as in `env $(cat .env) claude`, starts. `$SHELL` is a shell, and `$EDITOR`,
+  `$VISUAL`, `$PAGER` and `$BROWSER` aren't agents.
+- **What spyc doesn't see:** an agent that a script in a file or another program starts, as
+  in `./fix.sh`, `make agent` or `ssh host 'claude "fix it"'`; one in a substitution, as in
+  `echo "$(claude -p '…')"`; one in text that a shell reads, as in
+  `echo 'claude "fix it"' | sh`; and one behind a variable with nothing to show it, as in
+  `$TOOL fix`. It starts such a tab again and the prompt is sent again.
 - **While the program still runs in its jar,** spyc takes the tab back as it is.
 - **A command of your own** that you told spyc is an agent is started again as you wrote
   it.
@@ -651,7 +696,7 @@ where the original may still run. A tab that spyc can't rebuild safely stays uno
 instead, and `Space s` lists it.
 
 - **`^a R`** starts a held tab with exactly the saved command, so a prompt in it is sent
-  again. The tab gets every variable the project saved there, its `$SHELL` included, but
+  again, and `^a R` asks before it does that. The tab gets every variable the project saved there, its `$SHELL` included, but
   only in the spyc that restored the copy. Once the copy comes back in another spyc, by
   `^d` or `spyc -r`, `^a R` starts the tab without them.
 - **An agent** mostly starts afresh, though the tab says that this continues a
@@ -660,9 +705,10 @@ instead, and `Space s` lists it.
   original may still be using it.
 - **`:start-held`**, also in the tab's menu (`^a .`), starts every held tab of the
   project in view. It names each command and asks first, since each may do again what
-  the original did. `y` starts them, and any other key starts none. It leaves out a tab
-  whose jar may still hold its program, and says how many it left out. Held tabs in
-  other projects stay held.
+  the original did. That includes a tab held [for its
+  prompt](#tabs-that-were-given-a-prompt). `y` starts them, and any other key starts
+  none. It leaves out a tab whose jar may still hold its program, and says how many it
+  left out. Held tabs in other projects stay held.
 - `^a F` on a held tab says to press `^a R` first, and `:hooks on!` leaves it as it is.
 - A held tab stays held wherever the copy comes back, until you start it. Then it is
   saved like any other.
@@ -741,8 +787,8 @@ The first `^d` asks (`[y/N]`) when it would lose something. Once spyc is in its 
 it loses none of this and doesn't ask.
 
 - **An archive has pending changes.** Answer no, and `:archive write` keeps them.
-- **A copy, a move or other work on files is still running.** It would be cut short.
-  Answer no, and detach once it is done.
+- **A copy, a move or other work on files is still running, or a Lua script is.** It would
+  be cut short. Answer no, and detach once it is done.
 - **A program hasn't read all of a long paste.** spyc names the tab. After a yes, the
   program has up to 40 seconds to read the rest. spyc leaves one that reads nothing
   after 2 seconds, and may leave a slow one, such as a shell that runs the commands you
@@ -1120,10 +1166,10 @@ background tasks and a running `!` command.
   any other key stays.
 
 While something would end, they warn you, and say that `^d` detaches and keeps
-everything running when it would. They also warn you while a copy, a move or other work
-on files is running, since it would be cut short, and while an editor is open. If an
-archive has pending changes, the warning names those instead of the open editor and the
-running programs.
+everything running when it would. They also warn you while a copy, a move, other work on
+files or a Lua script is running, since it would be cut short, and while an editor is
+open. If an archive has pending changes, the warning names those instead of the open
+editor and the running programs.
 
 spyc asks each program to end, and kills it if it hasn't after a moment. It does the
 same for a program that is still starting or being taken back, and says so on the
@@ -1139,8 +1185,8 @@ If there are several, it asks which, and lists those open in another terminal to
 - It lists the tabs and tasks that will end, and the archives whose pending changes will
   be lost, then asks. Only a yes ends the session. An archive that changed after the
   question is kept ([Archives](archives.md)).
-- **It doesn't warn you about a copy, a move or other work on files that is still
-  running,** which it cuts short, or about an open editor.
+- **It doesn't warn you about a copy, a move, other work on files or a Lua script that is
+  still running,** which it cuts short, or about an open editor.
 - With `-y` it doesn't ask, and says afterwards which changes it dropped. With several
   sessions, give the name too, or it still asks which.
 - It refuses inside spyc, in a pane or in a shell that spyc started. Use a terminal

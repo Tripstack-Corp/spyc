@@ -45,7 +45,7 @@ press. "Silent" means that no question comes first.
 | # | `^a R` | `^a x` | `:q` | `^d` in a plain spyc, `:upgrade` |
 |---|---|---|---|---|
 | 1 | no tab to act on | no tab to act on | carried in the save | carried in the save |
-| 2 | starts it; one a copy held starts its saved command as it is | closes, silent | silent | goes |
+| 2 | starts it; one a copy held starts its saved command as it is. Asks first when that may send a prompt again | closes, silent | silent | goes |
 | 3 | asks, ends what the start began and starts nothing: the tab is then 12 | asks, then ends what the start began | asks, waits for the start and ends it | waits for the start, then goes as the tab then is, unless the user did something meanwhile; an upgrade in place goes |
 | 4 | asks, ends the program in its jar, then starts it | asks, ends it | asks, ends it | lets it go, running |
 | 5 | as 4, waiting on the jar; refuses where the jar doesn't answer | as 4 | as 4; names it when its end wasn't seen | as 4, waiting for the jar to take what was sent |

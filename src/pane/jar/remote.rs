@@ -19,8 +19,8 @@
 //!
 //! Nothing this machine shows of a forward says whether the jar behind it
 //! runs, and no pid of another host is read or signalled here: the program is
-//! signalled through its jar. The jar isn't told of this spyc's MCP socket, a
-//! path that means nothing there.
+//! signalled through its jar. This spyc's own MCP socket is never named there;
+//! the tab's agent has one of its own on its host ([`tools`]).
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -32,7 +32,7 @@ use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{Msg, reason};
 
 use super::take::{self, Holder};
-use super::{Jarred, Lost, Place, WRITE_STALL, Watch, link, place, quit_ended, tokens};
+use super::{Jarred, Lost, Place, WRITE_STALL, Watch, far_name, link, place, quit_ended, tokens};
 use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
@@ -43,12 +43,14 @@ use crate::state::sessions::{SavedProgramState, SavedRemote};
 mod back;
 mod doubt;
 mod end;
+pub mod folder;
 mod forwards;
 mod mark;
 mod pace;
+mod tools;
 
 use back::passing;
-pub use doubt::{Doubt, HAS_ITS_PROMPT};
+pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
 pub use end::end_there;
 use pace::{Pace, wanted};
 
@@ -71,6 +73,8 @@ pub struct FarTab {
     /// On what a closed tab leaves to end: the login of its host, which goes on
     /// for that end when the tab's own start gives it up.
     login: Option<Arc<Wanting<'static>>>,
+    /// What its agent reaches spyc by.
+    tools: tools::Tools,
 }
 
 /// A start's connection to its jar, and whether the tab has been let go to
@@ -161,6 +165,7 @@ impl FarTab {
             jar: Arc::default(),
             made: Arc::default(),
             login: None,
+            tools: tools::Tools::default(),
         }
     }
 
@@ -209,9 +214,11 @@ impl FarTab {
             ..jar.clone()
         };
         drop(jar);
+        self.tools.close();
         Self {
             jar: Arc::new(Mutex::new(next)),
             made: Arc::default(),
+            tools: self.tools.anew(),
             ..self.clone()
         }
     }
@@ -260,9 +267,10 @@ impl FarTab {
         jar.closed = true;
         let ends = jar.may_run() && !jar.passed_on;
         drop(jar);
+        self.tools.close();
         ends.then(|| Self {
             login: Some(Arc::new(ssh::hosts().wanting(&self.host))),
-            ..self.pass_on()
+            ..self.pass_on().with_tools(None)
         })
     }
 
@@ -319,7 +327,10 @@ impl FarTab {
     pub fn jar_gone(&self) -> String {
         let mut jar = self.lock();
         jar.gone = true;
-        jar.socket.clone()
+        let socket = jar.socket.clone();
+        drop(jar);
+        self.tools.close();
+        socket
     }
 
     /// Its program's exit came over its own connection, and the jar goes.
@@ -539,7 +550,7 @@ impl FarStart<'_> {
                 let why = doubt::ended_meanwhile(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
-            Why::OnlyBack => Some(super::ended(HAS_ITS_PROMPT, Lost::Unstarted, self.size)),
+            Why::OnlyBack => Some(doubt::held(held_for_its_prompt(self.command), self.size)),
             _ => None,
         }
     }
@@ -583,13 +594,14 @@ impl Reached<'_> {
         let tab = self.start.tab;
         // Refused before anything is named or kept.
         let cwd = tab.far_dir(&self.at.home)?;
-        let name = new_name(&self.at.here)?;
+        let name = new_name(&self.at.here, &tab.id)?;
         let socket = format!("{}/{name}.sock", self.at.sockets.trim_end_matches('/'));
         forwards::fits_there(&tab.host, &self.at, &socket)?;
         self.forward_of(&socket)?;
         let token = tokens::new()?;
         self.keep_named(&socket, &token)?;
-        let input = self.start_bytes(&name, &socket, token, cwd);
+        let env = far_env(self.tools().as_deref(), &tab.id);
+        let input = self.start_bytes(&name, &socket, token, cwd, &env);
         crate::pause::at("remote.start-named");
         match far_jar::start(&self.link, &self.at, &name, &input) {
             Began::Ready(instance) => {
@@ -631,7 +643,14 @@ impl Reached<'_> {
     }
 
     /// The start `spyc-jar --wire 1 --detach --env` reads.
-    fn start_bytes(&self, name: &str, socket: &str, token: Vec<u8>, cwd: PathBuf) -> Vec<u8> {
+    fn start_bytes(
+        &self,
+        name: &str,
+        socket: &str,
+        token: Vec<u8>,
+        cwd: PathBuf,
+        env: &[(OsString, OsString)],
+    ) -> Vec<u8> {
         let (rows, cols) = self.start.size;
         let command = if self.start.command.trim().is_empty() {
             LOGIN_SHELL
@@ -651,7 +670,7 @@ impl Reached<'_> {
             argv: far_jar::noting_itself(&self.at, name, command),
         }
         .encode();
-        input.extend(spyc_jar::cli::Start::env_bytes(&far_env()));
+        input.extend(spyc_jar::cli::Start::env_bytes(env));
         input
     }
 
@@ -772,6 +791,7 @@ impl Reached<'_> {
         };
         self.forward(&forward, &jar.socket)
             .map_err(Unsettled::Unknown)?;
+        let tools = if own { self.tools_open() } else { self.tools() };
         tab.asks()?;
         let (place, waits) = (&self.start.place, self.waits_for_its_jar());
         let (mut client, welcome) =
@@ -787,6 +807,7 @@ impl Reached<'_> {
         }
         let jarred = self
             .connected(client, welcome, &forward, own)
+            .and_then(|jarred| Self::names_tools(tools, &jarred).map(|()| jarred))
             .map_err(|e| self.unanswered(&e))?;
         tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
@@ -947,23 +968,25 @@ const END_GRACE: Duration = Duration::from_millis(250);
 const LOGIN_SHELL: &str = "exec \"${SHELL:-/bin/sh}\" -l";
 
 /// The variables a program there gets from here, beside what its host gives
-/// it: what its terminal is. No path of this machine's goes, nor its ssh
-/// agent, nor spyc's MCP socket.
+/// it: what its terminal is, and, when spyc's `tools` have a socket there, that
+/// one and the tab's id. No path of this machine's goes, nor its ssh agent.
 // SPYC-TRAP(remote-env-is-the-hosts): a local path on another host names
 // nothing, or something else.
-fn far_env() -> Vec<(OsString, OsString)> {
+fn far_env(tools: Option<&str>, tab: &str) -> Vec<(OsString, OsString)> {
+    let tools = tools.map(|there| [("SPYC_MCP_SOCK", there), ("SPYC_PANE_ID", tab)]);
     [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
         .into_iter()
+        .chain(tools.into_iter().flatten())
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
         .collect()
 }
 
 /// A start's name: 16 hex digits no other start has, `here`, the boot of the
-/// machine it is sent to (`Ready::here`), first.
-fn new_name(here: &str) -> anyhow::Result<String> {
-    let mut random = tokens::new()?;
-    random.truncate(16 - here.len());
-    Ok(format!("{here}{}", String::from_utf8(random)?))
+/// machine it is sent to (`Ready::here`), first, and then what a program there
+/// knows its own tab's jar by ([`far_name::far_name`]).
+fn new_name(here: &str, tab: &str) -> anyhow::Result<String> {
+    let random = String::from_utf8(tokens::new()?)?;
+    Ok(far_name::far_name(here, tab, &random))
 }
 
 #[cfg(test)]

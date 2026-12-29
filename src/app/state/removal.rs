@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{AppState, ApplyResult};
+use super::{AppState, ApplyResult, Commander};
 use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::{Effect, Mode, Prompt, PromptKind, View};
 use crate::fs::EntryKind;
@@ -97,7 +97,6 @@ impl AppState {
             inside: None,
         };
         self.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, known.question()));
-        // The list view marks these rows while the question is up.
         let paths = Arc::new(paths);
         self.pending_delete_preview = Some(paths.to_vec());
         self.removals_asked += 1;
@@ -126,6 +125,28 @@ impl AppState {
             rows.filter(|r| is_dir(r.kind)).count()
         };
         dirs as u64
+    }
+
+    /// The question before a delete that is up, as `removals_asked` numbered it.
+    pub fn removal_up(&self) -> Option<u64> {
+        let asks =
+            matches!(&self.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::RemoveConfirm));
+        asks.then_some(self.removals_asked)
+    }
+
+    /// The rows of `column` it would take, none when no such question is up,
+    /// another having replaced it included. An inventory's or a graveyard's
+    /// entry stays when the file it came from goes, so it is one only in the
+    /// column that asks. The rows drawn are built anew as
+    /// [`Self::removal_up`] changes.
+    pub fn rows_to_delete(&self, column: &Commander) -> &[PathBuf] {
+        let asks = self.col(self.side_of_question());
+        if column.view != View::Dir && !std::ptr::eq(column, asks) {
+            return &[];
+        }
+        let asked = self.pending_delete_preview.as_deref();
+        let up = self.removal_up().and(asked);
+        up.unwrap_or_default()
     }
 
     /// The count the `ask`th question asked for has landed: say it, if that

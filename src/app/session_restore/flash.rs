@@ -88,7 +88,7 @@ fn saved_tab_named(tab: &SavedTab, project: &SavedProject) -> String {
     let label = if tab.label.is_empty() {
         crate::shell::assignments::without_values(&tab.command)
     } else {
-        tab.label.clone()
+        crate::pane::tabs::restored_label(&tab.label, &tab.command)
     };
     if label.is_empty() {
         return format!(

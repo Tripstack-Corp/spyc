@@ -6,7 +6,58 @@
 # If you have one already, copy lines from here into it: `>` onto it replaces it.
 #
 # Both files are watched at runtime — edits take effect without restart.
-# Every option below is at its default; uncomment what you want to change.
+# Every option below is at its default, or is an example where spyc has none;
+# uncomment what you want to change.
+
+# ── keymap ────────────────────────────────────────────────────────────
+# One DSL line per entry. Forms:
+#   map <KEY> unix <command...>     — run shell command (% = selection)
+#   map <KEY> command <:cmd...>     — run a : command (e.g. graveyard)
+#   map <KEY> lua <name>            — run ~/.config/spyc/lua/<name>.lua
+#   map <KEY> prompt <name>         — type the [prompts] template <name> into the pane
+#   map <KEY> patternpick =<glob>   — pick files matching a glob
+#   map <KEY> jump =<path>          — jump to a directory
+#   map <KEY> <action>              — any built-in action by name (docs/config/keymap.md → "Action names")
+#   map <KEY> <action> =<value>     — one with a parameter, e.g. harpoon_jump =3
+#   unmap <KEY>                     — the key does nothing (a later map rebinds it)
+#
+# <KEY> is one key: a char (`f`), a Ctrl-combo (`^P`), or a named key
+# (`<F2>`). Lines starting with `#` inside the array are comments.
+#
+# NOTE: `unix`, `command`, `lua`, `jump` and `prompt` only take effect in your
+# own files (~/.spycrc.toml, or one under ~/.config/spyc/projects/): a
+# project-local .spycrc.toml can't bind them (they could run arbitrary code on a
+# single keypress in an untrusted clone). Nor can it bind
+# the seven actions that type at the pane: `pane_send_selection`,
+# `pane_send_prefix`, `pane_send_esc`, `pane_send_ctrl_w`, `pane_pipe_content`,
+# `pane_pipe_inventory` and `pane_send_held`. Lua scripts
+# load only from ~/.config/spyc/lua/; the engine runs them off-thread with an
+# instruction-budget + ceiling kill switch, and `:lua off` / `--no-lua` disable
+# it entirely.
+#
+# For a richer setup, write ~/.config/spyc/init.lua: it can `spyc.map("z", fn)`
+# to bind a key to a Lua callback and `spyc.command("blame", fn)` to register a
+# runtime `:` command (both fire the callback later). `:lua reload` re-runs it.
+#
+# Some less-frequent features ship as `:` commands without a default key, so
+# the keymap stays uncluttered — bind the ones you use here. Examples:
+#
+# Keys are single chars (`f`), Ctrl-combos (`^P`), or named keys (`<F2>`) —
+# the DSL doesn't bind multi-key chords like `g y`, so re-key the keyless
+# features to a free single key or Ctrl-combo.
+#
+# keymap = [
+#   "map f unix file %",
+#   "map ^P unix ps aux",
+#   "map H patternpick =*.hpp",
+#   "map A command activity",      # toggle the activity monitor
+#   "map ^Y command graveyard",    # recover soft-deleted files
+#   "map z lua mymacro",           # run ~/.config/spyc/lua/mymacro.lua
+#   "map <F6> prompt review",      # type [prompts] review into the pane
+#   "map <F7> git_blame",          # any action by name
+#   "map <F8> harpoon_jump =2",    # one with a parameter
+#   "unmap q",                     # silence the reserved macro key
+# ]
 
 # ── layout ────────────────────────────────────────────────────────────
 # Where the status bar lives. "top" (default) is stock spyc; "bottom"
@@ -80,15 +131,9 @@
 # Startup tabs: open the bottom pane with K tabs already in place at
 # launch (the config-driven `^a c`). Two forms — compact:
 #     tabs = ["claude", "bash"]
-# or per-tab tables when a tab needs its own cwd / display label:
-#     [[pane.tab]]
-#     command = "claude"
-#     cwd = "~/Work/my-project"     # ~, absolute, or relative-to-launch-dir
-#     label = "coordinator"         # display name; defaults from command
-#     agent = "codex"               # only for a command that wraps an agent
-#                                   # (`npx @openai/codex`, a script): the tab
-#                                   # is that agent's, run exactly as written
-# Use ONE form per file (both at once is a config error). Max 9 tabs
+# or, when a tab needs its own cwd / display label, a [[pane.tab]] table for each,
+# as at the end of this section.
+# Use ONE form per file (with both, no tab opens). Max 9 tabs
 # (the ^a 1..9 jump reach). Precedence at startup:
 # `spyc -r` restore (if you pick a session) > these tabs > single tab
 # on demand. Unset (default): today's behaviour, no pane until ^a c.
@@ -154,6 +199,16 @@
 #   only as ^w ^w or ^w Down. Set false to make ^w an ordinary key while the
 #   pane has the keyboard: it reaches the pane's program (a shell's word
 #   erase), and ^a stays the prefix. From the file view ^w still arms it.
+#
+# A startup tab with more than a command, one block for each. It comes after the
+# settings above, as what follows a [[pane.tab]] line is that tab's. `agent` is
+# only for a command that wraps an agent (this one, or a script): the tab is
+# that agent's, run exactly as written.
+# [[pane.tab]]
+# command = "npx @openai/codex"
+# agent = "codex"
+# cwd = "~/Work/my-project"     # ~, absolute, or relative-to-launch-dir
+# label = "coordinator"         # display name; defaults from command
 
 # ── yank ──────────────────────────────────────────────────────────────
 # Pager yank (`y` / `Y` / visual-mode `y`) behaviour.
@@ -354,6 +409,17 @@
 # An error the agent reports fires every channel, as Blocked does.
 # The intrusive channels (bell + flash) stay silent on Done by default; the
 # quiet desktop ping fires on Done too. Flip *_done to change that per channel.
+[notify]
+# desktop = true
+# desktop_via = "auto"
+# desktop_done = true
+# bell = false
+# bell_done = false
+# visual = true
+# visual_done = false
+# suppress_focused_tab = false
+# blocked_detail = false
+
 # ── [clipboard] ── where a yank actually lands ────────────────────────────
 #
 # `via` (default auto):
@@ -385,35 +451,25 @@
 # via = "auto"
 # command = "wl-copy"
 
-[notify]
-# desktop = true
-# desktop_via = "auto"
-# desktop_done = true
-# bell = false
-# bell_done = false
-# visual = true
-# visual_done = false
-# suppress_focused_tab = false
-# blocked_detail = false
-
 # ── colours ───────────────────────────────────────────────────────────
 # Hex strings ("#aabbcc") or named colours ("red", "blue"). Anything you
-# don't set falls back to the built-in palette.
+# don't set keeps spyc's own colour, which is the one shown here.
 [colors]
-# dir            = "#82aaff"
-# exec           = "#c3e88d"
-# symlink        = "#89ddff"
-# file           = "#cccccc"
-# other          = "#888888"
-# cursor_bg      = "#ff9e64"
-# cursor_fg      = "#1a1b26"
-# pick           = "#ffcb6b"
-# take           = "#c792ea"
+# dir            = "#7aa2f7"
+# exec           = "#9ece6a"
+# symlink        = "#bb9af7"
+# file           = "#c0caf5"
+# other          = "#545c7e"
+# cursor_bg      = "#b85c4a"
+# cursor_fg      = "#ffffff"
+# pick           = "#e0af68"
+# take           = "#73daca"
 # status_user    = "#bb9af7"
-# status_path    = "#7dcfff"
+# status_path    = "#c0caf5"
 # status_suffix  = "#565f89"
-# prompt_prefix  = "#ff9e64"
+# prompt_prefix  = "#e0af68"
 # popup_border   = "#bb9af7"  # outline of centred pop-ups (which-key, harpoon)
+# delete_warning = "#801e1e"  # a row while spyc asks whether to remove it
 # Diff / show / blame renderer (the in-house syntax-highlighted view).
 # *_fg are foregrounds; *_bg are the row-background tints behind +/- lines
 # (dropped in mono / colortoggle). Syntax-highlighted code keeps its own
@@ -429,9 +485,12 @@
 # diff_meta_fg   = "#565f89"
 
 # ── ignore masks ──────────────────────────────────────────────────────
-# Defining any mask here REPLACES the built-ins wholesale. Group 1 is
-# toggled with `a`, group 2 with `o`. Patterns are globs matched against
-# the filename. `enabled = true` makes the mask hide files at startup.
+# The two groups below are spyc's own. Group 1 is toggled with `a`, group 2
+# with `o`. What you write for a group replaces spyc's patterns for that
+# group, so repeat those you want to keep; the other group stays as it is.
+# Patterns are globs matched against the name of a file or directory, so a
+# directory's has no `/` at its end. `enabled = true` makes the mask hide
+# files at startup.
 #
 # [[ignore_masks]]
 # group = 1
@@ -441,57 +500,19 @@
 # [[ignore_masks]]
 # group = 2
 # enabled = true
-# patterns = ["*.o", "target/", "node_modules/", "*.pyc"]
+# patterns = ["*.o", "*.pyc", "target", "node_modules", ".git", "CVS", "RCS", "Makedepend", "tags"]
 
-# ── keymap ────────────────────────────────────────────────────────────
-# One DSL line per entry. Forms:
-#   map <KEY> unix <command...>     — run shell command (% = selection)
-#   map <KEY> command <:cmd...>     — run a : command (e.g. graveyard)
-#   map <KEY> lua <name>            — run ~/.config/spyc/lua/<name>.lua
-#   map <KEY> prompt <name>         — type the [prompts] template <name> into the pane
-#   map <KEY> patternpick =<glob>   — pick files matching a glob
-#   map <KEY> jump =<path>          — jump to a directory
-#   map <KEY> <action>              — any built-in action by name (docs/config/keymap.md → "Action names")
-#   map <KEY> <action> =<value>     — one with a parameter, e.g. harpoon_jump =3
-#   unmap <KEY>                     — the key does nothing (a later map rebinds it)
+# ── scan patterns ─────────────────────────────────────────────────────
+# More for `^a u` (quick-select) to put a letter on, beside URLs, paths, SHAs
+# and IPv4 addresses: what to call it, a regex to find within one row of the
+# screen, and the page its capital letter opens, with the found text for {}.
+# `url` is optional: without it the capital copies too. A repo's may open only
+# an http(s) page.
 #
-# <KEY> is one key: a char (`f`), a Ctrl-combo (`^P`), or a named key
-# (`<F2>`). Lines starting with `#` inside the array are comments.
-#
-# NOTE: `unix`, `command`, `lua`, `jump` and `prompt` only take effect in your
-# own files (~/.spycrc.toml, or one under ~/.config/spyc/projects/): a
-# project-local .spycrc.toml can't bind them (they could run arbitrary code on a
-# single keypress in an untrusted clone). Nor can it bind
-# the seven actions that type at the pane: `pane_send_selection`,
-# `pane_send_prefix`, `pane_send_esc`, `pane_send_ctrl_w`, `pane_pipe_content`,
-# `pane_pipe_inventory` and `pane_send_held`. Lua scripts
-# load only from ~/.config/spyc/lua/; the engine runs them off-thread with an
-# instruction-budget + ceiling kill switch, and `:lua off` / `--no-lua` disable
-# it entirely.
-#
-# For a richer setup, write ~/.config/spyc/init.lua: it can `spyc.map("z", fn)`
-# to bind a key to a Lua callback and `spyc.command("blame", fn)` to register a
-# runtime `:` command (both fire the callback later). `:lua reload` re-runs it.
-#
-# Some less-frequent features ship as `:` commands without a default key, so
-# the keymap stays uncluttered — bind the ones you use here. Examples:
-#
-# Keys are single chars (`f`), Ctrl-combos (`^P`), or named keys (`<F2>`) —
-# the DSL doesn't bind multi-key chords like `g y`, so re-key the keyless
-# features to a free single key or Ctrl-combo.
-#
-# keymap = [
-#   "map f unix file %",
-#   "map ^P unix ps aux",
-#   "map H patternpick =*.hpp",
-#   "map A command activity",      # toggle the activity monitor
-#   "map ^Y command graveyard",    # recover soft-deleted files
-#   "map z lua mymacro",           # run ~/.config/spyc/lua/mymacro.lua
-#   "map <F6> prompt review",      # type [prompts] review into the pane
-#   "map <F7> git_blame",          # any action by name
-#   "map <F8> harpoon_jump =2",    # one with a parameter
-#   "unmap q",                     # silence the reserved macro key
-# ]
+# [[scan.patterns]]
+# name = "ticket"
+# regex = "TICKET-[0-9]+"
+# url = "https://tracker.example.com/browse/{}"
 
 # ── remote hosts ──────────────────────────────────────────────────────
 # A host `:remote connect <name>` connects to: its name, then its ssh
@@ -500,6 +521,14 @@
 #
 # [remote.hosts]
 # buildbox = "buildbox"
+#
+# As a table, a host also has a `map`: which directory there is which one
+# here. An agent there may read everything in those directories here, and
+# nothing else of this machine's.
+#
+# [remote.hosts.gpu]
+# alias = "gpubox"
+# map = { "/home/me/src/app" = "~/src/app" }
 
 # ── prompts ───────────────────────────────────────────────────────────
 # Prompt templates: a message typed into the active pane tab by
@@ -508,7 +537,8 @@
 #   %d  the focused column's directory     %%  a literal %
 # Paths go out relative to the pane's own cwd, the way `^a s` sends them.
 # Nothing is submitted: the pane gets the keyboard and Enter sends it.
-# Only this file (~/.spycrc.toml) may define them.
+# Only your own files (~/.spycrc.toml, or one under ~/.config/spyc/projects/)
+# may define them.
 #
 # [prompts]
 # review  = "Review % for bugs. Don't change anything yet."

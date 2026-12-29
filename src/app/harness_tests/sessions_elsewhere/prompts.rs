@@ -167,7 +167,7 @@ fn ran(dir: &std::path::Path, index: usize, agent: &str) -> bool {
 
 /// Save a session running here with a tab for each of [`ROWS`], each its
 /// own stand-in agent, none built by spyc, and restore a copy of it.
-fn copy_of_the_rows(dir: &std::path::Path) -> App {
+fn copy_of_the_rows(jars: &TestDir, dir: &std::path::Path) -> App {
     let tabs = ROWS
         .iter()
         .enumerate()
@@ -180,7 +180,7 @@ fn copy_of_the_rows(dir: &std::path::Path) -> App {
         })
         .collect();
     save_running_here(tabs);
-    copy_of_the_session_running_here(dir, ROWS.len())
+    copy_of_the_session_running_here(jars, dir, ROWS.len())
 }
 
 /// A copy of a session running here starts an agent's tab with only flags,
@@ -189,10 +189,10 @@ fn copy_of_the_rows(dir: &std::path::Path) -> App {
 /// tab's agent ran.
 #[test]
 fn a_copy_of_a_session_running_here_holds_agents_given_a_prompt() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let mut app = copy_of_the_rows(&dir);
+        let mut app = copy_of_the_rows(&tmp, &dir);
         for (index, row) in ROWS.iter().enumerate() {
             let what = format!("{}{}", row.agent, row.args);
             match row.started {
@@ -224,10 +224,10 @@ fn a_copy_of_a_session_running_here_holds_agents_given_a_prompt() {
 /// open says that, and nothing of a prompt.
 #[test]
 fn a_tab_held_for_its_session_says_so() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let mut app = copy_of_the_rows(&dir);
+        let mut app = copy_of_the_rows(&tmp, &dir);
         let index = ROWS.iter().position(|row| row.args == ATTACH);
         let index = index.expect("a row that attaches");
         super::super::jar_start::tabs(&mut app).switch_to(index);
@@ -245,10 +245,10 @@ fn a_tab_held_for_its_session_says_so() {
 /// starts it with that prompt.
 #[test]
 fn a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let mut app = copy_of_the_rows(&dir);
+        let mut app = copy_of_the_rows(&tmp, &dir);
         assert!(unstarted(&mut app, 0), "premise: the copy held the prompt");
         super::super::jar_start::tabs(&mut app).switch_to(0);
         super::super::jar_start::shows(&mut app, "this is a copy");
@@ -266,6 +266,11 @@ fn a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it() {
             "a fresh agent's tab says it continues a conversation: {screen}"
         );
         app.restart_active_tab();
+        assert!(unstarted(&mut app, 0), "it is asked about first");
+        app.note_frame_drawn(app.runtime.inputs_handled);
+        app.runtime.inputs_handled += 1;
+        press(&mut app, KeyCode::Char('y'));
+        app.land_starting_tabs();
         let argv = agent_argv(&row_dir(&dir, 0), "claude");
         assert_eq!(argv, vec![PROMPT.to_owned()], "^a R didn't send the prompt");
     });

@@ -2,28 +2,30 @@
 
 use std::path::{Path, PathBuf};
 
+use super::moved::{Moves, goes_into, place_of, those_gone};
 use super::skips::Skips;
 use super::{FileOp, FileOutcome, run_file_op};
 use crate::app::archive::CopyIn;
-use crate::fs::ops;
+use crate::fs::ops::{self, May};
 
 /// Run `op`, a copy, unless it would write to one of `also` or to what it copies.
-/// What it skipped is in the outcome, and not yet in its result.
-pub(in crate::app) fn run_copy(op: FileOp, also: &[&Path]) -> FileOutcome {
+/// It replaces no file but those of `may`. What it skipped is in the outcome, and not yet
+/// in its result.
+pub(in crate::app) fn run_copy(op: FileOp, also: &[&Path], may: May) -> FileOutcome {
     match op {
-        FileOp::Copy { paths, dest } => copy(&paths, dest, also),
-        FileOp::RenameEach { pairs, is_move } => rename_each(&pairs, is_move, also),
+        FileOp::Copy { paths, dest } => copy(&paths, dest, also, may),
+        FileOp::RenameEach { pairs, is_move } => rename_each(&pairs, is_move, also, may),
         op => run_file_op(op),
     }
 }
 
 /// Copy `paths` to `dest`, up to the first that fails. One whose place is taken by
-/// another of them is skipped.
-pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutcome {
+/// another of them, or by a file that `may` hasn't, is skipped.
+pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path], may: May) -> FileOutcome {
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
     let mut copies = match ops::Copies::begin(&pairs, also, "copy") {
-        Ok(copies) => copies,
+        Ok(copies) => copies.only(may),
         Err(e) => {
             return FileOutcome::Copied {
                 count: paths.len(),
@@ -41,11 +43,11 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutc
         sources.len().max(1)
     };
     let mut arrived = Vec::new();
-    let mut result = Ok(());
+    let mut failed = None;
     for some in sources.chunks(at_once) {
         let missed = copies.missed();
         if let Err(e) = ops::copy_selection_by(some, &dest, &mut copies) {
-            result = Err(e.to_string());
+            failed = Some(e);
             break;
         }
         if copies.missed() == missed {
@@ -56,60 +58,69 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutc
         count: paths.len(),
         dest,
         arrived,
-        skips: Skips::of(&mut copies),
-        result: with_what_was_left(result, &mut copies),
+        skips: Skips::of(&mut copies).refused(failed.as_ref()),
+        result: with_what_was_left(failed, &mut copies),
     }
 }
 
 /// Move `paths` to `dest`, up to the first that fails. One whose place is taken by
-/// another of them stays where it is.
-pub(super) fn move_all(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
+/// another of them, or by a file that `may` hasn't, stays where it is.
+pub(super) fn move_all(paths: &[PathBuf], dest: PathBuf, may: May) -> FileOutcome {
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
     let mut skips = Skips::default();
-    let result = ops::Copies::begin(&pairs, &[], "move").and_then(|mut copies| {
+    let into = goes_into(&sources, &dest);
+    let result = ops::Copies::begin(&pairs, &[], "move").and_then(|copies| {
+        let mut copies = copies.only(may);
         let moved = ops::move_selection_by(&sources, &dest, &mut copies);
         skips = Skips::of(&mut copies);
         moved
     });
     FileOutcome::Moved {
         count: paths.len(),
+        moved: those_gone(paths, &dest, into),
         dest,
-        skips,
+        skips: skips.refused(result.as_ref().err()),
         result: result.map_err(|e| e.to_string()),
     }
 }
 
-/// `result`, an error too when `copies` left something out.
-fn with_what_was_left(result: Result<(), String>, copies: &mut ops::Copies) -> Result<(), String> {
-    match (result, copies.whole()) {
-        (result, Ok(())) => result,
-        (Ok(()), Err(left)) => Err(left.to_string()),
-        (Err(e), Err(left)) => Err(format!("{e}; {left}")),
+/// What `failed`, if anything did, and an error too when `copies` left something out.
+fn with_what_was_left(
+    failed: Option<std::io::Error>,
+    copies: &mut ops::Copies,
+) -> Result<(), String> {
+    match (failed, copies.whole()) {
+        (None, Ok(())) => Ok(()),
+        (Some(e), Ok(())) | (None, Err(e)) => Err(e.to_string()),
+        (Some(e), Err(left)) => Err(format!("{e}; {left}")),
     }
 }
 
 /// Copy or move each of `pairs` to its own place, up to the first that fails. One whose
-/// place is taken by another of them is skipped.
+/// place is taken by another of them, or by a file that `may` hasn't, is skipped.
 pub(super) fn rename_each(
     pairs: &[(PathBuf, PathBuf)],
     is_move: bool,
     also: &[&Path],
+    may: May,
 ) -> FileOutcome {
     let count = pairs.len();
-    let mut result = Ok(());
+    let mut failed = None;
     let mut arrived = Vec::new();
+    let mut moved = Moves::new();
     let each: Vec<(&Path, &Path)> = (pairs.iter())
         .map(|(src, dest)| (src.as_path(), dest.as_path()))
         .collect();
     let verb = if is_move { "move" } else { "copy" };
     let mut copies = match ops::Copies::begin(&each, also, verb) {
-        Ok(copies) => copies,
+        Ok(copies) => copies.only(may),
         Err(e) => {
             return FileOutcome::RenamedEach {
                 count,
                 is_move,
                 arrived,
+                moved,
                 skips: Skips::default(),
                 result: Err(e.to_string()),
             };
@@ -124,6 +135,7 @@ pub(super) fn rename_each(
         // sensible outcome for a per-file target.
         let one = [src.as_path()];
         let missed = copies.missed();
+        let into = is_move && was_folder && goes_into(&one, dest);
         let taken = if was_folder {
             Ok(false)
         } else {
@@ -135,19 +147,23 @@ pub(super) fn rename_each(
             (false, false) => ops::copy_selection_by(&one, dest, &mut copies),
         });
         if let Err(e) = r {
-            result = Err(e.to_string());
+            failed = Some(e);
             break;
         }
         if copies.missed() == missed {
             arrived.push(src.clone());
+            if is_move {
+                moved.push((src.clone(), place_of(src, dest, into)));
+            }
         }
     }
     FileOutcome::RenamedEach {
         count,
         is_move,
         arrived,
-        skips: Skips::of(&mut copies),
-        result: with_what_was_left(result, &mut copies),
+        moved,
+        skips: Skips::of(&mut copies).refused(failed.as_ref()),
+        result: with_what_was_left(failed, &mut copies),
     }
 }
 
@@ -159,6 +175,7 @@ pub(super) fn copies_to(op: &FileOp) -> Option<&Path> {
             pairs,
             is_move: false,
         } => pairs.first().map(|(_, dest)| dest.as_path()),
+        FileOp::Allowed(yes) => copies_to(&yes.op),
         _ => None,
     }
 }
@@ -173,6 +190,7 @@ pub(super) fn copied(op: &FileOp) -> Vec<(PathBuf, PathBuf)> {
     match op {
         FileOp::Copy { paths, dest } => paths.iter().map(|from| to(from, dest)).collect(),
         FileOp::RenameEach { pairs, .. } => pairs.iter().map(|(from, at)| to(from, at)).collect(),
+        FileOp::Allowed(yes) => copied(&yes.op),
         _ => Vec::new(),
     }
 }

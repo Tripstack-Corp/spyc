@@ -205,7 +205,7 @@ fn a_re_home_reads_its_file_at_the_next_settle() {
 fn a_failed_read_is_not_repeated() {
     with_three(|t| {
         with_config(t, |t, config| {
-            w_with_file(t, config, "[layout]\nstatus_position = 1\n");
+            w_with_file(t, config, "[pane]\nagent_hud = 1\n");
             let app = &mut t.app;
             leader(app, 'P');
             assert!(app.settle_project_configs());
@@ -370,7 +370,7 @@ fn a_moved_project_out_of_view_names_its_problem() {
         with_config(t, |t, config| {
             let w_home = t.home.parent().unwrap().join("wproj");
             std::fs::create_dir_all(&w_home).unwrap();
-            project_file(config, "work", &w_home, "[layout]\nstatus_position = 1\n");
+            project_file(config, "work", &w_home, "[pane]\nagent_hud = 1\n");
             let (app, y) = (&mut t.app, t.y);
             app.as_project(y, |app| {
                 let inputs = app.state.active_project().config_inputs();
@@ -738,6 +738,26 @@ fn a_reload_skips_an_unknown_key_and_applies_the_rest() {
             );
             let flash = app.flash_text().unwrap_or_default().to_owned();
             assert!(flash.contains("`pager.from_a_newer_spyc`"), "{flash}");
+        });
+    });
+}
+
+/// **A reload of a file with a `keymap` line that doesn't parse** (#2782) puts the rest
+/// in force, the lines beside it too, and the flash names the file and the line.
+#[test]
+fn a_reload_skips_a_bad_keymap_line_and_applies_the_rest() {
+    with_three(|t| {
+        with_config(t, |t, _config| {
+            let rc = "keymap = [\"map z no_such_action\", \"map y quit\"]\n\
+                      [pager]\ntab_width = 2\n";
+            std::fs::write(t.home.join(".spycrc.toml"), rc).unwrap();
+            let app = &mut t.app;
+            app.reload_config();
+            let config = &app.state.active_project().config;
+            assert_eq!(config.pager.tab_width, 2, "{:?}", app.flash_text());
+            assert_eq!(config.bindings.len(), 1);
+            let flash = app.flash_text().unwrap_or_default().to_owned();
+            assert!(flash.starts_with("config: ~/.spycrc.toml:1: "), "{flash}");
         });
     });
 }

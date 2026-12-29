@@ -146,6 +146,15 @@ pub enum BoundAction {
 }
 
 impl BoundAction {
+    /// Whether it does what `action` does. A mask's toggle has two ways to be written.
+    pub fn fires(&self, action: &Action) -> bool {
+        match self {
+            Self::Plain(a) => a == action,
+            Self::ToggleMaskFixed(n) => *action == Action::ToggleMask(*n),
+            _ => false,
+        }
+    }
+
     /// Short human description for the help overlay.
     pub fn describe(&self) -> String {
         match self {
@@ -178,6 +187,18 @@ impl BoundAction {
             | Self::Prompt(_) => true,
             Self::Plain(a) => a.writes_to_pane(),
             Self::PatternPick(_) | Self::ToggleMaskFixed(_) => false,
+        }
+    }
+
+    /// Whether it may take something of the user's away ([`Action::throws_away`]). What a
+    /// command or a script does isn't known, so each may.
+    pub const fn may_throw_away(&self) -> bool {
+        match self {
+            Self::Plain(action) => action.throws_away(),
+            Self::UnixCmd(_) | Self::Command(_) | Self::Lua(_) => true,
+            Self::PatternPick(_) | Self::Jump(_) | Self::ToggleMaskFixed(_) | Self::Prompt(_) => {
+                false
+            }
         }
     }
 }
@@ -221,12 +242,10 @@ impl UserKeymap {
     /// The key bound to `action`, the last one where there are several; not one
     /// a later binding took for something else.
     pub fn key_for(&self, action: &Action) -> Option<&KeyChord> {
-        let fires = |bound: &BoundAction| matches!(bound, BoundAction::Plain(a) if a == action);
-        self.entries
-            .iter()
-            .rev()
-            .map(|b| &b.chord)
-            .find(|chord| self.find(&chord.press()).is_some_and(fires))
+        self.entries.iter().rev().map(|b| &b.chord).find(|chord| {
+            let bound = self.find(&chord.press());
+            bound.is_some_and(|bound| bound.fires(action))
+        })
     }
 
     pub fn find(&self, ev: &KeyEvent) -> Option<&BoundAction> {

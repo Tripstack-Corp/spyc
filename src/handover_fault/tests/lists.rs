@@ -150,6 +150,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          connection (`jar::OwnLink::hand_over`), not `App::hand_over`",
     ),
     (
+        "src/mcp/parked.rs",
+        "await_answer",
+        "upgrade",
+        "`line` is the thread's `Weak<Line>` to its connection: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/jar/watch.rs",
         "told",
         "upgrade",
@@ -267,6 +273,24 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/mcp/far.rs",
+        "open",
+        true,
+        "takes the connections at a remote tab's door, on its start's worker: no file",
+    ),
+    (
+        "src/mcp/far.rs",
+        "accept",
+        true,
+        "answers one connection of a remote tab's agent, from the loop or by reading: no file",
+    ),
+    (
+        "src/pane/jar/remote/tools.rs",
+        "drop",
+        false,
+        "has a host stop forwarding a closed tab's socket and removes it there: no file here",
+    ),
+    (
         "src/pane/in_hand.rs",
         "start",
         false,
@@ -303,6 +327,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "writer",
         false,
         "writes spyc's output to its terminal, standard output: no file",
+    ),
+    (
+        "src/git/dating.rs",
+        "start",
+        false,
+        "dates the worktrees of a `W l` list: it reads, and writes nothing",
+    ),
+    (
+        "src/git/dating.rs",
+        "begin",
+        false,
+        "walks one worktree to date it: it reads, and writes nothing",
     ),
     (
         "src/remote/control.rs",
@@ -421,12 +457,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "writes an agent's own configuration, no session or token",
     ),
     (
-        "src/app/worktree_picker.rs",
-        "read_rows",
-        false,
-        "reads the worktrees for the picker",
-    ),
-    (
         "src/clipboard.rs",
         "drain_pipe",
         false,
@@ -452,7 +482,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/fs/finder.rs",
-        "find_paths",
+        "find_paths_in",
         false,
         "walks the tree to find paths: it reads, and writes nothing",
     ),
@@ -464,7 +494,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/fs/grep.rs",
-        "search_to_vec",
+        "search_to_vec_in",
         false,
         "searches file contents: it reads, and writes nothing",
     ),
@@ -491,6 +521,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "write_spyc",
         false,
         "writes what an agent's MCP proxy sends a spyc, to its socket, in `spyc --mcp`, not in spyc",
+    ),
+    (
+        "src/mcp/parked.rs",
+        "start_waiting",
+        false,
+        "waits for the loop's answer to an agent's `wait_for_scope_clear` and writes it to the agent's socket: no file",
     ),
     (
         "src/mcp/protocol.rs",
@@ -646,6 +682,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reaches; what it runs for a caller is this table's claim, read by a
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/git/dating.rs",
+        "start",
+        "say",
+        "sends the time of a `W l` list's worktree over a channel, and wakes the loop",
+    ),
     (
         "src/pane/in_hand.rs",
         "start",
@@ -825,6 +867,18 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
+        "src/mcp/far.rs",
+        "open",
+        "closes a remote tab's new door, its own socket here, to other users, which no other spyc reads: \
+         no session, token or session jar's socket",
+    ),
+    (
+        "src/mcp/far.rs",
+        "drop",
+        "removes a remote tab's door as it closes, its own socket here, which no other spyc reads: \
+         no session, token or session jar's socket",
+    ),
+    (
         "src/mcp/let_go.rs",
         "make_token",
         "the token `spyc attach -d` sends, which every spyc makes for itself as it starts to listen",
@@ -911,6 +965,31 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/launch_env.rs",
         "prepare",
         "a tab's launch record, in a private temporary directory",
+    ),
+    (
+        "src/fs/trash/freedesktop.rs",
+        "at",
+        "the folders of a system trash, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/freedesktop.rs",
+        "own",
+        "the folders of a system trash, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/freedesktop.rs",
+        "take",
+        "what says where an item in the system trash was, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/freedesktop.rs",
+        "write_new",
+        "what says where an item in the system trash was, for what is purged from the graveyard",
+    ),
+    (
+        "src/fs/trash/macos.rs",
+        "move_one",
+        "the mode of a folder on its way to the system trash, purged from the graveyard",
     ),
     (
         "src/state/graveyard.rs",
@@ -1113,11 +1192,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a pager's output, saved where the user said",
     ),
     (
-        "src/app/effect/executor.rs",
-        "save_pager_output",
-        "a pager's output, saved where the user said",
-    ),
-    (
         "src/app/image_ops.rs",
         "viewer_scratch_path",
         "a scratch or chosen file for viewing or saving what is shown",
@@ -1131,11 +1205,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/app/prompt.rs",
         "dispatch_prompt",
         "the file a prompt asks for (a new file or directory) in the user's tree",
-    ),
-    (
-        "src/app/tasks.rs",
-        "capture_spill_in",
-        "a capture's spill file, in its own temporary directory",
     ),
     (
         "src/app/worktree_clean.rs",
@@ -1249,6 +1318,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the folder a copy out of an archive makes its files in",
     ),
     (
+        "src/archive/read/take_out.rs",
+        "open",
+        "the mode of a folder that a copy out of an archive made",
+    ),
+    (
         "src/fs/ops.rs",
         "remove_tree",
         "the file commander's copy, move, remove or chmod of the user's files",
@@ -1256,11 +1330,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/fs/ops.rs",
         "copy_tree_recursive",
-        "the file commander's copy, move, remove or chmod of the user's files",
-    ),
-    (
-        "src/fs/ops.rs",
-        "copy_folder",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
@@ -1280,7 +1349,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops.rs",
-        "move_tree_by",
+        "rename_to",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "take_new_form",
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
@@ -1611,9 +1685,9 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the store of spyc-jar binaries, and the copies beside the sockets",
     ),
     (
-        "src/pane/scroll.rs",
-        "save_to_file",
-        "a scratch or chosen file for viewing or saving what is shown",
+        "src/fs/saved.rs",
+        "save_as",
+        "a pager's output or a pane's text the user saves, in their own directory",
     ),
     (
         "src/pane/ssh_agent.rs",

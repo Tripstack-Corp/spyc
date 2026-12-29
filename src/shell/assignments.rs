@@ -1,6 +1,7 @@
 //! The variable assignments a shell command line opens with
 //! (`FOO=1 BAR="a b" claude`): where they end, so a pane's `exec` goes after
-//! them and the program is read past them.
+//! them and the program is read past them. And a line's settings with their
+//! values left out, for what is shown or kept in a log.
 
 /// `command` as its leading assignments and the rest, each trimmed:
 /// `("FOO=1 BAR='a b'", "claude --x")`. A command with no assignments, or one
@@ -18,9 +19,9 @@ pub fn split_assignments(command: &str) -> (&str, &str) {
 /// is kept or shown: a token passed to a program this way stays out of it.
 /// Leading assignments come out one space apart; a later `NAME=value` (after
 /// another command, to `env`, in a script handed to a shell) is elided where
-/// it stands. Past a value whose end can't be told, nothing is kept. An
-/// option's (`--model=x`) is no setting. A command with none comes back as
-/// it is.
+/// it stands, and where its end isn't sure the rest of the line goes with it.
+/// A long option's (`--model=x`) is no setting. A command with none comes
+/// back as it is.
 pub fn without_values(command: &str) -> String {
     let (assignments, rest) = split_assignments(command);
     if assignments.is_empty() {
@@ -41,33 +42,43 @@ pub fn without_values(command: &str) -> String {
     words.join(" ")
 }
 
-/// `text` with the value of each `NAME=value` in it elided, wherever it is.
+/// `text` with the value of each setting in it elided, wherever it is. Where
+/// a value ends is sure only outside quotes and expansions and on the first
+/// line: a quoted word may be the setting whole or a script, and a later line
+/// a here-document's.
 fn values_elided(text: &str) -> String {
     let mut out = String::new();
-    let mut at = 0;
-    while let Some(eq) = text[at..].find('=').map(|i| at + i) {
-        out.push_str(&text[at..=eq]);
-        at = eq + 1;
-        if !names_a_setting(&text[..eq]) || text[at..].starts_with('=') {
+    let (mut kept, mut at) = (0, 0);
+    let (mut line, mut sure) = (Line::default(), true);
+    while let Some(c) = text[at..].chars().next() {
+        if c == '=' && names_a_setting(&text[..at]) {
+            out.push_str(&text[kept..=at]);
+            out.push('…');
+            let end = word_end(text, at + 1).filter(|_| sure && line.is_bare());
+            let Some(end) = end else {
+                return out;
+            };
+            (kept, at) = (end, end);
+            line = Line::default();
             continue;
         }
-        out.push('…');
-        // An escape inside a quoted script ends no word where it would here.
-        match word_end(text, at) {
-            Some(end) if !text[at..end].contains('\\') => at = end,
-            _ => return out,
-        }
+        sure = sure && c != '\n' && line.read(&text[..at], c);
+        at += c.len_utf8();
     }
-    out + &text[at..]
+    out + &text[kept..]
 }
 
-/// Whether `before`, the text up to an `=`, ends in a setting's name rather
-/// than an option's.
+/// Whether `before`, the text up to an `=`, ends in a setting's name
+/// (`A`, `A[0]`, `"A"`, `-eA`, `?key`) rather than a long option's.
 fn names_a_setting(before: &str) -> bool {
     let named = before.strip_suffix('+').unwrap_or(before);
-    let stem = named.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
-    let name = &named[stem.len()..];
-    name.starts_with(|c: char| !c.is_ascii_digit()) && !stem.ends_with('-')
+    if named.ends_with(['"', '\'', ']', '}', ')']) {
+        return true;
+    }
+    let begins = [' ', '\t', '\n', '"', '\'', '`', ';', '&', '|', '('];
+    let word = named.rsplit(begins).next().unwrap_or_default();
+    let option = word.starts_with("--") && !word.contains('=');
+    !option && word.contains(|c: char| c.is_alphanumeric() || c == '_')
 }
 
 /// The name of the program `command` runs, for a message or a label: its
@@ -115,49 +126,136 @@ pub fn program_start(command: &str) -> usize {
 /// `NAME=…` with a POSIX name: unquoted, so the shell takes it as an
 /// assignment rather than a word.
 pub fn is_assignment(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
-        return false;
-    };
+    word.split_once('=').is_some_and(|(name, _)| is_name(name))
+}
+
+/// Whether `command` opens with an assignment, `NAME=` or `NAME+=`, even one
+/// whose end [`split_assignments`] can't tell.
+pub fn opens_with_assignment(command: &str) -> bool {
+    let opening = command.trim_start_matches(ENDS).split_once('=');
+    opening.is_some_and(|(name, _)| is_name(name.strip_suffix('+').unwrap_or(name)))
+}
+
+/// A POSIX variable name.
+fn is_name(name: &str) -> bool {
     name.chars().next().is_some_and(|c| !c.is_ascii_digit())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Where the shell word starting at `start` ends: the next unquoted blank
 /// outside `$(…)` and `${…}`. `None` when it can't tell (an unclosed quote
-/// or expansion) or the word carries an unquoted operator or newline, which
-/// would make the line more than one simple command.
+/// or expansion, or what [`Line::read`] can't follow) or the word carries an
+/// unquoted operator or newline, which would make the line more than one
+/// simple command.
 fn word_end(s: &str, start: usize) -> Option<usize> {
-    let mut chars = s[start..].char_indices().peekable();
-    let mut depth = 0usize;
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next()?;
+    let mut line = Line::default();
+    for (i, c) in s[start..].char_indices() {
+        let at = start + i;
+        if line.is_bare() {
+            if BLANKS.contains(&c) {
+                return Some(at);
             }
-            '\'' => {
-                chars.find(|&(_, c)| c == '\'')?;
+            let expands = c == '(' && line.prev == Some('$');
+            if "\n;&|<>()".contains(c) && !expands {
+                return None;
             }
-            '"' | '`' => loop {
-                match chars.next()?.1 {
-                    '\\' => {
-                        chars.next()?;
-                    }
-                    q if q == c => break,
-                    _ => {}
-                }
-            },
-            '$' if matches!(chars.peek(), Some((_, '(' | '{'))) => {
-                chars.next();
-                depth += 1;
-            }
-            '(' | '{' if depth > 0 => depth += 1,
-            ')' | '}' if depth > 0 => depth -= 1,
-            '\n' | ';' | '&' | '|' | '<' | '>' | '(' | ')' if depth == 0 => return None,
-            c if BLANKS.contains(&c) && depth == 0 => return Some(start + i),
-            _ => {}
+        }
+        if !line.read(&s[start..at], c) {
+            return None;
         }
     }
-    (depth == 0).then_some(s.len())
+    line.is_bare().then_some(s.len())
+}
+
+/// A quote or an expansion a command line has open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    Single,
+    /// `$'…'`, in which some shells read a `\'` as a quote and some don't.
+    Ansi,
+    Double,
+    Backtick,
+    /// `$(…)`, or a `(…)` in one.
+    Paren,
+    /// `${…}`.
+    Brace,
+}
+
+/// What is open at a place in a command line, read a character at a time.
+#[derive(Default)]
+struct Line {
+    open: Vec<Open>,
+    escaped: bool,
+    prev: Option<char>,
+    here_doc: bool,
+}
+
+impl Line {
+    /// Whether the next character stands in no quote or expansion and is not
+    /// escaped.
+    const fn is_bare(&self) -> bool {
+        self.open.is_empty() && !self.escaped
+    }
+
+    /// Whether a `'` is itself here: in double quotes, or in a `${…}` in them.
+    fn quotes_a_quote(&self) -> bool {
+        let within = self.open.iter().rev().find(|open| **open != Open::Brace);
+        within == Some(&Open::Double)
+    }
+
+    /// Read `c`, which comes after `before`. `false` at what can't be followed
+    /// from here on: a `\'` in `$'…'`, and in `$(…)` a comment, a
+    /// here-document or a `case`, whose patterns end in a `)` of their own.
+    fn read(&mut self, before: &str, c: char) -> bool {
+        let prev = self.prev.replace(c);
+        if std::mem::take(&mut self.escaped) {
+            self.prev = None;
+            return true;
+        }
+        let within = self.open.last().copied();
+        match (within, c) {
+            // An escaped backslash: every shell ends the quote at a `'` after it.
+            (Some(Open::Ansi), '\\') if prev == Some('\\') => self.prev = None,
+            (Some(Open::Ansi), '\'') if prev == Some('\\') => return false,
+            (Some(Open::Single | Open::Ansi), '\'')
+            | (Some(Open::Double), '"')
+            | (Some(Open::Backtick), '`')
+            | (Some(Open::Paren), ')')
+            | (Some(Open::Brace), '}') => {
+                self.open.pop();
+            }
+            (Some(Open::Single | Open::Ansi), _) => {}
+            (_, '\\') => self.escaped = true,
+            (Some(Open::Backtick), _) => {}
+            (_, '`') => self.open.push(Open::Backtick),
+            (_, '"') => self.open.push(Open::Double),
+            (_, '\'') if self.quotes_a_quote() => {}
+            (_, '\'') if prev == Some('$') => self.open.push(Open::Ansi),
+            (_, '\'') => self.open.push(Open::Single),
+            (_, '(') if prev == Some('$') || within == Some(Open::Paren) => {
+                self.open.push(Open::Paren);
+            }
+            (_, '{') if prev == Some('$') => self.open.push(Open::Brace),
+            (Some(Open::Paren), '#') => {
+                return !prev.is_some_and(|p| p == '(' || p == ';' || ENDS.contains(&p));
+            }
+            (Some(Open::Paren), '<') if prev == Some('<') => self.here_doc = true,
+            (Some(Open::Paren), '\n') if self.here_doc => return false,
+            (Some(Open::Paren), c) if ENDS.contains(&c) => return !begins_a_case(before),
+            _ => {}
+        }
+        true
+    }
+}
+
+/// Whether `before` ends in the `case` of a `case … in`, where a command may
+/// begin, rather than in an argument.
+fn begins_a_case(before: &str) -> bool {
+    let begins = ["(", ";", "\n", "|", "&", "{", " do", " then", " else"];
+    before.strip_suffix("case").is_some_and(|before| {
+        let ahead = before.trim_end_matches(BLANKS);
+        begins.iter().any(|b| ahead.ends_with(b))
+    })
 }
 
 #[cfg(test)]
@@ -228,13 +326,48 @@ mod tests {
         for (cmd, kept) in [
             ("cd x && FOO=tok claude", "cd x && FOO=… claude"),
             ("env FOO='t k' claude --x", "env FOO=… claude --x"),
-            ("sh -c 'FOO=tok claude'", "sh -c 'FOO=… claude'"),
+            ("sh -c 'FOO=tok claude'", "sh -c 'FOO=…"),
             ("sh -c \"FOO=\\\"a b\\\" x\"", "sh -c \"FOO=…"),
             ("export FOO=tok; claude", "export FOO=…"),
             ("FOO=tok; claude", "FOO=…"),
             ("FOO='open claude", "FOO=…"),
             ("A=1 make B=tok all", "A=… make B=… all"),
             ("curl https://x/?key=tok -s", "curl https://x/?key=… -s"),
+            ("A=\"$(echo \"t k\")\" cat", "A=… cat"),
+            ("A=$'t k\\\\' B=x cat", "A=… B=… cat"),
+            ("A=\"${B:-\"t k\"}\" cat", "A=… cat"),
+            ("env A=\"`echo \"t k\"`\" cat", "env A=… cat"),
+            ("env A=t\\ k cat", "env A=… cat"),
+            ("A[0]=tok cat", "A[0]=… cat"),
+            ("A[$i]+=tok cat", "A[$i]+=… cat"),
+            ("env A==tok cat", "env A=… cat"),
+            ("env \"A\"=tok cat", "env \"A\"=… cat"),
+            ("env my-var=tok cat", "env my-var=… cat"),
+            ("docker run -eA=tok x", "docker run -eA=… x"),
+            ("docker run --env=A=tok x", "docker run --env=A=… x"),
+        ] {
+            assert_eq!(without_values(cmd), kept, "{cmd}");
+        }
+    }
+
+    /// Where a setting stands inside quotes or an expansion, on a later line,
+    /// or past what this scanner can't read, where its value ends isn't sure,
+    /// and the rest of the line goes with it.
+    #[test]
+    fn without_values_drops_the_rest_where_a_values_end_isnt_sure() {
+        for (cmd, kept) in [
+            ("env 'A=t k' cat", "env 'A=…"),
+            ("export \"A=t k\"", "export \"A=…"),
+            ("docker run -e 'A=t k' x", "docker run -e 'A=…"),
+            ("docker run --env='A=t k' x", "docker run --env='A=…"),
+            ("sh -c 'A=\"t k\" cat'", "sh -c 'A=…"),
+            ("echo $(A=t k) x", "echo $(A=…"),
+            ("cat <<E\nA=t k\nE", "cat <<E\nA=…"),
+            ("cat <<E\nit's\nA=t k\nE", "cat <<E\nit's\nA=…"),
+            ("A=$'x\\'y k' cat", "A=…"),
+            ("A=$'x\\\\\\'y k' cat", "A=…"),
+            ("A=(t k) cat", "A=…"),
+            ("A=$(case x in x) echo t k;; esac) cat", "A=…"),
         ] {
             assert_eq!(without_values(cmd), kept, "{cmd}");
         }

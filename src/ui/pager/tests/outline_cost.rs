@@ -96,6 +96,11 @@ fn a_frame_lays_out_the_entries_it_shows() {
         let read = [&with, &without].map(|view| text_read::during(|| draw(view)));
         assert!(read[0] <= read[1], "{read:?} read from line {place}");
     }
+    // Near the end it looks whether that is in view: a screen more at most.
+    with.scroll_to_bottom(H);
+    without.scroll_to_bottom(H);
+    let read = [&with, &without].map(|view| text_read::during(|| draw(view)));
+    assert!(read[0] <= read[1] * 2, "{read:?} read at the end");
 }
 
 /// Neither a scroll in the text nor a move in the outline looks at more than a

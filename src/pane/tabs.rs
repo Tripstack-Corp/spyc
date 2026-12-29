@@ -23,12 +23,12 @@ pub use given::AsGiven;
 pub use label::TabLabel;
 pub use later::Later;
 pub use program_status::ProgramRecords;
-pub use report::{Away, ReportedStatus, RetiredReason};
+pub use report::{Away, FarNotices, ReportedStatus, RetiredReason};
 pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 pub use running::RunningAgent;
 use shown::exit_suffix;
 pub(super) use shown::signal_number;
-pub use shown::{CAPTURED, shown_label, strip_exit_suffix, task_name};
+pub use shown::{CAPTURED, restored_label, shown_label, strip_exit_suffix, task_name};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -141,6 +141,9 @@ pub struct TabInfo {
     /// sees it (→ no notification). `settle_agent_activity` owns this field, so
     /// the pre-set can't hide the transition. Starts `Unknown`.
     pub notified: AgentActivity,
+    /// For a tab on another host, the notices held back so its reports can't
+    /// flood the user's screen. Never saved.
+    pub far_notices: FarNotices,
     /// When a `Done` landed on this tab while it was out of view, kept until
     /// the user brings the tab into view (`App::in_view_tab`). It outlives the
     /// done report's decay to idle, so the tab's dot stays a teal `■`. Never
@@ -198,6 +201,9 @@ pub struct TabInfo {
     pub held_waiting: Option<ReportedStatus>,
     /// The questions a `blocked` report is live for. Never saved.
     pub questions: crate::agent::turn_facts::Questions,
+    /// What the main agent last said, while the live report is red for a
+    /// subagent's question. Never saved.
+    pub behind: Option<ReportedStatus>,
     /// Bounded reported lifecycle metadata, oldest first. No arguments or
     /// conversation content; reset on spawn, not persisted or proof of trust.
     pub recent_hook_events: std::collections::VecDeque<(
@@ -234,6 +240,9 @@ pub struct TabInfo {
     /// the tab lands: kept if its program was taken back from its jar, still
     /// in it, dropped if it was started again (#2680).
     pub carried_session: Option<String>,
+    /// Its vim prompt as the spyc that handed it over knew it (`SavedTab::vim`),
+    /// until the tab lands ([`Self::land_carried_vim`]).
+    pub carried_vim: Option<crate::state::sessions::SavedVim>,
     /// A tab a copy left unstarted (#1848): where its program may still run.
     pub copy_of: Option<String>,
     /// The host the tab's program runs on, when it is another one (#2182):
@@ -415,8 +424,8 @@ impl TabInfo {
 
     pub fn new(command: impl Into<String>, cwd: impl Into<PathBuf>) -> Self {
         let command = command.into();
-        let label =
-            TabLabel::new(crate::shell::assignments::program_word(&command).unwrap_or("???"));
+        let program = crate::shell::assignments::program_name(&command);
+        let label = TabLabel::new(if program.is_empty() { "???" } else { &program });
         let cwd = cwd.into();
         let uid = uuid::Uuid::now_v7();
         // Phase seed = the UUID's low 64 bits. v7's high bits are a millisecond
@@ -432,6 +441,7 @@ impl TabInfo {
             last_output_at: None,
             activity: AgentActivity::Unknown,
             notified: AgentActivity::Unknown,
+            far_notices: FarNotices::default(),
             unseen_done: None,
             program: ProgramRecords::default(),
             away: None,
@@ -446,6 +456,7 @@ impl TabInfo {
             turn_open: false,
             held_waiting: None,
             questions: crate::agent::turn_facts::Questions::default(),
+            behind: None,
             recent_hook_events: std::collections::VecDeque::new(),
             status_hooks_at_spawn: false,
             conversation_saved: false,
@@ -454,6 +465,7 @@ impl TabInfo {
             pending_resume_send: None,
             carried_live: None,
             carried_session: None,
+            carried_vim: None,
             copy_of: None,
             far: None,
             held_for_its_prompt: false,
@@ -1024,6 +1036,7 @@ mod tests {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         })
         .expect("SavedTab serializes");
         assert!(

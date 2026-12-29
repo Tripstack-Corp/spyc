@@ -69,6 +69,9 @@ impl App {
     /// A key as it arrives: what is done once for each, then what it does
     /// ([`Self::dispatch_key`]). One held for a folder arrives only here.
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        self.view
+            .last_keys
+            .note(key.code, std::time::Instant::now());
         // A mouse text selection is a transient, pointer-made thing: the next
         // keyboard action retires it, the way a terminal's own selection clears when
         // you type. Both of these hold POSITIONS (list row indices, pane screen
@@ -141,6 +144,10 @@ impl App {
         self.state.flash = None;
         // Per-turn; the pager sink re-arms it (#166 flash relocation).
         self.view.input_went_to_pager = false;
+
+        if self.stops_a_look(key) {
+            return Ok(Vec::new());
+        }
 
         // ^C is intentionally a no-op at the spyc-normal level (we
         // don't quit on Ctrl+C, that footgun's too easy with one
@@ -301,14 +308,16 @@ impl App {
         Ok(Vec::new())
     }
 
-    /// A key held for a folder on its way in ([`Self::held_for_folder`]), or one
+    /// A key held for a folder on its way in ([`Self::held_for_folder`]) or for
+    /// a `W l`'s list ([`Self::held_for_worktrees`]), or one
     /// the inventory or graveyard view in the column takes itself: `Some`
     /// with its effects, `None` for the resolver. A chord's next key, and a
     /// prefix that arms one from the pane, are the resolver's, never a view's:
     /// the inventory's `x`, `p` and `Esc` also end `^a x`, `^a p` and `^a Esc`
     /// (#963).
     fn view_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
-        if self.held_for_folder(&crossterm::event::Event::Key(key)) {
+        let event = crossterm::event::Event::Key(key);
+        if self.held_for_folder(&event) || self.held_for_worktrees(&event) {
             return Some(Vec::new());
         }
         let views_own = !super::util::is_spyc_meta_when_pane_focused(
@@ -509,8 +518,11 @@ impl App {
                     return self.paste_at_the_consent(text);
                 }
                 // Splice into the active prompt buffer. Strip newlines (prompts
-                // are single-line).
-                if let Mode::Prompting(ref mut p) = self.state.mode {
+                // are single-line). A question one key answers has none to show it
+                // in, and a paste is no answer.
+                if let Mode::Prompting(ref mut p) = self.state.mode
+                    && !Self::answers_on_one_key(&p.kind)
+                {
                     let clean = text.replace(['\n', '\r'], " ");
                     if let Some(ed) = p.editor.as_mut() {
                         // Editor (`!` / `;` / `:`): splice at the cursor, then
@@ -563,7 +575,8 @@ impl App {
                 Vec::new()
             }
             route::InputSink::Resolver => {
-                if self.held_for_folder(&crossterm::event::Event::Paste(text.clone())) {
+                let event = crossterm::event::Event::Paste(text.clone());
+                if self.held_for_folder(&event) || self.held_for_worktrees(&event) {
                     return Vec::new();
                 }
                 // File-list normal mode — nowhere sensible to send a paste.

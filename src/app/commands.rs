@@ -14,6 +14,7 @@ pub(super) use why_git::{Dump, cmd_why_git};
 
 use crate::keymap::Action;
 use crate::pane::PaneTabs;
+use crate::shell::assignments::without_values;
 use crate::ui::pager::PagerView;
 
 use super::activity_diagnostics::activity_dump_lines;
@@ -165,7 +166,8 @@ impl App {
             // Pure names were resolved above; Lua `:`-commands were resolved at
             // the top of this method (before the pure short-circuit); anything
             // unregistered is genuinely unknown.
-            self.state.flash_error(format!("unknown command: {input}"));
+            let said = command_table::unknown_command(input);
+            self.state.flash_error(said);
             Vec::new()
         }
     }
@@ -282,9 +284,11 @@ pub(super) fn cmd_mouse(app: &mut App, args: &str) -> Vec<Effect> {
                 "mouse: following config ([mouse] capture = {want})"
             ));
         }
-        other => app
-            .state
-            .flash_error(format!("usage: :mouse on|off|auto  (got `{other}`)")),
+        other => {
+            let got = without_values(other);
+            app.state
+                .flash_error(format!("usage: :mouse on|off|auto  (got `{got}`)"));
+        }
     }
     Vec::new()
 }
@@ -358,8 +362,9 @@ pub(super) fn cmd_activity(app: &mut App, args: &str) -> Vec<Effect> {
         "transparent" => (HudStyle::Transparent, "transparent"),
         "solid" => (HudStyle::Solid, "solid"),
         other => {
+            let got = without_values(other);
             app.state.flash_error(format!(
-                "usage: :activity [dump|transparent|solid]  (got `{other}`)"
+                "usage: :activity [dump|transparent|solid]  (got `{got}`)"
             ));
             return Vec::new();
         }
@@ -540,6 +545,9 @@ pub(super) fn cmd_unsetenv(app: &mut App, args: &str) -> Vec<Effect> {
     let name = args.trim();
     if name.is_empty() {
         app.state.flash_error("unsetenv: expected NAME");
+    } else if name.contains('=') || name.contains(char::is_whitespace) {
+        app.state
+            .flash_error("unsetenv: expected NAME, with no value");
     } else if app.state.active_project_mut().env.unset(name) {
         app.state.flash_info(format!("unsetenv {name}"));
     } else {
@@ -577,8 +585,9 @@ fn parse_task_id_arg(app: &mut App, args: &str, cmd: &str) -> TaskIdArg {
     } else if let Ok(id) = args.parse::<u32>() {
         TaskIdArg::Id(id)
     } else {
+        let got = without_values(args);
         app.state
-            .flash_error(format!("{cmd}: expected task id (got {args:?})"));
+            .flash_error(format!("{cmd}: expected task id (got {got:?})"));
         TaskIdArg::Invalid
     }
 }
@@ -658,9 +667,11 @@ pub(super) fn cmd_pane_to_task(app: &mut App, args: &str) -> Vec<Effect> {
                 app.demote_pane_to_task();
             }
         }
-        _ => app
-            .state
-            .flash_error(format!("pane-to-task: expected tab number (got {args:?})")),
+        _ => {
+            let got = without_values(args);
+            app.state
+                .flash_error(format!("pane-to-task: expected tab number (got {got:?})"));
+        }
     }
     Vec::new()
 }

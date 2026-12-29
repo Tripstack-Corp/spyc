@@ -102,7 +102,9 @@ impl VimMode {
     }
 }
 
-fn known_vim_mode<'de, D: serde::Deserializer<'de>>(
+/// A saved or sent vim mode: one this spyc doesn't know, or a value of another
+/// type, is none.
+pub fn known_vim_mode<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<VimMode>, D::Error> {
     Ok(Option::<Value>::deserialize(deserializer)?

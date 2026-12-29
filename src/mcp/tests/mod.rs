@@ -22,17 +22,20 @@ mod attribution;
 mod coexistence;
 mod control;
 mod discovery;
+mod git_below_top;
 mod git_diff_base;
 mod git_roots;
 mod handed_back;
 mod held_calls;
 mod later_server;
 mod moved_pane;
+mod parked_calls;
 mod peer_closed;
 mod private_state;
 mod search_lines;
 mod slow_replies;
 mod status_events;
+mod unknown_arguments;
 mod wrong_arguments;
 
 fn make_request(id: u64, method: &str, params: Value) -> String {
@@ -188,7 +191,7 @@ fn tools_list_response() {
     .unwrap();
     let resp = parse_response(&output);
     let tools = resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 26);
+    assert_eq!(tools.len(), 27);
     assert_eq!(tools[0]["name"], "get_spyc_context");
     assert_eq!(tools[1]["name"], "report_status");
     assert_eq!(tools[2]["name"], "register_scope");
@@ -215,6 +218,7 @@ fn tools_list_response() {
     assert_eq!(tools[23]["name"], "git_log");
     assert_eq!(tools[24]["name"], "git_diff");
     assert_eq!(tools[25]["name"], "get_pane_info");
+    assert_eq!(tools[26]["name"], "post_to_board");
 }
 
 #[test]

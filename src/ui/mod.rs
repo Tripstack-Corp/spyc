@@ -9,6 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 pub mod agent_board;
 pub mod agent_hud;
+pub mod ansi_lines;
 pub mod blame_render;
 pub mod color_depth;
 pub mod diff_render;
@@ -26,6 +27,7 @@ pub mod markdown;
 pub mod pager;
 pub mod project_chips;
 pub mod prompt;
+pub mod room;
 pub mod scrollback;
 pub mod status;
 pub mod status_flags;

@@ -10,6 +10,7 @@
 //! stays in `app` and reads these fields directly, so the struct and its fields
 //! are `pub`.
 
+use crate::pane::output_tail::OutputTail;
 use crate::pane::pty_host::PtyHost;
 
 /// Background capture for a `!` command. The child runs under a PTY
@@ -23,8 +24,12 @@ pub struct PendingCapture {
     /// channel / closed / exit_status / last_size). `BackgroundTask` and `Pane`
     /// hold the same.
     pub host: PtyHost,
-    /// Accumulated raw bytes for the pager (ANSI included).
-    pub buffer: Vec<u8>,
+    /// The last raw bytes for the pager (ANSI included), which shows these and
+    /// keeps the lines of those before them (`ui::pager::output`).
+    pub buffer: OutputTail,
+    /// Which pager is its own (`PagerView::capture`), whichever project is in
+    /// view.
+    pub pager: u32,
     pub title: String,
     pub cmd_display: String,
     /// When the capture started — for the elapsed timer.
@@ -35,29 +40,7 @@ pub struct PendingCapture {
     /// task via `:fg`. ^Z will reuse the same id when re-backgrounding so
     /// the user sees `task #3` consistently across the round-trip.
     pub original_id: Option<u32>,
-    /// Full, uncapped output spilled to disk (see [`CaptureSpill`]). The live
-    /// `buffer` front-trims its head at `TASK_BUFFER_CAP` to bound the per-tick
-    /// re-parse, which silently drops the START of a large capture — fatal for
-    /// newest-first output like `git log`. This spill preserves everything so
-    /// the finished pager renders the whole thing. `None` when the spill file
-    /// couldn't be created (graceful fallback to `buffer`) or for a
-    /// `:fg`-promoted task (whose head was already gone).
-    pub full_log: Option<CaptureSpill>,
     /// Its jar's start still under way: its host is a stand-in until that
     /// start lands (`app::capture_starts`).
     pub jar_start: Option<u64>,
-}
-
-/// On-disk spill of a `!` capture's full, uncapped output. Lives in the
-/// session-scoped spill dir (`Runtime::capture_spill_dir`), so it outlives any
-/// single pager close — closed captures sit on the pager's back/forward history
-/// — but is removed with that dir at shutdown, never per-capture.
-pub struct CaptureSpill {
-    /// Append handle for the live tee.
-    pub file: std::fs::File,
-    /// Path, for reading the whole thing back when the capture finishes.
-    pub path: std::path::PathBuf,
-    /// Bytes written so far — bounds the spill to `CAPTURE_SPILL_MAX` so a
-    /// runaway `!yes` can't fill the disk.
-    pub bytes: u64,
 }

@@ -128,7 +128,7 @@ fn pages_typed_ahead_are_the_focused_columns() {
 fn pages_typed_ahead_fit_the_room_the_list_has() {
     fn over_a_pane(on: &mut Loop, zoom: ZoomTarget) {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.state.active_project_mut().pane.zoom = zoom;
     }
@@ -169,7 +169,7 @@ fn a_prompt_opened_meanwhile_takes_no_key_typed_at_the_list() {
     }
     with_loop(|on| {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.snapshot_pane_routing();
         let slow = ReadWatch::holding(&on.sub);
@@ -354,7 +354,7 @@ fn after_e_on_a_link(to_the_pane: bool) -> (bool, String) {
     with_loop(|on| {
         on_a_link_to_a_file(on);
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.snapshot_pane_routing();
         on.keys("e");
@@ -506,7 +506,7 @@ fn an_older_read_that_lands_first_is_dropped() {
 fn keys_typed_at_the_list_are_not_sent_to_the_pane() {
     with_loop(|on| {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.snapshot_pane_routing();
         let slow = ReadWatch::holding(&on.sub);

@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 
+use crate::agent::board_posts::{Kind, TEXT_CHARS};
+
 /// What a description of a tool whose answer carries text spyc didn't write
 /// says of it (#1977).
 macro_rules! others_text {
@@ -34,6 +36,18 @@ macro_rules! line_preview {
         " Each hit's `text` is the line as the file has it, tabs included, but at most 400 characters, then `…` with `cut` true, and with its control and format characters escaped (`\\u{202e}`); `get_file_content` returns the bytes."
     };
 }
+
+/// What `wait_for_scope_clear`'s description says of its connection, which is
+/// read on as the call waits (#817).
+macro_rules! read_on {
+    () => {
+        " Your other calls are answered while it waits, and cancelling it ends it."
+    };
+}
+
+/// [`read_on`], which a remote tab's door leaves out: it reads nothing more
+/// until the call is answered (`super::far`).
+pub(super) const READ_ON: &str = read_on!();
 
 /// The `tools/list` result.
 pub fn tools() -> Value {
@@ -113,7 +127,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "wait_for_scope_clear",
-                "description": concat!("Block until no OTHER agent's `merging` scope claim overlaps `paths` (or `timeout_ms` elapses) — the coordination verb for the merge train. Register your merge (register_scope intent='merging'), then wait_for_scope_clear on the same paths: you resume once whoever's mid-merge on overlapping files releases, so concurrent agents serialize instead of colliding + rebasing. Returns {outcome: 'cleared'|'timed_out', conflicts:[...]}. Your OWN claims never block you. Always bounded by a timeout (default 5m, hard cap 10m).", others_text!()),
+                "description": concat!("Block until no OTHER agent's `merging` scope claim overlaps `paths` (or `timeout_ms` elapses) — the coordination verb for the merge train. Register your merge (register_scope intent='merging'), then wait_for_scope_clear on the same paths: you resume once whoever's mid-merge on overlapping files releases, so concurrent agents serialize instead of colliding + rebasing. Returns {outcome: 'cleared'|'timed_out', conflicts:[...]}. Your OWN claims never block you. Always bounded by a timeout (default 5m, hard cap 10m).", read_on!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -374,7 +388,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_status",
-                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean. Pass `root` to inspect a different worktree you're working in.", others_text!()),
+                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean; a `root` in no git repository is an error. Every `path` is by the repository's top. Pass `root` to inspect a different worktree you're working in; a folder below a worktree's top answers for all of it.", others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -387,7 +401,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_log",
-                "description": concat!("Recent commit history of the focused column's worktree (HEAD, newest first), in-process. Returns a JSON array: {short_id, author, time, subject} per commit. Use it to orient on what's landed without shelling out to `git log`. Pass `root` for a different worktree you're working in.", others_text!()),
+                "description": concat!("Recent commit history of the focused column's worktree (HEAD, newest first), in-process. Returns a JSON array: {short_id, author, time, subject} per commit. Use it to orient on what's landed without shelling out to `git log`. Pass `root` for a different worktree you're working in; a folder below a worktree's top answers for all of it.", others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -401,7 +415,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_diff",
-                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty string when there's nothing to show). Pass `root` for a different worktree, and `paths` to restrict to specific files/subtrees.", patch_bytes!()),
+                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty when it has no change to show, which says nothing of an ignored file, a new link to a folder, what is behind a link, what a submodule hasn't committed or another worktree inside this one; a call that can't be answered is an error that says why). Pass `root` for a different worktree: a folder below its top answers for all of it, and `paths` then go by that folder. Pass `paths` to restrict to specific files/subtrees. The headers' names are by the repository's top, whatever `root` is.", patch_bytes!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -420,7 +434,7 @@ pub fn tools() -> Value {
                         "paths": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "Optional repo-relative paths (forward-slash) to restrict the diff to. Empty/omitted = the whole worktree."
+                            "description": "Optional files or folders (forward-slash) to restrict the diff to, each absolute or relative to `root` (with no `root`, to the worktree's top); `.` is that folder and `..` the one above it. Not patterns: `*.rs` is refused, as is a path outside the repository, in another worktree or a submodule inside it, or one that names nothing. Empty/omitted = the whole worktree, also from a `root` below its top."
                         },
                         "root": {
                             "type": "string",
@@ -444,6 +458,26 @@ pub fn tools() -> Value {
                             "description": "If true, every tab of your project, one after another. Can't be combined with `pane_id`."
                         }
                     }
+                }
+            },
+            {
+                "name": "post_to_board",
+                "description": "Post one short line for the user, who reads it on spyc's agent board beside your tab when they choose: what you are starting, a result, or a question. Post as you start a piece of work, when you have a result and when you are stuck, not at every step. It is shown as your own words, sets no status and notifies nobody: `report_status` does that. The user can't answer on the board, so ask a question in your own tab too. Other agents don't see it. At most 10 a minute. Posts for your own tab; a connection with no tab is refused.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "text": {
+                            "type": "string",
+                            "maxLength": TEXT_CHARS,
+                            "description": "One line. A longer one is refused, not cut."
+                        },
+                        "kind": {
+                            "type": "string",
+                            "enum": Kind::ALL.map(Kind::name),
+                            "description": "progress (the default) = what you are doing; result = what came of it; question = what you need to know, shown as waiting for an answer in your tab."
+                        }
+                    },
+                    "required": ["text"]
                 }
             }
         ]

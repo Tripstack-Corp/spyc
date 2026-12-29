@@ -46,12 +46,15 @@ fn places_in<'a>(
     let needle = query.to_lowercase();
     let spaces_too = rule.stops.is_some() && needle.contains(' ') && !needle.contains('\t');
     // Reuse one plain-text scratch buffer across the whole buffer rather
-    // than allocating a fresh `line_plain_text` String per line. (The
-    // lowercase still allocates once per line — `to_lowercase` is kept
-    // for its exact, full-string casing semantics — so this is 1 alloc
-    // per line instead of 2, which matters on a large file pager where a
-    // single search commit scans every line.)
+    // than allocating a fresh `line_plain_text` String per line, and one more
+    // for an ASCII line's lowercase, so that such a line allocates nothing,
+    // which matters on a large file pager where a single search commit scans
+    // every line. (Any other line's lowercase still allocates once per line:
+    // `to_lowercase` is kept for its exact, full-string casing semantics,
+    // which the query has too. It ends a word in `ς` where a character at a
+    // time gives `σ`, and then `ΟΔΟΣ` isn't in `ΟΔΟΣ ΑΘΗΝΑΣ`.)
     let mut plain = String::new();
+    let mut lower = String::new();
     let mut hits = Hits::default();
     for (line, text) in lines.into_iter().enumerate() {
         #[cfg(test)]
@@ -62,7 +65,13 @@ fn places_in<'a>(
         }
         let tabs = (spaces_too && plain.contains('\t')).then(|| rule.of(text));
         let searched = tabs.map_or(Cow::Borrowed(&*plain), |tabs| tabs.laid_out(&plain));
-        let lower = searched.to_lowercase();
+        if searched.is_ascii() {
+            lower.clear();
+            lower.push_str(&searched);
+            lower.make_ascii_lowercase();
+        } else {
+            lower = searched.to_lowercase();
+        }
         if plain.len() <= whole || needle.is_empty() {
             if lower.contains(&needle) {
                 let bytes = (0, 0);
@@ -183,7 +192,9 @@ impl PagerView {
     }
 
     pub fn line_count(&self) -> usize {
-        self.lines.len()
+        self.table
+            .as_ref()
+            .map_or(self.lines.len(), |table| table.rows())
     }
 
     /// Lines visible per "page" — viewport_height * columns.
@@ -237,6 +248,18 @@ impl PagerView {
         self.columns <= 1 && few && self.end_in(rows, true).place == (0, 0)
     }
 
+    /// Whether the view was scrolled as far down as it goes. A page that is all
+    /// in view is at its top.
+    pub(super) fn is_at_its_end(&self) -> bool {
+        let (top, rows) = (self.top_place(), self.height_or_a_guess());
+        // A line takes a row at least, so the text is measured near the end only.
+        let near = self.lines.len().saturating_sub(top.0) <= usize::from(rows);
+        self.columns <= 1
+            && near
+            && top != (0, 0)
+            && top >= self.end_in(rows, self.wants_marker_row()).place
+    }
+
     fn clamp_scroll(&mut self, viewport_height: u16) {
         if self.columns > 1 {
             self.scroll = self.scroll.min(self.scroll_max(viewport_height));
@@ -249,6 +272,10 @@ impl PagerView {
     }
 
     pub fn scroll_by(&mut self, delta: i32, viewport_height: u16) {
+        if let Some(table) = &mut self.table {
+            table.scroll(delta as isize, viewport_height.into());
+            return;
+        }
         // The wheel moves the view under a selection, not the selection.
         if !self.is_visual() {
             self.stop_wanting();
@@ -293,6 +320,14 @@ impl PagerView {
         self.scroll = line;
         self.inside = None;
         self.clamp_scroll_auto();
+    }
+
+    /// Whether the end is in view. The height is the last frame's: a fixed 40
+    /// under-shoots on a tall terminal, and an auto-tail would then leave the
+    /// top half with content and `~` markers in the rest until the user scrolls.
+    pub fn is_at_bottom(&self) -> bool {
+        let page = self.page_lines(self.height_or_a_guess());
+        self.scroll >= self.line_count().saturating_sub(page)
     }
 
     /// Scroll-to-bottom using the viewport height the most recent
@@ -453,6 +488,9 @@ impl PagerView {
                 return true;
             }
         };
+        if self.table.is_some() {
+            return self.commit_table_search(&query, backward);
+        }
         if query.is_empty() {
             return true;
         }
@@ -848,7 +886,10 @@ impl PagerView {
             });
         }
         match &self.search {
-            Search::Off => self.top_so_far().map(str::to_owned),
+            Search::Off => match &self.table {
+                Some(table) => table.find_status(),
+                None => self.top_so_far().map(str::to_owned),
+            },
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
             }

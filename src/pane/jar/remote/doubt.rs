@@ -85,8 +85,29 @@ pub(super) fn ended_meanwhile(host: &str) -> String {
     )
 }
 
+/// What a tab on another host, held for the prompt `command` may give, says.
+pub fn held_for_its_prompt(command: &str) -> &'static str {
+    if crate::agent::behind_a_shell::cant_tell_what_it_starts(command) {
+        PROGRAM_NOT_TOLD
+    } else {
+        HAS_ITS_PROMPT
+    }
+}
+
+/// A stand-in that says `why`, text of spyc's own, for a tab left unstarted.
+pub(super) fn held(why: &'static str, size: (u16, u16)) -> crate::pane::jar::Jarred {
+    crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size)
+}
+
+/// What a tab says, here or on another host, that is held since its command may
+/// give a prompt to a program spyc doesn't know
+/// ([`crate::agent::behind_a_shell::cant_tell_what_it_starts`]).
+pub const PROGRAM_NOT_TOLD: &str = "spyc: this tab's program wasn't started. spyc can't tell what its\n\
+                                    command starts, or whether that is sent a prompt.\n\n\
+                                    ^a R starts it, which sends any prompt again.\n";
+
 /// What a tab says whose agent was given a prompt when it first ran.
-pub const HAS_ITS_PROMPT: &str = "spyc: this tab's agent wasn't started again. Its command gives the\n\
+const HAS_ITS_PROMPT: &str = "spyc: this tab's agent wasn't started again. Its command gives the\n\
                                   agent a prompt, or runs it once, and spyc knows no conversation\n\
                                   of an agent on another host to go back to.\n\n\
                                   ^a R starts it, which sends any prompt again.\n";

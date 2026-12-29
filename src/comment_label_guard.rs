@@ -128,11 +128,18 @@ fn syntax(path: &str) -> Option<Syntax> {
         | "Containerfile"
         | "LIBC_SYMBOLS"
         | "binary-size-budgets"
-        | "pre-commit" => Some(Syntax::Hash),
+        | "pre-commit"
+        | ".zshenv"
+        // The agents that refuse a test, each a shell script.
+        | "refuse"
+        | "agy"
+        | "claude"
+        | "codex"
+        | "zot" => Some(Syntax::Hash),
         "py" | "record-claude-fixtures" => Some(Syntax::Python),
         "html" | "in" => Some(Syntax::Markup),
         "a" | "bin" | "gz" | "json" | "jsonl" | "lock" | "md" | "snap" | "tar" | "tsv" | "txt"
-        | "zip" | "CHECKSUMS" | "LICENSE-ghostty" | "REQUIRED_ZIG" => None,
+        | "zip" | "CHECKSUMS" | "LICENSE-ghostty" | "LICENSE-trash" | "REQUIRED_ZIG" => None,
         _ => panic!("{path}: say how its comments are read (src/comment_label_guard.rs)"),
     }
 }

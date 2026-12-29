@@ -1,5 +1,6 @@
 //! How a config file with a problem loads. A key this spyc doesn't know
-//! (#821) is skipped and named in a warning, and the rest of its file loads.
+//! (#821), a value it can't read and a `keymap` line that doesn't parse (#2782)
+//! are skipped and named in a warning, and the rest of the file loads.
 //! A repo rc that can't load at all (#827) is skipped whole, with a warning,
 //! and the user's own `~/.spycrc.toml` still applies.
 
@@ -120,15 +121,170 @@ fn many_unknown_keys_name_the_first_few_and_count_the_rest() {
     assert!(!warning.contains("`pager.d`"), "{warning}");
 }
 
-/// Only an unknown key is skipped: a file that isn't TOML, or a known key with
-/// a value of the wrong type, still fails, as a typo in a value always has.
+/// Text that isn't TOML has no settings to tell apart, so none of it applies. Nor does
+/// the file of a user whose `agent_hud` can't be told: the strip would show for one who
+/// mistyped `off`.
 #[test]
-fn a_syntax_error_or_a_wrong_type_still_fails_the_file() {
+fn a_syntax_error_or_an_agent_hud_that_is_no_mode_still_fails_the_file() {
     let tmp = tempfile::tempdir().unwrap();
-    for body in ["[pager\n", "[pager]\ntab_width = \"four\"\n"] {
+    for body in ["[pager\n", "[pane]\nagent_hud = \"of\"\n"] {
         let rc = write(tmp.path(), "rc.toml", body);
-        assert!(Config::load_from(&[Some(&rc)]).is_err(), "{body:?}");
+        let loaded = Config::load_layered(Some(&rc), &tmp.path().join("none"));
+        assert!(loaded.is_err(), "{body:?}");
     }
+}
+
+/// A repo's `agent_hud` decides nothing, so a wrong one is skipped as any other setting.
+#[test]
+fn a_wrong_agent_hud_in_a_repo_rc_costs_only_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = "[pane]\nagent_hud = \"of\"\n[pager]\ntab_width = 2\n";
+    let rc = write(tmp.path(), ".spycrc.toml", body);
+    let cfg = Config::load_layered(None, &rc).expect("it loads");
+    assert_eq!(cfg.pager.tab_width, 2);
+    assert!(warns(&cfg, ".spycrc.toml:2: ", "pane.agent_hud"));
+}
+
+/// A `keymap` line that doesn't parse (#2782), among ones that do, from the user's file
+/// and from a repo's: it is left out, by its own line in the file, and no more is.
+#[test]
+fn a_keymap_line_that_does_not_parse_costs_only_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = "keymap = [\n  \"map x quit\",\n  \"map z no_such_action\",\n  7,\n  \
+                \"map y quit\",\n]\n[pager]\ntab_width = 2\n";
+    let rc = write(tmp.path(), ".spycrc.toml", body);
+    let none = tmp.path().join("none");
+    let as_the_users = with_home_root(tmp.path(), || Config::load_layered(Some(&rc), &none));
+    let as_a_repos = Config::load_layered(None, &rc);
+    for (whose, cfg) in [("the user's", as_the_users), ("a repo's", as_a_repos)] {
+        let cfg = cfg.unwrap_or_else(|e| panic!("{whose}: {e:#}"));
+        assert_eq!(cfg.bindings.len(), 2, "{whose}: {:?}", cfg.bindings);
+        assert_eq!(cfg.pager.tab_width, 2, "{whose}: the rest applies");
+        let said = cfg.warnings.join("\n");
+        for part in [".spycrc.toml:3: ", "no_such_action", ".spycrc.toml:4: "] {
+            assert!(said.contains(part), "{whose}: {part}: {said}");
+        }
+        assert!(!said.contains(".spycrc.toml:2: "), "{whose}: {said}");
+    }
+}
+
+/// A value of the wrong type or a word spyc doesn't know costs the smallest thing that
+/// has it: its setting, or its entry in a list.
+#[test]
+fn a_wrong_value_costs_only_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let none = tmp.path().join("none");
+    for (body, line, named) in [
+        (
+            "[mouse]\n\nscroll_lines = \"many\"\n",
+            3,
+            "`mouse.scroll_lines`",
+        ),
+        (
+            "[layout]\n\nstatus_position = 1\n",
+            3,
+            "`layout.status_position`",
+        ),
+        ("[colors]\n\ndir = 7\n", 3, "`colors.dir`"),
+        ("\n\nlayout = 3\n", 3, "`layout`"),
+        ("[prompts]\n\nreview = 3\n", 3, "`prompts.review`"),
+        (
+            "\n\n[[scan.patterns]]\nname = \"a\"\n",
+            3,
+            "`scan.patterns[0]`",
+        ),
+        (
+            "[[ignore_masks]]\ngroup = 1\npatterns = [3]\n",
+            1,
+            "`ignore_masks[0]`",
+        ),
+    ] {
+        let rc = write(
+            tmp.path(),
+            "rc.toml",
+            &format!("{body}\n[pager]\ntab_width = 2\n"),
+        );
+        let cfg =
+            Config::load_layered(Some(&rc), &none).unwrap_or_else(|e| panic!("{body:?}: {e:#}"));
+        assert_eq!(cfg.pager.tab_width, 2, "{body:?}: the rest applies");
+        let said = cfg.warnings.join("\n");
+        assert!(said.contains(&format!("rc.toml:{line}: ")), "{said}");
+        assert!(said.contains(named) && said.contains("skipped"), "{said}");
+    }
+}
+
+/// The settings beside a wrong one, in its own table and list, stay.
+#[test]
+fn what_is_beside_a_wrong_value_stays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rc = write(
+        tmp.path(),
+        "rc.toml",
+        "[pager]\ntab_width = \"four\"\nscrollback_line_numbers = true\n\n\
+         [[scan.patterns]]\nname = \"a\"\n\n\
+         [[scan.patterns]]\nname = \"b\"\nregex = \"b+\"\n",
+    );
+    let cfg = Config::load_layered(Some(&rc), &tmp.path().join("none")).expect("it loads");
+    assert!(cfg.pager.scrollback_line_numbers);
+    assert_eq!(cfg.pager.tab_width, Config::default().pager.tab_width);
+    let patterns: Vec<_> = cfg.scan_patterns.iter().map(|p| &p.name[..]).collect();
+    assert_eq!(patterns, ["b"]);
+}
+
+/// A tab left out would move the others to other numbers, so a mistake in one costs the
+/// tabs, and nothing else.
+#[test]
+fn startup_tabs_with_a_mistake_cost_only_the_tabs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ten = format!("[pane]\ntabs = [{}]\n", "\"cat\", ".repeat(10));
+    for tabs in [
+        "[[pane.tab]]\ncommand = \"cat\"\n[[pane.tab]]\nlabel = \"no command\"\n",
+        "[[pane.tab]]\ncommand = \"cat\"\nagent = \"nobody\"\n",
+        "[pane]\ntabs = [\"cat\", \" \"]\n",
+        "[pane]\ntabs = [\"cat\", 3]\n",
+        "[pane]\ntabs = [\"cat\"]\n[[pane.tab]]\ncommand = \"cat\"\n",
+        "[pane]\ntabs = [\"cat\"]\n[[pane.tab]]\nlabel = \"no command\"\n",
+        "[pane]\ntabs = [\"cat\", 3]\n[[pane.tab]]\ncommand = \"cat\"\n",
+        &ten,
+    ] {
+        let rc = write(
+            tmp.path(),
+            "rc.toml",
+            &format!("{tabs}\n[pager]\ntab_width = 2\n"),
+        );
+        let cfg = Config::load_layered(Some(&rc), &tmp.path().join("none"))
+            .unwrap_or_else(|e| panic!("{tabs}: {e:#}"));
+        assert_eq!(cfg.pager.tab_width, 2, "{tabs}: the rest applies");
+        assert!(cfg.pane.tabs.is_empty(), "{tabs}: {:?}", cfg.pane.tabs);
+        let said = cfg.warnings.join("\n");
+        assert!(said.contains("tab") && said.contains("skipped"), "{said}");
+    }
+}
+
+/// A file with many mistakes names the first few and counts the rest.
+#[test]
+fn many_mistakes_name_the_first_few_and_count_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lines = "\"map z no_such_action\",\n".repeat(5);
+    let rc = write(tmp.path(), "rc.toml", &format!("keymap = [\n{lines}]\n"));
+    let cfg = Config::load_layered(Some(&rc), &tmp.path().join("none")).expect("it loads");
+    let said = cfg.warnings.join("\n");
+    for part in ["rc.toml:2: ", "rc.toml:4: ", "2 more"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("rc.toml:5: "), "{said}");
+}
+
+/// What a file says reaches the screen with nothing in it that a terminal obeys.
+#[test]
+fn a_mistake_is_quoted_without_its_control_characters() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = "keymap = [\"map z \\u001b[31mred\"]\n[prompts]\n\"a\\u001bb\" = 1\n";
+    let rc = write(tmp.path(), "rc.toml", body);
+    let cfg = Config::load_layered(Some(&rc), &tmp.path().join("none")).expect("it loads");
+    let said = cfg.warnings.join("\n");
+    assert!(said.contains("rc.toml:1: ") && said.contains("rc.toml:3: "));
+    assert!(!said.contains('\u{1b}'), "{said:?}");
 }
 
 /// `spyc --print-config`'s template uses only keys this spyc knows. With an
@@ -146,10 +302,8 @@ fn the_default_template_names_no_unknown_key() {
     assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
 }
 
-/// A repo rc that can't load, for any reason, is skipped whole: the user's own
-/// `~/.spycrc.toml` applies, nothing of the repo rc does, not even the
-/// `[colors]` the merge takes in before it reaches a bad `keymap` line, and a
-/// warning names it.
+/// A repo rc that can't load is skipped whole: the user's own `~/.spycrc.toml`
+/// applies, nothing of the repo rc does, and a warning names it.
 #[test]
 fn a_repo_rc_that_cannot_load_is_skipped_whole_and_the_users_own_settings_apply() {
     let tmp = tempfile::tempdir().unwrap();
@@ -157,9 +311,7 @@ fn a_repo_rc_that_cannot_load_is_skipped_whole_and_the_users_own_settings_apply(
     write(&home, ".spycrc.toml", "[pager]\ntab_width = 8\n");
     for (why, broken) in [
         ("not-toml", "[layout\n"),
-        ("wrong-type", "[mouse]\nscroll_lines = \"many\"\n"),
-        ("missing-required-key", "[[scan.patterns]]\nname = \"a\"\n"),
-        ("bad-keymap-line", "keymap = [\"map z no_such_action\"]\n"),
+        ("a-key-twice", "[pager]\ntab_width = 1\ntab_width = 1\n"),
     ] {
         let repo = tmp.path().join(why);
         write(

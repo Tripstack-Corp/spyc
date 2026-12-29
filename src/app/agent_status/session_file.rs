@@ -6,13 +6,13 @@ use jiff::Timestamp;
 
 use super::App;
 use crate::agent::claude_metrics::Availability;
-use crate::agent::turn_facts::{Said, TurnFacts};
+use crate::agent::turn_facts::{Followed, Said, TurnState};
 use crate::agent::waiting::Origin;
 use crate::app::state::agent_hud::{AgentHudState, Binding, Update};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 
-/// The tab whose session file is followed and what the file says, once read.
-fn followed(hud: &AgentHudState) -> Option<(&str, &TurnFacts)> {
+/// The tab whose session file is followed and what its files say, once read.
+fn followed(hud: &AgentHudState) -> Option<(&str, Followed<'_>)> {
     let binding = hud.binding.as_ref()?;
     let Some(Update::Claude(update)) = hud.update.as_ref().filter(|u| u.is_for(binding)) else {
         return None;
@@ -21,18 +21,23 @@ fn followed(hud: &AgentHudState) -> Option<(&str, &TurnFacts)> {
     let Binding::Claude(bound) = binding else {
         return None;
     };
-    read.then_some((bound.pane_id.as_str(), &update.snapshot.turns))
+    let files = Followed {
+        main: &update.snapshot.turns,
+        subagents: &update.snapshot.subagents,
+    };
+    read.then_some((bound.pane_id.as_str(), files))
 }
 
-/// What the session file of tab `pane` says, while it is followed.
-pub(in crate::app) fn facts_of<'a>(hud: &'a AgentHudState, pane: &str) -> Option<&'a TurnFacts> {
+/// What the session files of tab `pane` say, while they are followed.
+pub(in crate::app) fn facts_of<'a>(hud: &'a AgentHudState, pane: &str) -> Option<Followed<'a>> {
     followed(hud)
         .filter(|(followed, _)| *followed == pane)
         .map(|(_, facts)| facts)
 }
 
 impl App {
-    /// A read of the followed session file landed: put its tab's report right.
+    /// A read of the followed session file landed, or its tab did: put the
+    /// tab's report right.
     pub(in crate::app) fn hear_session_file(&mut self, wall: Timestamp) {
         let hud = &self.state.active_project().pane.agent_hud;
         let Some((pane, facts)) = followed(hud) else {
@@ -46,26 +51,38 @@ impl App {
     }
 }
 
-fn hear(info: &mut TabInfo, facts: &TurnFacts, wall: Timestamp) {
+fn hear(info: &mut TabInfo, read: Followed<'_>, wall: Timestamp) {
+    let turn = read.main.turn.as_ref();
+    if turn.is_some_and(|turn| turn.state != TurnState::Open) {
+        info.end_turn_as_saved();
+    }
+    let red = |info: &TabInfo| {
+        let live = info.reported.as_ref();
+        live.is_some_and(|live| live.status == AgentActivity::Blocked)
+    };
+    if !red(info) {
+        info.questions.settle();
+    }
+    let answered = info.questions.answer(read).filter(|_| red(info));
+    let over = info.questions.none_open();
+    if answered.is_some() && (!over || info.behind.is_some()) {
+        info.after_a_question();
+    }
+    let answered = answered.filter(|_| over);
     let named = |prompt: &str| {
         info.recent_hook_events
             .iter()
             .any(|(event, ..)| event.prompt_id.as_deref() == Some(prompt))
     };
-    let live = info.reported.as_ref();
-    let questions = &mut info.questions;
-    if live.is_none_or(|live| live.status != AgentActivity::Blocked) {
-        questions.settle();
-    }
-    let answered = questions.answer(facts).filter(|_| questions.none_open());
-    if let Some(said) = live.and_then(|live| facts.say(live, answered, named)) {
-        apply(info, said, wall);
+    let own = info.own_report();
+    if let Some(said) = own.and_then(|own| read.main.say(own, answered, named)) {
+        apply(info, said, read, wall);
     }
 }
 
-fn apply(info: &mut TabInfo, said: Said, wall: Timestamp) {
+fn apply(info: &mut TabInfo, said: Said, read: Followed<'_>, wall: Timestamp) {
     let activity = said.activity;
-    // A question asked once the turn was over, by a subagent, say: what runs
+    // A question asked once the turn was over, spyc knowing no wait: what runs
     // now has no end the hooks report, so output decides, as after Enter.
     if said.answered && !info.turn_open {
         info.reported = None;
@@ -86,5 +103,5 @@ fn apply(info: &mut TabInfo, said: Said, wall: Timestamp) {
     report.file_lag = Some(std::time::Duration::from_millis(
         lag.try_into().unwrap_or(0),
     ));
-    info.land_report(report, None, None);
+    info.land_report(report, None, Some(read));
 }

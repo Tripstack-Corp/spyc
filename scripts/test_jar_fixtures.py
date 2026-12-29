@@ -11,10 +11,17 @@ import tempfile
 import unittest
 from unittest import mock
 
-spec = importlib.util.spec_from_file_location(
-    "jar_fixtures", Path(__file__).resolve().parent / "jar_fixtures.py")
-jar_fixtures = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(jar_fixtures)
+
+
+def script(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+jar_fixtures = script("jar_fixtures")
+release_archives = script("release_archives")
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -156,10 +163,10 @@ class JarFixtures(unittest.TestCase):
         self.assertIn(f'const OLD_SPYC: &str = "{jar_fixtures.SPYC_ENV}";', test)
         self.assertIn(f'const DIFFER_BIN: &str = "{jar_fixtures.DIFFER_ENV}";', test)
 
-    def test_the_names_match_what_release_yml_packs(self):
-        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        for name in ("macos-aarch64", "linux-x86_64", "linux-aarch64"):
-            self.assertIn(f'"spyc-${{GITHUB_REF_NAME}}-{name}.tar.gz" spyc spyc-jar', text)
+    def test_the_names_match_what_a_release_packs(self):
+        packed = {release_archives.archive_name("v3.1.0", name) for name in release_archives.targets()}
+        self.assertEqual({jar_fixtures.asset("v3.1.0", *on) for on in (
+            ("Darwin", "arm64"), ("Linux", "x86_64"), ("Linux", "aarch64"))}, packed)
 
     def test_release_yml_prunes_no_fixture(self):
         text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")

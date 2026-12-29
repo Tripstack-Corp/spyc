@@ -31,7 +31,11 @@ notification, and the proxy sends exactly that request on, once, to the spyc
 it follows to, so the agent reads that spyc's answer and no error. It answers
 so from the moment the move starts, while the moved session's jar starts and
 before it lets the pane's jar go, so no call reaches it as the pane's own
-then; when that jar doesn't start, it answers the pane again (#2037). The jar can
+then; when that jar doesn't start, it answers the pane again (#2037). A
+`wait_for_scope_clear` still waiting as that connection closes is answered "not
+run" too: it has changed nothing, so the proxy sends it on with the other. A
+spyc that ends with a wait open and no further request read closes the
+connection, and that wait's outcome is unknown, as for any call. The jar can
 still name the spyc the pane left as the proxy follows, while that spyc lets
 the jar go, so that spyc answers an `initialize` naming the pane "not run"
 too, rather than binding it by its cwd, and the proxy asks the jar again until
@@ -84,7 +88,8 @@ agent's directory or above, each only when it says it holds the pane, as a
 restored tab's does. A jar that says it holds another tab, or a capture, isn't
 the pane's (`pane::jar::whose`), nor is one not told its tab yet, its spyc having
 ended just after the start, or one that doesn't answer or has gone, when its socket
-isn't named by that pane's id (`place::short_name`): then a spyc that holds the pane, the
+isn't named by that pane's id (`far_name::named_for`; a tab's jar on another host has the
+id's first digits in a name of its own): then a spyc that holds the pane, the
 launching one or one found by its root, is taken only when it runs in that jar.
 While none has it,
 the proxy answers in place, reading only, refuses what would change something,
@@ -179,6 +184,24 @@ uncommitted content goes to the graveyard; a branch is deleted only if merged),
 and a worktree can be **leased** (`claim_worktree` writes git's native lock) so a
 second agent's cleanup refuses it.
 
+**A call that waits doesn't stop its connection being read (#817).**
+`wait_for_scope_clear` parks in the loop for minutes, so a thread of its own
+waits for its answer (`src/mcp/parked.rs`) while the connection's thread reads
+on. Every other call is still answered in turn on the connection's thread, so
+an answer may come before that of a wait sent earlier, and a client matches
+answers by id. At most 8 calls wait on one connection, as each has a thread. The
+ninth is refused, with why. A cancelled call gives its place back at once, but
+its thread stays until the loop hears, so a wait is refused too while 16 such
+threads are left on the connection. A cancel (`notifications/cancelled`) ends the wait
+it names and no answer is written, as MCP asks, and the connection's end ends
+all of its waits. The loop is told of each (`McpCommand::WaitEnded`) and drops
+it from its list. Each message is written whole under the connection's one
+lock, and the answer to a wait takes the wait off the connection's list under
+the same lock. So a cancel that is read before that wins, and nothing is
+written. One read later does nothing, and the agent gets the whole answer. A
+door for a tab on another host (`src/mcp/far.rs`) still serves each of its
+connections one call at a time.
+
 **A connection is attributed to the pane that opened it, and to that pane's
 project (#99).** An agent pane's env carries `SPYC_PANE_ID`; its `spyc --mcp`
 proxy reads it once and adds it to the `initialize` it forwards, under
@@ -241,8 +264,9 @@ in view last, and the watcher watches every project's rc; a `spyc.map` key
 binds in every project's keymap. `get_spyc_context` adds `project` (its id,
 label, home, and whether
 the user is in it) and `pane`, that tab's live cwd, worktree root and branch,
-beside the fields that describe the user's view. `report_status`,
-`register_scope` and `wait_for_scope_clear` act for that tab alone, never the
+beside the fields that describe the user's view. `post_to_board` acts for that
+tab alone and has no argument to name one. `report_status`,
+`register_scope` and `wait_for_scope_clear` act for it alone too, never the
 focused one: naming another tab, by `pane_id` or `pane`, is refused before the
 call reaches the loop (`protocol::call_target`), and a bound report's hook-only
 `session_id` and `hook_event` are dropped, since the status hook reports over a
@@ -300,9 +324,12 @@ The server answers within `reply_budget`, either with its result or with its
 own timed-out error:
 
 - 5 s for a loop command;
-- 15 s for the read tools that walk the filesystem or git;
+- 15 s for the read tools that walk the filesystem or git, finding the root to
+  read included, since that opens repositories (`read_at_root`);
 - 60 s for a worktree mutation;
-- the requested wait plus 2 s for `wait_for_scope_clear`.
+- the requested wait plus 2 s for `wait_for_scope_clear`. A wait written as a
+  float (`1000.0`) is held to the default, 5 min: a 3.0.0 proxy reads no float
+  there and waits the default out.
 
 The proxy waits that budget plus a margin, and never less than
 `PROXY_IO_TIMEOUT` (20 s). A proxy runs as long as its agent, so after an
@@ -373,12 +400,15 @@ for as long as a 3.0.0 proxy may run (#1440):
   reply, with a null id: when its wait has run out, the
   proxy drops the next null-id reply in its place, so a late one never
   answers a later request. A request's wait starts once the requests
-  before it are answered, as the spyc answers them in turn, and nothing else
+  before it are answered, as a 3.0 spyc answers them in turn, and nothing else
   that passes lengthens it. A request the agent cancels gets no answer from
   the proxy, and its reply is dropped, but it stays before the requests after
   it until that reply comes or its own wait runs out, whichever is first: a
-  spyc that reads nothing while a call runs (3.0.0 is one) reaches the cancel
-  and the next request only when the cancelled call ends. So the spyc
+  spyc that reads nothing while a call runs (every 3.0 is one) reaches the cancel
+  and the next request only when the cancelled call ends. A later spyc reads on
+  while a `wait_for_scope_clear` waits (#817), so it answers the requests after
+  it first: every proxy from 3.0.0 on finds the request a reply answers by its
+  id, wherever it stands among those that wait. So the spyc
   need not answer a cancelled request, and a request waits at most its own
   wait plus, for each request before it, what was left of a cancelled one's
   wait or the time the spyc took over any other. After an Esc during a

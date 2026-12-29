@@ -250,16 +250,16 @@ impl App {
     /// Whether `^d` would detach and keep everything running: what a quit
     /// warning may promise (#1846). In spyc's own jar it only frees the
     /// terminal. A plain spyc's handover keeps every program, but ends a copy or
-    /// other work on files, and drops unwritten archive changes: `release_jars` cleans every mount's
-    /// staging, and a saved session carries no mount. Each jar drops input its
-    /// program hasn't read.
+    /// other work on files and a Lua script, and drops unwritten archive changes:
+    /// `release_jars` cleans every mount's staging, and a saved session carries no
+    /// mount. Each jar drops input its program hasn't read.
     pub(super) fn detach_keeps_everything(&mut self) -> bool {
         self.runtime.own_jar.is_some()
             || (self.handover_refusal().is_none()
                 && self.unjarred().is_none()
                 && self.dirty_mounts().is_empty()
                 && self.runtime.archive_held.is_empty()
-                && self.files_cut_short().is_none()
+                && self.work_cut_short().is_none()
                 && self.unread_input().is_none())
     }
 
@@ -777,7 +777,6 @@ impl App {
             crate::context::remove_context_file(path);
         }
         self.clean_all_staging();
-        self.runtime.capture_spill_dir.take();
     }
 
     /// `:upgrade`, and in spyc's own jar a `^d`: it writes the terminal's

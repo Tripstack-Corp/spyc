@@ -188,11 +188,11 @@ impl App {
         // onto its own channel; this forwarder bridges them onto the unified
         // channel as `Message::Mcp`, so `recv` wakes on an MCP request instead
         // of waiting out the poll. `.take()` here is the sole consumer of
-        // `mcp_cmd_rx`. Same shape as the git forwarder; the socket server
+        // `mcp.arriving`. Same shape as the git forwarder; the socket server
         // (`start_socket_server`) never names `Message`. The request carries
         // its one-shot reply Sender, executed + replied on the main loop
         // (read-after-write preserved).
-        if let Some(mcp_rx) = self.runtime.mcp_cmd_rx.take() {
+        if let Some(mcp_rx) = self.runtime.mcp.arriving.take() {
             let mtx = msg_tx.clone();
             std::thread::spawn(move || {
                 while let Ok(req) = mcp_rx.recv() {
@@ -473,6 +473,7 @@ impl App {
             .inputs_read
             .load(std::sync::atomic::Ordering::Acquire);
         self.note_frame_drawn(inputs_seen);
+        self.settle_question_waits(std::time::Instant::now(), ctx);
         self.note_flash_drawn();
         if self.view.show_activity && !activity_only {
             self.view.activity.live.draws += 1;
@@ -514,10 +515,6 @@ impl App {
         // Drop every archive staging tree this session created. The startup
         // sweep is the backstop for a process that never gets here.
         self.clean_all_staging();
-        // Drop the `!`-capture spill dir now (it also auto-removes on Runtime
-        // drop, but do it explicitly so the temp files don't linger if the
-        // process exits without unwinding). Capture buffers are session-scoped.
-        self.runtime.capture_spill_dir.take();
         self.ctrl_c_leaves_far();
         // A session let go to another spyc keeps its programs: theirs now.
         let ends_jars = !self.runtime.released;
@@ -632,6 +629,8 @@ impl App {
     /// back as a background task. A start or a take-back still under way is
     /// left as it stands (#2556, `pane_starts::left`).
     pub fn end_loop(&mut self, result: &Result<()>) {
+        // A copy that still counts what it would replace doesn't begin.
+        self.runtime.cooking.replacing.stop_all();
         self.end_copies();
         let crash = match super::proc::ending(result) {
             Ending::Quit => return self.run_teardown(),

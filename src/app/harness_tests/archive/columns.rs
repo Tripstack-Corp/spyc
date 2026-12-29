@@ -225,3 +225,27 @@ fn a_change_made_from_a_shows_in_b_inside_the_archive() {
         assert_eq!(listed, ["src/", "AAA.txt", "README.md"]);
     });
 }
+
+/// A member asked about is marked in both columns, and in neither once answered.
+#[test]
+fn a_member_asked_about_is_marked_until_the_answer() {
+    beside(|t| {
+        let (app, archive) = (&mut t.app, &t.archive);
+        send_a_inside(app, archive);
+        app.state.focus_on_path(&archive.join("README.md"));
+        let marked = |app: &mut App| {
+            app.view.term_size = (100, 24);
+            let warning = app.view.theme.delete_warning;
+            let frame = super::super::clicks::drawn(app);
+            let row = (0..24).filter(|y| (0..100).any(|x| frame[(x, *y)].bg == warning));
+            let row = row.map(|y| (0..100).map(|x| frame[(x, y)].symbol()).collect::<String>());
+            row.map(|line| line.matches("README.md").count())
+                .sum::<usize>()
+        };
+        assert_eq!(marked(app), 0);
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        assert_eq!(marked(app), 2);
+        app.handle_key(key('n')).unwrap();
+        assert_eq!(marked(app), 0);
+    });
+}

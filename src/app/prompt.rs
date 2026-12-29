@@ -10,6 +10,7 @@
 //! pure-domain half lives in `AppState::dispatch_prompt`). Tab completion is
 //! `tab_completion`'s.
 
+use crate::keymap::Resolver;
 use crate::shell;
 use crate::ui::line_edit::LineEditor;
 
@@ -26,7 +27,8 @@ pub struct Prompt {
     pub editor: Option<LineEditor>,
     /// What an empty buffer submits, drawn dimmed in its place (`J` offers
     /// the last path the pane printed). Typing hides it; `→`/`End` on the
-    /// empty buffer loads it for editing. Honoured by the vi-editor prompts.
+    /// empty buffer loads it for editing. Honoured by the vi-editor prompts. At a
+    /// single-key confirm it is a word to the user, and nothing submits it.
     pub suggestion: Option<String>,
     /// Which input answers it, for a single-key confirm.
     pub answered_by: AnsweredBy,
@@ -51,20 +53,28 @@ impl Prompt {
 
     /// This single-key confirm, answered only by input read after a frame has
     /// shown it: a key typed ahead of it answers nothing.
-    pub(super) const fn answered_once_drawn(mut self) -> Self {
+    pub(super) fn answered_once_drawn(mut self) -> Self {
         self.answered_by = AnsweredBy::NoneYet;
+        self
+    }
+
+    /// This single-key confirm, which replaces files: a yes only from hands that were still
+    /// since a frame has shown it (`file_ops::still`). `chord`, half typed in the list, was
+    /// dropped for it.
+    pub(super) fn answered_once_still(mut self, chord: Resolver) -> Self {
+        self.answered_by = AnsweredBy::once_still(chord);
         self
     }
 
     /// Hold this question, up already, until a frame shows it. The pop-ups
     /// about jars no spyc owns do that by a count of their own
     /// (`orphan_jars`).
-    pub(super) const fn hold_until_drawn(&mut self) {
+    pub(super) fn hold_until_drawn(&mut self) {
         if !matches!(
             self.kind,
             PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
         ) {
-            self.answered_by = AnsweredBy::NoneYet;
+            self.answered_by.hold_until_drawn();
         }
     }
 
@@ -188,6 +198,9 @@ pub enum PromptKind {
     /// running, or a tab one that may (`unseen_ends`): closing the project ends them. Single-key: `y`/`Y` closes the
     /// project named, anything else keeps it.
     CloseProject(state::ProjectId),
+    /// A copy or a move, in this project, that would replace files (`file_ops/asks.rs`).
+    /// Only `y`/`Y` replaces them.
+    ReplaceConfirm(state::ProjectId, Box<super::file_ops::Asks>),
     /// Large file-pipe confirmation: only an unmodified `y`/`Y` queues it.
     PipeConfirm {
         payload: Vec<u8>,
@@ -320,8 +333,9 @@ impl PromptKind {
 
 impl App {
     /// Close the prompt without dispatching. Restores search cursor,
-    /// clears Tab-applied filters.
+    /// clears Tab-applied filters and leaves the history at its end.
     pub fn cancel_prompt(&mut self) {
+        self.end_history_browse();
         let Mode::Prompting(p) = std::mem::replace(&mut self.state.mode, Mode::Normal) else {
             return;
         };

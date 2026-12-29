@@ -53,12 +53,12 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `Esc` | While a directory is slow to open, give up and stay where you are |
 | `~` / `Home` | Go to your home directory |
 | `gw` | Go to the root of the column's worktree or repo |
-| `J` | Go to a path you type. Type nothing, and `Enter` takes the newest path the pane printed |
+| `J` | Go to a path you type. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host) |
 | `/` | Search the names here as you type. Takes a glob, and `^` and `$` for the start and end |
 | `n` / `N` | Next / previous match |
 | `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it |
 | `:grep <pat>` | Search the text of the same files. Outside a repo, this and `F` search the project home |
-| `.` | Menu for the entry under the cursor, each row with its key. The arrows move, `Enter` chooses and `Esc` closes. Any other key closes the menu and does its own work |
+| `.` | Menu for the entry under the cursor, each row with its key. The arrows move, `Enter` chooses and `Esc` closes. Any other key closes the menu and does its own work. It starts with the agents that claimed the entry, or something in it |
 
 Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches](#detach).
 
@@ -66,8 +66,8 @@ Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches
 
 | Key | Action |
 |-----|--------|
-| `c` | Copy the selection; asks where |
-| `M` | Move or rename the selection; asks where |
+| `c` | Copy the selection; asks where, and again before it replaces files |
+| `M` | Move or rename the selection; asks where, and again before it replaces files |
 | `R` / `dd` | Remove the selection to the graveyard; asks first |
 | `Ndd` | Remove `N` entries from the cursor down, picked or not: `4dd`. Asks first |
 | `+` | Make a directory; asks its name |
@@ -81,6 +81,12 @@ Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches
 
 When `c` or `M` asks where, `%` is each file's own name and `%%` a plain `%`. So `M`, then
 `%.bak`, adds `.bak` to each name. `[delete] confirm = false` stops the question of `R` and `dd`.
+
+The question before files are replaced takes a `y` only once you have typed nothing for half a
+second. Until then `Enter` and the keys that move the cursor answer nothing. Any other key is a
+no at once, and then does what it does in the list, unless it would remove or move something.
+After the half second a no does nothing more, but `^d`, a count, the first key of any chord, such as
+`^a`, `g` or `d`, and the keys that open a prompt, such as `:` and `!`, go on as in the list.
 
 ## Picks & inventory
 
@@ -190,13 +196,13 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a ^a` | Go to the tab you were in last |
 | `^a r` | Rename the tab |
 | `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (`[exited ?]`). If the tab has gone by the time you answer, no other one closes |
-| `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it. One that a script starts begins afresh, except Claude. Asks first while the program runs |
+| `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it. One that a script starts begins afresh, except Claude. Asks first while the program runs, or if starting the tab may send a prompt again |
 | `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same directory. agy and zot can't, nor an agent that a script starts |
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
 | `:pane-info` | What the tab runs: the command, its jar and the process in front now |
-| `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine) |
+| `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt) |
 
 ### Keyboard, size and columns
 
@@ -223,7 +229,7 @@ of the pane's height.
 
 | Key | Action |
 |-----|--------|
-| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/` |
+| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/`. For a tab on another host, the paths there, by its `map` |
 | `^a P` | The text in the selected files |
 | `^a i` | The text in the inventory's tagged files, or in all of them |
 | `^a >` | Send the lines spyc holds. It holds what you paste into a shell that [would run each line at once](features/pane.md#paste-lines-into-a-shell). Later pastes then go straight in |
@@ -240,7 +246,7 @@ of the pane's height.
 |-----|--------|
 | `^a v` | Scroll back, search and copy, in [the pager](#pager) |
 | `^a u` | Quick Select: a letter on each URL, path, SHA and IP address. The small letter copies, the capital opens and `Esc` leaves |
-| `gf` | (from the file list) Go to the file whose path the pane printed last |
+| `gf` | (from the file list) Go to the file whose path the pane printed last. In a tab on another host, show it in the pager |
 | `gF` | (from the file list) Open that file, at the line it names |
 | `^a t` | An `agy` tab's thinking, in the pager (`r` reads it again) |
 | `^a g` / `:images` | (`:images` from the file list) The images the agent received, and those you pasted and haven't sent (`j`/`k` and `g`/`G` move, `Enter` opens, `q` closes) |
@@ -261,7 +267,7 @@ The pager shows files, and the output of commands and git. `H` or `F1` lists its
 | `y` / `Y` | Copy all of it: the source / as shown |
 | `V` | Select lines: move to the first line, press `V` again, move to the last, `y` copies |
 | `^v` | Select a block: move to a corner, press `^v` again (or `V` for lines), move, `y` copies |
-| `m` | Markdown or JSON: formatted, or its source |
+| `m` | Markdown or JSON: formatted, or its source. CSV or TSV: a [table](#csv-table), or the file as written |
 | `l` / `w` / `W` / `f` | Line numbers / spaces and tabs shown / long lines wrapped / full width: on or off |
 | `v` / `p` | Open the file in your editor / in `$PAGER` |
 | `s` | Save output to a file |
@@ -300,13 +306,27 @@ The pager can also open in part of the screen:
 
 In the last two, `Esc` goes back to the program, and so does scrolling down past the end.
 
+### CSV table
+
+A `.csv` or `.tsv` file opens as a table:
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | A row down / up. The page keys, `g`, `G` and `:N` go by rows too |
+| `h` / `l` (`←` / `→`) | Previous / next column |
+| `0` / `$` | First / last column |
+| `/` / `?`, `n` / `N` | Find a cell, or a column by its name. While it says `searching…`, any key ends the search |
+| `Enter` | The row on its side, one field on each line, and back. There, `j` / `k` go by field and `h` / `l` by row |
+| `y` / `Y` | Copy the cell / the row as the file has it |
+| `m` | The file as written, and back |
+
 ### Markdown outline
 
 In a formatted Markdown file (`m` changes to it from the source):
 
 | Key | Action |
 | --- | --- |
-| `za` | Fold or unfold the section you are reading: the nearest heading at or above the top of the view. With none there, as under front matter, the first folded section in view, or else the first one |
+| `za` | Fold or unfold the section you are reading: the one the outline marks, or with no outline beside the text the nearest heading at or above the top of the view. With none there, as under front matter, the first folded section in view, or else the first one |
 | `zM` | Fold every section |
 | `zR` | Unfold everything |
 | `[[` / `]]` | Previous / next heading |
@@ -456,7 +476,7 @@ lists its keys.
 | `Space 1`..`Space 9` | Go to project N |
 | `Space ]` / `Space [` | Next / previous project; goes round at the end |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: first the one that waits longest, then one that failed, then one that finished and you haven't seen. Again, for the next |
-| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
+| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
 | `:order [N]` | Move this project to place N. Alone, show the order |
 
 ### Project home
@@ -520,6 +540,7 @@ short:
 - lines that spyc holds for a shell (`^a >`);
 - an open editor;
 - a copy or other work on files;
+- a Lua script;
 - changes to an archive that aren't written.
 
 If `^d` would keep them running, the question says so.
@@ -555,7 +576,7 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
 | `:hooks` | How each agent is connected to spyc: `on` / `on!` / `off` / `ask` `[agent]`. Alone, list your answers |
 | `:hints` | When you choose a menu row, a message names its key, until you have used that key three times. This lists the keys it no longer names. `reset` brings them back. `off` hides all key hints for this run, and `on` undoes that |
 | `:startup-tabs` | Where the tabs at launch come from. `forget` asks again about a repo's list |
-| `:skill` | The guide for agents: `status` / `update` / `update replace` (yours too) / `remove` / `ask` |
+| `:skill` | The guide for agents: `status` / `update` / `update replace [agent]` (your own copy too) / `remove` / `ask` |
 | `:lua` | Scripts: `status` / `on` / `off` / `reload` |
 | `:stderr` | spyc's own error log for this run. The status bar's `⚠N` counts the lines you haven't seen, and a click on it opens this |
 | `:events` / `:log` | The last 5,000 messages of this session, newest last, with their time, project and tab. It leaves out progress and hints. Kept across crashes, `^d` and `:upgrade` |
@@ -583,6 +604,7 @@ For more, see [Mouse](features/mouse.md).
 | Left click on the background tasks' tags (divider), or `bg:` (status bar) | Open the task viewer, as `gB` does |
 | Left click on a question's `y` or `n` (`[y/N]`, or `[y]` and `[n]`) | Answer it, as the key does |
 | Left click beside a centred pager | Close it, as `q` does |
+| Left click on a row's `=` or `#` | List the agents that claimed it, or something in it. `j` / `k` or the arrows move, `Enter` or a click goes to the agent's tab and `Esc` closes |
 | Left click on a menu row | Do what its key does. A row for several keys (`1-9`) names them |
 | Any click outside an open menu | Close the menu, and nothing else |
 | Double click on a file row | Open it, as `Enter` does |

@@ -1,0 +1,10 @@
+# The targets a release ships. Each release archive holds its own target's spyc
+# and spyc-jar, and carries every other target's under lib/spyc/targets, for a
+# remote host of that target (scripts/release_archives.py packs them, and
+# src/remote/binaries.rs looks for them there).
+#
+# Each line is a target's name in an archive's, spyc-<tag>-NAME.tar.gz, and its
+# directory's under lib/spyc/targets. src/remote/target.rs has the same ones.
+linux-x86_64 = "x86_64-unknown-linux-musl"
+linux-aarch64 = "aarch64-unknown-linux-musl"
+macos-aarch64 = "aarch64-apple-darwin"

@@ -404,6 +404,8 @@ fn foreground_command(
     spyc_jar::knobs::scrub(&mut cmd);
     crate::terminal::named::give_colorterm(&mut cmd);
     cmd.envs(place.env.iter().map(|(k, v)| (k, v)));
+    #[cfg(test)]
+    crate::fork_lock::no_agents::told(&mut cmd);
     if let Some(dir) = place.cwd {
         cmd.current_dir(dir);
     }

@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::super::deadline::scope_wait_ms;
+use super::super::{arguments, deadline::scope_wait_ms};
 use super::{Caller, ask};
 use crate::mcp_cmd::{McpCommand, McpRequest};
 
@@ -32,7 +32,7 @@ pub(super) fn create_worktree_command(
 /// `report_status`'s arguments. A status hook adds the agent's `session_id`,
 /// the Claude home it ran in and its event's metadata; a direct agent call
 /// carries none of them.
-pub(super) fn report_status_command(
+fn report_status_command(
     args: &Value,
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
@@ -67,16 +67,65 @@ pub(super) fn report_status_command(
     })
 }
 
+/// The tools whose command acts for the caller's own tab, each from its
+/// arguments. `None` for any other tool.
+pub(super) fn own_tab_command(
+    tool: &str,
+    args: &Value,
+    caller: &Caller,
+    tx: &std::sync::mpsc::Sender<McpRequest>,
+) -> Option<Result<McpCommand, String>> {
+    Some(match tool {
+        "report_status" => report_status_command(args, caller, tx),
+        "register_scope" => register_scope_command(args, caller, tx),
+        "wait_for_scope_clear" => wait_for_scope_clear_command(args, caller, tx),
+        "post_to_board" => post_to_board_command(args, caller),
+        _ => return None,
+    })
+}
+
+/// `post_to_board`'s arguments. Who posts is the connection's own tab: one
+/// with none is refused, and there is no argument to name another.
+fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, String> {
+    use crate::agent::board_posts::{Kind, line};
+    let refuse = |why: String| format!("post_to_board: {why}. Nothing was posted.");
+    let given = args.as_object().into_iter().flat_map(|args| args.keys());
+    // What a client adds of its own accord: a name with `_` before it, and the
+    // two labels agy has its model give its own tools' calls.
+    let unknown = given.map(String::as_str).find(|name| {
+        !name.starts_with('_') && !matches!(*name, "text" | "kind" | "toolAction" | "toolSummary")
+    });
+    if let Some(name) = unknown {
+        return Err(refuse(format!(
+            "it doesn't take `{name}`. It takes `text`, one line, and `kind`"
+        )));
+    }
+    let text = line(args["text"].as_str().unwrap_or_default()).map_err(refuse)?;
+    let kind = match args["kind"].as_str() {
+        None => Kind::default(),
+        Some(name) => Kind::named(name).ok_or_else(|| {
+            let names = Kind::ALL.map(Kind::name).join(", ");
+            refuse(format!("`kind` must be one of: {names}"))
+        })?,
+    };
+    let Some(pane_id) = caller.own_tab().map(String::from) else {
+        let why = "this connection has no tab in spyc, so there is no agent to name";
+        return Err(refuse(why.to_owned()));
+    };
+    Ok(McpCommand::PostToBoard {
+        pane_id,
+        kind,
+        text,
+    })
+}
+
 /// `register_scope`'s arguments; its claim is the target tab's.
-pub(super) fn register_scope_command(
+fn register_scope_command(
     args: &Value,
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
+    let paths = scope_paths("register_scope", args)?;
     let intent = args["intent"].as_str().unwrap_or("").to_string();
     if !matches!(intent.as_str(), "editing" | "merging") {
         return Err("intent must be 'editing' or 'merging'".into());
@@ -94,31 +143,29 @@ pub(super) fn register_scope_command(
 
 /// `wait_for_scope_clear`'s arguments; the target tab's own claims never
 /// block it.
-pub(super) fn wait_for_scope_clear_command(
+fn wait_for_scope_clear_command(
     args: &Value,
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
+    let paths = scope_paths("wait_for_scope_clear", args)?;
     let (pane_id, pane) = call_target("wait_for_scope_clear", args, caller, tx)?;
     Ok(McpCommand::WaitForScopeClear {
         pane_id,
         pane,
         paths,
         timeout_ms: scope_wait_ms(args),
+        call: None,
     })
 }
 
-/// The strings in `value`, a JSON array; none when it isn't one.
-fn strings(value: &Value) -> Vec<String> {
-    value.as_array().map_or_default(|a| {
-        a.iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect()
-    })
+/// The `paths` a scope `tool` needs: a list, or one alone as a string.
+fn scope_paths(tool: &str, args: &Value) -> Result<Vec<String>, String> {
+    let paths = arguments::paths(tool, &args["paths"])?;
+    if paths.iter().all(String::is_empty) {
+        return Err("missing required parameter: paths".into());
+    }
+    Ok(paths)
 }
 
 /// The tab a targeting call (`report_status`, the scope tools) acts for, as
@@ -168,22 +215,12 @@ fn named_target(args: &Value) -> Result<(Option<&str>, Option<usize>), String> {
     let pane = match &args["pane"] {
         Value::Null => None,
         given => Some(
-            whole_number(given)
+            arguments::tab_number(given)
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or("`pane` must be a tab's number, a whole number such as 1, or left out")?,
         ),
     };
     Ok((pane_id, pane))
-}
-
-/// `value` as a whole number, `2.0` being one as `2` is: JSON Schema's
-/// `integer` takes both.
-pub(super) fn whole_number(value: &Value) -> Option<u64> {
-    let pointed = || {
-        let n = value.as_f64()?;
-        (n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n)).then_some(n as u64)
-    };
-    value.as_u64().or_else(pointed)
 }
 
 /// The number (`[N]`) `caller`'s own tab has now, as the loop reads it.

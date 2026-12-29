@@ -17,7 +17,7 @@ fn noting(noted: &Path) -> String {
 /// A copy of a session saved elsewhere: a shell, started, and two tabs' own
 /// programs, held, which note their starts in `dir/one` and `dir/two`. The
 /// shell's tab is in view.
-fn copy_holding_two(dir: &Path) -> App {
+fn copy_holding_two(jars: &TestDir, dir: &Path) -> App {
     elsewhere::save_with(
         1,
         "COPY_TEST",
@@ -28,10 +28,11 @@ fn copy_holding_two(dir: &Path) -> App {
             elsewhere::plain_tab(&noting(&dir.join("two")), dir),
         ],
     );
-    let mut app = App::test_app(dir.to_path_buf());
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
     app.show_session_picker();
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('c'));
+    app.land_starting_tabs();
     assert!(restored(&app), "premise: the copy was restored");
     tabs(&mut app).switch_to(0);
     assert_eq!(held(&mut app), [false, true, true], "premise");
@@ -44,10 +45,10 @@ fn held(app: &mut App) -> Vec<bool> {
 }
 
 fn with_a_copy(test: impl FnOnce(&mut App, &Path)) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        test(&mut copy_holding_two(&dir), &dir);
+        test(&mut copy_holding_two(&tmp, &dir), &dir);
     });
 }
 
@@ -160,6 +161,7 @@ fn a_tab_gone_since_the_question_is_not_started_again() {
     with_a_copy(|app, dir| {
         let _ = app.dispatch_command("start-held");
         app.restart_tab_now(1);
+        app.land_starting_tabs();
         let started = tabs(app).tabs()[1].info.id.clone();
         answers(app, KeyCode::Char('y'));
         eventually("the other held program to start", || {
@@ -180,7 +182,7 @@ fn another_projects_held_tabs_stay_held() {
         std::fs::create_dir_all(&home).expect("make q");
         let q = app.add_test_project(&home);
         app.make_active(q);
-        assert!(app.open_pane_tab_in(&noting(&dir.join("q-ran")), &home));
+        assert!(app.open_landed_tab_in(&noting(&dir.join("q-ran")), &home));
         let info = tabs(app).active_info_mut();
         info.copy_of = Some(elsewhere::HOST.into());
         tabs(app)

@@ -15,6 +15,7 @@ use crate::mcp_cmd::{McpCommand, McpRequest};
 
 use super::framing::read_lsp_message;
 use super::pane_spyc::Unfound;
+use super::parked::Line;
 use super::protocol::{CWD_META, Caller, PANE_ID_META, dispatch_for};
 #[cfg(test)]
 pub(super) use super::proxy::proxy_following;
@@ -543,10 +544,12 @@ pub(super) fn handle_connection_of(
     // indefinitely. The read is intentionally left blocking — the loop waits
     // for the next request, which is idle for minutes between agent calls.
     let _ = stream.set_write_timeout(Some(PROXY_IO_TIMEOUT));
-    let mut writer = stream;
     let number = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
-    let mut caller = Caller::connection(number, writer.try_clone().ok());
-    let served = serve_connection(&mut reader, &mut writer, ctx_path, cmd_tx, &mut caller);
+    let socket = stream.try_clone().ok();
+    let line = Line::new(stream);
+    let mut caller = Caller::connection(number, socket, Arc::clone(&line));
+    let served = serve_connection(&mut reader, &line, ctx_path, cmd_tx, &mut caller);
+    line.end_waits(caller.moved() || caller.refused(), cmd_tx);
     caller.close(cmd_tx);
     served
 }
@@ -555,9 +558,10 @@ pub(super) fn handle_connection_of(
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
 /// [`handle_socket_connection`]'s read-dispatch loop, until the client closes.
+/// It reads on while calls wait in the loop (`super::parked`).
 fn serve_connection(
     reader: &mut impl BufRead,
-    writer: &mut UnixStream,
+    line: &Line,
     ctx_path: &Path,
     cmd_tx: &std::sync::mpsc::Sender<McpRequest>,
     caller: &mut Caller,
@@ -587,20 +591,24 @@ fn serve_connection(
                 break;
             }
         };
+        // Before a moved pane's connection closes: its cancelled call gets no
+        // answer either.
+        line.hear_cancel(&msg, cmd_tx);
         if caller.moved() || super::moved::initialize_names_moved(&msg) {
             mcp_log(if caller.moved() {
                 "socket: its pane moved to another spyc; answered \"not run\" and closed"
             } else {
                 "socket: refused an initialize for a pane that moved to another spyc; answered \"not run\" and closed"
             });
-            if let Err(e) = super::moved::answer_not_run(writer, &msg) {
+            let answered = super::moved::answer_not_run(&mut line.writer(), &msg);
+            if let Err(e) = answered {
                 mcp_log(&format!(
                     "socket: the \"not run\" answer wasn't written: {e}"
                 ));
             }
             break;
         }
-        dispatch_for(writer, &msg, ctx_path, Some(cmd_tx), caller)?;
+        dispatch_for(&mut line.writer(), &msg, ctx_path, Some(cmd_tx), caller)?;
         if caller.refused() {
             // Its pane left as the loop bound its `initialize`, or as this
             // message was read.

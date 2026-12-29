@@ -34,6 +34,11 @@ impl Conn {
         std::thread::spawn(move || {
             handle_socket_connection(server, &ctx_path, &cmd_tx).unwrap_or(());
         });
+        Self::over(client)
+    }
+
+    /// A client over `client`, connected already.
+    pub fn over(client: UnixStream) -> Self {
         client
             .set_read_timeout(Some(REPLY_TIMEOUT))
             .expect("a read timeout");
@@ -42,6 +47,16 @@ impl Conn {
             writer: client,
             next_id: 1,
         }
+    }
+
+    /// The connection itself, with nothing more read or sent.
+    pub fn into_stream(self) -> UnixStream {
+        self.writer
+    }
+
+    /// Whether the server closes the connection, saying nothing first.
+    pub fn has_ended(&mut self) -> bool {
+        matches!(io::Read::read(&mut self.reader, &mut [0; 1]), Ok(0))
     }
 
     pub fn call(&mut self, method: &str, params: Value) -> Value {

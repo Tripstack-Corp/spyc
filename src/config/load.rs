@@ -2,17 +2,35 @@
 //! merges into the accumulated [`Config`].
 //!
 //! A key this spyc doesn't know is skipped and named in a warning, not an
-//! error (`parse_file`): a file written for a newer spyc still loads, and so
-//! does the user's own file beside a repo rc that has one. Anything else wrong
-//! still fails the file: it isn't TOML, a known key's value has the wrong type,
-//! or an entry lacks a required key.
+//! error (`unknown_keys_warning`): a file written for a newer spyc still loads,
+//! and so does the user's own file beside a repo rc that has one. Nor does a
+//! mistake in a setting, a list's entry or a `keymap` line cost more than that
+//! one, or one in the startup tabs more than the tabs (`lenient`). A file fails
+//! when it can't be read or isn't TOML, and the user's own when `pane.agent_hud`
+//! is wrong: the strip would show for someone who mistyped `off`.
+//!
+//! A setting that the user's own file for a project has a mistake in was to win over the
+//! repo's, so the repo's doesn't count either: what is in force is what the user's
+//! `~/.spycrc.toml` says, or the default. One of the user's own that isn't TOML has every
+//! setting in doubt. So nothing is loaded where it is this project's, and where that can't
+//! be told the repo's may not turn the question before a delete off (`project_file::Found`).
+//! A project that keeps its config over such a file asks that question again too
+//! ([`Config::is_to_ask_again`]).
 
 use std::path::{Path, PathBuf};
 
+use self::lenient::{Mistake, Parsed};
 use super::{
     AgentHudKnown, AgentHudMode, Config, FileClipboard, FileConfig, FileMouse, FileNotify,
-    FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, dsl, home_dir,
+    FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, home_dir,
 };
+use crate::keymap::user::UserBinding;
+use spyc_jar::clean::{shown, shown_name};
+
+mod lenient;
+
+/// The most columns of why something in a file is wrong, which quotes the file.
+pub(super) const WHY_AT_MOST: usize = 160;
 
 /// Trust level of a config file. A `Project` (`<cwd>/.spycrc.toml`) file is
 /// attacker-controllable, so its executing keymap bindings, `[prompts]` and
@@ -41,6 +59,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
         )
 }
 
+fn read(path: &Path) -> anyhow::Result<String> {
+    std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))
+}
+
 /// Where a project's config is looked for besides its own directory. The loop
 /// says, and a worker reads.
 #[derive(Debug)]
@@ -63,6 +85,26 @@ impl ConfigPlaces {
         let scan = super::project_file::scan_dir;
         let files = self.projects.as_deref().map_or_default(scan);
         Config::load_for_project_of(self.home.as_deref(), start_dir, anchor, &files)
+    }
+
+    /// The files the project started at `start_dir` is read from, its own and the
+    /// user's `~/.spycrc.toml`, whether they exist or not, and every file of the
+    /// user's for a project.
+    pub fn files_for(
+        &self,
+        start_dir: &Path,
+        anchor: &Path,
+    ) -> (Vec<PathBuf>, Vec<super::project_file::Entry>) {
+        let files = (self.projects.as_deref()).map_or_default(super::project_file::scan_dir);
+        let label = super::project_file::find(&files, anchor).0.map(|f| f.label);
+        let label = label.unwrap_or_else(|| crate::state::sessions::label_of(anchor));
+        let named = self
+            .projects
+            .iter()
+            .map(|d| d.join(format!("{label}.toml")));
+        let rc = |dir: &Path| dir.join(".spycrc.toml");
+        let own = std::iter::once(rc(start_dir)).chain(named);
+        (own.chain(self.home.as_deref().map(rc)).collect(), files)
     }
 
     /// [`Config::stand_in`], with the project files listed first.
@@ -113,12 +155,24 @@ impl Config {
         anchor: &Path,
         files: &[super::project_file::Entry],
     ) -> anyhow::Result<Self> {
-        let (file, warnings) = super::project_file::find(files, anchor);
+        let found = super::project_file::look(files, anchor);
+        if let Some((_, why)) = found.broken {
+            anyhow::bail!("{why}");
+        }
+        let file = found.file;
         let user = home.map(|h| h.join(".spycrc.toml"));
-        let mut cfg = Self::load_layered(user.as_deref(), &start_dir.join(".spycrc.toml"))?;
-        cfg.warnings.extend(warnings);
-        if let Some(file) = file {
-            cfg.load_file(&file.path, Trust::Trusted, true)?;
+        // Read once, before the repo's: one that has gone since it was listed fails the load,
+        // and what is mistyped is of the text that counts.
+        let own = file.map(|f| read(&f.path).map(|text| (f, text)));
+        let own = own.transpose()?;
+        let mistyped = own
+            .as_ref()
+            .map_or_default(|(_, text)| lenient::left_out_of(text));
+        let repo = start_dir.join(".spycrc.toml");
+        let mut cfg = Self::load_layered_but(user.as_deref(), &repo, &mistyped, found.in_doubt)?;
+        cfg.warnings.extend(found.warnings);
+        if let Some((file, text)) = own {
+            cfg.load_text(&text, &file.path, Trust::Trusted, true, &[])?;
             cfg.project = Some(file);
         }
         Ok(cfg)
@@ -154,6 +208,25 @@ impl Config {
         cfg
     }
 
+    /// Whether the question before a delete is to be on again in the project at `anchor`,
+    /// which keeps this config as its files can't be loaded. It is when the repo's file turned
+    /// it off, and when one of the user's own that is or may be this project's is wrong,
+    /// unless one of theirs that can still be loaded turns it off.
+    pub fn is_to_ask_again(&self, anchor: &Path, files: &[super::project_file::Entry]) -> bool {
+        let mut users = Self::default();
+        let mut loads = |path: &Path| users.load_file(path, Trust::Trusted, true, &[]).is_ok();
+        if let Some(home) = home_dir() {
+            loads(&home.join(".spycrc.toml"));
+        }
+        let found = super::project_file::look(files, anchor);
+        let wrong = found.file.is_some_and(|own| !loads(&own.path));
+        // The one this config came from may no longer say whose it is.
+        let kept = self.project.as_ref();
+        let lost = |path: &Path| super::project_file::lost(files, path, anchor).is_some();
+        let kept = kept.is_some_and(|own| lost(&own.path));
+        users.delete.confirm && (self.delete.off_by_repo || found.in_doubt || wrong || kept)
+    }
+
     /// `home`'s `.spycrc.toml` alone, for a setting whose effect reaches every
     /// project, which a project's rc must not decide.
     pub fn load_home(home: &Path) -> anyhow::Result<Self> {
@@ -172,20 +245,38 @@ impl Config {
     /// `load_default`'s trust assignment, over explicit paths, so tests
     /// exercise the production layering without reading the real `$HOME`.
     pub(super) fn load_layered(user: Option<&Path>, project: &Path) -> anyhow::Result<Self> {
+        Self::load_layered_but(user, project, &[], false)
+    }
+
+    /// [`Self::load_layered`], without the settings of the repo's file at the paths `but`.
+    /// `in_doubt`, that file can't turn the question before a delete off either, nor can it
+    /// where `user` is out of reach.
+    fn load_layered_but(
+        user: Option<&Path>,
+        project: &Path,
+        but: &[Vec<String>],
+        mut in_doubt: bool,
+    ) -> anyhow::Result<Self> {
+        use super::project_file::{KEPT_ON, out_of_reach};
         let mut cfg = Self::default();
         if let Some(u) = user {
             cfg.load_one(u, Trust::Trusted)?;
             cfg.pane.agent_hud_home = cfg.pane.agent_hud;
-        }
-        if !user.is_some_and(|u| same_file(u, project)) {
-            // Merged into a copy, so a repo rc that fails partway leaves
-            // nothing it set before failing.
-            let mut with_repo = cfg.clone();
-            match with_repo.load_one(project, Trust::Project) {
-                Ok(()) => cfg = with_repo,
-                Err(e) => cfg.warnings.push(format!("skipped: {e:#}")),
+            if let Some(why) = out_of_reach(u) {
+                in_doubt = true;
+                let at = crate::paths::display_tilde(u);
+                let said = format!("{at} is skipped: {KEPT_ON}: reading it: {why}");
+                cfg.warnings.push(said);
             }
         }
+        let asks = cfg.delete.confirm;
+        if !user.is_some_and(|u| same_file(u, project)) {
+            // One that fails has set nothing: it is merged once all of it is read.
+            if let Err(e) = cfg.load_file(project, Trust::Project, false, but) {
+                cfg.warnings.push(format!("skipped: {e:#}"));
+            }
+        }
+        cfg.delete.confirm |= in_doubt && asks;
         Ok(cfg)
     }
 
@@ -195,7 +286,7 @@ impl Config {
     /// since production loads via `load_default` (which assigns per-file
     /// trust); kept as the harness for the merge/precedence test matrix. A key
     /// this spyc doesn't know fails it, so a fixture's typo can't pass for a
-    /// setting that keeps its default.
+    /// setting that keeps its default, and what is skipped is an `Err`.
     #[cfg(test)]
     pub fn load_from(paths: &[Option<&Path>]) -> anyhow::Result<Self> {
         let cfg = Self::load_from_allowing_unknown(paths)?;
@@ -204,6 +295,8 @@ impl Config {
             "a key this spyc doesn't know: {:?}",
             cfg.warnings
         );
+        let skipped = cfg.warnings.iter().any(|w| w.contains("skipped"));
+        anyhow::ensure!(!skipped, "{}", cfg.warnings.join("; "));
         Ok(cfg)
     }
 
@@ -221,19 +314,48 @@ impl Config {
     /// Read + parse + merge one config file at the given trust level.
     /// Missing files are a no-op.
     pub(super) fn load_one(&mut self, path: &Path, trust: Trust) -> anyhow::Result<()> {
-        self.load_file(path, trust, false)
+        self.load_file(path, trust, false, &[])
     }
 
     /// [`Self::load_one`], for a file that may name the project it configures
-    /// (`home`) when `names_home`: only one under `projects/` does.
-    fn load_file(&mut self, path: &Path, trust: Trust, names_home: bool) -> anyhow::Result<()> {
+    /// (`home`) when `names_home`: only one under `projects/` does. Its settings
+    /// at the paths `but` are left out.
+    fn load_file(
+        &mut self,
+        path: &Path,
+        trust: Trust,
+        names_home: bool,
+        but: &[Vec<String>],
+    ) -> anyhow::Result<()> {
         if !path.is_file() {
             return Ok(());
         }
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-        let (mut file, unknown) =
-            parse_file(&text).map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
+        self.load_text(&read(path)?, path, trust, names_home, but)
+    }
+
+    /// [`Self::load_file`], for the one at `path` whose text is `text`.
+    fn load_text(
+        &mut self,
+        text: &str,
+        path: &Path,
+        trust: Trust,
+        names_home: bool,
+        but: &[Vec<String>],
+    ) -> anyhow::Result<()> {
+        let Parsed {
+            mut file,
+            bindings,
+            unknown,
+            mistakes,
+        } = lenient::parse(text, but)
+            .map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
+        if trust == Trust::Trusted
+            && let Some(wrong) = mistakes.iter().find(|m| m.at == "pane.agent_hud")
+        {
+            let (line, why) = (wrong.line, wrong.why());
+            anyhow::bail!("{}:{line}: `pane.agent_hud`: {why}", path.display());
+        }
+        self.warnings.extend(mistakes_warnings(path, &mistakes));
         if !unknown.is_empty() {
             self.warnings.push(unknown_keys_warning(path, &unknown));
         }
@@ -244,7 +366,8 @@ impl Config {
                 path.display()
             ));
         }
-        self.merge_file(file, path, trust)
+        self.merge_file(file, bindings, path, trust);
+        Ok(())
     }
 
     /// `[clipboard]`, per field. The command runs on every yank, so a project
@@ -338,17 +461,21 @@ impl Config {
                     );
                     // Also surface it to the user (flash), not only under
                     // --debug: a silently-dropped pattern just looks broken.
-                    self.warnings
-                        .push(format!("scan pattern {:?}: bad regex — {e}", p.name));
+                    self.warnings.push(format!(
+                        "{}: scan pattern \"{}\": bad regex — {}",
+                        source.display(),
+                        shown_name(&p.name),
+                        shown(&e.to_string(), WHY_AT_MOST)
+                    ));
                     continue;
                 }
             };
             let url_template = match p.url {
                 Some(url) if trust == Trust::Project && !opens_a_web_page(&url) => {
                     self.warnings.push(format!(
-                        "{}: scan pattern {:?}: url ignored — a project file's may open only http(s) pages",
+                        "{}: scan pattern \"{}\": url ignored — a project file's may open only http(s) pages",
                         source.display(),
-                        p.name
+                        shown_name(&p.name)
                     ));
                     None
                 }
@@ -436,30 +563,31 @@ impl Config {
     }
 
     /// Startup tabs. The two forms are mutually exclusive within one file —
-    /// merging them would hide an ambiguity, so surface it as a hard error at
-    /// load (PANE_STARTUP_TABS_PLAN.md). Whichever form is present REPLACES
-    /// any earlier file's tab list wholesale, a repo's held for consent
-    /// included, so the last file to list tabs wins.
+    /// merging them would hide an ambiguity, so a file with both lists none, as
+    /// one with any other mistake in them, and a warning says so. Whichever form
+    /// is present REPLACES any earlier file's tab list wholesale, a repo's held
+    /// for consent included, so the last file to list tabs wins.
     ///
     /// They spawn their commands at launch, so an untrusted rc's list is held
     /// apart in `project_tabs` and runs only once the user approves it
-    /// (`app::startup_tabs`). A malformed one is warned, not errored: an error
-    /// would skip the rest of the repo rc.
+    /// (`app::startup_tabs`).
     fn merge_startup_tabs(
         &mut self,
         tabs: Option<Vec<String>>,
         tab: Option<Vec<FilePaneTab>>,
         source: &Path,
         trust: Trust,
-    ) -> anyhow::Result<()> {
+    ) {
         let declared = startup_tabs_from(tabs, tab, source);
         match trust {
-            Trust::Trusted => {
-                if let Some(tabs) = declared? {
+            Trust::Trusted => match declared {
+                Ok(Some(tabs)) => {
                     self.pane.tabs = tabs;
                     self.pane.project_tabs = None;
                 }
-            }
+                Ok(None) => {}
+                Err(e) => self.warnings.push(format!("{e:#} — startup tabs skipped")),
+            },
             Trust::Project => match declared {
                 // A repository may not send a command to the user's hosts.
                 Ok(Some(tabs)) if tabs.iter().any(|t| t.host.is_some()) => {
@@ -481,15 +609,15 @@ impl Config {
                     .push(format!("{e:#} — project startup tabs ignored")),
             },
         }
-        Ok(())
     }
 
     fn merge_file(
         &mut self,
         mut file: FileConfig,
+        bindings: Vec<UserBinding>,
         source: &Path,
         trust: Trust,
-    ) -> anyhow::Result<()> {
+    ) {
         self.sources.push(source.to_path_buf());
 
         // Colours: any Some() in this file overrides the accumulated value.
@@ -517,7 +645,7 @@ impl Config {
         }
 
         self.merge_pane_preferences(&mut file.pane, trust);
-        self.merge_startup_tabs(file.pane.tabs.take(), file.pane.tab.take(), source, trust)?;
+        self.merge_startup_tabs(file.pane.tabs.take(), file.pane.tab.take(), source, trust);
 
         // Yank: per-field merge.
         if let Some(b) = file.yank.include_pager_title {
@@ -538,10 +666,7 @@ impl Config {
             self.diff.intraline = g;
         }
 
-        // Delete: per-field merge.
-        if let Some(b) = file.delete.confirm {
-            self.delete.confirm = b;
-        }
+        self.delete.merge(&file.delete, trust == Trust::Project);
 
         // Archive: per-field merge.
         if let Some(b) = file.archive.enable {
@@ -588,25 +713,13 @@ impl Config {
         self.remote
             .merge(file.remote, source, trust, &mut self.warnings);
 
-        // Keymap: parse each line, append.
-        for (i, line) in file.keymap.iter().enumerate() {
-            let parsed = dsl::parse(line)
-                .map_err(|e| anyhow::anyhow!("{}: keymap[{i}]: {e}", source.display()))?;
-            if let Some(binding) = parsed {
-                // An untrusted (project-local) rc may not introduce a binding
-                // that runs a shell command or jumps to an arbitrary path on a
-                // keypress — that's the `.spycrc` keypress-RCE vector. Drop it
-                // silently and keep loading the rest (erroring here would skip
-                // the rest of the repo rc). Such bindings must
-                // live in $HOME/.spycrc.toml. Plain prompt-openers
-                // (copy/move/remove) carry no payload and are left alone.
-                if trust == Trust::Project && binding.action.is_executing() {
-                    continue;
-                }
-                self.bindings.push(binding);
-            }
-        }
-        Ok(())
+        // Keymap: append. An untrusted (project-local) rc may not introduce a
+        // binding that runs a shell command or jumps to an arbitrary path on a
+        // keypress — that's the `.spycrc` keypress-RCE vector. Drop it silently:
+        // such bindings must live in $HOME/.spycrc.toml. Plain prompt-openers
+        // (copy/move/remove) carry no payload and are left alone.
+        let may = |b: &UserBinding| trust == Trust::Trusted || !b.action.is_executing();
+        self.bindings.extend(bindings.into_iter().filter(may));
     }
 }
 
@@ -620,8 +733,9 @@ fn agent_named(name: &str, source: &Path) -> anyhow::Result<crate::state::sessio
         .ok_or_else(|| {
             let known: Vec<&str> = crate::agent::REGISTRY.iter().map(|p| p.name()).collect();
             anyhow::anyhow!(
-                "{}: [[pane.tab]] agent = \"{name}\" is not an agent spyc knows ({})",
+                "{}: [[pane.tab]] agent = \"{}\" is not an agent spyc knows ({})",
                 source.display(),
+                shown_name(name),
                 known.join(", ")
             )
         })
@@ -680,16 +794,6 @@ fn startup_tabs_from(
     Ok(Some(list))
 }
 
-/// One file's tables, and the path of each key in it this spyc doesn't know,
-/// which is skipped.
-fn parse_file(text: &str) -> Result<(FileConfig, Vec<String>), toml::de::Error> {
-    let mut unknown = Vec::new();
-    let file = serde_ignored::deserialize(toml::Deserializer::parse(text)?, |path| {
-        unknown.push(key_path(&path));
-    })?;
-    Ok((file, unknown))
-}
-
 /// A key's path as the file spells it, `pane.tab[0].lable`: an `Option`
 /// or newtype around a value is no step in the file.
 fn key_path(path: &serde_ignored::Path<'_>) -> String {
@@ -711,11 +815,27 @@ fn key_path(path: &serde_ignored::Path<'_>) -> String {
     }
 }
 
+/// The warnings for what is wrong in a file and left out of it: the first few,
+/// and how many more, as in [`unknown_keys_warning`].
+fn mistakes_warnings(path: &Path, mistakes: &[Mistake]) -> Vec<String> {
+    const NAMED: usize = 3;
+    let path = super::project_file::tilde(path);
+    let mut said: Vec<String> = (mistakes.iter().take(NAMED))
+        .map(|mistake| format!("{path}:{}: {}", mistake.line, mistake.said()))
+        .collect();
+    let more = mistakes.len().saturating_sub(NAMED);
+    if more > 0 {
+        said.push(format!("{path}: {more} more skipped"));
+    }
+    said
+}
+
 /// The warning for a file's unknown keys. It names the first few, so a long
 /// list, or a repo rc's thousands, can't fill the flash.
 fn unknown_keys_warning(path: &Path, keys: &[String]) -> String {
     const NAMED: usize = 3;
-    let names: Vec<String> = keys.iter().take(NAMED).map(|k| format!("`{k}`")).collect();
+    let named = keys.iter().take(NAMED);
+    let names: Vec<String> = named.map(|k| format!("`{}`", shown_name(k))).collect();
     let more = match keys.len().saturating_sub(NAMED) {
         0 => String::new(),
         n => format!(" and {n} more"),
@@ -732,5 +852,15 @@ fn unknown_keys_warning(path: &Path, keys: &[String]) -> String {
     )
 }
 
+#[cfg(test)]
+mod broken_check_tests;
+#[cfg(test)]
+mod broken_tests;
+#[cfg(test)]
+mod mistake_tests;
+#[cfg(test)]
+mod reach_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod tests;

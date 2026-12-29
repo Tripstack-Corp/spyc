@@ -90,7 +90,7 @@ the full list:
 
 ## Copy members out
 
-- `y` yanks a member into the inventory with its contents, so `p` outside the
+- `yy` yanks a member into the inventory with its contents, so `p` outside the
   archive writes a real file.
 - `c` copies members out.
 - `^a P` pipes a member to the pane.
@@ -111,7 +111,7 @@ there, as it is now:
 - a file you brought in comes too
 - a member you removed doesn't
 
-`y` takes files only.
+`yy` takes files only.
 
 If a member can't come, such as an encrypted one or one with an unsafe name, spyc
 copies the rest. It names what it didn't copy: `1 of 12 files not copied:
@@ -168,7 +168,9 @@ saved, however many members the archive has.
 
 ### Changes spyc refuses
 
-As on disk, `c` over a file of the same name replaces it. spyc refuses:
+As on disk, `c` over a file of the same name asks first, once for all you picked, and
+`y` replaces it. Nothing is pending until then. A `c` out of an archive asks in the same
+way before it replaces a file on disk. spyc refuses:
 
 - `c` over a directory or a link
 - `c` of two files with the same name, picked in different folders
@@ -399,7 +401,8 @@ like any other file, mounted or not.
 Deleting or moving a mounted archive unmounts it too, with each archive inside it.
 spyc refuses that while one of them has pending changes, which would have nowhere to
 go, and names it. It also refuses to delete or move a folder that holds an archive with
-pending changes.
+pending changes. A move that asks whether to replace a file, and is told no, leaves the
+archive mounted.
 
 While `c` still copies files out of an archive, spyc doesn't delete or move it, nor a
 folder that holds it. It says so: `pkg.zip: try again once the copy out of it has

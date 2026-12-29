@@ -211,7 +211,7 @@ pub fn spawn_worker<T: Send + 'static>(
     let in_step = crate::handover_fault::in_step();
     let caller = std::panic::Location::caller();
     #[cfg(test)]
-    let work = crate::shell::in_this_test_shell(work);
+    let work = crate::fork_lock::no_agents::for_this_test(crate::shell::in_this_test_shell(work));
     let thread = std::thread::Builder::new();
     #[cfg(test)]
     let thread = tests::to_be_had(thread);

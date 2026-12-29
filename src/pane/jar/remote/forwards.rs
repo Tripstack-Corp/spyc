@@ -29,8 +29,13 @@ pub(super) fn token_of(place: &Place, host: &str, socket: &str) -> PathBuf {
 /// already for its own, so another spyc's connection to the same jar would
 /// take the forward from this one's, and leave nothing listening as it ends.
 pub(super) fn listens(place: &Place, host: &str, socket: &str) -> PathBuf {
+    listens_in(&place.dirs, host, socket)
+}
+
+/// [`listens`], for a place whose socket directories are `dirs`.
+pub(super) fn listens_in(dirs: &[PathBuf], host: &str, socket: &str) -> PathBuf {
     let spyc = take::own_spyc();
-    place::socket_in(&dir(&place.dirs), &format!("{host}\0{socket}\0{spyc}"))
+    place::socket_in(&dir(dirs), &format!("{host}\0{socket}\0{spyc}"))
 }
 
 /// [`listens`], its directory made this user's alone; why not, when it can't be.
@@ -67,11 +72,22 @@ pub(super) fn fits_there(host: &str, at: &Ready, socket: &str) -> anyhow::Result
     Ok(())
 }
 
+/// What the master is asked to bring back: `socket` there to `local` here.
+pub(super) fn spec_back(socket: &str, local: &Path) -> Result<String, String> {
+    let here = spec_side(local, socket)?;
+    Ok(format!("{socket}:{here}"))
+}
+
 /// What the master is asked to forward: `local` here to `socket` there.
 pub(super) fn spec(local: &Path, socket: &str) -> Result<String, String> {
+    let here = spec_side(local, socket)?;
+    Ok(format!("{here}:{socket}"))
+}
+
+/// `local` as a forward names it, neither side holding the `:` that parts them.
+fn spec_side<'a>(local: &'a Path, socket: &str) -> Result<&'a str, String> {
     local
         .to_str()
         .filter(|l| !l.contains(':') && !socket.contains(':'))
-        .map(|l| format!("{l}:{socket}"))
         .ok_or_else(|| format!("ssh can't forward {} to {socket}", local.display()))
 }

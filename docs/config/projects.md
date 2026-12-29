@@ -68,8 +68,11 @@ it has none. It must be an absolute path or start with `~`, your home directory.
   and names them.
 - **A `home` that no longer exists,** such as a worktree you removed: spyc skips
   the file without a word.
-- **A file spyc can't read as TOML, or with no usable `home`:** spyc warns you
-  in the project that has the file's name.
+- **A file with no usable `home`,** such as one where you typed `hmoe`: spyc skips
+  it and warns you in the project whose folder has the file's name. The repo's file
+  can't turn off the question before a delete there until you mend yours.
+- **A file that isn't TOML, or that spyc can't read:** see
+  [If your own file is broken](#if-your-own-file-is-broken).
 
 ## Which setting wins
 
@@ -80,12 +83,16 @@ it, one setting at a time:
 2. `<start dir>/.spycrc.toml`, if the repo has one;
 3. the project's file.
 
-If spyc can't load the repo's file, it skips all of it and warns you. The other
-two still apply.
+A mistake in one setting or key binding costs you only that one, and spyc warns
+you: see [If a file has a mistake](../../CONFIGURATION.md#if-a-file-has-a-mistake).
 
-If it can't load one of your own two files, because of one bad key binding say,
-it uses none of the three and names the mistake. When it is starting, you get
-spyc's defaults. When it is already running, it keeps the settings it had.
+If spyc can't load the repo's file at all, because it isn't TOML, it skips all of
+it and warns you. The other two still apply.
+
+If it can't load one of your own two files, it uses none of the three and names
+the mistake. When it is starting, you get spyc's defaults. When it is already
+running, it keeps the settings it had, except that it may
+[ask before a delete again](#if-your-own-file-is-broken).
 
 Three settings work differently:
 
@@ -94,6 +101,53 @@ Three settings work differently:
   project's file, they open without asking you to approve them.
 - **`[[ignore_masks]]`** add up, so a project's file can't turn off a group that
   your `~/.spycrc.toml` turned on.
+
+### If your own file is broken
+
+One wrong word, such as `confirm = True`, and a file isn't TOML any more. The
+repo's settings never win over such a file of yours. What spyc does depends on
+which project the file is for:
+
+- **This project:** spyc uses none of the three files, as above. The file is for
+  this project if its `home` says so. spyc can still read `home` if that line is
+  right, is the only one and comes before the first `[section]`. If it can't, the
+  file is for the project whose folder has the file's name. So is a link of that
+  name that leads nowhere, such as one to dotfiles on a disk that isn't there.
+- **Another project,** by its `home`: nothing changes here.
+- **spyc can't tell:** your `~/.spycrc.toml` and the repo's file apply, but the
+  repo can't turn off the question before a delete (`[delete] confirm = false`).
+  A `config:` message names the broken file. If spyc can't list the `projects`
+  folder at all, it says the same of `projects/*.toml`. So it does of a
+  `~/.spycrc.toml` that it can't get at, such as a link that leads nowhere.
+
+If a second file is for this project and has no such mistake, spyc uses that one.
+The repo still can't turn off the question until you mend the broken file.
+
+When a file of yours breaks while spyc is running, spyc asks before a delete again if:
+
+- the repo's file had turned the question off; or
+- the broken file is for this project, or may be.
+
+If the question was off until then, a `config error` message says `deletes ask again`. If
+you turned it off yourself, in `~/.spycrc.toml` or in this project's file, it stays off as
+long as spyc can read that file. Once you mend the broken file, spyc goes by your files as before.
+
+While spyc is running, this project's file also counts as broken if you edit it so that its
+`home` is missing, isn't an absolute path or isn't there. To stop using the file, delete it.
+
+spyc skips a file whose name starts with `.#` or `._`: Emacs and macOS put those beside
+yours.
+
+`:project config` opens the broken file. `:project name` refuses until you mend it.
+
+An `agent_hud` that is no mode makes a file of yours count as broken too. The strip would
+otherwise show if you mistyped `off`.
+
+Any other value of the wrong type costs you only that setting, and doesn't put the repo's in
+force. If you write `confirm = "true"` in this project's file and the repo says
+`confirm = false`, neither counts, and spyc goes by `~/.spycrc.toml` or else by its default.
+The repo's does count if you mistype the name of a setting, and so do its startup tabs, once
+you approve them, if yours have a mistake.
 
 ## What the file may set
 

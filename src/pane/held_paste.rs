@@ -42,7 +42,7 @@ use std::fmt;
 use super::Pane;
 use super::modes::Asking;
 use super::pty_host::ProgramEnd;
-use super::runs_input::{runs_a_shell_here, runs_its_input};
+use super::runs_input::{asks_at_each_prompt, runs_a_shell_here, runs_its_input};
 use super::send::Held;
 use super::who_asked::WhoAsked;
 use crate::proc_group::{Read, Start};
@@ -193,7 +193,8 @@ impl Pane {
     pub(super) fn guard_pastes(&mut self, command: &str) {
         self.pastes.guarded = runs_its_input(command);
         self.pastes.replayed = self.host.adopted();
-        (self.pastes.knew.who).runs_a_shell(runs_a_shell_here(command));
+        let who = &mut self.pastes.knew.who;
+        who.runs_a_shell(runs_a_shell_here(command), asks_at_each_prompt(command));
     }
 
     /// Whether the paste `text` would run by itself, as things are: the marks

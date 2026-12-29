@@ -200,6 +200,9 @@ pub struct StatusHookEvent {
     pub background_shells: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_helpers: Option<u32>,
+    /// The ids of those subagents, when they can all be told ([`Self::helpers`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub helper_ids: Option<Vec<String>>,
     /// How many session-scoped wakeups (`CronCreate`, `ScheduleWakeup`,
     /// `/loop`) the same payload listed; `None` when it has no such list.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,6 +215,10 @@ pub struct StatusHookEvent {
     /// `[notify] blocked_detail` is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<BlockedDetail>,
+    /// The subagent Claude Code's event is from; `None` for the main agent's,
+    /// and where the payload doesn't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// The call that a question's event is about. An older reporter sends none.
     #[serde(rename = "call_hash", skip_serializing_if = "Option::is_none")]
     pub call: Option<CallHash>,
@@ -243,9 +250,11 @@ impl StatusHookEvent {
             background_tasks: count("background_tasks"),
             background_shells: count("background_shells"),
             background_helpers: count("background_helpers"),
+            helper_ids: identifiers(&value["helper_ids"]),
             session_crons: count("session_crons"),
             error: StopError::deserialize(&value["error"]).ok(),
             detail: value["detail"].as_str().and_then(BlockedDetail::from_text),
+            agent_id: identifier(&value["agent_id"], 128),
             call: value["call_hash"].as_str().and_then(CallHash::from_wire),
         })
     }
@@ -300,6 +309,14 @@ impl StatusHookEvent {
         })
     }
 
+    /// The ids of the subagents the payload listed as running; `None` when it
+    /// had no such list, or they can't all be told.
+    pub fn helpers(&self) -> Option<&[String]> {
+        self.background_tasks?;
+        let ids = self.helper_ids.as_deref().unwrap_or_default();
+        (ids.len() == self.background_helpers.unwrap_or(0) as usize).then_some(ids)
+    }
+
     /// What the pending wakes are, for a hook-inferred `waiting`'s note:
     /// "2 shells, 1 helper", "1 scheduled wakeup", both, or "background work"
     /// when agy reports `fullyIdle: false`.
@@ -346,6 +363,11 @@ fn identifier(value: &Value, limit: usize) -> Option<String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/-".contains(&byte)))
     .then(|| text.to_string())
+}
+
+fn identifiers(value: &Value) -> Option<Vec<String>> {
+    let each = value.as_array()?.iter();
+    each.map(|id| identifier(id, 128)).collect()
 }
 
 #[cfg(test)]

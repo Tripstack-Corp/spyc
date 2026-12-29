@@ -55,7 +55,7 @@ fn settle(app: &mut App) {
     let mut quiet = 0;
     while quiet < 2 {
         drawn(app);
-        let works = |app: &App| app.runtime.cooking.any() || app.runtime.preview_reloading;
+        let works = |app: &App| app.runtime.cooking.any() || app.runtime.preview.reloading;
         let before = works(app);
         let changed =
             app.drain_pager_stream() | app.settle_outlines() | app.apply_preview_reloads();
@@ -195,7 +195,31 @@ fn a_markdown_file_opens_with_its_outline() {
     });
 }
 
-/// The section on the top row is marked, whatever brought it there.
+/// Its last heading can't get to the top row, so the end of the file marks it:
+/// by `G`, by the wheel and after the page is laid out in another width. The
+/// keys go on from there.
+#[test]
+fn the_end_of_the_file_marks_the_last_heading() {
+    with_page(|app, _| {
+        press(app, "G");
+        assert!(!top(app).contains("Omega"), "premise");
+        assert_eq!(section(app), "Omega");
+        press(app, "<<");
+        assert_eq!(section(app), "Omega", "wider text");
+        press(app, "[[");
+        assert_eq!(section(app), "Beta");
+        press(app, "Gk");
+        assert_eq!(section(app), "Beta", "a row above the end");
+        let at = (10, edge(app).1 + 3);
+        mouse(app, MouseEventKind::ScrollDown, at);
+        assert_eq!(section(app), "Omega", "by the wheel");
+        press(app, "gg");
+        assert_eq!(section(app), "Guide");
+    });
+}
+
+/// The section on the top row is marked, whatever brought it there, and at the
+/// end of the file the last one.
 #[test]
 fn the_section_being_read_is_marked_however_one_gets_there() {
     with_page(|app, _| {
@@ -211,7 +235,7 @@ fn the_section_being_read_is_marked_however_one_gets_there() {
         press(app, ":90\n");
         assert_eq!(section(app), "Deep", "a line");
         press(app, "G");
-        assert_eq!(section(app), "Beta", "the end, whose top row is Beta's");
+        assert_eq!(section(app), "Omega", "the end, whose top row is Beta's");
         press(app, "g");
         let text = (10, 10);
         for _ in 0..8 {

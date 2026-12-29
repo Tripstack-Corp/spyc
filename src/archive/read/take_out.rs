@@ -12,7 +12,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek as _, SeekFrom, Write as _};
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use rustix::fs::OFlags;
@@ -48,22 +49,40 @@ struct Reads {
     links: Vec<(String, String)>,
 }
 
+/// The folders of a copy out.
+#[derive(Debug, Default)]
+pub struct Folders {
+    /// Those whose name another one has: what is there isn't theirs.
+    pub taken: Vec<String>,
+    /// Where each other one was made, and the mode the archive has for it.
+    made: HashMap<PathBuf, Option<u32>>,
+}
+
+impl Folders {
+    /// Give those that were made the mode a copy of them is to have, less the umask. They
+    /// are closed until then: every use of [`private`] on one closes it again.
+    pub fn open(&self) {
+        for (at, mode) in &self.made {
+            let mode = mode.map_or(0o777, |mode| mode & 0o777 | 0o700);
+            let _ = std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode));
+        }
+    }
+}
+
 /// Make each of `pieces` under the folder `out`, from the staging tree `staging` or
-/// the archive `from`.
-///
-/// What can't be is added to `left`. The folders whose name another one has are
-/// returned: what is there isn't theirs.
+/// the archive `from`. What can't be is added to `left`.
 pub fn take_out(
     from: &mut Origin,
     staging: &Path,
     out: &Path,
     pieces: Vec<Piece>,
     left: &mut Vec<Left>,
-) -> Result<Vec<String>> {
+) -> Result<Folders> {
     private::make_dir(out).with_context(|| format!("creating {}", out.display()))?;
     let (folders, files): (Vec<_>, Vec<_>) = pieces.into_iter().partition(Piece::is_folder);
-    let taken = make_folders(out, folders, left)?;
-    for folder in &taken {
+    let folders = make_folders(out, folders, left)?;
+    let taken = &folders.taken;
+    for folder in taken {
         if !files.iter().any(|file| is_in(&file.at, folder)) {
             left.push(Left::new(folder, TAKEN));
         }
@@ -92,19 +111,25 @@ pub fn take_out(
             left.push(Left::new(at, format!("{e:#}")));
         }
     }
-    Ok(taken)
+    Ok(folders)
 }
 
 const TAKEN: &str = "another folder has its name";
 
-/// Make `folders` under `out`, but for those whose name another one has there, which are
-/// returned.
-fn make_folders(out: &Path, mut folders: Vec<Piece>, left: &mut Vec<Left>) -> Result<Vec<String>> {
+/// Make `folders` under `out`, but for those whose name another one has there.
+fn make_folders(out: &Path, mut folders: Vec<Piece>, left: &mut Vec<Left>) -> Result<Folders> {
     // Each before those in it: one that is there by then is another's.
     folders.sort_by(|a, b| a.at.cmp(&b.at));
     let mut made = HashSet::new();
-    let mut taken: Vec<String> = Vec::new();
+    let Folders {
+        mut taken,
+        made: mut places,
+    } = Folders::default();
     for folder in folders {
+        let mode = match &folder.what {
+            What::Stored { entry, .. } => entry.mode,
+            What::Folder | What::BroughtIn(_) => None,
+        };
         let at = folder.at;
         // Two of the rows that are copied may each have it.
         if made.contains(&at) || taken.iter().any(|folder| is_in(&at, folder)) {
@@ -123,9 +148,13 @@ fn make_folders(out: &Path, mut folders: Vec<Piece>, left: &mut Vec<Left>) -> Re
             no_file(e, &at, left)?;
         } else {
             made.insert(at);
+            places.insert(dest, mode);
         }
     }
-    Ok(taken)
+    Ok(Folders {
+        taken,
+        made: places,
+    })
 }
 
 /// Copy the piece `file` from the staging tree, or have it read.

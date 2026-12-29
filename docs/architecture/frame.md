@@ -220,6 +220,17 @@ A project, the worktree prompts, `:why-git` and the `pane` part of
 > the deferred git-status-owner-thread consolidation, not a committed
 > plan.
 
+## A diff follows no link of the working tree
+
+<!-- SPYC-TRAP: worktree-diff-follows-no-link -->
+A link in the working tree is compared as git keeps it: its target's name. gix
+reads a working-tree side by the entry kind it is told, and opens the path of a
+plain blob, link or not. So the kind comes from the file itself
+(`blob::worktree_kind`), and a path beyond a linked directory is one the working
+tree lacks (`blob::beyond_a_link`). Told wrongly, a diff shows a file from outside
+the repository as a change in it, and an agent on another host that may read the
+repository alone would read that file.
+
 ## Git marker poll: one key function
 
 <!-- SPYC-TRAP: git-poll-key-single-source -->

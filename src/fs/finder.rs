@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::fs::WakingSender;
+use crate::fs::{GitFolders, WakingSender};
 use nucleo_matcher::{Config, Matcher, Utf32Str, pattern::Pattern};
 
 /// Soft cap on candidate set. A monorepo with 200K files would
@@ -58,11 +58,11 @@ const STREAM_BATCH: usize = 256;
 /// Cancellation: when the receiver is dropped (e.g. user closes
 /// the picker), `tx.send` fails and we exit cleanly without
 /// finishing the walk -- no lingering threads.
-pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>) {
+pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>, git: GitFolders) {
     let mut count = 0usize;
 
     // Pass 1: standard walk from the requested root.
-    if !walk_one(root, root, &tx, &mut count) {
+    if !walk_one(root, root, &tx, &mut count, git) {
         return;
     }
 
@@ -70,8 +70,8 @@ pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>) {
     // pass 1's gitignore masked. `.exists()` not `.is_dir()`, so a worktree/
     // submodule `.git` pointer file still counts as a repo root.
     if root.join(".git").exists() {
-        for extra in find_nested_git_repos(root) {
-            if !walk_one(&extra, root, &tx, &mut count) {
+        for extra in git.outside(root, find_nested_git_repos(root)) {
+            if !walk_one(&extra, root, &tx, &mut count, git) {
                 return;
             }
         }
@@ -89,12 +89,9 @@ fn walk_one(
     display_root: &Path,
     tx: &WakingSender<Vec<PathBuf>>,
     count: &mut usize,
+    git: GitFolders,
 ) -> bool {
-    let walker = ignore::WalkBuilder::new(walk_root)
-        .standard_filters(true) // gitignore + hidden + .git/
-        .max_filesize(None)
-        .parents(false) // don't pull in gitignores from above walk_root
-        .build();
+    let walker = git.walk(walk_root);
     let mut batch: Vec<PathBuf> = Vec::with_capacity(STREAM_BATCH);
     for entry in walker {
         let Ok(entry) = entry else { continue };
@@ -183,11 +180,16 @@ pub fn find_nested_git_repos(root: &Path) -> Vec<PathBuf> {
 /// shape (no streaming UI). Returns the top `limit` paths, scored
 /// against `query` (empty query = natural walk order, truncated).
 pub fn find_paths(root: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
+    find_paths_in(root, query, limit, GitFolders::Searched)
+}
+
+/// [`find_paths`], going into git folders or not.
+pub fn find_paths_in(root: &Path, query: &str, limit: usize, git: GitFolders) -> Vec<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     // Synchronous collector — no event loop to wake (rx drained right here).
     let tx = WakingSender::new(tx, Arc::new(|| {}));
     let walk_root = root.to_path_buf();
-    std::thread::spawn(move || walk_streaming(&walk_root, tx));
+    std::thread::spawn(move || walk_streaming(&walk_root, tx, git));
     let mut all = Vec::new();
     while let Ok(batch) = rx.recv() {
         all.extend(batch);
@@ -207,7 +209,7 @@ fn walk(root: &Path) -> Vec<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = WakingSender::new(tx, Arc::new(|| {}));
     let walk_root = root.to_path_buf();
-    std::thread::spawn(move || walk_streaming(&walk_root, tx));
+    std::thread::spawn(move || walk_streaming(&walk_root, tx, GitFolders::Searched));
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
         out.extend(batch);
@@ -226,63 +228,123 @@ thread_local! {
         std::cell::RefCell::new((Matcher::new(Config::DEFAULT.match_paths()), Vec::new()));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many candidates were scored on this thread.
+    static SCORED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many candidate paths were scored during `f`.
+#[cfg(test)]
+pub fn scored_during(f: impl FnOnce()) -> usize {
+    SCORED.with(|c| c.set(0));
+    f();
+    SCORED.with(std::cell::Cell::get)
+}
+
+/// Best first: the higher score, then the shorter path (more specific typically
+/// beats deeply-nested in user intent), then the one the walk found first.
+fn best_first(candidates: &[PathBuf], a: (u32, usize), b: (u32, usize)) -> std::cmp::Ordering {
+    let len = |i: usize| candidates[i].as_os_str().len();
+    let score = b.0.cmp(&a.0);
+    score
+        .then_with(|| len(a.1).cmp(&len(b.1)))
+        .then(a.1.cmp(&b.1))
+}
+
+/// The best candidates of a walk that is still running: each is scored once per
+/// query, as it arrives.
+#[derive(Default)]
+pub struct TopK {
+    query: String,
+    /// How many candidates have been ranked, from the first one.
+    ranked: usize,
+    /// Best first, each a score and a candidate's index: only a winner's path is
+    /// cloned, so a keystroke over 100K candidates doesn't clone 100K paths.
+    top: Vec<(u32, usize)>,
+}
+
+impl TopK {
+    /// Bring the best `limit` of `candidates` up to date. `candidates` may only
+    /// have grown since the last call and `limit` is the same at each one.
+    /// Returns whether the ranking changed.
+    pub fn rank(&mut self, candidates: &[PathBuf], query: &str, limit: usize) -> bool {
+        let asked_anew = self.query != query;
+        if asked_anew {
+            *self = Self {
+                query: query.to_owned(),
+                ..Self::default()
+            };
+        }
+        let kept = self.top.len();
+        if query.is_empty() || limit == 0 {
+            let shown = candidates.len().min(limit);
+            self.top.extend((kept..shown).map(|i| (0, i)));
+        } else {
+            self.score(candidates, limit);
+        }
+        self.ranked = candidates.len();
+        let changed = asked_anew || self.top.len() > kept;
+        if !query.is_empty() && self.top.len() > kept {
+            self.keep_best(candidates, limit);
+        }
+        changed
+    }
+
+    /// Add the new candidates that match and beat the last of a full ranking.
+    fn score(&mut self, candidates: &[PathBuf], limit: usize) {
+        let pattern = Pattern::parse(
+            &self.query,
+            nucleo_matcher::pattern::CaseMatching::Smart,
+            nucleo_matcher::pattern::Normalization::Smart,
+        );
+        let last = self.top.get(limit - 1).copied();
+        RANK_SCRATCH.with_borrow_mut(|(matcher, buf)| {
+            for (i, path) in candidates.iter().enumerate().skip(self.ranked) {
+                #[cfg(test)]
+                SCORED.with(|c| c.set(c.get() + 1));
+                let s = path.to_string_lossy();
+                buf.clear();
+                let Some(score) = pattern.score(Utf32Str::new(&s, buf), matcher) else {
+                    continue;
+                };
+                let found = (score, i);
+                if last.is_none_or(|last| best_first(candidates, found, last).is_lt()) {
+                    self.top.push(found);
+                }
+            }
+        });
+    }
+
+    /// Put the best `limit` in order without a full sort of the whole match set:
+    /// `select_nth_unstable_by` partitions in O(n), then only the `limit`
+    /// survivors are sorted (O(limit log limit)) instead of O(n log n).
+    fn keep_best(&mut self, candidates: &[PathBuf], limit: usize) {
+        let by = |a: &(u32, usize), b: &(u32, usize)| best_first(candidates, *a, *b);
+        if self.top.len() > limit {
+            self.top.select_nth_unstable_by(limit - 1, by);
+            self.top.truncate(limit);
+        }
+        self.top.sort_unstable_by(by);
+    }
+
+    /// The paths ranked, best first.
+    pub fn paths(&self, candidates: &[PathBuf]) -> Vec<PathBuf> {
+        let path = |&(_, i): &(u32, usize)| candidates[i].clone();
+        self.top.iter().map(path).collect()
+    }
+}
+
 /// Rank `candidates` against `query`, returning the top `limit`
 /// paths in score order (best first). An empty query returns the
 /// candidates in their natural walk order, truncated. Scoring is
 /// path-aware: matches that hit the basename score higher than
 /// matches buried in a parent dir, which mirrors fzf-style intent.
 pub fn rank(candidates: &[PathBuf], query: &str, limit: usize) -> Vec<(PathBuf, u32)> {
-    if query.is_empty() || limit == 0 {
-        return candidates
-            .iter()
-            .take(limit)
-            .map(|p| (p.clone(), 0))
-            .collect();
-    }
-    let pattern = Pattern::parse(
-        query,
-        nucleo_matcher::pattern::CaseMatching::Smart,
-        nucleo_matcher::pattern::Normalization::Smart,
-    );
-    // Score into (score, candidate_index): no PathBuf clone for non-winners.
-    // At the 100K-candidate cap with a short query this avoids ~100K heap
-    // clones per keystroke; we clone only the surviving `limit` at the end.
-    let mut scored: Vec<(u32, usize)> = RANK_SCRATCH.with_borrow_mut(|(matcher, buf)| {
-        candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(i, path)| {
-                let s = path.to_string_lossy();
-                buf.clear();
-                let haystack = Utf32Str::new(&s, buf);
-                pattern.score(haystack, matcher).map(|sc| (sc, i))
-            })
-            .collect()
-    });
-    // Highest score first; tie-break by shorter path (more specific
-    // typically beats deeply-nested in user intent). Captures only the
-    // candidates slice by shared ref, so the closure is `Copy` and can be
-    // reused for both the partial-select and the final sort.
-    let by = |a: &(u32, usize), b: &(u32, usize)| {
-        b.0.cmp(&a.0).then_with(|| {
-            candidates[a.1]
-                .as_os_str()
-                .len()
-                .cmp(&candidates[b.1].as_os_str().len())
-        })
-    };
-    // Keep the top `limit` without a full sort of the whole match set:
-    // `select_nth_unstable_by` partitions in O(n), then we sort only the
-    // `limit` survivors (O(limit log limit)) instead of O(n log n).
-    if scored.len() > limit {
-        scored.select_nth_unstable_by(limit - 1, by);
-        scored.truncate(limit);
-    }
-    scored.sort_by(by);
-    scored
-        .into_iter()
-        .map(|(sc, i)| (candidates[i].clone(), sc))
-        .collect()
+    let mut best = TopK::default();
+    best.rank(candidates, query, limit);
+    let scores = best.top.iter().map(|&(score, _)| score);
+    best.paths(candidates).into_iter().zip(scores).collect()
 }
 
 #[cfg(test)]
@@ -408,7 +470,7 @@ mod tests {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = WakingSender::new(tx, Arc::new(|| {}));
-        std::thread::spawn(move || walk_streaming(&root, tx));
+        std::thread::spawn(move || walk_streaming(&root, tx, GitFolders::Searched));
         let mut total = 0;
         let mut batch_count = 0;
         while let Ok(batch) = rx.recv() {
@@ -503,7 +565,7 @@ mod tests {
         let tx = WakingSender::new(tx, Arc::new(|| {}));
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            walk_streaming(&root, tx);
+            walk_streaming(&root, tx, GitFolders::Searched);
             let _ = done_tx.send(());
         });
         drop(rx); // immediate cancel

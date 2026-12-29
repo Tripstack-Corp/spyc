@@ -157,24 +157,31 @@ fn a_remote_start_is_kept_before_a_save_names_it() {
 }
 
 /// Nothing of this machine's environment goes to another host but what the
-/// terminal is.
+/// terminal is, and the far socket of the tab's own tools with the tab's id.
 #[test]
 fn a_remote_program_gets_no_variable_of_this_machines() {
-    let names: Vec<String> = far_env()
-        .iter()
-        .map(|(k, _)| k.to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(names, ["TERM", "COLORTERM"]);
+    let names = |tools| -> Vec<String> {
+        far_env(tools, "tab")
+            .iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(names(None), ["TERM", "COLORTERM"]);
+    let with_tools = ["TERM", "COLORTERM", "SPYC_MCP_SOCK", "SPYC_PANE_ID"];
+    assert_eq!(names(Some("/run/user/1/spyc/m1/2")), with_tools);
 }
 
-/// A start's name says which boot of which machine it was sent to, and a save
-/// that saw its program end names none to ask after.
+/// A start's name says which boot of which machine it was sent to and which tab
+/// it is of, so a program there knows its own tab's jar, and a save that saw its
+/// program end names none to ask after.
 #[test]
 fn a_remote_starts_name_says_where_it_was_sent() {
-    let name = new_name("9e107d").expect("a name");
+    let name = new_name("9e107d", "tab").expect("a name");
     assert_eq!(name.len(), 16, "{name}");
     assert!(name.starts_with("9e107d"), "{name}");
-    assert_ne!(name, new_name("9e107d").expect("another"));
+    assert_ne!(name, new_name("9e107d", "tab").expect("another"));
+    assert!(far_name::named_for(&name, "tab"), "{name}");
+    assert!(!far_name::named_for(&name, "another"), "{name}");
     let saved = named().saved();
     let ended = FarTab::from_saved("tab", &saved, Path::new("~"), SavedProgramState::Ended);
     assert!(!ended.jar().may_run());

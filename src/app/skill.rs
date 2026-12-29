@@ -1,6 +1,7 @@
 //! App-layer glue for the installable agent skill (`crate::skill`): the startup
 //! update offer and the `:skill` command.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::app::landing::spawn_worker;
@@ -18,8 +19,8 @@ const LEAVE_AFTER: Duration = Duration::from_secs(10);
 pub(super) enum SkillOp {
     /// `:skill update`.
     Install,
-    /// `:skill update replace`.
-    Replace,
+    /// `:skill update replace`, and whose if it said.
+    Replace(Option<skill::Host>),
     /// A `y` to the startup offer, which said whether it is `over_edits`.
     Refresh {
         over_edits: bool,
@@ -34,6 +35,8 @@ pub(super) struct SkillDone {
     hosts: Vec<&'static str>,
     /// Those whose skill is the user's own or edited, and was left.
     kept: Vec<&'static str>,
+    /// The folders where it replaced the user's own.
+    replaced: Vec<PathBuf>,
     /// Whether notes of the user's stay in a folder it was removed from.
     notes: bool,
     /// Whether [`skill::copy_left`] has something to say, once it was done.
@@ -47,6 +50,7 @@ impl SkillDone {
         Self {
             hosts: done.done.iter().map(|(host, _)| host.label()).collect(),
             kept: done.kept.iter().map(|(host, ..)| host.label()).collect(),
+            replaced: done.replaced,
             notes: done.notes,
             left,
             unplaced: skill::no_claude_folder().is_some(),
@@ -92,6 +96,26 @@ fn state_of(status: &skill::Status) -> String {
         } => format!("v{version} EDITED + STALE"),
         skill::Status::Modified { version, .. } => format!("v{version} EDITED"),
     }
+}
+
+/// What to say once the user's copy in each of `folders` is replaced. The
+/// folder comes first, as a long one may not leave room for the rest.
+fn replaced(folders: &[String]) -> String {
+    format!(
+        "replaced your copy in {}; `:graveyard` has the old one",
+        folders.join(", ")
+    )
+}
+
+/// Why a bare `:skill update replace` did nothing: each of `kept` has a copy of
+/// the user's own, and it named none.
+fn whose_to_replace(kept: &[&str]) -> String {
+    let (first, rest) = kept.split_first().unwrap_or((&"claude", &[]));
+    let rest: Vec<String> = rest.iter().map(|host| format!("{host}'s")).collect();
+    format!(
+        "nothing replaced: say whose, as `:skill update replace {first}` (you also have {})",
+        rest.join(" + ")
+    )
 }
 
 /// The update offer's question for `who` (e.g. `claude + codex skill`).
@@ -198,24 +222,33 @@ impl App {
         self.set_pager(view);
     }
 
-    /// `:skill [status|update [replace]|remove|ask]` — manage the installed
+    /// `:skill [status|update [replace [AGENT]]|remove|ask]` — manage the installed
     /// skill. Bare `:skill` reports status, which is the common case.
     pub(super) fn cmd_skill(&mut self, arg: &str) -> Vec<Effect> {
         let words: Vec<&str> = arg.split_whitespace().collect();
         match words[..] {
             [] | ["status"] => self.say_skill_status(),
             ["update" | "install"] => self.start_skill_work(SkillOp::Install),
-            ["update" | "install", "replace"] => self.start_skill_work(SkillOp::Replace),
+            ["update" | "install", "replace"] => self.start_skill_work(SkillOp::Replace(None)),
+            ["update" | "install", "replace", agent] => match skill::Host::named(agent) {
+                Some(host) => self.start_skill_work(SkillOp::Replace(Some(host))),
+                None => self.state.flash_error(format!(
+                    "no agent '{agent}' has a spyc skill — {}",
+                    skill::Host::ALL.map(skill::Host::label).join(" | ")
+                )),
+            },
             ["remove" | "uninstall"] => self.start_skill_work(SkillOp::Remove),
             ["ask"] => {
                 crate::state::skill_prompt::clear();
                 self.state
                     .flash_info("skill update will be offered again on next launch");
             }
-            _ => self.state.flash_error(format!(
-                "unknown :skill arg '{}' — status | update [replace] | remove | ask",
-                arg.trim()
-            )),
+            _ => {
+                let got = crate::shell::assignments::without_values(arg.trim());
+                self.state.flash_error(format!(
+                    "unknown :skill arg '{got}' — status | update [replace [AGENT]] | remove | ask"
+                ));
+            }
         }
         Vec::new()
     }
@@ -238,12 +271,12 @@ impl App {
             .sender_awaited(self.loop_waker(Wake::Skill));
         spawn_worker(
             landed,
-            move || {
+            crate::state::on_this_root(move || {
                 let _cooking = cooking;
                 let install = |which| skill::install_to(targets.clone(), which);
                 let done = match op {
                     SkillOp::Install => install(skill::Install::All),
-                    SkillOp::Replace => install(skill::Install::Replacing),
+                    SkillOp::Replace(whose) => install(skill::Install::Replacing(whose)),
                     SkillOp::Refresh { over_edits } => {
                         install(skill::Install::Installed { over_edits })
                     }
@@ -254,7 +287,7 @@ impl App {
                     SkillDone::of(done, left.is_some())
                 });
                 (op, done)
-            },
+            }),
             move |why| (op, Err(anyhow::anyhow!(why))),
         );
     }
@@ -283,10 +316,24 @@ impl App {
                 return;
             }
         };
+        if !done.replaced.is_empty() {
+            self.reload_graveyard_rows();
+        }
         let where_ = done.hosts.join(" + ");
         let none = done.hosts.is_empty();
         let said = match op {
-            SkillOp::Install | SkillOp::Replace => {
+            SkillOp::Replace(_) if !done.kept.is_empty() => {
+                self.state.flash_error(whose_to_replace(&done.kept));
+                return;
+            }
+            SkillOp::Replace(_) if !done.replaced.is_empty() => {
+                crate::state::skill_prompt::clear();
+                let folders: Vec<String> = (done.replaced.iter())
+                    .map(|dir| crate::paths::display_tilde(dir))
+                    .collect();
+                replaced(&folders)
+            }
+            SkillOp::Install | SkillOp::Replace(_) => {
                 // A manual update is an explicit decision, so clear any
                 // remembered decline — otherwise a later edit to the skill
                 // would stay silenced by a stale "no".
@@ -301,6 +348,14 @@ impl App {
                 }
             }
             SkillOp::Refresh { .. } if none => "spyc skill not updated".to_string(),
+            SkillOp::Refresh { .. } if !done.replaced.is_empty() => {
+                let copies = if done.replaced.len() > 1 {
+                    "copies"
+                } else {
+                    "copy"
+                };
+                format!("spyc skill updated for {where_}; `:graveyard` has your old {copies}")
+            }
             SkillOp::Refresh { .. } => {
                 format!("spyc skill updated for {where_} (`:skill` to manage)")
             }
@@ -340,7 +395,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::offer_text;
+    use super::{offer_text, replaced, whose_to_replace};
     use crate::app::{App, Mode, Prompt, PromptKind};
     use crate::fs::atomic::steps_of;
     use crate::skill;
@@ -389,7 +444,7 @@ mod tests {
                 written("the edited file, written again");
                 assert_eq!(
                     app.flash_text(),
-                    Some("spyc skill updated for claude + agy (`:skill` to manage)")
+                    Some("spyc skill updated for claude + agy; `:graveyard` has your old copy")
                 );
             });
         });
@@ -398,13 +453,19 @@ mod tests {
     /// The columns of a small terminal's message row.
     const ROW: usize = 100;
 
+    /// The message `:skill ARG` left, once its files are done.
+    fn done_by(app: &mut App, arg: &str) -> String {
+        app.view.project_mut().pager = None;
+        app.state.flash = None;
+        app.cmd_skill(arg);
+        app.finish_skill_work("quit");
+        app.flash_text().unwrap_or_default().to_string()
+    }
+
     /// `:skill ARG` and, once its files are done, the message it left, which
     /// a row of [`ROW`] holds.
     fn said_to(app: &mut App, arg: &str) -> String {
-        app.view.project_mut().pager = None;
-        app.cmd_skill(arg);
-        app.finish_skill_work("quit");
-        let said = app.flash_text().unwrap_or_default().to_string();
+        let said = done_by(app, arg);
         assert!(said.chars().count() <= ROW, ":skill {arg} is cut: {said}");
         said
     }
@@ -488,12 +549,256 @@ mod tests {
                 };
                 let whose = if edited { "EDITED" } else { "not spyc's" };
                 assert!(of_it(whose), "{lines:?}");
-                assert!(of_it("`:skill update replace`"), "{lines:?}");
+                assert!(of_it("`:skill update replace claude`"), "{lines:?}");
 
-                said_to(app, "update replace");
+                done_by(app, "update replace");
                 assert!(up_to_date(), "replace");
             });
         }
+    }
+
+    /// The user's own words in `skills`' `host` folder, where spyc's go.
+    fn write_own(skills: &std::path::Path, host: &str) -> std::path::PathBuf {
+        let dir = skills.join(host);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("my {host}")).unwrap();
+        dir
+    }
+
+    /// `replace` takes one copy of the user's: the only one, or that of the
+    /// agent it names. With more and none named it touches nothing and says
+    /// what to type.
+    #[test]
+    fn replace_takes_the_copy_it_was_told_to() {
+        with_skills(|app, skills| {
+            let (claude, agy) = (write_own(skills, "claude"), write_own(skills, "agy"));
+            let own = |dir: &std::path::Path| {
+                let words = std::fs::read_to_string(dir.join("SKILL.md")).unwrap();
+                words.starts_with("my ")
+            };
+            let said = said_to(app, "update replace");
+            assert!(own(&claude) && own(&agy), "{said}");
+            assert!(
+                said.contains("`:skill update replace claude`") && said.contains("agy's"),
+                "{said}"
+            );
+
+            let said = done_by(app, "update replace agy");
+            assert!(own(&claude) && !own(&agy), "{said}");
+            let folder = crate::paths::display_tilde(&agy);
+            assert!(
+                said.contains(&format!("replaced your copy in {folder}")),
+                "{said}"
+            );
+
+            let said = done_by(app, "update replace");
+            assert!(!own(&claude), "the only one left: {said}");
+            let folder = crate::paths::display_tilde(&claude);
+            assert!(
+                said.contains(&format!("replaced your copy in {folder}")),
+                "{said}"
+            );
+
+            // None is the user's: nothing is said to be replaced.
+            let said = said_to(app, "update replace agy");
+            assert!(!said.contains("replaced"), "{said}");
+
+            write_own(skills, "claude");
+            let said = said_to(app, "update replace clod");
+            assert!(own(&claude), "{said}");
+            for whose in ["clod", "claude", "codex", "agy"] {
+                assert!(said.contains(whose), "{whose}: {said}");
+            }
+        });
+    }
+
+    /// Said of a usual folder, or with three copies to choose from, the message
+    /// is whole.
+    #[test]
+    fn what_replace_says_fits_the_row() {
+        let usual = replaced(&["~/.gemini/config/skills/spyc".to_string()]);
+        let asked = whose_to_replace(&["claude", "codex", "agy"]);
+        for said in [usual, asked] {
+            assert!(said.chars().count() <= ROW, "{said}");
+        }
+    }
+
+    /// What is replaced is in the graveyard first, whole, be the folder a link
+    /// or not; with no graveyard to take it, it stays.
+    #[test]
+    fn a_replaced_copy_is_in_the_graveyard() {
+        use crate::state::graveyard::Graveyard;
+        with_skills(|app, skills| {
+            let real = write_own(skills, "real");
+            std::fs::write(real.join("mine.md"), "a note").unwrap();
+            std::os::unix::fs::symlink(&real, skills.join("claude")).unwrap();
+            let graveyard = crate::state::state_root().unwrap().join("graveyard");
+            std::fs::create_dir_all(graveyard.parent().unwrap()).unwrap();
+            std::fs::write(&graveyard, "in its way").unwrap();
+            let said = done_by(app, "update replace claude");
+            let words = || std::fs::read_to_string(real.join("SKILL.md")).unwrap();
+            assert_eq!(words(), "my real", "{said}");
+
+            std::fs::remove_file(&graveyard).unwrap();
+            let said = done_by(app, "update replace claude");
+            assert_ne!(words(), "my real", "{said}");
+            let kept = Graveyard::load().entries;
+            assert_eq!(kept.len(), 1, "{said}");
+            let back = tempfile::tempdir().unwrap();
+            Graveyard::restore(&kept[0], back.path()).unwrap();
+            let kept = back.path().join(&kept[0].filename);
+            for (name, text) in [("SKILL.md", "my real"), ("mine.md", "a note")] {
+                assert_eq!(std::fs::read_to_string(kept.join(name)).unwrap(), text);
+            }
+        });
+    }
+
+    /// What is replaced through a folder of the copy that is a link, as one a
+    /// dotfiles manager makes, is in the graveyard too, or is left alone.
+    #[test]
+    fn a_replaced_copy_with_a_linked_folder_loses_no_words() {
+        use crate::state::graveyard::Graveyard;
+        with_skills(|app, skills| {
+            let dir = write_own(skills, "claude");
+            let dotfiles = skills.join("dotfiles");
+            std::fs::create_dir_all(&dotfiles).unwrap();
+            let words = dotfiles.join("git.md");
+            std::fs::write(&words, "my git notes").unwrap();
+            std::os::unix::fs::symlink(&dotfiles, dir.join("references")).unwrap();
+            let said = done_by(app, "update replace claude");
+
+            let left = std::fs::read_to_string(&words).unwrap();
+            let back = tempfile::tempdir().unwrap();
+            let kept = Graveyard::load().entries;
+            for entry in &kept {
+                Graveyard::restore(entry, back.path()).unwrap();
+            }
+            let buried = kept.iter().any(|entry| {
+                let refs = back.path().join(&entry.filename).join("references");
+                !refs.is_symlink()
+                    && std::fs::read_to_string(refs.join("git.md"))
+                        .is_ok_and(|text| text == "my git notes")
+            });
+            assert!(
+                left == "my git notes" || buried,
+                "the user's words are gone, and it said: {said}"
+            );
+        });
+    }
+
+    /// A `y` to the startup offer that names edits, and the message it left.
+    fn yes_over_edits(app: &mut App) -> String {
+        app.state.flash = None;
+        app.state.mode = Mode::Prompting(Prompt::simple(
+            PromptKind::SkillUpdate {
+                fingerprint: "f".into(),
+                overwrites_edits: true,
+            },
+            "Update it?".to_string(),
+        ));
+        let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        let _ = app.handle_key(y).unwrap();
+        app.finish_skill_work("quit");
+        app.flash_text().unwrap_or_default().to_string()
+    }
+
+    /// All there is under `dir`, no link followed: a file's text, where a link
+    /// leads, and nothing for a folder.
+    fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, String> {
+        let mut all = std::collections::BTreeMap::new();
+        let mut folders = vec![dir.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let at = entry.unwrap().path();
+                let holds = if at.is_symlink() {
+                    std::fs::read_link(&at).unwrap().display().to_string()
+                } else if at.is_dir() {
+                    folders.push(at.clone());
+                    String::new()
+                } else {
+                    std::fs::read_to_string(&at).unwrap()
+                };
+                all.insert(at, holds);
+            }
+        }
+        all
+    }
+
+    /// Where a folder spyc writes in is a link, neither form of `replace` nor
+    /// the `y` that names edits changes anything, the other agents' copies
+    /// included, and each names the link. The graveyard would hold the link
+    /// alone, not what it leads to.
+    #[test]
+    fn a_linked_folder_in_the_copy_is_named_and_nothing_is_changed() {
+        use crate::state::graveyard::Graveyard;
+        type Do = fn(&mut App) -> String;
+        let ways: [(&str, Do); 3] = [
+            ("replace agy", |app| done_by(app, "update replace agy")),
+            ("replace", |app| done_by(app, "update replace")),
+            ("y", yes_over_edits),
+        ];
+        // To a folder beside the copy, to nothing, back into the copy, to itself.
+        for to in ["../dotfiles", "../nowhere", ".", "references"] {
+            for whole_is_a_link in [false, true] {
+                for (way, ask) in ways {
+                    with_skills(|app, skills| {
+                        done_by(app, "update");
+                        // The copy written before it has something to be done too.
+                        std::fs::remove_file(skills.join("claude/SKILL.md")).unwrap();
+                        let mut dir = skills.join("agy");
+                        if whole_is_a_link {
+                            let real = skills.join("real");
+                            std::fs::rename(&dir, &real).unwrap();
+                            std::os::unix::fs::symlink(&real, &dir).unwrap();
+                            dir = real;
+                        }
+                        let dotfiles = skills.join("dotfiles");
+                        std::fs::create_dir_all(&dotfiles).unwrap();
+                        std::fs::write(dotfiles.join("git.md"), "my git notes").unwrap();
+                        std::fs::write(dir.join("SKILL.md"), "my words").unwrap();
+                        std::fs::remove_dir_all(dir.join("references")).unwrap();
+                        std::os::unix::fs::symlink(to, dir.join("references")).unwrap();
+
+                        let before = tree(skills);
+                        let said = ask(app);
+                        let case = format!("{way}, a link to {to}, {whole_is_a_link}: {said}");
+                        assert_eq!(tree(skills), before, "{case}");
+                        assert!(said.contains("agy/references is a link"), "{case}");
+                        assert!(Graveyard::load().entries.is_empty(), "{case}");
+                    });
+                }
+            }
+        }
+    }
+
+    /// A link in a folder of the copy that spyc writes nothing through, two
+    /// levels down, stops no `replace`, and what it leads to stays.
+    #[test]
+    fn a_linked_folder_spyc_writes_nothing_in_stays() {
+        with_skills(|app, skills| {
+            let dir = write_own(skills, "claude");
+            let dotfiles = write_own(skills, "dotfiles");
+            std::fs::create_dir_all(dir.join("references")).unwrap();
+            let link = dir.join("references/mine");
+            std::os::unix::fs::symlink(&dotfiles, &link).unwrap();
+            let before = tree(&dotfiles);
+            let said = done_by(app, "update replace claude");
+            assert!(said.contains("replaced your copy"), "{said}");
+            assert_eq!(std::fs::read_link(&link).unwrap(), dotfiles);
+            assert_eq!(tree(&dotfiles), before);
+        });
+    }
+
+    /// An agent's name is taken in any letter case.
+    #[test]
+    fn replace_takes_an_agents_name_in_any_case() {
+        with_skills(|app, skills| {
+            for name in ["Claude", "CLAUDE"] {
+                write_own(skills, "claude");
+                let said = done_by(app, &format!("update replace {name}"));
+                assert!(said.contains("replaced your copy"), "{name}: {said}");
+            }
+        });
     }
 
     /// `:skill remove` takes the files spyc wrote. Notes the user keeps beside

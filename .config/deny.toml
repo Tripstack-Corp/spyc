@@ -15,7 +15,9 @@
 #   * the bump gate on `spyc-vt-sys::pin::BUMP_POLICY`.
 #
 # Ghostty is MIT (`crates/spyc-vt-sys/LICENSE-ghostty`); that licence is not
-# discoverable by the `licenses` check below for the same reason.
+# discoverable by the `licenses` check below for the same reason. Nor is the MIT
+# notice of what `src/fs/trash.rs` has from the `trash` crate, which is
+# `src/fs/trash/LICENSE-trash`.
 #
 # `vendor/gix-config-value` (Cargo.toml's `[patch.crates-io]`) is outside the
 # `advisories` check alone: cargo-deny matches advisories with crates from a

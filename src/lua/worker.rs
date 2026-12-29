@@ -147,6 +147,11 @@ impl LuaWorker {
         self.abort.store(true, Ordering::SeqCst);
     }
 
+    /// Whether the job that is executing was asked to stop, or the last one was.
+    pub fn is_aborting(&self) -> bool {
+        self.abort.load(Ordering::SeqCst)
+    }
+
     /// Take all completed outcomes (the main loop drains these on wake).
     pub fn drain_outcomes(&self) -> Vec<LuaOutcome> {
         self.outcomes.try_iter().collect()
@@ -1021,6 +1026,42 @@ mod tests {
             snapshot: snapshot_at(&repo),
         });
         assert_eq!(notify_text(&outcome), "1:second");
+    }
+
+    /// In a folder below a repository's top the git reads answer for the
+    /// repository (#2790), and with none around it their tables are empty.
+    #[test]
+    fn the_git_reads_answer_below_the_top() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let (repo, scripts) = (dir.join("repo"), dir.join("scripts"));
+        let sub = repo.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&scripts).unwrap();
+        run_git(&repo, &["init", "-q", "--initial-branch=main"]);
+        std::fs::write(sub.join("a.txt"), "a\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-q", "-m", "first"]);
+        std::fs::write(repo.join("new.txt"), "x\n").unwrap();
+        std::fs::write(
+            scripts.join("t.lua"),
+            "local st, log = spyc.git_status(), spyc.git_log()\n\
+             local path = st[1] and st[1].path or 'none'\n\
+             spyc.notify(#st .. ':' .. path .. ':' .. #log)",
+        )
+        .unwrap();
+        for (at, said) in [
+            (&repo, "1:new.txt:1"),
+            (&sub, "1:new.txt:1"),
+            (&scripts, "0:none:0"),
+        ] {
+            let outcome = run_one(LuaJob::RunFile {
+                name: "t".to_string(),
+                lua_dir: scripts.clone(),
+                snapshot: snapshot_at(at),
+            });
+            assert_eq!(notify_text(&outcome), said, "{}", at.display());
+        }
     }
 
     /// `spyc.worktrees` returns a table of worktree entries (the main worktree

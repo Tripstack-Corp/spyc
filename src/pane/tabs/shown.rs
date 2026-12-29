@@ -131,17 +131,44 @@ pub fn task_name(title: &str) -> String {
 /// cleaned and cut there, never where it is set, since the label is data
 /// other code compares. One naming a path is cut at its front, so the
 /// program's name at its end still shows. A `!` command, a capture's label or
-/// one that a session an earlier spyc saved has, is cut at its end, whatever
-/// path it names, and shows no value of its settings.
+/// one that a session an earlier spyc saved has, is [`shown_command`].
 pub fn shown_label(label: &str) -> String {
     if let Some(command) = label.strip_prefix(CAPTURED) {
-        let elided = CAPTURED.to_string() + &crate::shell::assignments::without_values(command);
-        return spyc_jar::clean::shown_name(&elided);
+        return shown_command(command);
     }
     if label.contains('/') {
         spyc_jar::clean::shown_path(label, spyc_jar::clean::NAME_AT_MOST)
     } else {
         spyc_jar::clean::shown_name(label)
+    }
+}
+
+/// The label of a tab or capture of `command`, with no value of its settings.
+/// It is cut at its end, whatever path it names, but a program's path alone at
+/// its front, as a tab's is. The mark of an exit stays whole.
+fn shown_command(command: &str) -> String {
+    use spyc_jar::clean;
+    use unicode_width::UnicodeWidthStr as _;
+
+    let program = strip_exit_suffix(command);
+    let mark = clean::shown(&command[program.len()..], clean::NAME_AT_MOST);
+    let marked = if mark.is_empty() { 0 } else { 1 + mark.width() };
+    // Text too wide for a mark is the command's own.
+    let (program, mark, room) = match clean::NAME_AT_MOST.checked_sub(marked) {
+        Some(room) if room >= CAPTURED.len() + clean::AT_LEAST => (program.as_str(), mark, room),
+        _ => (command, String::new(), clean::NAME_AT_MOST),
+    };
+    let program = crate::shell::assignments::without_values(program);
+    let one_word = !program.trim().contains(char::is_whitespace);
+    let label = if one_word && program.contains('/') {
+        CAPTURED.to_string() + &clean::shown_path(&program, room - CAPTURED.len())
+    } else {
+        clean::shown(&(CAPTURED.to_string() + &program), room)
+    };
+    if mark.is_empty() {
+        label
+    } else {
+        label + " " + &mark
     }
 }
 
@@ -182,6 +209,22 @@ pub fn strip_exit_suffix(label: &str) -> String {
         }
     }
     label.to_string()
+}
+
+/// A saved tab's `label` as the tab restored from it has it, and as a message
+/// names it: with no exit mark ([`strip_exit_suffix`]), and with no value of
+/// its `command`'s settings where the label is that command or its first word,
+/// which an earlier spyc labelled a tab with.
+pub fn restored_label(label: &str, command: &str) -> String {
+    use crate::shell::assignments::{program_name, program_word, without_values};
+    let label = strip_exit_suffix(label);
+    if program_word(command) == Some(label.as_str()) {
+        program_name(command)
+    } else if label == command {
+        without_values(command)
+    } else {
+        label
+    }
 }
 
 /// The number in an exit status's signal text: a jar's `signal N`, or
@@ -250,6 +293,65 @@ mod tests {
             shown_label("/private/tmp/a-folder-of-a-test/with/another/one/in/it/bin/claude");
         assert!(shown.starts_with("(+"), "{shown}");
         assert!(shown.ends_with("/bin/claude"), "{shown}");
+    }
+
+    /// An ended tab says so however long its command is: `mark_exited` adds the
+    /// mark behind the whole label.
+    #[test]
+    fn a_long_command_that_ended_still_says_so() {
+        let long = "make -C /private/tmp/a-folder-of-a-test/with/more/in/it/src all";
+        for (command, begins) in [
+            (long.to_string(), "! make -C /private"),
+            (format!("TOKEN='hunter2 {long}"), "! TOKEN=…"),
+            ("cargo test ".repeat(8), "! cargo test"),
+        ] {
+            for mark in ["[exited 2]", "[exited signal 15]"] {
+                let shown = shown_label(&format!("! {command} {mark}"));
+                assert!(shown.starts_with(begins), "{shown}");
+                assert!(shown.ends_with(mark), "{shown}");
+                assert!(!shown.contains("hunter2"), "{shown}");
+            }
+        }
+    }
+
+    /// The label a task's tab has: its program alone, known by its end.
+    #[test]
+    fn a_program_named_by_a_long_path_shows_its_name() {
+        let title =
+            "! /private/tmp/a-folder-of-a-test/with/more/in/it/target/debug/server --port 1";
+        let label = task_name(title);
+        for mark in ["", " [exited 1]"] {
+            let shown = shown_label(&format!("{label}{mark}"));
+            assert!(shown.starts_with("! (+"), "{shown}");
+            assert!(shown.ends_with(&format!("/server{mark}")), "{shown}");
+        }
+    }
+
+    /// Whatever a `! ` label holds, a user's own name for a tab among them, it
+    /// fits, and cleaned again it is the same.
+    #[test]
+    fn any_command_label_fits_and_reads_the_same_twice() {
+        use unicode_width::UnicodeWidthStr as _;
+        let wide = "\u{6f22}".repeat(30);
+        for label in [
+            "! ".to_string(),
+            "!  ".to_string(),
+            "! notes".to_string(),
+            "!  [exited 0]".to_string(),
+            "! ~/src/a/long/name/a/user/gave/a/tab/of/their/own/with/many/parts".to_string(),
+            format!("! {wide}"),
+            format!("! /{wide}/{wide}"),
+            format!("! A=\"{wide}"),
+            format!("! {} [exited 0]", "/x".repeat(40)),
+            format!("! x [exited {wide}]"),
+            format!("! /{wide} [exited \u{1b}[31m]"),
+        ] {
+            let shown = shown_label(&label);
+            assert!(shown.width() <= spyc_jar::clean::NAME_AT_MOST, "{shown}");
+            assert_eq!(spyc_jar::clean::shown_name(&shown), shown);
+        }
+        assert_eq!(shown_label("! notes"), "! notes");
+        assert_eq!(shown_label("! notes [exited 0]"), "! notes [exited 0]");
     }
 
     /// A state is timed from when it began, not from each walk that sees it.

@@ -93,7 +93,8 @@ The script waits for each answer it reads. The git calls and searches cover the
 root of the worktree the focused column is in, and searches leave out what
 `.gitignore` names. `spyc.read` isn't limited to them: it takes any path. A
 relative path starts at the current directory. A call that fails raises a Lua
-error. One that finds nothing gives an empty table.
+error. One that finds nothing gives an empty table, as `spyc.git_status()` and
+`spyc.git_log()` do in a folder with no git repository around it.
 
 ## Which files a script acts on
 
@@ -122,8 +123,11 @@ spyc drops all of what the script asked for if:
 - You have gone to another project.
 - spyc is detaching the session.
 
-spyc tells you when it drops something, with one exception. The first `^d` in a
-session ends a script that is still running, and spyc says nothing of it.
+spyc tells you when it drops something.
+
+A script ends when spyc does. So the first `^d` in a session, `:q` and `:upgrade`
+ask first while one is running: `the Lua script mymacro is still running and would
+be cut short`. A later `^d` only frees your terminal, and the script goes on.
 
 ## Stop a script, or turn Lua off
 

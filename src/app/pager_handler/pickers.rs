@@ -3,10 +3,13 @@
 //! consumes the key, `None` to fall through. Split from `pager_handler`
 //! verbatim; `impl App` child reading App privates.
 
+use std::path::Path;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::session::EditedHistory;
 use crate::app::state::folder::{After, Seek, Want};
+use crate::app::worktree_picker::SORT_KEY;
 use crate::app::{App, Effect};
 use crate::ui::line_edit::{EditResult, Mode as LineMode};
 use crate::ui::pager::PickerKind;
@@ -213,7 +216,7 @@ impl App {
     /// would hand its keys.
     pub(crate) fn clear_pending_pickers(&mut self) {
         self.view.project_mut().pager_history.drop_pickers();
-        self.state.pending_worktrees = None;
+        self.view.project_mut().worktree_list = None;
         self.state.pending_projects = None;
         self.drop_pending_sessions();
         self.view.pending_history_pick = None;
@@ -225,17 +228,22 @@ impl App {
     /// row numbered, past 9 too (focus `a` → switch `a`; focus `b` → switch
     /// `b`): a digit starts the pager's number, which
     /// [`Self::switch_to_numbered_worktree`] picks. `/` search syncs the cursor
-    /// to its match (see `handle_pager_search_typing`). Other keys fall through
-    /// (so `q`/`Esc`/scroll still work via the motion handler).
+    /// to its match (see `handle_pager_search_typing`). `s` sorts the rows by
+    /// their times, which never move by themselves. Other keys fall through (so `q`/`Esc`/scroll still work via the motion handler).
     pub(super) fn handle_pager_worktree_pick(
         &mut self,
         key: KeyEvent,
         viewport: u16,
     ) -> Option<Vec<Effect>> {
-        self.state.pending_worktrees.as_ref()?;
+        self.view.project().worktree_list.as_ref()?;
         self.picker_in_view(PickerKind::Worktrees).then_some(())?;
+        self.no_number_ahead();
         if let KeyCode::Char(c @ '1'..='9') = key.code {
             active_pager_mut!(self)?.jump_buf = Some(c.to_string());
+            return Some(Vec::new());
+        }
+        if key.code == KeyCode::Char(SORT_KEY) && key.modifiers.is_empty() {
+            self.sort_worktrees();
             return Some(Vec::new());
         }
         self.numbered_picker_key(key, viewport, Self::switch_to_pending_worktree)
@@ -244,7 +252,8 @@ impl App {
     /// The worktree list's number then `Enter`: switch to row `n`, counted
     /// from 1, or say there is no such row and keep the list open.
     pub(super) fn switch_to_numbered_worktree(&mut self, n: usize) {
-        let rows = self.state.pending_worktrees.as_ref().map_or(0, Vec::len);
+        let list = self.view.project().worktree_list.as_ref();
+        let rows = list.map_or(0, super::super::worktree_picker::WorktreeList::len);
         if (1..=rows).contains(&n) {
             self.switch_to_pending_worktree(n - 1);
         } else if let Some(view) = active_pager_mut!(self) {
@@ -252,20 +261,28 @@ impl App {
         }
     }
 
-    /// Switch the focused column to `pending_worktrees[idx]` and close the
-    /// picker. No-op (picker stays open) when `idx` is out of range.
+    /// Switch the focused column to the list's row `idx`, counted from 0, and close the
+    /// picker. No-op (picker stays open) when `idx` is out of range. One typed
+    /// before the list was drawn may only move the cursor there
+    /// ([`super::super::worktree_picker::WorktreeList::refuses_a_pick`]).
     fn switch_to_pending_worktree(&mut self, idx: usize) {
-        let Some(path) = self
-            .state
-            .pending_worktrees
-            .as_ref()
-            .and_then(|w| w.get(idx))
-            .cloned()
-        else {
+        let Some(list) = self.view.project_mut().worktree_list.as_mut() else {
             return;
         };
+        let Some(path) = list.path(idx).map(Path::to_path_buf) else {
+            return;
+        };
+        if list.refuses_a_pick() {
+            let viewport = self.pager_viewport();
+            if let Some(view) = active_pager_mut!(self) {
+                let from = view.picker_cursor.unwrap_or(0);
+                view.picker_move(idx.cast_signed() - from.cast_signed(), viewport);
+                view.flash = Some("typed before the list was shown: Enter opens this row".into());
+            }
+            return;
+        }
         self.clear_pager();
-        self.state.pending_worktrees = None;
+        self.view.project_mut().worktree_list = None;
         self.view.needs_full_repaint = true;
         // The FOCUSED column goes there. To put a worktree in `b`, focus it (or
         // open it with `^s n`) first. The per-column tools follow this column's

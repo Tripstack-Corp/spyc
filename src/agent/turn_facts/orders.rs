@@ -1,6 +1,7 @@
 //! Every order of a few calls that ask, of their lines and hooks and of the
 //! user's keys, against what each order makes of the dot with the strip off.
-//! A question that waits and is red there must be red here.
+//! A question that waits and is red there must be red here. No hook says it is
+//! a subagent's, as an older Claude Code's don't.
 
 use std::collections::{HashSet, VecDeque};
 
@@ -74,6 +75,13 @@ fn at() -> Timestamp {
     Timestamp::UNIX_EPOCH
 }
 
+const fn only(main: &TurnFacts) -> Followed<'_> {
+    Followed {
+        main,
+        subagents: &[],
+    }
+}
+
 impl Play<'_> {
     fn hash(&self, n: usize) -> Option<CallHash> {
         CallHash::of("Bash", serde_json::json!({"command": self.askers[n].does}))
@@ -97,7 +105,7 @@ impl Play<'_> {
         if !world.red {
             world.questions.settle();
         }
-        let answered = world.questions.answer(&self.facts(world));
+        let answered = world.questions.answer(only(&self.facts(world)));
         if world.red && answered.is_some() && world.questions.none_open() {
             world.red = false;
             world.questions.clear();
@@ -131,7 +139,11 @@ impl Play<'_> {
                     w.questions.settle();
                 }
                 let facts = w.seen.then(|| self.facts(w));
-                w.questions.ask(self.hash(*n), facts.as_ref());
+                let asking = Asking {
+                    call: self.hash(*n),
+                    ..Asking::default()
+                };
+                w.questions.ask(asking, facts.as_ref().map(only));
                 w.red = true;
                 w.red_with_strip_off = true;
             });

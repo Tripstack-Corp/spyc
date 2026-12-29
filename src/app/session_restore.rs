@@ -36,7 +36,7 @@ use unsent::{BackFrom, ComesBack};
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
     /// agent hint, taking back its saved `pane_id` (see `TabInfo::id`) unless
-    /// it is empty or a live tab in any project already holds it, in the
+    /// it is empty or a tab in any project, or a task, already holds it, in the
     /// environment `start` names (`Self::spawn_tab_for`).
     pub(super) fn open_restored_pane_tab(
         &mut self,
@@ -61,8 +61,9 @@ impl App {
         only_back: bool,
     ) -> bool {
         let pane_id = tab.pane_id.as_str();
-        // Any project's: an MCP call finds its tab by id across them all.
-        let taken = self.runtime.project_of_pane(pane_id).is_some();
+        // Any project's: an MCP call finds its tab by id across them all. Or a
+        // task's, whose program has it.
+        let taken = self.runtime.pane_id_taken(pane_id);
         // A tab given a new id keeps its record of the jar, which a start
         // asks first (SPYC-TRAP `jar-never-twice`).
         let renamed;
@@ -566,7 +567,8 @@ impl App {
             .iter()
             .enumerate()
             .partition(|(i, _)| restored.contains(&(first + i)));
-        let label = |(_, t): (usize, &SavedTab)| crate::pane::tabs::strip_exit_suffix(&t.label);
+        let label =
+            |(_, t): (usize, &SavedTab)| crate::pane::tabs::restored_label(&t.label, &t.command);
         (
             opened.into_iter().map(label).collect(),
             unopened.into_iter().map(label).collect(),
@@ -701,11 +703,11 @@ impl App {
             // Setting labels inline (rather than zipping tabs ↔
             // session.tabs after the loop) keeps them aligned even
             // when an earlier tab's spawn failed and the two vectors
-            // diverge. Defensive `strip_exit_suffix` heals older
-            // session files saved before the save-side strip landed.
+            // diverge. Defensive: `restored_label` heals older
+            // session files, saved with an exit mark or a setting in it.
             entry
                 .info
-                .relabel(&crate::pane::tabs::strip_exit_suffix(&tab.label));
+                .relabel(&crate::pane::tabs::restored_label(&tab.label, &tab.command));
             // Re-bind this respawned tab to its pre-restore scope-claim owner
             // key (empty on an older save, or a tab that never had one) — leave
             // the fresh one `TabInfo::new` just assigned rather than overwrite
@@ -716,6 +718,8 @@ impl App {
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
+            // Any other save may be older than the prompt's mode.
+            entry.info.carried_vim = tab.vim.filter(|_| matches!(from, BackFrom::Handover));
             (entry.info.carried_session).clone_from(&tab.agent_session_id);
             if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume
                 && !far

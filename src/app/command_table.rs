@@ -175,6 +175,58 @@ pub fn command_layer(name: &str) -> Option<CmdLayer> {
     lookup(name).map(CommandSpec::layer)
 }
 
+/// What a flash says of `input`, typed at `:` and in no table: named without
+/// its settings' values, as it may be a shell command with its `!` forgotten,
+/// or up to its variable where `:setenv` was meant.
+pub fn unknown_command(input: &str) -> String {
+    let shown = match input.split_once(char::is_whitespace) {
+        Some((command, rest)) if means_setenv(command) => {
+            format!("{command} {}", setenv_name(rest))
+        }
+        _ => crate::shell::assignments::without_values(input),
+    };
+    format!("unknown command: {shown}")
+}
+
+/// What follows `:setenv` in `rest`, up to its variable's name: `NAME`, or
+/// `-p NAME`. All after the name is the value, or may be one typed with no
+/// `=` before it.
+pub fn setenv_name(rest: &str) -> String {
+    let rest = rest.trim_start();
+    let (flag, rest) = match rest.strip_prefix("-p") {
+        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => ("-p ", rest),
+        _ => ("", rest),
+    };
+    let ends = |c: char| c == '=' || c.is_whitespace();
+    let name = rest.trim_start().split(ends).next().unwrap_or_default();
+    format!("{flag}{name}").trim_end().to_string()
+}
+
+/// Whether `command`, which is no command, was typed for `:setenv` or
+/// `:unsetenv`: one of them but for case and two letters, or the shell's
+/// `export`.
+fn means_setenv(command: &str) -> bool {
+    let command = command.to_lowercase();
+    command == "export"
+        || ["setenv", "unsetenv"]
+            .iter()
+            .any(|meant| letters_apart(&command, meant) <= 2)
+}
+
+/// How many letters to add, drop or change to make `a` into `b`.
+fn letters_apart(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.chars().count()).collect();
+    for (i, a) in a.chars().enumerate() {
+        let mut across = std::mem::replace(&mut row[0], i + 1);
+        for (j, b) in b.chars().enumerate() {
+            let changed = across + usize::from(a != b);
+            across = row[j + 1];
+            row[j + 1] = changed.min(across + 1).min(row[j] + 1);
+        }
+    }
+    row.last().copied().unwrap_or_default()
+}
+
 /// Split a trimmed `:command` into `(name, args)`: the command name up to the
 /// first ASCII space and the trimmed remainder (`""` when there are no args).
 ///
@@ -243,6 +295,41 @@ mod tests {
              docs/features/ or docs/config/ page (or FEATURES.md, CONFIGURATION.md, \
              docs/KEYBINDINGS.md), written as `:name`."
         );
+    }
+
+    /// Commands `?` has no row for, each with the key whose row there says
+    /// what the command does too.
+    const LEFT_TO_THEIR_KEY: &[(&str, &str)] =
+        &[("images", "^a g"), ("longlist", "L"), ("quit", "Q")];
+
+    /// `?` names each `:` command, or the key that does the same.
+    #[test]
+    fn every_command_is_in_the_help_overlay() {
+        let rows = crate::ui::help::rows_as_text();
+        let in_help = |name: &str| rows.iter().any(|row| names_command(row, name));
+        let left = |name: &str| {
+            LEFT_TO_THEIR_KEY
+                .iter()
+                .any(|(command, _)| *command == name)
+        };
+        let missing: Vec<&str> = super::COMMAND_TABLE
+            .iter()
+            .map(|c| c.name)
+            .filter(|name| !in_help(name) && !left(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "`:` commands the `?` overlay (src/ui/help.rs) has no row for: {missing:?}. Add one, \
+             or put the command in LEFT_TO_THEIR_KEY with the key that does the same."
+        );
+        for (name, key) in LEFT_TO_THEIR_KEY {
+            assert!(super::lookup(name).is_some(), ":{name} is no command");
+            assert!(!in_help(name), "`?` names :{name}, so it isn't left out");
+            assert!(
+                crate::ui::help::key_column().any(|(_, keys)| keys.split("  ").any(|k| k == *key)),
+                "`?` has no row for {key}, which :{name} is left to"
+            );
+        }
     }
 
     #[test]

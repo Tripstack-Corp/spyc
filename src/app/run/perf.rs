@@ -12,7 +12,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::find_picker::FindPicker;
 use crate::app::{App, Effect, PaneInput, PaneTarget, RunCtx};
+use crate::pane::output_tail::OutputTail;
 use crate::perf::{COLS, ROWS, Scenario, scenario, test_terminal};
+use crate::ui::pager::PagerView;
 
 impl App {
     pub(crate) fn perf_scenarios() -> Vec<Scenario> {
@@ -22,6 +24,7 @@ impl App {
                 ..scenario("json_open_formatted_1mb", 5, json_open)
             },
             scenario("capture_stream_1mb_chunks", 3, |_| capture_stream()),
+            scenario("capture_stream_1mb_line", 3, |_| capture_long_line()),
             Scenario {
                 files: many_files,
                 ..scenario("commander_pick_and_jk_10k_rows", 100, pick_and_step)
@@ -166,6 +169,7 @@ fn stream_paths() -> Box<dyn FnMut()> {
             limit: 200,
             walk_rx: None,
             walk_complete: false,
+            top: crate::fs::finder::TopK::default(),
         };
         for batch in paths.chunks(256) {
             picker.candidates.extend_from_slice(batch);
@@ -194,15 +198,26 @@ fn json_open(dir: &Path) -> Box<dyn FnMut()> {
     })
 }
 
-/// 1 MB of coloured output re-parsed whole as each 8 KiB chunk arrives.
+/// 1 MB of coloured output shown as each 8 KiB chunk of it arrives.
 fn capture_stream() -> Box<dyn FnMut()> {
     let line = "\x1b[32m   Compiling\x1b[0m some-crate v1.2.3 (/home/user/src/some-crate)\r\n";
-    let output = line.repeat(1_048_576 / line.len());
+    shown_as_it_comes(line.repeat(1_048_576 / line.len()))
+}
+
+/// The same amount as one line with no end.
+fn capture_long_line() -> Box<dyn FnMut()> {
+    let word = "\x1b[32mword\x1b[0m and more ";
+    shown_as_it_comes(word.repeat(1_048_576 / word.len()))
+}
+
+fn shown_as_it_comes(output: String) -> Box<dyn FnMut()> {
     Box::new(move || {
-        let mut buffer = Vec::new();
+        let mut view = PagerView::new_plain("", Vec::new());
+        let mut buffer = OutputTail::default();
         for chunk in output.as_bytes().chunks(8 * 1024) {
             buffer.extend_from_slice(chunk);
-            std::hint::black_box(crate::app::util::buffer_to_lines(&buffer));
+            view.read_output(&buffer);
         }
+        std::hint::black_box(view.finish_output());
     })
 }

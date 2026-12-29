@@ -12,7 +12,7 @@ pub use hints::ChordEntry;
 
 /// State carried between keystrokes while we wait for a multi-key sequence
 /// to complete (count prefix, `gg`, future operator-pending, marks, search).
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Resolver {
     count: Option<u32>,
     pending: PendingSeq,

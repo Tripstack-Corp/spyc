@@ -20,9 +20,12 @@ impl App {
         // waits: a pane start that took it first would spend the wait inside
         // one, and fail the test after its bound (#1911).
         crate::test_jars::take_slot();
+        // On the test's own thread too: a start on a worker's would fail there,
+        // and the test wait for it.
+        crate::fork_lock::no_agents::in_place();
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
-        // receivers, so both `mcp_cmd_rx` and `git_worker.results` are `None`
+        // receivers, so both `mcp.arriving` and `git_worker.results` are `None`
         // (`run()` is the only `.take()` site).
         let context_path = crate::context::context_path(&cwd);
         let state = state::AppState::test_default(cwd);
@@ -68,10 +71,16 @@ impl App {
     /// Start what this app starts from now on in stand-in jars in `jars`, as
     /// [`Self::test_app_in_jars`]'s does.
     pub(crate) fn take_stand_in_jars(&mut self, jars: &crate::pane::jar::test_dir::TestDir) {
+        self.jars_in_every_project();
+        self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
+    }
+
+    /// Have every open project start its tabs in jars: one opened since the
+    /// app was made has its folder's configuration, a test's with jars off.
+    pub(crate) fn jars_in_every_project(&mut self) {
         for project in &mut self.state.projects {
             project.config.pane.jars = true;
         }
-        self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
     }
 
     /// [`Self::open_landed_tab_in`] where `^a c` would open it.
@@ -97,9 +106,12 @@ impl App {
         self.land_opened(opened)
     }
 
+    /// Whether the tab opened, landed: one whose start its jar refused didn't.
     fn land_opened(&mut self, opened: bool) -> bool {
         if opened && self.state.active_project().config.pane.jars {
             self.land_started_pane();
+            let tabs = self.runtime.project().pane_tabs.as_ref();
+            return tabs.is_some_and(|tabs| tabs.active().host.jarred());
         }
         opened
     }
@@ -115,6 +127,18 @@ impl App {
             patience.tick(|| format!("no pane has landed{}", stuck_start::pane_start_dump(self)));
         }
         assert!(self.apply_pane_starts());
+    }
+
+    /// Land every tab still starting: what a restore, a restart or an agent
+    /// opened with a hint starts.
+    pub(crate) fn land_starting_tabs(&mut self) {
+        while self
+            .runtime
+            .every_tab_set()
+            .any(|(_, set)| set.tabs().iter().any(|tab| tab.pane.starting()))
+        {
+            self.land_started_pane();
+        }
     }
 
     /// [`Self::start_capture`], its host landed when it is in a jar.
@@ -150,7 +174,8 @@ impl App {
     }
 
     /// Seed the listing with fake file rows (no real fs), mirroring the
-    /// `state_with_rows` pattern; clamps the cursor into range.
+    /// `state_with_rows` pattern, as a list drawn anew; clamps the cursor into
+    /// range.
     pub(crate) fn seed_rows(&mut self, names: &[&str]) {
         let dir = self.state.active_project().left.listing.dir.clone();
         let p = self.state.active_project_mut();
@@ -164,6 +189,7 @@ impl App {
                 entry_id: None,
             })
             .collect();
+        p.left.list_generation = p.left.list_generation.wrapping_add(1);
         let len = p.left.rows.len();
         p.left.cursor.clamp(len);
     }
@@ -447,8 +473,9 @@ impl App {
         true
     }
 
-    /// Wait, at most five seconds, for `W l`'s worktrees, read and dated off
-    /// the loop thread, to land as the loop lands them. Whether they did.
+    /// Wait, at most five seconds, for `W l`'s worktrees, read off the loop
+    /// thread, to land as the loop lands them, and draw their list as if its
+    /// wait for the times were over. Whether they did.
     pub(crate) fn land_worktree_rows(&mut self) -> bool {
         let landed = self
             .runtime
@@ -456,6 +483,7 @@ impl App {
             .results
             .wait(std::time::Duration::from_secs(5));
         self.apply_worktree_rows();
+        self.end_worktrees_wait();
         landed
     }
 

@@ -1,5 +1,6 @@
 //! Restore refusals are isolated to the affected saved tab.
 
+use super::jar_start::{end_stand_ins, short_dir};
 use super::*;
 
 /// The session's own `cwd` is the crate root, where the test process already
@@ -26,7 +27,7 @@ fn saved_session(
 
 #[test]
 fn mixed_restore_opens_valid_tabs_and_keeps_active_tab_identity() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let command = fake_agent(&dir, "codex").display().to_string();
@@ -39,8 +40,9 @@ fn mixed_restore_opens_valid_tabs_and_keeps_active_tab_identity() {
             ],
             1,
         );
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&saved);
+        app.land_starting_tabs();
         let tabs = app
             .runtime
             .project()
@@ -87,7 +89,7 @@ fn kept_record(original: &crate::state::sessions::Manifest) -> serde_json::Value
 
 #[test]
 fn partial_restore_preserves_refused_metadata_on_save_and_second_restore() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -101,11 +103,12 @@ fn partial_restore_preserves_refused_metadata_on_save_and_second_restore() {
             ],
             1,
         );
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&original);
+        app.land_starting_tabs();
         agent_argv(&dir, "codex");
         app.save_session();
-        let first_save = read_saved(&state_root, original.id);
+        let mut first_save = read_saved(&state_root, original.id);
         assert_eq!(first_save.projects[0].tabs.len(), 3);
         assert_eq!(first_save.projects[0].active_tab, 1);
         assert_eq!(
@@ -126,9 +129,12 @@ fn partial_restore_preserves_refused_metadata_on_save_and_second_restore() {
         assert!(text.contains("unopened tabs (kept saved)"));
         assert!(text.contains("saved tab 1 (saved-0)"));
         assert!(text.contains("unsupported Codex option"));
-        drop(app);
-        let mut again = App::test_app(dir);
+        end_stand_ins(app, &mut first_save.projects[0].tabs);
+        // A restore reads the file again: one that differs is a newer save.
+        crate::state::sessions::save_session(&first_save).unwrap();
+        let mut again = App::test_app_in_jars(dir, &tmp);
         again.restore_session(&first_save);
+        again.land_starting_tabs();
         let tabs = again.runtime.project().pane_tabs.as_ref().unwrap();
         assert_eq!(tabs.tabs().len(), 2);
         assert_eq!(tabs.active_index(), 0);
@@ -160,7 +166,7 @@ fn partial_restore_preserves_refused_metadata_on_save_and_second_restore() {
 
 #[test]
 fn a_refused_selected_tab_falls_forward_and_new_restore_clears_old_refusals() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let command = fake_agent(&dir, "codex").display().to_string();
@@ -173,8 +179,9 @@ fn a_refused_selected_tab_falls_forward_and_new_restore_clears_old_refusals() {
             ],
             1,
         );
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&original);
+        app.land_starting_tabs();
         assert_eq!(
             app.runtime
                 .project()
@@ -188,6 +195,7 @@ fn a_refused_selected_tab_falls_forward_and_new_restore_clears_old_refusals() {
         app.state.note_flash_drawn();
         let supported = saved_session(&dir, &[command], 0);
         app.restore_session(&supported);
+        app.land_starting_tabs();
         assert!(app.state.active_project().deferred_tabs.is_empty());
         assert_eq!(
             app.runtime
@@ -205,14 +213,15 @@ fn a_refused_selected_tab_falls_forward_and_new_restore_clears_old_refusals() {
 
 #[test]
 fn unopened_tabs_survive_debounced_autosave_without_live_panes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let command = fake_agent(&dir, "codex").display().to_string();
         let original = saved_session(&dir, &[format!("{command} --future-option"), command], 1);
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         app.restore_session(&original);
+        app.land_starting_tabs();
         app.runtime.project_mut().pane_tabs = None;
         let mut ctx = RunCtx::for_test();
         let now = std::time::Instant::now();
@@ -239,7 +248,7 @@ fn unopened_tabs_survive_debounced_autosave_without_live_panes() {
 
 #[test]
 fn a_refused_tab_does_not_prevent_layout_or_scope_restore() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let right = dir.join("right");
@@ -266,8 +275,9 @@ fn a_refused_tab_does_not_prevent_layout_or_scope_restore() {
                 note: Some("keep orphan claim".into()),
                 claimed_at_secs: 0,
             });
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         app.restore_session(&saved);
+        app.land_starting_tabs();
         assert_eq!(
             app.state
                 .active_project()
@@ -301,7 +311,7 @@ fn a_refused_tab_does_not_prevent_layout_or_scope_restore() {
 /// names that id, so its MCP connection and status hooks keep reaching the tab.
 #[test]
 fn a_restored_tab_takes_back_its_saved_pane_id() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -309,8 +319,9 @@ fn a_restored_tab_takes_back_its_saved_pane_id() {
         let mut saved = saved_session(&dir, &[command], 0);
         saved.projects[0].tabs[0].pane_id = "saved-pane".into();
 
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&saved);
+        app.land_starting_tabs();
         agent_argv(&dir, "codex");
         let tabs = app
             .runtime
@@ -334,7 +345,7 @@ fn a_restored_tab_takes_back_its_saved_pane_id() {
 /// older save with none restores with fresh ones.
 #[test]
 fn a_saved_pane_id_is_taken_back_only_once() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let command = fake_agent(&dir, "codex").display().to_string();
@@ -342,8 +353,9 @@ fn a_saved_pane_id_is_taken_back_only_once() {
         saved.projects[0].tabs[0].pane_id = "dup".into();
         saved.projects[0].tabs[1].pane_id = "dup".into();
 
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         app.restore_session(&saved);
+        app.land_starting_tabs();
         let ids: Vec<&str> = app
             .runtime
             .project()
@@ -367,7 +379,7 @@ fn a_saved_pane_id_is_taken_back_only_once() {
 #[test]
 fn a_restored_agy_tab_keeps_its_conversation_through_the_next_save() {
     const SID: &str = "33333333-3333-4333-8333-333333333333";
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -385,8 +397,9 @@ fn a_restored_agy_tab_keeps_its_conversation_through_the_next_save() {
                 "active_tab": 0, "pane_height_pct": 50, "pane_focused": false
             }));
 
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.restore_session(&saved);
+            app.land_starting_tabs();
             assert_eq!(agent_argv(&dir, "agy"), ["--conversation", SID]);
             app.save_session();
             let again = read_saved(&state_root, saved.id);

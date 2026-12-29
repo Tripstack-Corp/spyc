@@ -9,9 +9,11 @@ use super::edits::let_changes_go;
 use super::{archive_ancestor_of, display_name, set_aside};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen, Unread};
 use crate::app::archive_route::{PendingChange, rewrite_paths, taken_away, told_of_unread};
+use crate::app::file_ops::{FileOp, with_yes, without_yes};
 use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
+use crate::fs::ops::May;
 
 impl App {
     /// Run an outgoing effect past the archive screen.
@@ -22,7 +24,9 @@ impl App {
     /// can run at all, and does it name something inside one that already is?
     pub(in crate::app) fn screen_archive_effect(&mut self, effect: Effect) -> Option<Effect> {
         self.state.folders.screened = self.take_work_of(&effect);
-        let screened = self.mount_and_retry(effect);
+        let (effect, may) = without_yes(effect);
+        let screened = self.mount_and_retry(effect, may.as_ref());
+        let screened = screened.map(|effect| with_yes(effect, may));
         let Some(on) = self.state.folders.screened.take() else {
             return screened;
         };
@@ -77,20 +81,21 @@ impl App {
     /// of them has to know that a path can name a place inside a file. The mount
     /// carries the original effect and re-issues it, which is how the cursor
     /// target and the message survive the round trip.
-    pub(super) fn mount_and_retry(&mut self, effect: Effect) -> Option<Effect> {
+    pub(super) fn mount_and_retry(&mut self, effect: Effect, may: Option<&May>) -> Option<Effect> {
         let Effect::ChangeDir { path, .. } = &effect else {
-            return self.screen_mount_paths(effect);
+            return self.screen_mount_paths(effect, may);
         };
         let Some(archive) = self.unmounted_archive_of(path) else {
-            return self.screen_mount_paths(effect);
+            return self.screen_mount_paths(effect, may);
         };
         self.request_mount_then(&archive, false, Some(Box::new(effect)))
             .into_iter()
             .next()
     }
 
-    /// The member/container screen proper: [`route_archive_effect`]'s verdict.
-    fn screen_mount_paths(&mut self, effect: Effect) -> Option<Effect> {
+    /// The member/container screen proper: [`route_archive_effect`]'s verdict. The user
+    /// said yes to replacing what `may` has.
+    fn screen_mount_paths(&mut self, effect: Effect, may: Option<&May>) -> Option<Effect> {
         use crate::app::archive_route::{ArchiveSink, route_archive_effect};
         if self.refuse_taking_copied(&effect) || self.refuse_taking_changes(&effect) {
             return None;
@@ -113,6 +118,12 @@ impl App {
         // The one fs question the pure router can't answer for itself: a copy-in
         // source that is a directory can't round-trip through the journal.
         let is_dir = |p: &Path| p.is_dir();
+        let asked = match &effect {
+            Effect::FileOp(op @ FileOp::Copy { dest, .. }) if self.state.mounts.contains(dest) => {
+                op.as_asked()
+            }
+            _ => None,
+        };
         match route_archive_effect(
             effect,
             &self.state.mounts,
@@ -134,11 +145,7 @@ impl App {
             }
             // The archive file itself is going away, and its mount has to go with it.
             ArchiveSink::UnmountFirst { archives, effect } => {
-                if !self.unmount_taken(&archives) {
-                    return None;
-                }
-                // One open in another archive is now a plain member of it.
-                self.screen_mount_paths(*effect)
+                self.unmount_first(&archives, *effect, may)
             }
             ArchiveSink::Record(changes) => {
                 if !self.refuse_changes_while_written(&changes) {
@@ -154,7 +161,9 @@ impl App {
             // Bringing a file in needs its bytes somewhere before the repack can
             // read them, so the rewritten op runs *and* the change is recorded.
             ArchiveSink::RewriteAndRecord { effect, changes } => {
-                if self.refuse_changes_while_written(&changes) {
+                if self.refuse_changes_while_written(&changes)
+                    || self.asks_of_members(asked, may, &changes)
+                {
                     return None;
                 }
                 for dir in self.staged_dirs(&changes) {
@@ -168,6 +177,28 @@ impl App {
                 Some(*effect)
             }
         }
+    }
+
+    /// `effect` takes `archives` away: their mounts go first. A move on disk asks before
+    /// that where it would replace a file, as a no leaves them open. One of an archive open
+    /// in another is a change to that one, and replaces no file.
+    fn unmount_first(
+        &mut self,
+        archives: &[PathBuf],
+        effect: Effect,
+        may: Option<&May>,
+    ) -> Option<Effect> {
+        let mut taken = taken_away(&effect).into_iter();
+        let is_inside = taken.any(|at| self.state.mounts.lists(at));
+        if may.is_none() && !is_inside && matches!(effect, Effect::FileOp(_)) {
+            let read_inside = archives.iter().any(|at| self.refuse_while_read_inside(at));
+            return (!read_inside).then_some(effect);
+        }
+        if !self.unmount_taken(archives) {
+            return None;
+        }
+        // One open in another archive is now a plain member of it.
+        self.screen_mount_paths(effect, may)
     }
 
     /// Whether `effect` takes away an archive that files are still copied out of, or a

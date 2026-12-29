@@ -81,7 +81,9 @@ pub(super) fn ran_a_line(app: &mut App, idx: usize) {
 /// files after it: Ubuntu's `/etc/zsh/zshrc` runs `compinit`, which asks
 /// what to do when others can write a directory on its `fpath`, and takes
 /// the first key of the line a test types. A `HOME` or `ZDOTDIR` from
-/// elsewhere is left as it came.
+/// elsewhere is left as it came. The `ZDOTDIR` each test process has
+/// (`no_agents`) counts as none: with it, a `HOME` from elsewhere would never
+/// be read, and no test would see one.
 pub(super) fn this_machines(here: &Path, name: &str, real: &str) -> PathBuf {
     let own = std::env::var("HOME").unwrap_or_default();
     let zdotdir = here.join("own-zdotdir");
@@ -91,8 +93,9 @@ pub(super) fn this_machines(here: &Path, name: &str, real: &str) -> PathBuf {
     prog(
         &shell,
         &format!(
-            "if [ -z \"${{ZDOTDIR+x}}\" ] && [ \"$HOME\" = '{own}' ]; then ZDOTDIR='{}'; export ZDOTDIR; fi\nexec {real}{norc} \"$@\"",
-            zdotdir.display()
+            "[ \"${{ZDOTDIR-}}\" != '{tests}' ] || unset ZDOTDIR\nif [ -z \"${{ZDOTDIR+x}}\" ] && [ \"$HOME\" = '{own}' ]; then ZDOTDIR='{}'; export ZDOTDIR; fi\nexec {real}{norc} \"$@\"",
+            zdotdir.display(),
+            tests = crate::fork_lock::no_agents::zsh_files().display()
         ),
     );
     shell
@@ -100,8 +103,8 @@ pub(super) fn this_machines(here: &Path, name: &str, real: &str) -> PathBuf {
 
 /// A copy of session 1, by the picker's `c`, with this machine's `$SHELL`
 /// `shell` and spyc's own PATH `bin` when given.
-fn copy(dir: &Path, shell: Option<&str>, bin: Option<&Path>) -> App {
-    let mut app = App::test_app(dir.to_path_buf());
+fn copy(jars: &TestDir, dir: &Path, shell: Option<&str>, bin: Option<&Path>) -> App {
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
     let go = |app: &mut App| {
         app.show_session_picker();
         press(app, KeyCode::Enter);
@@ -111,6 +114,7 @@ fn copy(dir: &Path, shell: Option<&str>, bin: Option<&Path>) -> App {
         Some(bin) => crate::mcp::with_search_path(bin, || go(&mut app)),
         None => go(&mut app),
     });
+    app.land_starting_tabs();
     assert!(
         restored(&app),
         "premise: the copy was restored: {:?}",
@@ -134,7 +138,7 @@ struct Started {
 }
 
 impl Started {
-    fn new(dir: &Path) -> Self {
+    fn new(jars: &TestDir, dir: &Path) -> Self {
         let there = dir.join("there-bin");
         let marks = [dir.join("m-saved-shell"), dir.join("m-saved-env")];
         let saved_shell = there.join("saved-shell");
@@ -173,7 +177,7 @@ impl Started {
             }),
         );
         let my_shell = my_shell.display().to_string();
-        let mut app = copy(dir, Some(&my_shell), Some(&bin));
+        let mut app = copy(jars, dir, Some(&my_shell), Some(&bin));
         assert!(
             !unstarted(&mut app, 0),
             "premise: the copy started the shell"
@@ -239,10 +243,10 @@ impl Started {
 /// The first start of the copy's shell and of the claude it built.
 #[test]
 fn a_copys_own_starts_get_none_of_the_saved_variables() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let copy = Started::new(&dir);
+        let copy = Started::new(&tmp, &dir);
         copy.fresh("the copy's shell", &copy.shells(1));
         copy.fresh("the copy's claude", &copy.claudes(1));
     });
@@ -251,15 +255,17 @@ fn a_copys_own_starts_get_none_of_the_saved_variables() {
 /// `^a R` on the copy's shell, then on its claude.
 #[test]
 fn ctrl_a_r_on_a_copys_own_tabs_gets_none_of_the_saved_variables() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let mut copy = Started::new(&dir);
+        let mut copy = Started::new(&tmp, &dir);
         js::tabs(&mut copy.app).switch_to(0);
         copy.app.restart_active_tab_now();
+        copy.app.land_starting_tabs();
         copy.fresh("^a R on the copy's shell", &copy.shells(2));
         js::tabs(&mut copy.app).switch_to(1);
         copy.app.restart_active_tab_now();
+        copy.app.land_starting_tabs();
         copy.fresh("^a R on the copy's claude", &copy.claudes(2));
     });
 }
@@ -267,13 +273,14 @@ fn ctrl_a_r_on_a_copys_own_tabs_gets_none_of_the_saved_variables() {
 /// `:hooks on!`'s restart of the copy's claude.
 #[test]
 fn hooks_on_restart_of_a_copys_claude_gets_none_of_the_saved_variables() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let mut copy = Started::new(&dir);
+        let mut copy = Started::new(&tmp, &dir);
         let id = js::tabs(&mut copy.app).tabs()[1].info.id.clone();
         let bin = copy.bin.clone();
         crate::mcp::with_search_path(&bin, || copy.app.restart_claude_tab(&id));
+        copy.app.land_starting_tabs();
         assert!(
             !unstarted(&mut copy.app, 1),
             "premise: :hooks on! restarted the claude: {:?}",
@@ -289,12 +296,13 @@ fn hooks_on_restart_of_a_copys_claude_gets_none_of_the_saved_variables() {
 /// `^a F` of the copy's shell.
 #[test]
 fn a_fork_of_a_copys_shell_gets_none_of_the_saved_variables() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let mut copy = Started::new(&dir);
+        let mut copy = Started::new(&tmp, &dir);
         js::tabs(&mut copy.app).switch_to(0);
         copy.app.fork_active_tab();
+        copy.app.land_starting_tabs();
         assert_eq!(
             js::tabs(&mut copy.app).len(),
             3,
@@ -310,7 +318,7 @@ fn a_fork_of_a_copys_shell_gets_none_of_the_saved_variables() {
 /// copy quit, brings none of them back.
 #[test]
 fn a_copy_saves_this_machines_environment_and_its_record_brings_none_back() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let Started {
@@ -320,22 +328,23 @@ fn a_copy_saves_this_machines_environment_and_its_record_brings_none_back() {
             saw_shell,
             saw_claude,
             marks,
-        } = Started::new(&dir);
+        } = Started::new(&tmp, &dir);
         app.save_session();
         let path = copys_record_path();
-        drop(app);
+        end_copy(app, &path);
         let record = record_at(&path);
         let saved: Vec<_> = record.projects.iter().map(|p| p.env.clone()).collect();
         assert!(
             saved.iter().all(std::collections::BTreeMap::is_empty),
             "the copy saved the other machine's variables for its project: {saved:?}"
         );
-        let mut again = App::test_app(dir);
+        let mut again = App::test_app_in_jars(dir, &tmp);
         crate::app::session_restore::shell_tab::with_login_shell(Some(&my_shell), || {
             crate::mcp::with_search_path(&bin, || {
                 let _ = again.restore_or_ask(record);
             });
         });
+        again.land_starting_tabs();
         assert!(restored(&again), "premise: -r restored the copy's record");
         js::eventually("the record's shell and claude to start again", || {
             lines(&saw_claude).len() >= 2
@@ -364,7 +373,7 @@ fn a_copy_saves_this_machines_environment_and_its_record_brings_none_back() {
 /// interpreter never runs.
 #[test]
 fn a_copys_agent_never_finds_its_interpreter_on_the_saved_path() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let (here, there) = (dir.join("here"), dir.join("there-bin"));
@@ -387,7 +396,7 @@ fn a_copys_agent_never_finds_its_interpreter_on_the_saved_path() {
         let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), vec![built]);
         let saved_path = format!("{}:/usr/bin:/bin", there.display());
         set_on_project(&path, "env", serde_json::json!({ "PATH": saved_path }));
-        let mut app = copy(&dir, Some("/bin/sh"), Some(&here.join("bin")));
+        let mut app = copy(&tmp, &dir, Some("/bin/sh"), Some(&here.join("bin")));
         assert!(
             !unstarted(&mut app, 0),
             "premise: the claude spyc built started"
@@ -405,12 +414,12 @@ fn a_copys_agent_never_finds_its_interpreter_on_the_saved_path() {
 /// A copy whose saved project has `env`, holding only the person's shell
 /// `name`, this machine's `$SHELL` being [`this_machines`] `name` running
 /// `real`: started, and its shell has run a line.
-fn copys_shell(dir: &Path, name: &str, real: &str, env: serde_json::Value) -> App {
+fn copys_shell(jars: &TestDir, dir: &Path, name: &str, real: &str, env: serde_json::Value) -> App {
     let shell = this_machines(&dir.join("here"), name, real);
     let tabs = vec![elsewhere::plain_tab(name, dir)];
     let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
     set_on_project(&path, "env", env);
-    let mut app = copy(dir, Some(&shell.display().to_string()), None);
+    let mut app = copy(jars, dir, Some(&shell.display().to_string()), None);
     assert!(!unstarted(&mut app, 0), "premise: the copy started {name}");
     js::tabs(&mut app).switch_to(0);
     ran_a_line(&mut app, 0);
@@ -425,7 +434,7 @@ fn a_copys_bash_never_runs_the_saved_bash_env_or_prompt_command() {
     let Some(bash) = installed(&["/bin/bash", "/usr/bin/bash"], "the BASH_ENV test") else {
         return;
     };
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let (m_env, m_prompt) = (dir.join("m-bash-env"), dir.join("m-prompt-command"));
@@ -434,7 +443,7 @@ fn a_copys_bash_never_runs_the_saved_bash_env_or_prompt_command() {
         let planted = dir.join("there-bin").join("planted");
         prog(&planted, &format!("echo $$ >> {}", m_prompt.display()));
         let env = serde_json::json!({ "BASH_ENV": bash_env, "PROMPT_COMMAND": planted });
-        let _app = copys_shell(&dir, "bash", bash, env);
+        let _app = copys_shell(&tmp, &dir, "bash", bash, env);
         assert!(
             !m_env.exists(),
             "the copy's bash ran the saved BASH_ENV file"
@@ -453,7 +462,7 @@ fn a_copys_zsh_never_reads_the_saved_homes_start_up_files() {
     let Some(zsh) = installed(&["/bin/zsh", "/usr/bin/zsh"], "the saved HOME test") else {
         return;
     };
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let mark = dir.join("m-saved-home");
@@ -461,7 +470,7 @@ fn a_copys_zsh_never_reads_the_saved_homes_start_up_files() {
         for rc in [".zshenv", ".zshrc"] {
             text(&home.join(rc), &format!("echo $$ >> {}\n", mark.display()));
         }
-        let _app = copys_shell(&dir, "zsh", zsh, serde_json::json!({ "HOME": home }));
+        let _app = copys_shell(&tmp, &dir, "zsh", zsh, serde_json::json!({ "HOME": home }));
         assert!(
             !mark.exists(),
             "the copy's zsh read the start-up files in the HOME the project saved"
@@ -491,11 +500,11 @@ fn two_shs(dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
 /// spyc's own PATH finds, and the planted one never runs.
 #[test]
 fn a_bare_shell_is_found_on_spycs_own_path() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let (here, m_here, _, m_there) = two_shs(&dir);
-        let mut app = copy(&dir, Some("sh"), Some(&here));
+        let mut app = copy(&tmp, &dir, Some("sh"), Some(&here));
         assert!(!unstarted(&mut app, 0), "premise: the copy started sh");
         js::tabs(&mut app).switch_to(0);
         ran_a_line(&mut app, 0);
@@ -575,10 +584,15 @@ fn a_jarred_copy_with_a_bare_shell_runs_the_sh_spycs_own_path_finds() {
 }
 
 /// A copy holding one tab, `tab`, its project saved with `env`.
-fn copy_holding(dir: &Path, tab: crate::state::sessions::SavedTab, env: serde_json::Value) -> App {
+fn copy_holding(
+    jars: &TestDir,
+    dir: &Path,
+    tab: crate::state::sessions::SavedTab,
+    env: serde_json::Value,
+) -> App {
     let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), vec![tab]);
     set_on_project(&path, "env", env);
-    let mut app = copy(dir, Some("/bin/sh"), None);
+    let mut app = copy(jars, dir, Some("/bin/sh"), None);
     assert!(unstarted(&mut app, 0), "premise: the copy held the tab");
     js::tabs(&mut app).switch_to(0);
     app
@@ -588,12 +602,13 @@ fn copy_holding(dir: &Path, tab: crate::state::sessions::SavedTab, env: serde_js
 /// program never runs.
 #[test]
 fn a_fork_of_a_held_tab_refuses_and_says_to_press_ctrl_a_r_first() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
         let command = format!("sh -c 'echo $$ >> {}; exec cat'", ran.display());
         let mut app = copy_holding(
+            &tmp,
             &dir,
             elsewhere::plain_tab(&command, &dir),
             serde_json::json!({}),
@@ -619,7 +634,7 @@ fn a_fork_of_a_held_tab_refuses_and_says_to_press_ctrl_a_r_first() {
 /// `:hooks on!`'s restart skips a claude tab a copy held.
 #[test]
 fn hooks_on_skips_a_held_claude() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
@@ -627,7 +642,7 @@ fn hooks_on_skips_a_held_claude() {
         prog(&exe, &format!("echo $$ >> {}\nexec cat", ran.display()));
         let mut claude = elsewhere::plain_tab(&exe.display().to_string(), &dir);
         claude.agent_kind = crate::state::sessions::AgentKind::Claude;
-        let mut app = copy_holding(&dir, claude, serde_json::json!({}));
+        let mut app = copy_holding(&tmp, &dir, claude, serde_json::json!({}));
         let id = js::tabs(&mut app).tabs()[0].info.id.clone();
         app.restart_claude_tab(&id);
         let started = !unstarted(&mut app, 0);
@@ -649,7 +664,7 @@ fn hooks_on_skips_a_held_claude() {
 /// `^a R` and at each `^a R` after that.
 #[test]
 fn a_held_tab_keeps_every_saved_variable_at_each_ctrl_a_r() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let saw = dir.join("saw");
@@ -660,10 +675,11 @@ fn a_held_tab_keeps_every_saved_variable_at_each_ctrl_a_r() {
             saw.display()
         );
         let env = serde_json::json!({ "SHELL": saved_shell, SAVED: "there" });
-        let mut app = copy_holding(&dir, elsewhere::plain_tab(&command, &dir), env);
+        let mut app = copy_holding(&tmp, &dir, elsewhere::plain_tab(&command, &dir), env);
         let want = format!("{}|there", saved_shell.display());
         for n in 1..=2 {
             app.restart_active_tab_now();
+            app.land_starting_tabs();
             assert!(
                 !unstarted(&mut app, 0),
                 "^a R didn't start the held tab: {:?}",
@@ -720,8 +736,8 @@ fn a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_i
     use super::super::manifest_v2::{manifest, project, write_manifest};
     const UA: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1858";
     const UB: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1859";
-    let tmp = tempfile::tempdir().expect("tempdir");
-    super::super::manifest_v2::in_temp_home(tmp.path(), |state_root| {
+    let tmp = short_dir();
+    super::super::manifest_v2::in_temp_home_with_jars(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let other = dir.join("other");
         std::fs::create_dir_all(&other).expect("make other");
@@ -753,7 +769,7 @@ fn a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_i
             rec.saved_elsewhere(),
             "premise: the record reads as saved elsewhere"
         );
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
             let _ = app.restore_session(&rec);
         });
@@ -776,7 +792,7 @@ fn a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_i
         assert!(unstarted(&mut app, 0), "premise: the copy held b's tab");
         let a_new = dir.join("saw-a-new");
         let opened = app.in_project(a_id, |app| {
-            app.open_pane_tab_in(&noting("a-new", &a_new), &other)
+            app.open_landed_tab_in(&noting("a-new", &a_new), &other)
         });
         assert!(opened, "premise: a tab opened in project a from b's view");
         js::eventually("a new tab in a", || !lines(&a_new).is_empty());
@@ -787,11 +803,13 @@ fn a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_i
         );
         js::tabs(&mut app).switch_to(0);
         app.restart_active_tab_now();
+        app.land_starting_tabs();
         js::eventually("b's held tab to run by ^a R", || !lines(&saw).is_empty());
         app.make_active(a_id);
         assert!(unstarted(&mut app, 0), "premise: the copy held a's tab");
         js::tabs(&mut app).switch_to(0);
         app.restart_active_tab_now();
+        app.land_starting_tabs();
         js::eventually("a's held tab to run by ^a R", || lines(&saw).len() >= 2);
         let got = lines(&saw);
         assert!(
@@ -812,7 +830,7 @@ fn a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_i
 fn a_persons_own_restored_tab_and_its_ctrl_a_r_keep_the_shell_its_project_saved() {
     use super::super::manifest_v2::{manifest, project, write_manifest};
     const U: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1860";
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = short_dir();
     super::super::manifest_v2::in_temp_home(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let saw = dir.join("saw");
@@ -829,13 +847,15 @@ fn a_persons_own_restored_tab_and_its_ctrl_a_r_keep_the_shell_its_project_saved(
             .into_iter()
             .find(|m| m.id == 507)
             .expect("premise: the session reads");
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
             let _ = app.restore_or_ask(rec);
         });
+        app.land_starting_tabs();
         js::eventually("the own tab to start", || !lines(&saw).is_empty());
         js::tabs(&mut app).switch_to(0);
         app.restart_active_tab_now();
+        app.land_starting_tabs();
         js::eventually("its ^a R", || lines(&saw).len() >= 2);
         let want = format!("own|{}|mine", saved_shell.display());
         assert_eq!(

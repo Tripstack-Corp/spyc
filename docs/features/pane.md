@@ -474,7 +474,11 @@ and `Esc` or scrolling down past the end goes back to the live tab.
 ## Open a path that the pane shows
 
 - **`gf`** goes to the file that the pane's output last named.
-- **`gF`** also opens it in the pager at the line the output gave.
+- **`gF`** also opens it in the pager at the line the output gave. That line is counted in
+  the rows the pager shows, so in rendered Markdown or laid-out JSON it isn't the file's
+  own line. `m` shows the file as it is written.
+
+In a tab on another host, both show [the host's file](#files-on-a-host) in the pager.
 
 spyc looks through the last 200 lines of output, those that scrolled away included.
 While `^a v` is open, it looks only at the part of the live tab that fits the pane. The
@@ -601,7 +605,9 @@ spyc knows shows at once, and the rest follows. If a jar doesn't answer, the res
 ### Restart a tab
 
 **`^a R`** starts the tab's command again in the same directory. The tab keeps its
-number and the name you gave it. While the program still runs, spyc asks first.
+number and the name you gave it. While the program still runs, spyc asks first. It also asks
+before it starts a tab that a restore left unstarted, if that may send an agent [its prompt
+again](projects.md#tabs-that-were-given-a-prompt).
 
 What the terminal showed before is gone, but an agent goes back to its conversation, the
 one that `spyc -r` would resume. **So after you update Claude or another agent, press
@@ -1077,8 +1083,16 @@ Otherwise it says one of these:
 - **`the connection was lost while …`**. Try again.
 - **`it runs <system>, and spyc has no build for it`** or
   **`this spyc carries no build for …`**. spyc has builds for Linux on x86_64 and ARM64
-  and for macOS on Apple silicon. If yours doesn't carry the host's system, it starts
-  nothing there.
+  and for macOS on Apple silicon. Homebrew and the release tarballs install all of them,
+  and apt has the others in a package of its own, `spyc-targets`. A spyc built by Cargo
+  or from source has only this machine's ([Installing spyc](../../INSTALL.md),
+  [BUILD.md](../../BUILD.md#programs-for-remote-hosts)). If yours doesn't carry the
+  host's, it starts nothing there.
+- **`the programs for … beside this spyc are of another build`**. spyc was installed
+  over an older or newer one, and that one's programs for remote hosts are still there.
+  It sends none of them. Install spyc again, with all its archive holds
+  ([Installing spyc](../../INSTALL.md)). For a spyc you built, run `make install` and
+  `make install-targets`.
 - **`restart spyc, then connect again`**. spyc was upgraded, or its file moved, while it
   ran. It sends nothing until you restart it.
 - **`can't write spyc's store`** or **`can't run there`**. spyc's state directory on the
@@ -1118,13 +1132,15 @@ it has to. A startup tab does the same with `host` ([details](../config/remote.m
 The divider shows `buildbox:~`: the host, then the directory the program started in.
 
 The program runs in a jar on the host, so it runs on when the connection or spyc ends.
-Its environment is the host's. spyc adds only a terminal type, `xterm-256color` with
-true colour.
+Its environment is the host's. spyc adds a terminal type, `xterm-256color` with true
+colour. Where it can give the tab [its tools](#spycs-tools-for-an-agent-on-a-host), it also adds
+`SPYC_MCP_SOCK` and `SPYC_PANE_ID`, by which an agent there finds them.
 
 Some things don't work for a remote tab:
 
-- Its paths are the host's, so `gf`, `gF` and `J` don't read them here.
-- An agent there doesn't have spyc's tools.
+- Its paths are the host's, so the keys that open one [show the host's file](#files-on-a-host),
+  which you can only read.
+- An agent there has only [a part of spyc's tools](#spycs-tools-for-an-agent-on-a-host).
 - It can't become a background task.
 
 Nothing of a remote tab ever runs on this machine, whatever state it is in.
@@ -1212,14 +1228,89 @@ question goes, because it was about a program on its way back. Press the key aga
 
 An agent with a prompt on its command line gets the prompt once, as it does on this
 machine ([details](projects.md#tabs-that-were-given-a-prompt)). When its program has
-gone, the tab comes back unstarted. `^a R` starts it, and sends any prompt again. For a
-remote tab this holds for Codex too.
+gone, the tab comes back unstarted. `^a R` asks, then starts it, and sends any prompt
+again. For a remote tab this holds for Codex too.
 
 ### If you go back to spyc 3.0
 
 A 3.0 spyc that opens the session leaves the tab unstarted and says where its program
 may run. If it then saves the session, the tab's host is lost. After that `^a R`, there
 or in a later spyc, starts the command on this machine.
+
+### Files on a host
+
+The paths a remote tab prints are its host's, and the keys that act on a path act on the file
+there:
+
+- **`gf`**, **`gF`** and a path picked with **`^a u`** read the file from the host and show it
+  in the pager as `buildbox:/srv/app/src/a.rs`, at the line printed with it. A relative path
+  starts from the folder the tab's program is in, and from no other: when that can't be told, as
+  once the program has ended, only a path from `/` or `~/` can be read. `gf` and `gF` do the same
+  here, as the list can't show a folder on a host, and take the newest path that is a file, so
+  the folder in a shell's prompt doesn't get in the way. When a newer file there can't be read
+  by your user, they open the older one and say which they passed by. They say so too when
+  they pass by a newer relative path whose folder can't be told, or one with characters that
+  don't show, such as a name that isn't UTF-8.
+- **`J`** offers the tab's newest path as `buildbox:/srv/app/src/a.rs:12`. You can type one too,
+  for any host in `[remote.hosts]` that spyc is connected to: `buildbox:/etc/hosts`,
+  `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home
+  there when the tab isn't on that host). A path with no host is this machine's.
+- **With a [`map`](../config/remote.md#files-you-open-from-a-host-map)** that names a file here
+  which is there, that file opens instead, as at a local tab, so you can edit it. Without one,
+  spyc never opens a file here that only has the same path.
+- **The file is only read.** `v` and `p` in the pager are refused, and `s` saves the text it
+  shows here (a binary file's hex dump, and only the first part of a long one).
+  spyc doesn't write to the host, and doesn't notice when the file changes: open it again.
+
+The prompt row says what it waits for and on which host, and `Esc` gives up, while the file
+comes. After 30 seconds without the whole file, spyc stops by itself. It reads the first 5 MB
+of a file, and the title says so when there is more. A large file shows as soon as it has
+come, and gets its colours or its laid-out view behind, as
+[one here does](pager.md#a-large-file). A link is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is named as
+that and not opened, and so is a path that isn't there. If a start-up file of your login
+shell there (`.zshenv`, `.bashrc`) reads all of its input, it takes what spyc asks too: spyc
+then says so and opens nothing. A path with characters that don't show isn't asked for.
+While the tab has no link to its host these keys say so, and work again once it is back.
+
+Other keys at a remote tab:
+
+- **`^a s`** types the host's path for what you selected in the list, by the `map`. A file the
+  map doesn't cover has no path there, so it is refused. A prompt template (`:prompt`) does the
+  same.
+- **`^a F`** opens another tab on the same host, in the folder the first was started in.
+- **`!`** runs in the list's folder on this machine, and the previews and `e` are of the list's
+  files, whichever tab is active. To run something on the host, use a tab there.
+
+### spyc's tools for an agent on a host
+
+An agent in a remote tab can use a part of spyc's tools. It needs spyc's entry in its own
+settings on the host, as an agent here does: spyc doesn't put it there yet, so run
+`spyc --install-agents` there once, with a spyc installed on that host. Then:
+
+- **It reports its turn**, and its tab's dot follows, as a local agent's does. Its
+  notifications come one every five seconds at most for each tab: those in between are joined
+  into one, which says how the tab stands by then.
+- **It claims files** for its own tab, lists and releases its own claims and waits for others'.
+  Of another tab's claim it learns only the paths your `map` gives. A claim with a wildcard
+  needs the whole path on the host (`/srv/app/src/*`), and one that spells a host
+  (`gpu:/srv/app`) is refused.
+- **It reads and searches files here**, and asks git, only in the directories the host's
+  [`map`](../config/remote.md#files-an-agent-there-may-read-map) names. With no `map` it is
+  refused.
+
+Every other tool is refused: it can't change or delete your files here, start a program, steer
+spyc, type into a tab, or name another tab. git's answers leave your filters out, as git-lfs's
+is a program: a file that has one shows as it is on disk, and the answer says so.
+
+What runs as your user on a host can use the socket of any of your tabs there, so all the
+agents on one host are trusted alike: one that means harm could report or claim for another of
+that host's tabs, though never for a tab on another host or here.
+
+It reaches spyc through the ssh connection, by a socket on the host that only your user there
+can open. The socket goes when the tab closes or spyc ends. When the link drops, the tab that
+comes back has a new one, and the agent finds it by itself. A tab starts without the tools
+where the host allows a connection one session only (`MaxSessions 1`), and `mcp.log` in spyc's
+state directory says why. They are tried once in a start; `^a R` tries again.
 
 ## Quick Select — labelled overlay picker
 
@@ -1231,7 +1322,8 @@ IPv4 address that the pane shows. Type a label to use what it is on. The idea co
 - **An uppercase label** opens it:
   - a **URL** in your system's handler (`open` on macOS, `xdg-open` on Linux)
   - a **path** in the file list: spyc opens a directory, and for a file goes to its
-    directory with the cursor on it
+    directory with the cursor on it. In a tab on another host, [the host's
+    file](#files-on-a-host) opens in the pager
   - a **commit** in the pager, in the view that `gd` uses, where `|` changes the layout
   - text from a **pattern of your own**, through the `url` you gave that pattern
   - anything else, such as an IPv4 address, is copied, and a message says so

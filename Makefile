@@ -581,6 +581,46 @@ deb-arm: ## Package the built Linux aarch64 spyc and spyc-jar → dist/spyc_<ver
 .PHONY: deb
 deb: deb-x86 deb-arm ## Package both Linux .debs (binaries must already be built)
 
+# The other targets' programs, for a remote host of theirs, are a package of
+# their own: `spyc-targets` puts what a release archive carries in its
+# lib/spyc/targets where /usr/bin/spyc looks, and most installs do without its
+# size. It depends on the very spyc it was released with, so apt upgrades the
+# two together. TARGETS_* name each archive's unpacked lib/spyc/targets.
+TARGETS_AMD64 ?= targets-x86_64
+TARGETS_ARM64 ?= targets-aarch64
+
+.PHONY: deb-targets
+deb-targets: ## Package the other targets' programs from unpacked release archives → dist/spyc-targets_<version>_<arch>.deb
+	@$(MAKE) --no-print-directory _deb-targets ARCH=amd64 TARGETS=$(TARGETS_AMD64)
+	@$(MAKE) --no-print-directory _deb-targets ARCH=arm64 TARGETS=$(TARGETS_ARM64)
+
+# A release from before 3.1.0 carries none, and gets no such package. xz, not
+# the runner's own choice: it is smaller here, and every dpkg reads it.
+.PHONY: _deb-targets
+_deb-targets:
+	@if [ ! -d "$(TARGETS)" ]; then \
+		case "$(VERSION)" in \
+			0.*|1.*|2.*|3.0.*) echo "spyc $(VERSION) carries no other target: no spyc-targets package"; exit 0 ;; \
+			*) echo "missing $(TARGETS): spyc $(VERSION) carries the other targets' programs"; exit 1 ;; \
+		esac; \
+	fi; \
+	set -e; tree="$(DIST_DIR)/deb-targets-$(ARCH)"; \
+	command -v dpkg-deb >/dev/null 2>&1 || { echo "dpkg-deb not found (Linux, or 'brew install dpkg')"; exit 1; }; \
+	rm -rf "$$tree"; mkdir -p "$$tree/DEBIAN"; found=0; \
+	for from in "$(TARGETS)"/*/; do \
+		triple=$$(basename "$$from"); to="$$tree/usr/lib/spyc/targets/$$triple"; mkdir -p "$$to"; \
+		for f in spyc spyc-jar build-info; do \
+			test -f "$$from$$f" || { echo "missing $$from$$f"; exit 1; }; \
+		done; \
+		install -m 0755 "$$from/spyc" "$$from/spyc-jar" "$$to/"; \
+		install -m 0644 "$$from/build-info" "$$to/"; found=$$((found + 1)); \
+	done; \
+	test "$$found" -eq 2 || { echo "$(TARGETS) holds $$found targets, not the other two"; exit 1; }; \
+	printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nDepends: spyc (= %s)\nSection: utils\nPriority: optional\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: spyc for remote hosts of another system\n The spyc and spyc-jar that spyc puts on a remote host whose system or\n processor is not this machine'"'"'s.\n' \
+		"$(BINARY)-targets" "$(DEB_VERSION)" "$(ARCH)" "$(DEB_MAINTAINER)" "$(DEB_VERSION)" > "$$tree/DEBIAN/control"; \
+	dpkg-deb -Zxz --build --root-owner-group "$$tree" "$(DIST_DIR)/$(BINARY)-targets_$(DEB_VERSION)_$(ARCH).deb"; \
+	rm -rf "$$tree"; ls -lh "$(DIST_DIR)/$(BINARY)-targets_$(DEB_VERSION)_$(ARCH).deb"
+
 # apt.yml runs this against the gh-pages checkout on every publish, so the repo
 # self-maintains. Exposed here to inspect the policy against a local checkout of
 # gh-pages without publishing: `make apt-prune-check APT_REPO=../spyc-gh-pages`.
@@ -608,7 +648,7 @@ _deb:
 	@if [ -f "$(dir $(SRC))$(JAR)" ]; then \
 		install -m 0755 "$(dir $(SRC))$(JAR)" "$(DIST_DIR)/deb-$(ARCH)/usr/bin/$(JAR)"; \
 	fi
-	@printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nSection: utils\nPriority: optional\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: Terminal workspace for coding agents, built around a shared file commander\n' \
+	@printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nSection: utils\nPriority: optional\nSuggests: spyc-targets\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: Terminal workspace for coding agents, built around a shared file commander\n' \
 		"$(BINARY)" "$(DEB_VERSION)" "$(ARCH)" "$(DEB_MAINTAINER)" \
 		> "$(DIST_DIR)/deb-$(ARCH)/DEBIAN/control"
 	dpkg-deb --build --root-owner-group "$(DIST_DIR)/deb-$(ARCH)" \
@@ -619,10 +659,15 @@ _deb:
 # ---------- Install ----------------------------------------------------------
 
 PREFIX ?= $(HOME)/.local
+# Where a spyc in $(PREFIX)/bin looks for the other targets' programs.
+CARRIED_DIR = $(PREFIX)/lib/spyc/targets
 
 .PHONY: install
 install: release ## Install spyc and spyc-jar to ~/.local/bin (builds release first; override with PREFIX=/usr/local)
 	install -d $(PREFIX)/bin
+	@# Another build's programs for remote hosts, which this spyc refuses:
+	@# `make install-targets` builds and installs this one's.
+	rm -rf $(CARRIED_DIR)
 	install -m 755 $(TARGET_DIR)/release/$(JAR) $(PREFIX)/bin/$(JAR)
 	install -m 755 $(TARGET_DIR)/release/$(BINARY) $(PREFIX)/bin/$(BINARY)
 ifeq ($(shell uname),Darwin)
@@ -636,6 +681,25 @@ endif
 		   echo "        export PATH=\"$(PREFIX)/bin:\$$PATH\"" ;; \
 	esac
 
+# A release archive carries the other targets' programs; a local build has them
+# only from here. A Linux machine can't build the Mac's. The far programs can't
+# run here, so their build is read out of the file, and the host checks it by
+# running them.
+INSTALL_TARGETS := $(if $(filter Darwin,$(shell uname -s)),linux-x86_64 linux-aarch64,$(if $(filter x86_64,$(shell uname -m)),linux-aarch64,linux-x86_64))
+
+.PHONY: install-targets
+install-targets: $(if $(filter linux-x86_64,$(INSTALL_TARGETS)),release-linux-x86) $(if $(filter linux-aarch64,$(INSTALL_TARGETS)),release-linux-arm) ## After `make install`: build the other Linux targets and install them for remote hosts
+	@head=$$(git rev-parse HEAD); said=$$($(PREFIX)/bin/$(JAR) build-info | head -1); \
+	case "$$head" in "$${said:-none}"*) ;; *) echo "$(PREFIX)/bin/$(JAR) is another build's ($$said, not $$head): run make install first"; exit 1 ;; esac
+	rm -rf $(CARRIED_DIR)
+	@for name in $(INSTALL_TARGETS); do \
+		triple=$$(awk -F'[ ="]+' -v n="$$name" '$$1 == n { print $$2 }' scripts/release-targets.toml); \
+		built="$(TARGET_DIR)/$$triple/release"; \
+		python3 scripts/release_archives.py stage "$$name" --spyc "$$built/$(BINARY)" --jar "$$built/$(JAR)" \
+			--commit "$$(git rev-parse HEAD)" --out "$(CARRIED_DIR)" --read-build-info || exit 1; \
+		rm "$(CARRIED_DIR)/$$triple/SHA256SUMS"; \
+	done
+
 .PHONY: install-debug
 install-debug: release-debug ## Install symbolicated build as $(PREFIX)/bin/spyc.debug (for profiling)
 	install -d $(PREFIX)/bin
@@ -648,8 +712,9 @@ endif
 	@echo "  Rust symbols are kept so the profiler can resolve function names."
 
 .PHONY: uninstall
-uninstall: ## Remove spyc and spyc-jar from $(PREFIX)/bin
+uninstall: ## Remove spyc, spyc-jar and the other targets' programs from $(PREFIX)
 	rm -f $(PREFIX)/bin/$(BINARY) $(PREFIX)/bin/$(JAR)
+	rm -rf $(CARRIED_DIR)
 
 .PHONY: uninstall-debug
 uninstall-debug: ## Remove spyc.debug from $(PREFIX)/bin

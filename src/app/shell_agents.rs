@@ -142,6 +142,7 @@ fn forget_agent(info: &mut TabInfo) {
     info.turn_open = false;
     info.held_waiting = None;
     info.questions.clear();
+    info.behind = None;
     info.recent_hook_events.clear();
     info.scrape_status = None;
     info.scrape_dirty = false;

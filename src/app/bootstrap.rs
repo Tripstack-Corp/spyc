@@ -11,6 +11,7 @@ use crate::state::name_hold::NameHold;
 use crate::state::{Harpoon, History, Inventory, Marks};
 use crate::ui::theme::Theme;
 
+use super::config::ConfigReads;
 use super::runtime::GitWorker;
 use super::{App, FlashMessage, Mode, Runtime, ViewState, state, user_host_string};
 
@@ -51,7 +52,7 @@ impl App {
         colour: &crate::ui::color_depth::Hints,
     ) -> Self {
         let (cwd, start_error) = launch_dir();
-        let (config, load_note) = launch_config(&cwd);
+        let (config_reads, config, load_note) = read_at_launch(&cwd);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
         // Resolve the render colour depth: `--color` (cli_color) > `[layout]
@@ -72,10 +73,6 @@ impl App {
         let project_home = Some(cwd.clone());
         let sessions_dir = crate::pane::jar::place::this_users_sessions();
         let name_hold = launch_name(&sessions_dir);
-        // Stable per-process session file id: assigned once here so the
-        // debounced autosave and the quit-time save overwrite one `<id>.json`
-        // (no per-save file churn that would evict other projects' sessions).
-        let session_id = Some(crate::state::sessions::new_id());
 
         // Seed the left column's harpoon from `PROJECT_HOME` (if any). When
         // `PROJECT_HOME` is unset and we're not in a repo, harpoon stays `None`
@@ -123,7 +120,10 @@ impl App {
             status_flags_override: None,
             mode: Mode::Normal,
             session_name: Some(name_hold.name().to_string()),
-            session_id,
+            // Stable per-process session file id: assigned once here so the
+            // debounced autosave and the quit-time save overwrite one `<id>.json`
+            // (no per-save file churn that would evict other projects' sessions).
+            session_id: Some(crate::state::sessions::new_id()),
             keeps_session: false,
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
@@ -134,9 +134,9 @@ impl App {
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),
+            board_posts: crate::agent::board_posts::Posts::default(),
             pending_new_tab_cmd: None,
             last_captured_cmd: None,
-            pending_worktrees: None,
             pending_projects: None,
             pending_sessions: None,
             session_verdicts: Vec::new(),
@@ -169,14 +169,9 @@ impl App {
         // Start the MCP Unix socket server so `spyc --mcp` (spawned by
         // Claude Code) can proxy to us for full read/write MCP access.
         let mcp_running =
-            crate::mcp::start_socket_server(context_path.clone(), &start_dir, mcp_cmd_tx)
-                .map_or_else(
-                    |e| {
-                        spyc_debug!("MCP socket server failed to start: {e}");
-                        false
-                    },
-                    |()| true,
-                );
+            crate::mcp::start_socket_server(context_path.clone(), &start_dir, mcp_cmd_tx.clone())
+                .inspect_err(|e| spyc_debug!("MCP socket server failed to start: {e}"))
+                .is_ok();
         // Background git-status worker. Owns the in-process gix
         // status read (status::repo_status) on cache miss so the chdir
         // UI returns immediately. Lives for the lifetime of the
@@ -204,6 +199,8 @@ impl App {
             exit_summary: None,
             runtime: Runtime::new(git_worker, Some(mcp_cmd_rx), active),
         };
+        app.runtime.mcp.far_tools = mcp_running.then_some(mcp_cmd_tx);
+        app.view.config_reads = config_reads;
         app.view.local_tz = jiff::tz::TimeZone::system();
         app.state.rebuild_rows();
         // Resolve + cache the repo root at startup so the first git read
@@ -359,6 +356,14 @@ fn launch_dir() -> (PathBuf, Option<String>) {
     let _ = std::env::set_current_dir(&home);
     let said = "cwd not accessible, started in $HOME".to_string();
     (home, Some(said))
+}
+
+/// [`launch_config`], and what the loop is to know of the files it read, as
+/// they were before that: an edit under the read is still one to read.
+pub(super) fn read_at_launch(cwd: &std::path::Path) -> (ConfigReads, Config, Option<String>) {
+    let reads = ConfigReads::at_launch(cwd);
+    let (config, note) = launch_config(cwd);
+    (reads, config, note)
 }
 
 /// The launch project's config, read at `cwd` as for any project, with the

@@ -114,7 +114,7 @@ register_scope(paths, intent="editing"|"merging", pr?, note?)
   → {claim_id, conflicting_merges}
 list_scopes()
 wait_for_scope_clear(paths, timeout_ms?)   # blocks
-release_scope(claim_id)
+release_scope(id)                          # the `claim_id` you got
 ```
 
 - Declare **before** touching or merging files. The returned
@@ -123,7 +123,7 @@ release_scope(claim_id)
 - `intent: "merging"` is the stronger claim — `wait_for_scope_clear` blocks only
   on other owners' `merging` claims, not on `editing` ones.
 - `wait_for_scope_clear` parks in spyc's event loop (no busy-wait). Default
-  timeout 5 minutes, capped at 10.
+  timeout 5 minutes, capped at 10. Your other calls are answered while it waits.
 - Claims are in-memory but session-persisted, so they survive `spyc -r`.
 - Auto-released when your tab closes; still call `release_scope` when you finish,
   so a long-lived tab doesn't hold a stale claim.

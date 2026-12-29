@@ -82,8 +82,9 @@ impl App {
                 Ok(k) if (1..=tabs.len()).contains(&k) => k - 1,
                 _ => {
                     let count = tabs.len();
+                    let shown = crate::shell::assignments::without_values(n);
                     self.state.flash_error(format!(
-                        "detach tab: no tab {n}; this project's are 1 to {count}"
+                        "detach tab: no tab {shown}; this project's are 1 to {count}"
                     ));
                     return None;
                 }

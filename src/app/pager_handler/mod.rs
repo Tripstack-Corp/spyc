@@ -60,14 +60,17 @@ mod outline;
 mod pager_action;
 mod pickers;
 mod pointer;
+mod table;
 
-use file_view::build_pager_view_on;
-pub(super) use file_view::{build_pager_view, build_pager_view_beside};
-pub(super) use loading::FileLoad;
+pub(super) use file_view::{
+    FarLook, build_far_view, build_pager_view, build_pager_view_on, side_to_read_again,
+};
 #[cfg(test)]
 pub(super) use loading::with_limits;
+pub(super) use loading::{FileLoad, ToLayOut};
 pub(super) use outline::{LaidOut, OutlineByHand};
 pub(super) use pager_action::{PagerAction, pager_menu};
+pub(super) use table::TableFound;
 
 /// Which pager slot currently owns input. Decided once by
 /// [`App::active_pager_slot`]; [`App::active_pager_ref`] and the
@@ -128,6 +131,10 @@ impl App {
         // Clear any one-shot flash message from the previous keypress.
         view.flash = None;
         view.forget_the_top_if_moved();
+        // Any key ends a long search in a table, and `Esc` does only that.
+        if view.stop_table_search() && key.code == KeyCode::Esc {
+            return Vec::new();
+        }
 
         if let Some(r) = self.handle_pager_ctrl_c(key) {
             return r;
@@ -166,6 +173,9 @@ impl App {
         if let Some(r) = self.handle_pager_session_pick(key, viewport) {
             return r;
         }
+        if let Some(r) = self.handle_pager_table(key, viewport) {
+            return r;
+        }
         if let Some(r) = self.handle_pager_placement(key, viewport) {
             return r;
         }
@@ -177,6 +187,9 @@ impl App {
         }
         if let Some(r) = self.refuse_editing_read_only_member(key) {
             return r;
+        }
+        if self.refused_for_a_far_file(key) {
+            return Vec::new();
         }
         self.handle_pager_motion(key, viewport)
     }
@@ -214,10 +227,27 @@ impl App {
         Some(Vec::new())
     }
 
+    /// `v` or `p` on a pager showing another host's file: said why not. An
+    /// editor would open a copy, and what is saved there reach no host.
+    fn refused_for_a_far_file(&mut self, key: KeyEvent) -> bool {
+        let opens = matches!(key.code, KeyCode::Char('v' | 'p'))
+            && !key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(view) = active_pager_mut!(self).filter(|_| opens) else {
+            return false;
+        };
+        let Some(pager::OnHost { host, .. }) = &view.far else {
+            return false;
+        };
+        view.flash = Some(format!(
+            "this file is on {host}, where spyc only reads it: `s` saves this text here"
+        ));
+        true
+    }
+
     /// The pager's content viewport height (body rows). Prefers the
     /// renderer's cached `last_viewport_h`; falls back to the centred-
     /// overlay heuristic only before the first frame has run.
-    fn pager_viewport(&self) -> u16 {
+    pub(super) fn pager_viewport(&self) -> u16 {
         let Some(view) = self.active_pager_ref() else {
             return 2;
         };
@@ -664,7 +694,7 @@ impl App {
 
     /// `D` on `path`, a file on disk: the in-app pager in the focused column's
     /// top pane, or `$PAGER` in the top overlay for a file past
-    /// `MAX_PAGER_BYTES`, since `less` streams from disk while the in-app
+    /// `MAX_PAGER_BYTES`, or a table's own limit, since `less` streams from disk while the in-app
     /// pager holds what it shows in memory. A special file
     /// comes back as the off-thread read to run.
     pub(super) fn plan_display_in_pane(&mut self, path: &Path) -> Option<FileOp> {
@@ -672,7 +702,7 @@ impl App {
         // A char device reports length 0, so it never lands here. `$PAGER`
         // takes a pty, which in a project out of view would wait unseen; the
         // in-app pager shows the file's first lines there instead.
-        if file_size > loading::Limits::current().bytes && !self.state.in_background {
+        if !loading::has_room_for(path, file_size) && !self.state.in_background {
             self.spawn_pager_overlay_for_path(path);
             return None;
         }
@@ -759,7 +789,7 @@ impl App {
         let key = PagerPositions::key(path);
         let saved = self.view.pager_positions.get_by(&key);
         match self.view_of_file(path, wrap_width, other_side) {
-            Ok(mut view) if view.loading.is_some() => {
+            Ok(mut view) if view.loading.is_some() || view.table.is_some() => {
                 view.position_key = Some(key);
                 if let Some(saved) = saved {
                     view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));

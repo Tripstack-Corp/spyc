@@ -8,6 +8,7 @@
 //! reach back up into `app` for its own behaviour).
 
 use super::options::{AGY, Agent, Bundle, CLAUDE, FRESH_ZOT, Id, Takes, ZOT};
+use super::shell_words::{Piece, expands, loses_its_place, shell_pieces, substitutes, unquoted};
 
 /// Whether `tab`'s command is a wrapper around its agent (#610): its
 /// `[[pane.tab]] agent` hint names an agent the command itself isn't.
@@ -81,14 +82,6 @@ pub fn fresh_start_gives_a_prompt(tab: &crate::state::sessions::SavedTab) -> boo
     resume_is_unclear(tab) || gives_a_prompt(&fresh_command(tab)) || gives_a_prompt(&tab.command)
 }
 
-/// Whether `command`, run on another host, gives an agent it names a prompt or
-/// runs it once, or spyc can't tell. The agent is the command's own: spyc knows
-/// no hint and no conversation of one there.
-pub fn command_gives_a_prompt(command: &str) -> bool {
-    let agent = super::detect(command);
-    agent.kind() != crate::state::sessions::AgentKind::Other && agent.gives_a_prompt(command)
-}
-
 /// Whether `tab`'s command has what may be a resume flag or another option's
 /// value, so spyc leaves it as written: a start by it may go on in some other
 /// conversation.
@@ -149,7 +142,9 @@ pub fn resumes_its_own(tab: &crate::state::sessions::SavedTab, plan: &super::Res
 /// Whether restoring `tab` by `plan` would send its agent a prompt it had
 /// when it first ran (#2478): [`fresh_start_gives_a_prompt`], unless the plan
 /// goes back to the tab's own conversation without its prompt
-/// ([`reconstruct_saved_tab`]). A wrapper is relaunched as written (#610).
+/// ([`reconstruct_saved_tab`]). A wrapper is relaunched as written (#610),
+/// unless its own words start an agent with a prompt ([`super::behind_a_shell`],
+/// #2787), which no resume leaves out of them.
 pub fn sends_its_prompt_again(
     tab: &crate::state::sessions::SavedTab,
     plan: &super::RestorePlan,
@@ -159,6 +154,11 @@ pub fn sends_its_prompt_again(
     }
     let resumed_only = resumes_its_own(tab, plan)
         && selectors_of(tab).is_none_or(|agent| without_prompt(&tab.command, agent).is_some());
+    if super::detect(&tab.command).kind() == crate::state::sessions::AgentKind::Other
+        && super::behind_a_shell::gives_an_agent_a_prompt(&tab.command)
+    {
+        return true;
+    }
     !resumed_only && tab.is_an_agents() && !is_wrapper(tab) && fresh_start_gives_a_prompt(tab)
 }
 
@@ -340,7 +340,8 @@ struct Line<'a> {
     /// What else changes when they go.
     edits: Vec<Edit>,
     /// Whether spyc can't tell a resume flag in it from another option's
-    /// value, so what the line means without it isn't known.
+    /// value, or where a substitution in it ends, so what the line means
+    /// without the flag isn't known.
     unclear: bool,
     /// The words that are the agent's prompt, and a `--` or an option before
     /// them, each from the end of the word before it.
@@ -369,7 +370,7 @@ impl<'a> Line<'a> {
             agent,
             found: Vec::new(),
             edits: Vec::new(),
-            unclear: false,
+            unclear: loses_its_place(cmd),
             prompt: Vec::new(),
             gives: Gives::Nothing,
             to_a_session: false,
@@ -658,38 +659,6 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Whether the shell may read the word `raw` as anything but one word, the
-/// same wherever it stands: a `~` that begins it, or a glob, a brace or an
-/// expansion outside quotes.
-fn expands(raw: &str) -> bool {
-    raw.starts_with('~')
-        || outside_quotes(raw, |rest| rest.starts_with(['*', '?', '[', '{', '$', '`']))
-}
-
-/// Whether `raw` has a command substitution outside quotes, whose output the
-/// shell splits into words.
-fn substitutes(raw: &str) -> bool {
-    outside_quotes(raw, |rest| rest.starts_with("$(") || rest.starts_with('`'))
-}
-
-/// Whether `found` holds for `raw` from any character that is outside quotes
-/// and not escaped.
-fn outside_quotes(raw: &str, found: impl Fn(&str) -> bool) -> bool {
-    let (mut quote, mut escaped) = (None, false);
-    raw.char_indices().any(|(i, c)| {
-        if std::mem::take(&mut escaped) {
-            return false;
-        }
-        match c {
-            '\\' if quote != Some('\'') => escaped = true,
-            '\'' | '"' if quote.is_none() => quote = Some(c),
-            _ if quote == Some(c) => quote = None,
-            _ => return quote.is_none() && found(&raw[i..]),
-        }
-        false
-    })
-}
-
 /// Whether `raw`, which reads as the resume flag `word`, may be text that only
 /// begins as one: `-reply in French`. An option spyc doesn't know may take a
 /// value, so an `operand`, the word after one, goes only when written without
@@ -704,111 +673,6 @@ fn may_be_text(raw: &str, word: &str, operand: bool) -> bool {
     let id = word.trim_start_matches(['-', 'c']).trim_start_matches('r');
     let id = id.strip_prefix('=').unwrap_or(id);
     quoted || (joined && !crate::state::sessions::is_uuid(id))
-}
-
-/// `raw`, a shell word, as the program reads it: without its quotes. One
-/// holding an expansion `shlex` can't read is left as written.
-fn unquoted(raw: &str) -> String {
-    match shlex::split(raw).as_deref() {
-        Some([word]) => word.clone(),
-        _ => raw.to_string(),
-    }
-}
-
-/// What a stretch of a shell command line is, by [`shell_pieces`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Piece {
-    /// A word, its quotes and expansions included.
-    Word,
-    /// A redirection's operator, and the descriptor it names.
-    Redirect,
-    /// What ends a command: `;`, `&&`, `|`, a parenthesis, a newline.
-    Separator,
-}
-
-/// `cmd`'s words and operators, in order, by their bytes in it. Every split is
-/// at an ASCII byte, so each range is a slice of `cmd`.
-fn shell_pieces(cmd: &str) -> Vec<(Piece, std::ops::Range<usize>)> {
-    let bytes = cmd.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        let start = i;
-        if is_shell_operator(b) {
-            let run = bytes[i..].iter().take_while(|b| is_shell_operator(**b));
-            i += run.count();
-            let piece = if cmd[start..i].contains(['<', '>']) {
-                Piece::Redirect
-            } else {
-                Piece::Separator
-            };
-            out.push((piece, start..i));
-        } else if b.is_ascii_whitespace() {
-            i += 1;
-        } else if b == b'\\' && bytes.get(i + 1) == Some(&b'\n') {
-            // The line goes on.
-            i += 2;
-        } else {
-            i = shell_word_end(bytes, i);
-            let descriptor = matches!(bytes.get(i), Some(b'<' | b'>'))
-                && bytes[start..i].iter().all(u8::is_ascii_digit);
-            let piece = if descriptor {
-                Piece::Redirect
-            } else {
-                Piece::Word
-            };
-            out.push((piece, start..i));
-        }
-    }
-    out
-}
-
-const fn is_shell_operator(b: u8) -> bool {
-    matches!(b, b';' | b'|' | b'&' | b'<' | b'>' | b'(' | b')' | b'\n')
-}
-
-/// Where the shell word starting at `i` ends: at the first blank or operator
-/// outside quotes, an escape and a command substitution.
-fn shell_word_end(bytes: &[u8], mut i: usize) -> usize {
-    let mut quote = None;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            _ if quote == Some(b) => quote = None,
-            _ if quote == Some(b'\'') => {}
-            b'\\' => i += 1,
-            b'`' => i = matching(bytes, i + 1, None, b'`'),
-            // `$'…'`, where a backslash escapes a quote.
-            b'$' if quote.is_none() && bytes.get(i + 1) == Some(&b'\'') => {
-                i += 2;
-                while bytes.get(i).is_some_and(|b| *b != b'\'') {
-                    i += if bytes[i] == b'\\' { 2 } else { 1 };
-                }
-            }
-            b'$' if bytes.get(i + 1) == Some(&b'(') => {
-                i = matching(bytes, i + 2, Some(b'('), b')');
-            }
-            b'\'' | b'"' if quote.is_none() => quote = Some(b),
-            _ if quote.is_none() && (b.is_ascii_whitespace() || is_shell_operator(b)) => break,
-            _ => {}
-        }
-        i += 1;
-    }
-    i.min(bytes.len())
-}
-
-/// Where the `close` is that ends what was opened just before `i`, past any
-/// pair nested in it; the end of `bytes` when nothing closes it.
-fn matching(bytes: &[u8], i: usize, open: Option<u8>, close: u8) -> usize {
-    let mut depth = 1_usize;
-    let at = bytes.iter().skip(i).position(|b| {
-        if *b == close {
-            depth -= 1;
-        } else if Some(*b) == open {
-            depth += 1;
-        }
-        depth == 0
-    });
-    at.map_or(bytes.len(), |at| i + at)
 }
 
 /// Strip Codex's old conversation selector, preserving general options and
@@ -1415,6 +1279,7 @@ mod claude_resume_tests {
             (r#"claude --name -r "fix it""#, "claude --name -r"),
             ("claude --ide -- -r what", "claude --ide"),
             (r#"claude "$(cat todo.md)""#, "claude"),
+            (r"claude $'don\'t\nstop'", "claude"),
             (
                 "cd x && claude hi 2>err.log; exec zsh",
                 "cd x && claude 2>err.log; exec zsh",
@@ -1430,6 +1295,42 @@ mod claude_resume_tests {
         .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
         assert_eq!(without_prompt("agy hi -c", &AGY).as_deref(), Some("agy -c"));
+    }
+
+    /// The lines of a here-document in a substitution are text: an apostrophe
+    /// in them quotes nothing, so what follows the prompt stays.
+    #[test]
+    fn a_prompt_from_a_here_document_takes_no_option_with_it() {
+        let prompt = "\"$(cat <<'EOF'\nDon't stop\nEOF\n)\"";
+        let command = format!("claude {prompt} --disallowedTools 'Bash(rm *)'");
+        assert_eq!(
+            without_prompt(&command, &CLAUDE).as_deref(),
+            Some("claude --disallowedTools 'Bash(rm *)'")
+        );
+    }
+
+    /// The same in an option's value: what follows it is read.
+    #[test]
+    fn a_here_document_in_an_options_value_hides_no_prompt_and_no_resume() {
+        let system = "--append-system-prompt \"$(cat <<'EOF'\nDon't stop\nEOF\n)\"";
+        assert!(super::gives_a_prompt(
+            &format!("claude {system} 'fix it'"),
+            &CLAUDE
+        ));
+        assert_eq!(
+            command_without_resume(&format!("claude {system} -r abc --allowedTools 'Edit'")),
+            format!("claude {system} --allowedTools 'Edit'")
+        );
+    }
+
+    /// Where spyc can't tell the end of a substitution, it changes nothing.
+    #[test]
+    fn a_command_spyc_loses_its_place_in_stays_whole() {
+        let system = "--append-system-prompt \"$(cat <<EOF\nDon't stop\nEOF)\"";
+        let command = format!("claude {system} -r abc --allowedTools 'Edit'");
+        assert!(super::gives_a_prompt(&command, &CLAUDE));
+        assert_eq!(command_without_resume(&command), command);
+        assert_eq!(without_prompt(&command, &CLAUDE), None);
     }
 
     /// Where a prompt may be something else, or isn't a word, spyc takes none.

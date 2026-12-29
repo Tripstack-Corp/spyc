@@ -722,7 +722,7 @@ fn take_one(ids: &mut Vec<Value>, id: &Value) {
 
 /// The request `msg` cancels, when it is `notifications/cancelled`. One with
 /// an id of its own is no notification, and cancels nothing.
-fn cancelled_id(msg: &Value) -> Option<&Value> {
+pub(super) fn cancelled_id(msg: &Value) -> Option<&Value> {
     (msg["method"] == "notifications/cancelled" && msg.get("id").is_none())
         .then(|| msg["params"].get("requestId"))
         .flatten()

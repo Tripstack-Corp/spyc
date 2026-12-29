@@ -81,6 +81,16 @@ fn text(reply: &Value) -> Option<&str> {
     reply["result"]["content"][0]["text"].as_str()
 }
 
+/// The one reply with `id`: a scope wait's may come after a later call's
+/// (#817).
+fn reply_to(replies: &[Value], id: u64) -> &Value {
+    let mut of_id = replies.iter().filter(|r| r["id"] == id);
+    match (of_id.next(), of_id.next()) {
+        (Some(reply), None) => reply,
+        _ => panic!("not one reply to {id}: {replies:#?}"),
+    }
+}
+
 #[test]
 fn a_scope_wait_longer_than_the_proxys_timeout_still_answers() {
     let tx = fake_loop(|c| matches!(c, McpCommand::WaitForScopeClear { .. }));
@@ -96,9 +106,9 @@ fn a_scope_wait_longer_than_the_proxys_timeout_still_answers() {
         ],
     );
     assert_eq!(replies.len(), 3, "{replies:#?}");
-    assert_eq!(text(&replies[1]), Some(CLEARED), "{replies:#?}");
+    assert_eq!(text(reply_to(&replies, 1)), Some(CLEARED), "{replies:#?}");
     assert_eq!(
-        text(&replies[2]),
+        text(reply_to(&replies, 2)),
         Some("[]"),
         "the connection ended: {replies:#?}"
     );
@@ -141,9 +151,10 @@ fn refute_2076b_a_null_id_response_from_the_agent_never_answers_a_waiting_call()
             call(2, "list_scopes", json!({})),
         ],
     );
-    let ids: Vec<&Value> = replies.iter().map(|r| &r["id"]).collect();
-    assert_eq!(ids, [&json!(0), &json!(1), &json!(2)], "{replies:#?}");
-    assert_eq!(text(&replies[2]), Some("[]"), "{replies:#?}");
+    assert_eq!(replies.len(), 3, "{replies:#?}");
+    assert_eq!(reply_to(&replies, 0)["id"], 0, "{replies:#?}");
+    assert_eq!(text(reply_to(&replies, 1)), Some(CLEARED), "{replies:#?}");
+    assert_eq!(text(reply_to(&replies, 2)), Some("[]"), "{replies:#?}");
 }
 
 /// A server that never answers still can't hang the agent: the proxy answers

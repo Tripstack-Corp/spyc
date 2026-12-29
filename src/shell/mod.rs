@@ -152,11 +152,13 @@ fn pane_invocation_for(
 
 /// `command` with `exec` before its program, after any assignments it opens
 /// with: `exec FOO=1 claude` would have the shell look for a program named
-/// `FOO=1`.
+/// `FOO=1`. Where they end can't always be told (`FOO=$(case …) claude`), and
+/// such a line runs as it was typed, with no `exec`: its shell stays as the
+/// program's parent (SPYC-TRAP `pane-shell-rc-double-source`).
 fn exec_command(command: &str) -> String {
     match assignments::split_assignments(command) {
-        ("", _) => format!("exec {command}"),
-        (_, "") => command.to_string(),
+        ("", _) if !assignments::opens_with_assignment(command) => format!("exec {command}"),
+        ("", _) | (_, "") => command.to_string(),
         (assignments, program) => format!("{assignments} exec {program}"),
     }
 }
@@ -223,6 +225,14 @@ fn user_shell_invocation_for(
     args.push(cmd.to_string());
     (shell, args)
 }
+
+/// Whether a file that starts with `bytes` is text: no NUL in the first 8 KiB.
+pub fn starts_as_text(bytes: &[u8]) -> bool {
+    !bytes[..bytes.len().min(8192)].contains(&0u8)
+}
+
+#[cfg(test)]
+mod exec_tests;
 
 #[cfg(test)]
 mod tests {

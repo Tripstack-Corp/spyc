@@ -1,9 +1,12 @@
 //! The picks a copy or a move works on. They go as it starts, so that what the
 //! user picks meanwhile is for what they do next, and come back if it fails.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use super::moved::in_another_form;
 use super::{AppState, ProjectId, Side};
+use crate::fs::entry::FileId;
 
 #[derive(Debug, Clone)]
 pub struct WorkedOn {
@@ -15,6 +18,8 @@ pub struct WorkedOn {
     paths: Vec<PathBuf>,
     /// The column's [`crate::state::Picks::changes`] once these had gone.
     since: Option<u64>,
+    /// Which files these were then, where that can be told.
+    files: HashMap<PathBuf, Option<FileId>>,
 }
 
 impl WorkedOn {
@@ -31,6 +36,12 @@ impl WorkedOn {
     /// Leave out `arrived`: a copy that failed had done with them.
     pub fn without(mut self, arrived: &[PathBuf]) -> Self {
         self.paths.retain(|path| !arrived.contains(path));
+        self
+    }
+
+    /// The same, for one that begins after all.
+    pub const fn begun_anew(mut self) -> Self {
+        self.since = None;
         self
     }
 
@@ -67,6 +78,7 @@ impl AppState {
             dir: self.asked_dir().to_path_buf(),
             paths: paths.iter().map(|path| path.to_path_buf()).collect(),
             since: None,
+            files: HashMap::new(),
         };
         // One left over from a copy that never ran is not this one's.
         self.folders.work.take(paths);
@@ -86,12 +98,18 @@ impl AppState {
         on.paths.retain(|path| picks.contains(path));
         self.unpick(on.side, &on.paths);
         on.since = Some(self.col(on.side).picks.changes());
+        let gone: HashSet<&Path> = on.paths.iter().map(PathBuf::as_path).collect();
+        on.files = (self.col(on.side).listing.entries.iter())
+            .filter(|entry| gone.contains(entry.path.as_path()))
+            .map(|entry| (entry.path.clone(), entry.id))
+            .collect();
         (!on.paths.is_empty()).then_some(on)
     }
 
     /// Pick again what a copy or move that failed worked on. Not once the user
     /// has picked or unpicked others, which are for what they do next, or has
-    /// left the folder, though they came back. Whether it did.
+    /// left the folder, though they came back. One whose name changed case meanwhile is
+    /// picked by the name it is listed by. Whether it did.
     pub(in crate::app) fn pick_again(&mut self, on: &WorkedOn) -> bool {
         if on.project != self.active {
             return false;
@@ -103,8 +121,19 @@ impl AppState {
             return false;
         }
         let col = self.col_mut(on.side);
+        let files = || {
+            (on.files.iter())
+                .map(|(at, id)| (at.as_path(), *id))
+                .collect()
+        };
+        let changed = in_another_form(on.paths.iter(), files, &col.listing);
+        let changed: HashMap<_, _> = changed.into_iter().collect();
         for path in &on.paths {
-            col.picks.insert(path);
+            match changed.get(path) {
+                Some(None) => {}
+                Some(Some(to)) => col.picks.insert(to),
+                None => col.picks.insert(path),
+            }
         }
         col.list_generation = col.list_generation.wrapping_add(1);
         true

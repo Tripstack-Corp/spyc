@@ -149,6 +149,15 @@ impl App {
         {
             return self.route_pane_info(project, pane_id.as_deref(), named.as_deref(), all, reply);
         }
+        if let McpCommand::PostToBoard {
+            pane_id,
+            kind,
+            text,
+        } = command
+        {
+            let _ = reply.send(self.post_to_board(project, &pane_id, kind, text));
+            return;
+        }
         match self.mcp_target(&command, project) {
             Some(target) => self.in_project(target, |app| {
                 let origin = app.asker_origin(pane_id.as_deref(), conn);
@@ -214,7 +223,9 @@ impl App {
                     .or(open)
                     .unwrap_or(active),
             ),
-            McpCommand::Statusline { pane_id, .. } => Some(holding(pane_id).unwrap_or(active)),
+            McpCommand::Statusline { pane_id, .. } | McpCommand::Far { pane_id, .. } => {
+                Some(holding(pane_id).unwrap_or(active))
+            }
             _ => Some(active),
         }
     }
@@ -237,9 +248,10 @@ impl App {
             pane,
             paths,
             timeout_ms,
+            call,
         } = command
         {
-            self.handle_scope_wait(pane_id, pane, paths, timeout_ms, reply);
+            self.handle_scope_wait(pane_id, pane, paths, timeout_ms, reply, call);
         } else if let McpCommand::NavigateTo { path } = command {
             self.navigate_for(&path, reply);
         } else if let McpCommand::OpenWorktree { path } = command {
@@ -557,6 +569,7 @@ mod tests {
             pane,
             paths: vec!["src/a.rs".into()],
             timeout_ms: 10,
+            call: None,
         }
     }
 

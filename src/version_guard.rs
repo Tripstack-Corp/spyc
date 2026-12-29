@@ -156,6 +156,18 @@ const READERS: &[(&str, &str, &str, &str)] = &[
         "the MCP server's `serverInfo`",
     ),
     (
+        "src/mcp/far/calls.rs",
+        "",
+        "use super::super::{PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION};",
+        "an import",
+    ),
+    (
+        "src/mcp/far/calls.rs",
+        "answer",
+        r#""serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION },"#,
+        "sent to an MCP client",
+    ),
+    (
         "src/mcp/protocol.rs",
         "",
         "CONTEXT_URI, PROTOCOL_VERSION, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION, mcp_log,",

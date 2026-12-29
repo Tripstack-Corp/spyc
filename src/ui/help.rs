@@ -63,7 +63,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "Space b",
-                "list every agent and what it needs, to go to one",
+                "list every agent, what it needs and what it says, to go to one",
             ),
             ("Space m", "make: a Makefile's targets, to run one"),
             ("Space s", "session info"),
@@ -190,11 +190,12 @@ const SECTIONS: &[Section] = &[
         rows: &[
             (
                 "c",
-                "copy selection to a destination (prompt; % = filename)",
+                "copy selection to a destination (% = filename); asks before replacing, and takes \
+                 a y once no key came for half a second",
             ),
             (
                 "M",
-                "move/rename selection (prompt; % = filename, e.g. %.bak)",
+                "move/rename selection (e.g. %.bak); asks before replacing, as c does",
             ),
             ("R  /  dd", "remove selection (confirm with y)"),
             ("Ndd", "remove cursor + N-1 entries below (e.g. 4dd)"),
@@ -211,6 +212,7 @@ const SECTIONS: &[Section] = &[
             ("m{a-z}", "set mark at current dir + cursor"),
             ("'{a-z}", "jump to mark (chdir + focus)"),
             ("''", "jump back to previous directory (cd -)"),
+            (":marks", "list the marks"),
             ("`", "jump to starting dir (set with gS or :startdir)"),
         ],
     },
@@ -295,6 +297,10 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("g f", "jump to file path in pane output"),
             ("g F", "jump + open pager at line number"),
+            (
+                "J <host>:<path>",
+                "show a remote host's file (g f, g F and ^a u do in its tab)",
+            ),
         ],
     },
     Section {
@@ -311,13 +317,21 @@ const SECTIONS: &[Section] = &[
                 "g M",
                 "the same for the whole branch, wherever the cursor is",
             ),
+            (
+                ":diff [<base>]",
+                "as g M, from a branch, tag or commit you name",
+            ),
             ("g b", "git blame (cursor file)"),
             ("g r", "restore a deleted (struck-through) file from git"),
             ("] g", "cursor to next git-changed entry (wraps)"),
             ("[ g", "cursor to prev git-changed entry (wraps)"),
-            ("W l", "list worktrees (N Enter to switch)"),
+            ("W l", "list worktrees (N Enter to switch, s to sort)"),
             ("W n", "new worktree (prompt for branch)"),
             ("W d", "delete current worktree (confirm)"),
+            (
+                ":why-git",
+                "where each column's git marks come from, in a pager",
+            ),
         ],
     },
     Section {
@@ -342,7 +356,7 @@ const SECTIONS: &[Section] = &[
             ("^a r", "rename active tab"),
             (
                 "^a R",
-                "restart active tab in place, resuming its agent's conversation (confirms if its child is still running)",
+                "restart active tab in place, resuming its agent's conversation (confirms if its child is still running, or to send a prompt again)",
             ),
             (
                 "^a F",
@@ -374,7 +388,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":skill",
-                "agent skill (claude, codex and agy skills dirs): status | update [replace] | remove | ask",
+                "agent skill (claude, codex and agy skills dirs): status | update [replace [AGENT]] | remove | ask",
             ),
             (
                 "^a +  ^a -",
@@ -397,6 +411,10 @@ const SECTIONS: &[Section] = &[
             (
                 "^a v",
                 "scroll pane history in the in-app pager (/ ? n/N, :N, V, ^v, y; T swaps capture/transcript, t toggles transcript tool calls; H transcript help)",
+            ),
+            (
+                ":dump-scrollback",
+                "write the active tab's scrollback to spyc-scrollback.txt in the state dir",
             ),
             (
                 "^a t",
@@ -547,7 +565,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":start-held",
-                "start the tabs a copy of a session left unstarted (asks first)",
+                "start the tabs a restore left unstarted (asks first)",
             ),
             (
                 ":pane-info",
@@ -578,7 +596,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "[#]",
-                "several agents did; the status bar and the file's menu (.) say who",
+                "several agents did; click the mark, or look at the status bar or the menu (.), for who",
             ),
             (
                 "[ ]",
@@ -641,6 +659,26 @@ const SECTIONS: &[Section] = &[
                 "^d  Space d  :detach",
                 "detach: spyc runs on, spyc attach returns (Esc stops its wait)",
             ),
+            (
+                ":detach project [NAME]",
+                "move this project, or the open one named, to a session of its own",
+            ),
+            (
+                ":detach tab [N]",
+                "the same for the active tab, or tab N; its project stays",
+            ),
+            (
+                ":attach",
+                "list the other running sessions, with their projects",
+            ),
+            (
+                ":attach project NAME",
+                "bring session NAME's projects here, ending that session",
+            ),
+            (
+                ":attach tab NAME",
+                "bring session NAME's tabs into this project, ending that session",
+            ),
             (":upgrade", "move the session to the spyc installed since"),
             (
                 "q",
@@ -696,6 +734,17 @@ pub fn key_column() -> impl Iterator<Item = (&'static str, &'static str)> {
     SECTIONS
         .iter()
         .flat_map(|s| s.rows.iter().map(|(keys, _)| (s.title, *keys)))
+}
+
+/// Every row as one line of text, for the guard that this overlay names every
+/// `:` command (`app::command_table::tests`).
+#[cfg(test)]
+pub fn rows_as_text() -> Vec<String> {
+    SECTIONS
+        .iter()
+        .flat_map(|s| s.rows)
+        .map(|(keys, desc)| format!("{keys}  {desc}"))
+        .collect()
 }
 
 /// Floor for the key column: keeps the description stripe visually

@@ -4,7 +4,8 @@
 #   1. works out which versions the archive should hold (the policy in
 #      `scripts/prune-apt-repo.sh`),
 #   2. downloads each one's Linux tarballs from its GitHub Release,
-#   3. builds .deb packages via the Makefile (`make deb`),
+#   3. builds .deb packages via the Makefile (`make deb deb-targets`): `spyc`,
+#      and `spyc-targets`, the programs of the other targets for a remote host,
 #   4. regenerates the flat apt index (apt-ftparchive) and GPG-signs `Release`,
 #   5. deploys the whole archive to GitHub Pages as an ARTIFACT.
 #
@@ -212,18 +213,23 @@ jobs:
             # packages it, and fails for a release from 3.0.0 on whose
             # tarball has none, which fails this publish.
             for arch in x86_64 aarch64; do
-              rm -rf unpacked && mkdir unpacked
+              rm -rf unpacked "targets-$arch" && mkdir unpacked
               tar xzf tarballs/spyc-*-linux-${arch}.tar.gz -C unpacked
               for bin in spyc spyc-jar; do
                 if [ -f "unpacked/$bin" ]; then
                   mv "unpacked/$bin" "target/${arch}-unknown-linux-musl/release/$bin"
                 fi
               done
+              # The other targets' programs, which releases carry from 3.1.0
+              # on: `make deb-targets` fails for one of those without them.
+              if [ -d unpacked/lib/spyc/targets ]; then
+                mv unpacked/lib/spyc/targets "targets-$arch"
+              fi
             done
             rm -rf unpacked
-            make deb VERSION="$ver"
-            cp dist/spyc_*.deb aptrepo/
-            rm -f dist/spyc_*.deb
+            make deb deb-targets VERSION="$ver" TARGETS_AMD64=targets-x86_64 TARGETS_ARM64=targets-aarch64
+            cp dist/spyc*_*.deb aptrepo/
+            rm -f dist/spyc*_*.deb
           done < build-tags.txt
           ls -la aptrepo
 
@@ -310,7 +316,13 @@ jobs:
           # is explicit instead of riding on a suppressed `ls` error.
           debs=(spyc_*.deb)
           [ -e "${debs[0]}" ] || { echo "::error::no debs in the archive"; exit 1; }
-          echo "archive OK: ${#debs[@]} deb(s), index verifies"
+          size=$(du -sm . | cut -f1)
+          echo "archive OK: ${#debs[@]} spyc deb(s), $size MB, index verifies"
+          # GitHub Pages publishes no site over 1 GB, and stable releases are
+          # never pruned.
+          if [ "$size" -gt 800 ]; then
+            echo "::warning::the apt archive is $size MB of the 1 GB GitHub Pages allows"
+          fi
 
       - name: Upload the archive as the Pages artifact
         if: steps.ver.outputs.mode == 'publish'

@@ -122,7 +122,8 @@ then has no spyc tools, but its activity dots go on working. Other agents aren't
 These are the tools an agent has. You don't call them yourself: ask the agent, in your own
 words. The names and arguments are here for when you read what an agent did, or write
 instructions for one. Each tool acts on the project that the agent's tab belongs to. Only
-claims on files are shared by every open project.
+claims on files are shared by every open project. An agent in a tab on another host has
+only [a part of these tools](pane.md#spycs-tools-for-an-agent-on-a-host).
 
 When an agent changes what you see, spyc says so on the prompt row, such as
 `[mcp] navigated to …` with the folder. If you are in another project at the time, it is
@@ -157,8 +158,14 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
   from the output. A report lapses after a while unless the agent repeats it. But `blocked`
   stays until you answer, or a newer report replaces it.
 
-An agent can report its status, claim files and wait for others' claims only in the name of
-its own tab. A call that names another tab is refused. So is one for a tab that has closed,
+- **`post_to_board(text, [kind])`** posts one line of 300 characters at most for you to read
+  on the [agent board](projects.md#what-an-agent-says): what the agent is starting, a
+  `result`, or a `question`. It doesn't touch the dot and notifies nobody. Other agents
+  don't see it. A tab can post 10 times a minute. After that, the refusal says how long to
+  wait. spyc keeps the posts in memory only, so none is there after you quit or detach.
+
+An agent can report its status, post, claim files and wait for others' claims only in the
+name of its own tab. A call that names another tab is refused. So is one for a tab that has closed,
 one whose `pane` is no tab's number, or one from an agent with no tab. It never lands on the tab you are in. How reports, hooks and
 interrupts combine: [`docs/AGENT_ORCHESTRATION.md`](../AGENT_ORCHESTRATION.md).
 
@@ -170,13 +177,14 @@ claim**. It is advice: spyc never stops a merge itself.
 - **`register_scope(paths, intent, [pr], [note])`** adds a claim: the files or patterns the
   agent works on, and whether it is `editing` or `merging`. The list marks a claimed file
   `=`, or `#` for several agents. The status bar names the agent that claimed the file under
-  the cursor, and the file's menu goes to its tab ([how a claim is
+  the cursor, and the file's menu, or a click on the mark, goes to its tab ([how a claim is
   matched](../AGENT_ORCHESTRATION.md#inspecting-it)).
 - **`list_scopes`** lists the claims of every open project.
 - **`wait_for_scope_clear(paths, [timeout_ms])`** waits until no other agent has a `merging`
   claim that matches, so that merges go one after the other. A claim matches if it has the
   same text, or if one is a pattern that fits the other. So `src` doesn't cover `src/a.rs`,
-  but `src/**` does. It waits 5 minutes at most, or up to 10 if the agent asks.
+  but `src/**` does. It waits 5 minutes at most, or up to 10 if the agent asks. The
+  agent can call other tools meanwhile, and the wait ends if the agent cancels it.
 - **`release_scope(id)`** ends a claim.
 
 spyc saves the claims with the session, so `spyc -r` brings them back. A claim ends when its
@@ -268,6 +276,19 @@ they look in `PROJECT_HOME`, or else in the column's directory. They leave out w
   - with `base:"main"`, everything the branch changed since it left `main`, committed or not
     (`gm` and `:diff`)
 
+`paths` are files or folders, not patterns such as `*.rs`. Each is a whole path, or goes by
+`root`, or by the worktree's top if there is no `root`. A path that names nothing or is
+outside the repository is refused. So is one in a submodule or in another worktree inside this
+one, such as `.claude/worktrees/x`, and the refusal says which `root` to use.
+
+An empty diff means that there is no change it can show. It says nothing of:
+
+- ignored files
+- a new link to a folder, or what is behind a link
+- what a submodule hasn't committed
+- another worktree inside a folder you name
+- on a Mac, a name written in other capitals than Git has
+
 ### Work in another worktree
 
 `get_file_content`, `search_paths`, `search_content`, `git_status`, `git_log` and `git_diff`
@@ -277,7 +298,10 @@ absolute path as **`root`**, as `create_worktree` and `list_worktrees` return it
 directory is in no repository, they say so.
 
 A call with a value of the wrong type, such as `limit: "5"` or `open: "true"`, is refused, and
-the refusal names it.
+the refusal names it. So is a call whose `arguments` are a string or a list, and one with an
+argument that the tool doesn't have: the refusal lists those it has, the closest first. A
+whole number can be written `5` or `5.0`, and is 0 or more. `git_diff` and the scope tools take
+one path alone as a string too, but not a list written as text.
 
 ### Text that spyc didn't write
 
@@ -342,18 +366,27 @@ pulse so that you see it.
 say so. `:skill` then opens a page that names its directory and what you can do:
 
 - Move it away, then install spyc's.
-- Type `:skill update replace`. It replaces every such copy, for all three agents, and what
-  you wrote in those files is lost.
+- Type `:skill update replace claude`, or `codex` or `agy`. It puts spyc's skill in the place
+  of that agent's copy. `Tab` completes the name. Without a name it replaces your copy if you
+  have only one. If you have more, it does nothing and asks you whose.
+
+Your copy goes to the [graveyard](browsing.md#graveyard--soft-delete-recovery) first, the
+whole folder as it was, and `:graveyard` lists it. If it can't go there, it stays where it is.
 
 A yes to the question at the start replaces your edits only if the question warned you of
-them. Then it does so for every agent that has the skill. spyc never replaces or removes
-notes of yours in other files there.
+them. Then it does so for every agent that has the skill, and those copies go to the
+graveyard too. spyc never replaces or removes notes of yours in other files there.
+
+**If the `references` folder in your copy is a link**, as a dotfiles manager can make it, spyc
+replaces nothing and names the link. The graveyard would keep the link and not the files it
+leads to. Move the link away and try again. The whole `spyc` folder can be a link.
 
 | Command | What it does |
 |---|---|
 | `:skill` or `:skill status` | Shows the installed version, and whether it is behind, edited or not spyc's |
 | `:skill update` | Installs it now, or updates a copy you haven't edited, for all three agents. It also forgets that you said no |
-| `:skill update replace` | Does the same, and replaces the copies you wrote or edited |
+| `:skill update replace` | Does the same, and replaces the copy you wrote or edited, if there is only one |
+| `:skill update replace AGENT` | Replaces the copy you wrote or edited for that agent, and leaves the others |
 | `:skill remove` | Deletes spyc's files from the three directories above, without asking. A directory goes only once it is empty |
 | `:skill ask` | Forgets that you said no, so the next launch asks again |
 
@@ -457,8 +490,20 @@ what Claude shows, and `Esc` goes through once that has been quiet for two secon
 spyc learns the mode from its status line for Claude, so this works only with spyc's hooks
 installed ([Agent orchestration](../AGENT_ORCHESTRATION.md)). Without them, every `Esc` goes
 through. The mode reaches spyc a moment late, so an `Esc` right after `i` can still be held
-back. Just after `^d` or `:upgrade`, spyc doesn't know the mode until Claude next updates its
-status line, so every `Esc` goes through. To turn this off, set `claude_esc_guard = false`
+back.
+
+After `^d`, `:upgrade`, `:detach` or `:attach`, spyc still knows the mode of a Claude that ran
+on. After a crash, or in a Claude that you start again, it doesn't, and every `Esc` goes through
+until Claude next updates its status line. The same goes for a Claude that you started from a
+shell.
+
+If Claude's turn ends in the moment when one spyc takes over from another, spyc learns of it
+from Claude's session file, which it reads while the [agent strip](../config/agent-hud.md) is
+shown. With the strip off, it can hold `Esc` back in a Claude that has finished, until Claude
+next reports or you press `Shift-Esc` or `^a Esc` once.
+
+If you don't use `/vim`, spyc never holds `Esc` back. To turn this off with `/vim` on, set
+[`claude_esc_guard = false`](../../CONFIGURATION.md#claudes-vim-mode--pane-claude_esc_guard)
 under `[pane]`.
 
 ## Agent image gallery — what you actually pasted

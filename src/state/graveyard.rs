@@ -39,7 +39,9 @@
 #[cfg(not(target_os = "macos"))]
 mod home_trash;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -318,15 +320,28 @@ impl Graveyard {
 
     /// Push `entry` into the system trash by unpacking the tarball
     /// and handing each top-level path to
-    /// [`trash_all`]. This is what the cascade calls per entry,
+    /// [`crate::fs::trash`]. This is what the cascade calls per entry,
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
     /// On success, the spyc artifacts are removed. On failure, the
-    /// entry stays put so the user can retry.
-    pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<()> {
+    /// entry stays put so the user can retry. One that is on its way
+    /// is not sent beside itself.
+    pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<Purge> {
+        let Some(_on_its_way) = OnItsWay::begin(entry) else {
+            return Ok(Purge::Underway);
+        };
+        if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(Purge::Gone);
+        }
         Self::unpack_to_trash(entry)?;
         Self::delete_entry(entry);
-        Ok(())
+        let listed = graveyard_dir().map(|dir| dir.join(format!("{}.json", entry.id)));
+        if listed.is_some_and(|at| crate::state::private::look(&at).is_ok()) {
+            return Err(std::io::Error::other(
+                "it is in the system trash, but can't be removed from the graveyard",
+            ));
+        }
+        Ok(Purge::Moved)
     }
 
     /// On the home trash's own disk ([`home_trash`]).
@@ -335,9 +350,7 @@ impl Graveyard {
         let stored = Self::stored(entry)?;
         let beside = home_trash::beside(&stored)?;
         let tarball = zstd::stream::read::Decoder::new(stored)?;
-        crate::fs::ops::unpack_for(tarball, &entry.filename, &beside, |paths| {
-            trash_all(paths).map_err(|e| std::io::Error::other(format!("trash: {e}")))
-        })
+        crate::fs::ops::unpack_for(tarball, &entry.filename, &beside, to_trash)
     }
 
     /// In a temporary directory.
@@ -345,16 +358,13 @@ impl Graveyard {
     fn unpack_to_trash(entry: &Entry) -> std::io::Result<()> {
         let temp = crate::state::private::temp_dir("spyc-trash-")?;
         Self::restore(entry, temp.path())?;
-        // Hand each top-level path to the system trash. Usually
-        // there's just one (the basename we tarred).
-        let mut to_trash: Vec<PathBuf> = Vec::new();
-        for entry_dir in std::fs::read_dir(temp.path())?.flatten() {
-            to_trash.push(entry_dir.path());
-        }
-        if let Err(e) = trash_all(&to_trash) {
-            return Err(std::io::Error::other(format!("trash: {e}")));
-        }
-        Ok(())
+        // Usually one, by the name we tarred. One that can't be listed is an error, since
+        // the entry and the temporary directory go next.
+        let held = std::fs::read_dir(temp.path())?.map(|held| held.map(|held| held.path()));
+        to_trash(&held.collect::<std::io::Result<Vec<_>>>()?).inspect_err(|_| {
+            // Its drop can't empty a folder that is closed to writing.
+            let _ = crate::fs::ops::remove_unpacked(temp.path());
+        })
     }
 
     /// FIFO cascade: while total bytes > `cap`, send the oldest
@@ -387,13 +397,14 @@ impl Graveyard {
                 break;
             }
             match Self::cascade_entry_to_trash(&entry) {
-                Ok(()) => {
+                Ok(purge) => {
                     // Only a *successful* eviction frees bytes. A failed one
                     // leaves us over cap, so we move on to the next-oldest
                     // rather than stopping — matching the previous behaviour,
-                    // which re-read the unchanged total and kept going.
+                    // which re-read the unchanged total and kept going. What
+                    // the user purges meanwhile counts as freed, not as ours.
                     total = total.saturating_sub(entry.compressed_size);
-                    trashed += 1;
+                    trashed += usize::from(purge == Purge::Moved);
                 }
                 Err(_) => errors += 1,
             }
@@ -402,54 +413,58 @@ impl Graveyard {
     }
 }
 
-/// Hand `paths` to the system trash.
-///
-/// On macOS the `trash` crate defaults to driving Finder over AppleScript, which
-/// requires the host terminal to hold Automation permission for Finder. A TUI has
-/// no way to raise that grant dialog, so a denial reaches the user as a bare
-/// `-1743` and the graveyard becomes impossible to empty. `NSFileManager`'s
-/// `trashItemAtURL` needs no such permission, so a Finder failure retries there.
-///
-/// Finder stays the FIRST attempt because it is the only method that records the
-/// "Put Back" origin, and the retry is sticky for the rest of the process: a
-/// cascade evicting hundreds of entries must not pay an `osascript` round-trip
-/// each time to relearn the same denial.
-#[cfg(target_os = "macos")]
-fn trash_all(paths: &[PathBuf]) -> Result<(), trash::Error> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+/// What came of a purge that didn't fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purge {
+    /// The entry is in the system trash.
+    Moved,
+    /// Another purge in this spyc has it, and hasn't ended.
+    Underway,
+    /// It had left the graveyard.
+    Gone,
+}
 
-    static USE_FILE_MANAGER: AtomicBool = AtomicBool::new(false);
+/// The tarballs whose purge goes on in this spyc: `dd`, `Z` and the trim at the start
+/// each have a thread of their own, and one may wait on Finder for long.
+static ON_THEIR_WAY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-    fn with_method(method: DeleteMethod, paths: &[PathBuf]) -> Result<(), trash::Error> {
-        let mut ctx = trash::TrashContext::default();
-        ctx.set_delete_method(method);
-        ctx.delete_all(paths)
-    }
+/// An entry's place in [`ON_THEIR_WAY`], until this drops.
+struct OnItsWay(PathBuf);
 
-    if USE_FILE_MANAGER.load(Ordering::Relaxed) {
-        return with_method(DeleteMethod::NsFileManager, paths);
-    }
-    let Err(finder_err) = with_method(DeleteMethod::Finder, paths) else {
-        return Ok(());
-    };
-    // `delete_using_finder` builds ONE osascript for the whole batch, so a
-    // failure trashed nothing and every path is still there to retry.
-    match with_method(DeleteMethod::NsFileManager, paths) {
-        Ok(()) => {
-            USE_FILE_MANAGER.store(true, Ordering::Relaxed);
-            Ok(())
+impl OnItsWay {
+    /// None when another has it.
+    fn begin(entry: &Entry) -> Option<Self> {
+        let tarball = graveyard_dir()
+            .unwrap_or_default()
+            .join(format!("{}.tar.zst", entry.id));
+        // None is made when refused: its drop would take the other's place.
+        if !on_their_way().insert(tarball.clone()) {
+            return None;
         }
-        // Report Finder's error, not the fallback's: the first one names the
-        // cause, the second is a consequence of retrying after it.
-        Err(_) => Err(finder_err),
+        Some(Self(tarball))
     }
 }
 
-/// Hand `paths` to the system trash. Everywhere but macOS there is one method.
-#[cfg(not(target_os = "macos"))]
-fn trash_all(paths: &[PathBuf]) -> Result<(), trash::Error> {
-    trash::delete_all(paths)
+/// `entry` as one whose purge goes on, until what this gives drops.
+#[cfg(test)]
+pub fn on_its_way(entry: &Entry) -> impl Drop + use<> {
+    OnItsWay::begin(entry).expect("no other purge has it")
+}
+
+impl Drop for OnItsWay {
+    fn drop(&mut self) {
+        on_their_way().remove(&self.0);
+    }
+}
+
+fn on_their_way() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    ON_THEIR_WAY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Hand `paths` to the system trash.
+fn to_trash(paths: &[PathBuf]) -> std::io::Result<()> {
+    let why = |e| std::io::Error::other(format!("trash: {e}"));
+    crate::fs::trash::to_trash(paths).map_err(why)
 }
 
 fn graveyard_dir() -> Option<PathBuf> {
@@ -1034,31 +1049,162 @@ mod tests {
         });
     }
 
-    // ── the system-trash seam ─────────────────────────────────────
+    // ── the system trash ──────────────────────────────────────────
 
-    /// Live check that [`trash_all`] can actually empty the graveyard on this
-    /// machine. Ignored by default: it puts a real file in the real Trash, which
-    /// no CI run and no `make check` should do as a side effect.
-    ///
-    /// Run it after touching the trash seam, on a mac where Automation access to
-    /// Finder is DENIED — that denial is the whole reason the fallback exists, and
-    /// it is invisible to a machine that has granted it:
-    ///
-    /// ```sh
-    /// cargo test --lib trash_all_reaches_the_system_trash -- --ignored --nocapture
-    /// ```
+    /// As with a second `dd` while Finder thinks about the first, and one after it. No
+    /// trash is reached: this spyc would try the archive, which can't be read.
     #[test]
-    #[ignore = "moves a real file to the real system Trash"]
-    fn trash_all_reaches_the_system_trash() {
-        let dir = tempfile::tempdir().unwrap();
-        let victim = dir.path().join("spyc-trash-seam-check.txt");
-        std::fs::write(&victim, b"spyc trash seam check").unwrap();
+    fn an_entry_on_its_way_to_the_trash_is_not_sent_again() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            plant_undeletable_entries(1, 10);
+            let entry = Graveyard::load().entries.remove(0);
+            let purge = || Graveyard::cascade_entry_to_trash(&entry);
+            let first = OnItsWay::begin(&entry).unwrap();
+            assert_eq!(purge().unwrap(), Purge::Underway);
+            assert_eq!(Graveyard::cascade_until_under(0), (0, 0), "the trim");
+            assert_eq!(purge().unwrap(), Purge::Underway, "it is the first's still");
+            drop(first);
+            assert!(purge().is_err(), "premise: it is tried");
+            assert!(purge().is_err(), "one that failed may be tried again");
+            Graveyard::delete_entry(&entry);
+            assert_eq!(purge().unwrap(), Purge::Gone);
+        });
+    }
 
-        super::trash_all(std::slice::from_ref(&victim)).expect("the file reached the trash");
-        assert!(
-            !victim.exists(),
-            "trash_all returned Ok but left the file behind"
-        );
+    /// In a trash of the test's own. Linux has `harness_tests::purge_trash`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_purged_entry_is_in_the_trash_or_in_the_graveyard() {
+        let root = fresh_root();
+        let trash = root.path().join("Trash");
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let folder = root.path().join("folder");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("a.txt"), "alpha").unwrap();
+            let entry = Graveyard::write_entry(&folder).unwrap();
+            let purge = || Graveyard::cascade_entry_to_trash(&entry);
+
+            // A file is where the trash would be made.
+            std::fs::write(&trash, "").unwrap();
+            let refused = crate::fs::trash::stand_in::with(&trash, purge);
+            let why = refused.unwrap_err().to_string();
+            assert!(why.starts_with("trash: "), "{why}");
+            assert_eq!(Graveyard::load().entries.len(), 1);
+
+            std::fs::remove_file(&trash).unwrap();
+            crate::fs::trash::stand_in::with(&trash, purge).unwrap();
+            let there = std::fs::read_to_string(trash.join("files/folder/a.txt"));
+            assert_eq!(there.unwrap(), "alpha");
+            assert_eq!(Graveyard::load().entries.len(), 0);
+        });
+    }
+
+    /// A folder in it is closed, which keeps its owner from removing what it holds.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_purge_the_trash_refuses_leaves_no_copy_behind() {
+        let root = fresh_root();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let name = root.path().file_name().unwrap().to_str().unwrap();
+            let folder = root.path().join(name);
+            std::fs::create_dir_all(folder.join("closed")).unwrap();
+            std::fs::write(folder.join("closed/a.txt"), "alpha").unwrap();
+            set_mode(&folder.join("closed"), 0o555);
+            let entry = Graveyard::write_entry(&folder).unwrap();
+            set_mode(&folder.join("closed"), 0o755);
+            // This test has no trash.
+            assert!(Graveyard::cascade_entry_to_trash(&entry).is_err());
+            let temporary = std::fs::read_dir(std::env::temp_dir()).unwrap();
+            let left: Vec<PathBuf> = temporary
+                .map(|made| made.unwrap().path())
+                .filter(|made| made != root.path() && made.join(name).exists())
+                .collect();
+            for made in &left {
+                set_mode(&made.join(name).join("closed"), 0o755);
+                std::fs::remove_dir_all(made).unwrap();
+            }
+            assert_eq!(left, [] as [PathBuf; 0]);
+        });
+    }
+
+    /// Its row stays, and the next `dd` puts another in the trash.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_purged_entry_that_cannot_leave_the_graveyard_is_said_to_stay() {
+        let root = fresh_root();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let file = root.path().join("a.txt");
+            std::fs::write(&file, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&file).unwrap();
+            let dir = graveyard_dir().unwrap();
+            set_mode(&dir, 0o500);
+            let purge = || Graveyard::cascade_entry_to_trash(&entry);
+            let purged = crate::fs::trash::stand_in::with(&root.path().join("Trash"), purge);
+            let left = Graveyard::load().entries.len();
+            set_mode(&dir, 0o700);
+            assert_eq!(left, 1, "premise: it can't be removed");
+            let why = purged.unwrap_err().to_string();
+            assert!(why.contains("is in the system trash"), "{why}");
+        });
+    }
+
+    /// Wherever its archive ends: the last few bytes end the archive and hold no file, so
+    /// without them the entry may go, whole.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_purged_entry_whose_archive_is_cut_short_goes_whole_or_stays() {
+        let root = fresh_root();
+        let trash = root.path().join("Trash");
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let folder = root.path().join("folder");
+            std::fs::create_dir(&folder).unwrap();
+            // Noise, as what packs small is read whole or not at all.
+            let mut noise = 1u32;
+            let mut byte = || {
+                noise ^= noise << 13;
+                noise ^= noise >> 17;
+                noise ^= noise << 5;
+                noise as u8
+            };
+            for name in ["a", "b", "c"] {
+                let bytes: Vec<u8> = (0..200_000).map(|_| byte()).collect();
+                std::fs::write(folder.join(name), bytes).unwrap();
+            }
+            let purged = |cut: &dyn Fn(usize) -> usize| {
+                let entry = Graveyard::write_entry(&folder).unwrap();
+                let named = format!("{}.tar.zst", entry.id);
+                let archive = graveyard_dir().unwrap().join(named);
+                let whole = std::fs::read(&archive).unwrap();
+                let end = cut(whole.len());
+                std::fs::write(&archive, &whole[..end]).unwrap();
+                let purge = || Graveyard::cascade_entry_to_trash(&entry);
+                let went = crate::fs::trash::stand_in::with(&trash, purge).is_ok();
+                if went {
+                    for name in ["a", "b", "c"] {
+                        let there = std::fs::read(trash.join("files/folder").join(name));
+                        let was = std::fs::read(folder.join(name)).unwrap();
+                        assert!(
+                            there.is_ok_and(|there| there == was),
+                            "{name}, cut at {end}"
+                        );
+                    }
+                    std::fs::remove_dir_all(&trash).unwrap();
+                }
+                assert!(!trash.exists(), "a part went, cut at {end}");
+                let left = Graveyard::load().entries.len();
+                assert_eq!(left, usize::from(!went), "cut at {end}");
+                Graveyard::delete_entry(&entry);
+                went
+            };
+            for part in 0..60 {
+                assert!(!purged(&|len| len * part / 60), "{part} of 60 parts");
+            }
+            for less in 1..60 {
+                purged(&|len| len - less);
+            }
+            assert!(purged(&|len| len), "nothing is cut");
+        });
     }
 
     // ── cascade cost ──────────────────────────────────────────────
@@ -1071,7 +1217,7 @@ mod tests {
     /// Plant `n` entries whose metadata claims `bytes_each` compressed bytes.
     ///
     /// The tarball is deliberately **invalid** so `cascade_entry_to_trash`
-    /// fails at its `restore` step, which happens *before* `trash::delete_all`.
+    /// fails at its `restore` step, which happens *before* the trash.
     /// That keeps this test off the developer's real system trash while still
     /// driving the full cascade loop: nothing is deleted, so the running total
     /// never drops and every entry is visited.

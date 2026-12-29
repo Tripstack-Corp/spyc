@@ -2,7 +2,8 @@
 //! spyc shows and an ssh alias it hands to `ssh` as given; spyc reads no ssh
 //! configuration or key of its own. Only the user's own config files may name
 //! one: a project's `.spycrc.toml` would otherwise send spyc's build to a
-//! host the repository chose.
+//! host the repository chose, or choose which files here an agent there reads
+//! (its `map`, [`super::remote_map`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -10,19 +11,35 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::load::Trust;
+use super::remote_map::PathMap;
 
 /// The `[remote]` section, merged.
 #[derive(Debug, Clone, Default)]
 pub struct RemoteConfig {
     /// `[remote.hosts]`: a host's name, then its ssh alias.
     pub hosts: BTreeMap<String, String>,
+    /// `[remote.hosts.<name>] map`: which directories there are which here.
+    pub maps: BTreeMap<String, PathMap>,
 }
 
 /// On-disk shape of `[remote]`.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct FileRemote {
     #[serde(default)]
-    hosts: BTreeMap<String, String>,
+    hosts: BTreeMap<String, FileHost>,
+}
+
+/// One entry of `[remote.hosts]`: an ssh alias, or a table with the alias (the
+/// host's name when it gives none) and the path map.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum FileHost {
+    Alias(String),
+    Table {
+        alias: Option<String>,
+        #[serde(default)]
+        map: BTreeMap<String, String>,
+    },
 }
 
 impl RemoteConfig {
@@ -45,9 +62,19 @@ impl RemoteConfig {
             ));
             return;
         }
-        for (name, alias) in file.hosts {
+        for (name, host) in file.hosts {
+            let (alias, map) = match host {
+                FileHost::Alias(alias) => (alias, BTreeMap::new()),
+                FileHost::Table { alias, map } => (alias.unwrap_or_else(|| name.clone()), map),
+            };
             match usable(&name, &alias) {
                 Ok(()) => {
+                    let (map, unusable) = PathMap::read(map);
+                    warnings.extend(unusable.into_iter().map(|why| {
+                        format!("{}: [remote.hosts.{name}] map: {why}", source.display())
+                    }));
+                    // The file that names a host last says all of it.
+                    self.maps.insert(name.clone(), map);
                     self.hosts.insert(name, alias);
                 }
                 Err(why) => warnings.push(format!(
@@ -83,7 +110,7 @@ mod tests {
         let file = FileRemote {
             hosts: hosts
                 .iter()
-                .map(|(n, a)| ((*n).to_string(), (*a).to_string()))
+                .map(|(n, a)| ((*n).to_string(), FileHost::Alias((*a).to_string())))
                 .collect(),
         };
         cfg.merge(file, Path::new("rc.toml"), trust, &mut warnings);
@@ -116,5 +143,53 @@ mod tests {
             warnings[0].contains("[remote.hosts] ignored"),
             "{warnings:?}"
         );
+    }
+
+    fn read(trust: Trust, text: &str) -> (RemoteConfig, Vec<String>) {
+        let mut cfg = RemoteConfig::default();
+        let mut warnings = Vec::new();
+        let file: FileRemote = toml::from_str(text).unwrap();
+        cfg.merge(file, Path::new("rc.toml"), trust, &mut warnings);
+        (cfg, warnings)
+    }
+
+    /// A host given as a table has its map, beside one given as an alias; a
+    /// pair that isn't two absolute directories is left out by name.
+    #[test]
+    fn a_hosts_table_gives_its_alias_and_its_map() {
+        let (cfg, warnings) = read(
+            Trust::Trusted,
+            r#"
+            [hosts]
+            plain = "plainbox"
+            [hosts.build]
+            alias = "buildbox"
+            map = { "/home/me/src" = "/Users/me/src", "here" = "/x" }
+            [hosts.gpu]
+            "#,
+        );
+        let alias = |name: &str| cfg.hosts.get(name).map(String::as_str);
+        assert_eq!(alias("plain"), Some("plainbox"));
+        assert_eq!(alias("build"), Some("buildbox"));
+        assert_eq!(alias("gpu"), Some("gpu"), "its name is its alias");
+        assert_eq!(
+            cfg.maps["build"].to_local("/home/me/src/a"),
+            Some("/Users/me/src/a".into())
+        );
+        assert!(cfg.maps["plain"].is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("\"here\""), "{warnings:?}");
+    }
+
+    /// A project's file maps no host's paths: it would choose which of the
+    /// user's files an agent elsewhere reads.
+    #[test]
+    fn a_projects_file_maps_no_paths() {
+        let (cfg, warnings) = read(
+            Trust::Project,
+            "[hosts.build]\nalias = \"b\"\nmap = { \"/srv\" = \"/Users/me\" }\n",
+        );
+        assert!(cfg.maps.is_empty() && cfg.hosts.is_empty());
+        assert!(warnings[0].contains("ignored"), "{warnings:?}");
     }
 }

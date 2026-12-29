@@ -7,9 +7,11 @@ use super::{Env, Part, install, remove, status};
 use crate::state::sessions::AgentKind;
 
 /// A stand-in for the `claude` CLI: logs each call's arguments and keeps
-/// `.claude.json` the way `claude mcp add-json` / `remove` would.
+/// `.claude.json` the way `claude mcp add-json` / `remove` would. A
+/// `CLAUDE_CONFIG_DIR` outside its sandbox is the test run's own, not spyc's.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 echo "$*" >> "$HOME/claude-calls"
+case "$CLAUDE_CONFIG_DIR" in "${0%/bin/claude}"/*) ;; *) CLAUDE_CONFIG_DIR= ;; esac
 file="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
 case "$2" in
   add-json) printf '{"mcpServers":{"%s":%s}}\n' "$5" "$6" > "$file" ;;

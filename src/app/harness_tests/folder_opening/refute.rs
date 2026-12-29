@@ -239,7 +239,7 @@ fn sweep_narrow_right() {
 fn sweep_over_a_pane() {
     sweep(|on| {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.state.active_project_mut().pane.zoom = ZoomTarget::None;
     });

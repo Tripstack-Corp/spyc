@@ -31,7 +31,7 @@ const FUNCTION: Rule = Rule {
     advice: "Extract a cohesive helper",
     pins: &[
         ("src/app/actions.rs::App::apply_inner", 260),
-        ("src/app/bootstrap.rs::App::new", 135),
+        ("src/app/bootstrap.rs::App::new", 131),
         ("src/app/effect/executor.rs::App::run_effects", 118),
         ("src/app/file_ops.rs::run_file_op", 130),
         (
@@ -46,7 +46,7 @@ const FUNCTION: Rule = Rule {
         ("src/app/prompt.rs::App::dispatch_prompt", 120),
         ("src/app/render/overlays.rs::App::render_image_gallery", 129),
         ("src/app/state/apply.rs::AppState::apply", 298),
-        ("src/app/state/dispatch.rs::AppState::dispatch_command", 174),
+        ("src/app/state/dispatch.rs::AppState::dispatch_command", 172),
         ("src/git/diff_model/build.rs::build_index_change_file", 114),
         ("src/git/diff_model/build.rs::build_tree_change_file", 120),
         ("src/keymap/action.rs::Action::canonical_name", 119),
@@ -54,7 +54,7 @@ const FUNCTION: Rule = Rule {
         ("src/keymap/action/names.rs::action_from_name", 103),
         ("src/keymap/resolver/mod.rs::Resolver::feed", 386),
         ("src/lua/api.rs::install", 170),
-        ("src/mcp/protocol.rs::handle_tools_call", 267),
+        ("src/mcp/protocol.rs::handle_tools_call", 222),
         ("src/ui/markdown/renderer.rs::Renderer::start_tag", 135),
     ],
 };

@@ -83,7 +83,8 @@ These are the names. Use them in code and when writing.
     touches a name, which may start with either character, and Git's pair, a
     pick and a take all show beside it. A folder that holds a claimed file
     has the mark too, `#` if several agents claimed files in it, so a claim
-    can be followed down.
+    can be followed down. The mark is a target of its own: a click on it opens
+    who claimed the row, and the name beside it does what it does.
   - A claim never moves the list. Whether it has the cell is settled only as
     the user changes what is shown: another folder, project, filter, sort or
     size, or a page turned. It has it then if a row is marked, or if the
@@ -159,8 +160,10 @@ rather than create a new modal type.
   agent, is a flash that names the chord (`^a R`), never a question: a
   letter meant for the agent would answer it.
 - **Confirm** — typed-letter inline confirmation embedded in the
-  prompt (`y`/`n`). Used by destructive operations (`R` remove,
-  worktree delete) and interrupt-on-quit. Do not introduce a
+  prompt (`y`/`n`). Used by destructive operations (`R` remove, a copy
+  or a move that would replace files, worktree delete) and
+  interrupt-on-quit. One question covers the whole operation, before it
+  writes anything: where, then the one file or how many. Do not introduce a
   separate dialog box — extend confirm. A confirm that comes up
   unasked, while the user may be typing, and ends programs (the jars
   no spyc owns) takes `Y`, shift-y, which no word typed by accident
@@ -206,6 +209,18 @@ rather than create a new modal type.
   its targets instead, and its title shows the filter. A click outside
   dismisses it and does nothing else; nothing beneath the popup hears a
   click on it.
+- **Menu head** — what a menu says of its object above the rows: who claimed
+  an entry, under `Claimed by:` or `Claimed inside by:`. A line for each
+  agent has the key that goes to its tab, its name and, dim, the rest. A rule
+  parts them from the rows. The heading and the rule can't be chosen, and no
+  line wraps: a name is cut first, with `…`, then the ages go, then the
+  intents. The head never takes a row off a short screen: its lines shrink to
+  one, `Claimed by: ^a 1 claude and 2 more`, and where that has no room the
+  box's top border has it, `a.rs · claimed: ^a 1 claude +2`: `? all keys` gives
+  way to it, then the agent's name, its key and last the file's name, never the
+  count.
+  The pop-up of a click on a claim mark is a menu of these lines alone, so it
+  has `j` and `k` for `↓` and `↑`.
 - **Menu hint** — once a row fires by a click or `Enter`, the prompt row
   names its key (`^a n  next pane tab`), in front of the action's own
   message when it has one; a row that opens the `:` line names nothing, as

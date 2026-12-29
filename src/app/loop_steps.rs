@@ -193,6 +193,7 @@ impl App {
                         title,
                         entries: entries.into_iter().map(HintEntry::Chord).collect(),
                         rows,
+                        head: Vec::new(),
                         prefix: self.state.resolver.prefix_keys().unwrap_or(""),
                         menu: None,
                     });

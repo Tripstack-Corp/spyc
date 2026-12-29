@@ -380,6 +380,9 @@ pub(super) fn clear_blocked_for_input(
 ) {
     let leaves_insert = super::esc_guard::follow_prompt(info, input);
     if !input.settles_prompt() {
+        if input.may_answer() {
+            info.questions.typed();
+        }
         return;
     }
     // The user has seen the tab and answered it: the program's blocked, done
@@ -410,7 +413,19 @@ pub(super) fn clear_blocked_for_input(
     }
     let blocked = |status| status == crate::pane::AgentActivity::Blocked;
     if !question_waiting && reported(info, crate::pane::AgentActivity::Blocked) {
-        info.reported = None;
+        // Only Claude Code's hooks tell its questions apart.
+        if info.agent().kind() == crate::state::sessions::AgentKind::Claude {
+            let ends_a_turn = info.questions.settle_front(input.interrupts_agent());
+            let works = |r: &mut crate::pane::ReportedStatus| {
+                r.status == crate::pane::AgentActivity::Working
+            };
+            if ends_a_turn {
+                info.behind.take_if(works);
+            }
+        } else {
+            info.questions.settle();
+        }
+        info.after_a_question();
         // Retire the same ordinary latch in the correlation model. Otherwise a
         // later question completion would inherit an already answered approval.
         if let Some(recovery) = recovery {
@@ -504,6 +519,25 @@ impl PaneInput {
                 _ => false,
             },
             Self::Bytes(bytes) => matches!(bytes.as_slice(), b"\x1b" | b"\x03"),
+            _ => false,
+        }
+    }
+
+    /// Whether this input, which settles nothing by itself, may have answered a
+    /// question: a digit or a letter, `Shift-Tab`, which allows edits, or a
+    /// paste. An arrow, a page key or a `^` chord only moves, and the mouse and
+    /// focus reports come as bytes.
+    const fn may_answer(&self) -> bool {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        match self {
+            Self::Key(key) => match key.code {
+                KeyCode::Char(_) => !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL.union(KeyModifiers::ALT)),
+                KeyCode::BackTab => true,
+                _ => false,
+            },
+            Self::Paste { .. } => true,
             _ => false,
         }
     }
@@ -776,6 +810,7 @@ pub mod matchers {
                 FileOp::PipeContent { .. } => true,
                 FileOp::Copy { .. }
                 | FileOp::CopyOut(_)
+                | FileOp::Allowed(_)
                 | FileOp::Move { .. }
                 | FileOp::RenameEach { .. }
                 | FileOp::GitRestore { .. }

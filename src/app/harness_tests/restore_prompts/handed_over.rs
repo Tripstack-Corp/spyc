@@ -57,12 +57,13 @@ fn an_ended_agents_tab_comes_back_ended_from_a_handover_alone() {
     use SavedProgramState::{Ended, Running, ToldToEnd};
     for state in [Ended, Running, ToldToEnd] {
         for handover in [true, false] {
-            let tmp = tempfile::tempdir().unwrap();
+            let tmp = short_dir();
             crate::state::with_state_root(&tmp.path().join("state"), || {
                 let dir = std::fs::canonicalize(tmp.path()).unwrap();
                 let saved = ended_claude(&dir, state);
-                let mut app = App::test_app(dir);
+                let mut app = App::test_app_in_jars(dir, &tmp);
                 app.restore_session(&saved_by(std::slice::from_ref(&saved), handover));
+                app.land_starting_tabs();
                 if !handover {
                     assert!(!unstarted(&mut app, 0), "{state:?}: a quit's tab starts");
                     return;
@@ -78,6 +79,7 @@ fn an_ended_agents_tab_comes_back_ended_from_a_handover_alone() {
                 assert_eq!(again.command, saved.command);
 
                 app.restart_tab_now(0);
+                app.land_starting_tabs();
                 assert!(!unstarted(&mut app, 0), "{state:?}: ^a R starts it");
                 let info = tabs(&mut app).active_info();
                 assert!(!info.came_back_ended);

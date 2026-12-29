@@ -39,6 +39,9 @@ pub struct Worktree {
     /// it holds a feature branch. False for a bare repo's entry: it has no
     /// working tree at all, and its row already reads `(bare)`.
     pub primary: bool,
+    /// Its own git directory, where its `HEAD` and index are: the repository's
+    /// for the main worktree, `<common_dir>/worktrees/<name>` for a linked one.
+    pub git_dir: PathBuf,
 }
 
 /// Short-7 commit prefix for a repo's HEAD, or empty if HEAD can't resolve
@@ -58,18 +61,63 @@ fn head_branch_label(repo: &gix::Repository) -> String {
     }
 }
 
+/// What `HEAD`'s file names in a repository whose refs are in reftable, where
+/// the real `HEAD` is: a branch that can't be.
+const REFTABLE_HEAD: &str = "refs/heads/.invalid";
+
+/// How many branches, each pointing at the next, git follows from `HEAD`.
+const MOST_POINTERS: usize = 5;
+
+/// The commit and branch of the linked worktree whose git directory is
+/// `git_dir`, as [`head_short`] and [`head_branch_label`] give them, read from
+/// that directory and `repo`, any checkout of the repository. `None` for a
+/// `HEAD` on neither a branch nor a commit, or on [`REFTABLE_HEAD`].
+///
+/// It looks at nothing in the worktree's folder, which may be on a disk that
+/// doesn't answer. Opening the worktree does: gix asks who owns it.
+fn linked_head(repo: &gix::Repository, git_dir: &Path) -> Option<(String, String)> {
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim_end();
+    if let Ok(id) = gix::ObjectId::from_hex(head.as_bytes()) {
+        let short = id.to_hex_with_len(7).to_string();
+        return Some((short, "(detached)".to_string()));
+    }
+    let name = head.strip_prefix("ref:")?.trim_start();
+    if name == REFTABLE_HEAD {
+        return None;
+    }
+    let mut name = name.to_owned();
+    // A branch may point at another, which is then the one checked out.
+    for _ in 0..=MOST_POINTERS {
+        let branch = name.strip_prefix("refs/heads/")?;
+        let found = repo.find_reference(name.as_str()).ok();
+        let points_at = found.as_ref().and_then(|found| {
+            let target = found.target();
+            target.try_name().map(|name| name.as_bstr().to_string())
+        });
+        if let Some(points_at) = points_at {
+            name = points_at;
+            continue;
+        }
+        let commit = found.and_then(|branch| branch.into_fully_peeled_id().ok());
+        let short = commit.map_or_default(|id| id.to_hex_with_len(7).to_string());
+        return Some((short, branch.to_string()));
+    }
+    None
+}
+
+/// The commit and branch of the linked worktree `proxy` is of, through its own
+/// view, which resolves them even if the checkout was moved away.
+fn opened_head(proxy: gix::worktree::Proxy<'_>) -> Option<(String, String)> {
+    let own = proxy.into_repo_with_possibly_inaccessible_worktree().ok()?;
+    Some((head_short(&own), head_branch_label(&own)))
+}
+
 /// Whether `dir` is inside a repository [`list`] and [`add`] can open: the
 /// upward `gix::discover` both make, so a `.git` gix can't open as a repo
 /// doesn't count.
 pub fn in_repo(dir: &Path) -> bool {
     gix::discover(dir).is_ok()
-}
-
-/// The top of the worktree `dir` is in, or the git directory of a bare
-/// repository; `None` in no repository.
-pub fn top_of(dir: &Path) -> Option<PathBuf> {
-    let repo = gix::discover(dir).ok()?;
-    Some(repo.workdir().unwrap_or_else(|| repo.git_dir()).into())
 }
 
 /// The main checkout of the repository whose shared git directory is
@@ -97,7 +145,19 @@ pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
 /// `gix::open` (strict — repo must be *at* `dir`): callers pass the user's
 /// listing dir, so browsing `repo/src/` must still resolve the repo, matching
 /// the upward discovery the prior `git worktree list` subprocess inherited.
+///
+/// No linked worktree's folder is looked at, but for one whose `HEAD`
+/// [`linked_head`] can't tell.
 pub fn list(dir: &Path) -> Option<Vec<Worktree>> {
+    list_opening(dir, &opened_head)
+}
+
+/// [`list`], reading through `opened` the commit and branch of a worktree that
+/// [`linked_head`] can't tell.
+fn list_opening(
+    dir: &Path,
+    opened: &dyn Fn(gix::worktree::Proxy<'_>) -> Option<(String, String)>,
+) -> Option<Vec<Worktree>> {
     let repo = gix::discover(dir).ok()?;
     let mut worktrees = Vec::new();
 
@@ -114,14 +174,16 @@ pub fn list(dir: &Path) -> Option<Vec<Worktree>> {
             head: head_short(&main),
             branch: head_branch_label(&main),
             primary: true,
+            git_dir: common_dir,
         }),
         // Bare repo: no main working tree, but git still lists the bare
         // entry first. Keep the "(bare)" label the callers expect.
         None => worktrees.push(Worktree {
-            path: common_dir,
+            path: common_dir.clone(),
             head: head_short(&repo),
             branch: "(bare)".to_string(),
             primary: false,
+            git_dir: common_dir,
         }),
     }
 
@@ -129,18 +191,16 @@ pub fn list(dir: &Path) -> Option<Vec<Worktree>> {
         let path = proxy
             .base()
             .unwrap_or_else(|_| proxy.git_dir().to_path_buf());
-        // Open the linked worktree's own repo view for its HEAD/branch.
-        // `into_repo_with_possibly_inaccessible_worktree` still resolves
-        // HEAD/branch even if the checkout dir was moved away.
-        let (head, branch) = match proxy.into_repo_with_possibly_inaccessible_worktree() {
-            Ok(wt_repo) => (head_short(&wt_repo), head_branch_label(&wt_repo)),
-            Err(_) => (String::new(), "(detached)".to_string()),
-        };
+        let git_dir = proxy.git_dir().to_path_buf();
+        let (head, branch) = linked_head(&repo, &git_dir)
+            .or_else(|| opened(proxy))
+            .unwrap_or_else(|| (String::new(), "(detached)".to_string()));
         worktrees.push(Worktree {
             path,
             head,
             branch,
             primary: false,
+            git_dir,
         });
     }
 
@@ -1134,6 +1194,94 @@ mod tests {
             std::fs::read_to_string(target.join("f.txt")).unwrap(),
             "v1\n"
         );
+    }
+
+    /// A worktree on a disk that doesn't answer is listed all the same
+    /// (#2774): no linked worktree is opened, which would look at its folder,
+    /// and what is said is what opening it says.
+    #[test]
+    fn list_opens_no_linked_worktree() {
+        let (_tmp, repo) = init_repo();
+        for args in [
+            &["worktree", "add", "../far", "-b", "feat/far"][..],
+            &["worktree", "add", "--detach", "../bare-commit"],
+            &["worktree", "add", "../packed", "-b", "packed"],
+            &["pack-refs", "--all"],
+            &["worktree", "add", "../unborn", "-b", "unborn"],
+        ] {
+            run_git(&repo, args);
+        }
+        let unborn = repo.join("../unborn");
+        run_git(&unborn, &["checkout", "-q", "--orphan", "new"]);
+        let said = |all: Vec<super::Worktree>| -> Vec<(PathBuf, String, String)> {
+            let said = all.into_iter().map(|w| (w.path, w.branch, w.head));
+            said.collect()
+        };
+        for from in [&repo, &unborn] {
+            let opened = std::cell::Cell::new(0);
+            let read = super::list_opening(from, &|proxy| {
+                opened.set(opened.get() + 1);
+                super::opened_head(proxy)
+            });
+            assert_eq!(opened.get(), 0, "worktrees opened");
+            let read = said(read.unwrap());
+            assert_eq!(read.len(), 5);
+            let main = gix::open(&repo).unwrap();
+            for proxy in main.worktrees().unwrap() {
+                let path = proxy.base().unwrap();
+                let (head, branch) = super::opened_head(proxy).unwrap();
+                assert!(
+                    read.contains(&(path, branch.clone(), head)),
+                    "{branch}: {read:?}"
+                );
+            }
+        }
+    }
+
+    /// The branch `list` shows for the worktree in `far`, a linked one.
+    fn far_branch(repo: &Path) -> String {
+        let far = std::fs::canonicalize(repo.join("../far")).unwrap();
+        let all = super::list(repo).unwrap();
+        let is_far = |w: &super::Worktree| std::fs::canonicalize(&w.path).is_ok_and(|p| p == far);
+        all.into_iter().find(is_far).unwrap().branch
+    }
+
+    /// A branch that points at another is that other one, to git too, whether
+    /// or not it has a commit.
+    #[test]
+    fn list_names_the_branch_an_alias_points_at() {
+        let (_tmp, repo) = init_repo();
+        run_git(&repo, &["worktree", "add", "../far", "-b", "far"]);
+        run_git(&repo, &["branch", "real/one"]);
+        for (at, target) in [
+            ("refs/heads/middle", "refs/heads/real/one"),
+            ("refs/heads/alias", "refs/heads/middle"),
+            ("refs/heads/early", "refs/heads/unborn"),
+        ] {
+            run_git(&repo, &["symbolic-ref", at, target]);
+        }
+        let far = repo.join("../far");
+        for (head, branch) in [("alias", "real/one"), ("early", "unborn"), ("far", "far")] {
+            run_git(
+                &far,
+                &["symbolic-ref", "HEAD", &format!("refs/heads/{head}")],
+            );
+            let porcelain = run_git(&repo, &["worktree", "list", "--porcelain"]);
+            let line = format!("branch refs/heads/{branch}\n");
+            assert!(porcelain.contains(&line), "premise: {porcelain}");
+            assert_eq!(far_branch(&repo), branch);
+        }
+    }
+
+    /// With reftable `HEAD` is a stub that names no branch, the same in every
+    /// worktree. gix can't read the real one.
+    #[test]
+    fn list_never_shows_reftables_stub_as_a_branch() {
+        let (_tmp, repo) = init_repo();
+        run_git(&repo, &["worktree", "add", "../far", "-b", "far"]);
+        let head = repo.join(".git/worktrees/far/HEAD");
+        std::fs::write(head, "ref: refs/heads/.invalid\n").unwrap();
+        assert_eq!(far_branch(&repo), "(detached)");
     }
 
     #[test]

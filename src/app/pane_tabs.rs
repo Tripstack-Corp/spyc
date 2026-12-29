@@ -451,6 +451,10 @@ impl App {
         let mut held = 0;
         match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
             (Some(tabs), TabSlot::Replace(idx)) => {
+                if let Some(old) = tabs.tabs().get(idx) {
+                    let posts = &mut self.state.board_posts;
+                    posts.renamed(&old.info.id, &entry.info.id);
+                }
                 held = tabs.tabs().get(idx).map_or(0, |e| e.pane.held_bytes());
                 tabs.replace_at(idx, entry, &closes);
             }
@@ -688,7 +692,8 @@ impl App {
 
     /// ^a R — restart the active tab's command. Confirms first when its child is
     /// still running: a restart kills that session exactly as `^a x` would, and
-    /// `R` sits one shift away from `r` (rename). An exited tab restarts silently.
+    /// `R` sits one shift away from `r` (rename). So does a tab held unstarted
+    /// whose start sends a prompt again. Any other exited tab restarts silently.
     pub fn restart_active_tab(&mut self) {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return;
@@ -703,6 +708,11 @@ impl App {
             let question = self.restart_question(&label);
             let question = self.naming_held_lines(question);
             self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
+            return;
+        }
+        if let Some(question) = self.question_of_a_held_prompt() {
+            let question = Prompt::simple(PromptKind::RestartPane, question);
+            self.ask_of_active_tab(question.answered_once_drawn());
             return;
         }
         self.restart_active_tab_now();

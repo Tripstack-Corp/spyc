@@ -141,6 +141,7 @@ fn the_find_picker() {
             limit: 200,
             walk_rx: None,
             walk_complete: true,
+            top: crate::fs::finder::TopK::default(),
         });
         on.keys("\n");
     });
@@ -149,11 +150,7 @@ fn the_find_picker() {
 #[test]
 fn the_worktree_picker() {
     leaves_the_loop_free(|on, to| {
-        on.app.state.pending_worktrees = Some(vec![to.to_path_buf()]);
-        let mut view = crate::ui::pager::PagerView::new_plain("worktrees", vec!["other".into()]);
-        view.picker_cursor = Some(0);
-        view.picker = Some(crate::ui::pager::PickerKind::Worktrees);
-        on.app.view.project_mut().pager = Some(view);
+        on.app.open_test_worktrees(&[to]);
         on.app.snapshot_pane_routing();
         on.keys("\n");
         on.app.snapshot_pane_routing();
@@ -336,7 +333,7 @@ fn an_agent_out_of_view_navigates_its_own_project() {
 fn a_jump_from_the_pane_that_finds_nothing_goes_back_to_it() {
     with_loop(|on| {
         let here = on.here.clone();
-        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.state.active_project_mut().focus = Focus::Pane;
         let lines = vec!["nothing here".to_owned()];
         on.app.goto_file_navigate(lines, here.clone(), false);

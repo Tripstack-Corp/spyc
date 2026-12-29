@@ -96,6 +96,8 @@ pub(super) struct PendingScopeWait {
     pub(super) paths: Vec<String>,
     pub(super) deadline: std::time::Instant,
     pub(super) reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
+    /// Its number, when its connection may end it (`McpCommand::WaitEnded`).
+    pub(super) call: Option<u64>,
 }
 
 /// The requests of which only the newest counts, each numbered as it is made.
@@ -103,6 +105,9 @@ pub(super) struct PendingScopeWait {
 pub(super) struct Latest {
     /// The newest `J` default request; an answer to any other is stale.
     pub(super) jump_default: u64,
+    /// Held while the newest `J` default is wanted of another host: letting it
+    /// go ends the look there.
+    pub(super) jump_wanted: Option<std::sync::Arc<()>>,
     /// The switcher opened last; rows read for any other are stale.
     pub(super) closed_rows: u64,
 }
@@ -244,14 +249,46 @@ impl GitWorker {
     }
 }
 
+/// The channel agents' MCP requests reach the loop by.
+pub(super) struct McpRequests {
+    /// `run()` `.take()`s it into the forwarder thread, which re-sends each as
+    /// `Message::Mcp`.
+    pub(super) arriving: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
+    /// Where a remote tab's agent sends what it asks (`mcp::far`); `None` when
+    /// this spyc serves no agent.
+    pub(super) far_tools: Option<std::sync::mpsc::Sender<crate::mcp_cmd::McpRequest>>,
+}
+
+impl McpRequests {
+    /// What arrives by `arriving`, no remote tab's agent served.
+    const fn arriving_by(
+        arriving: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
+    ) -> Self {
+        Self {
+            arriving,
+            far_tools: None,
+        }
+    }
+}
+
+/// The off-thread reloads of the vertical-split preview (`preview_ops`).
+#[derive(Default)]
+pub(super) struct PreviewReloads {
+    /// Where the worker of `kick_preview_reload` lands its outcome, waking the
+    /// loop with `Message::Wake(Wake::PreviewReload)`; `apply_preview_reloads`
+    /// drains it each pre-recv scan.
+    pub(super) landed: Landing<preview_ops::PreviewOutcome>,
+    /// The in-flight guard, cleared by that drain, that collapses a burst of
+    /// saves to one trailing re-render.
+    pub(super) reloading: bool,
+}
+
 /// The **Runtime** cluster — IO handles (channels, worker endpoints, pty hosts,
 /// threads) held disjointly from the domain Model (`App.state`) and the
 /// render/derived `ViewState`.
 pub(super) struct Runtime {
     pub(super) git_worker: GitWorker,
-    /// Commands from the MCP server; `run()` `.take()`s it into the forwarder
-    /// thread which re-sends each as `Message::Mcp`.
-    pub(super) mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
+    pub(super) mcp: McpRequests,
     /// Clone of the unified-channel sender; pane wake closures clone it to push
     /// `Wake::Pane`. `None` before `run()` / in the test harness.
     pub(super) pane_wake_tx: Option<std::sync::mpsc::Sender<Message>>,
@@ -353,14 +390,6 @@ pub(super) struct Runtime {
     pub(super) agent_hud: Option<super::agent_hud::collector::Collector>,
     /// In-flight foreground `!` capture (owns a `PtyHost`).
     pub(super) pending_capture: Option<PendingCapture>,
-    /// Session-scoped scratch dir for `!`-capture output spills — one file per
-    /// capture, each holding that capture's full uncapped output (the live
-    /// `PendingCapture::buffer` front-trims its head, dropping the start of a
-    /// large `git log`). Lazily created on the first capture; removed when
-    /// `Runtime` drops at shutdown (and explicitly in `run_teardown`), so
-    /// spilled buffers outlive any single pager close (they back the pager's
-    /// forward/back history) but never the session. `None` until the first capture.
-    pub(super) capture_spill_dir: Option<tempfile::TempDir>,
     /// Backgrounded `!` tasks (each owns a `PtyHost`).
     pub(super) background_tasks: BackgroundTasks,
     /// Active F-finder (holds the walker thread's receiver).
@@ -541,14 +570,9 @@ pub(super) struct Runtime {
     /// and wakes with `Message::Wake(Wake::WorktreeJob)`; `apply_worktree_outcomes`
     /// drains it each pre-recv scan, re-applies refresh+context, then replies.
     pub(super) worktree_results: Landing<worktree_ops::WorktreeOutcome>,
-    /// Where the off-thread vertical-split preview reload lands
-    /// (`kick_preview_reload`). The worker lands its `PreviewOutcome` here and
-    /// wakes the loop with `Message::Wake(Wake::PreviewReload)`;
-    /// `apply_preview_reloads` drains it each pre-recv scan. `preview_reloading`
-    /// is the in-flight guard, cleared by that drain, that collapses a burst of
-    /// saves to one trailing re-render (see `preview_ops`).
-    pub(super) preview_results: Landing<preview_ops::PreviewOutcome>,
-    pub(super) preview_reloading: bool,
+    pub(super) preview: PreviewReloads,
+    /// Where a long search in a table lands (`pager_handler::table`).
+    pub(super) table_finds: Landing<super::pager_handler::TableFound>,
     /// Terminal graphics-protocol capability (Kitty/iTerm2/Sixel/halfblocks +
     /// font cell size), detected at startup before the input reader spawns,
     /// and on each attach with it parked: the probe reads stdin (the #444 rule).
@@ -610,7 +634,7 @@ impl Runtime {
     ) -> Self {
         Self {
             git_worker,
-            mcp_cmd_rx,
+            mcp: McpRequests::arriving_by(mcp_cmd_rx),
             pane_wake_tx: None,
             own_jar: None,
             sessions_dir: None,
@@ -642,7 +666,6 @@ impl Runtime {
             lua_events: lua_events::LuaEventState::default(),
             agent_hud: None,
             pending_capture: None,
-            capture_spill_dir: None,
             background_tasks: BackgroundTasks::new(),
             find_picker: None,
             next_stream_id: 0,
@@ -699,8 +722,8 @@ impl Runtime {
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),
-            preview_results: Landing::default(),
-            preview_reloading: false,
+            preview: PreviewReloads::default(),
+            table_finds: Landing::default(),
             picker: None,
             shift_esc: false,
             cwd_file: None,
@@ -740,6 +763,8 @@ impl Runtime {
     /// `pane` is a tab's, whose earlier ids are `ids` (#2541): a stand-in too,
     /// even one that refused the start. What changed is saved without delay.
     pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
+        #[cfg(test)]
+        super::harness_tests::jarless_guard::check_tab(pane);
         pane.host.forget.replacing(ids);
         self.autosave.start_landed = true;
     }

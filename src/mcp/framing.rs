@@ -1,7 +1,7 @@
 //! The MCP wire format: messages framed by a `Content-Length` header, as LSP
 //! frames them, and the JSON-RPC replies written in it.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read as _, Write};
 
 use serde_json::{Value, json};
 
@@ -56,12 +56,30 @@ const fn stop_on_uncleaned(_: &Value) {}
 /// is untrusted; we refuse anything larger rather than pre-allocate it.
 const MAX_LSP_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
+/// The longest header a message may have, its lines together.
+const MAX_LSP_HEADER_BYTES: u64 = 8 * 1024;
+
 pub(super) fn read_lsp_message(reader: &mut impl BufRead) -> io::Result<String> {
+    read_lsp_message_within(reader, MAX_LSP_MESSAGE_BYTES)
+}
+
+/// The next message, its body no longer than `most`.
+pub(super) fn read_lsp_message_within(
+    reader: &mut impl BufRead,
+    most: usize,
+) -> io::Result<String> {
     let mut content_length: Option<usize> = None;
     let mut header = String::new();
+    let mut lines = reader.by_ref().take(MAX_LSP_HEADER_BYTES);
     loop {
         header.clear();
-        let n = reader.read_line(&mut header)?;
+        let n = lines.read_line(&mut header)?;
+        if lines.limit() == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("a header over {MAX_LSP_HEADER_BYTES} bytes"),
+            ));
+        }
         if n == 0 {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "stdin closed"));
         }
@@ -92,10 +110,10 @@ pub(super) fn read_lsp_message(reader: &mut impl BufRead) -> io::Result<String> 
     // controlled, so `vec![0u8; len]` for a multi-GB Content-Length would
     // abort the whole process on allocation failure. 64 MiB is far above any
     // real MCP message (tool args / file slices) but small enough to refuse.
-    if len > MAX_LSP_MESSAGE_BYTES {
+    if len > most {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("Content-Length {len} exceeds {MAX_LSP_MESSAGE_BYTES}-byte cap"),
+            format!("Content-Length {len} exceeds {most}-byte cap"),
         ));
     }
 

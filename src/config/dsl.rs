@@ -496,9 +496,8 @@ mod tests {
     }
 
     /// `--print-config` prints the template for the user to uncomment, and the
-    /// docs are what they copy from. One line the parser rejects fails the
-    /// whole config load, so a broken example locks the user out of the rest
-    /// of their config.
+    /// docs are what they copy from. A line the parser rejects is skipped, so a
+    /// broken example is a key that does nothing.
     #[test]
     fn every_shipped_keymap_example_parses() {
         let examples = shipped_examples();

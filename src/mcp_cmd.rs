@@ -337,6 +337,14 @@ pub enum McpCommand {
         claude_credential: Option<crate::agent::claude_credential::Credential>,
         hook_event: Option<crate::agent::status_hook::StatusHookEvent>,
     },
+    /// `post_to_board` (#817): a line for the user's agent board from the agent
+    /// in the tab `pane_id`, the connection's own and never one the call named.
+    /// `text` is cleaned already (`board_posts::line`).
+    PostToBoard {
+        pane_id: String,
+        kind: crate::agent::board_posts::Kind,
+        text: String,
+    },
     /// Merge/scope coordination (`docs/archive/AGENT_AWARENESS_PLAN.md`): declare
     /// the scope this agent is about to touch. Same targeting priority as
     /// `ReportStatus` (`pane_id` → `pane` → focused) — that tab's stable
@@ -375,7 +383,14 @@ pub enum McpCommand {
         pane: Option<usize>,
         paths: Vec<String>,
         timeout_ms: u64,
+        /// Its number, by which [`Self::WaitEnded`] ends it; `None` from a
+        /// door for an agent on another host.
+        call: Option<u64>,
     },
+    /// The waiting call numbered `call` ended with no answer: its agent
+    /// cancelled it, or its connection closed. The loop drops it from its list.
+    /// The reply is ignored.
+    WaitEnded { call: u64 },
     /// Bind a connection, once, at the `initialize` that names its pane or cwd
     /// (#99): to the live tab carrying `pane_id`, in whichever project holds
     /// it; else to the open project whose root holds `cwd`; else to the active
@@ -486,6 +501,34 @@ pub enum McpCommand {
     /// unnoticed for days exactly because the drop was silent). `detail` is the
     /// parse error. The reply is ignored.
     MalformedSocketMessage { detail: String },
+    /// What an agent in a tab on another host asks (`mcp::far`, #2182). Its
+    /// tab and that tab's host are this spyc's own word for the connection,
+    /// never the agent's, and the loop looks for that very tab each time.
+    Far {
+        pane_id: String,
+        host: String,
+        ask: FarAsk,
+    },
+}
+
+/// What the loop answers for an agent on another host. A claim's paths are
+/// this machine's where the host's path map gives them.
+#[derive(Debug)]
+pub enum FarAsk {
+    /// Its tab and its host's path map: `{"pane": {"id", "tab", "label"},
+    /// "map": [[there, here], …]}`.
+    About,
+    /// `register_scope` for its own tab.
+    Claim {
+        paths: Vec<String>,
+        intent: String,
+        pr: Option<String>,
+        note: Option<String>,
+    },
+    /// Its own tab's claims.
+    Claims,
+    /// `release_scope`, for a claim of its own tab's alone.
+    Release { id: u64 },
 }
 
 impl McpCommand {
@@ -506,13 +549,20 @@ impl McpCommand {
                 | Self::OpenWorktree { .. }
                 | Self::RegisterScope { .. }
                 | Self::ReleaseScope { .. }
+                | Self::Far {
+                    ask: FarAsk::Claim { .. } | FarAsk::Release { .. },
+                    ..
+                }
                 | Self::Release { .. }
                 | Self::Shutdown { .. }
         )
     }
 
     /// Whether serving it changes nothing a frame shows but the activity
-    /// overlay's counts: it reads the session, or tells of a tool call.
+    /// overlay's counts: it reads the session, or tells of a tool call or a
+    /// wait's end. A
+    /// post for the agent board is one, as a board in view asks for its own
+    /// frame (`App::settle_agent_board`).
     /// `GetPaneInfo` isn't one: its worker may last until spyc shows it cooks.
     pub const fn only_reads(&self) -> bool {
         matches!(
@@ -520,12 +570,18 @@ impl McpCommand {
             Self::ToolCalled { .. }
                 | Self::CallerContext { .. }
                 | Self::ListScopes
+                | Self::PostToBoard { .. }
+                | Self::WaitEnded { .. }
                 | Self::HoldsJars { .. }
+                | Self::Far {
+                    ask: FarAsk::About | FarAsk::Claims,
+                    ..
+                }
         )
     }
 
     /// A command that records something (a connection's start or end, a tool
-    /// call's tally, a statusline report, an older spyc's word), or
+    /// call's tally, a statusline report, a wait's end, an older spyc's word), or
     /// `spyc shutdown`'s ask to save and quit.
     pub const fn is_notice(&self) -> bool {
         matches!(
@@ -537,6 +593,7 @@ impl McpCommand {
                 | Self::ConnectionInitialized { .. }
                 | Self::ConnectionBound { .. }
                 | Self::ConnectionClosed { .. }
+                | Self::WaitEnded { .. }
                 | Self::ToolCalled { .. }
         )
     }

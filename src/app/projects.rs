@@ -491,8 +491,10 @@ impl App {
             anchor,
             mut config,
             problem,
+            files,
             repo,
         } = new;
+        self.view.config_reads.note_opened(&dir, files);
         for open in self.state.open_projects() {
             config.pane.agent_hud_as_beside(&open.config.pane);
         }

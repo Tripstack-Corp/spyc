@@ -41,7 +41,7 @@ fn problem(app: &mut App) -> String {
 
 /// A project's own file that stops being TOML keeps the config it gave, its
 /// name and its mode among it, and says what is wrong; so does one that is
-/// TOML again with another value wrong. The next whole one counts.
+/// TOML again with a mode there is none of. The next whole one counts.
 #[test]
 fn a_projects_own_broken_file_keeps_the_config_it_gave() {
     with_three(|t| {
@@ -59,7 +59,7 @@ fn a_projects_own_broken_file_keeps_the_config_it_gave() {
             kept(&t.app, "premise");
             for (body, when) in [
                 ("[pane\nagent_hud = \"off\"\n", "not TOML"),
-                ("[pane]\nagent_hud = \"off\"\njars = 3\n", "a value wrong"),
+                ("[pane]\nagent_hud = \"of\"\n", "no mode there is"),
             ] {
                 own(body);
                 t.app.reload_config();
@@ -156,7 +156,7 @@ fn what_was_said_holds_once_a_file_broken_at_launch_is_whole() {
 fn what_was_said_over_a_broken_file_holds_once_it_is_mended() {
     with_three(|t| {
         home_says(t, &hud("compact"));
-        home_says(t, "[pane]\nagent_hud = \"off\"\njars = 3\n");
+        home_says(t, "[pane]\nagent_hud = \"of\"\n");
         assert_eq!(modes(&t.app), [COMPACT; 2], "premise");
         t.app.dispatch_command("agent hud full");
         home_says(t, &hud("off"));
@@ -279,6 +279,31 @@ fn an_edit_after_what_was_said_over_a_broken_file_counts_there_too() {
     }
 }
 
+/// The same of a project that had no file of its own until a broken one: the home file's
+/// edit waits, the reload says which file is broken, and the mended one's own mode, if it
+/// names one, is the newer word.
+#[test]
+fn an_edit_waits_for_a_file_of_its_own_that_was_broken_from_the_first() {
+    for (own, then) in [(String::new(), COMPACT), (hud("off"), OFF)] {
+        with_three(|t| {
+            with_config(t, |t, config| {
+                let y = t.y_home.clone();
+                home_says(t, "[pane]\n");
+                t.app.dispatch_command("agent hud full");
+                project_file(config, "why", &y, "[pane\n");
+                t.app.state.flash = None;
+                home_says(t, &hud("compact"));
+                assert_eq!(modes(&t.app), [COMPACT, FULL], "y can't say yet");
+                let said = problem(&mut t.app);
+                assert!(said.contains("projects/why.toml"), "{said}");
+                project_file(config, "why", &y, &own);
+                t.app.reload_config();
+                assert_eq!(modes(&t.app), [COMPACT, then], "{own:?}");
+            });
+        });
+    }
+}
+
 /// Said again after that edit, it is the newest word once more. So it is in a
 /// project that is the only one open, and for the next one to open.
 #[test]
@@ -333,7 +358,7 @@ fn what_was_said_over_a_file_of_its_own_broken_at_launch() {
             with_config(t, |t, config| {
                 let x = t.x_home.clone();
                 std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
-                project_file(config, "ex", &x, "[pane]\njars = 3\n");
+                project_file(config, "ex", &x, "[pane]\nagent_hud = 3\n");
                 t.app.state.projects[0].config = crate::app::bootstrap::launch_config(&x).0;
                 assert_eq!(modes(&t.app)[0], COMPACT, "premise");
                 t.app.dispatch_command("agent hud off");
@@ -346,4 +371,217 @@ fn what_was_said_over_a_file_of_its_own_broken_at_launch() {
             });
         });
     }
+}
+
+/// spyc started in a project whose own file isn't TOML has its defaults and says so. That
+/// file is the one that `:project config` opens.
+#[test]
+fn a_launch_on_a_projects_own_file_that_isnt_toml_says_so() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let x = t.x_home.clone();
+            std::fs::write(x.join(".spycrc.toml"), "[delete]\nconfirm = false\n").unwrap();
+            project_file(config, "work", &x, "[delete]\nconfirm = True\n");
+            let (cfg, said) = crate::app::bootstrap::launch_config(&x);
+            let said = said.expect("a note");
+            let starts = "config error: projects/work.toml: ";
+            assert!(said.starts_with(starts), "{said}");
+            assert!(cfg.delete.confirm);
+            assert!(cfg.sources.is_empty(), "{:?}", cfg.sources);
+            crate::shell::with_editor("cat", || {
+                t.app.edit_project_config(&x, "xproj", None);
+            });
+            assert!(t.app.runtime.project().top_overlay.is_some(), "no editor");
+            let files = std::fs::read_dir(config.join("projects")).unwrap().count();
+            assert_eq!(files, 1, "another file was made");
+        });
+    });
+}
+
+/// spyc runs in a project whose repo turns the question before a delete off, and the user
+/// makes a file of their own for it to turn it on again, with a mistake. The repo's no
+/// longer counts, as it wouldn't at a launch.
+#[test]
+fn a_file_of_its_own_made_broken_as_spyc_runs_ends_what_the_repo_turned_off() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let x = t.x_home.clone();
+            std::fs::write(x.join(".spycrc.toml"), "[delete]\nconfirm = false\n").unwrap();
+            t.app.reload_config();
+            let asks = |app: &App| app.state.active_project().config.delete.confirm;
+            assert!(!asks(&t.app), "premise");
+            project_file(config, "work", &x, "[delete]\nconfirm = True\n");
+            t.app.reload_config();
+            let said = problem(&mut t.app);
+            assert!(asks(&t.app), "the repo's holds; said: {said}");
+        });
+    });
+}
+
+const NO_QUESTION: &str = "[delete]\nconfirm = false\n";
+const NOT_TOML: &str = "[delete]\nconfirm = True\n";
+
+/// Whether a delete asks first in each open project, in switcher order.
+fn asks(app: &App) -> Vec<bool> {
+    let projects = app.state.open_projects();
+    projects.map(|p| p.config.delete.confirm).collect()
+}
+
+/// Whether a delete asks first in `x` before and after the user's `~/.spycrc.toml`, the
+/// repo's file and the user's own for it change, each from its first text to its second.
+fn asks_as_files_change(home: [&str; 2], repo: [&str; 2], own: [Option<&str>; 2]) -> [bool; 2] {
+    let mut said = [false; 2];
+    with_three(|t| {
+        with_config(t, |t, config| {
+            for nth in 0..2 {
+                let x = t.x_home.clone();
+                std::fs::write(x.join(".spycrc.toml"), repo[nth]).unwrap();
+                if let Some(own) = own[nth] {
+                    project_file(config, "work", &x, own);
+                }
+                home_says(t, home[nth]);
+                said[nth] = asks(&t.app)[0];
+            }
+        });
+    });
+    said
+}
+
+/// What a repo turned off is on again once a file of the user's own can't be loaded, and so
+/// is what the user turned off once the file that did it can't.
+#[test]
+fn a_file_of_the_users_that_breaks_turns_the_question_on_again() {
+    let (no, bad) = (NO_QUESTION, NOT_TOML);
+    let no_mode = "[pane]\nagent_hud = \"of\"\n[delete]\nconfirm = true\n";
+    let cases = [
+        ("the home file", ["", bad], [no, no], [None, None]),
+        ("and the repo's gone", ["", bad], [no, ""], [None, None]),
+        ("its own", ["", ""], ["", ""], [Some(no), Some(bad)]),
+        (
+            "no mode there is",
+            ["", ""],
+            [no, no],
+            [None, Some(no_mode)],
+        ),
+        ("both", [no, bad], ["", ""], [None, Some(bad)]),
+        ("the repo's off too", [no, bad], [no, no], [None, None]),
+        ("a mode", ["", ""], ["", ""], [Some(no), Some(no_mode)]),
+    ];
+    let mut wrong = Vec::new();
+    for (why, home, repo, own) in cases {
+        let said = asks_as_files_change(home, repo, own);
+        if said != [false, true] {
+            wrong.push((why, said));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The controls: one who turned it off in a file that still reads isn't asked, nor is one
+/// whose home file alone is broken where no repo turned it off.
+#[test]
+fn what_the_user_turned_off_stays_off_beside_a_broken_file() {
+    let (no, bad) = (NO_QUESTION, NOT_TOML);
+    let cases = [
+        ("the home file", [no, no], ["", ""], [None, Some(bad)]),
+        ("and the repo's", [no, no], [no, no], [None, Some(bad)]),
+        ("its own", ["", bad], ["", ""], [Some(no), Some(no)]),
+        ("its own and the repo's", ["", bad], [no, no], [Some(no); 2]),
+        ("the broken one", [no, bad], ["", ""], [None, None]),
+    ];
+    for (why, home, repo, own) in cases {
+        assert_eq!(asks_as_files_change(home, repo, own), [false; 2], "{why}");
+    }
+}
+
+/// The file that turned it off names another project as it breaks. The settings it gave are
+/// kept, but not that one.
+#[test]
+fn a_file_that_breaks_and_names_another_project_turns_nothing_off() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            project_file(config, "work", &t.x_home, NO_QUESTION);
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [false, true], "premise");
+            project_file(config, "work", &t.z_home, NOT_TOML);
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, true]);
+            assert_eq!(t.app.state.active_project().label(), "work");
+        });
+    });
+}
+
+/// Out of view too. The line says so in 80 columns, and the mended file counts.
+#[test]
+fn a_project_out_of_view_asks_again_until_its_file_is_mended() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let y = t.y_home.clone();
+            std::fs::write(y.join(".spycrc.toml"), NO_QUESTION).unwrap();
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, false], "premise");
+            project_file(config, "why", &y, NOT_TOML);
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, true]);
+            let line = problem(&mut t.app);
+            let shown: String = line.chars().take(80).collect();
+            assert!(shown.contains("deletes ask"), "{shown:?} of {line:?}");
+            assert!(shown.contains("projects/why.toml"), "{shown:?} of {line:?}");
+            project_file(config, "why", &y, "");
+            t.app.reload_config();
+            assert_eq!(asks(&t.app), [true, false], "mended");
+        });
+    });
+}
+
+/// The control: beside a file that may be anyone's, a reload turns the question on and says
+/// so each time, and `:project config` and `:project name` make a file of the project's own.
+#[test]
+fn beside_a_file_of_no_known_project_the_project_gets_its_own() {
+    for names in [false, true] {
+        with_three(|t| {
+            with_config(t, |t, config| {
+                let x = t.x_home.clone();
+                std::fs::write(x.join(".spycrc.toml"), "[delete]\nconfirm = false\n").unwrap();
+                let broken = config.join("projects/zz.toml");
+                std::fs::write(&broken, "[delete]\nconfirm = True\n").unwrap();
+                for _ in 0..2 {
+                    t.app.reload_config();
+                    assert!(t.app.state.active_project().config.delete.confirm);
+                    let said = problem(&mut t.app);
+                    assert!(said.contains("projects/zz.toml"), "{said}");
+                }
+                if names {
+                    t.app.name_project(&x, "mine");
+                } else {
+                    crate::shell::with_editor("cat", || {
+                        t.app.edit_project_config(&x, "xproj", None);
+                    });
+                    assert!(t.app.runtime.project().top_overlay.is_some(), "no editor");
+                }
+                let files = std::fs::read_dir(config.join("projects")).unwrap().count();
+                assert_eq!(files, 2, "names: {names}");
+                let kept = std::fs::read_to_string(broken).unwrap();
+                assert_eq!(kept, "[delete]\nconfirm = True\n");
+                assert!(t.app.state.active_project().config.project.is_some());
+                assert!(t.app.state.active_project().config.delete.confirm);
+            });
+        });
+    }
+}
+
+/// A project that gets a home whose own file is broken, its start directory the same.
+#[test]
+fn a_project_moved_to_the_home_of_a_broken_file_says_so() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            t.app.reload_config();
+            t.app.state.flash = None;
+            project_file(config, "work", &t.z_home, "[delete]\nconfirm = True\n");
+            t.app.state.active_project_mut().home = Some(t.z_home.clone());
+            assert!(t.app.settle_project_configs(), "it wasn't read");
+            let said = problem(&mut t.app);
+            assert!(said.contains("projects/work.toml"), "{said}");
+        });
+    });
 }

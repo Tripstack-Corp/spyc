@@ -174,9 +174,11 @@ impl App {
                         .flash_info(format!("startup tabs: no answer recorded for {shown}"));
                 }
             }
-            (other, _) => self
-                .state
-                .flash_error(format!("usage: :startup-tabs [forget]  (got `{other}`)")),
+            (other, _) => {
+                let got = crate::shell::assignments::without_values(other);
+                self.state
+                    .flash_error(format!("usage: :startup-tabs [forget]  (got `{got}`)"));
+            }
         }
         Vec::new()
     }
@@ -336,6 +338,7 @@ mod app_tests {
 
     use crate::app::{App, Mode, Prompt, PromptKind};
     use crate::config::{PaneTabConfig, ProjectTabs};
+    use crate::pane::jar::test_dir::TestDir;
     use crate::state::tab_consent::{self, Consent};
 
     fn tabs(commands: &[&str]) -> Vec<PaneTabConfig> {
@@ -353,14 +356,15 @@ mod app_tests {
 
     /// A launch in `dir` with the user's own `user` tabs and a project rc
     /// declaring `project`.
-    fn launch(dir: &std::path::Path, user: &[&str], project: &[&str]) -> App {
-        let mut app = App::test_app(dir.to_path_buf());
+    fn launch(dir: &TestDir, user: &[&str], project: &[&str]) -> App {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
         app.state.active_project_mut().config.pane.tabs = tabs(user);
         app.state.active_project_mut().config.pane.project_tabs = Some(ProjectTabs {
             source: dir.join(".spycrc.toml"),
             tabs: tabs(project),
         });
         app.start_startup_tabs(false);
+        app.land_starting_tabs();
         app
     }
 
@@ -387,6 +391,7 @@ mod app_tests {
     fn press(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent::new(code, KeyModifiers::NONE))
             .expect("key handled");
+        app.land_starting_tabs();
     }
 
     fn answer(dir: &std::path::Path, project: &[&str]) -> Consent {
@@ -397,10 +402,10 @@ mod app_tests {
     /// the flash names the directory by its end, the half the user can act on.
     #[test]
     fn a_startup_tab_whose_cwd_is_gone_is_named() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
             let gone = tmp.path().join("gone");
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             let tab = PaneTabConfig {
                 host: None,
                 command: "cat".to_owned(),
@@ -409,6 +414,7 @@ mod app_tests {
                 agent: None,
             };
             app.seed_startup_tabs(&[tab], None);
+            app.land_starting_tabs();
             let flash = app.flash_text().unwrap_or_default();
             assert!(flash.contains("/gone"), "{flash}");
         });
@@ -421,7 +427,7 @@ mod app_tests {
     #[test]
     fn a_deep_gone_cwd_keeps_its_last_component_inside_the_bound() {
         use unicode_width::UnicodeWidthStr as _;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
             let mut gone = std::path::PathBuf::from("/nonexistent-spyc-1868");
             for depth in 0..8 {
@@ -429,7 +435,7 @@ mod app_tests {
             }
             gone.push("the-last-component");
             assert!(gone.as_os_str().len() >= 120, "premise: a deep path");
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             let tab = PaneTabConfig {
                 host: None,
                 command: "cat".to_owned(),
@@ -438,6 +444,7 @@ mod app_tests {
                 agent: None,
             };
             app.seed_startup_tabs(&[tab], None);
+            app.land_starting_tabs();
             let flash = app.flash_text().unwrap_or_default();
             let shown = flash
                 .split_once("default cwd: ")
@@ -454,9 +461,9 @@ mod app_tests {
 
     #[test]
     fn an_unanswered_project_list_asks_and_runs_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let app = launch(tmp.path(), &["cat"], &["cat", "cat"]);
+            let app = launch(&tmp, &["cat"], &["cat", "cat"]);
             assert!(asking(&app));
             assert!(opened(&app).is_empty(), "spawned before an answer");
         });
@@ -467,9 +474,9 @@ mod app_tests {
     /// record nothing.
     #[test]
     fn stray_keys_never_answer() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = launch(tmp.path(), &["cat"], &["cat", "cat"]);
+            let mut app = launch(&tmp, &["cat"], &["cat", "cat"]);
             for code in [
                 KeyCode::Enter,
                 KeyCode::Char(' '),
@@ -488,9 +495,9 @@ mod app_tests {
 
     #[test]
     fn y_approves_this_list_and_opens_it_instead_of_the_users() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = launch(tmp.path(), &["cat"], &["cat", "cat"]);
+            let mut app = launch(&tmp, &["cat"], &["cat", "cat"]);
             press(&mut app, KeyCode::Char('y'));
             assert!(!asking(&app));
             assert_eq!(opened(&app).len(), 2, "the project's two tabs");
@@ -500,15 +507,15 @@ mod app_tests {
 
     #[test]
     fn n_declines_for_this_list_and_opens_the_users_own() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = launch(tmp.path(), &["cat"], &["cat", "cat"]);
+            let mut app = launch(&tmp, &["cat"], &["cat", "cat"]);
             press(&mut app, KeyCode::Char('n'));
             assert!(!asking(&app));
             assert_eq!(opened(&app).len(), 1, "the user's one tab");
             assert_eq!(answer(tmp.path(), &["cat", "cat"]), Consent::Denied);
             // Remembered: the next launch opens the user's tabs, unasked.
-            let again = launch(tmp.path(), &["cat"], &["cat", "cat"]);
+            let again = launch(&tmp, &["cat"], &["cat", "cat"]);
             assert!(!asking(&again));
             assert_eq!(opened(&again).len(), 1);
         });
@@ -516,28 +523,28 @@ mod app_tests {
 
     #[test]
     fn esc_skips_this_launch_and_asks_the_next() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = launch(tmp.path(), &["cat"], &["cat", "cat"]);
+            let mut app = launch(&tmp, &["cat"], &["cat", "cat"]);
             press(&mut app, KeyCode::Esc);
             assert!(!asking(&app));
             assert_eq!(opened(&app).len(), 1, "the user's one tab");
             assert_eq!(answer(tmp.path(), &["cat", "cat"]), Consent::Unasked);
-            assert!(asking(&launch(tmp.path(), &["cat"], &["cat", "cat"])));
+            assert!(asking(&launch(&tmp, &["cat"], &["cat", "cat"])));
         });
     }
 
     #[test]
     fn an_approved_list_opens_unasked_until_it_changes() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
             let rc = tmp.path().join(".spycrc.toml");
             tab_consent::set_consent(&rc, &tabs(&["cat", "cat"]), true);
-            let app = launch(tmp.path(), &[], &["cat", "cat"]);
+            let app = launch(&tmp, &[], &["cat", "cat"]);
             assert!(!asking(&app));
             assert_eq!(opened(&app).len(), 2);
             // The rc gained a command since the approval: ask, run nothing.
-            let edited = launch(tmp.path(), &[], &["cat", "cat", "cat -u"]);
+            let edited = launch(&tmp, &[], &["cat", "cat", "cat -u"]);
             assert!(asking(&edited));
             assert_eq!(opened(&edited), [] as [String; 0]);
         });
@@ -545,15 +552,15 @@ mod app_tests {
 
     #[test]
     fn forget_makes_the_next_launch_ask() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
             let rc = tmp.path().join(".spycrc.toml");
             tab_consent::set_consent(&rc, &tabs(&["cat"]), false);
-            let mut app = launch(tmp.path(), &[], &["cat"]);
+            let mut app = launch(&tmp, &[], &["cat"]);
             assert!(!asking(&app));
             app.cmd_startup_tabs("forget");
             assert_eq!(answer(tmp.path(), &["cat"]), Consent::Unasked);
-            assert!(asking(&launch(tmp.path(), &[], &["cat"])));
+            assert!(asking(&launch(&tmp, &[], &["cat"])));
         });
     }
 
@@ -562,13 +569,9 @@ mod app_tests {
     #[test]
     fn the_popup_shows_every_command_and_no_raw_control_chars() {
         use ratatui::{Terminal, backend::TestBackend};
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = launch(
-                tmp.path(),
-                &[],
-                &["claude", "zsh\u{1b}[2J", "sh -c 'make watch'"],
-            );
+            let mut app = launch(&tmp, &[], &["claude", "zsh\u{1b}[2J", "sh -c 'make watch'"]);
             assert!(asking(&app));
             let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
             terminal.draw(|f| app.render(f)).unwrap();
@@ -600,9 +603,9 @@ mod app_tests {
 
     #[test]
     fn resume_neither_asks_nor_seeds() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             app.state.active_project_mut().config.pane.tabs = tabs(&["cat"]);
             app.state.active_project_mut().config.pane.project_tabs = Some(ProjectTabs {
                 source: tmp.path().join(".spycrc.toml"),
@@ -619,9 +622,9 @@ mod app_tests {
     /// for every one rather than look once (#1452).
     #[test]
     fn a_restore_notes_each_startup_tab_it_does_not_open() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("st");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             app.state.active_project_mut().config.pane.tabs = tabs(&["cat", "cat"]);
             app.start_startup_tabs(true);
             let mut noted: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();

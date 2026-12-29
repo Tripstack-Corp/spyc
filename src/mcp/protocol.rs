@@ -2,22 +2,18 @@
 //! Split out of mcp.rs verbatim during the 800-LoC decomposition.
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use crate::fs::grep::Lines;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
-mod arguments;
 mod commands;
 mod control;
-mod git_reads;
 mod pane_info;
 mod worktree_claims;
-use commands::{
-    create_worktree_command, register_scope_command, report_status_command,
-    wait_for_scope_clear_command,
-};
+use commands::{create_worktree_command, own_tab_command};
 pub use control::held_at_most;
 pub(super) use control::{
     LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, archives,
@@ -27,12 +23,14 @@ use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, 
 use super::framing::{
     send_as_is, send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
 };
+use super::git_reads;
 use super::let_go::{self, DETACH_METHOD};
 use super::pane_spyc::Unfound;
+use super::parked::{Line, send_answer};
 use super::readers::{
-    effective_root, git_diff_reply, grep_matches_to_json, is_in_mount, list_worktrees_json,
-    read_context_or_empty, read_cwd_from_context, read_file_content, read_inventory_from_context,
-    read_member_content, read_picks_from_context,
+    effective_root, grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
+    read_cwd_from_context, read_file_content, read_inventory_from_context, read_member_content,
+    read_picks_from_context,
 };
 use super::{
     CONTEXT_URI, PROTOCOL_VERSION, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION, mcp_log,
@@ -60,7 +58,7 @@ fn mount_refusal(root: &Path, ctx_path: &Path, tool: &str) -> Option<String> {
 /// runs to completion in the background — acceptable because the work is pure
 /// reads and the alternative (blocking until the proxy's socket timeout) kills
 /// the whole MCP connection.
-fn call_with_timeout<T, F>(timeout: std::time::Duration, f: F) -> Result<T, String>
+pub(super) fn call_with_timeout<T, F>(timeout: std::time::Duration, f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -71,6 +69,34 @@ where
     });
     rx.recv_timeout(timeout)
         .map_err(|_| "timed out".to_string())
+}
+
+/// What `read` finds at the root `tool`'s `args` name, or why it can't say, in
+/// `limit` at most. Finding the root is within it too: that opens repositories,
+/// and one may be on a disk that doesn't answer.
+pub(super) fn read_at_root<T, F>(
+    limit: std::time::Duration,
+    tool: &str,
+    args: &Value,
+    ctx_path: &Path,
+    read: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(PathBuf) -> Result<T, String> + Send + 'static,
+{
+    let (name, args, ctx_path) = (tool.to_string(), args.clone(), ctx_path.to_path_buf());
+    let find_and_read = move || {
+        let root = effective_root(&args, &ctx_path)?;
+        if name.starts_with("search_")
+            && let Some(why) = mount_refusal(&root, &ctx_path, &name)
+        {
+            return Err(why);
+        }
+        read(root)
+    };
+    call_with_timeout(limit, find_and_read)
+        .unwrap_or_else(|why| Err(format!("{tool} timed out: {why}")))
 }
 
 /// Why a call that would change something isn't run where only the context
@@ -127,6 +153,8 @@ pub(super) struct Caller {
     /// spyc as the loop bound it (#2107), or a request read just before its
     /// pane left was (#2165): the connection closes.
     refused: bool,
+    /// Its connection's lock and waiting calls; `None` off a socket.
+    line: Option<Arc<Line>>,
     /// In the read-only fallback, why no spyc answers it.
     unfound: Unfound,
 }
@@ -180,10 +208,15 @@ impl Caller {
         }
     }
 
-    pub(super) fn connection(conn: u64, socket: Option<std::os::unix::net::UnixStream>) -> Self {
+    pub(super) fn connection(
+        conn: u64,
+        socket: Option<std::os::unix::net::UnixStream>,
+        line: Arc<Line>,
+    ) -> Self {
         Self {
             conn: Some(conn),
             socket,
+            line: Some(line),
             ..Self::default()
         }
     }
@@ -438,6 +471,7 @@ fn handle_initialize(
         *caller = Caller {
             conn: caller.conn,
             socket: caller.socket.take(),
+            line: caller.line.take(),
             initialized: caller.initialized,
             pane_id: Some(pane.to_owned()),
             refused: true,
@@ -537,33 +571,16 @@ fn handle_tools_call(
     caller: &Caller,
 ) -> io::Result<()> {
     let name = params["name"].as_str().unwrap_or("");
-    let args = &super::answer::handed_back(&params["arguments"]);
 
-    // Telemetry: tell the live spyc which tool was called so the `A` overlay
-    // can tally per-tool usage. Fire-and-forget (dummy reply) and only when a
-    // command channel exists (i.e. served by a running TUI, not the read-only
-    // stdio fallback) — read tools serve on the socket thread and would
-    // otherwise be invisible to the main-loop counters.
-    if let Some(tx) = cmd_tx
-        && !name.is_empty()
-    {
-        let (reply_tx, _) = std::sync::mpsc::channel();
-        let _ = tx.send(McpRequest {
-            command: McpCommand::ToolCalled {
-                name: name.to_string(),
-                conn: caller.conn,
-            },
-            reply: reply_tx,
-            project: None,
-            pane_id: None,
-            conn: None,
-        });
-    }
-
-    if let Some(why) = arguments::wrong_type(name, args) {
-        return send_tool_error(w, id, &why);
-    }
-
+    note_called(name, cmd_tx, caller);
+    // A status hook's one-shot, which names no tab, carries more than an agent
+    // may, and one of a later install more than this spyc knows.
+    let is_hook = name == "report_status" && caller.own_tab().is_none();
+    let args = super::answer::handed_back(&params["arguments"]);
+    let args = &match super::arguments::checked(name, args, !is_hook) {
+        Ok(args) => args,
+        Err(why) => return send_tool_error(w, id, &why),
+    };
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
         "get_file_content" => {
@@ -633,24 +650,17 @@ fn handle_tools_call(
         "search_paths" => {
             let query = args["query"].as_str().unwrap_or("").to_string();
             let limit = args["limit"].as_u64().map_or(100, |n| n.min(1000) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            if let Some(e) = mount_refusal(&root, ctx_path, "search_paths") {
-                return send_tool_error(w, id, &e);
-            }
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || {
-                crate::fs::finder::find_paths(&root, &query, limit)
-            }) {
-                Ok(paths) => {
-                    let arr: Vec<Value> = paths
-                        .iter()
-                        .map(|p| Value::String(p.to_string_lossy().into_owned()))
-                        .collect();
-                    send_tool_result(w, id, &Value::Array(arr).to_string())
-                }
-                Err(msg) => send_tool_error(w, id, &format!("search_paths timed out: {msg}")),
+            let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
+                let paths = crate::fs::finder::find_paths(&root, &query, limit);
+                let arr: Vec<Value> = paths
+                    .iter()
+                    .map(|p| Value::String(p.to_string_lossy().into_owned()))
+                    .collect();
+                Ok(Value::Array(arr).to_string())
+            });
+            match found {
+                Ok(text) => send_tool_result(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
             }
         }
         "search_content" => {
@@ -660,19 +670,13 @@ fn handle_tools_call(
             }
             let pattern = pattern.to_string();
             let limit = args["limit"].as_u64().map_or(200, |n| n.min(5000) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            if let Some(e) = mount_refusal(&root, ctx_path, "search_content") {
-                return send_tool_error(w, id, &e);
-            }
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || {
+            let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
                 crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit)
-            }) {
-                Ok(Ok(hits)) => send_tool_result(w, id, &grep_matches_to_json(&hits).to_string()),
-                Ok(Err(e)) => send_tool_error(w, id, &e),
-                Err(msg) => send_tool_error(w, id, &format!("search_content timed out: {msg}")),
+                    .map(|hits| grep_matches_to_json(&hits).to_string())
+            });
+            match found {
+                Ok(text) => send_tool_result(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
             }
         }
         "search_picks" => {
@@ -712,15 +716,12 @@ fn handle_tools_call(
         "get_pane_info" => pane_info::get_pane_info(w, id, args, cmd_tx, caller),
         "git_status" | "git_log" => git_reads::answer(w, id, name, args, ctx_path),
         "git_diff" => {
-            let root = match git_reads::worktree_root(name, args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            let args = args.clone();
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_diff_reply(&root, &args)) {
-                Ok(Ok(text)) => send_file_bytes(w, id, &text),
-                Ok(Err(e)) => send_tool_error(w, id, &e),
-                Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
+            let asked = args.clone();
+            match read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
+                git_reads::git_diff(&root, &asked)
+            }) {
+                Ok(text) => send_file_bytes(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
             }
         }
         "claim_worktree" | "release_worktree" => {
@@ -741,15 +742,19 @@ fn handle_tools_call(
         | "register_scope"
         | "list_scopes"
         | "release_scope"
-        | "wait_for_scope_clear" => {
+        | "wait_for_scope_clear"
+        | "post_to_board" => {
             let Some(tx) = cmd_tx else {
                 return send_tool_error(w, id, caller.not_run_here());
             };
             let command = match name {
-                "report_status" => match report_status_command(args, caller, tx) {
-                    Ok(cmd) => cmd,
-                    Err(message) => return send_tool_error(w, id, &message),
-                },
+                "report_status" | "register_scope" | "wait_for_scope_clear" | "post_to_board" => {
+                    match own_tab_command(name, args, caller, tx) {
+                        Some(Ok(cmd)) => cmd,
+                        Some(Err(message)) => return send_tool_error(w, id, &message),
+                        None => unreachable!("own_tab_command serves these four"),
+                    }
+                }
                 "navigate_to" => {
                     let path = args["path"].as_str().unwrap_or("").to_string();
                     if path.is_empty() {
@@ -798,10 +803,6 @@ fn handle_tools_call(
                     }
                     McpCommand::OpenWorktree { path }
                 }
-                "register_scope" => match register_scope_command(args, caller, tx) {
-                    Ok(cmd) => cmd,
-                    Err(message) => return send_tool_error(w, id, &message),
-                },
                 "list_scopes" => McpCommand::ListScopes,
                 "release_scope" => {
                     let Some(claim_id) = args["id"].as_u64() else {
@@ -809,31 +810,69 @@ fn handle_tools_call(
                     };
                     McpCommand::ReleaseScope { id: claim_id }
                 }
-                "wait_for_scope_clear" => match wait_for_scope_clear_command(args, caller, tx) {
-                    Ok(cmd) => cmd,
-                    Err(message) => return send_tool_error(w, id, &message),
-                },
                 _ => unreachable!(),
             };
 
-            // Send command and block for reply with timeout.
-            let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-            if tx.send(caller.request(command, reply_tx)).is_err() {
-                return send_tool_error(w, id, "spyc is not running");
-            }
-            let reply_timeout = reply_budget(name, args);
-            match reply_rx.recv_timeout(reply_timeout) {
-                Ok(McpResponse::Ok { message }) => send_tool_result(w, id, &message),
-                Ok(McpResponse::Error { message }) => send_tool_error(w, id, &message),
-                Err(_) => send_tool_error(
-                    w,
-                    id,
-                    &format!("spyc did not respond within {}s", reply_timeout.as_secs()),
-                ),
-            }
+            ask_the_loop(w, id, command, reply_budget(name, args), tx, caller)
         }
         _ => send_tool_error(w, id, &format!("unknown tool: {name}")),
     }
+}
+
+/// Send the loop a tool's `command` and answer the call `id` with its reply,
+/// within `budget`. A wait on a connection gets a thread of its own for that,
+/// so the connection is read on (`super::parked`).
+fn ask_the_loop(
+    w: &mut impl Write,
+    id: &Value,
+    mut command: McpCommand,
+    budget: std::time::Duration,
+    tx: &std::sync::mpsc::Sender<McpRequest>,
+    caller: &Caller,
+) -> io::Result<()> {
+    const NOT_RUNNING: &str = "spyc is not running";
+    if let McpCommand::WaitForScopeClear { call, .. } = &mut command
+        && let Some(line) = &caller.line
+    {
+        let (number, reply) = match line.admit_wait(id, budget) {
+            Ok(parked) => parked,
+            Err(why) => return send_tool_error(w, id, &why),
+        };
+        *call = Some(number);
+        // The call's thread wakes as the refused request drops its reply, and
+        // may answer first: one of the two takes the call off the list.
+        if tx.send(caller.request(command, reply)).is_err() && line.strike_off(number) {
+            return send_tool_error(w, id, NOT_RUNNING);
+        }
+        return Ok(());
+    }
+    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    if tx.send(caller.request(command, reply_tx)).is_err() {
+        return send_tool_error(w, id, NOT_RUNNING);
+    }
+    send_answer(w, id, reply_rx.recv_timeout(budget).ok(), budget)
+}
+
+/// Tell the live spyc which tool was called, so the `A` overlay can tally
+/// per-tool usage. Fire-and-forget (dummy reply) and only when a command channel
+/// exists (i.e. served by a running TUI, not the read-only stdio fallback): read
+/// tools serve on the socket thread and would otherwise be invisible to the
+/// main-loop counters.
+fn note_called(name: &str, cmd_tx: Option<&std::sync::mpsc::Sender<McpRequest>>, caller: &Caller) {
+    let Some(tx) = cmd_tx.filter(|_| !name.is_empty()) else {
+        return;
+    };
+    let (reply_tx, _) = std::sync::mpsc::channel();
+    let _ = tx.send(McpRequest {
+        command: McpCommand::ToolCalled {
+            name: name.to_string(),
+            conn: caller.conn,
+        },
+        reply: reply_tx,
+        project: None,
+        pane_id: None,
+        conn: None,
+    });
 }
 
 /// `get_spyc_context`: the caller's project's context file, plus what the loop

@@ -15,6 +15,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::capture_starts::at_quit::{capture_name, shown};
+use crate::app::streaming::finish_with_its_start;
 use crate::app::{App, Effect, TaskStatus};
 
 /// What an open pager's menu offers. A live `!` capture's three keys are its
@@ -344,7 +345,8 @@ impl App {
             "\u{2717} {} — interrupted",
             spyc_jar::clean::shown_name(&capture.title)
         );
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
+        if let Some(view) = self.view.view_of_capture(capture.pager) {
+            finish_with_its_start(view);
             view.title = title;
             view.saveable = true;
             view.streaming = false;
@@ -357,6 +359,9 @@ impl App {
         // host is shut down, not just reaped: what the program printed and
         // nobody read would keep its exit from spyc (#2467).
         if let Some(capture) = self.runtime.pending_capture.take() {
+            if let Some(id) = capture.original_id {
+                self.forget_was_tab(id);
+            }
             let what = capture_name(&shown(&capture.cmd_display));
             let host = capture.host.into();
             self.closes()

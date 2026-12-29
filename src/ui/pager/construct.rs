@@ -25,6 +25,7 @@ impl PagerView {
             search: Search::Off,
             show_line_numbers: true,
             show_times: true,
+            wrap_mark: None,
             show_whitespace: false,
             tab_width: 4,
             tab_stops: None,
@@ -39,6 +40,7 @@ impl PagerView {
             stream_id: None,
             columns: 1,
             source_path: None,
+            far: None,
             position_key: None,
             file: None,
             let_go: None,
@@ -48,6 +50,8 @@ impl PagerView {
             agent_board: None,
             picker_edit_cursor: None,
             streaming: false,
+            capture: None,
+            output: None,
             loading: None,
             copy_due: None,
             copy_asked: None,
@@ -81,6 +85,7 @@ impl PagerView {
             md_fold: None,
             md_kept: Vec::new(),
             outline: super::panel::Panel::default(),
+            table: None,
         }
     }
 
@@ -258,8 +263,9 @@ impl PagerView {
     }
 
     /// The columns of the gutters left of the text: the time gutter while it
-    /// shows, then the line numbers while they show, sized to `line_count`.
-    pub(super) fn gutter_widths(&self, line_count: usize) -> (usize, usize) {
+    /// shows, then the line numbers while they show, sized to `line_count`,
+    /// then [`Self::wrap_mark`].
+    pub(super) fn gutter_widths(&self, line_count: usize) -> (usize, usize, usize) {
         let times = if self.show_times && self.display_only.has_times() {
             super::TIME_GUTTER_COLS
         } else {
@@ -270,7 +276,7 @@ impl PagerView {
         } else {
             0
         };
-        (times, numbers)
+        (times, numbers, self.wrap_mark.map_or(0, str::len))
     }
 
     // ---- Visual line mode ------------------------------------------------
@@ -336,10 +342,7 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("|", "toggle diff layout (unified ⇄ side-by-side)"),
             ("w", "toggle whitespace markers (·, ^M, $, → tab)"),
             ("W", "toggle line wrap (default on for content pagers)"),
-            (
-                "m",
-                "toggle alt view (.md render ↔ source, .json pretty ↔ raw)",
-            ),
+            ("m", "formatted ↔ source (.md .json .csv .tsv)"),
             ("f", "toggle full-width / centered"),
         ],
     ),
@@ -356,6 +359,17 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "to the outline and back (j/k move, Enter reads there)",
             ),
             ("<  >", "outline narrower / wider (or drag its edge)"),
+        ],
+    ),
+    (
+        "Table (.csv, .tsv)",
+        &[
+            ("h  l  ←  →", "previous / next column"),
+            ("0  $", "first / last column"),
+            ("Enter", "the row on its side, a field per line, and back"),
+            ("y  Y", "copy the field / the row as the file has it"),
+            ("m", "the file as written, and back"),
+            (":N", "go to row N"),
         ],
     ),
     (

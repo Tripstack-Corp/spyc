@@ -379,16 +379,7 @@ fn worktree_picker_jk_moves_highlight() {
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(std::path::PathBuf::from("/tmp/harness"));
         // Simulate an open worktree picker: 3 entries, cursor on the first.
-        app.state.pending_worktrees = Some(vec![
-            std::path::PathBuf::from("/tmp/wt0"),
-            std::path::PathBuf::from("/tmp/wt1"),
-            std::path::PathBuf::from("/tmp/wt2"),
-        ]);
-        let mut view =
-            PagerView::new_plain("worktrees", vec!["wt0".into(), "wt1".into(), "wt2".into()]);
-        view.picker_cursor = Some(0);
-        view.picker = Some(crate::ui::pager::PickerKind::Worktrees);
-        app.view.project_mut().pager = Some(view);
+        app.open_test_worktrees(&["/tmp/wt0", "/tmp/wt1", "/tmp/wt2"].map(std::path::Path::new));
 
         let cursor = |app: &App| app.view.project().pager.as_ref().unwrap().picker_cursor;
         app.handle_key(key('j')).unwrap();
@@ -403,7 +394,7 @@ fn worktree_picker_jk_moves_highlight() {
             app.view.project().pager.is_some(),
             "j/k keep the picker open"
         );
-        assert!(app.state.pending_worktrees.is_some());
+        assert!(app.view.project().worktree_list.is_some());
     });
 }
 
@@ -426,6 +417,7 @@ fn paste_into_open_finder_filters_not_pane() {
             limit: 200,
             walk_rx: None,
             walk_complete: true,
+            top: crate::fs::finder::TopK::default(),
         });
         app.handle_paste("foo\n".to_string());
         let picker = app
@@ -567,12 +559,16 @@ mod board_checkouts;
 mod board_later;
 mod board_news;
 mod board_places;
+mod board_posts;
 mod branch_diff;
 mod broken_config;
+#[cfg(unix)]
+mod broken_config_ways;
 mod check_view_3;
 mod claim_marks;
 mod claimed_files;
 mod claims_paged;
+mod claims_popup;
 mod claims_pressed;
 mod claims_shown;
 mod claims_still;
@@ -597,7 +593,9 @@ mod detach_waits;
 mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;
+mod far_agent;
 mod file_work;
+mod finder_batches;
 mod focused_column;
 mod folder_opening;
 mod git_looks;
@@ -620,16 +618,18 @@ mod jar_kitty_owner;
 mod jar_lapse;
 mod jar_later_kind;
 mod jar_lost_restart;
+mod jar_names;
 mod jar_orphans;
 mod jar_paste;
 mod jar_queue;
 mod jar_signals;
 mod jar_silence;
-mod jar_start;
+pub(super) mod jar_start;
 mod jar_unread;
 mod jar_unwelcomed;
 mod jar_upgrade_silent;
 mod jar_upgrade_which;
+pub(super) mod jarless_guard;
 mod jump_default;
 mod kitty_keys;
 mod large_files;
@@ -640,9 +640,13 @@ mod many_agents;
 mod mcp;
 mod mcp_answers;
 mod mcp_bind;
+mod move_names;
+mod names_in_sight;
 mod never_twice;
+mod no_agents_guard;
 mod no_colour;
 mod no_threads;
+mod other_case;
 mod outline_panel;
 mod pager_click_away;
 mod pager_resize;
@@ -680,6 +684,7 @@ mod remote_tab;
 mod restart_resume;
 mod restore_prompts;
 mod saved_in_time;
+mod script_work;
 mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
@@ -691,6 +696,7 @@ mod startup_commands;
 pub(super) mod stuck_start;
 mod tab_completion;
 mod tab_cwd;
+mod task_tab_ids;
 mod thinking_history;
 mod tiny_terminal_input;
 mod transcript_codex;
@@ -706,6 +712,7 @@ mod view_own_keys;
 mod vsplit;
 mod why_status;
 mod worktree_delete;
+mod worktree_list;
 mod writes_to_pane;
 mod yank_dir;
 mod yank_lines;

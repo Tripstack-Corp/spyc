@@ -37,15 +37,21 @@ use unicode_normalization::UnicodeNormalization as _;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
     pub at: PathBuf,
-    pub cause: Why,
+    pub because: Why,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// This one has its place: brought before it, or there under another name.
+    /// This one was brought to its place before it.
     TakenBy(PathBuf),
+    /// This one has its place, there under another name.
+    ThereAs(PathBuf),
     /// One is there by a name that can't be known, as its folder can't be listed.
     NotListed,
+    /// A file came to its place since spyc looked, or since the user was asked.
+    Came,
+    /// The file at its place isn't as it was when the user was asked.
+    Changed,
     /// A move copied it, and its disk said there was no such file to remove.
     NotRemoved,
 }
@@ -54,9 +60,11 @@ impl Skipped {
     /// Why, in words: by the other's name, and its folder's where the two names are the
     /// same.
     pub fn why(&self) -> String {
-        let taken_by = match &self.cause {
-            Why::TakenBy(taken_by) => taken_by,
+        let taken_by = match &self.because {
+            Why::TakenBy(at) | Why::ThereAs(at) => at,
             Why::NotListed => return "one is there, in a folder you can't list".to_owned(),
+            Why::Came => return "one came there since spyc looked".to_owned(),
+            Why::Changed => return "the one there changed since you were asked".to_owned(),
             Why::NotRemoved => return "it is copied, but its disk didn't remove it".to_owned(),
         };
         let name = Path::new(taken_by.file_name().unwrap_or_default());
@@ -98,7 +106,7 @@ pub(super) struct Listed {
 }
 
 impl Listed {
-    fn of(folder: &Path) -> io::Result<Self> {
+    pub(super) fn of(folder: &Path) -> io::Result<Self> {
         #[cfg(test)]
         LISTINGS.set(LISTINGS.get() + 1);
         let mut names: HashMap<String, Vec<(OsString, u64)>> = HashMap::new();
@@ -110,6 +118,12 @@ impl Listed {
         }
         let numbered = true;
         Ok(Self { names, numbered })
+    }
+
+    /// Whether it lists `name`, its accents composed in either way.
+    pub(super) fn has(&self, name: &OsStr) -> bool {
+        let mut alike = self.alike(name).iter();
+        alike.any(|(its, _)| same_but_for_accents(its, name) || its == name)
     }
 
     fn alike(&self, name: &OsStr) -> &[(OsString, u64)] {
@@ -149,8 +163,23 @@ fn is_at(at: &Path, there: &Metadata) -> bool {
     fs::symlink_metadata(at).is_ok_and(|at| id(&at) == id(there))
 }
 
+/// Whether `dst` is `src` itself, by another form of the name it has in its folder: on a
+/// disk that takes `Notes` and `notes` for one. A file with two hard links there has both
+/// its names listed, and neither is a form of the other.
+pub fn is_new_form(src: &Path, dst: &Path) -> bool {
+    let Some((name, new)) = src.file_name().zip(dst.file_name()) else {
+        return false;
+    };
+    let folder = |at: &Path| fs::metadata(folder_of(at)).map(|folder| id(&folder)).ok();
+    name != new
+        && fs::symlink_metadata(dst).is_ok_and(|there| is_at(src, &there))
+        && folder(src).is_some_and(|one| folder(dst) == Some(one))
+        && Listed::of(folder_of(src))
+            .is_ok_and(|listed| matches!(listed.alike(new), [(only, _)] if only == name))
+}
+
 /// Whether two names are one but for how their accents are composed.
-fn same_but_for_accents(a: &OsStr, b: &OsStr) -> bool {
+pub(super) fn same_but_for_accents(a: &OsStr, b: &OsStr) -> bool {
     let both = a.to_str().zip(b.to_str());
     both.is_some_and(|(a, b)| a.nfd().eq(b.nfd()))
 }
@@ -200,17 +229,17 @@ impl Copies {
         at: Metadata,
         followed: bool,
     ) -> io::Result<bool> {
-        let why = match self.brought_to(dst, &at, followed) {
+        let because = match self.brought_to(dst, &at, followed) {
             Some(first) if first == src => None,
             Some(first) => Some(Why::TakenBy(first.clone())),
             None if self.came_with_its_file(src, dst) => None,
             None => self.another_at(dst, &at)?,
         };
-        let Some(why) = why else {
+        let Some(because) = because else {
             return Ok(false);
         };
         let at = src.to_path_buf();
-        let skipped = Skipped { at, cause: why };
+        let skipped = Skipped { at, because };
         if self.apart.unlocked {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, skipped.why()));
         }
@@ -227,7 +256,7 @@ impl Copies {
 
     /// Whether `src` is where macOS keeps a file's attributes on a disk with none, and
     /// `dst` came as that file was brought.
-    fn came_with_its_file(&self, src: &Path, dst: &Path) -> bool {
+    pub(super) fn came_with_its_file(&self, src: &Path, dst: &Path) -> bool {
         let file = |at: &Path| {
             let name = at.file_name().filter(|name| is_beside_a_file(name))?;
             Some(at.with_file_name(OsStr::from_bytes(&name.as_bytes()[2..])))
@@ -274,7 +303,7 @@ impl Copies {
         let Some(its) = its else {
             // Gone again, or in no list, as some network disks have it.
             let there = fs::symlink_metadata(dst).is_ok();
-            return Ok(there.then(|| Why::TakenBy(dst.to_path_buf())));
+            return Ok(there.then(|| Why::ThereAs(dst.to_path_buf())));
         };
         if its == name {
             return Ok(None);
@@ -284,7 +313,7 @@ impl Copies {
             Err(e) if same_but_for_accents(&its, name) => return Err(e).at(dst),
             Err(_) => false,
         };
-        Ok((!same).then(|| Why::TakenBy(folder.join(its))))
+        Ok((!same).then(|| Why::ThereAs(folder.join(its))))
     }
 
     /// Bring `src` to `dst` with `bring`, and know what is there from then on.
@@ -316,6 +345,9 @@ impl Copies {
         bring: impl FnOnce(&mut Self) -> io::Result<()>,
     ) -> io::Result<()> {
         bring(self)?;
+        if self.just_skipped(src) {
+            return Ok(());
+        }
         let Ok(at) = fs::symlink_metadata(dst) else {
             return Ok(());
         };

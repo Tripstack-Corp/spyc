@@ -1,9 +1,12 @@
 //! Which notification an agent's turn gets: the pure decision from its
 //! activity's `old → new` edge and the project's `[notify]`, and the words
-//! it says them in.
+//! it says them in. A tab on another host is held to one every few seconds.
 
+use std::time::Duration;
+
+use super::{ActivityScan, BellNote, Effect, ProjectNotify};
 use crate::config::{DesktopVia, NotifyConfig};
-use crate::pane::AgentActivity;
+use crate::pane::{AgentActivity, TabInfo};
 use crate::ui::project_chips::ProjectAttention;
 
 /// What a status transition should trigger, after `[notify]` gating +
@@ -154,5 +157,99 @@ pub(super) fn notification_text(who: &Subject, new: AgentActivity) -> (String, S
             format!("{place} reported an error"),
         ),
         _ => (agent, place),
+    }
+}
+
+/// How long after a tab on another host has notified its next ones are held
+/// and joined. Its reports are that host's to send, as many as it likes; a
+/// turn of an agent's takes longer.
+const FAR_NOTICE_EVERY: Duration = Duration::from_secs(5);
+
+impl ActivityScan<'_> {
+    /// Note and notify that the tab at `index` in `project` is `new`, when that
+    /// is an edge, or a held notice is due.
+    ///
+    /// The edge compares `new` against `notified` (this settle owns it), NOT
+    /// `activity`: the MCP `report_status` handler pre-sets `activity` for an
+    /// instant dot, which would otherwise erase the Idle→Blocked edge before we
+    /// see it (→ no ping). It is decided against the old `notified`, which then
+    /// advances.
+    pub(super) fn settle_notice(
+        &mut self,
+        info: &mut TabInfo,
+        new: AgentActivity,
+        index: usize,
+        focused: bool,
+        project: &ProjectNotify,
+    ) {
+        let edge = new != info.notified;
+        let held = std::mem::take(&mut info.far_notices.held);
+        if !edge && !held {
+            return;
+        }
+        let label = info.shown_label();
+        let who = Subject {
+            label: &label,
+            tab_number: index + 1,
+            project: project.named.as_deref(),
+            blocked_on: info.waiting_for(),
+        };
+        let origin = project.origin_of(index, &info.id);
+        let said = |blocked_on| {
+            let named = Subject {
+                project: None,
+                blocked_on,
+                ..who
+            };
+            notification_text(&named, new).0
+        };
+        // The log is kept: it has the tool, not what the tool acts on.
+        if edge && let Some(kind) = super::super::events::noted_turn(new) {
+            let label = info.blocked_on().map(Into::into);
+            self.notes.push((kind, said(label), origin.clone()));
+        }
+        // What a held notice was the edge of has been and gone: the tab is
+        // said as it stands, if that is still worth it.
+        let old = if edge {
+            info.notified
+        } else {
+            AgentActivity::Working
+        };
+        let plan = notification_for_transition(old, new, &project.cfg, focused, self.is_ssh, &who);
+        let quiet = info
+            .far_notices
+            .quiet_until
+            .filter(|until| self.now < *until);
+        match quiet {
+            _ if plan.is_silent() => {}
+            Some(until) => {
+                info.far_notices.held = true;
+                self.wake_at(until);
+            }
+            None => {
+                if plan.visual && !project.in_view && who.project.is_some() {
+                    self.note_bell(BellNote {
+                        blocked: new == AgentActivity::Blocked,
+                        order: project.order,
+                        tab_number: who.tab_number,
+                        text: said(who.blocked_on.clone()),
+                        origin,
+                    });
+                }
+                self.start_visual |= plan.visual;
+                if plan.system.is_some() || plan.osc9.is_some() || plan.bell {
+                    self.effects.push(Effect::Notify {
+                        system: plan.system,
+                        osc9: plan.osc9,
+                        bell: plan.bell,
+                    });
+                }
+                if info.far.is_some() {
+                    info.far_notices.quiet_until = Some(self.now + FAR_NOTICE_EVERY);
+                }
+            }
+        }
+        self.stopped |= edge && project.in_view && info.notified == AgentActivity::Working;
+        info.notified = new;
     }
 }

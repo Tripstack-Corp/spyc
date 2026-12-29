@@ -9,6 +9,8 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::Frame;
 
+use crate::ui::ansi_lines::is_dropped_control;
+
 /// Place the terminal cursor where a pty child put it, in frame coordinates.
 ///
 /// Takes the child's screen and the rect it was drawn into rather than reaching
@@ -187,8 +189,8 @@ pub fn eof_marker_line(tail: &str) -> ratatui::text::Line<'static> {
 ///    after the *last* `\r` -- the same final state a real terminal
 ///    would show. Trailing CRs are excluded from that search: a CR
 ///    moves the cursor to column 0 and erases nothing, so a segment
-///    ending in one keeps its text. Streaming pagers re-run this every
-///    tick, so the user sees live progress (latest frame each redraw).
+///    ending in one keeps its text. A pager that reads a program as it runs
+///    does the same (`ui::ansi_lines`), so the user sees live progress.
 /// 3. Strip stray ASCII control bytes that aren't whitespace or ANSI
 ///    escape. Some `git log` commit messages, mboxen, and old-school
 ///    formatter output carry `\b` (man-page bold trick), `\v`, `\f`,
@@ -244,23 +246,19 @@ pub fn strip_crlf(bytes: &[u8]) -> Vec<u8> {
     // Pass 3: drop other ASCII control bytes (keep \t, \n, ESC).
     step2
         .into_iter()
-        .filter(|b| {
-            !matches!(
-                b,
-                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1a | 0x1c..=0x1f | 0x7f
-            )
-        })
+        .filter(|&b| !is_dropped_control(b))
         .collect()
 }
 
 /// Turn an accumulated pty buffer into pager lines: normalize CRLF / bare CR
 /// via [`strip_crlf`], then ANSI-parse, falling back to empty on a parse
-/// error. Shared by the background-task pagers (`:fg` re-attach, the static
-/// exited-task view, the live task viewer) and the streaming-capture rebuild,
-/// which all built `strip_crlf(buf) → into_text().unwrap_or_default().lines`
-/// by hand.
+/// error. For text that is all there, as `:events` and `:stderr` have it: a
+/// program's output is read as it comes (`PagerView::read_output`), into the
+/// lines this gives for the whole.
 pub fn buffer_to_lines(buffer: &[u8]) -> Vec<ratatui::text::Line<'static>> {
     use ansi_to_tui::IntoText;
+    #[cfg(test)]
+    crate::ui::ansi_lines::parsed_in_tests::add(buffer.len());
     strip_crlf(buffer)
         .as_slice()
         .into_text()

@@ -17,13 +17,20 @@
 //! was typing something else, or no terminal was there to show it.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
-use super::{App, Mode, PaneTabs, Prompt, PromptKind};
+use crossterm::event::KeyEvent;
+
+use super::file_ops::still::{OnceStill, TypedKey};
+use super::scheduler::Deadline;
+use super::{App, Mode, PaneTabs, Prompt, PromptKind, RunCtx};
+use crate::keymap::{Resolver, UserKeymap};
 use crate::pane::tabs::strip_exit_suffix;
 
 /// Which input a question takes for its answer, by how many inputs the reader
 /// had sent when a frame first showed it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AnsweredBy {
     /// Any, typed ahead of it too.
     #[default]
@@ -32,23 +39,55 @@ pub enum AnsweredBy {
     NoneYet,
     /// What the reader sent after this many.
     After(u64),
+    /// A no at any time, and a yes from hands that were still: it replaces files.
+    OnceStill(Box<OnceStill>),
 }
 
 impl AnsweredBy {
+    /// For a question that `chord`, half typed in the list, was dropped for.
+    pub(super) fn once_still(chord: Resolver) -> Self {
+        Self::OnceStill(Box::new(OnceStill::undrawn(chord)))
+    }
+
     /// A frame that shows the question was written, after which the reader
     /// had sent `inputs_seen`.
-    pub(super) const fn note_drawn(&mut self, inputs_seen: u64) {
-        if matches!(self, Self::NoneYet) {
-            *self = Self::After(inputs_seen);
+    pub(super) fn note_drawn(&mut self, inputs_seen: u64) {
+        match self {
+            Self::NoneYet => *self = Self::After(inputs_seen),
+            Self::OnceStill(still) => still.note_drawn(Instant::now()),
+            Self::Any | Self::After(_) => {}
         }
     }
 
-    /// Whether the input the loop is taking, its `handled`th, may answer.
-    pub(super) const fn takes(self, handled: u64) -> bool {
+    /// The question is to be drawn, or drawn again, before it is answered.
+    pub(super) fn hold_until_drawn(&mut self) {
+        match self {
+            Self::OnceStill(still) => still.hold_until_drawn(),
+            _ => *self = Self::NoneYet,
+        }
+    }
+
+    /// Whether `key`, the loop's `handled`th input, may answer. `before` is the key typed
+    /// before it.
+    pub(super) fn takes(
+        &self,
+        key: &KeyEvent,
+        handled: u64,
+        before: Option<TypedKey>,
+        keymap: &UserKeymap,
+    ) -> bool {
+        match self {
+            Self::OnceStill(still) => still.takes(key, handled, before, keymap),
+            _ => self.takes_input(handled),
+        }
+    }
+
+    /// The same of an input that may be a paste, which never answers one that replaces files.
+    pub(super) const fn takes_input(&self, handled: u64) -> bool {
         match self {
             Self::Any => true,
-            Self::NoneYet => false,
-            Self::After(sent) => handled > sent,
+            Self::NoneYet | Self::OnceStill(_) => false,
+            Self::After(sent) => handled > *sent,
         }
     }
 }
@@ -120,10 +159,10 @@ impl App {
     /// The question up now: noted as the loop's pass begins, before anything
     /// lands.
     pub(super) fn question_up(&self) -> Option<QuestionUp> {
+        if let Some(ask) = self.state.removal_up() {
+            return Some(QuestionUp::Removal(ask));
+        }
         match &self.state.mode {
-            Mode::Prompting(p) if matches!(p.kind, PromptKind::RemoveConfirm) => {
-                Some(QuestionUp::Removal(self.state.removals_asked))
-            }
             Mode::Prompting(p) => Some(QuestionUp::Says(p.prefix.clone())),
             Mode::Normal => None,
         }
@@ -143,11 +182,50 @@ impl App {
 
     /// A terminal attached: what is typed there before a frame shows it the
     /// question up now, whoever saw it on the last terminal, answers nothing.
-    pub(super) const fn hold_question_for_new_terminal(&mut self) {
+    pub(super) fn hold_question_for_new_terminal(&mut self) {
         if let Mode::Prompting(p) = &mut self.state.mode {
             p.hold_until_drawn();
         }
         self.runtime.orphan_jars.shown_after = None;
+    }
+
+    /// A frame was written to the terminal, after which the reader had sent
+    /// `inputs_seen`. A question that waits to be drawn, or a pop-up about jars
+    /// no spyc owns (`orphan_jars`), is answered only by input sent after the
+    /// first frame that showed it. A frame below the size floor shows none.
+    pub(super) fn note_frame_drawn(&mut self, inputs_seen: u64) {
+        if self.frame_too_small() {
+            return;
+        }
+        let Mode::Prompting(p) = &mut self.state.mode else {
+            return;
+        };
+        p.answered_by.note_drawn(inputs_seen);
+        if matches!(
+            p.kind,
+            PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
+        ) {
+            let shown_after = &mut self.runtime.orphan_jars.shown_after;
+            shown_after.get_or_insert(inputs_seen);
+        }
+    }
+
+    /// Let the question that replaces files take what is typed from now on, if the user's
+    /// hands were still. Otherwise wake the loop when they may have been.
+    pub(super) fn settle_question_waits(&mut self, now: Instant, ctx: &mut RunCtx) {
+        let read = self.runtime.inputs_read.load(Ordering::Acquire);
+        let last = self.view.last_keys.last;
+        let due = match &mut self.state.mode {
+            Mode::Prompting(Prompt {
+                answered_by: AnsweredBy::OnceStill(still),
+                ..
+            }) => still.wait_ends(now, read, last),
+            _ => None,
+        };
+        match due {
+            Some(due) => ctx.scheduler.arm(Deadline::QuestionWait, due),
+            None => ctx.scheduler.disarm(Deadline::QuestionWait),
+        }
     }
 
     /// Ask before closing the active tab when its program's end wasn't seen
@@ -184,6 +262,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{AnsweredBy, ends_unseen, out_of_reach};
+    use crossterm::event::KeyCode;
 
     #[test]
     fn a_host_out_of_reach_is_named_with_its_tabs_and_near_ones_as_before() {
@@ -216,18 +295,23 @@ mod tests {
     #[test]
     fn only_input_sent_after_the_first_frame_that_showed_it_answers() {
         let mut by = AnsweredBy::NoneYet;
-        assert!(!by.takes(u64::MAX), "undrawn, nothing answers it");
+        assert!(!takes(&by, u64::MAX), "undrawn, nothing answers it");
         by.note_drawn(3);
-        assert!(!by.takes(3), "read before it was drawn");
-        assert!(by.takes(4));
+        assert!(!takes(&by, 3), "read before it was drawn");
+        assert!(takes(&by, 4));
         by.note_drawn(9);
-        assert!(by.takes(4), "a later frame changes nothing");
+        assert!(takes(&by, 4), "a later frame changes nothing");
     }
 
     #[test]
     fn a_question_that_takes_any_input_keeps_taking_it() {
         let mut by = AnsweredBy::Any;
         by.note_drawn(3);
-        assert!(by.takes(1));
+        assert!(takes(&by, 1));
+    }
+
+    fn takes(by: &AnsweredBy, handled: u64) -> bool {
+        let keymap = crate::keymap::UserKeymap::default();
+        by.takes(&KeyCode::Char('x').into(), handled, None, &keymap)
     }
 }

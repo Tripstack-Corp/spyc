@@ -86,7 +86,9 @@ one that fails on its first request turns the tab from `waiting` to `blocked`.
 
 Semantically reported `blocked` is **latched**: it stays red until you settle the prompt in that pane —
 **Enter** to answer it, **Esc** or **`^c`** to dismiss it — or the agent files a
-newer report. No timer or stray output bounces it off. The dismissal keys count
+newer report. In a Claude Code tab each question waits by itself: a key ends the
+one in front, and what the main agent does next ends its own, not a subagent's
+([below](#each-question-waits-by-itself)). No timer or stray output bounces it off. The dismissal keys count
 because no hook reports one: Claude Code ends a declined turn as a user
 interrupt, and `Stop` doesn't fire on an interrupt, so by the hooks alone the
 keystroke is the only signal spyc gets.
@@ -103,25 +105,29 @@ mends the dot by it (`src/agent/turn_facts.rs`):
 |---|---|
 | a turn began that no hook has named (`turnPromptId`) | `done`, `idle` or `waiting` turns to `working`: a queued prompt's turn. Its `Stop` hook ends it, or the file's `turn_duration` |
 | the turn was interrupted | `working` turns to `idle`, though spyc saw no key |
-| the call a question is about started, ended or was refused | that question is off. With the last one `blocked` turns to `working` |
+| the call a question is about started, ended or was refused | that question is off. With the last one `blocked` turns to `working`, or to what the main agent said since |
+| a subagent that asked has finished | its questions are off, in the same way |
 | the turn was interrupted, as when a tool is refused with no reason given | the questions of every call this file has are off. With the last one `blocked` turns to `idle` |
 
 **Each question is tied to its own call.** A question's hook names no call, but
-it has the call's tool and input, and so has the call's line in the file. The
+it has the call's tool and input, and so has the call's line in the file. A
+subagent has a file of its own beside the session's, which spyc follows too. Its
+hook names it (`agent_id`), so its question is held against that file alone. The
 reporter sends spyc a hash of the two, never the command, and spyc makes the same
 hash of each call it reads (`src/agent/call_hash.rs`). So another call takes no
-question off, nor does a number: **pressing one changes nothing by itself**,
-since it may be typed into a text the question takes. **Enter**, **Esc** and
-**`^c`** settle the dot at once, as above. A question of the agent's own
+question off, though another agent's does the very same, nor does a number:
+**pressing one changes nothing by itself**, since it may be typed into a text the
+question takes. **Enter**, **Esc** and **`^c`** settle the question in front at
+once, as above. A question of the agent's own
 (`AskUserQuestion`, a plan) needs its result: its call may start as it is
 shown.
 
 **Calls that do the same can't be told apart**, so while one of them hasn't
 started, one question about them stays open, whichever it is about.
 
-**A question that is tied to no call stays red until the next hook that isn't a
-question, or one of those three keys.** That is every question of a subagent,
-whose calls are in a file of its own; one whose hook sent no hash, from an older
+**A question that is tied to no call stays red until the main agent's next hook
+that isn't a question, or one of those three keys.** That is every question of a
+subagent whose hook doesn't name it; one whose hook sent no hash, from an older
 `spyc`; one whose call is over 256 KB, a longer line than spyc reads; and one
 whose call had started before the file was first read or when it was replaced, or
 came before the last 32 calls.
@@ -129,13 +135,16 @@ came before the last 32 calls.
 A turn is matched by its prompt's id, which the hooks carry too; no time is
 compared. What can't be placed leaves the dot as it was. It can still be wrong:
 
-- **Red while the agent works:** until the file's line is read; after the answer
-  to a question tied to no call, a subagent's above all.
-- **Not red while the agent waits:** a subagent asks about a call, and the main
-  agent makes one with the same tool and input. The same for a call of the main
-  agent's own that needed no approval, when its lines are read after the question
-  was asked and before those of the call asked about. Enter in
-  a question's text, or at the first of two questions, as before.
+- **Red while the agent works:** until the file's line is read, which for a
+  subagent's call may be its result alone; after the answer to a question tied to
+  no call; until the next `Stop`, for a question of a subagent that ended with an
+  interrupted turn and whose files don't say so.
+- **Not red while the agent waits:** a call of an agent's own that needed no
+  approval does what the one it asks about does, and its lines are read after the
+  question was asked and before those of that call. The main agent's does the
+  same as a subagent's whose hook doesn't name it. Enter typed into a question's
+  text, before its last answer. With the strip off, a number typed into the first
+  question's text, then Enter, ends the second's too.
 - **Done while a queued turn works:** until the file's line is read.
 - **Working after the end:** a queued turn whose `Stop` hook didn't run, until the
   file's own end of the turn; and a resumed conversation whose last turn was cut
@@ -148,6 +157,36 @@ session whose file isn't there yet when a hook reports, until the next report; a
 remote tab; another agent; and, for its turns, a Claude Code whose hooks name no
 `prompt_id`. There a tool allowed or refused by its number stays red until the
 next hook, and a queued prompt's turn reads `done`.
+
+#### Each question waits by itself
+
+The main agent and its subagents each keep their own questions, and the dot is
+red while any of them waits. The main agent may stop, be prompted or be woken
+meanwhile: what it says is kept, and shows once the last question is over. A
+question of the main agent's own ends with its next hook that isn't one. A
+subagent's ends with the first of these:
+
+- its call started or ended, by its file, while the strip follows it
+- the subagent finished, by its file, while the strip follows it
+- a `Stop` of the main agent whose list of background work leaves it out, or has
+  no list. This needs no strip, and every subagent that ends wakes the main agent
+  to a turn that has a `Stop`. It takes the `id` in that list for the hook's
+  `agent_id`; no recording of a subagent's question has shown that they are the
+  same. If they differ, the question's red ends too early, at that `Stop`
+- **Enter**, **Esc** or **`^c`**, when it is in front: the first asked. **Esc** or
+  **`^c`** at a question of the main agent's own ends its turn, and so all of its
+  own
+- the main agent's next hook, or the next of those three keys, when a key that may
+  have answered it was pressed and no file is followed that would say so: a digit,
+  a letter, **Shift-Tab** or a paste. An arrow, a page key, a `^` chord, the mouse
+  or a focus report isn't one. A key counts for the first question that none has
+  yet
+- the program ends
+
+So a question answered where spyc sees neither a key nor the file, by the mouse
+with the strip off, say, is red until its subagent ends, or you press Enter. A
+hook that names no agent is taken for the main agent's, so with an older Claude
+Code any question ends with the next hook.
 
 `:why-status` names the source as `session file` and says how long after the
 line's own time it was read.
@@ -271,7 +310,7 @@ in `/hooks`; spyc neither approves them nor edits trust records. See the
 `:activity dump` also retains up to eight bounded hook-event summaries per
 pane, oldest first, after status expiry or dismissal. A restart clears them.
 The reporter forwards only event/tool names, notification subtype and available
-turn/prompt/call ids; it excludes arguments, prompts, response text and tool output.
+turn/prompt/call/subagent ids; it excludes arguments, prompts, response text and tool output.
 A question's report also has the hash of its call, which spyc keeps in memory
 while the question is open: no dump, trace or saved file has it, since a short
 command can be guessed from its hash.
@@ -544,6 +583,22 @@ one count. So a second permission for the same tool ends it, though the agent
 was blocked throughout, and Claude's `Notification` about the first doesn't. No
 clock ends it. It is kept in memory only.
 
+**What agents post (#817).** `post_to_board(text, kind?)` puts a line on the
+board from an agent to the user, and only that way: no agent reads another's,
+and the user answers in the agent's tab. Who posts is the tab the connection
+named at `initialize`, as for `report_status`. A call has no argument to name
+another. A connection with no tab, or one bound to another project than its
+tab's, is refused. A post is a claim, so it is drawn after `says:`, or `asks:`
+for a question, as any text can end like one. It is cleaned as a
+notification's text is, and nothing acts on it: no dot, notification,
+permission or order on the board. `AppState::board_posts`
+(`src/agent/board_posts.rs`) keeps 200 for each tab by its id and takes 10 a
+minute, a window that slides. `^a R` gives the tab another id and its posts go
+along. None is saved: they go with the tab, and at `:q`, `^d` and `:upgrade`. A
+post asks for no frame of its own. The board in view draws it as it settles
+before the loop's next wait, once for all that came, and with the board closed
+nothing is drawn.
+
 ---
 
 ## 3. Session persistence & resume
@@ -586,10 +641,10 @@ persisted** (survives `-r`), and a claim is **auto-released when its tab closes*
 |------|--------------|
 | `register_scope(paths, intent, pr?, note?)` | Claim a file set. `intent` = `editing` (informational) or `merging` (blocks others' waits). Returns `{claim_id, conflicting_merges}`. |
 | `list_scopes()` | The whole registry — who's touching what, intents, PRs. Check before you merge. A claim's intent reads `unknown` when a later spyc saved one this spyc doesn't know; it blocks no one. |
-| `wait_for_scope_clear(paths, timeout_ms?)` | **Block** until no *other* owner's `merging` claim overlaps `paths`, or the timeout fires (default 5 min, hard cap 10 min). Returns `{outcome: cleared|timed_out, conflicts}`. Your own claims never block you. |
+| `wait_for_scope_clear(paths, timeout_ms?)` | **Block** until no *other* owner's `merging` claim overlaps `paths`, or the timeout fires (default 5 min, hard cap 10 min). Returns `{outcome: cleared|timed_out, conflicts}`. Your own claims never block you. Your other calls are answered while it waits. Cancelling the call ends it, and so does closing the connection. One connection holds 8 waits at most. |
 | `release_scope(id)` | Drop a claim (also automatic on tab close). |
 
-`paths` are literal paths or globs (`src/app/*.rs`); overlap is checked either
+`paths` are literal paths or globs (`src/app/*.rs`), a list or one alone as a string; overlap is checked either
 direction. Only **`merging`** claims block a wait — `editing` is purely
 informational.
 
@@ -611,8 +666,7 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   and its tab, `claimed:claude@2`, or `c:claude@2` where the words would cut the
   path. An agent of another project is `claude@web:2`. Every agent with a claim
   on the file is named; the short form of several lists their tabs, `c:@2,@web:1`.
-  A bar with no room for that leaves it out. The file's menu (`.`, or a
-  right-click) starts with a row for each that goes to its tab. A claim on a directory or a glob covers the files
+  A bar with no room for that leaves it out. A claim on a directory or a glob covers the files
   in it. A file claimed in one worktree is claimed in every other of the same
   repository, but a claim on a whole checkout is on that one alone, and neither
   it nor a claim on a folder is on a worktree or submodule kept inside. A name an
@@ -640,6 +694,25 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   at your next such change, or at a later one where a page turned would pass names
   by with the column, and the status bar names it meanwhile. A list under 11
   columns has none.
+- **A marked directory**: the status bar says `claims inside: claude@2`, or
+  `ci:claude@2` in short, for who claimed something in it, and `claimed:` for a
+  claim on the directory itself. Those named are those the mark is for, so an
+  agent whose glob is on a file that another's claim names is named too.
+- **The entry's menu** (`.`, or a right-click), and a click on its mark, which
+  opens these lines alone: under `Claimed by:` and `Claimed inside by:`, a line
+  for each agent, this project's first, with the key that goes to its tab, what
+  the claim is for (`merging` before `editing`, then the latest) and its age. An
+  agent of another project is `web › claude`, and it and a tab past the ninth
+  have no key. Under a directory's agent are up to three of the paths it
+  claimed there, and how many more; one in another worktree is shown whole,
+  and one behind a link as the link shows it. On a screen too short for all of
+  it these lines give way, never the menu's own: first the paths go, then the
+  agents after the first are counted, then one line is left, `Claimed by: ^a 1
+  jar_campaign and 2 more`, whose count opens `:agent registry`. A menu that
+  fills the screen by itself has them in its top border, `a.rs · claimed: ^a 1
+  claude +2`, or `claimed inside:` on a directory, whose name is cut for it as a
+  file's is. A click there does what one on the line would, and no arrow goes
+  there. A click on the mark still shows the lines.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.
@@ -655,7 +728,7 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   through the *registry*, not by typing into each other's terminals.
 - **No streaming event feed** (`subscribe_events`) — `wait_for_scope_clear` + the
   `:agent` dumps cover the need; a continuous feed invites agents narrating at
-  each other.
+  each other. `post_to_board` goes to the user alone.
 - **No cross-instance registry** — coordination is within one spyc (its shared
   socket). Agents in *separate* spyc processes don't see each other's claims.
 - **No many-pane grid** — spyc is a file and agent manager, not a multiplexer.

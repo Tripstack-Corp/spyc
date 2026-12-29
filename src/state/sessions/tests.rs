@@ -284,6 +284,7 @@ fn effective_kind_passes_through_explicit_value() {
         copy_of: None,
         built_by_spyc: false,
         remote: None,
+        vim: None,
     };
     assert_eq!(tab.effective_kind(), AgentKind::Codex);
     tab.agent_kind = AgentKind::Other;
@@ -620,6 +621,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                 copy_of: None,
                 built_by_spyc: false,
                 remote: None,
+                vim: None,
             }],
         );
         save_session(&session).unwrap();
@@ -664,6 +666,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     copy_of: None,
                     built_by_spyc: false,
                     remote: None,
+                    vim: None,
                 }],
             );
             save_session(&s).unwrap();
@@ -704,6 +707,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     copy_of: None,
                     built_by_spyc: false,
                     remote: None,
+                    vim: None,
                 }],
             );
             save_session(&s).unwrap();
@@ -1209,6 +1213,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     copy_of: None,
                     built_by_spyc: false,
                     remote: None,
+                    vim: None,
                 },
                 SavedTab {
                     command: "codex".into(),
@@ -1232,6 +1237,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     copy_of: None,
                     built_by_spyc: false,
                     remote: None,
+                    vim: None,
                 },
             ],
         );
@@ -1363,6 +1369,7 @@ fn tab_omits_absent_session_id_in_json() {
         copy_of: None,
         built_by_spyc: false,
         remote: None,
+        vim: None,
     };
     let json = serde_json::to_value(&bare).unwrap();
     assert!(

@@ -111,6 +111,9 @@ pub struct ChordHint {
     /// what is drawn and hit-tested. Owned, as a task's row names its number
     /// and a make target's row its target and label.
     pub(super) rows: Vec<(String, String)>,
+    /// The lines above the rows: who claimed a menu's entry. The entries that
+    /// are on them are the first of `entries`.
+    pub(super) head: Vec<super::mouse::chord_hit::head::HeadLine>,
     /// The keys that armed the chord (`g`, `^a`, `Space`), which a row's key
     /// follows when the hint names it; empty for an object's menu, whose rows
     /// carry whole keys.
@@ -121,7 +124,7 @@ pub struct ChordHint {
 }
 
 impl ChordHint {
-    /// The rows as `chord_hit::chord_hint_layout` lays them out.
+    /// The rows as `chord_hit` lays them out.
     pub(super) fn row_refs(&self) -> Vec<(&str, &str)> {
         self.rows
             .iter()
@@ -175,6 +178,9 @@ pub struct MenuState {
     /// A make menu's targets and the filter typed over them, which its rows
     /// are rebuilt from; `None` in any other menu.
     pub(super) make: Option<super::make_menu::MakeMenu>,
+    /// Whether it is a claim mark's: it has no row with a letter for its key,
+    /// so `j` and `k` move the highlight.
+    pub(super) is_claims: bool,
     /// What its rows act on in the list; `None` in a menu of anything else.
     pub(super) about: Option<super::menus::About>,
 }
@@ -231,12 +237,20 @@ pub(super) struct ProjectView {
     /// What the right column held, while the `b` opened over it hasn't opened.
     pub(super) before_b: Option<super::navigate::BeforeB>,
     pub(super) pager_history: PagerHistory,
+    /// The open `W l` list's rows, which its pager is numbered by.
+    pub(super) worktree_list: Option<super::worktree_picker::WorktreeList>,
+    /// The times its `W l` lists have found.
+    pub(super) worktree_times: super::worktree_picker::LastTimes,
     /// The view `?` was opened from, whose keys lead it: a resize builds it
     /// again while the help itself has the keyboard.
     pub(super) help_from: Option<crate::keymap::view_keys::KeyView>,
-    /// Cached `build_rows()` output; invalidated by `list_generation`.
+    /// Cached `build_rows()` output; invalidated by `list_generation`, and
+    /// both columns' by `cached_rows_removal`.
     pub(super) cached_rows: Vec<Row>,
     pub(super) cached_rows_gen: u64,
+    /// The question before a delete that was up as the rows were built
+    /// (`AppState::removal_up`).
+    pub(super) cached_rows_removal: Option<u64>,
     /// Page settle cache key: (list_gen, view_top, cursor, width, height,
     /// marker prefix).
     pub(super) cached_grid_key: (u64, usize, usize, u16, u16, u16),
@@ -292,9 +306,12 @@ impl ProjectView {
             displaced_preview: None,
             before_b: None,
             pager_history: PagerHistory::new(),
+            worktree_list: None,
+            worktree_times: super::worktree_picker::LastTimes::default(),
             help_from: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
+            cached_rows_removal: None,
             cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
             pages: crate::ui::list_view::Pages::default(),
             right_cached_rows: Vec::new(),
@@ -345,7 +362,11 @@ impl ProjectView {
 
     /// The view that load `id` fills, wherever it is kept, under a help too.
     pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
-        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
+        self.view_that(|view| view.loading.as_ref().is_some_and(|l| l.id == id))
+    }
+
+    /// The first view that `is_it`, wherever it is kept, under a help too.
+    fn view_that(&mut self, is_it: impl Fn(&PagerView) -> bool) -> Option<&mut PagerView> {
         self.views_mut().find_map(|view| {
             if is_it(view) {
                 Some(view)
@@ -482,6 +503,8 @@ pub struct ViewState {
     /// The answer to the question whether to connect an agent, while its key
     /// may still be down, and when it was last pressed.
     pub(super) held_answer: Option<(super::key_dispatch::HeldAnswer, std::time::Instant)>,
+    /// The last keys typed, for a question that takes a yes only from still hands.
+    pub(super) last_keys: super::file_ops::still::LastKeys,
     /// Keys whose press spyc took (a chord's keys, a binding's), not yet let
     /// go: their releases are spyc's too, never a program's.
     pub(super) keys_spyc_took: Vec<KeyCode>,
@@ -684,6 +707,14 @@ impl ViewState {
         }
     }
 
+    /// The pager of capture `id`, whichever project it is in and wherever it
+    /// is kept there; `None` once it is closed.
+    pub(super) fn view_of_capture(&mut self, id: u32) -> Option<&mut PagerView> {
+        self.projects
+            .values_mut()
+            .find_map(|project| project.view_that(|view| view.capture == Some(id)))
+    }
+
     /// Draw with `colours` from the next frame on, for the terminal that
     /// attached. `C`'s choice stands unless this terminal's `$NO_COLOR` says
     /// other than the last one's.
@@ -786,6 +817,7 @@ impl ViewState {
             // writes client configs, so the default is fine there.
             focus_chord_completed: None,
             held_answer: None,
+            last_keys: super::file_ops::still::LastKeys::default(),
             keys_spyc_took: Vec::new(),
             show_activity: false,
             activity_style: activity::HudStyle::default(),
@@ -857,6 +889,14 @@ impl ViewState {
     /// Mutable twin of [`Self::project`].
     pub(super) fn project_mut(&mut self) -> &mut ProjectView {
         Self::project_in(&mut self.projects, self.active)
+    }
+
+    /// The view of project `id`, in view or not, while it's open.
+    pub(super) fn project_by_id_mut(
+        &mut self,
+        id: super::state::ProjectId,
+    ) -> Option<&mut ProjectView> {
+        self.projects.get_mut(&id)
     }
 
     /// Every open project's context file.

@@ -204,8 +204,8 @@ mod floor_guard {
     use std::path::Path;
 
     /// The functions that may ask whether the frame fits: input dispatch, the
-    /// resize that leaves panes their size, and the frame that draws the
-    /// notice. Key, mouse and Lua handling never ask (#1874): the floor is one
+    /// resize that leaves panes their size, the frame that draws the notice,
+    /// and the note that a frame has shown a question. Key, mouse and Lua handling never ask (#1874): the floor is one
     /// rule in one place.
     const ALLOWED: &[(&str, &str)] = &[
         ("src/app/key_dispatch/below_floor.rs", "handle_input"),
@@ -213,6 +213,7 @@ mod floor_guard {
         ("src/app/key_dispatch/mod.rs", "handle_resize"),
         ("src/app/render/layout.rs", "frame_too_small"),
         ("src/app/render/mod.rs", "render_once"),
+        ("src/app/unseen_ends.rs", "note_frame_drawn"),
     ];
 
     /// The name of the function the byte at `at` sits in.

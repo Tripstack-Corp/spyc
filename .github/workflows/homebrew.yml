@@ -12,7 +12,9 @@
 # last release that has a build for it: the first 3.x bump writes the formula's
 # own version, a 2.x, into that block, and every later one leaves the block as
 # it is. An Intel Mac then keeps `spyc` and is offered nothing newer, and
-# `spyc-jar` is installed from 3.0.0 on alone, as 2.x's tarball has none. A bump
+# `spyc-jar` is installed from 3.0.0 on alone, as 2.x's tarball has none. The other
+# targets' programs, for a remote host, are installed from 3.1.0 on, whose
+# tarballs are the first to carry them. A bump
 # that would leave an Intel Mac with no build fails. A 2.x released after 3.0.0
 # goes into that block by hand, its `version` and `sha256`: this workflow finds
 # none of 3.x's tarballs in it, and fails.
@@ -146,6 +148,7 @@ jobs:
             /^ *depends_on macos: /              { next }
             /^ *depends_on arch: /               { next }
             /^ *bin\.install "spyc-jar" if /     { next }
+            /^ *\(lib\/"spyc"\)\.install "lib\/spyc\/targets" if / { next }
             in_macos && /^    # One universal binary / { next }
             in_macos && /^    # name it because .on_macos. itself / { next }
             intel && /^      # /                 { next }
@@ -167,7 +170,9 @@ jobs:
             /^ *bin\.install "spyc"(, "spyc-jar")?$/ {
               sub(/, "spyc-jar"$/, "")
               jar = $0
+              others = $0
               sub(/"spyc"$/, "\"spyc-jar\" if version >= \"3.0.0\"", jar)
+              sub(/bin\.install "spyc"$/, "(lib/\"spyc\").install \"lib/spyc/targets\" if version >= \"3.1.0\"", others)
             }
             /url ".*-macos-aarch64\.tar\.gz"/   { want = m; tag = "macos-aarch64" }
             /url ".*-linux-x86_64\.tar\.gz"/    { want = x; tag = "linux-x86_64" }
@@ -181,7 +186,7 @@ jobs:
             }
             { print > out }
             floor                               { print "      depends_on macos: :" macos > out; floor = 0 }
-            jar != ""                           { print jar > out; jar = ""; jseen = 1 }
+            jar != ""                           { print jar > out; print others > out; jar = ""; jseen = 1 }
             /^  on_macos do$/                   { mseen = 1; in_macos = 1 }
             in_macos && /^  end$/                { in_macos = 0 }
             END {
@@ -196,7 +201,7 @@ jobs:
             }
           ' "$f" || { rm -f "$f.new"; echo "formula layout unexpected — bailing"; exit 1; }
           mv "$f.new" "$f"
-          echo "--- updated formula ---"; grep -E 'version "|sha256 "|depends_on macos:|bin\.install' "$f"
+          echo "--- updated formula ---"; grep -E 'version "|sha256 "|depends_on macos:|\.install' "$f"
 
       - name: Show the formula's diff
         run: git -C tap diff

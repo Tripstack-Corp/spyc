@@ -18,11 +18,13 @@ pub mod held_keys;
 mod hits;
 mod layout;
 pub mod outline;
+mod output;
 pub mod panel;
 mod place;
 mod render;
 mod scroll_search;
 mod selection;
+pub mod table;
 mod tabs;
 mod tall;
 
@@ -30,6 +32,7 @@ pub use construct::{build_pager_help, build_scrollback_help};
 pub use display_only::{DisplayOnly, TIME_GUTTER_COLS};
 pub use layout::pager_inner_area;
 pub use layout::{centered_body_width, centered_col_width};
+pub use output::Output;
 pub use render::render;
 pub use tabs::{TabStops, tabs_as_spaces};
 
@@ -71,6 +74,8 @@ pub enum PickerKind {
     History,
     JumpHistory,
     Agents,
+    /// `F`: its keys are the finder's before any pager's.
+    Finder,
 }
 
 /// Where to render the pager. v1.5 introduces this so the same
@@ -212,6 +217,13 @@ pub struct PlacementCursor {
     pub kind: VisualKind,
 }
 
+/// A file on a remote host.
+#[derive(Debug, Clone)]
+pub struct OnHost {
+    pub host: String,
+    pub path: std::path::PathBuf,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct PagerView {
     pub title: String,
@@ -233,6 +245,9 @@ pub struct PagerView {
     /// When true, a view whose lines carry times (a transcript's) shows them
     /// in a gutter left of the line numbers. `c` toggles it.
     pub show_times: bool,
+    /// What the gutter shows beside each of a wrapped line's rows but the
+    /// first, so that no text can pass for the start of a line.
+    pub wrap_mark: Option<&'static str>,
     /// When true, show whitespace markers (·, $, etc.).
     pub show_whitespace: bool,
     /// Columns a tab takes where `tab_stops` doesn't say. Defaults to 4; set
@@ -285,6 +300,9 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// Where the file shown is, when it is on a remote host: spyc has only read
+    /// it there, so `v` and `p` are refused.
+    pub far: Option<OnHost>,
     /// What the place in that file is remembered by (`state::pager_positions`),
     /// worked out as it opened: its disk may not answer when it closes.
     pub position_key: Option<std::path::PathBuf>,
@@ -312,6 +330,10 @@ pub struct PagerView {
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,
     /// When true, suppress [EOF] and tilde markers (content is still arriving).
     pub streaming: bool,
+    /// Which capture this is the pager of (`PendingCapture::pager`).
+    pub capture: Option<u32>,
+    /// What it reads a program's output with, while more may come.
+    pub output: Option<Output>,
     /// The load that fills this view from a large file, while it runs.
     pub loading: Option<below::Loading>,
     /// The copy that waited for the lines of a load, now that they are in.
@@ -460,11 +482,17 @@ pub struct PagerView {
     pub md_kept: Vec<usize>,
     /// The outline beside the page.
     pub outline: panel::Panel,
+    /// A CSV or TSV file's rows, shown in place of `lines`, which has none.
+    pub table: Option<Box<table::Table>>,
 }
 
 /// The end of the title of a file that isn't all UTF-8
 /// ([`PagerView::not_utf8`]).
 pub const NOT_UTF8: &str = " · not UTF-8";
+
+/// Said in the title of a file whose colours and layout would take too much
+/// (`ui::room`).
+pub const TOO_MUCH: &str = " \u{26a0} plain text: too much to lay out";
 
 /// Sentinel title used to identify the pager-help overlay so the
 /// `Esc` handler can dismiss just the help and pop back to the

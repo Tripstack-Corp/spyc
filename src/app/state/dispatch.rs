@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::app::command_table::{CmdLayer, command_layer};
+use crate::app::command_table::{CmdLayer, command_layer, setenv_name, unknown_command};
 use crate::app::{Effect, Mode, Prompt, PromptKind};
 
 use super::{AppState, CommandResult, PromptResult};
@@ -157,9 +157,7 @@ impl AppState {
                         },
                     ));
                 }
-                None => self.flash_error(format!(
-                    "unknown sort mode: {rest} (name|size|mtime|ext|reverse)"
-                )),
+                None => self.flash_error(unknown_sort_mode(rest)),
             }
             return CommandResult::Handled;
         }
@@ -254,7 +252,7 @@ impl AppState {
                             "invalid flags mode: {value} (auto, short or full)"
                         )),
                     },
-                    _ => self.flash_error(format!("unknown setting: {key}")),
+                    _ => self.flash_error(format!("unknown setting: {}", setenv_name(key))),
                 }
             } else {
                 self.flash_error("usage: :set key=value");
@@ -277,7 +275,7 @@ impl AppState {
             return CommandResult::NotHandled;
         }
 
-        self.flash_error(format!("unknown command: {input}"));
+        self.flash_error(unknown_command(input));
         CommandResult::Handled
     }
 
@@ -364,6 +362,7 @@ impl AppState {
             | PromptKind::LeaveConfirm(_)
             | PromptKind::CloseProject(_)
             | PromptKind::PipeConfirm { .. }
+            | PromptKind::ReplaceConfirm(..)
             | PromptKind::RestoreElsewhere(..)
             | PromptKind::RestartPane
             | PromptKind::LuaRunaway
@@ -399,6 +398,12 @@ impl AppState {
     }
 }
 
+/// What `:sort` says of `typed`, which may be a command typed after it.
+fn unknown_sort_mode(typed: &str) -> String {
+    let got = crate::shell::assignments::without_values(typed);
+    format!("unknown sort mode: {got} (name|size|mtime|ext|reverse)")
+}
+
 impl AppState {
     /// `:setenv [-p] NAME=VALUE`: the variable is the project's own, which
     /// `crate::envset` hands to every program it starts; `-p` saves it too.
@@ -418,6 +423,12 @@ impl AppState {
         let name = name.trim();
         if name.is_empty() {
             self.flash_error("setenv: missing variable name");
+            return;
+        }
+        // No name holds a blank: what follows it is the value, typed with no
+        // `=` before it, and a `=` in that value.
+        if name.contains(char::is_whitespace) {
+            self.flash_error("setenv: expected NAME=VALUE");
             return;
         }
         self.active_project_mut().env.set(name, value, save);

@@ -295,8 +295,9 @@ impl App {
                 }
             }
             other => {
+                let got = crate::shell::assignments::without_values(other);
                 self.state.flash_error(format!(
-                    "archive: unknown subcommand `{other}` \
+                    "archive: unknown subcommand `{got}` \
                      (info | list | write | discard | unmount | cancel)"
                 ));
                 Vec::new()

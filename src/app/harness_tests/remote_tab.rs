@@ -6,7 +6,7 @@
 //! Each skips, saying why, where OpenSSH can't run; on CI's Linux jobs it fails
 //! instead.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -25,16 +25,19 @@ mod back;
 mod checker;
 mod copies;
 mod dropped;
+mod files;
 mod joined;
 mod leaving;
 mod lost_start;
 mod moved_on;
+mod name_taken;
 mod no_record;
 mod pressed;
 mod prompts;
 mod refused;
 mod reopened;
 mod stall;
+mod tools;
 mod typing;
 mod unread;
 
@@ -86,6 +89,16 @@ impl Scene {
         let relay = true;
         let setup = Setup {
             relay,
+            ..Setup::default()
+        };
+        Self::set_up(name, &setup)
+    }
+
+    /// A scene whose host's login shell runs `~/start-up` before each command.
+    fn with_a_start_up_file(name: &'static str) -> Option<Self> {
+        let start_up = true;
+        let setup = Setup {
+            start_up,
             ..Setup::default()
         };
         Self::set_up(name, &setup)
@@ -255,6 +268,9 @@ fn restart(app: &mut App) -> bool {
     let asked =
         matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::RestartPane));
     if asked {
+        // A held tab's question takes no key from before it is shown.
+        app.note_frame_drawn(app.runtime.inputs_handled);
+        app.runtime.inputs_handled += 1;
         app.handle_key(key('y')).expect("answer y");
     }
     let said = app.flash_text().unwrap_or_default();

@@ -30,6 +30,49 @@ pub fn gitdir(repo_root: &Path) -> Option<PathBuf> {
     Some(repo.git_dir().to_path_buf())
 }
 
+/// The folder the worktree `dir` is in starts at, links followed, or the
+/// repository itself for a bare one. `None` where `dir` is in no repository,
+/// and an error for one gix can't open.
+pub fn top_of(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    match gix::discover(&dir) {
+        Ok(repo) => Ok(Some(
+            repo.workdir().unwrap_or_else(|| repo.git_dir()).into(),
+        )),
+        Err(e) if dir.ancestors().any(|at| at.join(".git").exists()) => Err(format!(
+            "the git repository {} is in: {}",
+            dir.display(),
+            crate::git::error_chain(&e)
+        )),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Whether the index or `HEAD` of the repository at `top` has a file at `path`
+/// (by `top`, forward-slash) or under it. One that can't be read may.
+pub fn is_tracked(top: &Path, path: &str) -> bool {
+    gix::open(top).map_or(true, |repo| tracks(&repo, path))
+}
+
+/// [`is_tracked`], of an open repository.
+pub fn tracks(repo: &gix::Repository, path: &str) -> bool {
+    let in_index = repo
+        .index_or_load_from_head_or_empty()
+        .map_or(true, |index| {
+            index.prefixed_entries(path.into()).is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    let rest = &entry.path(&index)[path.len()..];
+                    rest.is_empty() || rest.starts_with(b"/")
+                })
+            })
+        });
+    let in_head = || {
+        repo.head_tree()
+            .is_ok_and(|tree| !matches!(tree.lookup_entry_by_path(path), Ok(None)))
+    };
+    in_index || in_head()
+}
+
 /// The git directory every worktree of the repository at `repo_root` shares,
 /// links followed: the same path from each of them.
 pub fn common_dir(repo_root: &Path) -> Option<PathBuf> {
@@ -49,6 +92,17 @@ pub fn shared_config_path(gitdir: &Path) -> Option<PathBuf> {
     let commondir = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
     let common = gitdir.join(commondir.trim());
     Some(common.join("config"))
+}
+
+/// Whether `dir` is a git folder, whatever its name: a bare repository, a
+/// `.git`, or a worktree's own part of one. A `HEAD` alone doesn't make one, as
+/// a file may have that name.
+pub fn is_git_folder(dir: &Path) -> bool {
+    let there = |name: &str| dir.join(name).symlink_metadata();
+    there("HEAD").is_ok_and(|meta| !meta.is_dir())
+        && ["objects", "refs", "commondir"]
+            .iter()
+            .any(|name| there(name).is_ok())
 }
 
 /// Branch display string for the repo at `repo_root`: the short branch

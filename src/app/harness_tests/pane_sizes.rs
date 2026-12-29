@@ -41,7 +41,7 @@ pub(super) fn told(app: &mut App, index: usize) -> Vec<(u16, u16)> {
 }
 
 fn open(app: &mut App, dir: &Path, agent: bool) {
-    assert!(app.open_pane_tab_in("cat", dir), "the tab opens");
+    assert!(app.open_landed_tab_in("cat", dir), "the tab opens");
     if agent {
         tabs(app).active_info_mut().agent_hint = Some(AgentKind::Claude);
     }
@@ -50,10 +50,10 @@ fn open(app: &mut App, dir: &Path, agent: bool) {
 /// An app in a 120 by 40 window with a split and the agent strip on, a shell
 /// tab, then an agent's, drawn once.
 fn with_tabs(test: impl FnOnce(&mut App, &Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.view.term_size = (120, 40);
         let project = app.state.active_project_mut();
         project.config.pane.agent_hud = Some(AgentHudMode::Compact);
@@ -109,7 +109,7 @@ fn a_frame_drawn_before_the_resize_is_read_tells_the_same_size() {
 fn a_program_that_draws_only_a_new_size_is_left_drawn_right() {
     with_tabs(|app, dir| {
         let program = sh_c(&draws_only_at_a_new_size(dir));
-        assert!(app.open_pane_tab_in(&program, dir), "the tab opens");
+        assert!(app.open_landed_tab_in(&program, dir), "the tab opens");
         frame(app);
         let made = |name: &str| dir.join(name).exists();
         eventually("the program to start", || made("ready"));
@@ -212,9 +212,11 @@ fn a_program_starts_at_the_size_its_pane_has() {
     for hint in [None, Some(AgentKind::Claude)] {
         with_tabs(|app, dir| {
             assert!(app.open_pane_tab_as("cat", dir, hint), "the tab opens");
+            land(app);
             frame(app);
             assert_eq!(told(app, 2), [], "a new tab, {hint:?}");
             assert!(app.spawn_agent_into_tab(2, "cat", dir, None), "it starts");
+            land(app);
             frame(app);
             assert_eq!(told(app, 2), [], "a tab started again, {hint:?}");
         });
@@ -226,7 +228,7 @@ fn a_program_starts_at_the_size_its_pane_has() {
 #[test]
 fn a_task_moved_to_a_pane_is_told_its_panes_size_once() {
     with_tabs(|app, _| {
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
         app.promote_task_to_pane(None);
         let moved = told(app, 2);
@@ -262,7 +264,7 @@ fn a_project_out_of_view_is_told_its_own_size_once() {
 /// A saved split is there before the saved tabs start or are taken back.
 #[test]
 fn a_restored_tab_starts_at_the_size_its_split_leaves_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
         std::fs::write(dir.join("a.md"), "# A").unwrap();
@@ -282,9 +284,10 @@ fn a_restored_tab_starts_at_the_size_its_split_leaves_it() {
                 "active_tab": 0, "pane_height_pct": 50, "pane_focused": true,
                 "vsplit": split
             }));
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.view.term_size = (120, 40);
             app.restore_session(&saved);
+            land(&mut app);
             assert!(app.state.active_project().vsplit.is_some(), "{right}");
             assert!(app.state.pane_focused(), "{right}");
             frame(&mut app);

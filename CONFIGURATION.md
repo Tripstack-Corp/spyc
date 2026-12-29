@@ -16,13 +16,12 @@ spyc --print-config > ~/.spycrc.toml
 (`> ~/spycrc-template.toml`) and copy what you want from it.
 
 The file lists nearly every option with a note, each turned off with a `#`. To change one, take
-the `#` away and edit the value. Two things to watch:
+the `#` away and edit the value. If the `[section]` line above it has a `#` too, such as
+`# [prompts]`, take that away as well. Leave `keymap` where it is, above the first `[section]`:
+lower down it does nothing.
 
-- If the `[section]` line above it has a `#` too, such as `# [prompts]`, take that away as well.
-- Move `keymap` to the top of the file, above the first `[section]`. Lower down it does
-  nothing, or is a mistake that costs you the whole file.
-
-A few settings have no line there. This page has those too.
+Two settings have no line there: a startup tab's [`host`](docs/config/remote.md), and the `home` of
+a [file for one project](#settings-for-one-project).
 
 You don't have to restart: spyc reads a file again when you save it. `^R` (Ctrl and `r`) reads
 them all at once, and `init.lua` too. A few settings wait until they are next needed:
@@ -83,14 +82,22 @@ only once you approve that list. The rest of a repo's file counts, such as its c
 
 - **A setting spyc doesn't know** is skipped, and the rest applies. A `config:` message names the
   file and the setting, such as `pager.scrollback_lines`.
-- **A `regex` that doesn't work or a bad entry in `[remote.hosts]`** costs you only that entry, and
-  spyc warns you. A colour it can't read is skipped without a word.
-- **Most other mistakes** cost you the whole file. For instance the file isn't TOML, a value has
-  the wrong type, or a `[[scan.patterns]]` has no `regex`.
+- **A mistake in one place** costs you only that. It can be a `keymap` line spyc can't read, a
+  value of the wrong type, or a `[[scan.patterns]]` with no `regex` or one that doesn't work. The
+  rest of the file applies. A `config:` message names the file and mostly the line too, such as
+  `~/.spycrc.toml:12: keymap line skipped`. With more than three mistakes, it counts the others.
+  Only a colour spyc can't read is skipped without a word.
+- **A section written as a list**, such as `pane = ["claude", "bash"]`, costs you that section, and
+  the message names the file and the line.
+- **A mistake in your startup tabs** costs you all the tabs in that file, so that `^a 2` never goes
+  to another tab than you meant. The file's other settings apply.
+- **A file that isn't TOML** is no use to spyc at all: a quote or a `]` is missing, say, or one
+  setting is there twice.
   - In a repo's file, you get a `config:` warning, and your own settings apply without it.
   - In your own file, spyc starts with its defaults and says `config error`. If it was already
-    running, it keeps the settings it had. When it starts, one setting still counts, if the file is
-    valid TOML: `agent_hud`.
+    running, it keeps the settings it had, but may ask before a delete again. See
+    [If your own file is broken](docs/config/projects.md#if-your-own-file-is-broken), also for a
+    mistake in your own file for a project.
 
 If an older spyc also reads the file, it may refuse it because of a setting it doesn't know. Put a
 `#` before that setting.
@@ -119,8 +126,8 @@ codex_mcp = true               # give codex spyc's MCP tools (~/.spycrc.toml onl
 codex_daemon = false           # true: codex tabs share codex's background server, and their dots and
                                # spyc's tools can go wrong; false: they run with `--no-daemon`
 preview_pasted_images = true   # keep a copy of an image you paste to an agent, for `^a g`
-claude_esc_guard = true        # stop an `Esc` that would interrupt a working Claude in vim NORMAL mode
-                               # (`^a Esc` still sends one); see docs/features/agents.md
+claude_esc_guard = true        # with Claude's `/vim` on, stop an `Esc` that would interrupt a working
+                               # Claude in NORMAL mode (`^a Esc` still sends one)
 ctrl_w_prefix = true           # `^w` works as `^a` does, and `^w ^w` sends one to the program;
                                # false: the program gets each `^w` you type in the pane
 agent_hud = "full"             # the strip below an agent: "full", "compact" or "off". With no such line,
@@ -170,6 +177,12 @@ The strip below a Codex, Claude Code or Antigravity tab shows its model, usage a
 
 `:agent hud off|compact|full` changes it for the session. See
 [the agent HUD](docs/config/agent-hud.md).
+
+### Claude's vim mode — `[pane] claude_esc_guard`
+
+If you use Claude Code's `/vim`, spyc holds back an `Esc` in NORMAL mode that would stop what
+Claude is doing. `^a Esc` still sends one, and `claude_esc_guard = false` lets every `Esc`
+through. See [Claude's vim mode and `Esc`](docs/features/agents.md#claudes-vim-mode-and-esc).
 
 ### Colour depth — `[layout] color_depth`
 
@@ -274,9 +287,8 @@ asks again. A changed `label` doesn't count. `:startup-tabs` shows your answer, 
 Control characters show as codes. If a command is over 120 characters, or the list is too long
 for the screen, the pop-up says how much it hides. Then read the file before you press `y`.
 
-If a repo's list has both forms, 10 tabs or an empty `command`, you get a warning, and none of its
-tabs open. A tab with no `command` line [costs the whole file](#if-a-file-has-a-mistake). In your
-own files, each of these does.
+If a list has both forms, 10 tabs, or a tab with no `command` or an `agent` spyc doesn't know, you
+get a warning, and none of its tabs open.
 
 ### An agent started by another command
 
@@ -392,8 +404,7 @@ wheel scrolls and which way.
 ## Colours — `[colors]`
 
 A colour is a hex value (`"#aabbcc"`) or a name (`"red"`). These are some of the settings, with
-their defaults. `spyc --print-config` lists more, but most colours it shows are examples, not the
-defaults:
+their defaults. `spyc --print-config` lists them all:
 
 ```toml
 [colors]

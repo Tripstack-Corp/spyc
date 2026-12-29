@@ -9,8 +9,9 @@
 //! pager from `pager_handler::pager_menu`; this module gathers the facts they
 //! decide from and opens the menu as a which-key popup that no chord armed.
 //! The git segment's adds a `:diff` row, run as typing `:diff` runs it;
-//! an entry's a row that goes to each agent that claimed it
-//! (`claimed_files.rs`) and, inside a mounted archive, the archive's `:archive write`,
+//! an entry's starts with a line for each agent that claimed it, or something
+//! in it (`claimed_files.rs`), and a click on a claim's mark opens those lines
+//! alone; inside a mounted archive, the archive's `:archive write`,
 //! `discard` and `unmount`; and the session segment's a `:name` row, which
 //! opens the `:` line holding `name` and the session's name, for editing.
 //!
@@ -20,7 +21,8 @@
 //! `Enter` fires it as a click on the row would, and `Esc` closes. Any other
 //! key closes the menu and goes where it would have gone with none open, so a
 //! row's own key does what the row says. The make menu's filter takes the
-//! characters first (`make_menu.rs`).
+//! characters first (`make_menu.rs`), and a claim mark's has `j` and `k` for
+//! `↓` and `↑`.
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +30,8 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
-use super::mouse::chord_hit::entry_across;
+use super::mouse::chord_hit::head::HeadLine;
+use super::mouse::chord_hit::{ChordHintLayout, entry_across};
 use super::pager_handler::pager_menu;
 use super::state::archive::read_only_refusal;
 use super::view_state::{CommandRow, MenuState};
@@ -54,6 +57,13 @@ struct AboutEntry {
     name: String,
     path: PathBuf,
     selection: Vec<PathBuf>,
+}
+
+impl About {
+    /// The entry's name as the menu's title starts with it.
+    pub(super) fn entry_name(&self) -> Option<&str> {
+        self.entry.as_ref().map(|entry| entry.name.as_str())
+    }
 }
 
 impl App {
@@ -97,7 +107,7 @@ impl App {
             can_fork: super::pane_fork::forks(info),
             fork_source: super::pane_fork::fork_source_known(info),
             exited: tabs.active().is_closed(),
-            held: info.copy_of.is_some(),
+            held: info.held(),
         };
         let seen = self.in_view_tab().is_some();
         let mut title = info.shown_label();
@@ -107,14 +117,19 @@ impl App {
         Some((Target::PaneTab(facts), title))
     }
 
-    /// Open `target`'s menu, titled `title`. An entry's starts with a row for
+    /// Open `target`'s menu, titled `title`. An entry's starts with a line for
     /// each agent that claimed it (`claimed_files`), and ends with the
     /// archive's rows inside a mounted archive.
     fn open_menu(&mut self, target: Target, title: String) -> Option<Effect> {
         let mut rows = self.menu_rows(target);
+        let mut head = Vec::new();
         if matches!(target, Target::Entry(_)) {
-            // First: a short terminal draws no more than its rows.
-            rows.splice(0..0, self.claimer_rows());
+            let claims = self.claim_head();
+            head = claims.lines;
+            if !head.is_empty() {
+                head.push(HeadLine::Rule);
+            }
+            rows.splice(0..0, claims.rows);
             // What the staging watches saw since the loop last looked counts.
             self.note_staging_edits();
             rows.extend(self.archive_rows());
@@ -125,8 +140,35 @@ impl App {
             _ => None,
         };
         let learned = self.show_menu(format!("{title}{}", self.all_keys_hint()), rows);
+        if let Some(hint) = self.view.chord_hint.as_mut() {
+            hint.head = head;
+        }
         self.note_menu_about(about);
         learned
+    }
+
+    /// A click on the claim mark of the entry under the cursor: who claimed it,
+    /// as its menu says it, and nothing else. The first agent is highlighted,
+    /// so `Enter` goes to it.
+    pub(super) fn open_claims_menu(&mut self) -> Vec<Effect> {
+        let claims = self.claim_head();
+        let Some((_, title)) = self.entry_target().filter(|_| !claims.rows.is_empty()) else {
+            self.state.flash_info("no agent has it claimed any more");
+            return Vec::new();
+        };
+        let about = self.menu_about(Some(title.clone()));
+        let title = format!("{title}{}", self.all_keys_hint());
+        let learned = self.show_menu(title, claims.rows);
+        if let Some(hint) = self.view.chord_hint.as_mut() {
+            hint.head = claims.lines;
+            hint.menu = Some(MenuState {
+                selected: Some(0),
+                is_claims: true,
+                about: Some(about),
+                ..MenuState::default()
+            });
+        }
+        learned.into_iter().collect()
     }
 
     /// What a menu opened now is about; `name` is its entry's.
@@ -295,6 +337,7 @@ impl App {
             title,
             entries,
             rows,
+            head: Vec::new(),
             prefix: "",
             menu: Some(MenuState::default()),
         });
@@ -514,17 +557,28 @@ impl App {
             return self.dispatch_key(key);
         };
         let len = hint.entries.len();
+        let drawn = (!hint.head.is_empty()).then(|| self.menu_drawn()).flatten();
+        let is_shown = |entry: &usize| !drawn.as_ref().is_some_and(|menu| menu.hides(*entry));
         let selected = hint.menu.as_ref().and_then(|m| m.selected);
+        let selected = selected.filter(is_shown);
         let pager = hint.is_pager_menu();
-        match (key.code, selected) {
+        let is_claims = hint.menu.as_ref().is_some_and(|m| m.is_claims);
+        let code = match key.code {
+            KeyCode::Char('j') if is_claims => KeyCode::Down,
+            KeyCode::Char('k') if is_claims => KeyCode::Up,
+            code => code,
+        };
+        match (code, selected) {
             (KeyCode::Down | KeyCode::Up, _) if plain && len > 0 => {
-                let next = match (key.code, selected) {
-                    (KeyCode::Down, Some(i)) => (i + 1) % len,
-                    (KeyCode::Down, None) => 0,
-                    (_, Some(i)) => (i + len - 1) % len,
-                    (_, None) => len - 1,
+                let (step, before) = match code {
+                    KeyCode::Down => (1, len - 1),
+                    _ => (len - 1, 0),
                 };
-                self.select_menu_row(next);
+                let from = selected.unwrap_or(before);
+                let mut next = (1..=len).map(|n| (from + n * step) % len);
+                if let Some(next) = next.find(is_shown) {
+                    self.select_menu_row(next);
+                }
                 Ok(Vec::new())
             }
             (KeyCode::Left | KeyCode::Right, _) if plain => {
@@ -561,13 +615,17 @@ impl App {
         }
     }
 
+    /// The open menu as the frame draws it.
+    fn menu_drawn(&self) -> Option<ChordHintLayout> {
+        let (cols, rows) = self.view.term_size;
+        let frame = Rect::new(0, 0, cols, rows);
+        self.chord_hint_drawn(&self.frame_layout(frame), frame)
+    }
+
     /// The entry `→` (`right`) or `←` moves the open menu's highlight to from
     /// `selected`, over its columns as the frame draws them.
     fn menu_row_across(&self, selected: Option<usize>, right: bool) -> Option<usize> {
-        let (cols, rows) = self.view.term_size;
-        let frame = Rect::new(0, 0, cols, rows);
-        let drawn = self.chord_hint_drawn(&self.frame_layout(frame), frame)?;
-        entry_across(&drawn, selected, right)
+        entry_across(&self.menu_drawn()?, selected, right)
     }
 }
 

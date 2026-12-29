@@ -17,6 +17,9 @@ sudo apt update
 sudo apt install spyc
 ```
 
+`spyc-targets` holds the programs spyc puts on a remote host of another system or
+processor: `sudo apt install spyc-targets` where you open tabs on one.
+
 `apt upgrade` picks up new releases from then on. Both `amd64` and `arm64`
 are published. Packages are built and signed automatically on each stable
 spyc release by the `apt.yml` workflow. `KEY.gpg` is the repository signing

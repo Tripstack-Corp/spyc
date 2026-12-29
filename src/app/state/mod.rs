@@ -44,6 +44,7 @@ pub use git_cache::WatchReach;
 pub use git_cache::{GitCache, GitState, GitStatusCache, GitWorkerRequest, GitWorkerResult};
 pub use git_look::{GitLook, GitLooks};
 mod listing;
+mod moved;
 mod navigation;
 mod pending_images;
 pub use pending_images::{MAX_PENDING_IMAGES_PER_TAB, PendingImage};
@@ -382,13 +383,11 @@ pub struct AppState {
     pub events: EventLog,
     pub should_quit: bool,
     pub quit_pending: Option<std::time::Instant>,
-    /// Rows about to be deleted, populated while a `RemoveConfirm`
-    /// prompt is active. Drives the warning-colour row highlight in
-    /// the list view: the user sees exactly which files the `y` /
-    /// `Y` keystroke will affect. Cleared when the prompt resolves
-    /// (confirm or cancel). Stored as paths so a mid-prompt
-    /// listing refresh that drops a row doesn't leave a stale
-    /// index lit up.
+    /// What the last `RemoveConfirm` asked about, taken as it is
+    /// answered. What the list marks is [`Self::rows_to_delete`]: the
+    /// user sees exactly which files the `y` / `Y` keystroke will
+    /// affect. Stored as paths so a mid-prompt listing refresh that
+    /// drops a row doesn't leave a stale index lit up.
     pub pending_delete_preview: Option<Vec<PathBuf>>,
     /// How many times spyc has asked before a delete, which names the
     /// question a count of its files is for (`state::removal`).
@@ -408,9 +407,11 @@ pub struct AppState {
     /// Pure question correlation keyed by ephemeral pane id; never persisted.
     pub codex_recovery:
         std::collections::HashMap<String, crate::agent::codex_recovery::CodexRecovery>,
+    /// What each tab's agent has posted for the agent board, by pane id; never
+    /// persisted.
+    pub board_posts: crate::agent::board_posts::Posts,
     pub user_host: String,
     pub pending_new_tab_cmd: Option<String>,
-    pub pending_worktrees: Option<Vec<PathBuf>>,
     /// The project switcher's rows (`Space j`), in the order they are numbered.
     pub pending_projects: Option<Vec<SwitcherRow>>,
     pub pending_sessions: Option<Vec<crate::state::sessions::Manifest>>,
@@ -953,9 +954,9 @@ impl AppState {
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),
+            board_posts: crate::agent::board_posts::Posts::default(),
             user_host: "test@host".to_string(),
             pending_new_tab_cmd: None,
-            pending_worktrees: None,
             pending_projects: None,
             pending_sessions: None,
             session_verdicts: Vec::new(),

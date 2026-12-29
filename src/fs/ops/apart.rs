@@ -34,7 +34,7 @@
 //! Nor is there one for a file that the system makes whole at its place in one step
 //! ([`super::clone_new`]).
 
-use super::kept;
+use super::{kept, opened};
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File};
@@ -78,6 +78,8 @@ pub struct Apart {
     stays: Vec<(PathBuf, io::Error)>,
     /// A copy is left without what [`kept`] takes off: for spyc's own use.
     pub(super) unlocked: bool,
+    /// A copied folder stays open to its owner, though its source isn't.
+    pub(super) leaves_open: bool,
     /// The disk makes no clones, or not of files on the one they come from.
     pub(super) no_clones: bool,
 }
@@ -87,6 +89,14 @@ impl Apart {
     pub fn unlocked() -> Self {
         Self {
             unlocked: true,
+            ..Self::leaving_open()
+        }
+    }
+
+    /// For copies that spyc goes on to remove, and that are else as any other.
+    pub(super) fn leaving_open() -> Self {
+        Self {
+            leaves_open: true,
             ..Self::default()
         }
     }
@@ -486,7 +496,7 @@ fn removed(at: &Path, tried: io::Result<()>) -> Option<io::Result<()>> {
 /// Remove what a restore unpacked at `at`, if anything: a folder may have the mode
 /// already that keeps its owner from what is in it. exFAT lists an accent in another form
 /// than it was given and may not remove the file by that one, but renames it.
-fn remove_tree(at: &Path) -> io::Result<()> {
+pub fn remove_tree(at: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(at).is_ok_and(|there| there.is_dir()) {
         return remove_file(at);
     }
@@ -592,6 +602,11 @@ static GOING: [AtomicPtr<Going>; 32] = [const { AtomicPtr::new(std::ptr::null_mu
 /// handler until it runs its program.
 static OURS: AtomicU32 = AtomicU32::new(0);
 
+/// This process is the one with something in [`GOING`], or in [`opened`]'s places.
+pub(super) fn has_places() {
+    OURS.store(std::process::id(), Ordering::SeqCst);
+}
+
 struct Going {
     /// The file being copied, whichever name it has.
     files: [Option<CString>; 2],
@@ -632,7 +647,7 @@ impl Place {
     }
 
     fn take(files: [Option<CString>; 2], folder: Option<GoingFolder>) -> Self {
-        OURS.store(std::process::id(), Ordering::SeqCst);
+        has_places();
         let null = std::ptr::null_mut();
         let going = Box::into_raw(Box::new(Going {
             files,
@@ -764,7 +779,14 @@ pub enum Left {
     Folders,
 }
 
-/// [`take_away_running`] without the wait: what is left.
+/// How often [`take_away_now`] found a folder that can't go yet.
+static LOOKS: AtomicU32 = AtomicU32::new(0);
+/// After so many, a millisecond apart, the opened folders are closed all the same: well
+/// within the second that spyc waits at most as it ends.
+const LOOKS_AT_MOST: u32 = 300;
+
+/// [`take_away_running`] without the wait: what is left. With the folders gone it closes
+/// those that were opened for a copy or a removal ([`opened`]).
 ///
 /// `terminal`'s signal handler calls this (SPYC-TRAP `signal-teardown-precomputed`), so
 /// it allocates nothing, frees nothing and takes no lock.
@@ -785,6 +807,11 @@ pub fn take_away_now() -> Left {
         } else if going.take_away() {
             left = Left::Folders;
         }
+    }
+    // Nothing goes from a closed folder, so these are last, but for a folder that doesn't go.
+    let waited = left == Left::Folders && LOOKS.fetch_add(1, Ordering::SeqCst) >= LOOKS_AT_MOST;
+    if (left != Left::Folders || waited) && opened::close_now() {
+        left = Left::Folders;
     }
     left
 }

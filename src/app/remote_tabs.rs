@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::pane_tabs::TabSlot;
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
-use crate::pane::jar::remote::{FarTab, HAS_ITS_PROMPT, Why};
+use crate::pane::jar::remote::{FarTab, Why, held_for_its_prompt};
 use crate::pane::tabs::strip_exit_suffix;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
@@ -74,7 +74,7 @@ impl App {
 
     fn far_tab(&self, mut far: FarTab) -> FarTab {
         far.place.clone_from(&self.runtime.jar_place);
-        far
+        far.with_tools(self.runtime.mcp.far_tools.clone())
     }
 
     /// Whether the active project's configuration names `host`: the way there
@@ -283,17 +283,6 @@ impl App {
         Some(tabs.active_info().far.as_ref()?.host.as_str())
     }
 
-    /// Whether the paths the active tab shows are another host's, said when
-    /// they are: read here they would name something else.
-    pub(super) fn paths_are_far(&mut self) -> bool {
-        let Some(host) = self.active_far_host() else {
-            return false;
-        };
-        let said = format!("this tab's paths are on {host}, and spyc reads this machine's");
-        self.state.flash_error(said);
-        true
-    }
-
     /// `^a F` on a tab on another host: another tab there, running the same
     /// command in the directory it started in, unless that sends a prompt again.
     /// Whether the active tab is one.
@@ -310,7 +299,7 @@ impl App {
                 .flash_info("fork: this tab hasn't started: press ^a R first");
             return true;
         }
-        if crate::agent::resume::command_gives_a_prompt(&info.command) {
+        if crate::agent::behind_a_shell::command_gives_a_prompt(&info.command) {
             self.state.flash_info(
                 "fork: another copy would be sent this tab's prompt again; :tab @<host> opens one",
             );
@@ -378,10 +367,11 @@ impl App {
                 Lost::Unstarted,
             );
         }
-        let prompted = crate::agent::resume::command_gives_a_prompt(&tab.command);
+        let prompted = crate::agent::behind_a_shell::command_gives_a_prompt(&tab.command);
         if prompted && nothing_there {
             info.held_for_its_prompt = true;
-            return self.open_far_ended(info, HAS_ITS_PROMPT, Lost::Unstarted);
+            let why = held_for_its_prompt(&tab.command);
+            return self.open_far_ended(info, why, Lost::Unstarted);
         }
         let why = match (handed_over, prompted) {
             (true, _) => Why::TakenOver,

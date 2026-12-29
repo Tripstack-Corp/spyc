@@ -17,6 +17,8 @@ pub mod agy_metrics;
 pub mod agy_orchestrator;
 pub mod agy_statusline;
 pub mod as_saved;
+pub mod behind_a_shell;
+pub mod board_posts;
 pub mod call_hash;
 pub mod chrome;
 pub mod claude_credential;
@@ -36,6 +38,7 @@ mod lenient;
 pub mod metrics;
 mod options;
 pub mod resume;
+mod shell_words;
 pub mod status_hook;
 pub mod tail;
 pub mod turn_facts;
@@ -1649,6 +1652,7 @@ mod tests {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         // `effective_kind` upgrades the legacy Other → Claude.
         assert_eq!(tab.effective_kind(), AgentKind::Claude);
@@ -1691,6 +1695,7 @@ mod tests {
             copy_of: None,
             built_by_spyc: false,
             remote: None,
+            vim: None,
         };
         assert_eq!(tab.effective_kind(), AgentKind::Other);
         let plan = profile_for(tab.effective_kind()).reconstruct_restore(

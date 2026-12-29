@@ -110,8 +110,8 @@ const UNTOLD: &str = "spyc: this tab's agent wasn't started. Its command has an 
 /// What a tab says whose resume spyc can't tell in its command
 /// ([`crate::agent::resume::resume_is_unclear`]).
 const UNREAD: &str = "spyc: this tab's agent wasn't started. spyc can't tell the resume flag\n\
-                      in its command from another option's value, so it left the command\n\
-                      as it was.\n\n\
+                      in its command from another option's value, or where a $(…) in it ends,\n\
+                      so it left the command as it was.\n\n\
                       ^a R starts it as saved, which sends any prompt again.\n";
 
 /// What a tab says whose conversation is known, and whose prompt spyc can't
@@ -275,6 +275,8 @@ impl App {
             UNPARTED
         } else if crate::agent::resume::prompt_is_unknown(tab) {
             UNTOLD
+        } else if crate::agent::behind_a_shell::cant_tell_what_it_starts(&tab.command) {
+            crate::pane::jar::remote::PROGRAM_NOT_TOLD
         } else {
             UNSTARTED
         };
@@ -303,7 +305,7 @@ impl App {
         // Its own id, as any restored tab's: a part restore takes the tabs it
         // has out of the session's record by it (`Self::leave_the_rest_of`).
         let id = Some(tab.pane_id.as_str())
-            .filter(|id| !id.is_empty() && self.runtime.project_of_pane(id).is_none());
+            .filter(|id| !id.is_empty() && !self.runtime.pane_id_taken(id));
         let tabs = self.runtime.project_mut().pane_tabs.as_mut();
         let info = &mut tabs?.tabs_mut().last_mut()?.info;
         if let Some(id) = id {

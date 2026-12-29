@@ -4,6 +4,7 @@
 
 mod names;
 mod project;
+mod throws_away;
 
 pub use names::action_from_name;
 pub use project::ProjectAction;
@@ -156,7 +157,7 @@ pub enum Action {
     PaneToggleSuspend,  // ^z on a non-shell tab — suspend or resume it
     PaneToTask,         // :pane-to-task — the active tab becomes a background task
     PaneInfo,           // :pane-info — what the active tab runs, in the pager
-    PaneStartHeld,      // :start-held — start the tabs a copy of a session held
+    PaneStartHeld,      // :start-held — start the tabs a restore held
     PanePipeContent,    // ^W p — send file contents of selection to pane
     PanePipeInventory,  // ^W i — send file contents of inventory to pane
     PaneSendHeld,       // ^a > — send the lines the active tab holds

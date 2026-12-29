@@ -5,7 +5,7 @@
 //! serde's `IgnoredAny` validates and skips the document without allocating its
 //! strings. This reader observes only root metadata fields, `toolCall.name`,
 //! the entry count of two root arrays, how many entries of one are of two
-//! kinds, and the two `tool_input` strings a
+//! kinds and the ids of its subagents, and the two `tool_input` strings a
 //! [`BlockedDetail`](super::BlockedDetail) is made of, while bytes pass by.
 //! Fixed field slots, a bounded token buffer and a depth limit also bound memory
 //! for huge keys, oversized metadata and deeply nested ignored content.
@@ -30,10 +30,11 @@ enum Field {
     ConversationId,
     TerminationReason,
     Error,
+    AgentId,
 }
 
 impl Field {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::HookEventName,
         Self::ToolName,
         Self::TurnId,
@@ -44,6 +45,7 @@ impl Field {
         Self::ConversationId,
         Self::TerminationReason,
         Self::Error,
+        Self::AgentId,
     ];
 
     fn from_key(key: &str) -> Option<Self> {
@@ -58,6 +60,7 @@ impl Field {
             "conversationId" => Some(Self::ConversationId),
             "terminationReason" => Some(Self::TerminationReason),
             "error" => Some(Self::Error),
+            "agent_id" => Some(Self::AgentId),
             _ => None,
         }
     }
@@ -74,6 +77,7 @@ impl Field {
             Self::ConversationId => "conversationId",
             Self::TerminationReason => "termination_reason",
             Self::Error => "error",
+            Self::AgentId => "agent_id",
         }
     }
 }
@@ -112,8 +116,11 @@ const COUNTED: [&str; 2] = ["background_tasks", "session_crons"];
 /// wire's key for each count.
 const KINDS: [(&str, &str); 2] = [
     ("shell", "background_shells"),
-    ("subagent", "background_helpers"),
+    (HELPER, "background_helpers"),
 ];
+const HELPER: &str = "subagent";
+/// The most subagents whose ids are read: with more, none is.
+const MAX_HELPERS: usize = 32;
 
 /// How Claude Code describes the connections it keeps open on an artifact: the
 /// page watch, requested or armed on publish, and its presence. Neither is work
@@ -190,6 +197,9 @@ pub fn read_payload(reader: impl Read) -> Option<String> {
                 fields.insert(key.to_owned(), Value::from(count));
             }
         }
+        if let Some(ids) = input.helpers.take().filter(|ids| !ids.is_empty()) {
+            fields.insert("helper_ids".to_owned(), Value::from(ids));
+        }
     }
     if let Some(idle) = input.fully_idle {
         fields.insert("fully_idle".to_owned(), Value::Bool(idle));
@@ -265,17 +275,19 @@ enum Token {
 /// The keys of a counted entry read to tell ambient work from work.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EntryField {
+    Id,
     Label,
     Description,
     Ambient,
 }
 
-/// The counted-list entry being read: its `type`, its `ambient` flag and
+/// The counted-list entry being read: its `id`, its `type`, its `ambient` flag and
 /// whether its description names a page watch, never the description itself.
 #[derive(Default)]
 struct Entry {
     value_next: bool,
     field: Option<EntryField>,
+    id: Option<String>,
     label: Option<String>,
     page_watch: bool,
     ambient: bool,
@@ -295,6 +307,8 @@ struct MetadataReader<R> {
     counts: [Option<u32>; COUNTED.len()],
     /// How many of the first list's entries are of each of [`KINDS`].
     kinds: [u32; KINDS.len()],
+    /// The ids of its subagents, `None` once one can't be told.
+    helpers: Option<Vec<String>>,
     tool_call_name: Option<String>,
     tool_description: Option<String>,
     tool_file: Option<String>,
@@ -329,6 +343,7 @@ impl<R> MetadataReader<R> {
             ints: [None; IntField::COUNT],
             counts: [None; COUNTED.len()],
             kinds: [0; KINDS.len()],
+            helpers: Some(Vec::new()),
             tool_call_name: None,
             tool_description: None,
             tool_file: None,
@@ -384,6 +399,14 @@ impl<R> MetadataReader<R> {
             field(Field::ToolName)?,
             serde_json::from_slice(&input).ok()?,
         )
+    }
+
+    /// One more subagent in the list, by its `id`.
+    fn helper(&mut self, id: Option<String>) {
+        self.helpers = self.helpers.take().zip(id).and_then(|(mut ids, id)| {
+            ids.push(id);
+            (ids.len() <= MAX_HELPERS).then_some(ids)
+        });
     }
 
     const fn in_tool_input(&self) -> bool {
@@ -486,6 +509,7 @@ impl<R> MetadataReader<R> {
                 if let Some(entry) = &mut self.entry {
                     entry.value_next = true;
                     entry.field = match decoded.as_deref() {
+                        Some("id") => Some(EntryField::Id),
                         Some("type") => Some(EntryField::Label),
                         Some("description") => Some(EntryField::Description),
                         Some("ambient") => Some(EntryField::Ambient),
@@ -493,6 +517,7 @@ impl<R> MetadataReader<R> {
                     };
                     // Last key wins, whatever type its value turns out to be.
                     match entry.field {
+                        Some(EntryField::Id) => entry.id = None,
                         Some(EntryField::Label) => entry.label = None,
                         Some(EntryField::Description) => entry.page_watch = false,
                         Some(EntryField::Ambient) => entry.ambient = false,
@@ -503,6 +528,9 @@ impl<R> MetadataReader<R> {
             Token::EntryValue(field) => {
                 if let Some(entry) = &mut self.entry {
                     match field {
+                        EntryField::Id => {
+                            entry.id = decoded.filter(|value| value.len() <= STRING_LIMIT);
+                        }
                         EntryField::Label => {
                             entry.label = decoded.filter(|value| value.len() <= STRING_LIMIT);
                         }
@@ -652,6 +680,7 @@ impl<R> MetadataReader<R> {
                         self.counts[counted] = Some(0);
                         if counted == 0 {
                             self.kinds = [0; KINDS.len()];
+                            self.helpers = Some(Vec::new());
                         }
                         self.entry = None;
                     }
@@ -690,6 +719,9 @@ impl<R> MetadataReader<R> {
                     let label = entry.label.as_deref().filter(|_| counted == 0);
                     if let Some(kind) = KINDS.iter().position(|(kind, _)| Some(*kind) == label) {
                         self.kinds[kind] = self.kinds[kind].saturating_add(1);
+                    }
+                    if label == Some(HELPER) {
+                        self.helper(entry.id);
                     }
                 }
                 self.depth = self.depth.saturating_sub(1);
@@ -751,6 +783,34 @@ mod tests {
                 "hook_event_name":"PreToolUse", "turn_id":"turn-1", "tool_use_id":"call-1"
             })
         );
+    }
+
+    /// A hook that runs in a subagent names it, and `Stop` the subagents that
+    /// run on, unless one of them has no name.
+    #[test]
+    fn subagents_are_named_by_their_ids() {
+        use crate::agent::status_hook::StatusHookEvent;
+        let running = |tasks: &str| {
+            let stop = format!(r#"{{"hook_event_name":"Stop","background_tasks":{tasks}}}"#);
+            let event = StatusHookEvent::from_value(&metadata(&stop)).unwrap();
+            event.helpers().map(<[String]>::to_vec)
+        };
+        let one = r#"{"id":"a1","type":"subagent","description":"private"}"#;
+        let shell = r#"{"id":"b1","type":"shell"}"#;
+        assert_eq!(running("[]"), Some(vec![]));
+        assert_eq!(running(&format!("[{shell}]")), Some(vec![]));
+        assert_eq!(
+            running(&format!("[{one},{shell}]")),
+            Some(vec!["a1".into()])
+        );
+        assert_eq!(running(&format!(r#"[{one},{{"type":"subagent"}}]"#)), None);
+        let many = vec![one; MAX_HELPERS + 1].join(",");
+        assert_eq!(running(&format!("[{many}]")), None);
+        assert_eq!(running("7"), None, "no list");
+
+        let ask = metadata(r#"{"agent_id":"a1","hook_event_name":"PermissionRequest"}"#);
+        let event = StatusHookEvent::from_value(&ask).unwrap();
+        assert_eq!(event.agent_id.as_deref(), Some("a1"));
     }
 
     /// A question's hook gives the hash of the tool and its whole input, and no
@@ -968,7 +1028,8 @@ mod tests {
                 r#"{{"hook_event_name":"Stop","background_tasks":[{ambient},{work}]}}"#
             )),
             serde_json::json!({
-                "hook_event_name":"Stop", "background_tasks":5, "background_shells":2, "background_helpers":1
+                "hook_event_name":"Stop", "background_tasks":5, "background_shells":2, "background_helpers":1,
+                "helper_ids":["a1"]
             }),
             "a model's monitor, a shell described as a watch, `ambient: false`, a later null description and a nested look-alike all count"
         );

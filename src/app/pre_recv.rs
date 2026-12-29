@@ -125,7 +125,8 @@ impl App {
         // focus of *now* — see `apply_clipboard_pastes`.
         // A clipboard write that landed (woke us via
         // `Message::Wake(Wake::ClipboardCopy)`). It says how it went.
-        if self.apply_clipboard_writes() {
+        // And what a copy or a move would replace, asked once the list has the keys.
+        if self.apply_clipboard_writes() | self.offer_to_replace() {
             ctx.draw.mark(3);
         }
 
@@ -203,16 +204,9 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // F-finder: drain any candidate batches the walker
-        // worker has pushed since the last tick. Re-rank +
-        // re-render only when something changed (or the walk
-        // completed -- title flips from "scanning..." to a
-        // final count).
-        if let Some(picker) = self.runtime.find_picker.as_mut()
-            && picker.drain_walk()
-        {
-            picker.refilter();
-            self.render_find_picker();
+        // F-finder: drain any candidate batches the walker worker has pushed
+        // since the last tick, updating lines only when the top results change.
+        if self.drain_find_picker() {
             ctx.draw.mark(3);
         }
 
@@ -246,7 +240,9 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
-        if self.apply_agent_hud_updates() | self.apply_claim_looks() {
+        // The long searches in tables come after the rows they may go on in.
+        if self.apply_agent_hud_updates() | self.apply_claim_looks() | self.settle_table_searches()
+        {
             ctx.draw.mark(3);
         }
     }
@@ -310,6 +306,7 @@ impl App {
         // Session-restore: deferred `/resume` sends (see
         // `handle_restore_resumes`).
         self.handle_restore_resumes(now_pre, ctx);
+        self.settle_question_waits(now_pre, ctx);
 
         // Each tab's jar told what it holds, where that changed.
         self.settle_jar_info();
@@ -449,8 +446,9 @@ impl App {
             self.run_effects(startup_fx, terminal, foreground_exec);
         }
 
-        // The keys typed for a folder that has opened, after the `spyc -c`
-        // commands, which came first.
+        self.settle_worktrees(now_pre, ctx);
+        // The keys typed for a folder that has opened or a `W l` just drawn,
+        // after the `spyc -c` commands, which came first.
         self.settle_typed_ahead(ctx, terminal, foreground_exec);
         self.settle_folder_notice(now_pre, ctx);
 

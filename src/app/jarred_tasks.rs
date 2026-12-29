@@ -102,7 +102,7 @@ impl App {
                 title: saved.title.clone(),
                 cmd_display: saved.cmd_display.clone(),
                 host,
-                buffer: Vec::new(),
+                buffer: crate::pane::output_tail::OutputTail::default(),
                 status: TaskStatus::Running,
                 started: std::time::Instant::now(),
                 finished_at: None,
@@ -142,7 +142,7 @@ impl App {
             jar_start: None,
             why,
         });
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
+        if let Some(view) = self.view.view_of_capture(capture.pager) {
             view.task_id = Some(id);
             view.no_history = true;
         }
@@ -199,6 +199,7 @@ impl App {
         let Some(task) = self.runtime.background_tasks.take(id) else {
             return;
         };
+        self.forget_was_tab(id);
         self.view.needs_full_repaint = true;
         if task.status.let_go() {
             self.state.flash_info(format!(

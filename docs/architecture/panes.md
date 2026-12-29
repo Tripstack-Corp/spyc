@@ -191,6 +191,26 @@ in a pane that works fine outside spyc. Restoring `-i` for a shell command
 reintroduces it. The symptom is always third-party (spyc logs nothing), so
 "pane-only rc weirdness + pid-keyed temp files" is the signature.
 
+`exec` goes after the assignments a command opens with (`FOO=1 exec claude`),
+and never before one: the shell would look for a program named `FOO=1` and the
+tab would end at once with 127. Where they end can't always be told: a `case`,
+a comment or a here-document in `$(…)`, an open quote, `FOO=1; claude`. Such a
+line runs as it was typed, with no `exec` (`shell::exec_command`), and a tab of
+one differs in four ways:
+
+- *Its process.* zsh and bash start the last command of a line in their own
+  place, so one command after its assignments (`FOO=$(case …) claude`) has the
+  wrapper's pid, `^z` and exit code as with `exec`. After `;` or `&&` bash
+  stays as the program's parent, and so does zsh when something comes after it.
+- *`^z`*, where the wrapper stays under `-i`: it has job control, so it sees
+  its program stopped, takes the terminal back and goes on or ends, and the tab
+  ends with 145 or runs what comes next.
+- *The exit code*, where the wrapper stays: a program a signal ended reads as
+  128 and the signal's number, 143 for `SIGTERM`, not as the signal.
+- *Its name* is the first setting without its value, `FOO=…`, and spyc can't
+  tell that its program is a shell: `^z` is not forwarded, and the wrapper
+  keeps its `-i`, so `FOO=$(case …) zsh` has the two rc passes described here.
+
 ## Grapheme clustering (DEC mode 2027)
 
 Pane terminals run mode 2027 **on**, which is not libghostty's default, so a
@@ -338,9 +358,13 @@ under one that asked is let in with it; once a group is back in front, what was
 above it is forgotten, its asking too, and so is a group that has gone. The
 group is read as output comes, never on a timer. A shell's line typed before it
 ever asked counts against its asking, so that a job behind a bash that never
-asks doesn't answer for it. An asking seen only once it is over lets in what its group runs, not
-the group, until something is sent to that group with the marks on: a wrong hold
-costs a chord, a wrong send runs commands.
+asks doesn't answer for it. An asking seen only once it is over counts only in
+the tab of a shell that asks at each prompt (a zsh or fish that the tab names),
+since the program that asked may be over before its output is read, and its
+shell or the next of its line in front. There it lets in what its group runs, or
+a group first seen that way, but not a group seen before, until something is
+sent to that group with the marks on: a wrong hold costs a chord, a wrong send
+runs commands.
 
 A paste can also wait for the jar's replay, and another program is in front by
 the time it goes. So it keeps who it was pasted at, by process group and the

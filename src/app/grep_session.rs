@@ -115,8 +115,13 @@ impl App {
             },
             move |tx| {
                 let as_filed = crate::fs::grep::Lines::AsFiled;
-                let _ =
-                    crate::fs::grep::search_streaming(&walk_root, &pat_for_thread, as_filed, tx);
+                let _ = crate::fs::grep::search_streaming(
+                    &walk_root,
+                    &pat_for_thread,
+                    as_filed,
+                    tx,
+                    crate::fs::GitFolders::Searched,
+                );
             },
             move |id, rx| {
                 Box::new(GrepStream {

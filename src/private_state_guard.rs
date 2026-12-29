@@ -177,6 +177,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "what was made in that folder, moved to its place among the user's files",
     ),
     (
+        "src/fs/trash/freedesktop.rs",
+        "",
+        "the user's own system trash, which their desktop shares: its folders made 0700 and what says where an item was 0600, by the freedesktop rules",
+    ),
+    (
         "src/fs/ops/moved.rs",
         "",
         "the copy of a folder that the user moves to another disk, no more open than that one",
@@ -202,14 +207,9 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "an agent's own configuration (its MCP entry and hooks), which keeps the file's own mode",
     ),
     (
-        "src/pane/scroll.rs",
+        "src/fs/saved.rs",
         "",
-        "a pane's text the user saves, in their own directory at their umask",
-    ),
-    (
-        "src/app/effect/executor.rs",
-        "",
-        "a pager's output the user saves, into their working directory at their umask",
+        "a pager's output or a pane's text the user saves, in their own directory at their umask",
     ),
     (
         "src/app/pager_handler/image.rs",
@@ -250,6 +250,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "src/pane/ssh_agent.rs",
         "",
         "the per-tab SSH agent links, in the runtime directory the jars' place makes 0700 and checks with private_dir",
+    ),
+    (
+        "src/mcp/far.rs",
+        "UnixListener::bind(path)",
+        "a remote tab's door, beside its forwards in the runtime directory, which private_dir has checked, and made 0600",
     ),
     (
         "src/pane/jar/place.rs",

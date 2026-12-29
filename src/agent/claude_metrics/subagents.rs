@@ -19,6 +19,7 @@ use serde::Deserialize;
 
 use crate::agent::tail::watch::{self as tail, Refresh, Watched};
 use crate::agent::tail::{Follow, Tail, reader::unavailable};
+use crate::agent::turn_facts::{CallState, TurnFacts};
 
 use super::{Availability, records};
 
@@ -40,6 +41,8 @@ const MAX_TYPE: usize = 64;
 /// One subagent, as the HUD shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Subagent {
+    /// As its files name it, and `agent_id` in the hooks that run in it.
+    pub id: String,
     /// Its `agentType`: `Explore`, `general-purpose`.
     pub agent_type: Option<String>,
     /// The main thread's `Agent` call that started it.
@@ -48,6 +51,8 @@ pub struct Subagent {
     pub tool: Option<String>,
     /// When it finished, dated by its metadata's last write.
     pub ended: Option<Timestamp>,
+    /// Its latest calls, for the questions it asks.
+    pub calls: TurnFacts,
 }
 
 /// The three keys of a metadata file that are read. serde skips every other
@@ -66,6 +71,7 @@ struct Sidechain {
     /// `<claude_home>/projects`: nothing outside it is read.
     root: PathBuf,
     pending: Vec<(String, Option<String>)>,
+    calls: TurnFacts,
 }
 
 impl Follow for Sidechain {
@@ -85,17 +91,26 @@ impl Follow for Sidechain {
 
     fn line(&mut self, line: &[u8]) {
         match records::decode_sidechain(line) {
-            Some(records::Event::Assistant { calls, .. }) => {
+            Some(records::Event::Assistant { at, calls, .. }) => {
                 for call in calls {
+                    if let Some(name) = &call.name {
+                        self.calls.call_made(call.id.clone(), name, call.hash, at);
+                    }
                     self.pending.retain(|(id, _)| *id != call.id);
                     self.pending.push((call.id, call.name));
                 }
                 let over = self.pending.len().saturating_sub(MAX_PENDING);
                 self.pending.drain(..over);
             }
-            Some(records::Event::Results { results, .. }) => {
+            Some(records::Event::Results { at, results, .. }) => {
+                for (id, _) in &results {
+                    self.calls.call_went_on(id, CallState::Ended, at);
+                }
                 self.pending
                     .retain(|(id, _)| !results.iter().any(|(done, _)| done == id));
+            }
+            Some(records::Event::CallStarted { at, id }) => {
+                self.calls.call_went_on(&id, CallState::Started, at);
             }
             _ => {}
         }
@@ -103,6 +118,7 @@ impl Follow for Sidechain {
 
     fn reset(&mut self) {
         self.pending.clear();
+        self.calls = TurnFacts::default();
     }
 }
 
@@ -168,11 +184,13 @@ impl Reader {
             }
         }
         self.bytes_read = read;
-        let mut listed: Vec<&Known> = self.known.values().filter(|k| !k.settled(now)).collect();
-        listed.sort_by_key(|known| known.started);
+        let mut listed: Vec<(&String, &Known)> =
+            (self.known.iter().filter(|(_, k)| !k.settled(now))).collect();
+        listed.sort_by_key(|(_, known)| known.started);
         listed
             .into_iter()
-            .map(|known| Subagent {
+            .map(|(id, known)| Subagent {
+                id: id.clone(),
                 agent_type: known.agent_type.clone(),
                 call: known.call.clone(),
                 tool: known
@@ -181,6 +199,8 @@ impl Reader {
                     .and_then(|tail| tail.follow.pending.last())
                     .and_then(|(_, name)| name.clone()),
                 ended: known.ended.and_then(|end| Timestamp::try_from(end).ok()),
+                calls: (known.follow.as_ref())
+                    .map_or_else(TurnFacts::default, |tail| tail.follow.calls.clone()),
             })
             .collect()
     }
@@ -239,6 +259,7 @@ impl Reader {
                 let sidechain = Sidechain {
                     root: self.root.clone(),
                     pending: Vec::new(),
+                    calls: TurnFacts::default(),
                 };
                 known.follow = Some(Tail::new(dir.join(format!("agent-{id}.jsonl")), sidechain));
             }

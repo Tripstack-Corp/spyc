@@ -34,7 +34,7 @@ const LOOP_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const WORKTREE_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `wait_for_scope_clear`'s bounds: the default wait when the caller gives no
-/// `timeout_ms`, and a hard ceiling so a wedged waiter can't pin a socket thread
+/// `timeout_ms`, and a hard ceiling so a wedged waiter can't pin its thread
 /// forever.
 const DEFAULT_SCOPE_WAIT_MS: u64 = 300_000;
 const MAX_SCOPE_WAIT_MS: u64 = 600_000;
@@ -62,12 +62,19 @@ const LONGEST_ENTRY: Duration = Duration::from_hours(24);
 /// A server's reply budgets, as a proxy read them from its `initialize` reply.
 pub(super) type Budgets = Map<String, Value>;
 
-/// The scope wait `args` asks for, in ms, clamped to the ceiling.
+/// The scope wait `args` asks for, in ms, clamped to the ceiling; one written
+/// as a float (`1000.0`) to the default, as a proxy of an earlier spyc reads
+/// none there and waits that long.
 pub(super) fn scope_wait_ms(args: &Value) -> u64 {
-    args["timeout_ms"]
-        .as_u64()
+    let asked = &args["timeout_ms"];
+    let ceiling = if asked.is_f64() {
+        DEFAULT_SCOPE_WAIT_MS
+    } else {
+        MAX_SCOPE_WAIT_MS
+    };
+    super::arguments::whole_number(asked)
         .unwrap_or(DEFAULT_SCOPE_WAIT_MS)
-        .min(MAX_SCOPE_WAIT_MS)
+        .min(ceiling)
 }
 
 /// How long the server may take to answer `tools/call` `name` with `args`.
@@ -219,6 +226,12 @@ mod tests {
     fn a_scope_wait_is_clamped_and_waited_out() {
         assert_eq!(scope_wait_ms(&json!({})), DEFAULT_SCOPE_WAIT_MS);
         assert_eq!(scope_wait_ms(&json!({"timeout_ms": 1_000})), 1_000);
+        assert_eq!(scope_wait_ms(&json!({"timeout_ms": 1_000.0})), 1_000);
+        // A proxy that reads no float waits out the default.
+        assert_eq!(
+            scope_wait_ms(&json!({"timeout_ms": 500_000.0})),
+            DEFAULT_SCOPE_WAIT_MS
+        );
         assert_eq!(
             scope_wait_ms(&json!({"timeout_ms": u64::MAX})),
             MAX_SCOPE_WAIT_MS

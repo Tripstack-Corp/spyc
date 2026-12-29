@@ -314,7 +314,8 @@ pub struct MouseSnapshot {
     /// for the reason `covering_pager` is: the popup is drawn over the layout.
     pub over_chord_hint: bool,
     /// The popup's entry the pointer is on, from [`super::chord_hit::entry_at`]:
-    /// `None` off the popup, and on its border or blank cells.
+    /// `None` off the popup, on its blank cells, and on its border but for the
+    /// part that says who claimed the entry.
     pub chord_row: Option<usize>,
 }
 

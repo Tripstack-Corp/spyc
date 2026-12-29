@@ -112,6 +112,10 @@ file in it has changed, or ` ?` when it has only new files.
 In `git status -s`, `!!` is an ignored file, which needs nothing from you. In spyc it is a
 merge conflict, which does. An ignored file has no mark at all.
 
+A tracked file whose name you change only by case, `notes` to `Notes` on a Mac, keeps its
+marker, though Git still has it by the old name. Its diff and its blame (`gd`, `gu`, `gD`,
+`gm` and `gb`) are there too.
+
 - **`]g`** and **`[g`** go to the next and the previous file or directory
   with a marker, and round from the end to the start. With none, spyc says
   `no git changes in this directory`.
@@ -128,9 +132,33 @@ a column for that to the left of Git's marks:
 - `=` means that an agent claimed the file, or a file in that directory.
 - `#` means that several agents did.
 
-The status bar and the file's menu (`.`) say who. The column comes and goes only when you
-change directory, page, filter, sort order or size, so a claim never moves the names. [Which
-claims mark a row](../AGENT_ORCHESTRATION.md#inspecting-it) has the details.
+The status bar and the row's menu (`.`) say who:
+
+- **On a file,** the status bar says `claimed:claude@2`: the agent in tab 2.
+- **On a directory,** it says `claims inside: claude@2` for a claim on something in it, and
+  `claimed:` for one on the directory itself.
+- **The menu** starts with a line for each agent: the key that goes to its tab, its name, what
+  it does with the file and how long ago it said so. An old claim may be one it forgot. For a
+  directory it also names the files. An agent of another project has that project's name before
+  its own, and no key: choose its line with the arrows and `Enter`, or click it.
+- **Click the mark** for those lines alone. `j` and `k` move there too.
+
+```
+┌ earlier.rs · ? all keys ─────────────────────────┐
+│ Claimed by:                                      │
+│    ^a 1  jar_campaign   editing · 2 weeks ago    │
+│    ^a 2  claude         merging · 3 min ago      │
+│          web › claude   editing · 1 h ago        │
+└──────────────────────────────────────────────────┘
+```
+
+Of more than five agents it names four, and the last line opens the list of every claim
+(`:agent registry`). On a short screen the menu keeps its own rows and says less of the
+claims, down to one line: `Claimed by: ^a 1 jar_campaign and 2 more`. When its rows fill
+the screen, its top border says it, `claimed: ^a 1 claude +2`, and you can click the agent or
+the count there. The column comes and goes only when you change directory, page, filter, sort
+order or size, so a claim never moves the names. [Which claims mark a
+row](../AGENT_ORCHESTRATION.md#inspecting-it) has the details.
 
 ### When a marker is late
 
@@ -184,8 +212,8 @@ go straight to `b`, and `^a a` or `^a h` then takes you back to the pane.
 ### Preview a file
 
 The preview opens at half the width, with Markdown rendered. When the file is saved, in
-any editor or by an agent, the preview shows the new text and keeps your place. After you
-change its width, rendered Markdown wraps to the new width at the next save.
+any editor or by an agent, the preview shows the new text and keeps your place. A Markdown, JSON
+or CSV file that you turned to its source with `m` stays that way. After you change its width, rendered Markdown wraps to the new width at the next save.
 
 A directory has no preview. On one, `^s |` warns you, or closes an open preview.
 
@@ -217,12 +245,32 @@ your main branch, go to `b` first.
 - A number and then `Enter` goes to that row, such as `12 Enter`. The number shows at the
   foot while you type it, and `Esc` drops it.
 - `/` searches, with the cursor on the match. `n` and `N` go to the next and the previous.
+- `s` sorts the list by when each worktree was last updated, with the cursor still on the
+  worktree it was on.
 
 The main worktree comes first, marked `(main worktree)`. The others follow, the one
 updated last first. Each row has the branch, cut with `…` past 40 characters, and when the
 worktree was last updated, in local time and how long ago. That is its newest commit,
 checkout or change to a file or directory that Git doesn't ignore. So a build into
 `target/` doesn't count. `← current` marks the worktree that the column is at the top of.
+
+Finding those times takes a look at every file, so the list waits for them for a moment
+only. When they aren't all in by then, it opens in the best order known. A `…` stands for
+each time still to come, and `?` for one that couldn't be found out, as when the system has
+no thread left for it. A worktree whose folder is gone shows `—`.
+
+Once the list is open, no row moves and no number changes by itself. The times fill in where
+the rows are. When they show that another order is the right one, the title says so, and `s`
+puts the rows in it. The next `W l` begins in the order found last.
+
+A worktree on a disk that doesn't answer keeps its `…` until the disk does. The worktrees of
+other repositories don't wait for it, nor do those of the same one, unless they are in the
+same folder as many that don't answer.
+
+You can type on before the list is there: what you type after `W l` goes to it, so
+`W l 2 Enter` takes you to the worktree updated last. When not every time was in as the list
+opened, a number begun before then opens nothing yet. The cursor goes to its row, and a
+second `Enter` opens it. `Esc` before the list is there gives it up.
 
 An agent can do this too. It can make a worktree, open it in `b`, work there and remove it,
 while `a` stays on your main branch ([Worktree tools](agents.md)).
@@ -240,6 +288,9 @@ copies of files, to put down somewhere else later.
 - **`]p`** and **`[p`** go to the next and the previous pick, and round from the end to the
   start. They pass over a pick that a filter or a mask hides. With none to go to, spyc
   says `no picks in this directory`.
+
+On a Mac, a file that another program renames only by case, `notes` to `Notes`, stays picked.
+If `Notes` is another file, which came where `notes` was, the pick ends.
 
 Picks end when you leave the directory. File operations act on them, and in a shell command
 `%` [stands for them](shell.md#shell-integration).
@@ -343,7 +394,14 @@ many earlier counts still wait on a disk that doesn't answer, it says
 `its files not counted`.
 
 What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:undo` and
-`:graveyard` bring it back.
+`:graveyard` bring it back. A read-only folder of yours goes too, and comes back read-only. What
+is in a folder you can't write to stays. A folder there keeps all that is in it: spyc asks before
+it takes anything out, says `NOT removed` and why.
+
+If something in a folder can't be removed, the rest of it may be gone by then. spyc says so and
+names the folder. All of it is in the graveyard. `:undo` can't put it back while that folder is
+there, so restore it elsewhere with `p` in `:graveyard`. spyc doesn't remove a folder with more
+than 128 read-only folders in it, one in another: it says so and leaves all of it.
 
 ### See sizes and details
 
@@ -365,13 +423,72 @@ them, and `za` the directory at the top of the view.
 
 ### When a file of the same name is there
 
-**`c` and `M` don't ask before they replace a file.** Copied or moved into a directory, a
-file replaces one of the same name there. If you type the path of a file that exists, spyc
-refuses instead: `'b.txt' is there already`.
+**`c` and `M` ask before they replace a file.** They ask once for all you picked, before they
+write anything: `copy to ~/lib/notes? 12 files there would be replaced [y/N]`. One file is
+named. `y` replaces them. Any other key leaves everything as it was, and picks again what you
+had picked, unless you have picked others since. If you type the path of a file that exists,
+spyc refuses instead: `'b.txt' is there already`.
 
-A folder copied to where there is one of its name goes into that one. It replaces each file
-that both have, without asking, and leaves the others. `M` on the same disk refuses, unless
-the folder there is empty: `Directory not empty`.
+A folder copied to where there is one of its name goes into that one, and leaves what only
+that one has. Where no file would be replaced, spyc doesn't ask. A file counts when it would
+be written again, though its text is the same.
+
+**What is refused.** spyc puts no folder where a file is and no file where a folder is. `M` on
+the same disk puts no folder where one is, unless that is empty: `not moved: 'old/notes' is
+there already, not empty`. The name of a folder that is there means into that folder, also one
+the list leaves out.
+
+If a mask hides what is in the way, spyc says so and names your key for it: `not moved:
+'notes.o/notes' is there, hidden (o shows it), not empty`.
+
+- With two columns that key acts on the one you are in. So for what the other one hides spyc
+  says `hidden in column b (o there)`: go to that column and press it.
+- A key is named only where it shows the file. If a filter (`=`) leaves the file out, spyc says
+  `hidden by the filter`. While you look at the inventory or the graveyard it says `hidden in
+  the list by a mask`.
+- `p` says the same, and so does `c` or `M` of a file that is skipped for one there in another
+  case.
+- Where the message has no room for the whole path, `:events` has it.
+
+**While spyc counts,** in a large folder or on a slow disk, the prompt row says
+`counting (Esc stops it)`. `Esc` or `^c` in the list stops it, with nothing copied.
+
+**The question waits** while you type in the pane, a pager or another prompt, or are in
+another project. Nothing is copied until you answer.
+
+**A `y` counts once you have typed nothing for half a second,** as a key typed sooner may be
+meant for the list. After a `y` the pause is a little longer, as a `y` may be held down.
+
+- **Before that,** a `y`, `Enter` or a key that moves the cursor (`h` `j` `k` `l`, the arrows,
+  `PgUp`, `PgDn`, `g`, `G`, `^f`, `^b`, `^u`) answers nothing. The question then says
+  `still open: pause, then y`. Any other key is a no at once, and does its own work in the list
+  too. The second key of a chord, as the `j` of `^a j`, does what the two do together. But a key
+  that would remove, purge, empty or move something, set a mark, close a tab or a column or run
+  a command of your own is only a no. spyc says `nothing copied`, and you type it again if you
+  meant it.
+- **After that,** a no does nothing more, whatever the key does in the list, the inventory or
+  the graveyard. Only a key that begins something longer goes on with it: `:`, `/`, `=`, `!`,
+  `;`, `c`, `M`, `J`, `F`, `T`, `+` and `O` open their prompts, `^d` detaches, and a count or the
+  first key of any chord, as of `^a j`, `gg`, `'a` or `dd`, begins it. So `dd` asks whether to
+  remove your picks, which are back, or the row under the cursor.
+- `n` and `Esc` alone and `^c` are never more than a no. A paste is no answer.
+- spyc counts the half second from when it sends the question to your terminal. Where the
+  terminal is slow to show it, as over a slow link, a `y` that you typed before you saw the
+  question can be a yes.
+
+**Your `y` is for the files as they were when spyc looked.** One that came or changed since is
+left as it is, and what was to go there is skipped: `1 not copied: src/a.txt (one came there
+since spyc looked)`. The next `c` asks about it.
+
+A new folder that `c` makes has the mode of the one you copied, less your umask, as `cp -R`
+gives it: the copy of a folder that only you can list is yours alone, from the start. One out
+of an archive has the mode the archive gives it, and you can always write to it. A folder that
+was there keeps its own mode.
+
+You can copy a read-only folder again onto its copy, to bring that up to date with changed and
+new files. spyc opens the copy to you for that long and then gives its mode back, also when the
+`c` fails or you quit. If only the folder there is read-only and not the one you copy, it takes
+nothing.
 
 `c` replaces the old file once the new one is whole. A copy that fails, as on a full disk,
 leaves the old file as it was and no part of the new one.
@@ -408,8 +525,8 @@ lists them all.
 
 - **A file that is there under another such name is never replaced.** `case` doesn't replace
   `Case`, also when you make the same `M` again. Give it another name there.
-- With two files of exactly the same name, a second `M` of the one that was skipped replaces
-  the first.
+- With two files of exactly the same name, a second `M` of the one that was skipped asks
+  whether to replace the first.
 - HFS+ writes accents its own way. spyc still knows a file that you copy there twice.
 - In a folder that you may write to but not list, such as a drop box, spyc can't tell under
   which name a file is there. It brings what is new and skips a file whose place is taken:
@@ -423,6 +540,13 @@ pipe on a disk that holds none, such as exFAT.
 
 On the same disk, `M` is a rename. It replaces a file of the same name there even if that is
 read-only, and a link itself rather than the file it leads to.
+
+To change only the case of a name, or how its accent is written, type the new one for `M`:
+`notes` to `Notes` renames the file or the folder. Linux may keep the old name on a disk that
+ignores case, such as a USB stick. spyc then says that the two are the same file.
+
+If the other column or another project has picked what you move, the pick follows it while that
+list shows it by its new name, and ends where it doesn't.
 
 To another disk, `M` is a copy, refused as above if a link there leads back, then a removal.
 spyc removes a file or a folder here only once all of it has arrived there. If something
@@ -496,13 +620,24 @@ In the graveyard view:
 - **`p`** restores the entry under the cursor into the current directory.
 - **`P`** restores it where it was. If something is there already, spyc says so and
   restores nothing. Then use `p`.
-- **`dd`** or **`x`** moves the entry to the system trash, without asking.
+- **`dd`** or **`x`** moves the entry to the system trash, without asking. It stays in the
+  list until the trash has it, and you can go on working meanwhile.
 - **`Z`** moves all of them there, after a `y`.
 - **`Esc`** closes the view.
 
 When spyc starts and the graveyard is over 500 MB, the oldest entries go to the system
 trash until it is under that. spyc says how many. They are uncompressed there, so you can
 look through them in Finder or your file manager.
+
+On macOS, spyc asks Finder to move them. If Finder refuses, as when your terminal has no
+permission to control it, spyc moves them itself. Finder may then have no "Put Back" for
+them. If neither works, the entry stays in the graveyard and spyc shows Finder's reason.
+If Finder doesn't answer, after about two minutes spyc says so and keeps the entry. Finder
+may still have moved it, so look in the trash before you try again.
+
+spyc doesn't ask Finder about a folder that is closed to writing, or when your temporary
+folder is on a disk with no trash, where Finder could delete at once. It moves those itself,
+or keeps the entry.
 
 On Linux, that is the trash in your home folder: `Trash` in `$XDG_DATA_HOME`, or else in
 `~/.local/share`. If it is in memory only (a tmpfs), a restart would empty it. So spyc moves
@@ -573,6 +708,9 @@ Two masks hide files you seldom want to see. Both are on when spyc starts.
 - **`a`** switches the first, which hides dotfiles.
 - **`o`** switches the second, which hides what builds make, such as `target` and `*.o`,
   and `.git`. So to see `.git`, switch both.
+
+A file that a mask hides still has its name: a `c`, an `M` or a `p` that is refused for one
+says [which key shows it](#when-a-file-of-the-same-name-is-there).
 
 You can choose the patterns of each in `.spycrc.toml`
 ([CONFIGURATION.md](../../CONFIGURATION.md)).

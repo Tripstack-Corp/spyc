@@ -513,7 +513,7 @@ impl PagerView {
         let gutter_w = self.gutter_width();
         let col_off = usize::from(col - area.x);
         if col_off < gutter_w {
-            return None; // over the time or line-number gutter
+            return None; // over a gutter
         }
         let body_w = usize::from(self.last_body_w.get()).max(1);
         let target = usize::from(row_off);
@@ -545,12 +545,11 @@ impl PagerView {
         None // past the last line
     }
 
-    /// The time and line-number gutters' width in cells, as `render.rs`
-    /// draws them.
+    /// The gutters' width in cells, as `render.rs` draws them.
     pub fn gutter_width(&self) -> usize {
         let basis = self.lines.len().max(self.line_count_hint.unwrap_or(0));
-        let (times, numbers) = self.gutter_widths(basis);
-        times + numbers
+        let (times, numbers, mark) = self.gutter_widths(basis);
+        times + numbers + mark
     }
 
     /// Begin a charwise selection at `(line, col)` — the mouse-press half of a

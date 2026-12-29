@@ -4,8 +4,8 @@
 use super::TabInfo;
 
 impl TabInfo {
-    /// Whether a restore left this tab unstarted, for the user alone to start: `^a R`,
-    /// and `:start-held` for one a copy held.
+    /// Whether a restore left this tab unstarted, for the user alone to start: `^a R`
+    /// or `:start-held`.
     pub const fn held(&self) -> bool {
         self.copy_of.is_some() || self.held_for_its_prompt
     }
@@ -36,6 +36,16 @@ impl TabInfo {
             || crate::agent::detect(&self.command),
             crate::agent::profile_for,
         )
+    }
+
+    /// What the tab's program says of its own turn, where spyc knows no agent
+    /// of it here: the live report of one on another host, which came through
+    /// that tab's own door, else what it wrote to its terminal (OSC 7501).
+    pub fn said_activity(&self) -> Option<super::AgentActivity> {
+        let report = self.reported.as_ref().filter(|_| self.far.is_some());
+        report
+            .map(|report| report.status)
+            .or_else(|| self.program.activity())
     }
 
     /// Whether the tab's command wraps its agent: a hint the command doesn't

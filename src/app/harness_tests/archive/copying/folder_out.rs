@@ -9,6 +9,8 @@ use crate::app::file_ops::FileOp;
 enum M {
     File(&'static str, &'static str),
     Dir(&'static str),
+    /// A folder of this mode.
+    ModeDir(&'static str, u32),
     Link(&'static str, &'static str),
     /// A tar's hard link.
     Hard(&'static str, &'static str),
@@ -43,6 +45,9 @@ fn zip_of(members: &[M]) -> Vec<u8> {
                 w.write_all(body.as_bytes()).unwrap();
             }
             M::Dir(name) => w.add_directory(name, opts).unwrap(),
+            M::ModeDir(name, mode) => {
+                w.add_directory(name, opts.unix_permissions(mode)).unwrap();
+            }
             M::Link(name, to) => w.add_symlink(name, to, opts).unwrap(),
             M::Hard(..) => panic!("a zip has none"),
         }
@@ -56,7 +61,7 @@ fn tar_of(members: &[M]) -> Vec<u8> {
     for member in members {
         let (name, body, kind, to) = match *member {
             M::File(name, body) => (name, body, tar::EntryType::Regular, ""),
-            M::Dir(name) => (name, "", tar::EntryType::Directory, ""),
+            M::Dir(name) | M::ModeDir(name, _) => (name, "", tar::EntryType::Directory, ""),
             M::Link(name, to) => (name, "", tar::EntryType::Symlink, to),
             M::Hard(name, to) => (name, "", tar::EntryType::Link, to),
         };
@@ -66,7 +71,10 @@ fn tar_of(members: &[M]) -> Vec<u8> {
         gnu.name[..name.len()].copy_from_slice(name.as_bytes());
         gnu.linkname[..to.len()].copy_from_slice(to.as_bytes());
         h.set_size(body.len() as u64);
-        h.set_mode(0o644);
+        h.set_mode(match *member {
+            M::ModeDir(_, mode) => mode,
+            _ => 0o644,
+        });
         h.set_mtime(1_000_000);
         h.set_entry_type(kind);
         h.set_cksum();
@@ -214,6 +222,41 @@ fn a_folder_under_the_cursor_comes_out_whole() {
                 assert!(fx.told().starts_with("copied 1 item(s)"), "{}", fx.told());
             });
         }
+    }
+}
+
+/// A folder comes out with the mode the archive has for it, less the umask, as one on
+/// disk is copied, and one it has none for as any new folder.
+#[test]
+fn a_folder_has_the_mode_the_archive_gives_it() {
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+    let members = [
+        M::ModeDir("shut/", 0o700),
+        M::File("shut/a", "a"),
+        M::ModeDir("shut/open/", 0o755),
+        M::File("shut/open/b", "b"),
+        M::File("shut/none/c", "c"),
+        M::ModeDir("shut/locked/", 0o500),
+        M::File("shut/locked/d", "d"),
+    ];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            fx.copy("shut", "");
+            assert!(fx.told().starts_with("copied 1 item(s)"), "{}", fx.told());
+            for (at, mode) in [
+                ("shut", 0o700),
+                ("shut/open", 0o755),
+                ("shut/none", 0o777),
+                ("shut/locked", 0o700),
+            ] {
+                let control = fx.dir.join("control");
+                let mut made = std::fs::DirBuilder::new();
+                made.mode(mode).create(&control).unwrap();
+                let has = |at: &Path| std::fs::metadata(at).unwrap().mode() & 0o7777;
+                assert_eq!(has(&fx.out().join(at)), has(&control), "{kind}: {at}");
+                std::fs::remove_dir(&control).unwrap();
+            }
+        });
     }
 }
 

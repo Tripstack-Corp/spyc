@@ -17,7 +17,7 @@ use crate::ui::{display_width, hidden};
 
 use super::scroll_search::Shown;
 use super::tabs::{column, once_drawn, whole};
-use super::{PagerView, VisualKind, panel};
+use super::{PagerView, VisualKind, panel, table};
 
 use super::layout::{
     COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
@@ -93,9 +93,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
             .height
             .saturating_sub(2)
             .saturating_sub(u16::from(show_search_row));
-        let pos = match &multi_col_chunks {
-            Some(chunks) => view.position_indicator_multi(chunks, content_h),
-            None => view.position_indicator(content_h),
+        let pos = match (&view.table, &multi_col_chunks) {
+            (Some(table), _) => table.position(usize::from(inner_area.width.saturating_sub(6))),
+            (_, Some(chunks)) => view.position_indicator_multi(chunks, content_h),
+            _ => view.position_indicator(content_h),
         };
         let title_right = format!("  {pos}  ");
         Block::default()
@@ -134,10 +135,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     };
 
     let (content_area, panel_area) = view.part_for_the_outline(content_area);
-    if let Some(area) = panel_area {
-        panel::render(frame, area, view, theme);
-    }
-
     // Cache the viewport height the renderer is using *now* so the
     // tick-loop streaming-capture path can call scroll_to_bottom_auto
     // with a real number (instead of the v1.20-era hardcoded 40 that
@@ -148,10 +145,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     view.last_had_footer.set(show_search_row);
     view.last_content_area.set(content_area);
 
-    if let Some(chunks) = multi_col_chunks {
+    if let Some(table) = &view.table {
+        table::render(frame, content_area, view, table, theme);
+    } else if let Some(chunks) = multi_col_chunks {
         render_multi_column(frame, content_area, view, theme, ncols, &chunks);
     } else {
         render_single_column(frame, content_area, view, theme);
+    }
+    // After the text, whose height and width say whether it is at its end.
+    if let Some(area) = panel_area {
+        panel::render(frame, area, view, theme);
     }
 
     if let Some(rect) = search_area
@@ -184,20 +187,20 @@ fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -
         ]),
         Some(msg) => Line::from(Span::styled(format!("  {msg}  "), flash_style)),
         None => Line::from(Span::styled(
-            format!("  {title}   ({} lines{so_far})  ", view.lines.len()),
+            format!("  {title}   ({}{so_far})  ", view.size()),
             title_style,
         )),
     }
 }
 
 /// The text's width in a single-column body `content_w` cells wide, after
-/// the time and line-number gutters, recorded in `last_body_w` for
+/// the gutters, recorded in `last_body_w` for
 /// `scroll_max` and `hit_test`. 0 stays "unknown" (e.g. multi-col), so the
 /// wrap-aware bounds fall back to the logical-line ones there.
 fn record_body_width(view: &PagerView, content_w: u16) -> usize {
     let basis = view.lines.len().max(view.line_count_hint.unwrap_or(0));
-    let (time_w, number_w) = view.gutter_widths(basis);
-    let body_w = usize::from(content_w).saturating_sub(time_w + number_w);
+    let (time_w, number_w, mark_w) = view.gutter_widths(basis);
+    let body_w = usize::from(content_w).saturating_sub(time_w + number_w + mark_w);
     view.last_body_w
         .set(u16::try_from(body_w).unwrap_or(u16::MAX));
     body_w
@@ -266,8 +269,8 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
     let gutter_basis = total_lines.max(view.line_count_hint.unwrap_or(0));
     // A transcript's time gutter comes first, so turning line numbers on
     // or off moves the text but never the times.
-    let (time_w, number_w) = view.gutter_widths(gutter_basis);
-    let gutter_w = time_w + number_w;
+    let (time_w, number_w, mark_w) = view.gutter_widths(gutter_basis);
+    let gutter_w = time_w + number_w + mark_w;
     // Line-number gutter: muted but readable. Previously DIM-on-top
     // of status_suffix which left it almost invisible against dark
     // backgrounds; dropped the DIM modifier so the digits actually
@@ -328,7 +331,10 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
                     // visually align with the source line's indent.
                     " ".repeat(number_w)
                 };
-                let gutter_text = time + &number;
+                // The top row can be inside its line.
+                let later = piece_idx > 0 || from > 0;
+                let mark = view.wrap_mark.filter(|_| later).unwrap_or_default();
+                let gutter_text = format!("{time}{number}{mark:<mark_w$}");
                 let mut spans = vec![Span::styled(gutter_text, ln_style)];
                 spans.extend(piece.spans);
                 display_lines.push(Line::from(spans));

@@ -305,15 +305,17 @@ impl App {
             }
             McpCommand::ListScopes => self.mcp_list_scopes(),
             McpCommand::ReleaseScope { id } => self.mcp_release_scope(id),
+            McpCommand::Far { pane_id, host, ask } => self.answer_far(&pane_id, &host, ask),
             // `wait_for_scope_clear` is intercepted + parked in
             // `drain_mcp_pending` (it can't reply inline), so it never reaches
             // here — answer defensively rather than panic if that ever changes.
-            // `get_pane_info` is answered off the loop by `route_mcp_request`.
-            McpCommand::WaitForScopeClear { .. } | McpCommand::GetPaneInfo { .. } => {
-                McpResponse::Error {
-                    message: "this call is answered before execute_mcp_command".into(),
-                }
-            }
+            // `get_pane_info` and `post_to_board` are answered by
+            // `route_mcp_request`.
+            McpCommand::WaitForScopeClear { .. }
+            | McpCommand::GetPaneInfo { .. }
+            | McpCommand::PostToBoard { .. } => McpResponse::Error {
+                message: "this call is answered before execute_mcp_command".into(),
+            },
             c @ (McpCommand::Bind { .. } | McpCommand::CallerContext { .. }) => {
                 self.answer_binding(c)
             }
@@ -325,9 +327,8 @@ impl App {
             | McpCommand::ConnectionInitialized { .. }
             | McpCommand::ConnectionBound { .. }
             | McpCommand::ConnectionClosed { .. }
-            | McpCommand::ToolCalled { .. } => McpResponse::Ok {
-                message: "ok".into(),
-            },
+            | McpCommand::WaitEnded { .. }
+            | McpCommand::ToolCalled { .. } => noted(),
             McpCommand::MalformedSocketMessage { detail } => self.note_malformed(&detail),
         }
     }
@@ -436,6 +437,11 @@ impl App {
                     message: "ok".into(),
                 }
             }
+            McpCommand::WaitEnded { call } => {
+                let waiters = &mut self.runtime.scope_waiters;
+                waiters.retain(|w| w.call != Some(call));
+                noted()
+            }
             McpCommand::ToolCalled { name, conn } => {
                 if let Some(c) = conn.and_then(|c| self.view.activity.mcp_connections.get_mut(&c)) {
                     c.calls += 1;
@@ -471,6 +477,7 @@ impl App {
         paths: Vec<String>,
         timeout_ms: u64,
         reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
+        call: Option<u64>,
     ) {
         use crate::mcp_cmd::McpResponse;
         if paths.is_empty() {
@@ -486,14 +493,17 @@ impl App {
             return;
         };
         let ids: Vec<&str> = tabs.tabs().iter().map(|t| t.info.id.as_str()).collect();
-        let owner = match resolve_report_target(pane_id.as_deref(), pane, &ids, tabs.active_index())
-        {
-            Ok(idx) => tabs.tabs()[idx].info.claim_owner.clone(),
-            Err(message) => {
-                let _ = reply.send(McpResponse::Error { message });
-                return;
-            }
-        };
+        let (owner, far) =
+            match resolve_report_target(pane_id.as_deref(), pane, &ids, tabs.active_index()) {
+                Ok(idx) => {
+                    let info = &tabs.tabs()[idx].info;
+                    (info.claim_owner.clone(), info.far.is_some())
+                }
+                Err(message) => {
+                    let _ = reply.send(McpResponse::Error { message });
+                    return;
+                }
+            };
         // Fast path: already clear ⇒ answer now, don't park.
         if crate::state::scope_registry::conflicts(&self.state.scope_registry, &owner, &paths)
             .is_empty()
@@ -503,12 +513,18 @@ impl App {
             });
             return;
         }
+        if far {
+            // Its door allows one wait, so an earlier one's door has closed:
+            // links that drop leave no more than one behind.
+            self.runtime.scope_waiters.retain(|w| w.owner != owner);
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
         self.runtime.scope_waiters.push(super::PendingScopeWait {
             owner,
             paths,
             deadline,
             reply,
+            call,
         });
     }
 
@@ -568,6 +584,13 @@ impl App {
             Some(when) => ctx.scheduler.arm(super::Deadline::ScopeWait, when),
             None => ctx.scheduler.disarm(super::Deadline::ScopeWait),
         }
+    }
+}
+
+/// The answer to a notice, which nobody reads.
+fn noted() -> crate::mcp_cmd::McpResponse {
+    crate::mcp_cmd::McpResponse::Ok {
+        message: "ok".into(),
     }
 }
 
@@ -663,7 +686,7 @@ impl App {
                     hook_event.as_ref(),
                 )
         } else {
-            report_decision(kind, &status, activity)
+            report_decision(&entry.info, &status, activity)
         };
         // A direct agent call carries neither; spyc's status hook always sends
         // at least one.
@@ -672,21 +695,21 @@ impl App {
         } else {
             waiting::Origin::Agent
         };
+        let hud = &self.state.active_project().pane.agent_hud;
+        let read = super::agent_status::session_file::facts_of(hud, &entry.info.id);
+        let held = waiting::held_for_turn_end(activity, origin, entry.info.turn_open);
+        if decision.is_ok() && !held && activity != crate::pane::AgentActivity::Blocked {
+            (entry.info).main_agent_went_on(hook_event.as_ref(), read.is_some());
+        }
         let (promoted, outside) = follow_turn(&mut entry.info, activity, origin);
-        if decision.is_ok() && waiting::held_for_turn_end(activity, origin, entry.info.turn_open) {
+        if decision.is_ok() && held {
             return hold_waiting(&mut entry.info, idx, ttl_ms, note, now);
         }
-        let verdict = waiting::meet(entry.info.reported.as_ref(), activity, origin, now);
-        let ignored = verdict
+        let ignored = meets(&mut entry.info, activity, origin, now)
             .ignored_because()
             .or(outside.then_some(waiting::OUTSIDE_A_TURN));
         let decision = decision.and_then(|a| ignored.map_or(Ok(a), Err));
-        if verdict == waiting::Verdict::AbsorbTurnEnd
-            && let Some(live) = entry.info.reported.as_mut()
-        {
-            live.turn_end_absorbed = true;
-        }
-        let live = entry.info.reported.as_ref();
+        let live = entry.info.met_by(activity);
         let mut received = ReportedStatus::new(activity, now, now + report_ttl(activity, ttl_ms));
         waiting::take_note(&mut received, live, note, hook_event.as_ref(), now);
         received.blocked_on = waiting::blocked_on(live, activity, hook_event.as_ref());
@@ -695,9 +718,7 @@ impl App {
         entry.info.last_reported = Some(received.clone());
         entry.info.last_report_ignored = decision.err();
         if decision.is_ok() {
-            let hud = &self.state.active_project().pane.agent_hud;
-            let facts = super::agent_status::session_file::facts_of(hud, &entry.info.id);
-            entry.info.land_report(received, hook_event.as_ref(), facts);
+            entry.info.land_report(received, hook_event.as_ref(), read);
         }
         if let Some(event) = hook_event {
             record_hook_event(&mut entry.info, event, activity, now);
@@ -705,7 +726,7 @@ impl App {
         // Apply immediately so this frame reflects it; `settle_agent_activity`
         // maintains it (and falls back to timing once it expires).
         if decision.is_ok() {
-            entry.info.activity = activity;
+            entry.info.activity = (entry.info.reported.as_ref()).map_or(activity, |r| r.status);
             let claude = (claude_home, claude_credential);
             pin_live_session(&mut entry.info, kind, session_id, claude);
         } else if promoted && let Some(live) = &entry.info.reported {
@@ -716,6 +737,24 @@ impl App {
         self.state.agent_hud_status_reported(&pane_id);
         report_answer(&status, idx + 1, &label, decision.err())
     }
+}
+
+/// How a report of `activity` meets the one before it, which is marked when
+/// this is its turn's end.
+fn meets(
+    info: &mut crate::pane::tabs::TabInfo,
+    activity: crate::pane::AgentActivity,
+    origin: crate::agent::waiting::Origin<'_>,
+    now: std::time::Instant,
+) -> crate::agent::waiting::Verdict {
+    let live = info.met_by(activity);
+    let verdict = crate::agent::waiting::meet(live, activity, origin, now);
+    if verdict == crate::agent::waiting::Verdict::AbsorbTurnEnd
+        && let Some(live) = info.own_report_mut()
+    {
+        live.turn_end_absorbed = true;
+    }
+    verdict
 }
 
 fn label_in_answer(info: &crate::pane::tabs::TabInfo) -> String {
@@ -774,14 +813,13 @@ pub(super) fn follow_turn(
         return (false, false);
     };
     let was_open = info.turn_open;
-    let outside =
-        crate::agent::waiting::failed_outside_a_turn(info.reported.as_ref(), was_open, event);
+    let outside = crate::agent::waiting::failed_outside_a_turn(info.own_report(), was_open, event);
     info.turn_open = crate::agent::waiting::turn_open_after(was_open, activity, event);
     if was_open
         && !info.turn_open
         && let Some(held) = info.held_waiting.take()
     {
-        info.reported = Some(held);
+        info.put_report(held);
         return (true, outside);
     }
     (false, outside)
@@ -868,16 +906,18 @@ fn pin_live_session(
 /// Whether a report to a non-Codex tab moves its dot (Codex's go through its
 /// question recovery). A question signal needs a Codex pane. A tab with no
 /// agent keeps the report as evidence only: a shell tab's agents can reach the
-/// socket, but until the tab knows which one runs, a report is not a status.
+/// socket, but until the tab knows which one runs, a report is not a status. One
+/// from a tab on another host is: only that tab's own door brings it.
 fn report_decision(
-    kind: crate::state::sessions::AgentKind,
+    info: &crate::pane::tabs::TabInfo,
     status: &str,
     activity: crate::pane::AgentActivity,
 ) -> Result<crate::pane::AgentActivity, &'static str> {
     use crate::agent::codex_recovery::{QUESTION_END, QUESTION_START};
     if matches!(status, QUESTION_START | QUESTION_END) {
         Err("Codex question hook requires a Codex pane")
-    } else if kind == crate::state::sessions::AgentKind::Other {
+    } else if info.far.is_none() && info.agent().kind() == crate::state::sessions::AgentKind::Other
+    {
         Err("no agent is running in this tab")
     } else {
         Ok(activity)
