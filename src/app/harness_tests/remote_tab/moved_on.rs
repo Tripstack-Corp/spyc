@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::handover_fault::Point;
+use crate::pane::jar::remote::Why;
 
 /// An `ssh` that holds the first start sent through it, before it goes, until
 /// `go` is there. The path of it, of what says that it holds, and of `go`.
@@ -351,7 +352,7 @@ fn a_copys_remote_tab_names_no_jar_of_the_originals() {
         let first = scene.tab(&mut app);
         let (_, tab) = saved(&mut app);
         let mut copy = scene.app();
-        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), false));
+        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), Why::Restored));
         let (_, held) = saved(&mut copy);
         let remote = held.remote.expect("a remote tab");
         assert_eq!(
@@ -379,7 +380,7 @@ fn start_held_starts_a_copys_remote_tab_on_its_host() {
         let first = scene.tab(&mut app);
         let (_, tab) = saved(&mut app);
         let mut copy = scene.app();
-        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), false));
+        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), Why::Restored));
         let _ = copy.dispatch_command("start-held");
         let mut rows = Vec::new();
         if let Mode::Prompting(p) = &copy.state.mode

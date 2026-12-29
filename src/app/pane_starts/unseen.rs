@@ -543,6 +543,34 @@ pub(super) fn restored_beside_survivors(
     )
 }
 
+/// The stand-in for a tab taken back and never started, saved with no jar, whose
+/// program still runs, or may: as its start would be refused, but that no start
+/// follows if the program ends meanwhile (#2788).
+pub(super) fn beside_its_own(
+    record: Record,
+    size: (u16, u16),
+    wake: &crate::pane::PaneWake,
+) -> Option<anyhow::Result<Pane>> {
+    let Record::TakingBack(saved) = record else {
+        return None;
+    };
+    if saved.jar_socket.is_some() || saved.jar_program.is_none() {
+        return None;
+    }
+    let earlier = Earlier::of_saved(saved);
+    let e = earlier.shown_ended().err()?;
+    let e = said(e.into(), LastJar::Unnamed);
+    let forget = Forget::default();
+    Some(refused_at(
+        &e,
+        (None, None),
+        earlier,
+        &forget,
+        size,
+        wake.clone(),
+    ))
+}
+
 /// The stand-in for a tab whose start failed with `e`, `stand_in` the one
 /// it replaces, the start having asked the jar at `socket` (that jar as
 /// `process`; `retake` for a take-back). A kill gone to the tab's program

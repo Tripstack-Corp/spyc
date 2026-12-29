@@ -65,8 +65,8 @@ pub(super) use in_flight::ClosedStart;
 use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
 use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
-    LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
-    said, unended_refusal, unseen_refusal,
+    LastJar, beside_its_own, failed_start, left_behind, refused_at, refused_beside,
+    restored_beside_survivors, said, unended_refusal, unseen_refusal,
 };
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
@@ -420,6 +420,7 @@ impl App {
         let size = (launch.rows, launch.cols);
         if held.is_none()
             && let Some(left) = restored_beside_survivors(record, size, &wake)
+                .or_else(|| beside_its_own(record, size, &wake))
         {
             return left;
         }

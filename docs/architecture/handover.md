@@ -80,8 +80,8 @@ wakes it.
 ## A handover starts nothing for a tab whose program has ended
 
 <!-- SPYC-TRAP: handover-starts-no-ended-tab -->
-A saved tab whose program had ended has nothing to look for, so a restore
-starts it at once. After a quit that is right: the session is started again.
+A saved tab whose program had ended has nothing to look for, so a start of
+it runs at once. After a quit that is right: the session is started again.
 In a handover it runs a finished `make deploy` a second time, with no word, as
 3.0.0 and 3.0.1 did. The two are told apart by what those already write: a
 handover's save (`App::save_released`, `App::session_of`) names no pid, since

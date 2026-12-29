@@ -10,24 +10,30 @@
 //! A session handed over (`^d`, `:upgrade`, `:detach`, `:attach`:
 //! `Manifest::handed_over`) starts nothing in the place of a program that has
 //! ended, before its save or since: that tab comes back ended (SPYC-TRAP
-//! `handover-starts-no-ended-tab`). One restored after a quit or a crash
-//! starts again, as every tab does.
+//! `handover-starts-no-ended-tab`). One restored after a quit or a crash starts
+//! again when it is a shell's or an agent's. A command may be a deploy, so
+//! [`BackFrom::leaves_ended`] says which are left ended once their programs have
+//! (#2788): a quit's save says what the quit told to end, and those start again.
 //!
 //! A copy of a session (`CopyOf`) holds its own tabs, and takes no jar of the
 //! original's.
 
 use super::super::state::restore::DeferredTab;
 use super::super::{App, Pane, PaneTabs, TabEntry, TabInfo};
-use super::shell_tab::CopyOf;
+use super::shell_tab::{CopyOf, runs_a_command};
 use crate::agent::{RestorePlan, ResumeAction};
 use crate::pane::earlier::Earlier;
-use crate::state::sessions::{Manifest, SavedTab};
+use crate::pane::jar::remote::Why;
+use crate::proc_group::table::Whereabouts;
+use crate::state::sessions::{Manifest, SavedProgramState as State, SavedTab};
 
 /// What saved tabs come back from.
 #[derive(Clone, Copy)]
 pub(super) enum BackFrom<'a> {
     /// A session whose spyc quit or crashed, or a closed project.
     Save,
+    /// [`Self::Save`], of a session saved before this machine last started.
+    SaveOfEarlierBoot,
     /// A session one spyc handed to another.
     Handover,
     /// A session another spyc has, or one saved elsewhere.
@@ -38,7 +44,7 @@ impl<'a> BackFrom<'a> {
     /// What `manifest`'s tabs come back from, `copy_of` when it is a copy.
     /// `handed` is the save this spyc was started to take: a handover's too
     /// when its spyc went without one, its terminal closed (`spyc attach`).
-    pub(super) const fn of(
+    pub(super) fn of(
         manifest: &Manifest,
         copy_of: Option<&'a CopyOf>,
         handed: Option<u64>,
@@ -47,6 +53,9 @@ impl<'a> BackFrom<'a> {
             Some(copy) => Self::Copy(copy),
             None if manifest.handed_over() => Self::Handover,
             None if matches!(handed, Some(id) if id == manifest.id) => Self::Handover,
+            None if manifest.whereabouts() == Some(Whereabouts::EarlierBoot) => {
+                Self::SaveOfEarlierBoot
+            }
             None => Self::Save,
         }
     }
@@ -54,7 +63,7 @@ impl<'a> BackFrom<'a> {
     pub(super) const fn copy(self) -> Option<&'a CopyOf> {
         match self {
             Self::Copy(copy) => Some(copy),
-            Self::Save | Self::Handover => None,
+            Self::Save | Self::SaveOfEarlierBoot | Self::Handover => None,
         }
     }
 
@@ -62,19 +71,70 @@ impl<'a> BackFrom<'a> {
     pub(super) fn brings_back_ended(self, tab: &SavedTab) -> bool {
         matches!(self, Self::Handover) && has_ended(tab)
     }
+
+    /// Whether the command of `tab` isn't run again once its program has ended
+    /// (#2788): only a quit, or a project's closing, ends one to start it again,
+    /// and its save then says that it was told to. A shell and an agent start.
+    pub(super) fn leaves_ended(self, tab: &SavedTab) -> bool {
+        matches!(self, Self::Save | Self::SaveOfEarlierBoot)
+            && match tab.program_state {
+                State::Running => LEAVES_WHAT_RAN,
+                State::Ended => LEAVES_WHAT_HAD_ENDED,
+                _ => false,
+            }
+            && runs_a_command(tab)
+    }
+
+    /// Whether the plan of `tab`, left if ended, is only to take back the program
+    /// its save names: a start would look for that, and run the command again
+    /// if it ended meanwhile.
+    pub(super) fn starts_nothing(self, tab: &SavedTab) -> bool {
+        self.leaves_ended(tab) && tab.copy_of.is_none() && tab.jar_program.is_some()
+    }
+
+    /// Why the start of `tab`, on another host, runs.
+    pub(super) fn why_there(self, tab: &SavedTab) -> Why {
+        if matches!(self, Self::Handover) {
+            Why::TakenOver
+        } else if self.leaves_ended(tab) {
+            Why::LeftEnded
+        } else {
+            Why::Restored
+        }
+    }
+
+    /// What `tab`, left ended, says.
+    fn says_it_ended(self, tab: &SavedTab) -> String {
+        if !matches!(self, Self::Handover) && tab.program_state == State::Ended {
+            return format!("{HAD_ENDED}{RUNS_AGAIN}");
+        }
+        let restarted = match self {
+            Self::Handover | Self::Copy(_) => return ENDED.into(),
+            Self::Save => "",
+            Self::SaveOfEarlierBoot => RESTARTED_SINCE,
+        };
+        format!("{ENDED_AWAY}{restarted}{RUNS_AGAIN}")
+    }
 }
+
+/// Whether a command saved as it ran, no quit having told it to end, is left
+/// ended whatever ended it since: a crash or a restart of the machine too.
+const LEAVES_WHAT_RAN: bool = false;
+
+/// Whether a command saved as ended is left so, after a quit as after a crash:
+/// spyc saw it end, or its start ran nothing.
+const LEAVES_WHAT_HAD_ENDED: bool = false;
 
 /// Whether `tab` was saved with a program and no start of it under way: one
 /// that ran, or was told to end, by a start that failed or a refused `^a R`.
 const fn had_a_program(tab: &SavedTab) -> bool {
-    use crate::state::sessions::SavedProgramState as State;
     matches!(tab.program_state, State::Running | State::ToldToEnd)
 }
 
-/// Whether the program of `tab`, handed over, has ended: its save saw it end,
-/// or it has ended since, and its jar has gone.
+/// Whether the program of `tab` has ended: its save saw it end, or it has
+/// ended since, and its jar has gone.
 fn has_ended(tab: &SavedTab) -> bool {
-    tab.program_state == crate::state::sessions::SavedProgramState::Ended
+    tab.program_state == State::Ended
         || (had_a_program(tab)
             && crate::pane::jar::held(tab.jar_socket.as_deref(), tab.jar_process).is_none()
             && Earlier::of_saved(tab).shown_ended().is_ok())
@@ -88,7 +148,8 @@ pub(super) enum ComesBack {
     FromItsJar,
     /// Left unstarted, so its prompt isn't sent again.
     Unstarted,
-    /// Its program ended before it was handed over: left ended.
+    /// Its program ended before it was handed over, or is a command that ended
+    /// with no spyc there: left ended.
     Ended,
     /// Kept saved, unopened, for this reason.
     Unopened(String),
@@ -126,6 +187,17 @@ const ENDED: &str = "spyc: this tab's program wasn't running when this spyc took
                      over, so it wasn't started again. What it last showed and how it\n\
                      ended weren't kept.\n\n\
                      ^a R starts it again.\n";
+
+/// What a tab says whose command ended with no spyc there, with nothing left
+/// to say how: [`RESTARTED_SINCE`] too where that is known, then [`RUNS_AGAIN`].
+const ENDED_AWAY: &str = "spyc: this tab's program ended while no spyc was here, so it wasn't\n\
+                          run again. What it last showed and how it ended weren't kept.\n";
+/// What a tab says whose save has its command ended, here or on another host.
+pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended, or never started, when spyc last\n\
+     saved the session, so it wasn't run again. What it last showed and how\n\
+     it ended weren't kept.\n";
+const RESTARTED_SINCE: &str = "The machine has restarted since: it may not have finished.\n";
+pub(in crate::app) const RUNS_AGAIN: &str = "\n^a R runs it again.\n";
 
 impl App {
     /// How `tab` comes back, `plan` its agent's, from what `from` says.
@@ -169,7 +241,25 @@ impl App {
             && (self.in_its_jar(tab) || self.ran_on_without_its_jar(tab))
         {
             ComesBack::FromItsJar
+        } else if from.leaves_ended(tab) {
+            self.left_if_ended(tab)
         } else {
+            ComesBack::ByItsPlan
+        }
+    }
+
+    /// How `tab` comes back, whose command isn't run again: taken back while its
+    /// jar is there, else ended once its program has. Its jar is looked for before
+    /// its program, which may end between the two.
+    fn left_if_ended(&self, tab: &SavedTab) -> ComesBack {
+        if self.in_its_jar(tab) {
+            ComesBack::FromItsJar
+        } else if has_ended(tab) {
+            ComesBack::Ended
+        } else {
+            // Its program runs, with no jar, and may end before a start looks for it:
+            // that starts nothing either (`BackFrom::starts_nothing`). Where nothing
+            // names the program, its start refuses.
             ComesBack::ByItsPlan
         }
     }
@@ -290,9 +380,14 @@ impl App {
     /// `tab` on a stand-in that says its program had ended, as
     /// [`Self::open_unstarted_for_its_prompt`] opens one: `^a R` starts it
     /// again, an agent in the conversation its record names.
-    pub(super) fn open_ended(&mut self, tab: &SavedTab, cwd: &std::path::Path) -> bool {
+    pub(super) fn open_ended(
+        &mut self,
+        tab: &SavedTab,
+        cwd: &std::path::Path,
+        from: BackFrom<'_>,
+    ) -> bool {
         let size = self.stand_in_size();
-        let stand_in = crate::pane::jar::ended_unknown(ENDED, size);
+        let stand_in = crate::pane::jar::ended_unknown(&from.says_it_ended(tab), size);
         let opened = self.open_on_stand_in(tab, (&tab.command, cwd), None, (stand_in, size));
         if opened && let Some(info) = self.keeps_its_record(tab) {
             info.came_back_ended = true;
@@ -365,7 +460,6 @@ impl App {
 mod tests {
     use super::*;
     use crate::fork_lock::Fork as _;
-    use crate::state::sessions::SavedProgramState as State;
     use std::os::unix::process::CommandExt as _;
 
     /// A tab handed over whose program outlived its jar and may end at any

@@ -428,6 +428,8 @@ pub enum Why {
     /// is started in its place once it has gone. A start the last spyc never
     /// got to is made.
     TakenOver,
+    /// A restored one whose command isn't run again (#2788): as `TakenOver`.
+    LeftEnded,
     /// A restored one whose command gives its agent a prompt: taken back while
     /// it runs, and never started, which would send the prompt again.
     OnlyBack,
@@ -539,23 +541,6 @@ impl FarStart<'_> {
                     Next::Ask
                 }
             };
-        }
-    }
-
-    /// The stand-in for a tab whose program isn't started once it has gone;
-    /// `ran` when it is known to have run.
-    fn instead_of_starting(&self, ran: bool) -> Option<Jarred> {
-        match self.reason {
-            Why::TakenOver if ran => {
-                let why = doubt::ended_before(&self.tab.host);
-                Some(super::ended_unknown(&why, self.size))
-            }
-            Why::Back => {
-                let why = doubt::ended_meanwhile(&self.tab.host);
-                Some(super::ended_unknown(&why, self.size))
-            }
-            Why::OnlyBack => Some(doubt::held(held_for_its_prompt(self.command), self.size)),
-            _ => None,
         }
     }
 
@@ -803,15 +788,18 @@ impl Reached<'_> {
                 Ok(answered) => answered,
                 Err(e) => return self.not_taken(&e, &forward),
             };
-        if matches!(self.start.reason, Why::Restored | Why::OnlyBack)
+        let reason = self.start.reason;
+        if matches!(reason, Why::Restored | Why::OnlyBack)
             && jar.told
             && !own
             && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| self.unanswered(&e))?
         {
             return Ok(Next::Ask);
         }
+        let exit = |c: &mut Client| quit_ended::exit_of(c, 0).map_err(|e| self.unanswered(&e));
+        let ended_away = reason == Why::LeftEnded && !own && exit(&mut client)?.is_some();
         let jarred = self
-            .connected(client, welcome, &forward, own)
+            .connected(client, welcome, &forward, own, ended_away)
             .and_then(|jarred| Self::names_tools(tools, &jarred).map(|()| jarred))
             .map_err(|e| self.unanswered(&e))?;
         tab.lock().told = false;
@@ -826,6 +814,7 @@ impl Reached<'_> {
         welcome: Msg,
         forward: &Path,
         own: bool,
+        ended_away: bool,
     ) -> anyhow::Result<Jarred> {
         let (place, size) = (&self.start.place, self.start.size);
         let host = Some(self.start.tab.host.as_str());
@@ -839,10 +828,16 @@ impl Reached<'_> {
                 offsets: super::offsets::Offsets::new(base),
                 gate: super::ReplayGate::open(),
                 far: host.map(str::to_string),
+                ended_away: false,
             };
             super::connect(client, from, forward, size, place.repaint_hold)?
         } else {
-            take::take(client, welcome, place, forward, size, None, host)?
+            let known = take::KnownOfIt {
+                far: host,
+                ended_away,
+                ..take::KnownOfIt::default()
+            };
+            take::take(client, welcome, place, forward, size, known)?
         };
         // The forward is a path of this machine's: no save or restart reads it
         // as the tab's jar, which [`FarTab`] names.

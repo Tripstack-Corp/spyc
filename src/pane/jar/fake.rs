@@ -609,6 +609,7 @@ pub fn host_from(socket: &Path, from: u64, head: u64) -> PtyHost {
             ReplayGate::until(head)
         },
         far: None,
+        ended_away: false,
     };
     let jarred = connect(
         client,

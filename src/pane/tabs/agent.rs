@@ -4,10 +4,18 @@
 use super::{TabEntry, TabInfo};
 
 impl TabEntry {
-    /// Whether a restore left this tab ended. It is the user's to start, as one
-    /// [`TabInfo::held`] is.
-    pub const fn came_back_ended(&self) -> bool {
-        self.info.came_back_ended
+    /// Whether a restore left this tab ended, as its command isn't run again
+    /// (#2788) or as a handover left it: on a stand-in, or its jar taken back
+    /// with the end. It is the user's to start, as one [`TabInfo::held`] is.
+    pub fn came_back_ended(&self) -> bool {
+        let (info, pane) = (&self.info, &self.pane);
+        let ended = || pane.exit_status().is_some() && !pane.starting() && !pane.detached();
+        let may_run_there = || info.far.as_ref().is_some_and(|far| far.jar().may_run());
+        info.came_back_ended
+            || info.left_if_ended
+                && ended()
+                && (!pane.adopted() || pane.host.ended_away())
+                && !may_run_there()
     }
 }
 

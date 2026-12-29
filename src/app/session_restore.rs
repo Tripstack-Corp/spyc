@@ -25,7 +25,7 @@ pub(super) mod shell_tab;
 pub(super) mod start_held;
 mod take;
 pub(super) mod unlearned;
-mod unsent;
+pub(super) mod unsent;
 
 use plans::{TabPlans, restore_plans};
 use shell_tab::{
@@ -687,11 +687,14 @@ impl App {
         let spawned = match back {
             _ if far => {
                 let copy = from.copy().map(|copy| copy.host.as_str());
-                self.restore_far_tab(tab, copy, matches!(from, BackFrom::Handover))
+                self.restore_far_tab(tab, copy, from.why_there(tab))
             }
             ComesBack::FromItsJar => self.take_back_restored_tab(&plan.command, cwd, tab),
             ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, &plan, cwd),
-            ComesBack::Ended => self.open_ended(tab, cwd),
+            ComesBack::Ended => self.open_ended(tab, cwd, from),
+            ComesBack::ByItsPlan if from.starts_nothing(tab) => {
+                self.take_back_restored_tab(&plan.command, cwd, tab)
+            }
             _ => self.spawn_restored_tab(&plan.command, cwd, tab, from.copy()),
         };
         if spawned
@@ -717,6 +720,7 @@ impl App {
             }
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
+            entry.info.left_if_ended = from.leaves_ended(tab);
             entry.info.carried_live.clone_from(&tab.live);
             // Any other save may be older than the prompt's mode.
             entry.info.carried_vim = tab.vim.filter(|_| matches!(from, BackFrom::Handover));

@@ -358,6 +358,8 @@ pub struct Adoption {
     /// The (rows, cols) the program has: the tab's, or its own
     /// ([`Watch::may_keep`]).
     pub size: (u16, u16),
+    /// Its program had ended before this spyc had it.
+    pub ended_away: bool,
 }
 
 /// `text`'s lines as a terminal shows them.
@@ -746,6 +748,7 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
         far: None,
+        ended_away: false,
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
@@ -834,6 +837,8 @@ struct Resume {
     /// The host of a jar on another one (#2182), whose pids are its own:
     /// `pid` is then 0.
     far: Option<String>,
+    /// Its program ended before this spyc had the jar.
+    ended_away: bool,
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -949,6 +954,7 @@ fn connect(
         out,
         pid: from.pid,
         far: from.far,
+        ended_away: from.ended_away,
         jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),

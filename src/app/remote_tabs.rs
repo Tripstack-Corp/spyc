@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use super::pane_tabs::TabSlot;
+use super::session_restore::unsent::{HAD_ENDED, RUNS_AGAIN};
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::jar::remote::{FarTab, Why, held_for_its_prompt};
 use crate::pane::tabs::strip_exit_suffix;
@@ -311,16 +312,16 @@ impl App {
     }
 
     /// Put back `tab`, saved as one on another host: taken back while its
-    /// program runs there, and started there again once it has gone, unless a
-    /// handover left it ended or running, or its command gives an agent a prompt
-    /// it has had. A `copy` of a session, by the name of
+    /// program runs there, and started there again once it has gone where `back` is
+    /// `Why::Restored`, unless its command gives an agent a prompt it has had. A
+    /// `copy` of a session, by the name of
     /// where the first may run, holds the tab, as it does a local one: the
     /// program there is the first's. Whether it opened.
     pub(super) fn restore_far_tab(
         &mut self,
         tab: &SavedTab,
         copy: Option<&str>,
-        handed_over: bool,
+        back: Why,
     ) -> bool {
         use crate::pane::jar::Lost;
         let Some(saved) = &tab.remote else {
@@ -359,7 +360,7 @@ impl App {
                 Lost::Held,
             );
         }
-        if handed_over && tab.program_state == SavedProgramState::Ended {
+        if back == Why::TakenOver && tab.program_state == SavedProgramState::Ended {
             return self.open_far_ended(
                 info,
                 "spyc: this tab's program wasn't running when this spyc took the tab\n\
@@ -373,27 +374,41 @@ impl App {
             let why = held_for_its_prompt(&tab.command);
             return self.open_far_ended(info, why, Lost::Unstarted);
         }
-        let why = match (handed_over, prompted) {
-            (true, _) => Why::TakenOver,
-            (false, true) => Why::OnlyBack,
-            (false, false) => Why::Restored,
+        let ended = tab.program_state == SavedProgramState::Ended;
+        if back == Why::LeftEnded && ended && nothing_there {
+            let why = format!("{HAD_ENDED}{RUNS_AGAIN}");
+            let size = self.far_stand_in_size();
+            return self.open_far_on(info, crate::pane::jar::ended_unknown(&why, size), size);
+        }
+        let why = if prompted && back != Why::TakenOver {
+            Why::OnlyBack
+        } else {
+            back
         };
         self.knows_host(&saved.host);
         self.open_far(info, why, TabSlot::Append)
     }
 
     /// The tab `info` on another host, ended, `why` on its screen.
-    fn open_far_ended(
+    fn open_far_ended(&mut self, info: TabInfo, why: &str, lost: crate::pane::jar::Lost) -> bool {
+        let size = self.far_stand_in_size();
+        self.open_far_on(info, crate::pane::jar::ended(why, lost, size), size)
+    }
+
+    fn far_stand_in_size(&self) -> (u16, u16) {
+        self.tab_start_size(crate::state::sessions::AgentKind::Other, false)
+    }
+
+    /// The tab `info` on another host, on `stand_in`, of that size.
+    fn open_far_on(
         &mut self,
         mut info: TabInfo,
-        why: &str,
-        lost: crate::pane::jar::Lost,
+        stand_in: crate::pane::jar::Jarred,
+        size: (u16, u16),
     ) -> bool {
-        let size = self.tab_start_size(crate::state::sessions::AgentKind::Other, false);
         if let Some(far) = &info.far {
             info.cwd = PathBuf::from(&far.cwd);
         }
-        let stand_in = crate::pane::jar::ended(why, lost, size);
         match crate::pane::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             Ok(mut pane) => {
                 pane.try_harvest_exit_status();

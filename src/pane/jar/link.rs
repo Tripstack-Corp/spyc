@@ -48,6 +48,8 @@ pub(super) struct Link {
     pub jar: Option<super::JarProcess>,
     /// The host of a jar on another one (#2182).
     pub far: Option<String>,
+    /// Its program ended before this spyc had the jar: its tab says so.
+    pub ended_away: bool,
     /// The foreground process group the jar last reported; 0 unknown.
     pub fg: AtomicU32,
     pub exit: Mutex<Option<ExitStatus>>,
@@ -468,16 +470,11 @@ pub(super) fn read_frames(
                 let _ = link.out.send(&Msg::Ack { offset: end });
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
-                let status = if signaled {
-                    ExitStatus::with_signal(&format!("signal {code}"))
-                } else if let Ok(code) = u32::try_from(code) {
-                    ExitStatus::with_exit_code(code)
-                } else {
-                    // The code a jar keeps when it couldn't learn how its
-                    // program ended: its record says why.
-                    show_record(socket, bytes);
-                    ExitStatus::with_signal(EXIT_UNKNOWN)
-                };
+                let status = exit_told(code, signaled, socket, bytes);
+                if link.ended_away {
+                    let _ = bytes.send(vec![RESYNC]);
+                    let _ = bytes.send(ENDED_AWAY.into());
+                }
                 // Before the exit is told: a quit closes the connection once
                 // it has it, and an ack sent after that is refused, so a jar
                 // that keeps its exit until it is read would stay for good.
@@ -604,6 +601,30 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
 /// What a tab says in place of an exit when its jar couldn't learn how its
 /// program ended (#1792).
 pub const EXIT_UNKNOWN: &str = "exit unknown";
+
+/// The line under what a program last showed that ended before the restore
+/// that took its jar back, which starts it no more (#2788).
+const ENDED_AWAY: &str =
+    "\x1b[0m\r\n[spyc: this ended while no spyc was here. ^a R runs it again]\r\n";
+
+/// The exit a jar tells as `code`, a signal's number where `signaled`.
+fn exit_told(
+    code: i32,
+    signaled: bool,
+    socket: &std::path::Path,
+    bytes: &mpsc::SyncSender<Vec<u8>>,
+) -> ExitStatus {
+    if signaled {
+        ExitStatus::with_signal(&format!("signal {code}"))
+    } else if let Ok(code) = u32::try_from(code) {
+        ExitStatus::with_exit_code(code)
+    } else {
+        // The code a jar keeps when it couldn't learn how its program ended:
+        // its record says why.
+        show_record(socket, bytes);
+        ExitStatus::with_signal(EXIT_UNKNOWN)
+    }
+}
 
 /// The note on the record the jar at `socket` left, put on its tab's screen
 /// ([`record_note`]); nothing when it left none.

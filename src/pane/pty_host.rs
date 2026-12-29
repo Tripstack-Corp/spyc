@@ -204,6 +204,8 @@ pub struct PtyHost {
     /// ([`Self::found_suspended`]).
     suspended: Option<super::jar::SuspendedAnswer>,
     adopted: bool,
+    /// Its program had ended before this spyc took it back, and its screen says so.
+    ended_away: bool,
     /// Taken back from its jar by a start not finished yet (`finish_start`):
     /// one that panics leaves the program there.
     taking_back: bool,
@@ -363,6 +365,7 @@ impl PtyHost {
         self.jar_facts = jar.facts;
         self.start = jar.start;
         self.adopted = jar.adoption.is_some();
+        self.ended_away = jar.adoption.as_ref().is_some_and(|a| a.ended_away);
         self.taking_back = self.adopted;
         self.adoption = jar.adoption;
         self.suspended = (self.adoption.as_mut()).and_then(|a| a.suspended.take());
@@ -436,6 +439,7 @@ impl PtyHost {
             adoption: None,
             suspended: None,
             adopted: false,
+            ended_away: false,
             taking_back: false,
             unfinished: super::jar::start_mark::Unfinished::NONE,
             wake,

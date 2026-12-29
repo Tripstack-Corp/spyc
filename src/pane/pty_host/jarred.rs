@@ -307,6 +307,11 @@ impl PtyHost {
         self.adopted
     }
 
+    /// Whether its program had ended when this spyc took its jar back.
+    pub const fn ended_away(&self) -> bool {
+        self.ended_away
+    }
+
     /// Whether its jar was given more input than a terminal surely holds,
     /// since it was last known to hold none: some may wait there, and the jar
     /// drops it as spyc goes (`pane::unread`). Of a program on another host
