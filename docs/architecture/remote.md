@@ -242,7 +242,8 @@ checked is the one it stands in, whatever its path names by then.
 `:cd host:/dir` shows a folder of a host's in a column, read only. The host's own `spyc`, the
 build the connection put there, lists it (`remote::far_list`, `spyc --far-list`), so no shell
 there reads a name. The answer ends with its count of names: one cut short is no answer, and never
-a short or an empty folder. `navigate::far_folder` asks on a worker, as any folder that opens.
+a short or an empty folder. It runs ahead of the state directory's own check, which closes that
+directory to other users: a listing changes nothing on the host. `navigate::far_folder` asks on a worker, as any folder that opens.
 
 <!-- SPYC-TRAP: far-path-root -->
 **A far path is held as one that can't be here.** The column's folder and its rows are paths

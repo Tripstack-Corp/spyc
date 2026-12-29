@@ -375,9 +375,6 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     if cli.jars_json {
         return Some(pane::jar::listed::print());
     }
-    if let Some(path) = cli.far_list.as_deref() {
-        return Some(remote::far_list::print(path));
-    }
     if let Some(list) = cli.install_agents.as_deref() {
         return Some(wiring::run_cli(true, list));
     }
@@ -556,6 +553,12 @@ pub fn run() -> Result<()> {
     install_panic_hook();
 
     let cli = Cli::parse_from(args);
+
+    // Ahead of the state directory, which it neither reads nor closes to
+    // others: it changes nothing on the host it runs on.
+    if let Some(path) = cli.far_list.as_deref() {
+        return remote::far_list::print(path);
+    }
 
     // Before anything reads or writes spyc's state: a state directory, or a
     // folder in it, that isn't this user's stops spyc here.

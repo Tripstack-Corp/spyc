@@ -120,10 +120,15 @@ fn look_at(path: &Path, most: usize) -> Said {
         Ok(path) => path,
         Err(e) => return failed(&e),
     };
-    let listing = match Listing::read_capped(&path, most) {
-        Ok(listing) => listing,
+    let (listing, left_out) = match Listing::read_noting(&path, most) {
+        Ok(read) => read,
         Err(e) => return Said::Failed(format!("{e:#}")),
     };
+    // Cut short, or with nothing but names to be had, it is no whole folder.
+    let nothing = listing.entries.is_empty();
+    if let Some(e) = left_out.rest.or(left_out.entry.filter(|_| nothing)) {
+        return failed(&e);
+    }
     let entry = |e: Entry| FarEntry {
         name: e.path.file_name().unwrap_or_default().to_owned(),
         kind: e.kind,

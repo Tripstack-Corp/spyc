@@ -121,6 +121,16 @@ pub struct Listing {
     pub as_of: Option<SystemTime>,
 }
 
+/// What a read of a folder leaves out of its [`Listing`], as the last error
+/// met. A name that has gone since is none.
+#[derive(Debug, Default)]
+pub struct LeftOut {
+    /// Of an entry that can't be looked at.
+    pub entry: Option<std::io::Error>,
+    /// Of the folder itself, whose other names are missing.
+    pub rest: Option<std::io::Error>,
+}
+
 /// How long a folder's time has to have stood before a read, for any later
 /// change to move it on: files are dated by a clock that ticks as coarsely as
 /// every two seconds, and two changes in one tick leave one time.
@@ -192,6 +202,12 @@ impl Listing {
     /// Same as [`read`] but with a caller-supplied cap. Public for
     /// tests; production code goes through `read` (with `MAX_ENTRIES`).
     pub fn read_capped<P: AsRef<Path>>(dir: P, cap: usize) -> Result<Self> {
+        Self::read_noting(dir, cap).map(|(listing, _)| listing)
+    }
+
+    /// [`Self::read_capped`], and what it leaves out.
+    pub fn read_noting<P: AsRef<Path>>(dir: P, cap: usize) -> Result<(Self, LeftOut)> {
+        let mut left_out = LeftOut::default();
         let dir = dir.as_ref().to_path_buf();
         #[cfg(test)]
         super::read_watch::on_read(&dir);
@@ -205,9 +221,18 @@ impl Listing {
                 truncated = true;
                 break;
             }
-            let Ok(item) = item else { continue };
-            if let Ok(e) = Entry::from_dir_entry(&item) {
-                entries.push(e);
+            let item = match item {
+                Ok(item) => item,
+                Err(e) => {
+                    left_out.rest = Some(e);
+                    continue;
+                }
+            };
+            match Entry::from_dir_entry(&item) {
+                Ok(e) => entries.push(e),
+                // Removed since its name was read.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => left_out.entry = Some(e),
             }
         }
         let mut listing = Self {
@@ -217,7 +242,7 @@ impl Listing {
             as_of,
         };
         listing.sort(SortMode::Name, false);
-        Ok(listing)
+        Ok((listing, left_out))
     }
 
     /// Re-sort entries in-place. `reversed` inverts the per-mode
