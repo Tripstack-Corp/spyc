@@ -534,6 +534,7 @@ impl App {
                         p.buffer.push_str(&clean);
                     }
                 }
+                self.follow_search();
                 Vec::new()
             }
             route::InputSink::PagerKey => {

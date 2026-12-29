@@ -292,7 +292,28 @@ knows only the pid and start in it reads those. A restart with
 `[pane] jars = false` is marked the same way, by its tab's id; closed before a
 save lists it, its mark goes with the first save made once its program has
 ended. The sweep of gone jars spares
-the jars both the save and the marks name.
+the jars both the save and the marks name. The mark of another spyc that runs is
+never a save's to take, whatever tab the save lists: only that spyc's own save
+says what its start began (#2743).
+
+<!-- SPYC-TRAP: restarts-mark-outlives-its-save -->
+Two sessions can name one tab: a restore of part of a session keeps a tab whose
+jar was silent saved in its own too. Another spyc then takes the tab from one of
+them and restarts it, and its save names the new id alone. Once that save had
+taken the restart's mark, nothing linked the other file's tab to the program that
+ran, and restored later it started a second one (#2540). So a save leaves the
+mark of a tab that had other ids before while another session's file names one of
+those (`OtherSaves`), and spyc goes on holding them for the tab's next
+restart, whose mark then says them too. It holds them whether or not a mark says
+them, as none does after a restart that failed, and a restored tab's stand-in
+reads them from the mark. The files are read once a save, as text: one
+that can't be read or parsed counts as naming the tab. The mark goes with the first
+save made once no other file does, or once no tab of the session has its id.
+It outlives its jar's token, once the program has ended, and a tab made a task:
+each session would else start the tab again, one by the old id and one by the new.
+No saved session has
+a field for it, so a spyc that takes the mark at its own save, as every one
+before this did, loses the link as before.
 
 <!-- SPYC-TRAP: waiting-start-marked -->
 The first jar of a session waits for the store to run `spyc-jar` once, however
@@ -699,8 +720,20 @@ time and spyc it was saved by, so it still reads as the session that spyc left,
 and a restore that read it before finds other tabs in it once it has claimed
 it, and restores it as it is now. A record changed meanwhile isn't written: it
 is compared with the file as it was once claimed, not as the marks say, which
-this restore's own starts change. A
-tab with no jar stays in it, as nothing says that another spyc has it.
+this restore's own starts change.
+
+A tab saved as its first start waited for `spyc-jar` names no jar, and the start
+a restore makes of it says nothing on disk until it has looked. Left in the
+record, a second `spyc -r` made just then started its program too, or, once the
+first one's mark was there, opened a tab it could only close (#2743). So a tab
+with no jar goes by its id, where this spyc runs its tabs in jars. With jars off
+it stays in the record, and a later restore starts it again beside the first, as
+does one with no id. Where the record can't be written, or was saved
+again meanwhile, it may still name what this restore took, so the claim stays:
+while this spyc runs, a restore of that session is a copy, which starts no tab's
+program. A save made since the record was read is told from it by its closed
+projects too: two saves in one second carry the same time, and the first one's
+closed project was written over the second one's (#2744).
 
 <!-- SPYC-TRAP: marks-into-the-record-first -->
 What the marks say of a record's tabs goes with this spyc's own save, which

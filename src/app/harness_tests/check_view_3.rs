@@ -183,7 +183,7 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
         )
     };
     match what {
-        What::Diff => diff(&diff_model::diff_head_to_worktree(root, &[]).unwrap()),
+        What::Diff => diff(&diff_model::diff_head_to_worktree(root, &[]).expect("a diff")),
         What::Show => {
             let (meta, model) = diff_model::show_model(root, "HEAD").expect("HEAD is there");
             let mut out = commit_header(&meta, &theme);
@@ -191,7 +191,7 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
             out
         }
         What::Blame => {
-            let model = blame::blame(root, "f00.rs").unwrap();
+            let model = blame::blame(root, "f00.rs").expect("a blame");
             crate::ui::blame_render::render_blame(&model, &theme)
         }
     }

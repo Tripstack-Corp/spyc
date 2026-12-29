@@ -240,7 +240,7 @@ fn a_prompt_typed_at_during_the_wait_keeps_spyc() {
 }
 
 /// What runs `cat` as `V`'s editor does, in column `b`'s slot if `right`.
-fn an_editor(app: &mut App, dir: &Path, right: bool) {
+pub(super) fn an_editor(app: &mut App, dir: &Path, right: bool) {
     let wake = app.make_pane_wake();
     let context = app.view.project().context_path.clone();
     let editor = crate::pane::Pane::spawn("cat", 24, 80, dir, &context, wake).unwrap();
@@ -252,7 +252,7 @@ fn an_editor(app: &mut App, dir: &Path, right: bool) {
     }
 }
 
-fn no_editor(app: &mut App) {
+pub(super) fn no_editor(app: &mut App) {
     let project = app.runtime.project_mut();
     let editors = [project.top_overlay.take(), project.top_overlay_right.take()];
     for mut editor in editors.into_iter().flatten() {

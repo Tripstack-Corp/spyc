@@ -98,7 +98,7 @@ pub struct RunCtx {
     /// Something may have changed unheard since the last refresh, so the next
     /// one reads both columns.
     pub(super) unheard: bool,
-    /// Last keypress instant — suppresses the MCP context-write for 300ms after a keystroke.
+    /// Last key, paste or mouse event — suppresses the MCP context-write for 300ms after it.
     pub(super) last_input_at: Option<std::time::Instant>,
     /// The question up as the loop's pass began (`unseen_ends`).
     pub(super) question_up: Option<super::unseen_ends::QuestionUp>,

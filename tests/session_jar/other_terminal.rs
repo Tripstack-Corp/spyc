@@ -2,6 +2,7 @@
 //! another is drawn on that one as what it is, by a real `spyc attach`
 //! there: its tmux or none, its image protocol, its colours.
 
+use super::shells_own::has_its_own;
 use super::*;
 
 /// The start of a DCS tmux passes on to the terminal outside it.
@@ -277,7 +278,7 @@ fn an_upgrade_in_place_still_draws_on_the_terminal_attached() {
     plain.exit();
 
     let vars: Vec<(&str, &Path)> = IN_TMUX.iter().map(|(k, v)| (*k, Path::new(*v))).collect();
-    let terminal = Attached::start_program(&dirs, &spyc, &["attach"], &vars);
+    let mut terminal = Attached::start_program(&dirs, &spyc, &["attach"], &vars);
     terminal.wait_drawn(&dirs.mark());
     let set_up = || terminal.text().matches(ALT_SCREEN).count();
     let before = set_up();
@@ -290,4 +291,8 @@ fn an_upgrade_in_place_still_draws_on_the_terminal_attached() {
     let text = since_set_up(&terminal);
     assert!(text.contains("\x1bPtmux;\x1b\x1b]2;"), "{text:?}");
     assert!(draws_24bit(&text), "{text:?}");
+
+    terminal.type_keys(b"\x1c");
+    assert!(terminal.exit().success(), "{:?}", terminal.text());
+    has_its_own(&terminal, "a detach in tmux after an upgrade");
 }

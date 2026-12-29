@@ -537,7 +537,7 @@ fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), 
             Ok(model)
         }
     };
-    let not = |why: &str| Unbuilt::Error(why.into());
+    let not = |view: &str, why: anyhow::Error| Unbuilt::Error(format!("{view}: {why:#}"));
     match kind {
         GitViewKind::Diff {
             repo_root,
@@ -552,7 +552,7 @@ fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), 
                 }
                 DiffScope::HeadToWorktree => diff_model::diff_head_to_worktree(&repo_root, &paths),
             };
-            let model = model.ok_or_else(|| not("git diff: not a git repository"))?;
+            let model = model.map_err(|e| not("git diff", e))?;
             Ok((None, GitViewContent::Diff(some(model)?)))
         }
         GitViewKind::SinceBase {
@@ -562,20 +562,19 @@ fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), 
         } => {
             let paths = names::in_index(&repo_root, paths);
             let diff = diff_model::diff_since_base(&repo_root, base.as_deref(), &paths)
-                .map_err(|e| Unbuilt::Error(format!("git diff: {e:#}")))?;
+                .map_err(|e| not("git diff", e))?;
             let title = since_base_title(&diff.fork);
             Ok((Some(title), GitViewContent::Diff(some(diff.model)?)))
         }
         GitViewKind::Show { repo_root, rev } => {
-            let (meta, model) = diff_model::show_model(&repo_root, &rev)
-                .ok_or_else(|| Unbuilt::Error(format!("git show: bad revision {rev}")))?;
+            let (meta, model) =
+                diff_model::show_model(&repo_root, &rev).map_err(|e| not("git show", e))?;
             let show = Box::new((meta, some(model)?));
             Ok((None, GitViewContent::Show(show)))
         }
         GitViewKind::Blame { repo_root, path } => {
             let path = names::one_in_index(&repo_root, path);
-            let model = blame::blame(&repo_root, &path)
-                .ok_or_else(|| not("git blame: not tracked at HEAD"))?;
+            let model = blame::blame(&repo_root, &path).map_err(|e| not("git blame", e))?;
             Ok((None, GitViewContent::Blame(model)))
         }
     }
