@@ -515,10 +515,6 @@ impl App {
         // Drop every archive staging tree this session created. The startup
         // sweep is the backstop for a process that never gets here.
         self.clean_all_staging();
-        // Drop the `!`-capture spill dir now (it also auto-removes on Runtime
-        // drop, but do it explicitly so the temp files don't linger if the
-        // process exits without unwinding). Capture buffers are session-scoped.
-        self.runtime.capture_spill_dir.take();
         self.ctrl_c_leaves_far();
         // A session let go to another spyc keeps its programs: theirs now.
         let ends_jars = !self.runtime.released;

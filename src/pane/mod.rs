@@ -46,6 +46,7 @@ pub mod launch;
 pub mod launch_env;
 mod long_line;
 pub mod modes;
+pub mod output_tail;
 pub mod paste;
 pub mod pty_host;
 mod runs_input;

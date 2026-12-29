@@ -49,8 +49,8 @@
 //! jar of a start that failed known gone, its token forgotten and its mark not
 //! yet, by a save, one made in a handover too, or a restart (#2050).
 //!
-//! What isn't a point: the context files, staging and capture spill a
-//! release removes (none says where a program runs); the MCP socket
+//! What isn't a point: the context files and staging a release removes (none
+//! says where a program runs); the MCP socket
 //! `mcp::cleanup_socket` removes and the event log flushed and closed before
 //! a handover (neither says where a program runs or whose it is); a stale
 //! socket or name `session::start` removes (a jar that has ended);

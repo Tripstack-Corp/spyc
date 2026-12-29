@@ -83,13 +83,18 @@ impl Closed {
         Self { view, held: None }
     }
 
-    /// Whether it has to be counted, now or again. One that a worker still
-    /// fills is once it has half as many lines again, so that counting it costs
-    /// no more than its lines a few times over, and once it is full.
+    /// Whether more may come into it: from a worker, or a capture's program.
+    const fn is_filling(&self) -> bool {
+        self.view.loading.is_some() || self.view.output.is_some()
+    }
+
+    /// Whether it has to be counted, now or again. One still filling is once it
+    /// has half as many lines again, so that counting it costs no more than its
+    /// lines a few times over, and once it is full.
     fn is_uncounted(&self) -> bool {
         self.held.is_none_or(|held| {
             held.lines.is_some_and(|lines| {
-                self.view.loading.is_none() || self.view.line_count() > lines + lines / 2
+                !self.is_filling() || self.view.line_count() > lines + lines / 2
             })
         })
     }
@@ -97,11 +102,7 @@ impl Closed {
     fn count(&mut self, next: &mut u64) {
         let order = self.held.map_or(*next, |held| held.order);
         *next = (*next).max(order + 1);
-        let lines = self
-            .view
-            .loading
-            .is_some()
-            .then_some(self.view.line_count());
+        let lines = self.is_filling().then_some(self.view.line_count());
         self.held = Some(Held {
             bytes: self.view.held(),
             order,

@@ -362,7 +362,11 @@ impl ProjectView {
 
     /// The view that load `id` fills, wherever it is kept, under a help too.
     pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
-        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
+        self.view_that(|view| view.loading.as_ref().is_some_and(|l| l.id == id))
+    }
+
+    /// The first view that `is_it`, wherever it is kept, under a help too.
+    fn view_that(&mut self, is_it: impl Fn(&PagerView) -> bool) -> Option<&mut PagerView> {
         self.views_mut().find_map(|view| {
             if is_it(view) {
                 Some(view)
@@ -701,6 +705,14 @@ impl ViewState {
         for project in self.projects.values_mut() {
             project.each_view(&mut what);
         }
+    }
+
+    /// The pager of capture `id`, whichever project it is in and wherever it
+    /// is kept there; `None` once it is closed.
+    pub(super) fn view_of_capture(&mut self, id: u32) -> Option<&mut PagerView> {
+        self.projects
+            .values_mut()
+            .find_map(|project| project.view_that(|view| view.capture == Some(id)))
     }
 
     /// Draw with `colours` from the next frame on, for the terminal that

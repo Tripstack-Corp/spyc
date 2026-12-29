@@ -117,7 +117,6 @@ const AT_UMASK: &str = "SPYC_PRIVATE_AT_UMASK";
 /// process has: its state directory, and each temporary directory it makes.
 const AT_ANY_UMASK: &[&str] = &[
     "state::private_tests::what_spyc_writes_in_its_state_is_private",
-    "app::tasks::spill_tests::the_capture_spill_is_private",
     "app::image_ops::tests::the_viewer_files_are_private",
     "app::worktree_clean::tests::the_staging_directory_is_private",
     "context::tests::a_context_file_beside_the_launch_directory_is_private",

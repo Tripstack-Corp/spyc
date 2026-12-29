@@ -253,7 +253,7 @@ fn a_paste_goes_in_a_tab_made_of_a_task_taken_back() {
         });
         eventually("the task has read the replay", || {
             app.drain_background_tasks();
-            app.runtime.background_tasks.tasks[0].buffer == replay
+            app.runtime.background_tasks.tasks[0].buffer[..] == *replay
         });
         app.promote_task_to_pane(None);
         paste(&mut app, "one\ntwo\n");

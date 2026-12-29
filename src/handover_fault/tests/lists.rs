@@ -1207,11 +1207,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the file a prompt asks for (a new file or directory) in the user's tree",
     ),
     (
-        "src/app/tasks.rs",
-        "capture_spill_in",
-        "a capture's spill file, in its own temporary directory",
-    ),
-    (
         "src/app/worktree_clean.rs",
         "archive_dirty",
         "a git worktree's files and its admin files",

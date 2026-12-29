@@ -9,13 +9,14 @@
 
 use anyhow::Result;
 
+use crate::pane::output_tail::OutputTail;
 use crate::pane::pty_host::{ProgramEnd, PtyHost, Verdict};
 use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
 
 use super::session_restore::resumes;
-use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, state};
+use super::{App, Effect, PendingCapture, SigOk, state};
 use spyc_jar::proto::JarSignal;
 
 mod done_counts;
@@ -59,7 +60,8 @@ pub struct BackgroundTask {
     /// a task can become a pane and a pane a task (the host moves between
     /// containers; the pty stays running).
     pub host: PtyHost,
-    pub buffer: Vec<u8>,
+    /// The last of its output. Nothing is parsed until a viewer shows it.
+    pub buffer: OutputTail,
     pub status: TaskStatus,
     pub started: std::time::Instant,
     pub finished_at: Option<std::time::Instant>,
@@ -86,11 +88,6 @@ pub struct BackgroundTask {
     /// its status says.
     pub why: Option<String>,
 }
-
-/// Soft cap on per-task buffered output. When exceeded, drop bytes from
-/// the head (keep the tail) -- the tail of a long build is what the user
-/// usually wants. 1 MB ≈ ~10K lines of plain text.
-pub const TASK_BUFFER_CAP: usize = 1_048_576;
 
 pub struct BackgroundTasks {
     pub tasks: Vec<BackgroundTask>,
@@ -205,19 +202,17 @@ impl App {
                 let mut view =
                     PagerView::new_plain(format!("\u{23f3} {title} — running... (0s)"), Vec::new());
                 view.streaming = true;
-                self.set_pager(view);
-                // Spill the full output to disk so the finished pager isn't
-                // limited to the front-trimmed live `buffer` (see `full_log`).
-                let full_log = self.new_capture_spill();
+                view.output = Some(super::streaming::capture_output());
+                let pager = self.set_capture_pager(view);
                 self.runtime.pending_capture = Some(PendingCapture {
                     host,
-                    buffer: Vec::new(),
+                    buffer: OutputTail::default(),
                     title,
                     cmd_display: cmd_display.to_string(),
                     started: std::time::Instant::now(),
                     finished: false,
                     original_id: None,
-                    full_log,
+                    pager,
                     jar_start,
                 });
             }
@@ -225,13 +220,14 @@ impl App {
         }
     }
 
-    /// Create a fresh on-disk spill file for a new `!` capture inside the
-    /// session-scoped spill dir (lazily creating the dir, `0700` with a random
-    /// name, through `state::private::temp_dir`). Returns the open
-    /// append handle + path, or `None` if the dir / file couldn't be created —
-    /// the capture then degrades to the front-trimmed in-memory `buffer`.
-    fn new_capture_spill(&mut self) -> Option<super::capture::CaptureSpill> {
-        capture_spill_in(&mut self.runtime.capture_spill_dir)
+    /// Show `view` as the pager of a capture about to be pending. Returns what
+    /// that finds it by.
+    fn set_capture_pager(&mut self, mut view: PagerView) -> u32 {
+        let id = self.runtime.next_stream_id;
+        self.runtime.next_stream_id = id.wrapping_add(1);
+        view.capture = Some(id);
+        self.set_pager(view);
+        id
     }
 
     /// `^Z` from inside a streaming `!` capture pager. Move the running
@@ -646,7 +642,7 @@ impl App {
             title: label.clone(),
             cmd_display: info.command,
             host,
-            buffer,
+            buffer: buffer.into(),
             status: TaskStatus::Running,
             started: info.spawn_at,
             finished_at: None,
@@ -722,10 +718,10 @@ impl App {
                     ),
                     Vec::new(),
                 );
-                view.lines = buffer_to_lines(&task.buffer).into();
+                view.read_output(&task.buffer);
                 view.streaming = true;
                 view.scroll_to_bottom_auto();
-                self.set_pager(view);
+                let pager = self.set_capture_pager(view);
                 self.runtime.pending_capture = Some(PendingCapture {
                     host: task.host,
                     buffer: task.buffer,
@@ -734,9 +730,7 @@ impl App {
                     started: task.started,
                     finished: false,
                     original_id: Some(task.id),
-                    // A backgrounded task already front-trimmed its buffer, so
-                    // there's no full history to spill — use the capped buffer.
-                    full_log: None,
+                    pager,
                     jar_start: task.jar_start,
                 });
                 self.state
@@ -760,107 +754,14 @@ impl App {
                     spyc_jar::clean::shown_name(&task.title)
                 );
                 let mut view = PagerView::new_plain(title, Vec::new());
-                view.lines = buffer_to_lines(&task.buffer).into();
+                view.read_output(&task.buffer);
+                view.finish_output();
                 view.saveable = true;
                 view.scroll_to_bottom_auto();
                 self.set_pager(view);
             }
         }
         self.view.needs_full_repaint = true;
-    }
-}
-
-/// A new spill file for a `!` capture in `dir`, the session's spill
-/// directory, made first when there is none.
-/// The directory is `0700` and the file `0600` whatever the umask: a
-/// capture's output is often something only this user should read.
-fn capture_spill_in(dir: &mut Option<tempfile::TempDir>) -> Option<super::capture::CaptureSpill> {
-    if dir.is_none() {
-        *dir = crate::state::private::temp_dir("spyc-capture-").ok();
-    }
-    let dir = dir.as_ref()?;
-    let path = dir
-        .path()
-        .join(format!("{}.log", uuid::Uuid::now_v7().simple()));
-    let file = crate::state::private::open_file(&path, rustix::fs::OFlags::EXCL).ok()?;
-    Some(super::capture::CaptureSpill {
-        file,
-        path,
-        bytes: 0,
-    })
-}
-
-#[cfg(test)]
-mod spill_tests {
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
-
-    use crate::fork_lock::Fork;
-
-    fn mode(path: &Path) -> u32 {
-        path.symlink_metadata()
-            .expect("its mode")
-            .permissions()
-            .mode()
-            & 0o777
-    }
-
-    /// What `nobody` reads of `path`, a second user's read, through
-    /// `setpriv`: only root can act as another user.
-    fn read_as_nobody(path: &Path) -> std::process::Output {
-        std::process::Command::new("setpriv")
-            .args(["--reuid=65534", "--regid=65534", "--clear-groups", "cat"])
-            .arg(path)
-            .fork_output()
-            .expect("setpriv runs")
-    }
-
-    /// A capture's spill directory is `0700` and its file `0600`, at whatever
-    /// umask this process has (`state::private_tests` runs it at each).
-    #[test]
-    fn the_capture_spill_is_private() {
-        let mut dir = None;
-        let spill = super::capture_spill_in(&mut dir).expect("a spill file");
-        let folder = spill.path.parent().expect("the spill directory");
-        assert_eq!(mode(folder), 0o700, "the spill directory is open to others");
-        assert_eq!(mode(&spill.path), 0o600, "the spill file is open to others");
-    }
-
-    /// A running `!` capture's output can't be read by a second user, at the
-    /// usual umask 022. Root stands in for the user, since only root can read
-    /// as another, so it runs only in the Linux container.
-    #[test]
-    #[ignore = "needs root, to read as a second user: the Linux container's R9 run"]
-    fn a_second_user_cannot_read_a_running_capture() {
-        use std::io::Write as _;
-        assert_eq!(
-            rustix::process::getuid().as_raw(),
-            0,
-            "run as root, which reads as a second user"
-        );
-        // Premise: at this umask, what is made without care a second user reads.
-        let plain =
-            std::env::temp_dir().join(format!("spyc-plain-{}", uuid::Uuid::now_v7().simple()));
-        std::fs::create_dir(&plain).unwrap();
-        let _gone = std::mem::DropGuard::new((), |()| {
-            let _ = std::fs::remove_dir_all(&plain);
-        });
-        assert_eq!(mode(&plain), 0o755, "premise: the umask is 022");
-        let open = plain.join("open.log");
-        crate::fork_lock::write_file(&open, "open\n").unwrap();
-        assert!(
-            read_as_nobody(&open).status.success(),
-            "premise: a second user reads a plain file"
-        );
-        let mut dir = None;
-        let mut spill = super::capture_spill_in(&mut dir).expect("a spill file");
-        spill.file.write_all(b"the capture's output\n").unwrap();
-        let read = read_as_nobody(&spill.path);
-        assert!(
-            !read.status.success(),
-            "a second user read the capture's output: {}",
-            String::from_utf8_lossy(&read.stdout)
-        );
     }
 }
 

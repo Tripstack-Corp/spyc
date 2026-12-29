@@ -390,14 +390,6 @@ pub(super) struct Runtime {
     pub(super) agent_hud: Option<super::agent_hud::collector::Collector>,
     /// In-flight foreground `!` capture (owns a `PtyHost`).
     pub(super) pending_capture: Option<PendingCapture>,
-    /// Session-scoped scratch dir for `!`-capture output spills — one file per
-    /// capture, each holding that capture's full uncapped output (the live
-    /// `PendingCapture::buffer` front-trims its head, dropping the start of a
-    /// large `git log`). Lazily created on the first capture; removed when
-    /// `Runtime` drops at shutdown (and explicitly in `run_teardown`), so
-    /// spilled buffers outlive any single pager close (they back the pager's
-    /// forward/back history) but never the session. `None` until the first capture.
-    pub(super) capture_spill_dir: Option<tempfile::TempDir>,
     /// Backgrounded `!` tasks (each owns a `PtyHost`).
     pub(super) background_tasks: BackgroundTasks,
     /// Active F-finder (holds the walker thread's receiver).
@@ -674,7 +666,6 @@ impl Runtime {
             lua_events: lua_events::LuaEventState::default(),
             agent_hud: None,
             pending_capture: None,
-            capture_spill_dir: None,
             background_tasks: BackgroundTasks::new(),
             find_picker: None,
             next_stream_id: 0,

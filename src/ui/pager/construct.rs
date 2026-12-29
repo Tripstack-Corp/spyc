@@ -50,6 +50,8 @@ impl PagerView {
             agent_board: None,
             picker_edit_cursor: None,
             streaming: false,
+            capture: None,
+            output: None,
             loading: None,
             copy_due: None,
             copy_asked: None,
