@@ -164,6 +164,53 @@ fn a_takeover_is_refused_while_a_copy_runs_and_names_it() {
     old.term.quit_spyc();
 }
 
+/// #2785: `spyc shutdown` names the copy and the editor open over the file list
+/// before it asks, and a no leaves both be; with `-y` it names them and ends them.
+#[test]
+fn a_shutdown_names_the_copy_and_the_open_editor_it_ends() {
+    let (dirs, dest) = project();
+    std::fs::remove_file(dest.join("big.txt")).unwrap();
+    let script = dirs.home.join("editor");
+    std::fs::write(&script, ": > \"$0.open\"\nexec cat\n").unwrap();
+    let editor = PathBuf::from(format!("/bin/sh {}", script.display()));
+    let pauses = pauses(&dirs, POINT);
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(POINT)),
+        ("SPYC_PAUSE_DIR", &pauses),
+        ("EDITOR", &editor),
+    ];
+    let jar = Jar::start_env(&dirs, session_socket(&dirs, NAME), env);
+    keep_token(&dirs, NAME);
+    jar.wait_for_spyc();
+    let terminal = Terminal::attach(&jar, (30, 100), PLAIN);
+    terminal.wait_for("the session drawn", NAME);
+    terminal.type_keys(b"j");
+    eventually("on the file", || dirs.context_shows("big.txt"));
+    terminal.type_keys(b"cdest\r");
+    let _held = held_at_showing(pauses.join(POINT), || terminal.text());
+    terminal.type_keys(b"V");
+    eventually("the editor is open", || {
+        dirs.home.join("editor.open").exists()
+    });
+
+    let names_both = |said: &str| {
+        said.contains("the copy to ")
+            && said.contains(CUT_SHORT)
+            && said.contains("big.txt is still open")
+    };
+    let (_, said) = archives::shutdown(&dirs, &[NAME], "n\n");
+    let question = said.split("[y/N]").next().unwrap();
+    assert!(
+        said.contains("[y/N]") && names_both(question),
+        "its question doesn't name both: {said}"
+    );
+    assert!(spyc_runs(&jar), "a no ended the session");
+    assert!(made_in(&dest).is_some(), "a no ended the copy");
+    let (ok, said) = archives::shutdown(&dirs, &[NAME, "-y"], "");
+    assert!(ok && !said.contains("[y/N]"), "{said}");
+    assert!(names_both(&said), "`-y` doesn't say what it ends: {said}");
+}
+
 /// Finder's Locked: a clone has it before spyc takes it off.
 #[cfg(target_os = "macos")]
 #[test]

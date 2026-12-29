@@ -651,6 +651,40 @@ mod tests {
         assert!(old.named().is_empty() && silent.named().is_empty());
     }
 
+    /// #2785: the question names what isn't finished; and when the session's spyc
+    /// doesn't say, being older or not answering, it says that a shutdown ends it.
+    #[test]
+    fn it_names_unfinished_work_or_says_that_it_cant() {
+        let ends = |unfinished: Option<&[&str]>| {
+            let own = |said: &[&str]| said.iter().map(|s| (*s).to_string()).collect();
+            Unwritten::from(Ok(Some(WouldEnd {
+                archives: Vec::new(),
+                unfinished: unfinished.map(own),
+            })))
+        };
+        let said = |unwritten: &Unwritten| what_ends(&session(None), &[], unwritten);
+        let named = said(&ends(Some(&[
+            "a.txt is still open",
+            "the copy to \u{1b}[2Jb",
+        ])));
+        assert!(
+            named.contains("It ends what isn't finished:\n  a.txt is still open\n  the copy to "),
+            "{named}"
+        );
+        assert!(!named.contains('\u{1b}'), "a name reached the terminal raw");
+        assert!(!named.contains("doesn't say"), "{named}");
+        let silent = Unwritten::from(Err(anyhow::anyhow!("no answer")));
+        for unsaid in [ends(None), Unwritten::from(Ok(None)), silent] {
+            let said = said(&unsaid);
+            assert!(
+                said.contains("a copy, a move") && said.contains("cuts short"),
+                "{unsaid:?}: {said}"
+            );
+        }
+        let nothing = said(&ends(Some(&[])));
+        assert!(!nothing.contains("finished") && !nothing.contains("copy"));
+    }
+
     #[test]
     fn a_tab_is_its_label_else_its_program() {
         let f = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {

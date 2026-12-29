@@ -467,3 +467,39 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod would_end_tests {
+    use super::*;
+
+    fn read(result: &Value) -> WouldEnd {
+        would_end(&json!({ "result": result }))
+            .unwrap()
+            .expect("an answer")
+    }
+
+    /// A spyc from before #2785 names the archives alone, and a later one may say
+    /// more, or say it otherwise: the archives are read from each.
+    #[test]
+    fn an_older_and_a_newer_spycs_answer_are_read() {
+        let archives = json!([{ "path": "/w/pkg.zip", "state": "1" }]);
+        let older = read(&json!({ "archives": archives }));
+        assert_eq!(older.unfinished, None, "an older spyc said it has none");
+        let this = read(&json!({ "archives": archives, "unfinished": ["a.txt is still open"] }));
+        assert_eq!(this.unfinished, Some(vec!["a.txt is still open".into()]));
+        let newer = read(&json!({ "archives": archives, "unfinished": [{ "what": 1 }], "x": 2 }));
+        assert_eq!(newer.unfinished, None, "unread, and said to be none");
+        for each in [older, this, newer] {
+            assert_eq!(each.archives.len(), 1);
+            assert_eq!(each.archives[0].path, "/w/pkg.zip");
+        }
+    }
+
+    #[test]
+    fn a_spyc_that_predates_the_question_isnt_one_that_failed() {
+        let error = |code: i32| json!({ "error": { "code": code, "message": "no" } });
+        assert_eq!(would_end(&error(-32601)).unwrap(), None);
+        assert!(would_end(&error(-32000)).is_err());
+        assert!(would_end(&json!({ "result": {} })).is_err());
+    }
+}
