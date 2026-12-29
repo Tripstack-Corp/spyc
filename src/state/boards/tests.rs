@@ -1264,7 +1264,7 @@ fn a_thread_taken_off_loses_no_post_another_spyc_makes() {
     assert_eq!(found(&place, NOW), kept);
 }
 
-/// A file of slice 2, whose posts have no body, is one whose threads go too, and
+/// An older file, whose posts have no body, is one whose threads go too, and
 /// a later spyc's is left as it is, with why.
 #[test]
 fn a_thread_goes_from_an_older_file_and_not_from_a_later() {
