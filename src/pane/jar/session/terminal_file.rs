@@ -47,23 +47,35 @@ fn path(socket: &Path) -> Option<PathBuf> {
 }
 
 /// `spyc attach`, about to attach to the session at `socket`: leave what it has
-/// to say there.
+/// to say there. A cwd file that can't be told is an error once the rest is left, and
+/// none is said: the session's spyc would write its own terminal's.
 pub fn name_terminal(socket: &Path, said: &Said) -> anyhow::Result<()> {
     let file = path(socket).context("no state directory for it")?;
     let mut text = format!("{}\n{}", std::process::id(), said.named.to_text());
     if let Some(line) = &said.line {
         text.extend([SAYS, line, "\n"]);
     }
-    if let Some(cwd_file) = &said.cwd_file {
-        let cwd_file = cwd_file.to_str().context("a cwd file no text can name")?;
-        anyhow::ensure!(
-            !cwd_file.contains('\n'),
-            "a cwd file whose name has a line break"
-        );
+    let cwd_file = said.cwd_file.as_deref().map(tellable).transpose();
+    if let Some(cwd_file) = cwd_file.as_ref().unwrap_or(&Some("")) {
         text.extend([CWD_FILE, cwd_file, "\n"]);
     }
     crate::state::private::write(&file, text.as_bytes())
-        .with_context(|| format!("write {}", file.display()))
+        .with_context(|| format!("write {}", file.display()))?;
+    cwd_file.map(|_| ())
+}
+
+/// `cwd_file` as a line can say it to a spyc that runs in another folder.
+fn tellable(cwd_file: &Path) -> anyhow::Result<&str> {
+    let text = cwd_file.to_str().context("a cwd file no text can name")?;
+    anyhow::ensure!(
+        !text.contains('\n'),
+        "a cwd file whose name has a line break"
+    );
+    anyhow::ensure!(
+        text.is_empty() || cwd_file.is_absolute(),
+        "the folder of the cwd file {text} has gone"
+    );
+    Ok(text)
 }
 
 /// What `client`, the pid attached to the session at `socket`, said as it

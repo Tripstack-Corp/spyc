@@ -377,7 +377,7 @@ fn name_this_terminal(socket: &Path, line: Option<String>, cwd_file: Option<Path
         cwd_file: Some(cwd_file.unwrap_or_default()),
     };
     if let Err(e) = super::session::name_terminal(socket, &said) {
-        eprintln!("spyc: the session isn't told what terminal this is: {e:#}");
+        eprintln!("spyc: the session isn't told all of what terminal this is: {e:#}");
     }
 }
 
