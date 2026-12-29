@@ -689,6 +689,7 @@ fn remove_inner_with(
     // Resolve the admin dir from the worktree's `.git` gitfile.
     let admin_dir = admin_dir_of(path)?;
     refuse_if_locked(&admin_dir)?;
+    refuse_if_anothers(path, &admin_dir)?;
 
     // SAFETY: refuse a dirty worktree (uncommitted or untracked changes),
     // matching `git worktree remove` — unless the caller forces (safe-remove,
@@ -729,13 +730,53 @@ fn refuse_unless_clean(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Refuse `path` where its `.git` file names a part of the repository that
+/// isn't its own to delete: a submodule's, or that of the worktree it is a copy
+/// of. One that is gone is left to whoever opens the repository to say.
+fn refuse_if_anothers(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
+    if !admin_dir.exists() {
+        return Ok(());
+    }
+    let Ok(gitdir) = std::fs::read_to_string(admin_dir.join("gitdir")) else {
+        return Err(std::io::Error::other(format!(
+            "'{}' is not a linked worktree: {} belongs to no worktree",
+            path.display(),
+            admin_dir.display()
+        )));
+    };
+    let named = admin_dir.join(gitdir.trim());
+    let Some(first) = named.parent() else {
+        return Ok(());
+    };
+    let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
+    let holds_it = admin_dir_of(first).is_ok_and(|theirs| same(&theirs, admin_dir));
+    if holds_it && !same(first, path) {
+        return Err(std::io::Error::other(format!(
+            "'{}' is a copy of the worktree {}, which would lose its place in the repository",
+            path.display(),
+            first.display()
+        )));
+    }
+    Ok(())
+}
+
+/// [`refuse_if_anothers`] for the worktree at `path`.
+pub fn refuse_unless_its_own(path: &Path) -> std::io::Result<()> {
+    refuse_if_anothers(path, &admin_dir_of(path)?)
+}
+
 /// Give the worktree at `path` back the `.git` file that names `admin_dir`, so
-/// that it can be looked at.
+/// that it can be looked at. A link there that leads nowhere is an error, as
+/// the file would be made where it leads.
 pub fn restore_git_file(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
-    std::fs::write(
-        path.join(".git"),
-        format!("gitdir: {}\n", admin_dir.display()),
-    )
+    use std::io::Write as _;
+    let git_file = path.join(".git");
+    let named = |e: std::io::Error| {
+        std::io::Error::new(e.kind(), format!("making {}: {e}", git_file.display()))
+    };
+    let mut file = std::fs::File::create_new(&git_file).map_err(named)?;
+    file.write_all(format!("gitdir: {}\n", admin_dir.display()).as_bytes())
+        .map_err(named)
 }
 
 /// SAFETY (always, even under force): refuse a locked worktree, as git does.
@@ -860,7 +901,8 @@ pub fn stranded_admin_dir(path: &Path, repo_hint: &Path) -> Option<PathBuf> {
         .flatten()
         .find_map(|entry| {
             let gitdir = std::fs::read_to_string(entry.path().join("gitdir")).ok()?;
-            let named = PathBuf::from(gitdir.trim());
+            // git can be set to write it from here.
+            let named = entry.path().join(gitdir.trim());
             (canonical_even_if_missing(named.parent()?) == want).then(|| entry.path())
         })
 }
@@ -941,7 +983,8 @@ pub fn lock_reason(path: &Path) -> Option<String> {
 
 /// Resolve a worktree's admin dir from its `<path>/.git` gitfile
 /// (`gitdir: <admin>\n`). Errors if `<path>` isn't a linked worktree (no
-/// gitfile, or a real `.git` directory).
+/// gitfile, or a real `.git` directory). A relative one, as git can be set to
+/// write, is from `path`, and is made whole, as a removal moves `path` away.
 fn admin_dir_of(path: &Path) -> std::io::Result<PathBuf> {
     let gitfile = path.join(".git");
     let contents = std::fs::read_to_string(&gitfile)?;
@@ -954,7 +997,12 @@ fn admin_dir_of(path: &Path) -> std::io::Result<PathBuf> {
                 path.display()
             ))
         })?;
-    Ok(PathBuf::from(rest.trim()))
+    let named = Path::new(rest.trim());
+    if named.is_absolute() {
+        return Ok(named.to_path_buf());
+    }
+    let whole = path.join(named);
+    Ok(std::fs::canonicalize(&whole).unwrap_or(whole))
 }
 
 #[cfg(test)]

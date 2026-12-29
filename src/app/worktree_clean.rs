@@ -86,6 +86,7 @@ pub fn safe_remove_worktree(
             path.display()
         )));
     } else {
+        worktree::refuse_unless_its_own(path)?;
         (Opened::own(path).and_then(|repo| removal_look::changes(&repo)))
             .map_err(|e| std::io::Error::other(format!("reading worktree status: {e:#}")))?
     };
