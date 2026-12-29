@@ -303,9 +303,11 @@ them and restarts it, and its save names the new id alone. Once that save had
 taken the restart's mark, nothing linked the other file's tab to the program that
 ran, and restored later it started a second one (#2540). So a save leaves the
 mark of a tab that had other ids before while another session's file names one of
-those (`named_by_another`), and spyc goes on holding them for the tab's next
-restart, whose mark then says them too. The files are read as text: one that
-can't be read or parsed counts as naming the tab. The mark goes with the first
+those (`OtherSaves`), and spyc goes on holding them for the tab's next
+restart, whose mark then says them too. It holds them whether or not a mark says
+them, as none does after a restart that failed, and a restored tab's stand-in
+reads them from the mark. The files are read once a save, as text: one
+that can't be read or parsed counts as naming the tab. The mark goes with the first
 save made once no other file does, or with its jar's token. No saved session has
 a field for it, so a spyc that takes the mark at its own save, as every one
 before this did, loses the link as before.

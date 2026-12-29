@@ -318,15 +318,16 @@ impl App {
     /// (#2540).
     pub(super) fn listed_in_a_save(&self, manifest: &crate::state::sessions::Manifest) {
         let place = self.runtime.jar_place.as_ref();
-        let named_before = crate::pane::jar::start_mark::listed_in_a_save(place, manifest);
+        let others = crate::pane::jar::start_mark::listed_in_a_save(place, manifest);
         let saved: std::collections::HashSet<&str> = (manifest.projects.iter())
             .flat_map(|p| p.tabs.iter().map(|t| t.pane_id.as_str()))
             .collect();
         for (_, tabs) in self.runtime.every_tab_set() {
             for entry in tabs.tabs() {
-                let id = entry.info.id.as_str();
-                if saved.contains(id) && !named_before.contains(id) {
-                    entry.pane.host.forget.listed();
+                let forget = &entry.pane.host.forget;
+                let named = |o: &crate::state::sessions::OtherSaves| o.name(&forget.replaced());
+                if saved.contains(entry.info.id.as_str()) && !others.as_ref().is_none_or(named) {
+                    forget.listed();
                 }
             }
         }

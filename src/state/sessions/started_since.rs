@@ -11,11 +11,12 @@
 //! has only that later one to go by: one whose program has ended is read with
 //! the program that runs now ([`follow_each_other`], #2571). A tab `^a R` gave
 //! a new id since is linked to its old one by the mark alone, so a save leaves
-//! that while another session's file names the old one ([`named_by_another`],
+//! that while another session's file names the old one ([`OtherSaves`],
 //! #2540).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar::start_mark::{Start, mid_start};
@@ -81,25 +82,58 @@ pub(super) fn follow_each_other(sessions: &mut [Manifest]) {
     }
 }
 
-/// Whether the file of a session but `own`, beside the tokens directory
-/// `tokens`, names a tab by one of `ids`. Read as text: one this spyc can't
-/// parse counts, and so does one that is there and can't be read.
-pub fn named_by_another(tokens: &Path, own: u64, ids: &[String]) -> bool {
-    let ids: Vec<String> = (ids.iter().filter(|id| !id.is_empty()))
-        .map(|id| format!("\"{id}\""))
-        .collect();
-    if ids.is_empty() {
-        return false;
+/// The files of the sessions but one, read once, when first asked.
+pub struct OtherSaves {
+    sessions: PathBuf,
+    own: String,
+    texts: OnceCell<Option<Vec<String>>>,
+}
+
+impl OtherSaves {
+    /// Those beside the tokens directory `tokens`, but session `own`'s.
+    pub fn beside(tokens: &Path, own: u64) -> Self {
+        Self {
+            sessions: tokens.with_file_name("sessions"),
+            own: super::session_file_name(own),
+            texts: OnceCell::new(),
+        }
     }
-    let own = super::session_file_name(own);
-    let sessions = tokens.with_file_name("sessions");
-    let files = crate::state::private::list(&sessions).into_iter().flatten();
-    (files.filter(|f| f.name != own.as_str()))
-        .filter(|f| f.path.extension().is_some_and(|x| x == "json"))
-        .any(|f| match crate::state::private::read_to_string(&f.path) {
-            Ok(text) => ids.iter().any(|id| text.contains(id)),
-            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
-        })
+
+    /// Whether one names a tab by one of `ids`, looked for as text: a file
+    /// this spyc can't parse counts. So may one that is there and can't be
+    /// read, or a directory that can't be listed.
+    pub fn name(&self, ids: &[String]) -> bool {
+        let mut ids = ids.iter().filter(|id| !id.is_empty()).peekable();
+        if ids.peek().is_none() {
+            return false;
+        }
+        match self.texts.get_or_init(|| self.read().ok()) {
+            Some(texts) => ids.any(|id| {
+                let id = format!("\"{id}\"");
+                texts.iter().any(|text| text.contains(&id))
+            }),
+            None => true,
+        }
+    }
+
+    fn read(&self) -> std::io::Result<Vec<String>> {
+        let found = |e: &std::io::Error| e.kind() != std::io::ErrorKind::NotFound;
+        let files = match crate::state::private::list(&self.sessions) {
+            Err(e) if !found(&e) => return Ok(Vec::new()),
+            files => files?,
+        };
+        let others = (files.into_iter())
+            .filter(|f| f.name != self.own.as_str())
+            .filter(|f| f.path.extension().is_some_and(|x| x == "json"));
+        let mut texts = Vec::new();
+        for file in others {
+            match crate::state::private::read_to_string(&file.path) {
+                Err(e) if !found(&e) => {}
+                text => texts.push(text?),
+            }
+        }
+        Ok(texts)
+    }
 }
 
 /// The start in `tab`'s place that its save doesn't name: its last restart,
