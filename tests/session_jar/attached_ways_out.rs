@@ -171,20 +171,23 @@ fn a_window_closed_on_a_session_leaves_its_spyc_and_tabs_running() {
 
 /// What a terminal has on its stacks, each entry `spyc attach`'s or its spyc's.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Stacks {
+pub struct Stacks {
     /// The kitty keyboard's, on the main screen and on the alternate one.
     keyboard: [i32; 2],
-    title: i32,
+    /// The window title's: tmux's own or the only terminal's, and the one's around tmux.
+    title: [i32; 2],
     /// An entry was taken that was there before.
     took_the_shells: Vec<&'static str>,
 }
 
 impl Stacks {
-    fn after(text: &str) -> Self {
+    pub fn after(text: &str) -> Self {
         let mut stacks = Self::default();
         let mut alternate = 0;
         for (at, _) in text.match_indices('\x1b') {
             let rest = &text[at..];
+            // tmux passes on what comes with its escape doubled.
+            let around_tmux = usize::from(text[..at].ends_with('\x1b'));
             let is = |sequence: &str| rest.starts_with(sequence);
             if is(ALT_SCREEN) {
                 alternate = 1;
@@ -195,9 +198,9 @@ impl Stacks {
             } else if is("\x1b[<1u") {
                 stacks.keyboard[alternate] -= 1;
             } else if is("\x1b[22;0t") {
-                stacks.title += 1;
+                stacks.title[around_tmux] += 1;
             } else if is("\x1b[23;0t") {
-                stacks.title -= 1;
+                stacks.title[around_tmux] -= 1;
             }
             if stacks.keyboard[0] < 0 {
                 stacks.took_the_shells.push("keyboard");
@@ -205,9 +208,9 @@ impl Stacks {
             }
             // On its own screen spyc may pop what isn't there: no one else's is.
             stacks.keyboard[1] = stacks.keyboard[1].max(0);
-            if stacks.title < 0 {
+            if stacks.title[around_tmux] < 0 {
                 stacks.took_the_shells.push("title");
-                stacks.title = 0;
+                stacks.title[around_tmux] = 0;
             }
         }
         stacks

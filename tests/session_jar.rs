@@ -2943,6 +2943,8 @@ mod read_back_unread;
 mod rebuilt;
 #[path = "session_jar/session_over.rs"]
 mod session_over;
+#[path = "session_jar/shells_own.rs"]
+mod shells_own;
 #[path = "session_jar/shut_down.rs"]
 mod shut_down;
 #[path = "session_jar/stalled.rs"]

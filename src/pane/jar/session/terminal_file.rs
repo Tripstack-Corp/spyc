@@ -151,4 +151,30 @@ mod tests {
             assert!(!path(socket).unwrap().exists());
         });
     }
+
+    /// One that can't be told is said to be, and the terminal has no other's: the rest
+    /// is told all the same.
+    #[test]
+    fn a_cwd_file_that_cant_be_told_keeps_nothing_else_back() {
+        let state = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let socket = Path::new("/nowhere/SAGE_TERMINAL.sock");
+            let me = i32::try_from(std::process::id()).unwrap();
+            // A line break in its name, and a relative one, whose folder has gone.
+            for untold in ["/tmp/a\nb", "cwd"] {
+                let said = Said {
+                    named: Named::from_text("TERM_PROGRAM=ghostty\n"),
+                    line: Some("SAGE is open".into()),
+                    cwd_file: Some(untold.into()),
+                };
+                assert!(name_terminal(socket, &said).is_err(), "{untold:?}");
+                let left = Said {
+                    cwd_file: Some(PathBuf::new()),
+                    ..said
+                };
+                assert_eq!(said_by(socket, me), Some(left), "{untold:?}");
+                forget_terminal(socket);
+            }
+        });
+    }
 }

@@ -102,4 +102,33 @@ mod tests {
             assert_eq!(reset_after(output), reset, "{output:?}");
         }
     }
+
+    /// Each screen has a keyboard stack of its own, more than one entry may be left,
+    /// and tmux keeps titles apart from the terminal's around it.
+    #[test]
+    fn what_is_left_is_taken_off_where_it_is() {
+        const LEAVE: &str = "\x1b[<1u\x1b[?1049l\x1b[23;0t";
+        for (output, reset) in [
+            // Set up again as its client came back.
+            (
+                "\x1b[?1049h\x1b[>1u\x1b[22;0t\x1b[?1049h\x1b[<1u\x1b[>1u\x1b[22;0t",
+                "\x1b[<1u\x1b[?1049l\x1b[23;0t\x1b[23;0t",
+            ),
+            // A program's, on the main screen, then on both.
+            ("\x1b[>1u\x1b[>5u", "\x1b[<2u\x1b[?1049l"),
+            ("\x1b[>5u\x1b[?1049h\x1b[>1u", "\x1b[<1u\x1b[?1049l\x1b[<1u"),
+            // One that ended on the alternate screen, which has been left.
+            ("\x1b[?1049h\x1b[>1u\x1b[?1049l", "\x1b[?1049l"),
+            // A pop on the one takes nothing off the other.
+            ("\x1b[>5u\x1b[?1049h\x1b[<1u", "\x1b[?1049l\x1b[<1u"),
+            (
+                "\x1bPtmux;\x1b\x1b[22;0t\x1b\\",
+                "\x1b[?1049l\x1bPtmux;\x1b\x1b[23;0t\x1b\\",
+            ),
+        ] {
+            let mut entries = Entries::default();
+            entries.shown(output.as_bytes());
+            assert_eq!(entries.taken_off_by(LEAVE), reset, "{output:?}");
+        }
+    }
 }
