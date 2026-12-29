@@ -1356,6 +1356,7 @@ fn a_thread_goes_from_an_older_file_and_not_from_a_later() {
 /// an answer to nobody.
 #[test]
 fn a_thread_shown_as_stopped_is_stopped_in_the_file() {
+    use std::fmt::Write as _;
     let mut dice = 7_u64;
     let mut below = |most: u64| {
         dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -1381,7 +1382,7 @@ fn a_thread_shown_as_stopped_is_stopped_in_the_file() {
                 }
                 line
             };
-            text += &format!("{line}\n");
+            writeln!(text, "{line}").unwrap();
         }
         let (mut posts, whose) = (Posts::default(), Whose::Home("/web".into()));
         posts.replace(&whose, super::lines::read(&text).said);
