@@ -315,4 +315,22 @@ mod tests {
         });
         assert_eq!(masters(dir.path()).len(), 2);
     }
+
+    /// The same with the first connect made just before the disconnect ended it:
+    /// what it says of the host is of a connection that has gone.
+    #[test]
+    fn a_connect_ended_as_it_was_made_is_made_again() {
+        let hosts = Hosts::default();
+        let mut made = 0;
+        let went = super::super::bootstrap::until_uncut(&hosts, "a", || {
+            made += 1;
+            if made == 1 {
+                hosts.cut_off("a");
+                hosts.ask_for("a");
+            }
+            Ok(ready())
+        });
+        assert!(went.is_ok());
+        assert_eq!(made, 2);
+    }
 }
