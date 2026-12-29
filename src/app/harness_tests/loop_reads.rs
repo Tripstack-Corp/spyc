@@ -307,6 +307,47 @@ fn an_agent_found_in_a_shell_tab_is_asked_about_with_no_read_on_the_loop() {
     });
 }
 
+/// The agent strip says whether the hooks of an agent just found are in place.
+/// A look that asks nothing, the user having answered, has it drawn all the
+/// same.
+#[test]
+fn hooks_found_in_place_by_a_look_are_drawn() {
+    use crate::state::sessions::AgentKind;
+    in_a_folder(|app, dir| {
+        let env = super::shell_agents::wiring_env(dir);
+        crate::wiring::with_env(env.clone(), || {
+            for wired in [true, false] {
+                crate::state::wiring_consent::set(AgentKind::Agy, Some(wired));
+                crate::wiring::install(AgentKind::Agy, &env).expect("agy is wired here");
+                app.runtime.pane_wake_tx = None;
+                assert!(app.open_landed_tab_in("sh", dir));
+                let (wake, woken) = std::sync::mpsc::channel();
+                app.runtime.pane_wake_tx = Some(wake);
+                let found = crate::pane::RunningAgent {
+                    kind: AgentKind::Agy,
+                    pid: 1,
+                    started_epoch_secs: 1,
+                    backgrounded: false,
+                    on_shared_daemon: false,
+                };
+                let tabs = app.runtime.project_mut().pane_tabs.as_ref().unwrap();
+                let newest = tabs.tabs().len() - 1;
+                app.apply_shell_agent_change(
+                    newest,
+                    crate::app::shell_agents::Change::Started(found),
+                );
+                let wakes = |woke| matches!(woke, crate::app::Message::Wake(Wake::Wiring));
+                assert!(woken.iter().any(wakes), "the look lands");
+                let draws = app.apply_wiring_outcomes();
+                let tabs = app.runtime.project_mut().pane_tabs.as_ref().unwrap();
+                let info = &tabs.tabs()[newest].info;
+                assert_eq!(info.status_hooks_at_spawn, wired, "premise");
+                assert_eq!(draws, wired, "drawn when it changed, and only then");
+            }
+        });
+    });
+}
+
 #[test]
 fn an_autosave_reads_nothing_on_the_loop() {
     in_a_folder(|app, dir| {
