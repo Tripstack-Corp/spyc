@@ -186,6 +186,9 @@ thread_local! {
     /// When a test's groups started, each a second of its own.
     pub(super) static STARTS: std::cell::RefCell<std::collections::BTreeMap<u32, u64>> =
         const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    /// Which of a test's groups are macOS's bash at its prompt.
+    pub(super) static SILENT: std::cell::RefCell<Vec<u32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl Pane {
