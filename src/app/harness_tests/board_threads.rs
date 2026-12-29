@@ -963,7 +963,7 @@ fn drawn_once(t: &mut Many, what: &str, said: impl Fn(&Many) -> bool) -> bool {
     draws
 }
 
-/// Why a thread stays, and that a board was cleared, come after the frame that
+/// Why a thread stays, that a board was cleared and why one isn't read come after the frame that
 /// the key drew: each asks for one of its own, or nobody would see it.
 #[test]
 fn what_a_board_says_is_drawn() {
@@ -993,5 +993,10 @@ fn what_a_board_says_is_drawn() {
         let now = t.at(1);
         let again = t.app.settle_agent_activity(now, &mut RunCtx::for_test()).0;
         assert!(!again, "one frame and no more");
+        t.app.state.flash = None;
+        std::fs::write(&files()[0], "no board\n").unwrap();
+        t.app.look_at_boards();
+        let drawn = drawn_once(t, "why it isn't read", |t| t.app.state.flash.is_some());
+        assert!(drawn, "no frame shows why the file isn't read");
     });
 }
