@@ -358,10 +358,12 @@ fn launch_dir() -> (PathBuf, Option<String>) {
     (home, Some(said))
 }
 
-/// [`launch_config`], and what the loop is to know of the files it read.
+/// [`launch_config`], and what the loop is to know of the files it read, as
+/// they were before that: an edit under the read is still one to read.
 pub(super) fn read_at_launch(cwd: &std::path::Path) -> (ConfigReads, Config, Option<String>) {
+    let reads = ConfigReads::at_launch(cwd);
     let (config, note) = launch_config(cwd);
-    (ConfigReads::default(), config, note)
+    (reads, config, note)
 }
 
 /// The launch project's config, read at `cwd` as for any project, with the

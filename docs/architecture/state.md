@@ -76,7 +76,8 @@ Configuration lives at `~/.spycrc.toml` (user), `<cwd>/.spycrc.toml`
 (the repo's, wins) and `$XDG_CONFIG_HOME/spyc/projects/<label>.toml`
 (the user's for one project, matched by its `home` key, wins over
 both; `config::project_file`). All are watched for live reload, which waits for
-two looks at the files that agree (`app::config::settle`).
+two looks at the files that agree (`app::config::settle`) and reads
+nothing that the launch or the last reload had already read.
 `spyc --print-config` prints a fully-commented default template,
 and never writes a file: a `>` onto an existing config would empty it.
 

@@ -127,6 +127,28 @@ fn a_project_opened_or_closed_has_no_file_said_again() {
     });
 }
 
+/// A project closed and opened again has its file as it was read then, not as
+/// the first time: the file going later counts.
+#[test]
+fn a_project_opened_again_has_its_file_read_anew() {
+    with_three(|t| {
+        let rc = t.z_home.join(".spycrc.toml");
+        t.app.state.projects.retain(|p| p.id == t.x);
+        let mut spyc = launched(t);
+        t.app.open_project_now(&t.z_home);
+        t.app.close_project_now(t.app.state.active);
+        std::fs::write(&rc, "[pager]\ntab_width = 3\n").unwrap();
+        t.app.open_project_now(&t.z_home);
+        let width = |app: &App| app.state.active_project().config.pager.tab_width;
+        assert_eq!(width(&t.app), 3, "premise");
+        std::fs::remove_file(&rc).unwrap();
+        spyc.rc = rc;
+        spyc.hears(&mut t.app);
+        spyc.runs_on(&mut t.app, |_| ());
+        assert_ne!(width(&t.app), 3, "a file that goes counts");
+    });
+}
+
 /// The file as each kind of save leaves it for a moment: gone, empty, or its
 /// first half.
 fn half_saved(rc: &Path, how: &str, whole: &str) {
