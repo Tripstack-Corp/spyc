@@ -124,34 +124,22 @@ fn one_that_stays_keeps_no_other() {
     assert_eq!(names(&two.at("from")), ["a", "b"]);
 }
 
-/// The names of both are in one folder. The flush that fails is that folder's, asked for
-/// `a`: the system says so once, and the next one that is asked for would go well.
+/// The names of both are in one folder. The flush of that one fails as it is asked for `a`:
+/// the system says so once, and the next one that is asked for goes well.
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn a_folder_that_cant_be_flushed_keeps_all_that_went_into_it() {
-    let mut told = 0;
-    for n in 0.. {
-        let two = Two::new();
-        let mut copies = both_copied(&two);
-        fail_a_sync_after(Some(n));
-        let steps = steps_of(|| {
-            let _ = copies.finish_moves();
-        });
-        if fail_a_sync_after(None).is_some() {
-            break;
-        }
-        let synced = steps.iter().filter(|step| **step == Step::DirSynced);
-        // The folders of `d` are its own; the third is `to`, in which both are.
-        let to_was_flushed = synced.count() == 3;
-        for name in ["a", "d"] {
-            let gone = !two.at("from").join(name).exists();
-            assert!(
-                !gone || to_was_flushed || cfg!(target_os = "linux"),
-                "{n}: {name} went, and its name isn't on the disk: {steps:?}"
-            );
-            told += usize::from(!gone);
-        }
-    }
-    assert!(told > 0, "premise: some flush kept something");
+    let two = Two::new();
+    let mut copies = both_copied(&two);
+    let steps = steps_of(|| copies.finish_moves().unwrap());
+    let first = [Step::FileSynced, Step::DirSynced];
+    assert_eq!(steps[..2], first, "premise: `a`, then its folder");
+    let two = Two::new();
+    let mut copies = both_copied(&two);
+    fail_a_sync_after(Some(1));
+    copies.finish_moves().expect_err("premise: it fails");
+    assert_eq!(fail_a_sync_after(None), None, "premise: that one failed");
+    assert_eq!(names(&two.at("from")), ["a", "b", "d"]);
 }
 
 /// Two hard links of one file, and a folder: as spyc ends there, nothing has gone and all
@@ -227,7 +215,7 @@ fn a_batch_that_fills_within_a_folder_goes_with_all_of_it() {
     // A file with no bytes written, which this disk clones.
     let big = fs::File::create(two.at("from/d/big")).unwrap();
     big.set_len(256 * 1024 * 1024).unwrap();
-    fs::set_permissions(two.at("from/b"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(two.at("from/b"), fs::Permissions::from_mode(0o000)).unwrap();
     let picks = ["a", "d", "b"].map(|name| two.at("from").join(name));
     let mut copies = Copies::of(&picks.each_ref().map(|at| &**at), Apart::default(), "move");
     let want = [

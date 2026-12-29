@@ -78,12 +78,12 @@ fn a_removal_that_fails_picks_again_in_its_own_column() {
         on.ctrl('a');
         on.keys("b");
         assert_eq!(on.dir(), here, "premise");
-        pick(on, &["y.txt"]);
+        pick(on, &["z.txt"]);
         refused(on);
         let names = |side| on.app.state.col(side).picks.sorted();
         let all = ["x.txt", "y.txt", "z.txt"].map(|name| here.join(name));
         assert_eq!(names(Side::Left), all, "{:?}", on.said());
-        assert_eq!(names(Side::Right), [here.join("y.txt")]);
+        assert_eq!(names(Side::Right), [here.join("z.txt")]);
     });
 }
 

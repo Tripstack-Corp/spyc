@@ -9,7 +9,7 @@
 //! still as it was when it was copied ([`Sources::remove_as_copied`]).
 
 use super::apart::{self, Apart};
-use super::flushed::{self, Arrived, ToDisk};
+use super::flushed::{Arrived, ToDisk};
 use super::moved::Closes;
 use super::named::Named as _;
 use super::one_name::{Empty, Listed, Skipped, Why, is_new_form};
@@ -310,7 +310,7 @@ impl Sources {
             dst: dst.to_path_buf(),
             closes: Vec::new(),
         };
-        flushed::first_of(self.on_disk(vec![one]).1)?;
+        super::flushed::first_of(self.on_disk(vec![one]).1)?;
         self.remove_as_copied(src, dst, skipped)
     }
 
