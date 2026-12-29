@@ -478,7 +478,7 @@ fn dirs_running(rest: &str) -> Dirs {
     std::fs::write(
         d.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'echo $$ > {}; {rest}'\"]\n",
+            "[pane]\ntabs = [\"sh -c 'echo $$ > {}; {rest}'\"]\n",
             d.pidfile.display()
         ),
     )
@@ -1047,7 +1047,7 @@ fn dirs_with_agent(rest: &str) -> Dirs {
     std::fs::write(
         d.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\n\n[[pane.tab]]\ncommand = \"sh -c 'echo $$ > {}; {rest}'\"\nagent = \"claude\"\n",
+            "[[pane.tab]]\ncommand = \"sh -c 'echo $$ > {}; {rest}'\"\nagent = \"claude\"\n",
             d.pidfile.display()
         ),
     )
@@ -1132,7 +1132,7 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
     );
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [\"{tab}\", \"{tab}\"]\n"),
+        format!("[pane]\ntabs = [\"{tab}\", \"{tab}\"]\n"),
     )
     .unwrap();
     // A spyc of the test's own, beside a `spyc-jar` that, once told, stops
@@ -1520,7 +1520,7 @@ fn ctrl_d_keeps_a_tabs_last_status_report() {
 #[test]
 fn ctrl_d_with_a_slow_session_jar_keeps_spyc_drawing_and_answering() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let bin = dirs.root.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
@@ -2437,7 +2437,7 @@ fn startup_tabs_each_get_a_jar_of_their_own() {
     let tab = format!("sh -c 'echo $$ >> {}; exec cat'", dirs.pidfile.display());
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [\"{tab}\", \"{tab}\"]\n"),
+        format!("[pane]\ntabs = [\"{tab}\", \"{tab}\"]\n"),
     )
     .unwrap();
     let mut left = Leftovers(Vec::new());
@@ -2540,7 +2540,7 @@ fn saved_task_socket(state: &Path) -> Option<PathBuf> {
 #[test]
 fn spyc_r_after_a_kill_takes_a_running_capture_back() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let mut left = Leftovers(Vec::new());
     let capture = format!(
         "!echo $$ >> {}; printf capture-mark; exec cat",

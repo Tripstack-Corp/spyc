@@ -55,7 +55,7 @@ fn copy_saved() -> bool {
 
 fn in_a_home_with_jars(test: impl FnOnce(&TestDir, &std::path::Path)) {
     let tmp = short_dir();
-    super::super::manifest_v2::in_temp_home_with_jars(tmp.path(), |_| {
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         test(
             &tmp,
             &std::fs::canonicalize(tmp.path()).expect("canonical tempdir"),

@@ -105,14 +105,13 @@ its kind before it ships.
 ## A pane in a jar
 
 <!-- SPYC-TRAP: jar-or-nothing -->
-With `[pane] jars` on, a pane tab's program runs in a `spyc-jar`
+A pane tab's program runs in a `spyc-jar`
 (`src/pane/jar/`), whose socket stands in for the PTY master and the child:
 `PtyHost` drives it through `portable-pty`'s traits, as it drives a local
 program. So do a task's and a `!` capture's; an overlay runs on a PTY of
-spyc's own. Jars are on by default, and `[pane] jars = false` is spyc without them:
-every program on a PTY of spyc's, ending with it. Every build reads the
-setting alike: nothing decides what a build does by its version
-(`src/version_guard.rs`).
+spyc's own. `[pane] jars = false`, which turned jars off in 3.0, is read only
+to say that it does nothing (#1612). Every build does the same: nothing
+decides what a build does by its version (`src/version_guard.rs`).
 
 - **A program runs in its jar or not at all** (the owner's decision of
   2026-11-15). A jar that can't be started, ends before it answers (one that

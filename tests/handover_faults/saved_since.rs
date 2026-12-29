@@ -58,25 +58,22 @@ struct Read {
     number: u8,
 }
 
-/// A spyc running a program and a codex in project `alpha`, in jars or not,
-/// its session saved: it, the session's name and its file.
-pub fn running(world: &World, jars: bool) -> (Spyc, String, PathBuf) {
+/// A spyc running a program and a codex in project `alpha`, its
+/// session saved: it, the session's name and its file.
+pub fn running(world: &World) -> (Spyc, String, PathBuf) {
     let home = world.root.join("ho");
     std::fs::create_dir(&home).unwrap();
     let tabs = ["program", "codex"].map(|name| format!("{:?}", marking(world, name)));
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!("[pane]\njars = {jars}\ntabs = [{}]\n", tabs.join(", ")),
+        format!("[pane]\ntabs = [{}]\n", tabs.join(", ")),
     )
     .unwrap();
     let dir = world.project("alpha");
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let owner = Spyc::start_with(world, spyc, (&home, &dir), &[], &[]);
     let saved = |m: &Saved| {
-        m.pid == Some(owner.pid())
-            && m.held == TABS
-            && m.jars.len() == if jars { TABS } else { 0 }
-            && m.unnamed.is_empty()
+        m.pid == Some(owner.pid()) && m.held == TABS && m.jars.len() == TABS && m.unnamed.is_empty()
     };
     let whole = |m: &Saved| saved(m) && codex_home_saved(&session_file(world, &m.name));
     eventually(
@@ -89,8 +86,8 @@ pub fn running(world: &World, jars: bool) -> (Spyc, String, PathBuf) {
     (owner, name, file)
 }
 
-fn read_while_running(world: &World, jars: bool) -> Read {
-    let (owner, name, file) = running(world, jars);
+fn read_while_running(world: &World) -> Read {
+    let (owner, name, file) = running(world);
     // An autosave may come while the picker opens: another is opened then.
     let read = (0..20).find_map(|n| {
         let record = saved_a_minute_ago(&file);
@@ -199,7 +196,7 @@ fn a_restore_in_the_moment_of_a_quit_resumes_its_agent() {
     let _turn = Turn::take();
     let world = World::pausing_at("exit-taken");
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut owner, name, file) = running(&world, true);
+    let (mut owner, name, file) = running(&world);
     let jars: Vec<PathBuf> = (world.saved().into_iter()).flat_map(|m| m.jars).collect();
     let _fifo = world.pause_fifo();
     asked_to_quit(&mut owner);
@@ -269,11 +266,12 @@ fn saved_as(file: &Path) -> Option<i32> {
 /// The picker read the session while its spyc ran; that spyc quits, which
 /// saves it again, and the row is picked: the session comes back whole, in
 /// its own file, its program started and its agent in its conversation.
-fn a_pick_after_a_quit_restores_it_whole(jars: bool) {
+#[test]
+fn a_session_picked_after_its_spyc_quit_comes_back_whole() {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let mut read = read_while_running(&world, jars);
+    let mut read = read_while_running(&world);
     quit(&world, &mut read.owner);
     assert!(
         std::fs::read(&read.file).unwrap() != read.record,
@@ -313,16 +311,6 @@ fn a_pick_after_a_quit_restores_it_whole(jars: bool) {
     no_check_fired(&world, "after the restore");
 }
 
-#[test]
-fn a_session_picked_after_its_spyc_quit_comes_back_whole() {
-    a_pick_after_a_quit_restores_it_whole(true);
-}
-
-#[test]
-fn a_session_without_jars_picked_after_its_spyc_quit_comes_back_whole() {
-    a_pick_after_a_quit_restores_it_whole(false);
-}
-
 /// The picker read the session while its spyc ran; that spyc opens a tab,
 /// which its autosave saves, and is killed. The row is picked: every jar is
 /// taken back, the new tab's too, which the picker never read of, each with
@@ -332,7 +320,7 @@ fn a_session_picked_after_its_spyc_opened_a_tab_and_died_takes_back_every_jar() 
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let mut read = read_while_running(&world, true);
+    let mut read = read_while_running(&world);
     let third = marking(&world, "third");
     read.owner.type_keys(b"\x01c\x15");
     read.owner.type_keys(format!("{third}\r").as_bytes());
@@ -385,7 +373,7 @@ fn of_two_picks_after_its_spyc_quit_one_takes_the_session() {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let mut read = read_while_running(&world, true);
+    let mut read = read_while_running(&world);
     let (pauses, fifo) = read_fifo(&world);
     let x = spyc_r_held_at_read(&world, &pauses);
     let mut number = None;

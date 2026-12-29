@@ -1,4 +1,4 @@
-//! A pane tab's program in a `spyc-jar` (#1099, `[pane] jars`): the jar holds
+//! A pane tab's program in a `spyc-jar` (#1099): the jar holds
 //! the program and its PTY, and outlives spyc. `PtyHost` drives it through
 //! [`Jarred`]'s stand-ins for the PTY master and the child.
 //!
@@ -252,21 +252,6 @@ pub fn process_of(pid: u32) -> Option<JarProcess> {
         }),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
-}
-
-/// The warning for a file of your own that turns jars off: running tabs
-/// without jars is deprecated in 3.0 and goes in 3.1 (#1611, #1612). Said when
-/// spyc starts, and by a reload only when the config in force didn't say it.
-pub const JARLESS_DEPRECATED: &str = "[pane] jars = false: running tabs without jars is deprecated, and \
-     goes in 3.1; remove the line to run them in jars";
-
-/// Whether tabs run in jars when no file of the user's says: yes, but not in
-/// a unit test, whose tabs would start jars in the user's own runtime
-/// directory. A test that wants jars turns them on, in a place of its own.
-pub const BY_DEFAULT: bool = by_default(cfg!(test));
-
-const fn by_default(unit_test: bool) -> bool {
-    !unit_test
 }
 
 /// `binary`, run once untimed. A test that starts the freshly built

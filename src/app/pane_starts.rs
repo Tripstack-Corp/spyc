@@ -326,10 +326,14 @@ pub(super) fn place_while(
     place: Option<&jar::Place>,
     watch: &jar::Watch,
 ) -> anyhow::Result<jar::Place> {
-    place.map_or_else(
-        || jar::Place::for_this_user_while(|| watch.wanted()),
-        |place| Ok(place.clone()),
-    )
+    place.map_or_else(|| this_users(watch), |place| Ok(place.clone()))
+}
+
+fn this_users(watch: &jar::Watch) -> anyhow::Result<jar::Place> {
+    if cfg!(test) {
+        anyhow::bail!("this test gave its jars no place: make its app with `App::test_app_in_jars`")
+    }
+    jar::Place::for_this_user_while(|| watch.wanted())
 }
 
 /// What `taking` asks of `tab`'s jar, in `place` (this user's when `None`);

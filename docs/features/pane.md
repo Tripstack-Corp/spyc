@@ -1000,8 +1000,8 @@ A path is cut at its front, so you see its end.
   or be able to write in it. Then `spyc attach`, `spyc shutdown`, `spyc --jars` and new
   tabs refuse it and say why, until the directory is yours again.
 
-`[pane] jars = false` runs every tab without a jar. This is deprecated in 3.0 and goes
-in 3.1. spyc says so when your config turns jars off and when it offers to.
+Every tab runs in a jar. `[pane] jars = false` in your config, which turned jars off in
+3.0, does nothing. spyc says so once, when it starts, and you can remove the line.
 
 A jar has no time limit of its own: the program runs until it ends or you end it. Only
 if you start a jar yourself with `--linger-ownerless-ms` does it end its program once it

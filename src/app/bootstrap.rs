@@ -235,9 +235,7 @@ impl App {
 
         // The jar binary store copies and checks its entry off the loop,
         // before a pane's jar needs it.
-        if app.state.active_project().config.pane.jars {
-            let _ = crate::pane::jar::place::start_store();
-        }
+        let _ = crate::pane::jar::place::start_store();
 
         // Startup pane tabs (`[pane] tabs` / `[[pane.tab]]`): the declared
         // fleet at launch, or the consent prompt a project-local list needs
@@ -268,10 +266,8 @@ impl App {
         if let Some(msg) = load_note {
             self.state.flash_info(msg);
         }
-        let warnings = &self.state.active_project().config.warnings;
-        if !warnings.is_empty() {
-            let text = format!("config: {}", warnings.join("; "));
-            self.state.flash_error(text);
+        if let Some(problems) = self.state.active_project().config.problems(false) {
+            self.state.flash_error(problems);
         }
     }
 

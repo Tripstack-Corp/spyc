@@ -671,13 +671,6 @@ fn a_sweep_removes_only_old_sockets_whose_lock_is_free() {
     assert!(token_of(&place, &live).exists());
 }
 
-#[test]
-fn jars_are_on_by_default_but_never_for_a_unit_test() {
-    assert!(by_default(false), "a spyc runs tabs in jars unasked");
-    assert!(!by_default(true), "a unit test's tabs start no jar");
-    const { assert!(!BY_DEFAULT) };
-}
-
 /// A binary snapshot says which build made it; another build's, or one
 /// with no stamp, is never decoded as this one's.
 #[test]

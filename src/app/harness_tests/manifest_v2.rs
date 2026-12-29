@@ -432,15 +432,6 @@ pub(super) fn in_temp_home(tmp: &Path, body: impl FnOnce(&Path)) {
     });
 }
 
-/// [`in_temp_home`], its rc starting tabs in jars: a project the restore opens
-/// beside the one in view takes its settings from there.
-pub(super) fn in_temp_home_with_jars(tmp: &Path, body: impl FnOnce(&Path)) {
-    in_temp_home(tmp, |state_root| {
-        std::fs::write(tmp.join("home/.spycrc.toml"), "[pane]\njars = true\n").unwrap();
-        body(state_root);
-    });
-}
-
 /// [`end_stand_ins`] of `app`, whose tabs the file of session `id` holds: a
 /// restore of that file starts their programs again.
 pub(super) fn end_saved_stand_ins(app: App, state_root: &Path, id: u64) {
@@ -461,7 +452,7 @@ pub(super) fn end_saved_stand_ins(app: App, state_root: &Path, id: u64) {
 #[test]
 fn a_two_project_manifest_restores_every_project() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         let other_left = other.join("src");
         std::fs::create_dir_all(&other_left).unwrap();
@@ -520,7 +511,7 @@ fn a_two_project_manifest_restores_every_project() {
 #[test]
 fn restoring_every_project_adopts_the_file() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         write_v1_decoy(state_root);
@@ -568,7 +559,7 @@ fn restoring_every_project_adopts_the_file() {
 #[test]
 fn a_manifest_with_a_gone_project_restores_the_rest_as_a_copy() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let (other, vanished) = (base.join("other"), base.join("vanished"));
         std::fs::create_dir_all(&other).unwrap();
@@ -620,7 +611,7 @@ fn a_manifest_with_a_gone_project_restores_the_rest_as_a_copy() {
 #[test]
 fn a_project_out_of_view_inside_an_archive_comes_back_beside_it() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         let archive = other.join("bundle.zip");
@@ -671,7 +662,7 @@ fn a_project_out_of_view_inside_an_archive_comes_back_beside_it() {
 #[test]
 fn a_project_out_of_views_unopened_tabs_are_counted() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         let refused = json!({
@@ -729,7 +720,7 @@ fn a_project_out_of_views_unopened_tabs_are_counted() {
 #[test]
 fn a_restored_projects_config_error_is_named() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join(".spycrc.toml"), "[layout\n").unwrap();
@@ -770,7 +761,7 @@ fn a_restored_projects_config_error_is_named() {
 #[test]
 fn a_restored_project_out_of_view_is_configured_by_its_file() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let (other, config) = (base.join("other"), base.join("config"));
         let sub = other.join("sub");
@@ -855,7 +846,7 @@ fn a_restore_into_the_launch_project_reads_its_file() {
 #[test]
 fn with_the_active_project_gone_the_rest_restore_as_a_copy() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let (other, vanished) = (base.join("other"), base.join("vanished"));
         std::fs::create_dir_all(&other).unwrap();
@@ -898,7 +889,7 @@ fn with_the_active_project_gone_the_rest_restore_as_a_copy() {
 #[test]
 fn a_running_copys_projects_out_of_view_start_their_agents_fresh() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
@@ -950,7 +941,7 @@ fn a_running_copys_projects_out_of_view_start_their_agents_fresh() {
 #[test]
 fn a_second_project_at_the_same_home_stays_shut() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         write_v1_decoy(state_root);
@@ -1318,7 +1309,7 @@ fn restore_left_behind(app: &mut App) {
 #[test]
 fn a_conversation_another_running_spyc_holds_starts_fresh() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let live = std::os::unix::process::parent_id();
         write_left_behind_and_holder(state_root, &dir, live, started_at(live));
@@ -1364,7 +1355,7 @@ fn a_conversation_another_running_spyc_holds_starts_fresh() {
 #[test]
 fn a_conversation_held_by_a_spyc_that_has_gone_resumes() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let live = std::os::unix::process::parent_id();
         write_left_behind_and_holder(state_root, &dir, dead_pid(), started_at(live));
@@ -1526,7 +1517,7 @@ fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
         ],
     ];
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let dirs: Vec<PathBuf> = (0..given.len())
             .map(|i| root.join(format!("tab{i}")))
@@ -1570,10 +1561,10 @@ fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
 #[test]
 fn a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         std::fs::write(
             tmp.path().join("home").join(".spycrc.toml"),
-            "[pager]\ntab_width = 2\n[pane]\njars = true\n",
+            "[pager]\ntab_width = 2\n",
         )
         .unwrap();
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
@@ -1613,7 +1604,7 @@ fn a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings() {
 #[test]
 fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
         std::fs::create_dir_all(&other).unwrap();
         write_manifest(
@@ -1672,7 +1663,7 @@ fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
 #[test]
 fn restoring_a_version_1_session_says_2_x_can_no_longer_restore_it() {
     let tmp = short_dir();
-    in_temp_home_with_jars(tmp.path(), |state_root| {
+    in_temp_home(tmp.path(), |state_root| {
         write_manifest(
             state_root,
             506,

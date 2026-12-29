@@ -548,7 +548,8 @@ fn a_file_with_a_mistake_still_turns_the_strip_off() {
                     assert_eq!(launched.pane.agent_hud, want, "{users} {own:?}");
                     let places = crate::config::ConfigPlaces::here();
                     let new = NewProject::read(&repo, &repo, &places);
-                    assert!(new.problem.is_some(), "premise");
+                    let wrong = new.problem.or_else(|| new.config.problems(false));
+                    assert!(wrong.is_some(), "premise");
                     assert_eq!(new.config.pane.agent_hud, want, "{users} {own:?}");
                 });
             });

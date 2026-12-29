@@ -470,15 +470,14 @@ fn a_tab_quit_once_its_program_runs_starts_again() {
     a_tab_quit_as_it_starts_starts_again("tab.jar-started", 1);
 }
 
-/// A home whose one tab runs `program` once it has noted its start, in a jar
-/// if `jars` says.
-fn home_running(world: &World, program: &str, jars: bool) -> PathBuf {
+/// A home whose one tab runs `program` once it has noted its start.
+fn home_running(world: &World, program: &str) -> PathBuf {
     let home = world.root.join("hs");
     std::fs::create_dir(&home).unwrap();
     std::fs::write(
         home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = {jars}\ntabs = [\"sh -c '{program}'\"]\n",
+            "[pane]\ntabs = [\"sh -c '{program}'\"]\n",
             program = program.replace(
                 "NOTE",
                 &format!("echo $$ $(pwd -P) >> {}", world.starts_file().display())
@@ -497,7 +496,7 @@ const STUBBORN: &str = "trap \\\"\\\" HUP TERM; NOTE; exec sleep 600";
 #[test]
 fn a_crash_after_a_restart_of_a_program_that_ignores_its_end_brings_back_one() {
     let world = world_pausing_at("autosave");
-    let home = home_running(&world, STUBBORN, true);
+    let home = home_running(&world, STUBBORN);
     comes_back_once(&world, &home, "autosave");
 }
 
@@ -783,7 +782,7 @@ fn a_crash_as_a_restart_asks_a_jar_that_goes_starts_nothing() {
 fn a_crash_in_a_restart_whose_jar_an_older_spyc_asked_starts_no_second_program() {
     let _turn = Turn::take();
     let world = world_pausing_at("jar-spawned");
-    let mut a = one_tab_in(&world, &home_running(&world, STUBBORN, true));
+    let mut a = one_tab_in(&world, &home_running(&world, STUBBORN));
     saved_as(&world, "running", &a);
     let go = fifo(&world, "jar-spawned");
     restart(&a);
@@ -823,38 +822,6 @@ fn a_crash_in_a_restart_whose_jar_an_older_spyc_asked_starts_no_second_program()
     no_check_fired(&world, "after the -r");
 }
 
-/// With jars off the program dies with its spyc, unless it ignores the
-/// hangup: `spyc -r` finds the restarted one running, and starts none beside
-/// it.
-#[test]
-fn a_crash_after_a_restart_with_jars_off_starts_no_second_program() {
-    let _turn = Turn::take();
-    let world = world_pausing_at("autosave");
-    let home = home_running(&world, STUBBORN, false);
-    let mut a = one_tab_in(&world, &home);
-    saved_as(&world, "running", &a);
-    let go = fifo(&world, "autosave");
-    restart(&a);
-    let held = hold(&go, "the spyc stands before its save");
-    started(&world, 2, &a);
-    let second = world.starts()[1].0;
-    crash(&mut a);
-    drop(held);
-    let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains(&format!("kill{second}"));
-    eventually(
-        "the -r spyc names the program that runs, or starts another",
-        || refused() || world.starts().len() > 2,
-        || format!("starts {:?}\n{}", world.starts(), r.tail()),
-    );
-    let seen = (world.starts().len(), running_programs(&world));
-    for pid in running_programs(&world) {
-        let pid = rustix::process::Pid::from_raw(pid).unwrap();
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-    }
-    assert_eq!(seen, (2, vec![second]), "(started, running): {}", r.tail());
-}
-
 /// The jar whose program is `program`, as a process.
 fn jar_of_program(world: &World, program: i32) -> i32 {
     let mut found = None;
@@ -880,7 +847,7 @@ fn jar_of_program(world: &World, program: i32) -> i32 {
 fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at(point);
-    let home = home_running(&world, STUBBORN, true);
+    let home = home_running(&world, STUBBORN);
     let mut a = one_tab_in(&world, &home);
     saved_as(&world, "running", &a);
     // Now, while there is one log: a `-r` spyc killed before it moves its own

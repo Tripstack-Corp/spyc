@@ -71,13 +71,7 @@ fn a_crash_as_a_tab_waits_for_a_slow_spyc_jar_starts_the_tab() {
 /// program running and its jar killed: none starts beside it.
 #[test]
 fn a_restore_killed_before_its_save_leaves_no_second_start() {
-    started_since_and_killed(true, "restore.started", killed_waiting);
-}
-
-/// With jars off, whose start is marked in the place of the one that waited.
-#[test]
-fn a_restore_with_jars_off_killed_before_its_save_leaves_no_second_start() {
-    started_since_and_killed(false, "restore.started", killed_waiting);
+    started_since_and_killed("restore.started", killed_waiting);
 }
 
 /// The start goes on, and that spyc is killed with the tab's program running,
@@ -87,7 +81,7 @@ fn a_restore_with_jars_off_killed_before_its_save_leaves_no_second_start() {
 fn a_start_that_went_on_since_the_save_leaves_no_second_start() {
     let _turn = Turn::take();
     let world = world_pausing_at("autosave");
-    let (mut a, go) = waiting(&world, &home_running(&world, STUBBORN, true));
+    let (mut a, go) = waiting(&world, &home_running(&world, STUBBORN));
     let name = session_name(&world);
     let save = fifo(&world, "autosave");
     std::fs::write(&go, "").unwrap();

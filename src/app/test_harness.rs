@@ -28,7 +28,10 @@ impl App {
         // receivers, so both `mcp.arriving` and `git_worker.results` are `None`
         // (`run()` is the only `.take()` site).
         let context_path = crate::context::context_path(&cwd);
-        let state = state::AppState::test_default(cwd);
+        let mut state = state::AppState::test_default(cwd);
+        // No jar of a test's has the user's own runtime directory for its
+        // place ([`Self::take_stand_in_jars`] gives it one of the test's).
+        state.active_project_mut().config.pane.jars = false;
         let active = state.active;
         let mut app = Self {
             state,
@@ -75,8 +78,7 @@ impl App {
         self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
     }
 
-    /// Have every open project start its tabs in jars: one opened since the
-    /// app was made has its folder's configuration, a test's with jars off.
+    /// Have every open project start its tabs in jars.
     pub(crate) fn jars_in_every_project(&mut self) {
         for project in &mut self.state.projects {
             project.config.pane.jars = true;

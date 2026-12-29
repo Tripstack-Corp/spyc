@@ -270,11 +270,7 @@ fn space_n_records_the_new_projects_root_for_discovery() {
 #[test]
 fn space_n_starts_the_new_projects_startup_tabs() {
     with_three(|t| {
-        std::fs::write(
-            t.home.join(".spycrc.toml"),
-            "[pane]\njars = true\ntabs = [\"cat\"]\n",
-        )
-        .unwrap();
+        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\ntabs = [\"cat\"]\n").unwrap();
         let app = &mut t.app;
         open(app, &t.z_home);
         app.land_started_pane();

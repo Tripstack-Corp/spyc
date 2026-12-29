@@ -23,6 +23,12 @@ pub mod remote_map;
 /// always loads cleanly with the current `Config` schema.
 pub const DEFAULT_TEMPLATE: &str = include_str!("default.spycrc.toml");
 
+/// The warning for a file of your own with `[pane] jars = false`, which turned
+/// jars off before 3.1 (#1612): said by the start, or by the reload that first
+/// reads it.
+const JARS_OFF_DOES_NOTHING: &str =
+    "[pane] jars = false does nothing: remove the line; tabs run in jars";
+
 mod agent_hud;
 pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
 mod delete;
@@ -292,9 +298,9 @@ pub struct PaneConfig {
     /// a pane has the keyboard. False makes it an ordinary key there, which
     /// reaches the pane's program; from the file view it still arms the prefix.
     pub ctrl_w_prefix: bool,
-    /// When true, a pane tab's program runs in a `spyc-jar`, which holds its
-    /// PTY and outlives spyc (#1099). Only the user's own files decide, else
-    /// [`crate::pane::jar::BY_DEFAULT`]. False: no jars.
+    /// Whether a pane tab's program runs in a `spyc-jar`, which holds its PTY
+    /// and outlives spyc (#1099): always (#1612). No file says otherwise, only
+    /// a test of a program outside a jar.
     pub jars: bool,
     /// The strip under an agent tab, as your own files name it. `None`, no file
     /// saying: [`AgentHudMode::default`], where the agent keeps room enough.
@@ -360,7 +366,7 @@ impl Default for PaneConfig {
             preview_pasted_images: true,
             claude_esc_guard: true,
             ctrl_w_prefix: true,
-            jars: crate::pane::jar::BY_DEFAULT,
+            jars: true,
             agent_hud: None,
             agent_hud_home: None,
             agent_hud_doubt: agent_hud::Doubt::default(),
@@ -409,6 +415,8 @@ struct FilePane {
     #[serde(default)]
     ctrl_w_prefix: Option<bool>,
     #[serde(default)]
+    /// Read so that `false` can be told that it does nothing
+    /// ([`JARS_OFF_DOES_NOTHING`]).
     jars: Option<bool>,
     #[serde(default, deserialize_with = "agent_hud::in_file")]
     agent_hud: Option<AgentHudMode>,
@@ -2157,7 +2165,10 @@ dir = "#222222"
             "{told}"
         );
         assert!("config: ".len() + told.len() <= 80, "{told}");
-        assert!(said("[pane]\njars = true\n").is_empty(), "true does no harm");
+        assert!(
+            said("[pane]\njars = true\n").is_empty(),
+            "true does no harm"
+        );
         assert!(said("[pane]\n").is_empty(), "nor a file that doesn't say");
         std::fs::write(&project, "[pane]\njars = false\n").unwrap();
         assert!(said("[pane]\n").is_empty(), "nor a repo's file");
