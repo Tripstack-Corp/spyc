@@ -12,6 +12,8 @@ use std::time::Instant;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use spyc_jar::clean;
+
 use super::super::state::{Project, ProjectId};
 use super::super::{App, PagerView};
 use super::CLOSED;
@@ -120,13 +122,18 @@ impl App {
             return Err("your tab isn't open in this spyc".to_owned());
         };
         let label = self.state.project(project).map(Project::label);
+        // Room for the tab's number in what a name read from the file may have.
+        let label = clean::shown(&label.unwrap_or_default(), clean::NAME_AT_MOST - 8);
         let post = Post {
             kind,
             text,
             tab: pane_id.to_owned(),
             agent: strip_exit_suffix(&entry.info.shown_label()),
-            place: format!("{}:{number}", label.unwrap_or_default()),
-            branch: self.runtime.boards.places.of(pane_id).branch,
+            place: format!("{label}:{number}"),
+            branch: clean::shown(
+                &self.runtime.boards.places.of(pane_id).branch,
+                clean::NAME_AT_MOST,
+            ),
             ..Post::default()
         };
         let may = self.state.board_posts.may_post(pane_id, Instant::now());

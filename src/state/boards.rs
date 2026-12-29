@@ -53,12 +53,21 @@
 //! `boards/changing.lock`: read what the other added, take the next number,
 //! append. The watcher (`app::watch`) tells each of the other's posts.
 //!
+//! Where the file system has no `flock` two may write at the same moment, and
+//! two posts may get one number: both are kept and shown. There nothing is taken
+//! out of a file but by `:board clear`, as a rewrite could lose the other's post.
+//!
 //! # How long
 //!
 //! A thread goes [`KEPT_FOR`] after its last post, and past [`CAP`] the thread
 //! silent the longest goes first. That is looked at as a board is opened and as
 //! it is posted on. A board's file that nothing has written for as long goes as
-//! a spyc starts.
+//! a spyc starts, unless a later spyc wrote it. The lines count as written in
+//! the order they are in, so a clock set back takes no post off.
+//!
+//! A file that other users could write isn't believed: `state::private` moves
+//! it aside, which the agent that posts and the user are told, and the next
+//! post starts a new one.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -149,6 +158,8 @@ pub enum Note {
     Whole(Whose, Vec<Said>),
     /// What a board says more.
     More(Whose, Vec<Said>),
+    /// A board's file can't be read, and why.
+    Unread(Whose, String),
     /// A post of this spyc's was written.
     Posted(Whose, Box<Post>),
     /// A board was cleared of so many posts, or why it wasn't.
@@ -213,6 +224,7 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
                 let _ = done.send(());
             }
         }
+        boards.say_unread();
     }
 }
 
@@ -234,6 +246,15 @@ impl Boards<'_> {
         };
     }
 
+    /// Say which files couldn't be read just now.
+    fn say_unread(&mut self) {
+        for (whose, file) in &mut self.files {
+            if let Some(why) = file.unread.take() {
+                let _ = self.notes.send(Note::Unread(whose.clone(), why));
+            }
+        }
+    }
+
     fn open(&mut self, whose: &Whose) {
         let now = (self.clock)();
         let Some(file) = self.file(whose) else {
@@ -245,8 +266,7 @@ impl Boards<'_> {
     }
 
     fn look(&mut self, whose: &Whose) {
-        // A file that can't be read says nothing new: the next post is refused
-        // with why.
+        // Why one can't be read is said by `say_unread`.
         if let Some(Ok(read)) = self.file(whose).map(File::look) {
             self.say(whose, read);
         }

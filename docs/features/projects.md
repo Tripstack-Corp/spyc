@@ -235,6 +235,9 @@ posts go. The posts aren't encrypted, and a backup of your home directory holds 
 - A project with no folder of its own has its board in memory only, until you quit. spyc
   tells the agent so with each post.
 - If spyc can't write a post to the disk, it isn't posted, and the agent is told why.
+- If spyc can't read the board's file, `:board` says why. A file that other users could
+  write isn't read: spyc moves it aside, beside the board's own, and says so. Its posts are
+  in it still, and `:board clear` doesn't take them out.
 
 ### Mark an agent seen, or put it off
 

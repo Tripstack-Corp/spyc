@@ -114,17 +114,22 @@ pub fn line(raw: &str) -> Result<String, String> {
 /// One board, as this spyc has read it.
 #[derive(Debug, Default)]
 struct Board {
-    /// By number, so the latest is last.
-    posts: BTreeMap<u64, Post>,
-    /// The number of each tab's latest post.
-    newest: HashMap<String, u64>,
+    /// By number, so the latest is last. Where two spycs gave one number twice,
+    /// each such post has a place of its own.
+    posts: BTreeMap<(u64, usize), Post>,
+    /// The place in `posts` of each tab's latest.
+    newest: HashMap<String, (u64, usize)>,
 }
 
 impl Board {
     fn add(&mut self, post: Post) {
         let newest = self.newest.entry(post.tab.clone()).or_default();
-        *newest = post.number.max(*newest);
-        self.posts.insert(post.number, post);
+        let mut place = (post.number, 0);
+        while self.posts.get(&place).is_some_and(|there| *there != post) {
+            place.1 += 1;
+        }
+        *newest = place.max(*newest);
+        self.posts.insert(place, post);
     }
 
     fn renamed(&mut self, was: &str, tab: &str) {

@@ -33,6 +33,8 @@ pub(in crate::app) struct BoardFiles {
     notes: Landing<Note>,
     /// The board of each open project that the thread was told of.
     opened: HashMap<ProjectId, Whose>,
+    /// Why a board's file can't be read, until it can.
+    unread: HashMap<Whose, String>,
     /// The folder the files are in, once it is there.
     folder: Option<PathBuf>,
 }
@@ -109,6 +111,10 @@ impl App {
     pub(in crate::app) fn apply_board_notes(&mut self) {
         for note in self.runtime.boards.files.notes.drain() {
             let posts = &mut self.state.board_posts;
+            let unread = &mut self.runtime.boards.files.unread;
+            if let Note::Whole(whose, _) | Note::More(whose, _) | Note::Posted(whose, _) = &note {
+                unread.remove(whose);
+            }
             match note {
                 Note::Folder(folder) => self.runtime.boards.files.folder = Some(folder),
                 Note::Whole(whose, said) => posts.replace(&whose, said),
@@ -117,6 +123,12 @@ impl App {
                     self.note_post(&post);
                     let said = crate::agent::board_posts::Said::Post(*post);
                     self.state.board_posts.add(&whose, vec![said]);
+                }
+                Note::Unread(whose, why) => {
+                    if unread.get(&whose) != Some(&why) {
+                        self.state.flash_error(format!("board: {why}"));
+                        unread.insert(whose, why);
+                    }
                 }
                 Note::Cleared(whose, Ok(in_file)) => {
                     let gone = in_file.max(posts.on(&whose).count());
@@ -216,6 +228,7 @@ pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
     let whose = app.board_of(id);
     let posts = app.state.board_posts.on(&whose);
     let posts: Vec<Line<'static>> = posts.map(|post| line_of(post, true)).collect();
+    let empty = posts.is_empty();
     if args == "clear" {
         // Asked with nothing read, too: a file may hold what this spyc can't
         // show.
@@ -226,12 +239,19 @@ pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
                 counted(posts.len())
             ),
         ));
-    } else if posts.is_empty() {
-        app.state
-            .flash_info(format!("nothing is on the board of {label}"));
-    } else {
+        return Vec::new();
+    }
+    let why = app.runtime.boards.files.unread.get(&whose).cloned();
+    if !posts.is_empty() {
         let title = format!("the board of {label}, newest first \u{2014} q to close");
         app.set_pager(page(title, posts));
+    }
+    match why {
+        Some(why) => app.state.flash_error(format!("board: {why}")),
+        None if empty => app
+            .state
+            .flash_info(format!("nothing is on the board of {label}")),
+        None => {}
     }
     Vec::new()
 }

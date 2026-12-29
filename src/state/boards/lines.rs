@@ -8,16 +8,19 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::FORM;
+use super::{FORM, KEPT_FOR};
 use crate::agent::board_posts::{Kind, Post, Said, TEXT_CHARS};
 
 /// The highest number a post has. One above it is no post's: with the number
 /// after the last there is, the next post would get the same again.
-const HIGHEST: u64 = 1 << 50;
+pub(super) const HIGHEST: u64 = 1 << 50;
 
-/// The most of a title that is read: a cleaned one has eight characters for
-/// each the agent wrote, at the most.
-const TITLE_READ: usize = 8 * TEXT_CHARS;
+/// The most of a title that is read: a cleaned one has ten characters for each
+/// the agent wrote, at the most, as `\u{10ffff}` has.
+const TITLE_READ: usize = 10 * TEXT_CHARS;
+
+/// How far ahead of the clock a post's time is still believed, in seconds.
+const AHEAD: i64 = 24 * 60 * 60;
 
 /// The first line. `project` is the path's text, with U+FFFD for a byte that
 /// isn't UTF-8, and `project_bytes` then the path itself.
@@ -62,8 +65,7 @@ pub(super) fn head(project: &Path, next: u64, was: Option<&str>) -> String {
 /// The number that the first line `line` of `project`'s board gives the next
 /// post. `Err` says why the file isn't used.
 pub(super) fn next_in(line: &str, project: &Path) -> Result<u64, String> {
-    let version = object(line).and_then(|line| line.get("board")?.as_u64());
-    match version {
+    match version(line) {
         None => return Err("isn't a board that spyc can read".to_owned()),
         Some(version) if version > FORM => {
             return Err("was written by a later spyc, and this one can't write in it".to_owned());
@@ -74,6 +76,16 @@ pub(super) fn next_in(line: &str, project: &Path) -> Result<u64, String> {
         Ok(head) if head.is_of(project) => Ok(head.next.min(HIGHEST)),
         _ => Err("is another project's".to_owned()),
     }
+}
+
+/// The version that a first line says.
+fn version(head: &str) -> Option<u64> {
+    object(head)?.get("board")?.as_u64()
+}
+
+/// Whether `head` is the first line of a later spyc's board.
+pub(super) fn is_later(head: &str) -> bool {
+    version(head).is_some_and(|version| version > FORM)
 }
 
 /// `line` as a JSON object.
@@ -170,9 +182,8 @@ struct Together {
     bytes: u64,
     /// When the last of them was written; `None` where none says.
     last: Option<i64>,
-    /// The same, or for a line that doesn't say the time of the line before
-    /// it: which go first.
-    order: i64,
+    /// Which line the last of them is: those that end first go first.
+    order: usize,
     stays: bool,
 }
 
@@ -185,10 +196,16 @@ pub(super) struct Trimmed {
     pub oldest: Option<i64>,
 }
 
-/// `text` without the threads silent since before `since`, and then without
-/// those silent the longest until no more than `most` bytes are left, but for
-/// the last.
-pub(super) fn trim(text: &str, since: i64, most: u64) -> Trimmed {
+/// `text` without the threads silent for longer than [`KEPT_FOR`] at `now`, and
+/// then without those silent the longest until no more than `most` bytes are
+/// left, but for the last.
+///
+/// The lines are in the order they were written, whatever the clock said: one
+/// that says an earlier time than a line before it was written by a clock set
+/// back, and is as young as that line. A line from a clock far ahead keeps
+/// itself alone.
+pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
+    let since = now.saturating_sub(KEPT_FOR);
     let lines: Vec<(&str, Map<String, Value>)> = text
         .lines()
         .filter_map(|line| Some((line, object(line)?)))
@@ -207,26 +224,27 @@ pub(super) fn trim(text: &str, since: i64, most: u64) -> Trimmed {
     let mut together: Vec<Together> = Vec::new();
     let mut threads: HashMap<u64, usize> = HashMap::new();
     let mut of_line = Vec::with_capacity(lines.len());
-    let mut before = i64::MIN;
-    for (text, line) in &lines {
+    let mut clock = i64::MIN;
+    for (order, (text, line)) in lines.iter().enumerate() {
         let about = ["post", "go_on", "off"];
         let about = about.iter().find_map(|name| number(line, name));
         let new = together.len();
         let place = about.map_or(new, |post| *threads.entry(thread(post)).or_insert(new));
         let at = line.get("at").and_then(Value::as_i64);
-        before = at.unwrap_or(before);
+        let believed = at.filter(|at| *at <= now.saturating_add(AHEAD));
+        clock = clock.max(believed.unwrap_or(clock));
         if place == new {
             together.push(Together {
                 bytes: 0,
                 last: None,
-                order: before,
+                order,
                 stays: true,
             });
         }
         let with = &mut together[place];
         with.bytes += text.len() as u64 + 1;
-        with.last = with.last.max(at);
-        with.order = with.order.max(before);
+        with.last = with.last.max(at.map(|at| at.max(clock)));
+        with.order = order;
         of_line.push(place);
     }
     for with in &mut together {

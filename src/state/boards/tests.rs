@@ -426,13 +426,13 @@ fn a_thread_goes_thirty_days_after_its_last_post() {
     let lines = [
         line(1, NOW - 50 * DAY),
         line(2, NOW - 45 * DAY),
+        line(6, NOW - 30 * DAY - 1),
+        line(5, NOW - 30 * DAY),
         answer,
         second,
-        line(5, NOW - 30 * DAY),
-        line(6, NOW - 30 * DAY - 1),
     ];
     place.holds(1, &lines);
-    assert_eq!(found(&place, NOW), [1, 3, 4, 5]);
+    assert_eq!(found(&place, NOW), [1, 5, 3, 4]);
     assert_eq!(found(&place, NOW + 21 * DAY), [1, 3, 4]);
     // Once its last post is too old, all of it is.
     assert_eq!(found(&place, NOW + 21 * DAY + 1), [0; 0]);
