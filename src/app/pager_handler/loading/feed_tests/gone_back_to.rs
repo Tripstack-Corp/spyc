@@ -239,6 +239,90 @@ fn a_key_waits_for_the_rest_only_if_it_needs_it() {
     });
 }
 
+/// Nor does a page, down or up, or the help: none hangs on the last line.
+#[test]
+fn a_page_or_the_help_does_not_wait_for_the_rest() {
+    let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let mut wait = Vec::new();
+    for pressed in [
+        plain(KeyCode::PageDown),
+        plain(KeyCode::Char(' ')),
+        plain(KeyCode::PageUp),
+        plain(KeyCode::Char('b')),
+        ctrl('d'),
+        ctrl('u'),
+        ctrl('f'),
+        ctrl('b'),
+        plain(KeyCode::Char('H')),
+    ] {
+        with_one_let_go(|app, path| {
+            app.dispatch_command("bprev");
+            let mut feed = by_the_piece(app, path, 64 * 1024);
+            draw(app);
+            app.handle_pager_key(pressed);
+            while !pager(app).is_help() && place(app) == (0, 0) {
+                assert!(feed.next(app), "premise: its line comes");
+                app.take_due_copy();
+            }
+            if !pager(app).is_help() {
+                assert!(pager(app).more_below(), "premise: more is to come");
+                if place(app) == (14_999, 0) {
+                    wait.push(pressed.code);
+                }
+            }
+        });
+    }
+    assert!(wait.is_empty(), "{wait:?} wait for the end");
+}
+
+/// In a table `j`, a page and `y` need no more than the rows about them.
+#[test]
+fn a_key_in_a_table_waits_for_no_more_than_its_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("a.csv");
+    let row = |i| format!("{i},name {i}\n");
+    let text = "id,name\n".to_owned() + &(1..=60_000).map(row).collect::<String>();
+    std::fs::write(&path, text).unwrap();
+    let room = Room {
+        all: 0,
+        small: 1000,
+    };
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        with_room(room, || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.handle_resize(100, 30);
+            let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
+            assert!(app.plan_pager_open(&path, None, dest).is_none());
+            draw(&mut app);
+            wait_for(&mut app);
+            keys(&mut app, ":15000\n");
+            let row = |app: &App| pager(app).table.as_ref().map_or(0, |table| table.cell().0);
+            let old = row(&app);
+            assert!(old > 14_000, "premise: {old}");
+            keys(&mut app, "q");
+            app.settle_closed_views();
+            app.dispatch_command("bprev");
+            let mut feed = by_the_piece(&mut app, &path, 64 * 1024);
+            draw(&mut app);
+            keys(&mut app, "jj y");
+            let mut copies = 0;
+            while row(&app) < old {
+                assert!(feed.next(&mut app), "premise: its row comes");
+                copies += app.take_due_copy().len();
+            }
+            // A screen or two of rows below it, and no more.
+            for _ in 0..3 {
+                assert!(feed.next(&mut app));
+                copies += app.take_due_copy().len();
+            }
+            assert!(pager(&app).more_below(), "premise: more is to come");
+            assert!(row(&app) > old + 2, "they wait at {}", row(&app));
+            assert_eq!(copies, 1);
+        });
+    });
+}
+
 /// So is what they select copied, once.
 #[test]
 fn a_selection_copied_at_once_after_going_back_is_of_the_old_place() {

@@ -228,7 +228,7 @@ fn sweep_one_column() {
     sweep(|_| ());
 }
 
-fn split(on: &mut Loop, side: Side, pct: u16) {
+pub(super) fn split(on: &mut Loop, side: Side, pct: u16) {
     let (here, sub) = (on.here.clone(), on.sub.clone());
     on.app.open_second_commander_at(&here);
     let vsplit = on.app.state.active_project_mut().vsplit.as_mut().unwrap();
