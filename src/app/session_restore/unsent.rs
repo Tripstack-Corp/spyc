@@ -489,7 +489,8 @@ mod tests {
 
     /// A tab handed over whose program outlived its jar and may end at any
     /// moment is only ever taken back: told to end or not, nothing starts in
-    /// its place. After a quit its start looks for the program first.
+    /// its place. After a quit its start looks for the program first; after a
+    /// crash that start only takes back too, as the program may end before the look.
     #[test]
     fn a_handed_tab_whose_program_may_yet_end_is_only_taken_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -520,6 +521,8 @@ mod tests {
                 matches!(back(BackFrom::Save), ComesBack::ByItsPlan),
                 "{state:?}"
             );
+            let only_back = BackFrom::Save.starts_nothing(&tab);
+            assert_eq!(only_back, state == State::Running, "{state:?}");
         }
         cat.kill().unwrap();
         cat.wait().unwrap();

@@ -474,27 +474,6 @@ fn a_second_start_held_leaves_what_the_first_started_and_has_ended() {
     });
 }
 
-/// A command's program outlived its jar, and ends between the restore's look at
-/// it and the take-back: nothing starts in its place.
-#[test]
-fn a_command_that_outlived_its_jar_and_ends_as_it_is_looked_for_isnt_run_again() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let (mut child, tab) = running_command_tab(dir.path());
-        let mut saved = session_of(&[tab]);
-        saved.process_table = crate::proc_group::table::here();
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let go = restore_held(&mut app, &saved);
-        child.kill().unwrap();
-        child.wait().unwrap();
-        go.send(()).unwrap();
-        settles(&mut app);
-        let ended = tabs(&mut app).active().is_closed();
-        assert!(ended, "it was started: {}", held_text(&mut app));
-        assert!(starts(dir.path()).is_empty(), "{}", held_text(&mut app));
-    });
-}
-
 /// A shell does nothing by itself: one saved as it ran, or as ended, starts again
 /// once its program and its jar have gone.
 #[test]
