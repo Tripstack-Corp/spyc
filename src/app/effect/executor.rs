@@ -278,7 +278,6 @@ impl App {
         // already restored the TUI on the spawn-error path, so here we just
         // flash it (below) and carry on.
         let env = self.state.active_project().env.pairs();
-        let folder = cwd.unwrap_or_else(|| self.desired_process_cwd().to_path_buf());
         let mut typed_before = 0;
         let fg_result = fg.run(
             terminal,
@@ -286,7 +285,7 @@ impl App {
             pause_after,
             subshell,
             crate::app::proc::ChildPlace {
-                cwd: Some(&folder),
+                cwd: Some(cwd.as_deref().unwrap_or_else(|| self.desired_process_cwd())),
                 env: &env,
             },
             || {
@@ -316,7 +315,8 @@ impl App {
         // Flash a failed spawn last (so it's the message left on screen) —
         // never fatal. The TUI and pager were already restored above.
         if let Err(e) = fg_result {
-            let why = crate::app::proc::not_started(&program, &folder, &e);
+            let folder = cwd.as_deref().unwrap_or_else(|| self.desired_process_cwd());
+            let why = crate::app::proc::not_started(&program, folder, &e);
             self.state.flash_error(why);
         }
     }
