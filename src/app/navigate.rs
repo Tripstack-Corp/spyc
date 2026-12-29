@@ -25,11 +25,13 @@ mod project;
 mod reads;
 mod relist;
 mod second;
+mod visits;
 pub(super) use answers::{Asked, FolderAnswer};
 pub(super) use far::{FarFile, FarPlace, FarSeek, FarWant, Sought};
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
 pub(super) use second::{BeforeB, DraftSplit, OpenB, SavedB, USERS_B, draft_split};
+pub(super) use visits::VisitWrites;
 
 /// The directories a path printed in the pane resolves against, best first:
 /// the pane's cwd, then its worktree root, since a tool run from a

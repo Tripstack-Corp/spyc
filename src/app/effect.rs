@@ -161,7 +161,7 @@ pub enum Effect {
     /// Write `learned.json`, what the user has learned of the keymap
     /// (`state::learned`). Emitted only when a count or the first-menu flag
     /// changed, so a key's writes stop once its hint has faded; small and that
-    /// rare, it is written in place, as `frecency.json` is.
+    /// rare, it is written in place.
     SaveLearned(crate::state::Learned),
 
     /// A-class. Set the terminal title. The compose + dedup stay loop-side

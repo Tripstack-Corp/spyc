@@ -89,9 +89,11 @@ fn installs_without_the_disk(git_worker: bool) {
         let mut expected = test_state();
         expected.git_worker_available = git_worker;
         expected.chdir_side(Side::Left, &sub).unwrap();
+        assert!(
+            expected.frecency.take_unsaved().is_some(),
+            "the user's chdir is recorded as a visit"
+        );
         let expected = opened(&expected);
-        std::fs::remove_file(state_dir.path().join("frecency.json"))
-            .expect("the user's chdir is recorded as a visit");
 
         let mut s = test_state();
         s.git_worker_available = git_worker;
@@ -105,8 +107,8 @@ fn installs_without_the_disk(git_worker: bool) {
         assert_eq!(watch.reads(), 1, "the install half lists nothing");
         assert_eq!(on_disk, Some(sub.clone()));
         assert!(
-            !state_dir.path().join("frecency.json").exists(),
-            "the install half saves no visit"
+            s.frecency.take_unsaved().is_none(),
+            "the install half records no visit"
         );
 
         // The comparison is worth something only if there was much to read.

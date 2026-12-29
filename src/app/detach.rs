@@ -687,6 +687,7 @@ impl App {
         } else {
             Point::DetachReleased
         };
+        self.finish_visits();
         self.flush_boards();
         let leaving = if *in_place {
             self.flush_events();
@@ -728,6 +729,7 @@ impl App {
     /// whose spyc runs is restored as a copy. `saved` is the handover's
     /// fault point just after it (`handover_fault`).
     pub(super) fn save_released(&mut self, saved: Point) -> std::io::Result<SavedReleased> {
+        self.finish_visits();
         let _step = crate::handover_fault::step();
         let mut manifest = self.build_manifest();
         manifest.pid = None;

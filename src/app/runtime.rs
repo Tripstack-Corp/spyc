@@ -332,6 +332,8 @@ pub(super) struct Runtime {
     pub(super) autosave: super::session::Autosave,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
+    /// The list of visited folders, on its way to the disk.
+    pub(super) visits: super::navigate::VisitWrites,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
     /// asked for it. `Some` only between `open_pane_scroll_pager` arming the
     /// settle and `settle_pane_scroll` taking the shot, so idle stays 0 dps.
@@ -662,6 +664,7 @@ impl Runtime {
             next_sink_id: 0,
             autosave: super::session::Autosave::default(),
             autosaves: Landing::default(),
+            visits: super::navigate::VisitWrites::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
             cooking: super::cooking::Cooking::default(),

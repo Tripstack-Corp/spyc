@@ -233,6 +233,10 @@ pub enum Wake {
     /// Payloadless, same shape as `JumpDefault`; `apply_autosaves` drains it
     /// in the pre-recv scan.
     Autosave,
+    /// The list of visited folders was written (`App::settle_visits`), or
+    /// couldn't be, and landed on `runtime.visits`. Payloadless, same shape as
+    /// `JumpDefault`; `settle_visits` drains it in the pre-recv scan.
+    Visits,
     /// A `-r` picker session's jars answered (`App::judge_sessions`), and
     /// what they said landed on `runtime.sessions_judged`. Payloadless, same
     /// shape as `JumpDefault`; `apply_sessions_judged` drains it in the
