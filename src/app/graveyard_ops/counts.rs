@@ -63,6 +63,11 @@ impl Counts {
         Begun::Counts
     }
 
+    /// How many are out.
+    pub(super) const fn out(&self) -> usize {
+        self.0.len()
+    }
+
     /// The count begun for the `ask`th question has landed: the question
     /// that is told what it found.
     pub(super) fn landed(&mut self, ask: u64) -> u64 {

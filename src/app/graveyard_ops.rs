@@ -39,6 +39,14 @@ pub(super) struct GraveyardWork {
     counts: Counts,
 }
 
+impl GraveyardWork {
+    /// Whether a worker changes files or the graveyard: every one does but
+    /// those that count for a question.
+    pub(super) fn changes_files(&self) -> bool {
+        self.results.awaited() > self.counts.out()
+    }
+}
+
 /// A graveyard mutation to run off-thread, or the count its question names. The cheap parts (picking the latest
 /// entry to restore, cloning the in-memory entry list) happen on the main
 /// thread at kick time; only the tar+zstd / trash IO — proportional to the tree

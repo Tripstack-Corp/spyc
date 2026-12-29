@@ -21,6 +21,7 @@ use crossterm::event::{Event, KeyCode};
 use crate::Tui;
 use crate::app::file_ops::FileOp;
 use crate::app::file_ops::PagerDest;
+use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::navigate::FarFile;
 use crate::app::route::{InputKind, InputSink, route_input};
 use crate::app::scheduler::Deadline;
@@ -39,6 +40,14 @@ const NOTICE_AFTER: Duration = Duration::from_millis(50);
 const fn runs_a_program(effect: &Effect) -> bool {
     matches!(effect, Effect::ForegroundExec { .. })
 }
+
+/// Whether `effect` has the graveyard's worker remove files or bring some back.
+const fn changes_files(effect: &Effect) -> bool {
+    matches!(effect, Effect::Graveyard(op) if !matches!(op, GraveyardOp::Count { .. }))
+}
+
+/// What the prompt row says as the keys after such an effect wait for it.
+const WAIT_FOR_FILES: &str = "working on files: what you typed next waits for that (Esc drops it)";
 
 /// The folder an [`Effect::ChangeDir`] asks for; `None` for any other.
 fn folder_wanted(effect: Effect) -> Option<Want> {
@@ -424,6 +433,7 @@ impl App {
                 events: typed,
                 to_pager,
                 after_a_chord: false,
+                after_a_removal: false,
             });
         }
         then
@@ -659,12 +669,21 @@ impl App {
     /// each key after a frame that nobody sees: `PageDown` moves by the pages,
     /// and a pager by the height, that a frame settles. A chord under way ends
     /// first, since a held key would end it instead.
+    ///
+    /// A key that removes files, or brings them back, holds those after it
+    /// until that is done, as they are for the rows it leaves.
     pub(in crate::app) fn settle_typed_ahead(
         &mut self,
         ctx: &mut RunCtx,
         terminal: &mut Tui,
         fg: &ForegroundExec,
     ) {
+        let ahead = self.state.folders.typed_ahead.as_ref();
+        if ahead.is_some_and(|ahead| ahead.after_a_removal)
+            && self.runtime.graveyard.changes_files()
+        {
+            return;
+        }
         if self.state.resolver.is_pending() {
             if let Some(ahead) = self.state.folders.typed_ahead.as_mut() {
                 ahead.after_a_chord = true;
@@ -718,6 +737,7 @@ impl App {
                 }
             };
             let ends_here = effects.iter().any(runs_a_program);
+            let removes = effects.iter().any(changes_files);
             self.run_effects(effects, terminal, fg);
             // As `take_input` ends a key.
             if std::mem::take(&mut self.view.input_went_to_pager) {
@@ -730,6 +750,19 @@ impl App {
                 break;
             }
             self.snapshot_pane_routing();
+            if removes && self.runtime.graveyard.changes_files() && events.len() > 0 {
+                self.state.flash_info(WAIT_FOR_FILES);
+                self.state.folders.typed_ahead = Some(TypedAhead {
+                    project: ahead.project,
+                    side: ahead.side,
+                    dir: ahead.dir,
+                    events: events.collect(),
+                    to_pager: ahead.to_pager,
+                    after_a_chord: false,
+                    after_a_removal: true,
+                });
+                break;
+            }
         }
         self.worktrees_have_been_typed_at();
         // A question a key raised takes what was typed ahead, as ever.

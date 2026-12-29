@@ -97,6 +97,7 @@ impl App {
             events: typed,
             to_pager: false,
             after_a_chord: false,
+            after_a_removal: false,
         });
     }
 }
