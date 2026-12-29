@@ -5,10 +5,11 @@
 //! what the next one meets.
 //!
 //! A move to another disk removes its source only once every file of it is found in
-//! one of its own at the end, and only what is still as it was when it was copied
-//! ([`Sources::remove_moved`]).
+//! one of its own at the end and is on that disk ([`super::flushed`]), and only what is
+//! still as it was when it was copied ([`Sources::remove_as_copied`]).
 
 use super::apart::{self, Apart};
+use super::flushed::{Arrived, ToDisk};
 use super::moved::Closes;
 use super::named::Named as _;
 use super::one_name::{Empty, Listed, Skipped, Why, is_new_form};
@@ -56,6 +57,8 @@ pub struct Copies {
     pub(super) kept: Vec<PathBuf>,
     /// The folders that a move is to close at its end.
     pub(super) closes: Vec<Closes>,
+    /// What a move copied whole, whose source is still to go.
+    pub(super) arrived: Vec<Arrived>,
     /// The files it may replace; `None` for a copy of spyc's own, which may any.
     pub(super) may: Option<May>,
 }
@@ -69,6 +72,7 @@ impl Copies {
             verb,
             known: OnceCell::new(),
             moved: HashMap::new(),
+            unflushed: 0,
         };
         Self {
             apart,
@@ -80,6 +84,7 @@ impl Copies {
             skipped: Vec::new(),
             kept: Vec::new(),
             closes: Vec::new(),
+            arrived: Vec::new(),
             may: None,
         }
     }
@@ -120,6 +125,8 @@ pub(super) struct Sources {
     known: OnceCell<Known>,
     /// Each file and link that is moved, as it was just before its copy.
     moved: HashMap<PathBuf, Was>,
+    /// The bytes of those since the last flush.
+    pub(super) unflushed: u64,
 }
 
 /// A file's time and length.
@@ -162,6 +169,7 @@ impl Sources {
     pub(super) fn copies_next(&mut self, src: &Path, there: &Metadata) {
         if self.moves() {
             self.moved.insert(src.to_path_buf(), as_it_is(there));
+            self.unflushed += there.len();
         }
     }
 
@@ -261,22 +269,59 @@ impl Known {
 }
 
 impl Sources {
-    /// Remove `src`, copied to `dst` on another disk. All of it stays unless all it
-    /// holds is there, each file in one of its own. What another program changes or
-    /// puts there from then on stays too, with the folders it is in. So does what its disk
-    /// won't remove, which is noted in `skipped`.
+    /// Those of `arrived` that are there whole, each file in one of its own, and on their
+    /// disk, and the first error of the others. All of a source stays unless it is given
+    /// back here.
+    pub(super) fn on_disk(&self, arrived: Vec<Arrived>) -> (Vec<Arrived>, io::Result<()>) {
+        let mut disk = ToDisk::default();
+        let mut done = Ok(());
+        let mut there = Vec::new();
+        for one in arrived {
+            let (src, dst) = (&one.src, &one.dst);
+            let whole = (self.all_there(src, dst, &mut HashSet::new(), &mut disk))
+                .and_then(|()| disk.folder_of(dst).map_err(|e| not_flushed(src, dst, &e)));
+            match whole {
+                Ok(()) => there.push(one),
+                Err(e) => done = done.and(Err(e)),
+            }
+        }
+        if let Some(first) = there.first()
+            && let Err(e) = disk.flush()
+        {
+            done = done.and(Err(not_flushed(&first.src, &first.dst, &e)));
+            there.clear();
+        }
+        if !there.is_empty() {
+            apart::reached("move.arrived");
+        }
+        (there, done)
+    }
+
+    /// Remove `src`, copied to `dst` on another disk, once it is on that one.
+    #[cfg(any(not(target_os = "macos"), test))]
     pub(super) fn remove_moved(
         &self,
         src: &Path,
         dst: &Path,
         skipped: &mut Vec<Skipped>,
     ) -> io::Result<()> {
-        self.all_there(src, dst, &mut HashSet::new())?;
-        apart::reached("move.arrived");
+        let one = Arrived {
+            src: src.to_path_buf(),
+            dst: dst.to_path_buf(),
+            closes: Vec::new(),
+        };
+        self.on_disk(vec![one]).1?;
         self.remove_as_copied(src, dst, skipped)
     }
 
-    fn all_there(&self, src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
+    /// An error unless all of `src` is at `dst`, which is handed to its `disk`.
+    fn all_there(
+        &self,
+        src: &Path,
+        dst: &Path,
+        files: &mut HashSet<Id>,
+        disk: &mut ToDisk,
+    ) -> io::Result<()> {
         let from = fs::symlink_metadata(src).at(src)?;
         if !from.is_dir() {
             self.unchanged(src, dst, &from)?;
@@ -291,13 +336,21 @@ impl Sources {
             if from.is_dir() {
                 for entry in fs::read_dir(src).at(src)? {
                     let entry = entry.at(src)?;
-                    self.all_there(&entry.path(), &dst.join(entry.file_name()), files)?;
+                    self.all_there(&entry.path(), &dst.join(entry.file_name()), files, disk)?;
                 }
-                to.is_dir() && id(&to) != id(&from)
+                let there = to.is_dir() && id(&to) != id(&from);
+                if there {
+                    disk.folder(dst).map_err(|e| not_flushed(src, dst, &e))?;
+                }
+                there
             } else {
                 // Empty ones lose nothing, and macOS gives all on a FAT disk one number.
                 let its_own = from.len() == 0 || id(&to) != id(&from) && files.insert(id(&to));
-                to.is_file() && to.len() == from.len() && its_own
+                let there = to.is_file() && to.len() == from.len() && its_own;
+                if there {
+                    (disk.file(dst, &to)).map_err(|e| not_flushed(src, dst, &e))?;
+                }
+                there
             }
         };
         if there {
@@ -314,8 +367,10 @@ impl Sources {
         Err(kept(src, dst, "it changed or came since the copy"))
     }
 
-    /// Remove what of `src` is as it was copied. What has gone already is no error.
-    fn remove_as_copied(
+    /// Remove what of `src` is as it was copied. What another program changes or puts there
+    /// from then on stays, with the folders it is in. So does what its disk won't remove,
+    /// which is noted in `skipped`. What has gone already is no error.
+    pub(super) fn remove_as_copied(
         &self,
         src: &Path,
         dst: &Path,
@@ -362,6 +417,10 @@ fn removed(done: io::Result<()>, src: &Path, skipped: &mut Vec<Skipped>) -> io::
         skipped.push(Skipped { at, because });
     }
     Ok(())
+}
+
+fn not_flushed(src: &Path, dst: &Path, e: &io::Error) -> io::Error {
+    kept(src, dst, &format!("it can't be flushed to its disk: {e}"))
 }
 
 fn kept(src: &Path, dst: &Path, why: &str) -> io::Error {

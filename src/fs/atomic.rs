@@ -108,6 +108,23 @@ pub fn sync_dir(dir: &impl std::os::fd::AsFd) -> std::io::Result<()> {
     Ok(())
 }
 
+/// All that was written to the disk `on_it` is on, on it before this returns. On Linux that
+/// is all that waits for it, whoever wrote it. Elsewhere it is what [`flush_file`] and
+/// [`sync_dir`] have given it, kept through a power cut.
+pub fn sync_disk(on_it: &std::fs::File) -> std::io::Result<()> {
+    unless_failing()?;
+    #[cfg(target_os = "linux")]
+    let synced = rustix::fs::syncfs(on_it).map_err(std::io::Error::from);
+    #[cfg(not(target_os = "linux"))]
+    let synced = match on_it.sync_all() {
+        Err(e) if has_no_sync(&e) => rustix::fs::fsync(on_it).map_err(std::io::Error::from),
+        synced => synced,
+    };
+    where_there_is_one(synced)?;
+    did(Step::DiskSynced);
+    Ok(())
+}
+
 /// `synced`, a sync the filesystem doesn't have counting as done.
 fn where_there_is_one(synced: std::io::Result<()>) -> std::io::Result<()> {
     match synced {
@@ -139,6 +156,7 @@ pub enum Step {
     FileSynced,
     Renamed,
     DirSynced,
+    DiskSynced,
 }
 
 #[cfg(test)]

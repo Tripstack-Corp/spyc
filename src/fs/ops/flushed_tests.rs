@@ -82,5 +82,44 @@ fn a_flush_that_fails_keeps_the_source_and_says_so() {
             assert_eq!(names(&two.at("from/d/sub")), ["e"], "{name}, {n}");
         }
     }
-    assert!(failed >= 2, "a flush for the file and one for the folder: {failed}");
+    assert!(
+        failed >= 2,
+        "a flush for the file and one for the folder: {failed}"
+    );
+}
+
+/// Two that are copied one after the other, `a` and `d`, for one removal.
+fn both_copied(two: &Two) -> Copies {
+    let (a, d) = (two.at("from/a"), two.at("from/d"));
+    let mut copies = Copies::of(&[&a, &d], Apart::default(), "move");
+    copy_to_move(&a, &two.at("to/a"), &mut copies).unwrap();
+    copy_to_move(&d, &two.at("to/d"), &mut copies).unwrap();
+    assert_eq!(names(&two.at("from")), ["a", "b", "d"], "none goes yet");
+    copies
+}
+
+#[test]
+fn a_disk_is_flushed_once_for_all_that_is_moved_to_it() {
+    let two = Two::new();
+    let mut copies = both_copied(&two);
+    let steps = steps_of(|| copies.finish_moves().unwrap());
+    let whole = steps.iter().filter(|step| **step == Step::DiskSynced);
+    assert_eq!(whole.count(), 1, "{steps:?}");
+    assert_eq!(
+        steps.last(),
+        Some(&Step::DiskSynced),
+        "it keeps all before it"
+    );
+    assert_eq!(names(&two.at("from")), ["b"]);
+}
+
+/// One that changed since its copy stays, and the other goes.
+#[test]
+fn one_that_stays_keeps_no_other() {
+    let two = Two::new();
+    let mut copies = both_copied(&two);
+    fs::write(two.at("from/a"), "changed since").unwrap();
+    let why = copies.finish_moves().unwrap_err().to_string();
+    assert!(why.contains("from/a' is kept"), "{why}");
+    assert_eq!(names(&two.at("from")), ["a", "b"]);
 }

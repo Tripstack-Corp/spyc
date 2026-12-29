@@ -14,6 +14,7 @@
 mod again;
 mod apart;
 mod arrive;
+mod flushed;
 mod in_the_way;
 mod kept;
 mod moved;
@@ -492,7 +493,8 @@ pub fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
 #[cfg(test)]
 pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
     let mut copies = Copies::of(&[src], Apart::default(), "move");
-    move_tree_by(src, dst, &mut copies)?;
+    let moved = move_tree_by(src, dst, &mut copies);
+    moved.and(copies.finish_moves())?;
     copies.whole()
 }
 
@@ -506,7 +508,7 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     reject_self_or_nested(src, dst, "move")?;
     copies.brings(src, dst, |copies| match rename_to(src, dst, copies) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => move_by_copying(src, dst, copies),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_to_move(src, dst, copies),
         Err(e) => Err(named::moving(e, src, dst)),
     })
 }
@@ -529,9 +531,16 @@ fn rename_to(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
         .map(drop)
 }
 
-/// Move `src` to `dst` on another disk. What can't be copied, or was skipped, keeps all of
-/// it: the second is no error.
+/// [`copy_to_move`], and the source goes.
+#[cfg(test)]
 fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    copy_to_move(src, dst, copies)?;
+    copies.finish_moves()
+}
+
+/// Copy `src` to `dst` on another disk, for [`Copies::finish_moves`] to remove it. What
+/// can't be copied, or was skipped, keeps all of it: the second is no error.
+fn copy_to_move(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     copies.closes.clear();
     let skipped = copies.skipped.len();
     copy_tree_by(src, dst, copies)?;
@@ -543,12 +552,7 @@ fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()
         copies.kept.push(src.to_path_buf());
         return Ok(());
     }
-    (copies.sources).remove_moved(src, dst, &mut copies.skipped)?;
-    // One that stays is copied again by the next move, into the same folders.
-    if copies.skipped.len() == skipped {
-        copies.close();
-    }
-    Ok(())
+    copies.has_arrived(src, dst)
 }
 
 /// Refuse a copy/move whose destination is the same file as the source,
@@ -680,7 +684,13 @@ pub fn move_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) ->
     {
         return copies.brings(src, dest, |_| take_new_form(src, dest));
     }
-    dispatch_selection(sources, dest, copies, move_tree_by, "move")
+    let moved = dispatch_selection(sources, dest, copies, move_tree_by, "move");
+    // Those copied before one that failed are moved all the same.
+    let gone = copies.finish_moves();
+    match (moved, gone) {
+        (Err(e), Err(also)) => Err(io::Error::new(e.kind(), format!("{e}; {also}"))),
+        (moved, gone) => moved.and(gone),
+    }
 }
 
 /// Give `src` the new form `dst` of its name in one step, as it has no other name. An
