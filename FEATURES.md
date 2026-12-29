@@ -62,9 +62,10 @@ that key three times, and `:hints` lists those keys. The popup comes after 300 m
 ## Browsing files
 
 `Enter` opens a directory, a file or a picture. `=` shows only the names that match. Pick files
-with `t`, then copy, move or remove them with `c`, `M` and `R`. What you remove goes to the
-graveyard, and `:graveyard` or `:undo` brings it back. `yy` copies files into the inventory, which
-keeps them until you put them down in another directory with `p`.
+with `t`, then copy, move or remove them with `c`, `M` and `R`. A copy or a move asks
+once before it replaces files. What you remove goes to the graveyard, and `:graveyard` or `:undo`
+brings it back. `yy` copies files into the inventory, which keeps them until you put them down in
+another directory with `p`.
 
 - **A second column:** `^s |` shows a file beside the list, and `^s n` opens a second file list
   there. Close that list with `^s x` before you show a file again.
@@ -88,7 +89,8 @@ by printing an escape sequence, [OSC 7501](docs/features/pane.md#activity-dots).
 - `^a u` puts letters on the URLs, paths and SHAs on the screen, to copy or open them.
 - `^a z` gives the pane the whole screen, and `^z` suspends the tab's program.
 - `^a F` forks a Claude or Codex conversation into a new tab.
-- `:tab @host` runs a program on another machine, over SSH.
+- `:tab @host` runs a program on another machine, over SSH. There, `gf` shows a file of that
+  machine in the pager, to read only.
 
 Programs run on if spyc crashes or you detach, since each has a small process of its own, called
 a jar. `spyc --jars` lists them.
@@ -151,11 +153,12 @@ See [Archives](docs/features/archives.md).
 
 You can have several projects open, each with its own columns and tabs. `Space n` opens one,
 `Space x` closes it, and `Space j` lists them and those you closed. `Space b` lists every
-project's agents. From the pane, press `^a` before `Space`.
+project's agents, with why each needs you and what it last posted. From the pane,
+press `^a` before `Space`.
 
 spyc saves your session as you go. Quit with `Q` twice, and `spyc -r` later brings back the
 projects, tabs and conversations. `^d` detaches: spyc runs on without your terminal, and
-`spyc attach` comes back.
+`spyc attach` comes back. `spyc attach -d` takes a session that is open in another terminal.
 
 See [Projects and sessions](docs/features/projects.md).
 

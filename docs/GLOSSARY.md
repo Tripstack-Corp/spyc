@@ -40,6 +40,9 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 - **Harpoon**: a list of up to nine files or directories that you pin in a worktree.
   `Ha` adds one, and `H1` to `H9` jump to them
   ([details](features/browsing.md#harpoon--pinned-working-set)).
+- **Held tab**: a tab that `spyc -r` brings back without starting its program, for example
+  because that might send an agent its prompt again. `^a R` starts it
+  ([details](features/projects.md#tabs-that-were-given-a-prompt)).
 - **Hook**: a command that an agent runs at set moments. spyc's hooks report the
   agent's state, which its activity dot shows.
 - **Inventory**: copies of the files you yank, kept until you put them somewhere
@@ -57,6 +60,8 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 - **MCP**: the Model Context Protocol, the way an agent asks a program for things.
   Agents use it to see and drive spyc
   ([details](features/agents.md)).
+- **Outline**: the list of a Markdown file's headings, beside the text in the pager. `O` shows
+  or hides it ([details](features/pager.md#see-the-outline-beside-the-text)).
 - **Overlay**: a program or view drawn over the file list while the pane stays in
   sight, such as the editor `V` opens.
 - **Pager**: spyc's built-in viewer, for files, diffs and the output of commands.
@@ -70,6 +75,8 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 - **Prompt row**: the line where you type a command or an answer, and where spyc shows
   its messages. Some pages call it the status line.
 - **Put**: move files from the inventory into the current directory, with `p`.
+- **Remote tab**: a tab whose program runs on another machine, over SSH. `:tab @host` opens
+  one ([details](features/pane.md#tabs-on-a-remote-host)).
 - **Scope**: the files an agent says it is about to edit or merge. Other agents can
   see it, and wait while it merges. spyc itself stops nobody
   ([details](features/agents.md)).

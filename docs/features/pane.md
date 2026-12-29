@@ -605,7 +605,9 @@ spyc knows shows at once, and the rest follows. If a jar doesn't answer, the res
 ### Restart a tab
 
 **`^a R`** starts the tab's command again in the same directory. The tab keeps its
-number and the name you gave it. While the program still runs, spyc asks first.
+number and the name you gave it. While the program still runs, spyc asks first. It also asks
+before it starts a tab that a restore left unstarted, if that may send an agent [its prompt
+again](projects.md#tabs-that-were-given-a-prompt).
 
 What the terminal showed before is gone, but an agent goes back to its conversation, the
 one that `spyc -r` would resume. **So after you update Claude or another agent, press
@@ -1122,8 +1124,9 @@ it has to. A startup tab does the same with `host` ([details](../config/remote.m
 The divider shows `buildbox:~`: the host, then the directory the program started in.
 
 The program runs in a jar on the host, so it runs on when the connection or spyc ends.
-Its environment is the host's. spyc adds only a terminal type, `xterm-256color` with
-true colour.
+Its environment is the host's. spyc adds a terminal type, `xterm-256color` with true
+colour. Where it can give the tab [its tools](#spycs-tools-for-an-agent-on-a-host), it also adds
+`SPYC_MCP_SOCK` and `SPYC_PANE_ID`, by which an agent there finds them.
 
 Some things don't work for a remote tab:
 

@@ -430,7 +430,7 @@ fn styled_content(
     row_bg: Option<Color>,
     word: Option<(&[Range<usize>], Color)>,
 ) -> Vec<Span<'static>> {
-    let mut spans: Vec<Span<'static>> = content
+    let spans: Vec<Span<'static>> = content
         .into_iter()
         .map(|mut sp| {
             sp.style = apply_bg(sp.style, row_bg);
@@ -438,46 +438,67 @@ fn styled_content(
         })
         .collect();
     if let Some((ranges, bg)) = word {
-        // Ranges are disjoint and ascending, and each overlay preserves total
-        // byte length, so they compose without disturbing each other's offsets.
-        for range in ranges {
-            spans = overlay_range_bg(spans, range, bg);
-        }
+        overlay_ranges_bg(spans, ranges, bg)
+    } else {
+        spans
     }
-    spans
 }
 
-/// Overlay background `bg` on the byte sub-`range` of a styled span run,
-/// splitting spans at the range boundaries. `range` must be on char
-/// boundaries (it comes from [`intraline`], whose tokens split on chars).
-fn overlay_range_bg(
+#[cfg(test)]
+thread_local! {
+    /// Spans and ranges [`overlay_ranges_bg`] has looked at on this thread.
+    static OVERLAY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one span or range looked at, for a test.
+#[cfg(test)]
+fn count_visit() {
+    OVERLAY_VISITS.with(|n| n.set(n.get() + 1));
+}
+
+/// Only a test counts visits.
+#[cfg(not(test))]
+const fn count_visit() {}
+
+/// Overlay background `bg` on the byte sub-`ranges` of a styled span run,
+/// splitting spans at the range boundaries, in one pass over both. `ranges`
+/// must be disjoint, ascending and on char boundaries (they come from
+/// [`intraline`], whose tokens split on chars).
+fn overlay_ranges_bg(
     spans: Vec<Span<'static>>,
-    range: &Range<usize>,
+    ranges: &[Range<usize>],
     bg: Color,
 ) -> Vec<Span<'static>> {
-    if range.is_empty() {
-        return spans;
-    }
-    let mut out = Vec::with_capacity(spans.len());
-    let mut pos = 0usize;
-    for sp in spans {
-        let Span { content, style } = sp;
-        let text = content.into_owned();
-        let (start, end) = (pos, pos + text.len());
-        pos = end;
-        let lo = range.start.max(start);
-        let hi = range.end.min(end);
-        if lo >= hi {
-            out.push(Span::styled(text, style));
-            continue;
+    let mut out = Vec::with_capacity(spans.len() + ranges.len() * 2);
+    let looked_at = ranges.iter().inspect(|_| count_visit());
+    let mut ranges = looked_at.filter(|r| !r.is_empty()).peekable();
+    let mut end = 0usize;
+    for Span { content, style } in spans {
+        count_visit();
+        let start = end;
+        end += content.len();
+        let mut piece = |from: usize, to: usize, style: Style| {
+            if from < to {
+                let text = content[from - start..to - start].to_string();
+                out.push(Span::styled(text, style));
+            }
+        };
+        // Where the span's next piece begins.
+        let mut at = start;
+        while let Some(range) = ranges.peek().filter(|r| r.start < end) {
+            let (lo, hi) = (range.start.max(at), range.end.min(end));
+            piece(at, lo, style);
+            piece(lo, hi, style.bg(bg));
+            at = hi;
+            if range.end > end {
+                break;
+            }
+            ranges.next();
         }
-        let (rl, rh) = (lo - start, hi - start);
-        if rl > 0 {
-            out.push(Span::styled(text[..rl].to_string(), style));
-        }
-        out.push(Span::styled(text[rl..rh].to_string(), style.bg(bg)));
-        if rh < text.len() {
-            out.push(Span::styled(text[rh..].to_string(), style));
+        if at == start {
+            out.push(Span::styled(content, style));
+        } else {
+            piece(at, end, style);
         }
     }
     out

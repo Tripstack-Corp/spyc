@@ -528,7 +528,9 @@ fn drops_at_random(names: [&'static str; 2], seed: u64) {
                             app.switch_project(tab.project);
                         }
                         tabs(&mut app).switch_to(tab.index);
-                        let line = format!("{n}-{kind}");
+                        // As wide as every other: what is left of a line a drop
+                        // cut can't be read as a whole one.
+                        let line = format!("{n:03}-{kind}");
                         types(&mut app, kind, &line);
                         tab.sent.push(line);
                     }
@@ -560,10 +562,10 @@ fn drops_at_random(names: [&'static str; 2], seed: u64) {
                     tab.sent.len() + 1,
                     lines.len()
                 );
-                let mut once = lines.clone();
-                once.sort_unstable();
-                once.dedup();
-                assert_eq!(once.len(), lines.len(), "a line came twice: {lines:?}");
+                for line in &tab.sent {
+                    let times = lines.iter().filter(|l| *l == line).count();
+                    assert!(times <= 1, "{line} came {times} times: {lines:?}");
+                }
             }
             eprintln!("{drops} drops; {typed} bytes typed, {came} came, {lost} said lost");
             assert!(came <= typed, "more came than was typed");

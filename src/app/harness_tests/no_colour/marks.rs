@@ -133,6 +133,8 @@ fn list_removal(app: &mut App) -> Vec<Pair> {
     list(app);
     let doomed = app.state.cur().listing.dir.join("ccc.rs");
     app.state.pending_delete_preview = Some(vec![doomed]);
+    let question = Prompt::simple(PromptKind::RemoveConfirm, "remove? ");
+    app.state.mode = Mode::Prompting(question);
     let [b, c, d] = ["bbb", "ccc", "ddd"].map(|name| at(app, name));
     vec![
         (c, d, "a row to be removed and another"),
