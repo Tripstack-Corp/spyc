@@ -473,6 +473,39 @@ fn a_folder_made_a_checkout_loses_the_mark() {
     });
 }
 
+/// A path still to be made may be claimed with a `//` or a `/./` in it: it is the
+/// same file, and a glob on it counts, whichever claim came first.
+#[test]
+fn a_new_files_path_is_the_same_however_it_is_written() {
+    files(|t| {
+        t.agent(0);
+        t.agent(0);
+        let home = t.home(0);
+        let mut wrong = Vec::new();
+        for odd in ["new//deep/y.rs", "new/./deep/y.rs"] {
+            for own in [&[odd][..], &[odd, "new/deep/y.rs"], &["new/deep/y.rs", odd]] {
+                let mut held: Vec<u64> = own.iter().map(|path| claims(t, 0, 0, &[path])).collect();
+                held.push(claims(t, 0, 1, &["new/deep/y*"]));
+                settle(t);
+                std::fs::create_dir(home.join("new")).unwrap();
+                go(t, &home);
+                let rows = list(t);
+                if !rows
+                    .iter()
+                    .any(|row| row.starts_with("# ") && row.ends_with("new/"))
+                {
+                    wrong.push(format!("{own:?}: {rows:?}"));
+                }
+                std::fs::remove_dir(home.join("new")).unwrap();
+                for id in held {
+                    release(t, id);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
 /// Column b closed and opened again on the same folder is looked at again: a
 /// checkout made in it since has no mark, and a link to a claimed file has one.
 #[test]
