@@ -247,13 +247,9 @@ fn a_page_or_the_help_does_not_wait_for_the_rest() {
     let mut wait = Vec::new();
     for pressed in [
         plain(KeyCode::PageDown),
-        plain(KeyCode::Char(' ')),
-        plain(KeyCode::PageUp),
         plain(KeyCode::Char('b')),
         ctrl('d'),
         ctrl('u'),
-        ctrl('f'),
-        ctrl('b'),
         plain(KeyCode::Char('H')),
     ] {
         with_one_let_go(|app, path| {

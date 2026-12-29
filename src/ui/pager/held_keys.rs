@@ -167,19 +167,23 @@ impl PagerView {
         let is_near = match (key.code, modifiers) {
             (KeyCode::Char('d' | 'u' | 'f' | 'b'), KeyModifiers::CONTROL) => true,
             (_, m) if !m.is_empty() => false,
-            (KeyCode::Char('j' | 'k' | 'g' | 'V' | ' ' | 'b'), _)
-            | (KeyCode::Down | KeyCode::Up | KeyCode::PageDown | KeyCode::PageUp, _) => true,
+            (
+                KeyCode::Char('j' | 'k' | 'g' | 'V' | ' ' | 'b')
+                | KeyCode::Down
+                | KeyCode::Up
+                | KeyCode::PageDown
+                | KeyCode::PageUp,
+                _,
+            ) => true,
             (KeyCode::Char('y'), _) => self.is_visual() || self.table.is_some(),
             _ => false,
         };
-        let from = match &self.table {
-            Some(table) => table.cell().0,
-            None => {
-                let cursor = self.visual.map(|sel| sel.cursor);
-                let cursor = cursor.or_else(|| self.placement.map(|at| at.row));
-                self.scroll.max(cursor.unwrap_or(0))
-            }
-        };
+        let cursor = self.visual.map(|sel| sel.cursor);
+        let cursor = cursor.or_else(|| self.placement.map(|at| at.row));
+        let from = self.table.as_ref().map_or_else(
+            || self.scroll.max(cursor.unwrap_or(0)),
+            |table| table.cell().0,
+        );
         let two_screens = 2 * usize::from(self.height_or_a_guess());
         is_near && self.line_count() > from + two_screens
     }
