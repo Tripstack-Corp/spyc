@@ -21,6 +21,8 @@ pub(super) struct Entries {
     begun: Vec<u8>,
     /// Its escape came doubled, as in what tmux passes on.
     doubled: bool,
+    /// The terminal is the shell's again.
+    given_back: bool,
 }
 
 /// What a signal's handler is to take off, each number at most 255.
@@ -51,6 +53,19 @@ pub fn left() -> Left {
 }
 
 impl Entries {
+    /// The terminal is the shell's again, with nothing of the program's on it.
+    pub(super) fn give_back(&mut self) {
+        *self = Self {
+            given_back: true,
+            ..Self::default()
+        };
+    }
+
+    /// Whether it is, so that nothing more is shown.
+    pub(super) const fn given_back(&self) -> bool {
+        self.given_back
+    }
+
     /// `bytes` of the program's output are shown.
     pub(super) fn shown(&mut self, bytes: &[u8]) {
         for &byte in bytes {
