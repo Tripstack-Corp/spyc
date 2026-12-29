@@ -4,7 +4,8 @@
 //! first: `spyc -r` takes back the second, never starts a third, and leaves
 //! none running in a jar with no tab (#2493). A first start a save caught in
 //! flight names a jar and no program: once that program has ended, `spyc -r`
-//! starts the tab.
+//! leaves the tab ended, as any whose command a crash ended (#2788), and `^a R`
+//! starts it.
 
 use super::detach_window::{crash, hold, judged_row, spyc_r_row_in};
 use super::*;
@@ -116,6 +117,32 @@ fn saved_as(world: &World, state: &str, s: &Spyc) {
         },
         || format!("saved {:?}\n{}", saved_tabs(world), s.tail()),
     );
+}
+
+/// Wait until `r`, a `-r` spyc, shows its one tab ended: `n` programs have
+/// started in all, and none runs.
+fn left_ended(world: &World, n: usize, r: &Spyc) {
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "the -r spyc shows the tab ended, refuses it or starts a program",
+        || squeezed(&r.text()).contains("[exitunknown]") || refused() || world.starts().len() > n,
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    assert_eq!(
+        (
+            refused(),
+            world.starts().len(),
+            running_programs(world).len()
+        ),
+        (false, n, 0),
+        "(refused, started, running): {}",
+        r.tail()
+    );
+}
+
+/// `^a R` on the tab in front, which has ended: that asks nothing.
+fn start_ended(s: &Spyc) {
+    s.type_keys(b"\x01R");
 }
 
 /// `^a R` on the tab in front, and its `y`.
@@ -269,8 +296,9 @@ fn the_third_comes_back(world: &World, name: &str) {
 }
 
 /// A crash before the save after a `^a R`, the jar and its program gone since,
-/// as a power cut leaves them. `spyc -r` starts the tab again and crashes
-/// before its save too: the save on disk still names the first program.
+/// as a power cut leaves them. `spyc -r` leaves the tab ended, `^a R` starts it
+/// there, and that spyc crashes before its save too: the save on disk still
+/// names the first program.
 #[test]
 fn a_crash_of_the_restore_that_started_a_restarted_tab_starts_no_second_program() {
     let _turn = Turn::take();
@@ -300,8 +328,13 @@ fn a_crash_of_the_restore_that_started_a_restarted_tab_starts_no_second_program(
         || !alive(jar) && !alive(second),
         String::new,
     );
-    let mut r = restored_pausing(&world, &name, "autosave");
-    let held = hold(&go, "the -r spyc stands before its save");
+    // Its loop goes on, for the `^a R`.
+    let point = "autosave.writing";
+    let go = fifo(&world, point);
+    let mut r = restored_pausing(&world, &name, point);
+    let held = hold(&go, "the -r spyc's save stands");
+    left_ended(&world, 2, &r);
+    start_ended(&r);
     started(&world, 3, &r);
     assert_eq!(saved_tabs(&world), before, "premise: no save since");
     crash(&mut r);
@@ -347,9 +380,10 @@ fn a_crash_after_a_restart_in_the_spyc_that_took_a_restarted_tab_back_brings_bac
 
 /// #2539: a save made while the tab's first start was still going names no
 /// program. The spyc, the jar and the program all gone since, `spyc -r`
-/// starts the tab: the jar's welcome named the program, which has ended.
+/// leaves the tab ended, and `^a R` starts it: the jar's welcome named the
+/// program, which has ended.
 #[test]
-fn a_tab_a_save_caught_starting_starts_again_once_its_program_has_ended() {
+fn a_tab_a_save_caught_starting_is_left_ended_once_its_program_has_ended() {
     let _turn = Turn::take();
     let world = world_pausing_at("tab.jar-started");
     let go = fifo(&world, "tab.jar-started");
@@ -370,19 +404,7 @@ fn a_tab_a_save_caught_starting_starts_again_once_its_program_has_ended() {
         || !alive(jar) && !alive(program),
         String::new,
     );
-    let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
-    eventually(
-        "the -r spyc starts the tab, or refuses to",
-        || world.starts().len() > 1 || refused(),
-        || r.tail(),
-    );
-    assert!(
-        !refused() && world.starts().len() == 2,
-        "the tab wasn't started, though its program has ended: {}",
-        r.tail()
-    );
-    no_check_fired(&world, "after the -r");
+    comes_back_ended(&world, &session_name(&world), 1);
 }
 
 /// #2563: a save made between a restart's mark and its jar, then a crash:
@@ -527,7 +549,21 @@ fn comes_back_running(world: &World) {
 /// `spyc -r` of session `name` has the tab running, one copy of it, its
 /// program the `nth` started.
 fn comes_back_as_the_start(world: &World, name: &str, nth: usize) {
+    runs_as_the_start(world, &restored_as(world, name), nth);
+}
+
+/// `spyc -r` of session `name` leaves the tab ended, `n` programs having
+/// started and none running. It isn't refused: `^a R` starts it, one copy.
+fn comes_back_ended(world: &World, name: &str, n: usize) {
     let r = restored_as(world, name);
+    left_ended(world, n, &r);
+    start_ended(&r);
+    runs_as_the_start(world, &r, n + 1);
+}
+
+/// The `-r` spyc `r` has the tab running, one copy of it, its program the
+/// `nth` started.
+fn runs_as_the_start(world: &World, r: &Spyc, nth: usize) {
     let refused = || squeezed(&r.text()).contains("can'tberestarted");
     let runs = || {
         world.jars().iter().any(|s| {
@@ -550,7 +586,7 @@ fn comes_back_as_the_start(world: &World, name: &str, nth: usize) {
         "(refused, started, running): {}",
         r.tail()
     );
-    no_jar_left_over(world, &r);
+    no_jar_left_over(world, r);
     no_check_fired(world, "after the -r");
 }
 
@@ -696,7 +732,7 @@ fn a_crash_in_a_restart_whose_jar_gives_up_waiting_starts_the_tab_again() {
 /// A crash in a `^a R` leaves a mark that names its jar and no program. The
 /// `-r` spyc that takes that jar back, and so runs the program, names it there,
 /// and crashes before its save. The jar and the program gone since, the next
-/// `spyc -r` knows what to look for, and starts the tab.
+/// `spyc -r` knows what to look for, and leaves the tab ended, not refused.
 #[test]
 fn a_crash_of_the_spyc_that_took_a_restarts_jar_back_leaves_its_program_named() {
     let _turn = Turn::take();
@@ -722,7 +758,7 @@ fn a_crash_of_the_spyc_that_took_a_restarts_jar_back_leaves_its_program_named() 
     drop(held);
     kill_now(marked_jar(&left));
     kill_now(world.starts()[1].0);
-    comes_back_as_the_start(&world, &name, 3);
+    comes_back_ended(&world, &name, 2);
 }
 
 /// `^a R`, the spyc ended at `start.asked` in it, the second start it makes:
@@ -873,12 +909,13 @@ fn jar_of_program(world: &World, program: i32) -> i32 {
     found.expect("found above")
 }
 
-/// A session whose program and jar have ended is restored, and that spyc and
-/// the new jar are killed as spyc stands at `point`, before a save names what
-/// it started; the program ignores the hangup. The session still names the
-/// program that ended, and the next `spyc -r` starts none beside the new one.
-/// Once that has ended too, the tab starts. With `log_stays`, that next spyc is
-/// killed with its event log still under the name it drew.
+/// A session whose program and jar have ended is restored, its tab left ended.
+/// `^a R` starts that, and spyc and the new jar are killed as spyc stands at
+/// `point`, before a save names what it started; the program ignores the hangup.
+/// The session still names the program that ended, and the next `spyc -r` starts
+/// none beside the new one. Once that has ended too, the tab is left ended, and
+/// `^a R` starts it. With `log_stays`, that next spyc is killed with its event
+/// log still under the name it drew.
 fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at(point);
@@ -893,13 +930,20 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     crash(&mut a);
     kill_now(jar);
     kill_now(first);
-    let go = fifo(&world, point);
     let mut r = restored_pausing(&world, &name, point);
+    left_ended(&world, 1, &r);
+    // That save made, the next is the start's.
+    saved_as(&world, "ended", &r);
+    let named = || saved_tabs(&world)[0]["jar_program"]["pid"].clone();
+    assert_eq!(named(), first, "{}", r.tail());
+    let go = fifo(&world, point);
+    start_ended(&r);
     let held = hold(&go, "the restoring spyc stands before its save");
     started(&world, 2, &r);
     let second = world.starts()[1].0;
     let jar = jar_of_program(&world, second);
     marked_as_running(&world, second, &r);
+    assert_eq!(named(), first, "premise: no save names the second");
     crash(&mut r);
     drop(held);
     kill_now(jar);
@@ -922,7 +966,10 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     let (r, _, number) = spyc_r_row_in(&world, &name, "hr2");
     assert!(!r.text().contains("[2]"), "listed twice: {}", r.tail());
     r.type_keys(&[number]);
+    left_ended(&world, 2, &r);
+    start_ended(&r);
     started(&world, 3, &r);
+    assert_eq!(world.starts().len(), 3, "{}", r.tail());
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 

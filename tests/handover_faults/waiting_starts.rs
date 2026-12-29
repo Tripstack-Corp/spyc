@@ -332,11 +332,11 @@ fn a_tab_restarted_since_its_save_and_kept_isnt_started_by_a_later_restore() {
     restarted_and_part_restored(true);
 }
 
-/// `spyc -r` starts a tab whose program has ended, a project's directory away,
-/// and the program runs before the rest of the session is saved again: the
-/// record loses the tab all the same, and a later restore starts none.
+/// `spyc -r`, a project's directory away, leaves a tab ended whose program has,
+/// before the rest of the session is saved again and after. `^a R` starts it
+/// there: the record has lost the tab, and a later restore starts none.
 #[test]
-fn a_tab_a_part_restore_starts_at_once_isnt_started_by_a_later_restore() {
+fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() {
     let _turn = Turn::take();
     let world = world_pausing_at("none-such");
     let mut a = one_tab(&world);
@@ -366,10 +366,13 @@ fn a_tab_a_part_restore_starts_at_once_isnt_started_by_a_later_restore() {
     let (_, number) = judged_row(&k, &name);
     k.type_keys(&[number]);
     let held = hold(&go, "the restore stands, its own session saved");
-    started(&world, 2, &k);
-    marked_as_running(&world, world.starts()[1].0, &k);
+    assert_eq!(world.starts().len(), 1, "the restore ran it again");
     drop(held);
     std::fs::remove_file(&go).unwrap();
+    left_ended(&world, 1, &k);
+    start_ended(&k);
+    started(&world, 2, &k);
+    marked_as_running(&world, world.starts()[1].0, &k);
     std::thread::sleep(Duration::from_secs(4));
     shown(&world, &name, "restored but for the project away");
     starts_no_more(&world, &name, (2, 1), &mut k);

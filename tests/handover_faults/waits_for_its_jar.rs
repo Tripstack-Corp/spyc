@@ -83,7 +83,7 @@ fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
     shows("detach:stoppedwaiting", || squeezed(&r.text()));
     r.type_keys(b"\x01R");
     shows(LEFT_TO_IT, || squeezed(&r.text()));
-    saved_as(&world, "starting", &r);
+    saved_as(&world, "starting_told", &r);
     crash(&mut r);
 
     let (r, _, number) = spyc_r_row_in(&world, &name, "hr2");

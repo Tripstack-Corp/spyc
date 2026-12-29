@@ -1,6 +1,7 @@
 //! #1882: two `spyc -r` restores of one saved session at once. The spyc
 //! that saved it, without jars, has gone, so a restore takes the session as its own: the
-//! file adopted, each tab's program started again. Only one may. The first
+//! file adopted, each tab left ended as its program had (#2788), for
+//! `:start-held` to start again. Only one may. The first
 //! restore is held with the session read, before it acts on it
 //! (`restore.read`), while the second restores the session whole; let go,
 //! the first restores a copy, which starts no tab's own program (#1997), and
@@ -10,6 +11,7 @@ use super::dead_owner::restore_noted;
 use super::detach_window::{
     crash, hold, ownerless, picker_status, signal, spyc_r_picks, spyc_r_row_in,
 };
+use super::ended_tab::to_files;
 use super::saved_since::{self, codex_home_saved, starts_of, tabs_saved_by};
 use super::*;
 
@@ -114,7 +116,7 @@ pub fn spyc_r_held(world: &World) -> (Spyc, PathBuf) {
 }
 
 /// A session whose spyc has gone, picked in two `-r` spycs: X stands with
-/// it read while Y restores it, starting its programs and taking its file.
+/// it read while Y restores it, taking its file, and starts its programs.
 /// Let go, X restores only a copy: the session's file stays Y's, no program
 /// of the session starts again, and X says Y's spyc took it.
 #[test]
@@ -146,11 +148,17 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
     let gate = hold(&fifo, "the first restore stands with the session read");
     let (y, _, picked) = spyc_r_row_in(&world, name, "hy");
     spyc_r_picks(&world, &y, picked);
+    let ended = || {
+        let tabs = tabs_saved_by(&world, &y);
+        (tabs.iter().filter(|t| t["program_state"] == "ended")).count()
+    };
     eventually(
-        "the second restore starts the session's programs",
-        || world.starts().len() >= 2 * TABS,
-        || y.tail(),
+        "the second restore leaves the session's tabs ended",
+        || ended() == TABS,
+        || format!("{:?}; {}", tabs_saved_by(&world, &y), y.tail()),
     );
+    assert_eq!(world.starts().len(), TABS, "{}", y.tail());
+    start_held(&world, &y, TABS);
     drop(gate);
     eventually(
         "the first restore lands, its session saved",
@@ -197,6 +205,28 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
         },
         || x.tail(),
     );
+}
+
+/// `:start-held` in `s`, whose project in view has `n` tabs left ended, and
+/// its `y`: each has started once.
+pub fn start_held(world: &World, s: &Spyc, n: usize) {
+    let before = world.starts().len();
+    to_files(&s.seen, |keys| s.type_keys(keys));
+    let at = s.text().len();
+    s.type_keys(b":start-held\r");
+    let asks = format!("Start{n}heldtab");
+    eventually(
+        "spyc asks whether to start the tabs left ended",
+        || squeezed(s.text().get(at..).unwrap_or_default()).contains(&asks),
+        || s.tail(),
+    );
+    s.type_keys(b"y");
+    eventually(
+        "each tab left ended starts",
+        || world.starts().len() >= before + n,
+        || s.tail(),
+    );
+    assert_eq!(world.starts().len(), before + n, "{}", s.tail());
 }
 
 /// A session's spyc is killed while a copy of the session runs, the copy's
