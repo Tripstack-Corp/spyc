@@ -346,7 +346,6 @@ fn a_file_that_isnt_this_boards_is_left_alone() {
 fn what_this_spyc_doesnt_know_is_passed_over_and_kept() {
     let place = Place::new();
     let mut with_body = line(3, NOW);
-    with_body["body"] = json!("# Report\n\nall of it");
     with_body["later"] = json!({"a": [1, 2]});
     let mut answer = line(4, NOW);
     answer["answers"] = json!(3);
@@ -399,7 +398,7 @@ fn a_line_that_is_no_post_is_passed_over() {
 fn what_a_file_says_is_cleaned() {
     let place = Place::new();
     let mut bad = line(1, NOW);
-    for name in ["title", "agent", "place", "branch"] {
+    for name in ["title", "agent", "place", "branch", "body"] {
         bad[name] = json!("a\u{1b}[2J\u{202e}b");
     }
     place.holds(1, &[bad]);
@@ -409,10 +408,141 @@ fn what_a_file_says_is_cleaned() {
     let [Said::Post(post)] = &said[..] else {
         panic!("{said:?}");
     };
-    for text in [&post.text, &post.agent, &post.place, &post.branch] {
+    for text in [
+        &post.text,
+        &post.agent,
+        &post.place,
+        &post.branch,
+        &post.body,
+    ] {
         assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
         assert!(text.contains('b'), "{text:?}");
     }
+}
+
+/// A body from another hand is cut at the bound a post's has, in the middle of
+/// no character, and one that answers itself or a later post answers nothing.
+#[test]
+fn a_body_or_an_answer_no_spyc_wrote_is_bounded() {
+    let place = Place::new();
+    let mut long = line(1, NOW);
+    long["body"] = json!("\u{202e}\u{6f22}".repeat(100_000));
+    let mut own = line(2, NOW);
+    own["answers"] = json!(2);
+    let mut later = line(3, NOW);
+    later["answers"] = json!(9);
+    place.holds(1, &[long, own, later]);
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    let posts: Vec<&Post> = said
+        .iter()
+        .filter_map(|said| match said {
+            Said::Post(post) => Some(post),
+            Said::Renamed { .. } => None,
+        })
+        .collect();
+    assert_eq!(posts.len(), 3);
+    let long = posts[0].body.len();
+    assert!((65_530..=65_536).contains(&long), "{long}");
+    assert_eq!((posts[1].answers, posts[2].answers), (None, None));
+}
+
+/// Post `text`, an answer to `to`.
+fn answer(board: &mut File, text: &str, to: u64) -> Result<u64, String> {
+    let mut post = Post {
+        answers: Some(to),
+        ..a_post(text)
+    };
+    board.post(&mut post).1.map(|_| post.number)
+}
+
+/// The largest body there is and the post it answers come back as they were
+/// written, with what JSON has to escape.
+#[test]
+fn a_whole_result_comes_back_whole() {
+    let place = Place::new();
+    post(&mut place.board(), "first").unwrap();
+    let body = crate::agent::board_posts::body(&"a\"\\\t\n".repeat(4_000)).unwrap();
+    let mut whole = Post {
+        body,
+        answers: Some(1),
+        ..a_post("whole")
+    };
+    place.board().post(&mut whole).1.unwrap();
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    assert_eq!(said.last(), Some(&Said::Post(whole)));
+    let first = &place.lines()[1];
+    assert!(first.get("body").is_none() && first.get("answers").is_none());
+}
+
+/// An answer goes only to a post that is in the file as it is written: one that
+/// another spyc has just posted, and none that it has just taken off.
+#[test]
+fn an_answer_needs_its_post_to_be_there() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    let why = answer(&mut here, "to nobody", 1).unwrap_err();
+    assert!(why.contains("#1"), "{why}");
+    assert!(!place.path().exists(), "no file for it");
+    post(&mut there, "one").unwrap();
+    assert_eq!(answer(&mut here, "two", 1), Ok(2));
+    assert_eq!(there.take_off(1, NOW).map(|(_, gone)| gone), Ok(2));
+    let why = answer(&mut here, "three", 2).unwrap_err();
+    assert!(why.contains("isn't on"), "{why}");
+    assert_eq!(post(&mut here, "three"), Ok(3), "no number twice");
+}
+
+/// A thread taken off leaves no word of it, in the file or beside it, and says
+/// so in a line of its own. What isn't of it stays to the letter. One that
+/// fails takes nothing off.
+#[test]
+fn a_thread_taken_off_leaves_the_others() {
+    let place = Place::new();
+    let mut later = line(6, NOW);
+    later["later"] = json!([1]);
+    let mut deep = line(4, NOW);
+    deep["answers"] = json!(3);
+    let mut answers = line(3, NOW);
+    answers["answers"] = json!(1);
+    let (go_on, of_two) = (json!({"go_on": 1, "at": NOW}), json!({"go_on": 2}));
+    let kept = [line(2, NOW), of_two, later];
+    let lines = [
+        line(1, NOW),
+        kept[0].clone(),
+        answers,
+        go_on,
+        deep,
+        kept[1].clone(),
+        kept[2].clone(),
+    ];
+    place.holds(1, &lines);
+    let name = place.path().file_name().unwrap().to_owned();
+    let left = place
+        .dir
+        .join(format!(".{}.77.tmp", name.to_str().unwrap()));
+    fs::write(&left, "a secret").unwrap();
+    let mut board = place.board();
+    let was = place.text();
+    let why = disk::with(Fault::NoNewFile, || board.take_off(1, NOW)).unwrap_err();
+    assert!(why.contains("can't be written"), "{why}");
+    assert_eq!(place.text(), was);
+    assert_eq!(board.take_off(9, NOW).map(|(_, gone)| gone), Ok(0));
+    assert_eq!(place.text(), was, "no such thread");
+    let (read, gone) = board.take_off(1, NOW + 5).unwrap();
+    let Read::Whole(said) = read else {
+        panic!("all that is left: {read:?}");
+    };
+    assert_eq!((numbers(&said), gone), (vec![2, 6], 3));
+    let off = json!({"off": 1, "at": NOW + 5});
+    assert_eq!(place.lines()[1..4], kept);
+    assert_eq!(place.lines()[4], off);
+    assert!(!left.exists());
+    assert_eq!(post(&mut board, "next"), Ok(7));
+    assert_eq!(found(&place, NOW), [2, 6, 7]);
+    assert_eq!(place.board().take_off(1, NOW).map(|(_, gone)| gone), Ok(0));
 }
 
 /// A thread goes thirty days after its last post, whole, and not before.

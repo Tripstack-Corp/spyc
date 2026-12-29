@@ -398,6 +398,8 @@ fn asks(pane: &str, text: &str, reply: std::sync::mpsc::Sender<McpResponse>) -> 
             pane_id: pane.to_owned(),
             kind: crate::agent::board_posts::Kind::Progress,
             text: text.to_owned(),
+            body: String::new(),
+            answers: None,
         },
         reply,
         project: None,

@@ -359,11 +359,11 @@ a message naming a process id.
 spyc keeps its state in `$XDG_STATE_HOME/spyc` (else
 `~/.local/state/spyc`): saved sessions, which `spyc -r` starts again, the
 startup-tab approvals, the jars' tokens, histories, logs, the graveyard and
-the projects' boards. A board (`boards/`) holds every line that an agent
-posted with `post_to_board` in the last thirty days, with its time, its tab,
+the projects' boards. A board (`boards/`) holds every line and
+every whole result that an agent posted with `post_to_board` in the last thirty days, with its time, its tab,
 the agent's kind and its branch where spyc knew it. None of this is encrypted,
 and a backup of your home directory holds it too. `:board clear` takes a
-project's posts out of its file, not out of a backup. The logs have no word of
+project's posts out of its file and `x` on `Space b` one thread, not out of a backup. The logs have no word of
 a post, unless you set `SPYC_MCP_DEBUG=1`: `mcp.log` then has all that an agent
 and spyc say to each other.
 Whatever your umask, every directory spyc makes there is `0700` and every

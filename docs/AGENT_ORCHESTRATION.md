@@ -583,8 +583,8 @@ one count. So a second permission for the same tool ends it, though the agent
 was blocked throughout, and Claude's `Notification` about the first doesn't. No
 clock ends it. It is kept in memory only.
 
-**What agents post (#817).** `post_to_board(text, kind?)` puts a line on the
-board from an agent to the user, and only that way: no agent reads another's,
+**What agents post (#817).** `post_to_board(text, kind?, body?, answers?)` puts
+a line, or a whole result, on the board from an agent to the user, and only that way: no agent reads another's,
 and the user answers in the agent's tab. Who posts is the tab the connection
 named at `initialize`, as for `report_status`. A call has no argument to name
 another. A connection with no tab, or one bound to another project than its
@@ -602,6 +602,14 @@ go along. The event log says that a post came, its number and its length, never
 a word of it. A post asks for no frame of its own. The board in view draws it as it settles
 before the loop's next wait, once for all that came, and with the board closed
 nothing is drawn.
+
+A `body` keeps its lines and tabs, is else cleaned as a title is and is refused
+past 20,000 characters or 64 KiB. It is a stranger's text, so its page is plain
+lines with no file behind them (`src/app/agent_board/thread.rs`): the pager
+finds no Markdown, picture, link or path to open in it. `answers` names a post
+that must be in the file as the answer is written. An answer to an answer joins
+the thread of the first post, so threads are one level deep. `x` rewrites the
+file without the thread and leaves a line `{"off":38}`.
 
 ---
 

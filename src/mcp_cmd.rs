@@ -337,13 +337,17 @@ pub enum McpCommand {
         claude_credential: Option<crate::agent::claude_credential::Credential>,
         hook_event: Option<crate::agent::status_hook::StatusHookEvent>,
     },
-    /// `post_to_board` (#817): a line for the user's agent board from the agent
+    /// `post_to_board` (#817): a post for the user's agent board from the agent
     /// in the tab `pane_id`, the connection's own and never one the call named.
-    /// `text` is cleaned already (`board_posts::line`).
+    /// `text` and `body`, empty without one, are cleaned already
+    /// (`board_posts::line` and `body`). `answers` is a post's number, which may
+    /// be on no board.
     PostToBoard {
         pane_id: String,
         kind: crate::agent::board_posts::Kind,
         text: String,
+        body: String,
+        answers: Option<u64>,
     },
     /// Merge/scope coordination (`docs/archive/AGENT_AWARENESS_PLAN.md`): declare
     /// the scope this agent is about to touch. Same targeting priority as

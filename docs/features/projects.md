@@ -162,9 +162,10 @@ in four groups:
 
 | Key | What it does |
 |---|---|
-| `j` and `k` | Move from agent to agent |
-| `Enter` | Goes to the agent, as `Space !` would |
+| `j` and `k` | Move from agent to agent, and on to the [threads](#read-a-whole-result) under them |
+| `Enter` | Goes to the agent, as `Space !` would, or opens the thread |
 | `u` | Shows all that the agent has [posted](#what-an-agent-says) |
+| `x` | Takes the [thread](#read-a-whole-result) under the highlight off the project's board |
 | `s` | Marks a finished turn as seen |
 | `<` | Puts the agent off for later, or brings it back |
 | `/` | Searches |
@@ -216,6 +217,46 @@ board. For what came since, press `u` again.
 - An agent's posts stay with it when you restart its tab with `^a R`, detach (`^d`),
   upgrade spyc with `:upgrade` or quit and come back with `spyc -r`.
 
+### Read a whole result
+
+An agent can post more than a line: a whole result, or an answer to an earlier post. Under
+the agents, `Space b` lists what is on the board of the project you are in, one row for
+each thread. A thread is a post and all the answers to it. The one last posted in comes
+first.
+
+```text
+The board of web (2 threads)
+ #44   1m  codex web:3  question  keep the old name?                          no answer
+ #38   2m  codex web:3  result    the CSV reader is done, 3 files     6 pages, 2 answers
+```
+
+After the number come how long ago the thread was last posted in, who began it, the kind of
+its first post and its title. In a narrow window the place goes first, then the pages, the
+kind and the name.
+
+`Enter` opens the thread on a page of its own: its first post, then each answer, oldest
+first. A long text shows only its start there.
+
+| Key in a thread | What it does |
+|---|---|
+| `j` and `k` | Move the highlight |
+| `Enter` | Opens the whole text of the post under the highlight |
+| `x` | Takes the thread off the board |
+| `q` | Goes back |
+
+On a text's own page you can search, copy and save it, as [in any other](pager.md).
+
+**`x`** takes the whole thread off the board's file, for good. It asks first: `y` or
+`Enter` does it, any other key leaves it.
+
+- What an agent wrote is shown as plain text, never as Markdown. A link in it can't be
+  opened, a picture isn't loaded and `gf` finds no file in it. spyc writes out a character
+  that would act on your screen, such as `\u{1b}`.
+- On a thread's page, each line of a text starts with `│` and each title with `says:` or
+  `asks:`. What has neither is from spyc.
+- Without a post on the board, `Space b` lists only the agents.
+- You can't answer here either. Go to the agent's tab.
+
 ### The project's board
 
 All that the agents of a project post is on one board, which spyc keeps on disk. If two
@@ -223,7 +264,8 @@ spycs have the project open, they share it.
 
 - **`:board`** shows the whole board of the project you are in, the latest post first: its
   number, when it came, who wrote it and what it says. What came from closed tabs and from
-  another spyc is there too.
+  another spyc is there too. For a longer text it says how many pages there are: read those
+  from [`Space b`](#read-a-whole-result).
 - **`:board clear`** takes every post off it, for good. It asks first, and only `y` does it.
 
 A post goes thirty days after it was written. When a board grows past 4 MB, its oldest

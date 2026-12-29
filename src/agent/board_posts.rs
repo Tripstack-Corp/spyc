@@ -1,9 +1,15 @@
 //! What agents post on their project's board with `post_to_board` (#817): one
-//! line each, what it is doing, a result or a question.
+//! line each, what it is doing, a result or a question, and with it the whole
+//! result, if the agent gives that.
 //!
-//! Pure: how a line is checked and cleaned, how often a tab may post, whose
-//! board a post is on and in what order posts are read. The boards here are
-//! what this spyc has read of them; `crate::state::boards` keeps them on disk.
+//! Pure: how a post is checked and cleaned, how often a tab may post, whose
+//! board a post is on, which thread it is in and in what order posts are read.
+//! The boards here are what this spyc has read of them; `crate::state::boards`
+//! keeps them on disk.
+//!
+//! A post that answers another is in that one's thread, one level deep: an
+//! answer to an answer is in the thread of the first.
+//!
 //! A post is what an agent claims. It is only ever shown, as the agent's own
 //! words, and nothing in spyc acts on one.
 
@@ -17,6 +23,16 @@ use crate::project_id::ProjectId;
 pub const TEXT_CHARS: usize = 300;
 /// The posts kept of a board that has no file: past it the oldest go.
 pub const KEPT_IN_MEMORY: usize = 2_000;
+/// The bytes of text such a board keeps, as much as a file does.
+const BYTES_IN_MEMORY: usize = 4 << 20;
+/// The longest body a post may have, in characters as the agent wrote them.
+pub const BODY_CHARS: usize = 20_000;
+/// The same once it is cleaned, in bytes: an escape is longer than what it
+/// stands for.
+pub const BODY_BYTES: usize = 64 << 10;
+/// The marks that a letter of a body keeps, as an accent is one. No script
+/// needs so many, and some terminals choke on thousands in one cell.
+const MARKS: usize = 30;
 /// The posts one tab may make in any [`MINUTE`].
 pub const A_MINUTE: usize = 10;
 const MINUTE: Duration = Duration::from_secs(60);
@@ -74,6 +90,27 @@ pub struct Post {
     pub place: String,
     /// The branch its writer was on, empty where spyc hadn't looked.
     pub branch: String,
+    /// The whole result, cleaned by [`body`]; empty without one.
+    pub body: String,
+    /// The number of the post it answers, an earlier one.
+    pub answers: Option<u64>,
+}
+
+impl Post {
+    /// How long its body is, in pages of 3,000 characters or 60 lines, any part
+    /// of one counted: 0 without a body.
+    pub fn pages(&self) -> usize {
+        if self.body.is_empty() {
+            return 0;
+        }
+        let by_length = self.body.chars().count().div_ceil(3_000);
+        by_length.max(self.body.lines().count().div_ceil(60))
+    }
+
+    /// The bytes of what its agent wrote.
+    const fn bytes(&self) -> usize {
+        self.text.len() + self.body.len()
+    }
 }
 
 /// What a line of a board's file says.
@@ -111,6 +148,74 @@ pub fn line(raw: &str) -> Result<String, String> {
     Ok(spyc_jar::clean::shown(text, usize::MAX))
 }
 
+/// `raw` as a post keeps it whole, or `Err` says what `body` has to be.
+pub fn body(raw: &str) -> Result<String, String> {
+    let long = raw.chars().count();
+    if long > BODY_CHARS {
+        return Err(format!(
+            "`body` is {long} characters long, and {BODY_CHARS} is the most: name a commit or a \
+             file for the rest"
+        ));
+    }
+    let clean = clean_body(raw);
+    if clean.len() > BODY_BYTES {
+        return Err(format!(
+            "`body` is {} bytes long with its control and hidden characters written out, and \
+             {BODY_BYTES} is the most",
+            clean.len()
+        ));
+    }
+    Ok(clean)
+}
+
+/// `raw` cleaned as [`line`] cleans a title, but for its tabs, its spaces and
+/// the ends of its lines, each of which is `\n`. Marks past [`MARKS`] on one
+/// letter are written out too. No blank line is before it or after it. Cleaned
+/// again it is unchanged.
+pub fn clean_body(raw: &str) -> String {
+    use unicode_width::UnicodeWidthChar as _;
+    let raw = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(raw.len());
+    for (n, line) in raw.split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        for (n, cell) in line.split('\t').enumerate() {
+            if n > 0 {
+                out.push('\t');
+            }
+            let mut marks = 0;
+            for c in spyc_jar::clean::seen(cell).chars() {
+                marks = if c.width() == Some(0) { marks + 1 } else { 0 };
+                if marks > MARKS {
+                    out.extend(c.escape_unicode());
+                } else {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    let end = out.trim_end().len();
+    out.truncate(end);
+    let blank = |line: &&str| line.trim().is_empty();
+    let before: usize = out
+        .split_inclusive('\n')
+        .take_while(blank)
+        .map(str::len)
+        .sum();
+    out.split_off(before)
+}
+
+/// Posts that belong together: the first, then its answers in the order they
+/// were written.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Thread<'a> {
+    /// The number of its first post, though that one may have gone.
+    pub root: u64,
+    /// At least one.
+    pub posts: Vec<&'a Post>,
+}
+
 /// One board, as this spyc has read it.
 #[derive(Debug, Default)]
 struct Board {
@@ -130,6 +235,58 @@ impl Board {
         }
         *newest = place.max(*newest);
         self.posts.insert(place, post);
+    }
+
+    /// The thread each number is in, by that of its first post. Each post
+    /// answers an earlier one, so that one's is known by then.
+    fn roots(&self) -> HashMap<u64, u64> {
+        let mut roots: HashMap<u64, u64> = HashMap::new();
+        for (&(number, _), post) in &self.posts {
+            let to = post.answers.filter(|to| *to < number);
+            let root = to.map_or(number, |to| roots.get(&to).copied().unwrap_or(to));
+            roots.entry(number).or_insert(root);
+        }
+        roots
+    }
+
+    /// Take the thread of `root` off. Returns how many posts went.
+    fn take_off(&mut self, root: u64) -> usize {
+        let roots = self.roots();
+        let before = self.posts.len();
+        self.posts
+            .retain(|(number, _), _| roots.get(number) != Some(&root));
+        self.newest.clear();
+        for (place, post) in &self.posts {
+            self.newest.insert(post.tab.clone(), *place);
+        }
+        before - self.posts.len()
+    }
+
+    /// Take threads off, those silent the longest first and never the last,
+    /// until the board is inside the bounds of one in memory.
+    fn trim(&mut self) {
+        let bytes: usize = self.posts.values().map(Post::bytes).sum();
+        if self.posts.len() <= KEPT_IN_MEMORY && bytes <= BYTES_IN_MEMORY {
+            return;
+        }
+        let roots = self.roots();
+        let mut threads: HashMap<u64, ((u64, usize), usize, usize)> = HashMap::new();
+        for (place, post) in &self.posts {
+            let thread = threads.entry(roots[&place.0]).or_default();
+            *thread = (*place, thread.1 + 1, thread.2 + post.bytes());
+        }
+        let mut oldest: Vec<_> = threads.into_iter().collect();
+        oldest.sort_by_key(|(_, (last, ..))| *last);
+        oldest.pop();
+        let (mut count, mut bytes) = (self.posts.len(), bytes);
+        for (root, (_, posts, long)) in oldest {
+            if count <= KEPT_IN_MEMORY && bytes <= BYTES_IN_MEMORY {
+                break;
+            }
+            self.take_off(root);
+            count -= posts;
+            bytes -= long;
+        }
     }
 
     fn renamed(&mut self, was: &str, tab: &str) {
@@ -154,6 +311,8 @@ pub struct Posts {
     /// The id a tab goes on under, by the one it had: a post on its way to the
     /// file as its tab was restarted lands under the old one.
     renamed: HashMap<String, String>,
+    /// Counts each change of a board.
+    changes: u64,
 }
 
 impl Posts {
@@ -177,12 +336,14 @@ impl Posts {
 
     /// `whose` board says this, and nothing else.
     pub fn replace(&mut self, whose: &Whose, said: Vec<Said>) {
+        self.changes += 1;
         self.boards.insert(whose.clone(), Board::default());
         self.add(whose, said);
     }
 
     /// `whose` board says this too.
     pub fn add(&mut self, whose: &Whose, said: Vec<Said>) {
+        self.changes += 1;
         let board = self.boards.entry(whose.clone()).or_default();
         for said in said {
             match said {
@@ -195,9 +356,59 @@ impl Posts {
                 Said::Renamed { was, tab } => board.renamed(&was, &tab),
             }
         }
-        while matches!(whose, Whose::Project(_)) && board.posts.len() > KEPT_IN_MEMORY {
-            board.posts.pop_first();
+        if matches!(whose, Whose::Project(_)) {
+            board.trim();
         }
+    }
+
+    /// Take the thread of `root` off `whose` board. Returns how many posts went.
+    pub fn take_off(&mut self, whose: &Whose, root: u64) -> usize {
+        self.changes += 1;
+        let board = self.boards.get_mut(whose);
+        board.map_or(0, |board| board.take_off(root))
+    }
+
+    /// Differs from what it was before any change of a board.
+    pub const fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// The threads on `whose` board, the one with the latest post first.
+    pub fn threads(&self, whose: &Whose) -> Vec<Thread<'_>> {
+        let Some(board) = self.boards.get(whose) else {
+            return Vec::new();
+        };
+        let roots = board.roots();
+        let mut at: HashMap<u64, usize> = HashMap::new();
+        let mut threads: Vec<Thread<'_>> = Vec::new();
+        // From the latest post back, so a thread is met at its last.
+        for ((number, _), post) in board.posts.iter().rev() {
+            let root = roots.get(number).copied().unwrap_or(*number);
+            let place = *at.entry(root).or_insert_with(|| {
+                threads.push(Thread {
+                    root,
+                    posts: Vec::new(),
+                });
+                threads.len() - 1
+            });
+            threads[place].posts.push(post);
+        }
+        for thread in &mut threads {
+            thread.posts.reverse();
+        }
+        threads
+    }
+
+    /// The thread of `root` on `whose` board, if a post of it is there.
+    pub fn thread(&self, whose: &Whose, root: u64) -> Option<Thread<'_>> {
+        let mut threads = self.threads(whose).into_iter();
+        threads.find(|thread| thread.root == root)
+    }
+
+    /// Whether a post `number` is on `whose` board, as far as this spyc has read.
+    pub fn has(&self, whose: &Whose, number: u64) -> bool {
+        let board = self.boards.get(whose);
+        board.is_some_and(|board| board.posts.contains_key(&(number, 0)))
     }
 
     /// The latest post of the agent in `tab`.
@@ -228,9 +439,11 @@ impl Posts {
     pub fn keep_only(&mut self, open: &HashSet<String>, here: &HashSet<Whose>) {
         self.lately.retain(|tab, _| open.contains(tab));
         self.renamed.retain(|_, tab| open.contains(tab));
+        let before = self.boards.len();
         self.boards.retain(|whose, board| {
             here.contains(whose) || board.newest.keys().any(|tab| open.contains(tab))
         });
+        self.changes += u64::from(self.boards.len() != before);
     }
 
     /// The tab `from` goes on under the id `to`, as one restarted in its place
@@ -433,6 +646,124 @@ mod tests {
         );
         let most = "\u{202e}".repeat(300);
         assert_eq!(line(&most), Ok("\\u{202e}".repeat(300)));
+    }
+
+    /// A body keeps its lines, its tabs and its indents, and is else cleaned as a
+    /// title is. Every way to end a line is one. Cleaned again it is the same.
+    #[test]
+    fn a_body_is_cleaned_and_keeps_its_shape() {
+        let clean = body("\n \n  a\u{1b}[2J\tb\r\n\r\n+\u{202e}c\rd\u{b}e\u{2028}f  \n\n").unwrap();
+        assert_eq!(clean, "  a\\u{1b}[2J\tb\n\n+\\u{202e}c\nd\\u{b}e\\u{2028}f");
+        assert_eq!(clean_body(&clean), clean);
+        assert_eq!(body(" \t\n\n").as_deref(), Ok(""));
+        let accents = format!("e{}", "\u{301}".repeat(200));
+        let clean = body(&accents).unwrap();
+        assert_eq!(clean.matches('\u{301}').count(), 30, "marks pile up");
+        assert_eq!(clean.matches("\\u{301}").count(), 170);
+        assert_eq!(clean_body(&clean), clean);
+    }
+
+    /// The bound is on what the agent wrote, in characters, and on what is kept,
+    /// in bytes.
+    #[test]
+    fn a_body_has_two_bounds() {
+        let most = "\u{e9}".repeat(20_000);
+        assert_eq!(body(&most), Ok(most.clone()));
+        let said = body(&format!("{most}x")).unwrap_err();
+        assert!(said.contains("20001") && said.contains("20000"), "{said}");
+        let wide = "\u{202e}".repeat(8_192);
+        assert_eq!(body(&wide).map(|b| b.len()), Ok(65_536));
+        let said = body(&format!("{wide}x")).unwrap_err();
+        assert!(said.contains("65537") && said.contains("65536"), "{said}");
+    }
+
+    #[test]
+    fn a_body_is_so_many_pages() {
+        let pages = |body: &str| {
+            let body = body.to_owned();
+            Post {
+                body,
+                ..Post::default()
+            }
+            .pages()
+        };
+        for (text, long) in [
+            (String::new(), 0),
+            ("x".to_owned(), 1),
+            ("x".repeat(3_000), 1),
+            ("x".repeat(3_001), 2),
+            ("x\n".repeat(60), 1),
+            ("x\n".repeat(61), 2),
+        ] {
+            assert_eq!(pages(&text), long, "{}", text.len());
+        }
+    }
+
+    /// Post `number`, which answers `to`.
+    fn answer(number: u64, to: u64) -> Said {
+        let Said::Post(post) = post(number, "a") else {
+            unreachable!("a post");
+        };
+        Said::Post(Post {
+            answers: Some(to),
+            ..post
+        })
+    }
+
+    fn threads(posts: &Posts, whose: &Whose) -> Vec<(u64, Vec<u64>)> {
+        let threads = posts.threads(whose).into_iter();
+        let numbers = |t: Thread<'_>| (t.root, t.posts.iter().map(|p| p.number).collect());
+        threads.map(numbers).collect()
+    }
+
+    /// An answer to an answer is in the thread of the first post, the thread
+    /// last posted in comes first, and one whose first post has gone is still
+    /// one thread. A post that says it answers a later one answers nothing.
+    #[test]
+    fn answers_of_answers_are_one_thread() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        let said = vec![post(1, "a"), post(2, "b"), answer(3, 1), answer(4, 3)];
+        posts.add(&web, said);
+        assert_eq!(threads(&posts, &web), [(1, vec![1, 3, 4]), (2, vec![2])]);
+        let more = vec![answer(6, 5), answer(8, 6), answer(9, 9), answer(10, 12)];
+        posts.add(&web, more);
+        assert_eq!(
+            threads(&posts, &web)[..3],
+            [(10, vec![10]), (9, vec![9]), (5, vec![6, 8])]
+        );
+        let before = posts.changes();
+        assert_eq!(posts.take_off(&web, 5), 2);
+        assert_eq!(posts.take_off(&web, 1), 3);
+        assert_eq!(threads(&posts, &web).len(), 3);
+        assert!(posts.changes() > before);
+        assert_eq!(posts.take_off(&web, 1), 0);
+        assert_eq!(numbers(&posts, "a"), [10, 9], "and off its writer's page");
+        assert_eq!(posts.newest("a").map(|p| p.number), Some(10));
+    }
+
+    /// A board in memory is no larger than one on disk, and loses whole
+    /// threads, that silent the longest first.
+    #[test]
+    fn a_board_in_memory_has_a_bound_in_bytes() {
+        let (mut posts, none) = (Posts::default(), Whose::Project(ProjectId::new()));
+        let large = |said: Said| {
+            let Said::Post(mut post) = said else {
+                unreachable!("a post");
+            };
+            post.body = "x".repeat(1 << 20);
+            vec![Said::Post(post)]
+        };
+        for said in [post(1, "a"), post(2, "b"), answer(3, 1), post(4, "b")] {
+            posts.add(&none, large(said));
+        }
+        // Each is a little over 1 MiB, so four are over the bound, and the
+        // thread of 2 is the oldest.
+        assert_eq!(threads(&posts, &none), [(4, vec![4]), (1, vec![1, 3])]);
+        posts.add(&none, large(post(5, "b")));
+        assert_eq!(threads(&posts, &none), [(5, vec![5]), (4, vec![4])]);
+        let left: usize = posts.on(&none).map(Post::bytes).sum();
+        assert!(left <= BYTES_IN_MEMORY, "{left}");
+        assert_eq!(posts.on(&none).next().map(|p| p.number), Some(5));
     }
 
     #[test]

@@ -145,6 +145,16 @@ impl File {
             let why = "the board's file has a post of the highest number there is";
             return (others, Err(why.to_owned()));
         }
+        if let Some(to) = post.answers {
+            // The lock is held, so it can't be taken off before the answer is in.
+            match self.text() {
+                Ok((_, rest)) if lines::has(&rest, to) => {}
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    return (others, Err(cant("read", &e)));
+                }
+                _ => return (others, Err(super::not_there(to))),
+            }
+        }
         post.number = self.next;
         let line = lines::of_post(post);
         let written = self.append(&line, held.is_some()).map(|()| {
@@ -175,21 +185,50 @@ impl File {
         }
         let done = self.text().and_then(|(head, rest)| {
             self.rewrite(&head, "")?;
-            // What a rewrite that was cut off left holds posts too.
-            let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-            let left = format!(".{name}.");
-            for file in private::list(&self.dir).unwrap_or_default() {
-                let own = file.name.to_string_lossy();
-                if own.starts_with(&left) && own.ends_with(".tmp") {
-                    let _ = private::remove(&file.path);
-                }
-            }
+            self.drop_leftovers();
             let posts = lines::read(&rest).said;
             Ok(posts.iter().filter(|s| matches!(s, Said::Post(_))).count())
         });
         self.forget();
         self.oldest = None;
         done.map_err(|e| cant("written", &e))
+    }
+
+    /// Take the thread of `root` out of the file. Returns what the board says
+    /// then, and how many posts went.
+    pub(super) fn take_off(&mut self, root: u64, at: i64) -> Result<(Read, usize), String> {
+        let _held = lock(&self.dir).map_err(|e| not_locked(&e))?;
+        let read = self.read()?;
+        if self.seen.is_none() {
+            return Ok((read, 0));
+        }
+        let done = self.text().and_then(|(head, rest)| {
+            let (left, gone) = lines::without(&rest, root, at);
+            if gone > 0 {
+                self.rewrite(&head, &left)?;
+                self.drop_leftovers();
+            }
+            Ok(gone)
+        });
+        let gone = done.map_err(|e| cant("written", &e))?;
+        if gone == 0 {
+            return Ok((read, 0));
+        }
+        self.forget();
+        Ok((self.read()?, gone))
+    }
+
+    /// Remove what a rewrite of this board that was cut off left: it holds posts
+    /// too.
+    fn drop_leftovers(&self) {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let left = format!(".{name}.");
+        for file in private::list(&self.dir).unwrap_or_default() {
+            let own = file.name.to_string_lossy();
+            if own.starts_with(&left) && own.ends_with(".tmp") {
+                let _ = private::remove(&file.path);
+            }
+        }
     }
 
     fn read(&mut self) -> Result<Read, String> {

@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use crate::agent::board_posts::{Kind, TEXT_CHARS};
+use crate::agent::board_posts::{BODY_CHARS, Kind, TEXT_CHARS};
 
 /// What a description of a tool whose answer carries text spyc didn't write
 /// says of it (#1977).
@@ -462,7 +462,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "post_to_board",
-                "description": "Post one short line for the user, who reads it on spyc's agent board beside your tab when they choose: what you are starting, a result, or a question. Post as you start a piece of work, when you have a result and when you are stuck, not at every step. It is shown as your own words, sets no status and notifies nobody: `report_status` does that. The user can't answer on the board, so ask a question in your own tab too. Other agents don't see it. At most 10 a minute. Posts for your own tab; a connection with no tab is refused.",
+                "description": "Post one short line for the user, who reads it on spyc's agent board when they choose: what you are starting, a result, or a question. The whole of a result goes in `body`. Post as you start a piece of work, when you have a result and when you are stuck, not at every step. It is shown as your own words, sets no status and notifies nobody: `report_status` does that. The user can't answer on the board, so ask a question in your own tab too. Other agents don't see it. At most 10 a minute. Posts for your own tab; a connection with no tab is refused.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -470,6 +470,15 @@ pub fn tools() -> Value {
                             "type": "string",
                             "maxLength": TEXT_CHARS,
                             "description": "One line. A longer one is refused, not cut."
+                        },
+                        "body": {
+                            "type": "string",
+                            "maxLength": BODY_CHARS,
+                            "description": "The whole result, Markdown or a diff, shown as plain text: what you did, how you checked it and what is not done. Too long is refused: name a commit or a file for the rest. It is kept on disk, so no password, token or key."
+                        },
+                        "answers": {
+                            "type": "integer",
+                            "description": "The number of the post that this one follows, 38 for #38: it is shown under it."
                         },
                         "kind": {
                             "type": "string",

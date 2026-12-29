@@ -63,7 +63,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "Space b",
-                "list every agent, what it needs and what it says, to go to one",
+                "list every agent, what it needs and what it says, to go to one, and the threads on the project's board, to read one or take it off (x)",
             ),
             ("Space m", "make: a Makefile's targets, to run one"),
             ("Space s", "session info"),

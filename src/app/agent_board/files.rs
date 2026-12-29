@@ -20,6 +20,7 @@ use super::super::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use super::posts::{line_of, page};
 use crate::agent::board_posts::{Post, Whose};
 use crate::state::boards::{self, Note, Write};
+use crate::ui::agent_board::threads::counted;
 
 /// How long spyc on its way out waits for what it was given to post to be in
 /// the file: an append to a local file.
@@ -130,11 +131,23 @@ impl App {
                         unread.insert(whose, why);
                     }
                 }
+                Note::TakenOff(whose, root, Ok(in_file)) => {
+                    let gone = in_file.max(posts.take_off(&whose, root));
+                    let said = match gone {
+                        0 => format!("#{root} had gone already"),
+                        1 => format!("#{root} taken off"),
+                        n => format!("#{root} taken off with {}", counted(n - 1, "answer")),
+                    };
+                    self.say_on_the_board(&said, false);
+                }
+                Note::TakenOff(_, root, Err(why)) => {
+                    self.say_on_the_board(&format!("#{root} wasn't taken off: {why}"), true);
+                }
                 Note::Cleared(whose, Ok(in_file)) => {
                     let gone = in_file.max(posts.on(&whose).count());
                     posts.replace(&whose, Vec::new());
                     self.state
-                        .flash_info(format!("board: cleared of {}", counted(gone)));
+                        .flash_info(format!("board: cleared of {}", counted(gone, "post")));
                 }
                 Note::Cleared(_, Err(why)) => self
                     .state
@@ -146,7 +159,7 @@ impl App {
     /// Note a post in the session's event log, which has no word of it.
     fn note_post(&mut self, post: &Post) {
         let origin = self.tab_origin(&post.tab);
-        let long = post.text.chars().count();
+        let long = post.text.chars().count() + post.body.chars().count();
         let said = format!("#{} {}, {long} characters", post.number, post.kind.name());
         self.noting_from(Some(origin), |app| app.state.note_event(&said));
     }
@@ -206,11 +219,6 @@ impl App {
     }
 }
 
-/// `n` posts, in words.
-fn counted(n: usize) -> String {
-    format!("{n} post{}", if n == 1 { "" } else { "s" })
-}
-
 /// `:board`: all that is on the project's board, the latest first. `:board
 /// clear` takes every post off it, after a question.
 pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
@@ -236,7 +244,7 @@ pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
             PromptKind::BoardClearConfirm(whose),
             format!(
                 "take {} off the board of {label}, for every agent and for good? [y/N] ",
-                counted(posts.len())
+                counted(posts.len(), "post")
             ),
         ));
         return Vec::new();
