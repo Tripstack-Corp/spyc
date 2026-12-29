@@ -160,20 +160,28 @@ impl PagerView {
     /// text in: the lines it can reach are there. How far a key other than
     /// these goes may hang on the rest, as `G` does.
     pub fn has_the_lines_for(&self, key: KeyEvent) -> bool {
-        if !self.more_below() {
+        if !self.more_below() || matches!(key.code, KeyCode::Char('H') | KeyCode::F(1)) {
             return true;
         }
-        let is_near = match key.code {
-            KeyCode::Char('j' | 'k' | 'g' | 'V') | KeyCode::Down | KeyCode::Up => true,
-            KeyCode::Char('y') => self.is_visual(),
+        let modifiers = key.modifiers.difference(KeyModifiers::SHIFT);
+        let is_near = match (key.code, modifiers) {
+            (KeyCode::Char('d' | 'u' | 'f' | 'b'), KeyModifiers::CONTROL) => true,
+            (_, m) if !m.is_empty() => false,
+            (KeyCode::Char('j' | 'k' | 'g' | 'V' | ' ' | 'b'), _)
+            | (KeyCode::Down | KeyCode::Up | KeyCode::PageDown | KeyCode::PageUp, _) => true,
+            (KeyCode::Char('y'), _) => self.is_visual() || self.table.is_some(),
             _ => false,
         };
-        let is_plain = key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
-        let cursor = self.visual.map(|sel| sel.cursor);
-        let cursor = cursor.or_else(|| self.placement.map(|at| at.row));
-        let from = self.scroll.max(cursor.unwrap_or(0));
+        let from = match &self.table {
+            Some(table) => table.cell().0,
+            None => {
+                let cursor = self.visual.map(|sel| sel.cursor);
+                let cursor = cursor.or_else(|| self.placement.map(|at| at.row));
+                self.scroll.max(cursor.unwrap_or(0))
+            }
+        };
         let two_screens = 2 * usize::from(self.height_or_a_guess());
-        is_near && is_plain && self.lines.len() > from + two_screens
+        is_near && self.line_count() > from + two_screens
     }
 }
 
