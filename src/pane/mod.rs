@@ -217,6 +217,10 @@ impl Pane {
         wake: PaneWake,
     ) -> Self {
         let modes = parser.modes().clone();
+        if host.adopted() {
+            // What it printed before was read by the spyc that had it.
+            modes.read_with_in_front(None);
+        }
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));

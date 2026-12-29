@@ -88,12 +88,13 @@ pub struct Asking {
     /// The process group in front as the output that asks was read, if known.
     pub group: Option<u32>,
     pub times: u32,
-    /// The first of them was in the first output read with that group in front:
-    /// what was in front before may have printed it.
+    /// The first of them was in the first output of all read with that group in
+    /// front: what was in front before may have printed it.
     pub at_once: bool,
 }
 
-/// The most askings kept for a pane that never looks at them.
+/// The most askings kept for a pane that never looks at them, and the most
+/// groups known to have printed.
 const ASKINGS: usize = 16;
 
 /// The marks asked for since the pane last looked.
@@ -103,8 +104,10 @@ struct Asked {
     front: Option<u32>,
     /// It wasn't said for the output parsed last.
     unsaid: bool,
-    /// It was in front of none of the output just before this.
+    /// It was in front of no output before this.
     came: bool,
+    /// The groups that were, the latest last.
+    printed: Vec<u32>,
     /// Askings in the output being parsed, for the publish at its end.
     noted: u32,
     askings: Vec<Asking>,
@@ -142,9 +145,18 @@ impl SharedModes {
     /// `group`, if known, was in front as the output parsed next was read.
     pub fn read_with_in_front(&self, group: Option<u32>) {
         let mut asked = self.asked();
-        asked.came = group.is_some() && asked.front != group && !asked.unsaid;
-        asked.unsaid = group.is_none();
-        asked.front = group.or(asked.front);
+        let unsaid = std::mem::replace(&mut asked.unsaid, group.is_none());
+        asked.came = false;
+        let Some(front) = group else {
+            return;
+        };
+        asked.front = group;
+        let at = asked.printed.iter().position(|group| *group == front);
+        asked.came = at.is_none() && !unsaid;
+        if let Some(at) = at.or_else(|| (asked.printed.len() == ASKINGS).then_some(0)) {
+            asked.printed.remove(at);
+        }
+        asked.printed.push(front);
     }
 
     /// The output being parsed asks for pastes to be marked, as the modes at
@@ -276,6 +288,7 @@ mod tests {
             (vec![Some(1), Some(2)], false),
             (vec![Some(1), None], false),
             (vec![Some(2), None], false),
+            (vec![Some(2), Some(1)], false),
         ] {
             let shared = SharedModes::default();
             for group in &before {

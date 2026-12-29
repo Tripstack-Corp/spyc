@@ -22,6 +22,8 @@
 //! It may even have been seen in front before that output came. A shell that
 //! asks at each prompt has asked before it runs anything, so while that asking
 //! isn't read yet, the first to come is its own, unless what it ran has printed.
+//! With no line typed it has run nothing from a prompt: that is a program of its
+//! startup files, which asks for itself.
 //!
 //! A shell that asks does so once for each line it reads. So the lines typed
 //! at the tab's own shell with its marks off are counted: until it has asked
@@ -89,6 +91,8 @@ pub(super) struct WhoAsked {
     asks_always: bool,
     /// How often that had asked as a line typed ahead of it was last sent.
     typed_at: Option<u32>,
+    /// A line was typed, whoever was in front.
+    typed: bool,
 }
 
 impl WhoAsked {
@@ -145,8 +149,9 @@ impl WhoAsked {
     /// Whether the tab's own program ran what is in front, and an asking of its
     /// own from before that is still to be read, if it asks at each prompt.
     fn the_shells_asking_is_due(&self) -> bool {
-        matches!(&self.pile[..], [own, seen]
-            if own.asks < own.ran && seen.asks == 0 && !seen.is_back)
+        self.typed
+            && matches!(&self.pile[..], [own, seen]
+                if own.asks < own.ran && seen.asks == 0 && !seen.is_back)
     }
 
     /// `group` is in front. Whether it wasn't seen before.
@@ -218,6 +223,7 @@ impl WhoAsked {
     /// `lines` line ends, or none, are sent to `group`, with the marks on or
     /// off.
     pub(super) fn sent(&mut self, group: Option<u32>, lines: u32, on: bool) {
+        self.typed |= lines > 0;
         let (at_prompt, its_marks) = (self.at_its_prompt(), self.marks_are_its_own());
         let Some(seen) = self.pile.last_mut() else {
             return;

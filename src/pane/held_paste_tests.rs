@@ -529,6 +529,31 @@ fn what_a_startup_file_runs_asks_for_itself() {
     assert!(tab.holds());
 }
 
+/// What follows a command let in that way on its line isn't let in by it: a `sh`
+/// at the far end or here, nor macOS's bash, though the command still runs.
+#[test]
+fn what_follows_a_command_let_in_by_its_first_output_waits() {
+    for (far, silent) in [(false, true), (false, false), (true, false)] {
+        let mut tab = if far {
+            Tab::far("zsh")
+        } else {
+            Tab::new("zsh")
+        };
+        tab.enter();
+        tab.front(JOB);
+        tab.prints(&format!("{ON}{OFF}running"));
+        assert!(!tab.holds(), "premise: far {far}");
+        if silent {
+            macoss_bash(&[LATER]);
+        } else {
+            macoss_bash(&[]);
+            GONE.with(|gone| gone.borrow_mut().push(JOB));
+        }
+        tab.runs(LATER, "sh-3.2$ ");
+        assert!(tab.holds(), "far {far}, macOS's bash {silent}");
+    }
+}
+
 /// The last output of what a program ran, read with that program back in front:
 /// it had printed before, whether the loop looked meanwhile or not.
 #[test]
