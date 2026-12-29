@@ -31,6 +31,9 @@ pub(super) struct Reads {
     last: u64,
 }
 
+/// Why no agent of a project is given anything, by its settings.
+const OFF: &str = "agents don't read this project's board: the settings say so. Don't ask again.";
+
 fn refused(why: &str) -> McpResponse {
     McpResponse::Error {
         message: format!("read_board: {why}"),
@@ -92,9 +95,7 @@ impl App {
         }
         let project = holder.ok_or("your tab isn't open in this spyc")?;
         if !self.agents_read(project) {
-            let off = "agents don't read this project's board: the settings say so. \
-                       Don't ask again.";
-            return Err(off.to_owned());
+            return Err(OFF.to_owned());
         }
         self.state.board_posts.may_read(pane_id, Instant::now())?;
         Ok(Reader {
@@ -111,6 +112,12 @@ impl App {
             return;
         };
         let read = waiting.remove(n);
+        let project = self.runtime.project_of_pane(&read.reader.tab);
+        if project.is_some_and(|project| !self.agents_read(project)) {
+            // Turned off since it asked.
+            let _ = read.reply.send(refused(OFF));
+            return;
+        }
         let posts = &mut self.state.board_posts;
         let was = posts.marks_of(&read.reader);
         let given =
