@@ -80,9 +80,9 @@ impl App {
     /// Whether the active project's configuration names `host`: the way there
     /// is then noted for whatever reaches it, which the user has just asked
     /// for, so tabs that wait for the host have it tried at once.
-    fn knows_host(&self, host: &str) -> bool {
-        let hosts = &self.state.active_project().config.remote.hosts;
-        let Some(alias) = hosts.get(host) else {
+    pub(super) fn knows_host(&self, host: &str) -> bool {
+        let remote = &self.state.active_project().config.remote;
+        let Some(alias) = remote.hosts.get(host) else {
             return false;
         };
         crate::remote::ssh::hosts().hurry(host);
@@ -90,7 +90,8 @@ impl App {
         if crate::remote::ssh::hosts().has_way(host) {
             return true;
         }
-        crate::remote::ssh::hosts().note_way(host, crate::remote::Way::system(alias));
+        let way = crate::remote::Way::system(alias, remote.compresses(host));
+        crate::remote::ssh::hosts().note_way(host, way);
         true
     }
 

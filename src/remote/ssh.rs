@@ -14,7 +14,8 @@
 //! are the user's own session's, which may hold their ports already. No
 //! `ssh` spyc runs forwards an agent or X11 ([`NO_FORWARDING`]): every one
 //! is made by one function, which puts those options first. The master
-//! doesn't fork once it has logged in ([`FOREGROUND`]): the
+//! compresses what it carries, unless the user turned that off for the host
+//! (`super::may_know`). It doesn't fork once it has logged in ([`FOREGROUND`]): the
 //! master is the child spyc started, which spyc ends by its pid. The
 //! master's keepalive (`ServerAliveInterval`) ends a master whose link
 //! stalled, and a helper through it with it. Every `ssh` runs in a session
@@ -38,6 +39,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
+use super::may_know::MayKnow;
 use super::own_session::{self, Leader, NoPlace, Place};
 use super::tools_dir::ToolsDir;
 use super::{control, given_up};
@@ -62,8 +64,9 @@ impl Default for Alive {
 /// How spyc runs `ssh`.
 ///
 /// The program, any arguments before spyc's own, its environment (a
-/// variable with no value taken out), where the control sockets go, and the
-/// keepalive. [`Ssh::system`] is spyc's own: `ssh` on
+/// variable with no value taken out), where the control sockets go, the
+/// keepalive, and whether spyc asks for compression (`super::may_know`).
+/// [`Ssh::system`] is spyc's own: `ssh` on
 /// `PATH` as the user has it; a test hands its harness's configuration.
 #[derive(Debug, Clone)]
 pub struct Ssh {
@@ -72,6 +75,7 @@ pub struct Ssh {
     pub env: Vec<(OsString, Option<OsString>)>,
     pub control_dir: PathBuf,
     pub alive: Alive,
+    pub compression: bool,
 }
 
 impl Ssh {
@@ -83,6 +87,7 @@ impl Ssh {
             env: Vec::new(),
             control_dir,
             alive: Alive::default(),
+            compression: true,
         }
     }
 
@@ -98,35 +103,19 @@ impl Ssh {
             .map_or_else(|| PathBuf::from("/"), |base| base.join("ssh"))
     }
 
-    fn base_command(&self) -> Command {
+    pub(super) fn base_command(&self) -> Command {
         ssh_command(&self.program, &self.args, &self.env)
     }
 
-    /// [`FOREGROUND`] when this `ssh` knows it, else nothing. ssh itself says,
-    /// not its version: it reads its options in order, so `-V` is reached,
-    /// and ends well, only past options it knows. It connects to nothing.
-    fn foreground_option(&self) -> &'static [&'static str] {
-        let mut command = self.base_command();
-        command
-            .args(FOREGROUND)
-            .arg("-V")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let known = crate::fork_lock::forking(|| command.spawn())
-            .and_then(|mut c| c.wait())
-            .is_ok_and(|s| s.code() == Some(0));
-        if known { &FOREGROUND } else { &[] }
-    }
-
     /// The master's `ssh` for `alias`, its control socket `control`, with
-    /// `foreground` ([`Self::foreground_option`]).
-    fn master_command(&self, alias: &str, control: &Path, foreground: &[&str]) -> Command {
+    /// the options it `knows`.
+    fn master_command(&self, alias: &str, control: &Path, knows: MayKnow) -> Command {
         let mut control_option = OsString::from("ControlPath=");
         control_option.push(as_ssh_path(control));
         let mut command = self.base_command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
-            .args(foreground)
+            .args(knows.foreground)
             .args(["-o", "ClearAllForwardings=yes", "-o", "GatewayPorts=no"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")
@@ -257,7 +246,7 @@ pub const HELPER_OPTIONS: [&str; 13] = [
 /// Its status and output are then the command's, a master stays the child
 /// spyc started, and a push reads the file it sends (`StdinNull yes` would
 /// have it read nothing). An `ssh` before OpenSSH 8.7 knows neither and
-/// refuses to run with them (`Ssh::foreground_option`); nor can the user's
+/// refuses to run with them (`super::may_know`); nor can the user's
 /// configuration ask either of such an `ssh`.
 pub const FOREGROUND: [&str; 4] = ["-o", "ForkAfterAuthentication=no", "-o", "StdinNull=no"];
 
@@ -361,7 +350,7 @@ pub enum ForwardSpec<'a> {
 pub struct Master {
     alias: String,
     control: PathBuf,
-    /// What every `ssh` through it takes too ([`Ssh::foreground_option`]).
+    /// What every `ssh` through it takes too ([`MayKnow::foreground`]).
     foreground: &'static [&'static str],
     process: Mutex<Option<Leader>>,
     said: Mutex<File>,
@@ -378,14 +367,9 @@ pub struct Master {
 }
 
 impl Master {
-    /// Start the master for `alias` at `control`, with `foreground`
-    /// ([`Ssh::foreground_option`]), not yet waited for.
-    fn spawn(
-        ssh: &Ssh,
-        alias: &str,
-        control: PathBuf,
-        foreground: &'static [&'static str],
-    ) -> Result<Self, Failure> {
+    /// Start the master for `alias` at `control`, with the options `ssh`
+    /// `knows`, not yet waited for.
+    fn spawn(ssh: &Ssh, alias: &str, control: PathBuf, knows: MayKnow) -> Result<Self, Failure> {
         // ssh has no way to be given a `${` it won't read as a variable's.
         if control.to_string_lossy().contains("${") {
             return Err(Failure::Other(format!(
@@ -404,7 +388,7 @@ impl Master {
         let _ = crate::state::private::remove(&control);
         let (said, theirs) = crate::child_io::output()
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
-        let mut command = ssh.master_command(alias, &control, foreground);
+        let mut command = ssh.master_command(alias, &control, knows);
         command.stdout(Stdio::null()).stderr(theirs);
         let place = Place::take().map_err(|why| {
             Failure::CantConnect(match why {
@@ -419,7 +403,7 @@ impl Master {
         Ok(Self {
             alias: alias.to_string(),
             control,
-            foreground,
+            foreground: knows.foreground,
             process: Mutex::new(Some(place.lead(child))),
             said: Mutex::new(said),
             until: Instant::now() + MASTER_WAIT,
@@ -825,6 +809,13 @@ impl Hosts {
         self.hurry(name);
     }
 
+    /// Whether the way noted for host `name` asks for compression.
+    #[cfg(test)]
+    pub fn way_compresses(&self, name: &str) -> Option<bool> {
+        let ways = self.ways.lock().unwrap_or_else(PoisonError::into_inner);
+        ways.get(name).map(|way| way.ssh.compression)
+    }
+
     /// Whether a way to the host `name` is noted.
     #[cfg(test)]
     pub fn has_way(&self, name: &str) -> bool {
@@ -874,7 +865,7 @@ impl Hosts {
     pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
         let _wanting = self.wanting(name);
         // Asked before the lock is taken, which the loop takes to end them.
-        let foreground = ssh.foreground_option();
+        let knows = MayKnow::of(ssh);
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if self.ended.load(Ordering::SeqCst) {
             return Err(Failure::CantConnect("spyc is ending".into()));
@@ -897,12 +888,8 @@ impl Hosts {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(name);
             // Registered before it answers, so an end meanwhile ends it.
-            let master = Arc::new(Master::spawn(
-                ssh,
-                alias,
-                ssh.control_path(name),
-                foreground,
-            )?);
+            let control = ssh.control_path(name);
+            let master = Arc::new(Master::spawn(ssh, alias, control, knows)?);
             masters.insert(name.to_string(), Arc::clone(&master));
             drop(masters);
             control::end_left(ssh);
@@ -989,7 +976,14 @@ impl Drop for Hosts {
 
 #[cfg(test)]
 mod tests {
+    use super::super::may_know::COMPRESSION;
     use super::*;
+
+    /// What an `ssh` that knows every option is given.
+    const ALL: MayKnow = MayKnow {
+        foreground: &FOREGROUND,
+        compression: &COMPRESSION,
+    };
 
     /// A host's control socket is the same for one spyc and differs by
     /// host, and its name is short enough for a socket's path.
@@ -1117,7 +1111,7 @@ mod tests {
         for (what, command) in [
             (
                 "the master",
-                ssh.master_command("buildbox", &control, &FOREGROUND),
+                ssh.master_command("buildbox", &control, ALL),
             ),
             ("a check of the master", ssh.base_command()),
             ("a helper", link.far_command()),
@@ -1179,12 +1173,38 @@ mod tests {
             );
         }
         let control = ssh.control_path("buildbox");
-        let taken = read(&args_of(&ssh.master_command("buildbox", &control, &[])));
+        let taken = read(&args_of(&ssh.master_command("buildbox", &control, ALL)));
         for keyword in keywords {
             assert!(
                 taken.lines().any(|l| l == format!("{keyword} no")),
                 "the master takes no {keyword}: {taken}"
             );
+        }
+    }
+
+    /// The master asks for compression, over the user's `Compression no`;
+    /// turned off for the host, it says nothing of it.
+    #[test]
+    fn the_master_asks_for_compression_unless_it_is_turned_off() {
+        let program = crate::fork_lock::tool("ssh");
+        if !program.is_file() {
+            eprintln!("skipped: no ssh on PATH");
+            return;
+        }
+        for (compression, asked) in [(true, vec!["Compression=yes"]), (false, vec![])] {
+            let ssh = Ssh {
+                program: program.clone(),
+                compression,
+                ..Ssh::system(PathBuf::from("/run/user/1/spyc/ssh"))
+            };
+            let control = ssh.control_path("buildbox");
+            let args = args_of(&ssh.master_command("buildbox", &control, MayKnow::of(&ssh)));
+            assert!(
+                args.iter().any(|a| a == "StdinNull=no"),
+                "premise: it knows the others: {args:?}"
+            );
+            let said: Vec<&String> = args.iter().filter(|a| a.contains("ompression")).collect();
+            assert_eq!(said, asked, "{args:?}");
         }
     }
 

@@ -14,11 +14,13 @@ use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
 use crate::remote::{Failure, Ready, Ssh};
 
-/// A connect for the executor to start: the host's name and ssh alias.
+/// A connect for the executor to start: the host's name and ssh alias, and
+/// whether spyc asks for compression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteConnect {
     pub name: String,
     pub alias: String,
+    pub compression: bool,
 }
 
 /// What a connect's worker lands: the host's name and how it went.
@@ -42,15 +44,9 @@ impl App {
     /// Connect to the host `name` names in `[remote.hosts]`, unless it is
     /// connecting already.
     fn remote_connect(&mut self, name: &str) -> Vec<Effect> {
-        let alias = self
-            .state
-            .active_project()
-            .config
-            .remote
-            .hosts
-            .get(name)
-            .cloned();
-        let Some(alias) = alias else {
+        let remote = &self.state.active_project().config.remote;
+        let compression = remote.compresses(name);
+        let Some(alias) = remote.hosts.get(name).cloned() else {
             let shown = crate::shell::assignments::without_values(name);
             self.state
                 .flash_error(format!("remote: no host named {shown} in [remote.hosts]"));
@@ -71,6 +67,7 @@ impl App {
         vec![Effect::RemoteConnect(RemoteConnect {
             name: name.to_string(),
             alias,
+            compression,
         })]
     }
 
@@ -82,13 +79,20 @@ impl App {
             .remote_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Remote);
         let cooking = self.start_cooking();
-        let RemoteConnect { name, alias } = op;
+        let RemoteConnect {
+            name,
+            alias,
+            compression,
+        } = op;
         let stopped = name.clone();
         spawn_worker(
             sender,
             move || {
                 let _cooking = cooking;
-                let ssh = Ssh::system(Ssh::this_users_control_dir());
+                let ssh = Ssh {
+                    compression,
+                    ..Ssh::system(Ssh::this_users_control_dir())
+                };
                 let outcome = crate::remote::connect(
                     crate::remote::ssh::hosts(),
                     &ssh,
@@ -183,7 +187,37 @@ mod tests {
         RemoteConnect {
             name: "build".into(),
             alias: "buildbox".into(),
+            compression: true,
         }
+    }
+
+    /// `compression = false` for a host reaches its connection, by
+    /// `:remote connect` and by a tab there; a reload changes the way a tab
+    /// that waits for the host takes next, unless its alias changed too.
+    #[test]
+    fn a_host_with_compression_off_is_connected_without_asking_for_it() {
+        with_app(|app| {
+            let hosts = crate::remote::ssh::hosts();
+            let name = "compression-off";
+            let config = |on: bool, alias: &str| {
+                let mut config = crate::config::Config::default();
+                config.remote.hosts.insert(name.into(), alias.into());
+                if !on {
+                    config.remote.uncompressed.insert(name.into());
+                }
+                config
+            };
+            app.adopt_config(config(false, "box"));
+            let connect = app.dispatch_command(&format!("remote connect {name}"));
+            let asks = connect_of(&connect).map(|op| op.compression);
+            assert_eq!(asks, Some(false), "a connect");
+            assert!(app.knows_host(name));
+            assert_eq!(hosts.way_compresses(name), Some(false), "a tab");
+            app.adopt_config(config(true, "box"));
+            assert_eq!(hosts.way_compresses(name), Some(true), "after a reload");
+            app.adopt_config(config(false, "another"));
+            assert_eq!(hosts.way_compresses(name), Some(true), "another alias");
+        });
     }
 
     /// A host named in `[remote.hosts]` is connected through its alias, once

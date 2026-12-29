@@ -5,7 +5,7 @@
 //! host the repository chose, or choose which files here an agent there reads
 //! (its `map`, [`super::remote_map`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Deserialize;
@@ -20,6 +20,8 @@ pub struct RemoteConfig {
     pub hosts: BTreeMap<String, String>,
     /// `[remote.hosts.<name>] map`: which directories there are which here.
     pub maps: BTreeMap<String, PathMap>,
+    /// The hosts with `compression = false`.
+    pub uncompressed: BTreeSet<String>,
 }
 
 /// On-disk shape of `[remote]`.
@@ -43,6 +45,12 @@ enum FileHost {
 }
 
 impl RemoteConfig {
+    /// Whether spyc asks for compression on its connection to host `name`;
+    /// if not, the user's ssh configuration decides.
+    pub fn compresses(&self, name: &str) -> bool {
+        !self.uncompressed.contains(name)
+    }
+
     /// Take `file`'s hosts, from a trusted file only; a name or an alias
     /// spyc can't use is left out with a warning.
     pub(super) fn merge(
@@ -179,6 +187,36 @@ mod tests {
         assert!(cfg.maps["plain"].is_empty());
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("\"here\""), "{warnings:?}");
+    }
+
+    /// A host's connection is compressed unless its table says otherwise. The
+    /// file that names the host last says so, and a project's file can't.
+    #[test]
+    fn a_hosts_table_turns_compression_off() {
+        let (mut cfg, warnings) = read(
+            Trust::Trusted,
+            r"
+            [hosts.build]
+            compression = false
+            [hosts.gpu]
+            [hosts.on]
+            compression = true
+            ",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let compresses = |cfg: &RemoteConfig| ["build", "gpu", "on"].map(|h| cfg.compresses(h));
+        assert_eq!(compresses(&cfg), [false, true, true]);
+        let mut merge = |text: &str, trust| {
+            let file: FileRemote = toml::from_str(text).unwrap();
+            let mut warnings = Vec::new();
+            cfg.merge(file, Path::new("rc.toml"), trust, &mut warnings);
+            (compresses(&cfg), warnings)
+        };
+        let (kept, warnings) = merge("[hosts.gpu]\ncompression = false\n", Trust::Project);
+        assert_eq!(kept, [false, true, true], "a project's file");
+        assert!(warnings[0].contains("ignored"), "{warnings:?}");
+        let (last, _) = merge("[hosts]\nbuild = \"b\"\n", Trust::Trusted);
+        assert_eq!(last, [true; 3], "the file that names it last");
     }
 
     /// A project's file maps no host's paths: it would choose which of the
