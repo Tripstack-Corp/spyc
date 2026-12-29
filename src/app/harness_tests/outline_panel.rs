@@ -51,7 +51,7 @@ fn open(app: &mut App, path: &Path) {
 }
 
 /// Draw, and take in what a frame had workers do, until nothing is left.
-fn settle(app: &mut App) {
+pub(super) fn settle(app: &mut App) {
     let mut patience = crate::patience::Patience::new("the page to be laid out");
     // What a worker lands may ask for another, so one quiet pass isn't the end.
     let mut quiet = 0;
@@ -72,7 +72,7 @@ fn settle(app: &mut App) {
     }
 }
 
-fn press(app: &mut App, keys: &str) -> Vec<Effect> {
+pub(super) fn press(app: &mut App, keys: &str) -> Vec<Effect> {
     let mut effects = Vec::new();
     for c in keys.chars() {
         let code = match c {

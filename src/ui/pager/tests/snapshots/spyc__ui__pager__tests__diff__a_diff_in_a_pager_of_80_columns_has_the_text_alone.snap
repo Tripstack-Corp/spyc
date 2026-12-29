@@ -1,0 +1,18 @@
+---
+source: src/ui/pager/tests/diff.rs
+expression: "picture(&view(80), (80, 14))"
+---
+┌  git diff HEAD   (88 lines)  ────────────────────────────────────────────────┐
+│modified   README.md                                                          │
+│@@ -1,5 +1,5 @@                                                               │
+│   1  the text of line 0 of the hunk  │    1  the text of line 0 of the hunk  │
+│      at 1                            │       at 1                            │
+│   2  the text of line 1 of the hunk  │    2  the text of line 1 of the hunk  │
+│      at 1                            │       at 1                            │
+│   3  the text of line 2 of the hunk  │    3  the text of line 2 of the hunk  │
+│      at 1                            │       at 1                            │
+│   4 -the text of line 3 of the hunk  │    4 +the text of line 4 of the hunk  │
+│      at 1                            │       at 1                            │
+│                                      │    5 +the text of line 5 of the hunk  │
+│                                      │       at 1                            │
+└───────────────────────────────────────────────────────────────────────  Top  ┘

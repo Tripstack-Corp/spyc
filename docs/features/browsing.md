@@ -389,9 +389,8 @@ add a line such as `map f command filetype` to `keymap`, as above.
 
 `R` asks first, and counts the files in the directories you picked:
 `remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`. While it counts a large
-directory it says `counting its files…`. `y` removes the same files, counted or not. When
-many earlier counts still wait on a disk that doesn't answer, it says
-`its files not counted`.
+directory it says `counting its files…`. `y` removes the same files, counted or not. On a
+disk that doesn't answer it says so until the disk does. The count stops when you answer.
 
 What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:undo` and
 `:graveyard` bring it back. A read-only folder of yours goes too, and comes back read-only. What

@@ -117,6 +117,38 @@ pub fn with_clipboard_override<R>(bin: &std::path::Path, body: impl FnOnce() -> 
     body()
 }
 
+/// Test-only stand-in for the clipboard's image, or for there being none.
+#[cfg(test)]
+#[derive(Clone)]
+struct ImageStub(Option<ClipboardImage>);
+
+/// What [`read_image`] answers in a test, process-global for the reason
+/// [`PASTE_STUB`] is.
+#[cfg(test)]
+static IMAGE_STUB: std::sync::RwLock<Option<ImageStub>> = std::sync::RwLock::new(None);
+
+/// Serializes [`with_image`]: another test's waits for this one's body to end.
+#[cfg(test)]
+static IMAGE_STUB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Test-only: run `body` with [`read_image`] returning `image`.
+#[cfg(test)]
+pub fn with_image<R>(image: Option<ClipboardImage>, body: impl FnOnce() -> R) -> R {
+    let set = |to| {
+        *IMAGE_STUB
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = to;
+    };
+    let _g = std::mem::DropGuard::new(
+        IMAGE_STUB_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        |_lock| set(None),
+    );
+    set(Some(ImageStub(image)));
+    body()
+}
+
 /// Read the system clipboard as text — the middle-click paste source.
 ///
 /// Shell-based for the same reason [`copy`] is (no crate dependency, mirroring
@@ -312,6 +344,16 @@ pub type ClipboardImage = (Vec<u8>, (u32, u32));
 /// the agent running in the pane reads that same clipboard, so spyc sees
 /// exactly what the agent saw.
 pub fn read_image() -> Result<Option<ClipboardImage>, String> {
+    #[cfg(test)]
+    {
+        let stub = IMAGE_STUB
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(ImageStub(image)) = stub {
+            return Ok(image);
+        }
+    }
     let img = match arboard::Clipboard::new().and_then(|mut cb| cb.get_image()) {
         Ok(img) => img,
         // Every "nothing usable there" shape — no image, empty clipboard, an

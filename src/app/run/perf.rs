@@ -11,6 +11,7 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::find_picker::FindPicker;
+use crate::app::git_view_session::perf::{open_500_files, scroll_500_files};
 use crate::app::pane_tabs::TabSlot;
 use crate::app::state::Focus;
 use crate::app::{App, Effect, PaneInput, PaneTarget, RunCtx};
@@ -43,11 +44,13 @@ impl App {
                 files: small_file,
                 ..scenario("small_file_enter_to_frame", 2_000, enter_to_frame)
             },
+            scenario("diff_open_500_files", 30, open_500_files),
+            scenario("diff_scroll_500_files", 300, scroll_500_files),
         ]
     }
 
     /// An `App` on `dir`, its screen [`COLS`] by [`ROWS`], with no tab.
-    fn perf_app(dir: &Path) -> Self {
+    pub(in crate::app) fn perf_app(dir: &Path) -> Self {
         std::env::set_current_dir(dir).expect("the scenario's directory exists");
         let mut app = Self::new(
             false,

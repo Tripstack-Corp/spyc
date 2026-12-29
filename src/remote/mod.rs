@@ -4,7 +4,8 @@
 //! ([`ssh`]), and the bootstrap through it ([`bootstrap`]): the far side's
 //! target and directories, the store entry this build needs there, and the
 //! push of this build's `spyc-jar` and `spyc` when it isn't there. A tab's jar
-//! there is started, and asked after, by [`far_jar`]. A host that is away is
+//! there is started, and asked after, by [`far_jar`], and an image pasted into
+//! the tab is put there by [`images`]. A host that is away is
 //! tried again for all its tabs at once ([`away`]). How each host stands, and
 //! the user's own end of its connection, are [`standing`]'s; where one that isn't
 //! connected is, [`address`]'s. The directory there for the
@@ -28,6 +29,7 @@ mod control;
 pub mod far_jar;
 pub mod files;
 pub mod given_up;
+pub mod images;
 mod may_know;
 pub mod own_session;
 pub mod programs;

@@ -19,6 +19,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::{OWNER_MCP, tokens};
+use super::images::Images;
 use super::{FarTab, ForwardRequest, ForwardSpec, Jarred, Link, Msg, Reached, forwards, ssh};
 use crate::mcp::far::{Door, FarCaller, no_tools};
 use crate::mcp_cmd::McpRequest;
@@ -29,6 +30,8 @@ pub(super) struct Tools {
     /// Where the agent's requests go; `None` in a spyc that serves none.
     to_loop: Option<Sender<McpRequest>>,
     open: Arc<Mutex<Option<Open>>>,
+    /// What was pasted into it for that agent.
+    pub(super) images: Images,
 }
 
 /// A tab's door, and the socket on its host that leads to it.
@@ -70,6 +73,7 @@ impl Tools {
         Self {
             to_loop: self.to_loop.clone(),
             open: Arc::default(),
+            images: Images::default(),
         }
     }
 
@@ -80,9 +84,10 @@ impl Tools {
         drop(was);
     }
 
-    /// Close the door, if one is open.
+    /// Close the door, if one is open, and have the images there go.
     pub(super) fn close(&self) {
         self.put(None);
+        self.images.close();
     }
 
     /// The socket there, when it is in `dir`: one of the connection that
@@ -113,7 +118,7 @@ impl Reached<'_> {
         match self.open_tools(to_loop) {
             Ok(there) => Some(there),
             Err(why) => {
-                tab.tools.close();
+                tab.tools.put(None);
                 no_tools(&tab.id, &tab.host, &format!("{why:#}"));
                 None
             }

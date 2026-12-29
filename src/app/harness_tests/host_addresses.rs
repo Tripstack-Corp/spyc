@@ -53,6 +53,21 @@ fn row(t: &mut Many, host: &str, width: u16) -> String {
         .to_string()
 }
 
+/// Go round until `host`'s row says `words`. The first look at a host says "connecting"
+/// while its state can't be seen, as another test of this process may be at the hosts
+/// just then; from then on its row keeps what it said.
+fn comes_to_say(t: &mut Many, host: &str, words: &[&str]) {
+    eventually("the host says how it stands", || {
+        round(t);
+        says(&row(t, host, 120), words)
+    });
+}
+
+/// Go round until `host` reads as not connected.
+fn stands(t: &mut Many, host: &str) {
+    comes_to_say(t, host, &[host, "not connected"]);
+}
+
 /// Whether `row` says `words` in this order.
 fn says(row: &str, words: &[&str]) -> bool {
     let mut rest = row;
@@ -87,7 +102,8 @@ fn an_address_comes_in_after_the_picker_has_opened() {
             Some("192.0.2.14".into())
         });
         open(t);
-        assert!(says(&row(t, "gpu", 120), &["gpu", "not connected"]));
+        stands(t, "build");
+        stands(t, "gpu");
         go.send(()).unwrap();
         all_in(t);
         for width in [120, 80, 60] {
@@ -138,8 +154,8 @@ fn a_name_that_never_resolves_holds_up_nothing() {
             row(t, "build", 120).contains("192.0.2.14")
         });
         assert!(t.app.addresses_awaited(), "premise: one is still out");
-        let gpu = row(t, "gpu", 120);
-        assert!(says(&gpu, &["gpu", "not connected"]), "{gpu:?}");
+        stands(t, "gpu");
+        assert!(t.app.addresses_awaited(), "its address came after all");
         press(t, KeyCode::Char('q'));
         assert!(lines(&t.app).is_none(), "q didn't close it");
         drop(never);
@@ -245,13 +261,14 @@ fn a_connected_hosts_address_is_its_connections() {
         for at in ["192.0.2.14", "2001:db8::1:7"] {
             let connection = Connection::new(dir.path(), "ha-moves", at);
             open(t);
+            comes_to_say(t, "ha-moves", &["ha-moves", at, "connected"]);
             for width in [120, 80, 60] {
                 let row = row(t, "ha-moves", width);
                 assert!(says(&row, &["ha-moves", at, "connected"]), "{row:?}");
                 assert!(!row.contains("198.51"), "{row:?}");
             }
             drop(connection);
-            round(t);
+            stands(t, "ha-moves");
             all_in(t);
             let row = row(t, "ha-moves", 120);
             let words = ["ha-moves", "198.51.100.7", "not connected"];
@@ -279,6 +296,7 @@ fn a_hostname_with_escapes_is_text_in_the_frame() {
             Arc::new(move |alias| crate::remote::address::asked(&ssh, alias, long, |_| Vec::new()));
         open(t);
         all_in(t);
+        stands(t, "gpu");
         let gpu = row(t, "gpu", 120);
         assert!(says(&gpu, &["gpu", "evil", "not connected"]), "{gpu:?}");
         assert!(!gpu.contains(['\u{1b}', '\u{202e}']), "{gpu:?}");
@@ -377,7 +395,7 @@ fn an_address_comes_in_while_another_host_connects() {
             Some("192.0.2.14".into())
         });
         open(t);
-        assert!(says(&row(t, "build", 120), &["build", "not connected"]));
+        stands(t, "build");
         let held = hosts().held_as_by_a_connect();
         go.send(()).unwrap();
         all_in(t);

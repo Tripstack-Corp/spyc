@@ -1246,6 +1246,8 @@ mod transcript_yank_tests {
         let ctx = RenderCtx {
             theme,
             full_width: true,
+            cols: 80,
+            outline: crate::ui::pager::panel::Look::default(),
             tab_width: 8,
             intraline: crate::config::Intraline::default(),
             dragging: false,
@@ -1371,6 +1373,8 @@ mod transcript_layout_tests {
         let ctx = RenderCtx {
             theme,
             full_width: true,
+            cols: 80,
+            outline: crate::ui::pager::panel::Look::default(),
             tab_width: 4,
             intraline: crate::config::Intraline::default(),
             dragging: false,
@@ -1621,6 +1625,8 @@ mod transcript_parts_tests {
             let ctx = RenderCtx {
                 theme: crate::ui::theme::Theme::default(),
                 full_width: false,
+                cols: 80,
+                outline: crate::ui::pager::panel::Look::default(),
                 tab_width: 4,
                 intraline: crate::config::Intraline::default(),
                 dragging: false,
