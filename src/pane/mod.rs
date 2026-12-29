@@ -51,6 +51,7 @@ pub mod pty_host;
 mod runs_input;
 mod scroll;
 mod send;
+mod silent_shell;
 pub mod unread;
 mod who_asked;
 
@@ -1004,6 +1005,8 @@ mod idle_tests;
 mod kitty_take_back_tests;
 #[cfg(test)]
 mod modes_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod silent_shell_tests;
 #[cfg(test)]
 mod tests;
 mod waits;
