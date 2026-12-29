@@ -147,11 +147,14 @@ impl Images {
 
     /// The images in the directory `path` that go as one of `size` comes.
     fn old_in(&self, path: &str, size: u64) -> Vec<String> {
-        let state = self.lock();
-        let dir = state.dir.as_ref().filter(|dir| dir.path == path);
-        let images = dir.map_or(&[][..], |dir| &dir.images);
-        let old = images[..making_room(images, size)].iter();
-        old.map(|(file, _)| file.clone()).collect()
+        let old = |dir: &Dir| {
+            let goes = making_room(&dir.images, size);
+            let old = dir.images[..goes].iter();
+            old.map(|(file, _)| file.clone()).collect()
+        };
+        (self.lock().dir.as_ref())
+            .filter(|dir| dir.path == path)
+            .map_or_else(Vec::new, old)
     }
 
     /// `file`, of `size`, came to the directory `path`, and `old` went from it.
