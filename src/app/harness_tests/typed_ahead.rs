@@ -70,7 +70,8 @@ fn read_to(app: &mut App, got: &Path, last: &str, most: usize) -> String {
 
 /// Lines `from..to`, each unlike the others, ended as Enter ends them.
 fn lines(from: usize, to: usize) -> String {
-    (from..to).map(|n| format!("line {n:04}\r")).collect()
+    let all: Vec<String> = (from..to).map(|n| format!("line {n:04}\r")).collect();
+    all.concat()
 }
 
 /// Four thousand keys typed while the jar answers nothing, a marked paste and a
@@ -176,10 +177,7 @@ fn a_paste_at_a_one_key_question_is_said_to_be_dropped() {
         assert!(app.open_landed_tab_in("cat", dir.path()));
         app.set_pane_focus(true);
         key(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
-        let asks = app
-            .handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
-            .unwrap();
-        assert!(asks.is_empty());
+        key(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
         assert!(
             matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::ClosePane)),
             "premise: it asks"
