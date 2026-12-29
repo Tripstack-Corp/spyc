@@ -84,6 +84,10 @@ fn a_terminal_spyc_never_drew_on_keeps_its_own() {
             next.type_keys(b"echo at-$((6*7))\r");
             next.text().contains("at-42")
         });
+        // A leaving key behind other text may be a paste's: it is typed once
+        // the client has read all that came before it.
+        next.type_keys(b"echo all-$((6*8))\r");
+        next.wait_for("what was typed to be answered", "all-48");
         leave(&dirs, &jar, &next);
         let _ = next.exit();
         assert!(!next.text().contains(ALT_SCREEN), "premise: {how}");
