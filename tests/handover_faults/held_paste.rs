@@ -546,3 +546,32 @@ fn read_in_a_part(jars: bool) {
     sh.a.type_keys(b"exit\r");
     sh.quit();
 }
+
+/// `cat` prints nothing as it starts, so its jar hasn't said that it is in front.
+#[test]
+fn a_silent_program_run_from_macoss_bash_has_its_paste() {
+    pasted_at_a_silent_program(true);
+}
+
+#[test]
+fn a_silent_program_run_from_macoss_bash_has_its_paste_without_a_jar() {
+    pasted_at_a_silent_program(false);
+}
+
+fn pasted_at_a_silent_program(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"cat > $GOT\r");
+    let got = sh.world.root.join("got");
+    eventually("cat has its file", || got.exists(), || sh.screen());
+    sh.a.type_keys(b"\x1b[200~three\nfour\n\x1b[201~");
+    sh.a.type_keys(b"\x04");
+    sh.wrote("got", "three\nfour\n");
+    assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
+    sh.is_back(0);
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
