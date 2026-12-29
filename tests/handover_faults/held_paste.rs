@@ -485,3 +485,64 @@ fn lines_pasted_into_macoss_bash_wait_for_the_chord_alone() {
     a.type_keys(b"\x01k:q\r");
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
 }
+
+/// What the prompt of macOS's bash runs, as `PS1='$(git branch)'` does, is in its
+/// group for a moment. Lines pasted just then are for the bash, which would run them.
+#[test]
+fn macoss_bash_holds_a_paste_while_its_prompt_is_made() {
+    pasted_as_a_prompt_is_made(true);
+}
+
+#[test]
+fn macoss_bash_holds_a_paste_while_its_prompt_is_made_without_a_jar() {
+    pasted_as_a_prompt_is_made(false);
+}
+
+fn pasted_as_a_prompt_is_made(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    let made = "PROMPT_COMMAND='x=$(echo made-$((1+1)) >&2; cat $GO)' /bin/bash --norc\r";
+    sh.a.type_keys(made.as_bytes());
+    sh.shows("made-2");
+    sh.holds("a program its prompt runs");
+    sh.lets_go("go");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// A part of a line that macOS's bash runs in a process of its own, with no
+/// program started, looks like that bash in all but this. It reads its paste.
+#[test]
+fn what_reads_in_a_part_of_macoss_bash_has_its_paste() {
+    read_in_a_part(true);
+}
+
+#[test]
+fn what_reads_in_a_part_of_macoss_bash_has_its_paste_without_a_jar() {
+    read_in_a_part(false);
+}
+
+fn read_in_a_part(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    for (at, reads) in [
+        "(echo up-$((0+1)); read a; read b; echo \"got-$a-$b-1\")",
+        "{ echo up-$((1+1)); while read l; do echo \"$l-2\"; [ $l = four ] && break; done; } | cat",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sh.a.type_keys(format!("{reads}\r").as_bytes());
+        sh.shows(&format!("up-{}", at + 1));
+        sh.a.type_keys(b"\x1b[200~three\nfour\n\x1b[201~");
+        sh.shows(["got-three-four-1", "four-2"][at]);
+        assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
+    }
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
