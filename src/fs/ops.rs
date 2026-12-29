@@ -28,6 +28,8 @@ mod special;
 #[cfg(target_os = "macos")]
 pub use apart::remove_tree as remove_unpacked;
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
+#[cfg(any(not(target_os = "macos"), test))]
+pub use apart::take_what_purges_left;
 #[cfg(test)]
 pub use arrive::copy_over;
 #[cfg(any(not(target_os = "macos"), test))]

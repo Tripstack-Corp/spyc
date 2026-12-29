@@ -52,6 +52,26 @@ fn what_a_killed_spyc_left_goes_with_the_next_copy_there() {
     assert_eq!(names(&dest), ["a.txt"]);
 }
 
+/// A purge looks above the trash, past the folders that aren't there yet. `harness_tests`
+/// has it by keys, on Linux.
+#[test]
+fn what_a_killed_first_purge_left_above_the_trash_goes() {
+    for made in ["home/.local/share/Trash", "home/.local", "home"] {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let home = tmp.path().join("home");
+        fs::create_dir_all(tmp.path().join(made)).unwrap();
+        let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+        fs::rename(&left, home.join(left.file_name().unwrap())).unwrap();
+        fs::create_dir(home.join(".spyc-copy-theirs")).unwrap();
+        let before = names(&home).len();
+        take_what_purges_left(&home.join(".local/share/Trash"));
+        let after = names(&home);
+        assert_eq!(after.len(), before - 1, "{made}: {after:?}");
+        assert!(after.contains(&".spyc-copy-theirs".to_string()), "{made}");
+    }
+}
+
 /// Left in a folder within the one copied to, where the same copy goes again.
 #[test]
 fn what_a_killed_spyc_left_further_down_goes_with_the_next_copy_there() {
