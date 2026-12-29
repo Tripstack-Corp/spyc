@@ -15,7 +15,7 @@ use super::{Link, Ready};
 use crate::pane::jar::listed::{self, Listed};
 
 /// How long a host has to answer.
-const WAIT: Duration = Duration::from_secs(15);
+pub const WAIT: Duration = Duration::from_secs(15);
 
 /// The most of an answer that is read.
 const MOST: u64 = 1 << 20;

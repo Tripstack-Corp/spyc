@@ -7,8 +7,10 @@
 //! nothing in it is shown before it is cleaned, and none of it says that a
 //! program has gone: only what may be opened, which the take of the jar decides.
 
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +20,17 @@ use super::take;
 
 /// How long one jar is given to describe itself.
 const DESCRIBE: Duration = Duration::from_secs(1);
+
+/// How long all of them are: the spyc that asked waits [`WAIT`], the way there and
+/// back in it.
+///
+/// [`WAIT`]: crate::remote::programs::WAIT
+const ALL: Duration = Duration::from_secs(8);
+
+const _: () = assert!(ALL.as_secs() + DESCRIBE.as_secs() < crate::remote::programs::WAIT.as_secs());
+
+/// How many are asked at once.
+const AT_ONCE: usize = 16;
 
 /// The most jars read of one reply.
 const MOST: usize = 1000;
@@ -59,9 +72,10 @@ pub enum Has {
 }
 
 impl Listed {
-    fn at(socket: &Path) -> Self {
+    /// The jar at `socket`, given `wait` to describe itself.
+    fn at(socket: &Path, wait: Duration) -> Self {
         let at = socket.display().to_string();
-        let Ok(fields) = place::describe_within(socket, DESCRIBE) else {
+        let Ok(fields) = place::describe_within(socket, wait) else {
             return Self {
                 socket: at,
                 silent: true,
@@ -108,19 +122,49 @@ pub fn print() -> anyhow::Result<()> {
     )
     .pop()
     .unwrap_or_default();
-    let mut said = 0;
-    for socket in place::sockets_in(&dir)? {
-        if matches!(
-            socket_state(&socket),
-            SocketState::Stale | SocketState::Missing
-        ) {
-            continue;
-        }
-        println!("{}", serde_json::to_string(&Listed::at(&socket))?);
-        said += 1;
+    let jars = all_at(&place::sockets_in(&dir)?, DESCRIBE, ALL);
+    for jar in &jars {
+        println!("{}", serde_json::to_string(jar)?);
     }
-    println!("end {said}");
+    println!("end {}", jars.len());
     Ok(())
+}
+
+/// The jars at `sockets`, in their order, `each` given that long to answer. One that
+/// isn't reached within `all` is listed as silent.
+fn all_at(sockets: &[PathBuf], each: Duration, all: Duration) -> Vec<Listed> {
+    let until = Instant::now() + all;
+    let next = AtomicUsize::new(0);
+    let jars = Mutex::new(Vec::new());
+    let ask = || {
+        while let place = next.fetch_add(1, Ordering::Relaxed)
+            && let Some(socket) = sockets.get(place)
+        {
+            if matches!(
+                socket_state(socket),
+                SocketState::Stale | SocketState::Missing
+            ) {
+                continue;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let jar = Listed::at(socket, left.min(each));
+            let mut jars = jars.lock().unwrap_or_else(PoisonError::into_inner);
+            jars.push((place, jar));
+        }
+    };
+    std::thread::scope(|threads| {
+        for _ in 1..AT_ONCE.min(sockets.len()) {
+            let thread = crate::threads::refusable(std::thread::Builder::new());
+            // This thread asks too, so one refused only makes it slower.
+            if thread.spawn_scoped(threads, ask).is_err() {
+                break;
+            }
+        }
+        ask();
+    });
+    let mut jars = jars.into_inner().unwrap_or_else(PoisonError::into_inner);
+    jars.sort_by_key(|(place, _)| *place);
+    jars.into_iter().map(|(_, jar)| jar).collect()
 }
 
 /// The jars `reply` lists; why not, for one that isn't whole.
@@ -156,6 +200,63 @@ pub fn read(reply: &str) -> Result<Vec<Listed>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Jars that are there and give no answer are each listed: many are asked at
+    /// once, and past the time for all none is waited for, with threads to be had
+    /// or not.
+    #[test]
+    fn many_silent_jars_are_listed_in_time() {
+        use crate::patience::{HANG_GUARD, Patience};
+        /// Fewer than are asked at once.
+        const TOGETHER: usize = 10;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jls");
+        let jars = dir.path().join("jars");
+        for dir in [dir.path(), &jars] {
+            crate::state::private::make_dir(dir).unwrap();
+        }
+        let sockets: Vec<PathBuf> = (0..20)
+            .map(|n| jars.join(format!("{n:016x}.sock")))
+            .collect();
+        let jar = |at| {
+            let jar = std::os::unix::net::UnixListener::bind(at).unwrap();
+            jar.set_nonblocking(true).unwrap();
+            jar
+        };
+        let jars: Vec<_> = sockets.iter().map(jar).collect();
+        let long = 2 * HANG_GUARD;
+        for (all, refused) in [
+            (long, false),
+            (Duration::ZERO, false),
+            (Duration::ZERO, true),
+        ] {
+            let asked = sockets.clone();
+            let listing = std::thread::spawn(move || {
+                let list = || all_at(&asked, long, all);
+                if refused {
+                    crate::threads::with_no_threads(list)
+                } else {
+                    list()
+                }
+            });
+            // Each hangs up once so many have been asked, and none before.
+            let mut held = Some(Vec::new());
+            let mut patience = Patience::new("the jars to be listed");
+            while !listing.is_finished() {
+                for jar in jars.iter().filter(|_| all == long) {
+                    if let (Ok((client, _)), Some(held)) = (jar.accept(), &mut held) {
+                        held.push(client);
+                    }
+                }
+                held = held.filter(|held| held.len() < TOGETHER);
+                patience.tick(|| format!("asked at once: {:?}", held.as_ref().map(Vec::len)));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let listed = listing.join().unwrap();
+            assert!(listed.iter().all(|jar| jar.silent));
+            let at: Vec<PathBuf> = listed.iter().map(|jar| (&jar.socket).into()).collect();
+            assert_eq!(at, sockets);
+        }
+    }
 
     /// A reply is taken whole or not at all: one cut short, one that counts
     /// wrong and one that isn't JSON say nothing of what runs there.
