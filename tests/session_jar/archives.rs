@@ -277,7 +277,11 @@ fn an_archive_written_inside_another_is_a_change_to_write_there() {
     ];
     let spyc = Attached::start_env(&dirs, &[], env);
     spyc.wait_drawn(&dirs.mark());
-    let at = |what: &str| eventually("the cursor is there", || dirs.context_shows(what));
+    let at = |what: &str| {
+        eventually(&format!("the cursor on {what}"), || {
+            dirs.context_shows(what)
+        })
+    };
     at("outer.zip");
     spyc.type_keys(b"\r");
     at("inner.zip");
