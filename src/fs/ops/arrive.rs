@@ -3,7 +3,7 @@
 //! ([`super::apart`]) and moved in from there, never over what another program put
 //! at the name meanwhile.
 
-use super::apart::{Apart, There, UntilEnding, is_beside_a_file};
+use super::apart::{Apart, There, UntilEnding, is_beside_a_file, reached};
 #[cfg(any(not(target_os = "macos"), test))]
 use super::{Copies, copy_tree_by, remove_tree};
 use super::{atomic, kept};
@@ -137,6 +137,9 @@ fn move_all_in(tree: &Path, dest: &Path) -> io::Result<Vec<(PathBuf, u32)>> {
         return Err(io::Error::other("there is nothing in its archive"));
     }
     for (n, (from, to)) in moves.iter().enumerate() {
+        if n == 1 {
+            reached("restore.joins");
+        }
         if let Err(e) = move_new(from, to, None) {
             if went_along(from) {
                 continue;
