@@ -573,7 +573,9 @@ rows above the prompt. On a terminal that can't show images it is drawn in block
 which is enough to tell one screenshot from another but not to read it.
 
 These copies are only in memory, unless you save one or open it with `o`. They go when you
-press `Enter` in the tab, even an `Enter` that doesn't send the message. Once it is sent,
+press `Enter` in the tab, even an `Enter` that doesn't send the message, such as one that
+picks from a list. `Shift+Enter`, `Alt+Enter` and `Ctrl+Enter`, which start a new line,
+keep them. Once it is sent,
 the image is in the agent's record. To turn off both the copies and the preview, set
 `preview_pasted_images = false` under `[pane]`.
 
