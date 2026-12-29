@@ -422,7 +422,7 @@ impl App {
                     } else {
                         "the rest of the script was dropped: "
                     };
-                    self.state.flash_error(format!("lua: {dropped}{why}"));
+                    self.flash_lua_error(dropped, &why);
                     break;
                 }
             }
@@ -532,8 +532,15 @@ impl App {
     /// Run an MCP-vocabulary mutation, surfacing an error response as a flash.
     fn say_lua_mcp(&mut self, cmd: McpCommand) {
         if let Err(why) = self.run_lua_mcp(cmd) {
-            self.state.flash_error(format!("lua: {why}"));
+            self.flash_lua_error("", &why);
         }
+    }
+
+    /// Say why a request failed, after what came of the script if anything did. `why` names
+    /// what the script passed: a path, a pattern.
+    fn flash_lua_error(&mut self, dropped: &str, why: &str) {
+        let why = spyc_jar::clean::shown_joined(why, spyc_jar::client::SHOWN_AT_MOST);
+        self.state.flash_error(format!("lua: {dropped}{why}"));
     }
 
     /// Run an MCP-vocabulary mutation: why, for one that is refused.
@@ -547,11 +554,7 @@ impl App {
             self.state.col_mut(side).opening = Some(opening);
         }
         match done {
-            // It names what the script passed: a path, a pattern.
-            McpResponse::Error { message } => Err(spyc_jar::clean::shown_joined(
-                &message,
-                spyc_jar::client::SHOWN_AT_MOST,
-            )),
+            McpResponse::Error { message } => Err(message),
             _ => Ok(()),
         }
     }
