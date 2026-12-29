@@ -162,7 +162,7 @@ fn a_claim_is_in_the_lines_or_in_the_border_never_both() {
                 let drawn = popup(t);
                 let lines = drawn[1].starts_with("│ Claimed");
                 let word = if dir { "claimed inside" } else { "claimed" };
-                let border = drawn[0].contains(&format!(" · {word}"));
+                let border = drawn[0].contains(&format!(" {word}"));
                 if lines == border {
                     wrong.push(format!("{w}x{h}: {:?}", &drawn[..2]));
                 }
