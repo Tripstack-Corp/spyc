@@ -674,8 +674,9 @@ pub fn own_start_secs() -> Option<u64> {
     Some(*OWN.get_or_init(|| secs))
 }
 
+/// The processes in group `pgid`, by pid alone.
 #[cfg(target_os = "macos")]
-fn group_pids(pgid: u32) -> Vec<u32> {
+pub fn group_pids(pgid: u32) -> Vec<u32> {
     use libproc::processes::{ProcFilter, pids_by_type};
     pids_by_type(ProcFilter::ByProgramGroup { pgrpid: pgid })
         .unwrap_or_default()

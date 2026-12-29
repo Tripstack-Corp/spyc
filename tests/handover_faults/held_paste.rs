@@ -11,8 +11,9 @@ const SCREEN: (usize, usize) = (30, 120);
 
 const LINES: &[u8] = b"\x1b[200~echo one >> $RAN\necho two >> $RAN\n\x1b[201~";
 
-/// Programs that leave a terminal's paste marks to whoever comes next.
-const STAND_INS: [(&str, &str); 5] = [
+/// Programs that leave a terminal's paste marks to whoever comes next, and one
+/// that only reads.
+const STAND_INS: [(&str, &str); 6] = [
     // A far shell that asks for them, its connection then lost.
     (
         "ssh",
@@ -26,6 +27,11 @@ const STAND_INS: [(&str, &str); 5] = [
     (
         "early",
         "printf '\\033[?2004hstarting'; read x < $GO; printf '\\033[?2004lstarted'; read x < $ON",
+    ),
+    // Three lines read from the terminal.
+    (
+        "reads",
+        "echo reading; read a; read b; read c; echo \"got-$a-$b-$c\"; read x < $GO",
     ),
     // A job behind the shell, once it is let go.
     ("late", "read x < $ON; printf '\\033[?2004hasked behind'"),
@@ -347,6 +353,84 @@ fn pasted_in_a_zsh_that_is_up(jars: bool) {
     assert_eq!(sh.file("ran"), "", "a line ran by itself");
     assert!(!sh.a.text().contains("held"), "{}", sh.screen());
     sh.a.type_keys(b"\x03");
+    sh.quit();
+}
+
+/// macOS's bash and sh run from a zsh, or in its place, would run a paste
+/// though the zsh had asked: it waits, and the zsh's own goes in once it is back.
+#[test]
+fn macoss_bash_run_from_a_zsh_holds_a_paste() {
+    run_from_a_zsh(true);
+}
+
+#[test]
+fn macoss_bash_run_from_a_zsh_holds_a_paste_without_a_jar() {
+    run_from_a_zsh(false);
+}
+
+fn run_from_a_zsh(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    for (at, (runs, up)) in [("/bin/bash --norc", "bash-3.2$"), ("sh", "sh-3.2$")]
+        .into_iter()
+        .enumerate()
+    {
+        sh.a.type_keys(format!("{runs}\r").as_bytes());
+        sh.shows(up);
+        sh.is_back(2 * at);
+        sh.holds(runs);
+        sh.a.type_keys(b"exit\r");
+        sh.is_back(2 * at + 1);
+        sh.a.type_keys(LINES);
+        sh.shows("P1% echo one");
+        sh.shows("echo two");
+        assert_eq!(sh.file("ran"), "", "a line ran by itself after {runs}");
+        sh.a.type_keys(b"\x03clear\r");
+        eventually(
+            "the screen is clear",
+            || !sh.screen().contains("echo two"),
+            || sh.screen(),
+        );
+    }
+    sh.a.type_keys(b"exec /bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    sh.is_back(4);
+    sh.holds("exec bash");
+    sh.quit();
+}
+
+/// A bash that runs a script or a command isn't at a prompt, and what it runs
+/// is in its group: a script that reads gets its paste at once, and so does an
+/// editor behind one that asked.
+#[test]
+fn what_a_macos_bash_was_given_to_run_has_its_paste() {
+    given_to_run(true);
+}
+
+#[test]
+fn what_a_macos_bash_was_given_to_run_has_its_paste_without_a_jar() {
+    given_to_run(false);
+}
+
+fn given_to_run(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash $BIN/reads\r");
+    sh.shows("reading");
+    sh.a.type_keys(b"\x1b[200~three\nfour\nfive\n\x1b[201~");
+    sh.shows("got-three-four-five");
+    sh.lets_go("go");
+    sh.is_back(0);
+    sh.a.type_keys(b"/bin/bash -c 'vim -u NONE new-file; true'\r");
+    sh.shows("\"new-file\"");
+    sh.a.type_keys(b"i");
+    sh.a.type_keys(LINES);
+    sh.shows("echo two");
+    assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
+    sh.a.type_keys(b"\x1b:q!\r");
+    sh.is_back(1);
     sh.quit();
 }
 

@@ -1,0 +1,33 @@
+//! Whether the group in front of a tab is macOS's own bash at its prompt, which
+//! never asks for paste marks. So marks that are on aren't its, nor does a shell
+//! that asked and then ran it, or gave way to it by `exec`, speak for it
+//! ([`super::held_paste`]).
+//!
+//! It is known by its file: `/bin/sh` runs `/bin/bash` too, and a bash from
+//! elsewhere is a recent one, which asks. It is at a prompt only if it was given
+//! no script or command and is alone in its group. What it runs at its prompt
+//! has a group of its own, but a program in `$(…)` or its startup files is in
+//! the bash's, and may have asked: a paste is for that one.
+//!
+//! Anything that can't be read is no such bash. Nor is one on another host,
+//! whose jar says neither its file nor who is in its group, nor any elsewhere
+//! than on macOS.
+
+/// Whether group `group`, in front, is that bash.
+#[cfg(target_os = "macos")]
+pub(super) fn never_asks(group: u32) -> bool {
+    let bash = std::path::Path::new("/bin/bash");
+    if super::jar::image::exe(group).is_none_or(|file| file != bash)
+        || crate::proc_group::group_pids(group) != [group]
+    {
+        return false;
+    }
+    let members = crate::proc_group::members(group);
+    (members.first().and_then(|member| member.argv.split_first()))
+        .is_some_and(|(_, args)| super::runs_input::bash_reads_the_terminal(args))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) const fn never_asks(_group: u32) -> bool {
+    false
+}
