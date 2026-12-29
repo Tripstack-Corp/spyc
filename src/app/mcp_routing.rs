@@ -15,6 +15,7 @@ use serde_json::json;
 
 use super::App;
 use super::state::ProjectId;
+use crate::agent::board_posts::Post;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 use crate::pane::tabs::AsGiven;
 
@@ -153,9 +154,18 @@ impl App {
             pane_id,
             kind,
             text,
+            body,
+            answers,
         } = command
         {
-            return self.post_to_board(project, &pane_id, kind, text, reply);
+            let said = Post {
+                kind,
+                text,
+                body,
+                answers,
+                ..Post::default()
+            };
+            return self.post_to_board(project, &pane_id, said, reply);
         }
         match self.mcp_target(&command, project) {
             Some(target) => self.in_project(target, |app| {

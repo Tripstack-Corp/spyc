@@ -73,7 +73,9 @@ fn with_repo(test: impl FnOnce(&mut App, &Path)) {
         std::fs::create_dir(&root).unwrap();
         repo(&root);
         run_git(&root, &["branch", "before"]);
-        test(&mut App::test_app(root.clone()), &root);
+        let mut app = App::test_app(root.clone());
+        app.view.term_size = (COLS, 30);
+        test(&mut app, &root);
     });
 }
 
@@ -90,12 +92,14 @@ fn shown(app: &App) -> Vec<Line<'static>> {
     pager(app).lines.iter().cloned().collect()
 }
 
+/// The terminal's columns: too few for an outline beside the diff.
+const COLS: u16 = 90;
+
 fn width(full: bool) -> usize {
-    let (cols, _) = crossterm::terminal::size().unwrap_or((80, 24));
     let cols = if full {
-        cols
+        COLS
     } else {
-        centered_body_width(cols)
+        centered_body_width(COLS)
     };
     usize::from(cols)
 }
@@ -241,7 +245,7 @@ fn check_view_3_random_keys_leave_the_view_whole() {
                             app.handle_key(key(c)).unwrap();
                         }
                     }
-                    'R' => app.handle_resize(90, 30),
+                    'R' => app.handle_resize(COLS, 30),
                     // A theme change: the next layout takes it up.
                     'T' => app.view.theme = app.view.theme.toggled(),
                     // And another `[diff] intraline`.
@@ -270,7 +274,7 @@ fn check_view_3_random_keys_leave_the_view_whole() {
             if app.view.theme.mono {
                 app.view.theme = app.view.theme.toggled();
             }
-            app.handle_resize(91, 30);
+            app.handle_resize(COLS, 31);
             finish(app);
             let now = shown(app);
             assert!(

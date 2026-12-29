@@ -19,7 +19,8 @@ use super::super::state::ProjectId;
 use super::super::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use super::posts::{line_of, page};
 use crate::agent::board_posts::{Post, Whose};
-use crate::state::boards::{self, Note, Write};
+use crate::state::boards::{self, Note, TakeOff, Write, newer};
+use crate::ui::agent_board::threads::counted;
 
 /// How long spyc on its way out waits for what it was given to post to be in
 /// the file: an append to a local file.
@@ -37,6 +38,8 @@ pub(in crate::app) struct BoardFiles {
     unread: HashMap<Whose, String>,
     /// The folder the files are in, once it is there.
     folder: Option<PathBuf>,
+    /// Whether what the thread did was flashed since the last pass.
+    has_said: bool,
 }
 
 impl BoardFiles {
@@ -90,8 +93,8 @@ impl App {
 
     /// Take what the thread said, and have it read the board of each project
     /// opened, or given another home, since the last pass. `tabs` are the ids
-    /// of those open.
-    pub(in crate::app) fn settle_boards(&mut self, tabs: &HashSet<String>) {
+    /// of those open. Returns whether it said something, which needs a frame.
+    pub(in crate::app) fn settle_boards(&mut self, tabs: &HashSet<String>) -> bool {
         self.apply_board_notes();
         let open = self.state.open_projects().map(|p| p.id);
         let mut opened: HashMap<_, _> = open.map(|id| (id, self.board_of(id))).collect();
@@ -104,12 +107,16 @@ impl App {
         let here = opened.values().cloned().collect();
         self.runtime.pickers.boards.files.opened = opened;
         self.state.board_posts.keep_only(tabs, &here);
+        std::mem::take(&mut self.runtime.pickers.boards.files.has_said)
     }
 
     /// Take what the thread said into the Model. A board in view asks for its
     /// own frame (`App::settle_agent_board`).
     pub(in crate::app) fn apply_board_notes(&mut self) {
         for note in self.runtime.pickers.boards.files.notes.drain() {
+            // The frame for the key that asked was drawn before the disk answered.
+            let says = matches!(note, Note::TakenOff(..) | Note::Cleared(..));
+            self.runtime.pickers.boards.files.has_said |= says;
             let posts = &mut self.state.board_posts;
             let unread = &mut self.runtime.pickers.boards.files.unread;
             if let Note::Whole(whose, _) | Note::More(whose, _) | Note::Posted(whose, _) = &note {
@@ -128,13 +135,15 @@ impl App {
                     if unread.get(&whose) != Some(&why) {
                         self.state.flash_error(format!("board: {why}"));
                         unread.insert(whose, why);
+                        self.runtime.pickers.boards.files.has_said = true;
                     }
                 }
+                Note::TakenOff(thread, gone) => self.note_taken_off(&thread, gone),
                 Note::Cleared(whose, Ok(in_file)) => {
                     let gone = in_file.max(posts.on(&whose).count());
                     posts.replace(&whose, Vec::new());
                     self.state
-                        .flash_info(format!("board: cleared of {}", counted(gone)));
+                        .flash_info(format!("board: cleared of {}", counted(gone, "post")));
                 }
                 Note::Cleared(_, Err(why)) => self
                     .state
@@ -143,10 +152,38 @@ impl App {
         }
     }
 
+    /// Say that `thread` went, `gone` posts of its file, or why it didn't.
+    fn note_taken_off(&mut self, thread: &TakeOff, gone: Result<usize, String>) {
+        let posts = &mut self.state.board_posts;
+        let (root, number) = (thread.root, thread.number);
+        let gone = match &thread.whose {
+            // One not in the file under this number is still shown if it was.
+            Whose::Home(_) => gone.inspect(|gone| {
+                if *gone > 0 {
+                    posts.take_off(&thread.whose, root);
+                }
+            }),
+            Whose::Project(_) => match posts.last_of(&thread.whose, root) {
+                Some(last) if last > thread.newest => Err(newer(last)),
+                _ => Ok(posts.take_off(&thread.whose, root)),
+            },
+        };
+        let (said, failed) = match gone {
+            Ok(0) => (format!("#{number} had gone already"), false),
+            Ok(1) => (format!("#{number} taken off"), false),
+            Ok(n) => {
+                let answers = counted(n - 1, "answer");
+                (format!("#{number} taken off with {answers}"), false)
+            }
+            Err(why) => (format!("#{number} wasn't taken off: {why}"), true),
+        };
+        self.say_on_the_board(&said, failed);
+    }
+
     /// Note a post in the session's event log, which has no word of it.
     fn note_post(&mut self, post: &Post) {
         let origin = self.tab_origin(&post.tab);
-        let long = post.text.chars().count();
+        let long = post.text.chars().count() + post.body.chars().count();
         let said = format!("#{} {}, {long} characters", post.number, post.kind.name());
         self.noting_from(Some(origin), |app| app.state.note_event(&said));
     }
@@ -206,11 +243,6 @@ impl App {
     }
 }
 
-/// `n` posts, in words.
-fn counted(n: usize) -> String {
-    format!("{n} post{}", if n == 1 { "" } else { "s" })
-}
-
 /// `:board`: all that is on the project's board, the latest first. `:board
 /// clear` takes every post off it, after a question.
 pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
@@ -236,7 +268,7 @@ pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
             PromptKind::BoardClearConfirm(whose),
             format!(
                 "take {} off the board of {label}, for every agent and for good? [y/N] ",
-                counted(posts.len())
+                counted(posts.len(), "post")
             ),
         ));
         return Vec::new();

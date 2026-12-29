@@ -169,6 +169,9 @@ impl App {
         if self.apply_pane_info_reads() | self.apply_remote_outcomes() | self.apply_remote_ends() {
             ctx.draw.mark(3);
         }
+        // So did a step of an image pasted at an agent there.
+        let landed = self.apply_far_images();
+        self.take_landing(landed, ctx, terminal, foreground_exec);
 
         // Drain finished Lua runs (woke via `Message::Wake(Wake::Lua)`): apply the
         // requests the script produced, running any effects they translate to.

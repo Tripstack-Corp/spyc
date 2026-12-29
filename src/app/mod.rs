@@ -132,6 +132,7 @@ mod effect;
 mod esc_guard;
 mod events;
 mod far_agent;
+mod far_images;
 mod file_ops;
 mod find_picker;
 mod focus;

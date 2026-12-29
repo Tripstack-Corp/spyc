@@ -96,9 +96,15 @@ impl MarkdownFold {
 }
 
 impl PagerView {
-    /// Is there an outline to act on? False for a non-markdown pager, and while
-    /// the `m` toggle is showing the source (whose line numbers are different).
+    /// Is there an outline to list? A rendered Markdown page's headings, not
+    /// while the `m` toggle is showing the source (whose line numbers are
+    /// different), or a diff's files and hunks, where there are several.
     pub fn has_outline(&self) -> bool {
+        self.has_headings() || self.diff.as_ref().is_some_and(|page| page.has_a_list())
+    }
+
+    /// Whether the view shows a Markdown page that has headings.
+    pub fn has_headings(&self) -> bool {
         self.markdown_rendered
             && self
                 .md_fold
@@ -115,7 +121,7 @@ impl PagerView {
     /// none, and on a page that all fits there never is: then it is
     /// [`Self::section_on_screen`].
     pub fn toggle_fold(&mut self, viewport: u16) -> bool {
-        if !self.has_outline() {
+        if !self.has_headings() {
             return false;
         }
         // `scroll` indexes the FOLDED buffer; the outline indexes the unfolded
@@ -142,7 +148,7 @@ impl PagerView {
 
     /// Collapse every section (`zM`).
     pub fn fold_all(&mut self, viewport: u16) -> bool {
-        if !self.has_outline() {
+        if !self.has_headings() {
             return false;
         }
         let anchor = self.section_read();
@@ -155,7 +161,7 @@ impl PagerView {
 
     /// Expand everything (`zR`).
     pub fn unfold_all(&mut self, viewport: u16) -> bool {
-        if !self.has_outline() {
+        if !self.has_headings() {
             return false;
         }
         let anchor = self.section_read();
@@ -169,7 +175,7 @@ impl PagerView {
     /// Scroll to the next (`forward`) or previous heading. Returns false when
     /// there isn't one in that direction.
     pub fn goto_heading(&mut self, forward: bool, viewport: u16) -> bool {
-        if !self.has_outline() {
+        if !self.has_headings() {
             return false;
         }
         // One of the last headings, gone to, stays below the top row.
@@ -214,6 +220,9 @@ impl PagerView {
     /// `goto_heading` did, and silently found no headings at all, because
     /// `position` over an empty map matches nothing.
     pub(super) fn unfolded_index(&self, row: usize) -> usize {
+        if let Some(page) = &self.diff {
+            return page.line_of(row);
+        }
         self.md_kept.get(row).copied().unwrap_or(row)
     }
 
@@ -229,7 +238,10 @@ impl PagerView {
 
     /// The folded row that shows unfolded line `line`: its own, or that of the
     /// fold that hides it.
-    fn row_showing(&self, line: usize) -> usize {
+    pub(super) fn row_showing(&self, line: usize) -> usize {
+        if let Some(page) = &self.diff {
+            return page.row_showing(line);
+        }
         if self.md_kept.is_empty() {
             return line;
         }
@@ -247,13 +259,17 @@ impl PagerView {
         shown().unwrap_or(h)
     }
 
+    /// The unfolded line heading `h` is on, or a diff's entry `h`.
+    pub(super) fn line_of_section(&self, h: usize) -> Option<usize> {
+        if let Some(page) = &self.diff {
+            return Some(page.line_of_entry(h));
+        }
+        Some(self.md_fold.as_ref()?.headings.get(h)?.line)
+    }
+
     /// Put heading `h` on the top row, or the fold that hides it.
     pub(super) fn show_section(&mut self, h: usize) {
-        let Some(line) = self
-            .md_fold
-            .as_ref()
-            .and_then(|f| Some(f.headings.get(h)?.line))
-        else {
+        let Some(line) = self.line_of_section(h) else {
             return;
         };
         self.stop_wanting();
@@ -263,6 +279,7 @@ impl PagerView {
 
     /// Go to heading `h` to read there: the folds that hide it open.
     pub fn go_to_section(&mut self, h: usize) {
+        self.open_the_file_of(h);
         if let Some(fold) = self.md_fold.as_mut()
             && !fold.folded.is_empty()
             && let Some(mut level) = fold.headings.get(h).map(|heading| heading.level)
@@ -293,6 +310,9 @@ impl PagerView {
 
     /// The heading line `row` is under, in outline indices.
     pub(super) fn section_of(&self, row: usize) -> Option<usize> {
+        if let Some(page) = &self.diff {
+            return page.entry_at(page.line_of(row));
+        }
         let fold = self.md_fold.as_ref()?;
         outline::heading_at_or_above(&fold.headings, self.unfolded_index(row))
     }
@@ -374,7 +394,7 @@ impl PagerView {
             .loading
             .as_ref()
             .is_some_and(super::below::Loading::has_text_to_come);
-        if !self.has_outline() || self.columns > 1 || has == 0 || marks || coming {
+        if !self.has_headings() || self.columns > 1 || has == 0 || marks || coming {
             return None;
         }
         let fold = self.md_fold.as_mut()?;
@@ -399,7 +419,7 @@ impl PagerView {
     /// looks at the source: the next frame asks for it again.
     pub fn lay_out_again(&mut self, side: Option<super::below::OtherSide>) -> bool {
         let marks = self.visual.is_some() || self.placement.is_some();
-        let shows = self.has_outline();
+        let shows = self.has_headings();
         let Some(fold) = self.md_fold.as_mut() else {
             return false;
         };
@@ -460,7 +480,11 @@ impl PagerView {
     /// opening lays it out like that, so that is the one to go back to.
     pub fn reading_line_as_opened(&self) -> usize {
         let line = self.reading_line();
-        let Some(fold) = self.md_fold.as_ref().filter(|_| self.has_outline()) else {
+        if let Some(page) = &self.diff {
+            // An editor gets a diff with every file open.
+            return page.line_of(line);
+        }
+        let Some(fold) = self.md_fold.as_ref().filter(|_| self.has_headings()) else {
             return line;
         };
         let Some(end) = fold.opened.last() else {

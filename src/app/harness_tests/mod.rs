@@ -561,6 +561,7 @@ mod board_later;
 mod board_news;
 mod board_places;
 mod board_posts;
+mod board_threads;
 mod branch_diff;
 mod broken_config;
 #[cfg(unix)]
@@ -591,6 +592,7 @@ mod cwd_file;
 mod default_strip;
 mod detach_at_work;
 mod detach_waits;
+mod diff_outline;
 mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;

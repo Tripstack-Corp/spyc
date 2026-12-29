@@ -672,7 +672,7 @@ fn to_new_name(path: &Path, dest: &Path, mount: &ArchiveMount, shown: String) ->
 
 /// What the mount's listing shows at the displayed path `shown`, or `None`
 /// where it shows nothing, as for a path on disk that doesn't exist.
-fn shown_kind(mount: &ArchiveMount, shown: &str) -> Option<EntryKind> {
+pub(in crate::app) fn shown_kind(mount: &ArchiveMount, shown: &str) -> Option<EntryKind> {
     if shown.is_empty() {
         return Some(EntryKind::Dir);
     }

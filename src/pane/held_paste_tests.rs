@@ -9,7 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use spyc_jar::proto::Msg;
 
 use super::engine::Engine as _;
-use super::held_paste::{GONE, STARTS};
+use super::held_paste::{GONE, SILENT, STARTS};
 use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at, host_in_far_jar};
 use super::{Pane, PaneEngine};
 
@@ -821,4 +821,89 @@ fn a_long_line_on_another_host_waits_for_the_shell_it_was_pasted_at() {
         assert_eq!(line(&for_the_shell), waits, "{front} in front");
         assert!(!line(&for_the_job), "{front} in front");
     }
+}
+
+/// `groups` are macOS's bash, at a prompt, from now on.
+fn macoss_bash(groups: &[u32]) {
+    SILENT.with(|silent| *silent.borrow_mut() = groups.to_vec());
+}
+
+/// macOS's bash never asks, so that the zsh it is run from did says nothing of
+/// it. Lines pasted there wait, and are put on the zsh's prompt once that is back.
+#[test]
+fn a_macos_bash_run_from_a_zsh_holds_a_paste() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    tab.key('b');
+    tab.prints(OFF);
+    macoss_bash(&[JOB]);
+    tab.runs(JOB, "bash-3.2$ ");
+    assert!(tab.holds());
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints("still there");
+    assert!(tab.pane.lines_held().is_some(), "looked at again");
+    tab.runs(LATER, "cat, run by the bash");
+    assert!(tab.pane.lines_held().is_some(), "sent to what it runs");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), format!("b{MARKED}z"));
+    assert!(!tab.holds(), "the zsh");
+}
+
+/// `exec bash` keeps the zsh's group, and `exec zsh` typed there the bash's.
+#[test]
+fn a_macos_bash_that_takes_a_zshs_place_holds_a_paste() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    tab.key('e');
+    macoss_bash(&[SHELL]);
+    tab.prints(&format!("{OFF}bash-3.2$ "));
+    assert!(tab.holds(), "the bash");
+    tab.pane.send_paste(LINES).unwrap();
+    macoss_bash(&[]);
+    tab.prints(&format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), format!("e{MARKED}z"), "a zsh again");
+}
+
+/// Marks left on by a program that is over before its output is read, with the
+/// next of its line in front (`killed; /bin/bash --norc`). Let in by the
+/// chord, that bash gets the lines without marks, which it would run.
+#[test]
+fn marks_read_late_arent_the_macos_bash_in_front() {
+    let mut tab = Tab::new("bash");
+    macoss_bash(&[SHELL, LATER]);
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.runs(LATER, &format!("{ON}sh-3.2$ "));
+    assert!(tab.holds());
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.send_held_lines().is_some());
+    assert_eq!(tab.sent(), format!("\r{LINES}z"));
+}
+
+/// Two such programs, a line each, with the shell back in front: neither a new
+/// paste nor lines that wait are for it.
+#[test]
+fn marks_left_on_twice_arent_the_macos_bash_behind_them() {
+    let mut tab = Tab::new("bash");
+    macoss_bash(&[SHELL]);
+    tab.prints("bash-3.2$ ");
+    tab.pane.send_paste(LINES).unwrap();
+    for time in 1..=3 {
+        tab.prints(&format!("{ON}Killed: 9\r\nbash-3.2$ "));
+        assert!(tab.pane.lines_held().is_some(), "waiting, time {time}");
+    }
+    assert!(tab.pane.drop_held_lines().is_some());
+    assert!(tab.holds());
+}
+
+/// Marks left on, the tab then taken by a spyc that was told nothing of it.
+#[test]
+fn marks_a_jar_replays_as_on_arent_the_macos_bash_in_front() {
+    macoss_bash(&[SHELL]);
+    let mut next = Tab::taken_back("bash", ON.len());
+    next.prints(ON);
+    crate::patience::until("the replay's end", Duration::from_millis(1), || {
+        next.pane.host.replay_ended()
+    });
+    assert!(next.holds());
 }

@@ -41,6 +41,8 @@ By the owner, unless marked.
 | The board is kept on disk, per project | 2026-12-28 |
 | spyc compresses its connection to a host ([#2833](https://github.com/Tripstack-Corp/spyc/issues/2833)). A design weighs how a busy tab out of view uses less of the link ([#2834](https://github.com/Tripstack-Corp/spyc/issues/2834)) | 2026-12-28 |
 | Agents of different makers read each other's posts from the start, with a setting to turn it off. Watching the board comes in a later slice | 2026-12-28 |
+| Eight items that weren't started move to 3.2 ([the list](#moved-to-32)), so 3.1 finishes what is under way and mends faults | 2026-12-29 |
+| `^a v` keeps its limit of the newest 100,000 lines. Searching whole past conversations comes with [#2604](https://github.com/Tripstack-Corp/spyc/issues/2604) | 2026-12-29 |
 | The full Git review workspace ([draft](GIT_REVIEW_WORKSPACE_PLAN.md)) is looked at later | 2026-12-24 |
 
 Where the detailed plans made a recommendation and nobody has said otherwise, this plan follows it.
@@ -78,7 +80,7 @@ Three stages, each ending in something that can be released. In the tables:
 |---|---|
 | A. Speed | The rest of Wave 2, then Wave 3 (P6, P7, P10 to P13) |
 | C. Board | Branch and background work on each row, the agent that claimed a file (status line and menu), the board the agents share |
-| D. Remote | Files, images, the host list, agent forwarding |
+| D. Remote | Files, images, the host list, a host's folder in a column |
 | E. Jars | Tabs without jars removed ([#1612](https://github.com/Tripstack-Corp/spyc/issues/1612)) and what follows from it |
 | F. Panes | `^a v` pages from disk ([#845](https://github.com/Tripstack-Corp/spyc/issues/845)), times ([#2288](https://github.com/Tripstack-Corp/spyc/issues/2288)), tab order and labels |
 | G. Reader | The outline panel ([#2625](https://github.com/Tripstack-Corp/spyc/issues/2625)), then large diffs ([#2626](https://github.com/Tripstack-Corp/spyc/issues/2626)). CSV tables ([#288](https://github.com/Tripstack-Corp/spyc/issues/288), [#291](https://github.com/Tripstack-Corp/spyc/issues/291)) |
@@ -86,7 +88,7 @@ Three stages, each ending in something that can be released. In the tables:
 
 ### Stage 3, for the final
 
-Images in tabs ([#2279](https://github.com/Tripstack-Corp/spyc/issues/2279)), the remote column, Wave 4, the mark on claimed files in the list and a viewer per file type. **Nothing in stage 3 holds the release.** What isn't ready goes to 3.2.
+What is left of the remote column, Wave 4 and the mark on claimed files in the list. **Nothing in stage 3 holds the release.** What isn't ready goes to 3.2.
 
 A slice in the tracks below that no stage names goes in when its files are free, small ones first.
 
@@ -144,9 +146,9 @@ B1 and B2 are written on a branch whose tests haven't all passed yet. While a fo
 | C5. Counts of background shells and helpers. Counts only, never their descriptions | [#2427](https://github.com/Tripstack-Corp/spyc/issues/2427) | S | no |
 | C6. The latest turns at the foot of the board | [#2428](https://github.com/Tripstack-Corp/spyc/issues/2428) | M | no |
 | C7. The agent that claimed a file: status line and menu first, then a mark in the list | [#2443](https://github.com/Tripstack-Corp/spyc/issues/2443) | M, M | no |
-| C8. A warning when Claude's memory file nears the length Claude stops reading at, once that limit is measured. Instruction files, codex and agy come later | [#1818](https://github.com/Tripstack-Corp/spyc/issues/1818) | S | no |
+| C8. *Moved to 3.2.* A warning when Claude's memory file nears the length Claude stops reading at, once that limit is measured. Instruction files, codex and agy come later | [#1818](https://github.com/Tripstack-Corp/spyc/issues/1818) | S | no |
 | C9. The board the agents share: posts with whole results, answers, notes of the user's, kept on disk for each project. In slices ([design](AGENT_BOARD.md)) | [#817](https://github.com/Tripstack-Corp/spyc/issues/817) | L | yes, security |
-| C10. A blocked agent's whole request on its row, off by default and kept in memory only | [#2442](https://github.com/Tripstack-Corp/spyc/issues/2442) | M | yes, privacy |
+| C10. *Moved to 3.2.* A blocked agent's whole request on its row, off by default and kept in memory only | [#2442](https://github.com/Tripstack-Corp/spyc/issues/2442) | M | yes, privacy |
 
 C1 is written on a branch: it has to be brought up to `main`, looked at on a real screen and refuted. C10 is the first step of [#2442](https://github.com/Tripstack-Corp/spyc/issues/2442). **Answering a permission prompt from the board isn't in 3.1**, and no post on it answers one (C9); a short spike on Claude Code's hook decides whether it can be done without typing keys into the agent.
 
@@ -167,10 +169,10 @@ The umbrella is [#2182](https://github.com/Tripstack-Corp/spyc/issues/2182). The
 | D8. Pasted images, the gallery, `^a v` and the agent strip | | L | yes |
 | D9. `Space h`: a project's hosts and what still runs on each | | L | for taking over a jar |
 | D10. ssh connections left by a killed spyc are ended | [#2278](https://github.com/Tripstack-Corp/spyc/issues/2278) | M | no |
-| D11. SSH agent forwarding | [#2303](https://github.com/Tripstack-Corp/spyc/issues/2303) | L | yes |
+| D11. *Moved to 3.2.* SSH agent forwarding | [#2303](https://github.com/Tripstack-Corp/spyc/issues/2303) | L | yes |
 | D12. `:cd host:/dir` in a column. Closes [#2182](https://github.com/Tripstack-Corp/spyc/issues/2182) | | L | yes |
 
-D1, D2 and D3 can start together; D4, D5 and D6 follow in turn. Typing that fell behind ([#2349](https://github.com/Tripstack-Corp/spyc/issues/2349)) is fixed in 3.0.1. D11 is the first to drop.
+D1, D2 and D3 can start together; D4, D5 and D6 follow in turn. Typing that fell behind ([#2349](https://github.com/Tripstack-Corp/spyc/issues/2349)) is fixed in 3.0.1.
 
 ### E. Jars and sessions
 
@@ -197,7 +199,7 @@ E1 can start at once, since it changes only tests. **E2 waits for D4 and D5**, b
 | F1. Lines can be added above the pager's view without moving it | [#845](https://github.com/Tripstack-Corp/spyc/issues/845) | M | no |
 | F2. `^a v` on Claude opens at the newest message and pages back to the first; then codex and agy | [#845](https://github.com/Tripstack-Corp/spyc/issues/845) | L, M, M, M | yes, for Claude |
 | F3. Times beside output in `^a v`; then kept across a restart; then for output while spyc was away | [#2288](https://github.com/Tripstack-Corp/spyc/issues/2288) | M, M, L | yes |
-| F4. Images from programs in a tab: Kitty and Ghostty first, then iTerm2 and Sixel | [#2279](https://github.com/Tripstack-Corp/spyc/issues/2279) | M, M, L, M | yes |
+| F4. *Moved to 3.2.* Images from programs in a tab: Kitty and Ghostty first, then iTerm2 and Sixel | [#2279](https://github.com/Tripstack-Corp/spyc/issues/2279) | M, M, L, M | yes |
 | F5. Project labels use the whole bar; then an optional second row | [#1975](https://github.com/Tripstack-Corp/spyc/issues/1975) | S, M | no |
 | F6. Cropped tab labels stay different | [#483](https://github.com/Tripstack-Corp/spyc/issues/483) | S | no |
 | F7. `:tab-order`, then drag a tab's label | [#1679](https://github.com/Tripstack-Corp/spyc/issues/1679) | M, S | yes, for the first |
@@ -215,7 +217,7 @@ The live time gutter in [#2288](https://github.com/Tripstack-Corp/spyc/issues/22
 | G3. An outline panel on the right of a markdown file, for keys and mouse | [#2625](https://github.com/Tripstack-Corp/spyc/issues/2625) | L | After P9, P13 and F1. Its design is below |
 | G4. The same panel lists a diff's files and hunks | [#2626](https://github.com/Tripstack-Corp/spyc/issues/2626) | L | After G3 and P12 |
 | G5. Hidden characters are marked, and the file's name is cleaned in the title | [#2487](https://github.com/Tripstack-Corp/spyc/issues/2487) | M | Matters most for code an agent wrote |
-| G6. Choose the viewer for a type of file | [#2485](https://github.com/Tripstack-Corp/spyc/issues/2485) | M | Needs a design. A repository's own config can't set one, since a viewer is a command |
+| G6. *Moved to 3.2.* Choose the viewer for a type of file | [#2485](https://github.com/Tripstack-Corp/spyc/issues/2485) | M | Needs a design. A repository's own config can't set one, since a viewer is a command |
 | G7. CSV and TSV files as tables | [#288](https://github.com/Tripstack-Corp/spyc/issues/288), [#291](https://github.com/Tripstack-Corp/spyc/issues/291) | L | After P10. Its design is below |
 | G8. Keys for the view you are in, in the prompt row and first in `?` | [#96](https://github.com/Tripstack-Corp/spyc/issues/96), [#97](https://github.com/Tripstack-Corp/spyc/issues/97) | S, M | One list of keys feeds both |
 | G9. `r`, `s` and `~` in the prompt's Normal mode | [#2054](https://github.com/Tripstack-Corp/spyc/issues/2054) | S | A good first issue |
@@ -280,16 +282,12 @@ The detailed plans put these off or closed them. The owner wants them done, so t
 |---|---|---|---|
 | [#1816](https://github.com/Tripstack-Corp/spyc/issues/1816) | Mark a tab whose agent is out of date | How to learn the running and the installed version without polling | M |
 | [#1819](https://github.com/Tripstack-Corp/spyc/issues/1819) | Fork from an earlier message | Whether Claude Code's flag for it, which isn't in its help, is safe to rely on | M |
-| [#2429](https://github.com/Tripstack-Corp/spyc/issues/2429) | Progress of a run of worktrees | What makes a run: a branch prefix, or a group the user or an agent names | M |
 | [#1817](https://github.com/Tripstack-Corp/spyc/issues/1817) | Scheduled agent runs | What starts a run while spyc is closed, and what happens to one missed while the machine slept | L |
 | [#1990](https://github.com/Tripstack-Corp/spyc/issues/1990) | A limit on the MCP proxy's queues | What to do at the limit without stalling the agent | S |
 | [#1974](https://github.com/Tripstack-Corp/spyc/issues/1974) | An MCP proxy that doesn't need `initialize` | How it learns its pane, with 3.0's proxies still served as they are | M |
 | [#1854](https://github.com/Tripstack-Corp/spyc/issues/1854) | A systemd scope for each jar | A systemd machine to test on, since CI has none | M |
-| [#2302](https://github.com/Tripstack-Corp/spyc/issues/2302) | Predicted echo on slow links | Measure typing again now that [#2349](https://github.com/Tripstack-Corp/spyc/issues/2349) is fixed | L |
-| [#2297](https://github.com/Tripstack-Corp/spyc/issues/2297) | Use a copy of `spyc-jar` already on the host when its hash matches | Nothing, once D3 is in | S |
-| [#2298](https://github.com/Tripstack-Corp/spyc/issues/2298) | A small helper for the far machine in place of the whole of spyc | Nothing, once D8 is in and what it has to do is known. It also shrinks the archives | L |
 
-If the answer to one of them is "this can't be done safely yet", that goes in the issue and the owner decides again. [#1854](https://github.com/Tripstack-Corp/spyc/issues/1854), [#1974](https://github.com/Tripstack-Corp/spyc/issues/1974), [#1990](https://github.com/Tripstack-Corp/spyc/issues/1990), [#2297](https://github.com/Tripstack-Corp/spyc/issues/2297), [#2298](https://github.com/Tripstack-Corp/spyc/issues/2298) and [#2302](https://github.com/Tripstack-Corp/spyc/issues/2302) touch jars, sessions or another machine, so each needs a refuter.
+If the answer to one of them is "this can't be done safely yet", that goes in the issue and the owner decides again. [#1854](https://github.com/Tripstack-Corp/spyc/issues/1854), [#1974](https://github.com/Tripstack-Corp/spyc/issues/1974) and [#1990](https://github.com/Tripstack-Corp/spyc/issues/1990) touch jars, sessions or another machine, so each needs a refuter.
 
 Two issues without a milestone sit close to this work. [#2604](https://github.com/Tripstack-Corp/spyc/issues/2604) (search past conversations) should follow F2, whose reader it needs. [#921](https://github.com/Tripstack-Corp/spyc/issues/921) (notes on diff lines, sent to the agent) should follow G4. Both are for 3.2.
 
@@ -304,6 +302,21 @@ Two issues without a milestone sit close to this work. [#2604](https://github.co
 - Three slices add a saved-session field: a remote tab's host (D4) and the project's host list (D9), which the owner has approved, and the remote column's folder (D12), which follows the detailed plan. Any other needs the owner's word.
 
 ## Left for 3.2
+
+### Moved to 3.2
+
+Decided on 2026-12-29. None of these was started.
+
+- SSH agent forwarding to a host ([#2303](https://github.com/Tripstack-Corp/spyc/issues/2303), D11)
+- Typed keys shown at once on a slow link ([#2302](https://github.com/Tripstack-Corp/spyc/issues/2302))
+- A small helper on hosts in place of the whole of spyc ([#2298](https://github.com/Tripstack-Corp/spyc/issues/2298)) and using a host's own `spyc-jar` when it is the same file ([#2297](https://github.com/Tripstack-Corp/spyc/issues/2297))
+- Images from programs in a tab ([#2279](https://github.com/Tripstack-Corp/spyc/issues/2279), F4)
+- A viewer for each type of file ([#2485](https://github.com/Tripstack-Corp/spyc/issues/2485), G6)
+- A blocked agent's whole request on the board ([#2442](https://github.com/Tripstack-Corp/spyc/issues/2442), C10)
+- A warning when Claude's memory file gets too long ([#1818](https://github.com/Tripstack-Corp/spyc/issues/1818), C8)
+- How a group of worktrees stands ([#2429](https://github.com/Tripstack-Corp/spyc/issues/2429)): a group is a folder of worktrees, `<repo>.worktrees/<group>/`
+
+### spyc in a jar of its own
 
 **Running spyc in a jar of its own from the start ([#1847](https://github.com/Tripstack-Corp/spyc/issues/1847)).** Tabs already do, so an agent never ends with the terminal. This is about spyc itself. Its design was accepted for 3.0.0 and not built.
 
