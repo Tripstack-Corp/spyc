@@ -166,6 +166,7 @@ fn stream_paths() -> Box<dyn FnMut()> {
             limit: 200,
             walk_rx: None,
             walk_complete: false,
+            top: crate::fs::finder::TopK::default(),
         };
         for batch in paths.chunks(256) {
             picker.candidates.extend_from_slice(batch);

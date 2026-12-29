@@ -46,12 +46,15 @@ fn places_in<'a>(
     let needle = query.to_lowercase();
     let spaces_too = rule.stops.is_some() && needle.contains(' ') && !needle.contains('\t');
     // Reuse one plain-text scratch buffer across the whole buffer rather
-    // than allocating a fresh `line_plain_text` String per line. (The
-    // lowercase still allocates once per line — `to_lowercase` is kept
-    // for its exact, full-string casing semantics — so this is 1 alloc
-    // per line instead of 2, which matters on a large file pager where a
-    // single search commit scans every line.)
+    // than allocating a fresh `line_plain_text` String per line, and one more
+    // for an ASCII line's lowercase, so that such a line allocates nothing,
+    // which matters on a large file pager where a single search commit scans
+    // every line. (Any other line's lowercase still allocates once per line:
+    // `to_lowercase` is kept for its exact, full-string casing semantics,
+    // which the query has too. It ends a word in `ς` where a character at a
+    // time gives `σ`, and then `ΟΔΟΣ` isn't in `ΟΔΟΣ ΑΘΗΝΑΣ`.)
     let mut plain = String::new();
+    let mut lower = String::new();
     let mut hits = Hits::default();
     for (line, text) in lines.into_iter().enumerate() {
         #[cfg(test)]
@@ -62,7 +65,13 @@ fn places_in<'a>(
         }
         let tabs = (spaces_too && plain.contains('\t')).then(|| rule.of(text));
         let searched = tabs.map_or(Cow::Borrowed(&*plain), |tabs| tabs.laid_out(&plain));
-        let lower = searched.to_lowercase();
+        if searched.is_ascii() {
+            lower.clear();
+            lower.push_str(&searched);
+            lower.make_ascii_lowercase();
+        } else {
+            lower = searched.to_lowercase();
+        }
         if plain.len() <= whole || needle.is_empty() {
             if lower.contains(&needle) {
                 let bytes = (0, 0);
