@@ -20,7 +20,7 @@ fn refused_then_archived(repo: &Path, tree: &Path, count: usize) {
 }
 
 /// Neither road removes `tree`, for a reason that has `named`.
-fn both_refuse(repo: &Path, tree: &Path, named: &str) {
+pub(super) fn both_refuse(repo: &Path, tree: &Path, named: &str) {
     let strict = w_d(tree);
     let safe = removed(repo, tree).map(|report| format!("{report:?}"));
     println!("W d: {strict:?}\nremove_worktree: {safe:?}");
@@ -32,7 +32,7 @@ fn both_refuse(repo: &Path, tree: &Path, named: &str) {
 }
 
 /// A commit in `dir` of a new file `name`: its id.
-fn commit(dir: &Path, name: &str) -> String {
+pub(super) fn commit(dir: &Path, name: &str) -> String {
     std::fs::write(dir.join(name), "work\n").unwrap();
     run_git(dir, &["add", "."]);
     run_git(dir, &["commit", "-q", "-m", name]);

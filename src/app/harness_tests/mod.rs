@@ -717,6 +717,7 @@ mod view_keys;
 mod view_own_keys;
 mod vsplit;
 mod why_status;
+mod worktree_commits;
 mod worktree_delete;
 mod worktree_list;
 mod worktree_marked;
