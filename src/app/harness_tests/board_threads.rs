@@ -568,9 +568,85 @@ fn the_highlight_stays_on_its_thread() {
             settle(t, 1, &mut RunCtx::for_test());
             assert!(highlighted(t).contains(" #1 "), "{key}: {}", highlighted(t));
         }
-        press(t, KeyCode::Char('g'));
-        settle(t, 1, &mut RunCtx::for_test());
-        assert!(title(t).contains("s seen"), "an agent's keys: {}", title(t));
+        for _ in 0..2 {
+            press(t, KeyCode::Char('k'));
+            settle(t, 1, &mut RunCtx::for_test());
+        }
+        // From the first thread to the agent over it, and back and forth.
+        for (key, says) in [('k', "s seen"), ('j', "x takes off"), ('k', "s seen")] {
+            press(t, KeyCode::Char(key));
+            settle(t, 1, &mut RunCtx::for_test());
+            assert!(title(t).contains(says), "{key}: {}", title(t));
+        }
+    });
+}
+
+/// What the question named is all that goes: with an answer that came while it
+/// was open nothing does, and spyc says which came.
+#[test]
+fn an_answer_that_comes_during_the_question_is_not_taken_off_unseen() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        for in_memory in [false, true] {
+            if in_memory {
+                t.app.state.active_project_mut().home = None;
+            }
+            posts(t, 0, tab, json!({"text": "one"}));
+            board(t);
+            highlight(t, " #1 ");
+            press(t, KeyCode::Char('x'));
+            posts(t, 0, tab, json!({"text": "late", "answers": 1}));
+            press(t, KeyCode::Char('y'));
+            let mut said = String::new();
+            until(t, "an answer to y", |t| {
+                let view = t.app.view.project().pager.as_ref().unwrap();
+                said = view.flash.clone().unwrap_or_default();
+                !said.is_empty()
+            });
+            assert!(said.contains("#2") && said.contains("wasn't"), "{said}");
+            let rows = under(&page(t), "The board of aproj (1 thread)");
+            assert!(rows[0].contains("1 answer"), "{rows:?}");
+            press(t, KeyCode::Char('q'));
+        }
+    });
+}
+
+/// On the pages of a thread and of a body the pager's own keys leave what is
+/// said there true: no editor takes their place, a selection moves with `j` and
+/// line numbers push no column off a thread's rows.
+#[test]
+fn the_pagers_keys_leave_a_thread_as_it_is() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        posts(t, 0, tab, json!({"text": "x", "body": "a\nb"}));
+        let thread = open_thread(t, 1);
+        press(t, KeyCode::Char('l'));
+        let view = |t: &Many| t.app.view.project().pager.as_ref().unwrap().title.clone();
+        assert!(
+            !t.app
+                .view
+                .project()
+                .pager
+                .as_ref()
+                .unwrap()
+                .show_line_numbers
+        );
+        let title = view(t);
+        press(t, KeyCode::Char('v'));
+        assert_eq!((page(t), view(t)), (thread.clone(), title));
+        let on = highlighted(t);
+        press(t, KeyCode::Char('V'));
+        press(t, KeyCode::Char('j'));
+        assert_eq!(highlighted(t), on, "j moves the selection's start");
+        press(t, KeyCode::Char('x'));
+        assert!(asked(t).is_none(), "and x asks nothing");
+        press(t, KeyCode::Esc);
+        assert_eq!(page(t), thread);
+        press(t, KeyCode::Enter);
+        press(t, KeyCode::Char('v'));
+        assert_eq!(page(t), ["a", "b"]);
+        press(t, KeyCode::Char('q'));
+        assert_eq!(page(t), thread);
     });
 }
 

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::file::{File, Read, sweep};
 use super::*;
-use crate::agent::board_posts::Kind;
+use crate::agent::board_posts::{Kind, Posts, Thread};
 
 /// Some day in 2026.
 const NOW: i64 = 1_798_495_200;
@@ -1040,4 +1040,42 @@ fn a_board_in_memory_makes_no_file() {
         assert_eq!(notes.last(), Some(&Note::Cleared(whose.clone(), Ok(0))));
     }
     assert!(!place.path().exists());
+}
+
+/// The threads that a spyc which reads the file shows, by their posts.
+fn threads(place: &Place) -> Vec<(u64, Vec<u64>)> {
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    let (mut posts, whose) = (Posts::default(), Whose::Home(place.dir.clone()));
+    posts.replace(&whose, said);
+    let threads = posts.threads(&whose);
+    let numbers = |t: &Thread<'_>| (t.root, t.posts.iter().map(|p| p.number).collect());
+    threads.iter().map(numbers).collect()
+}
+
+/// What `x` takes out of the file is the thread that was shown: with a post in
+/// it of a kind this spyc doesn't know, and where two posts have one number, as
+/// two spycs may give on a disk with no lock.
+#[test]
+fn the_thread_shown_is_the_thread_taken_off() {
+    let place = Place::new();
+    let to = |post: u64, to: u64| {
+        let mut line = line(post, NOW);
+        line["answers"] = json!(to);
+        line
+    };
+    let mut note = to(2, 1);
+    note["kind"] = json!("note");
+    place.holds(1, &[line(1, NOW), note, to(4, 2), line(5, NOW)]);
+    assert_eq!(threads(&place), [(5, vec![5]), (1, vec![1, 4])]);
+    place.board().take_off(1, NOW).unwrap();
+    assert_eq!(threads(&place), [(5, vec![5])]);
+    assert!(!place.text().contains("note"), "the note went with it");
+
+    let lines = [line(3, NOW), line(7, NOW), to(7, 3), to(8, 7)];
+    place.holds(1, &lines);
+    assert_eq!(threads(&place), [(7, vec![7, 8]), (3, vec![3, 7])]);
+    place.board().take_off(3, NOW).unwrap();
+    assert_eq!(threads(&place), [(7, vec![7, 8])]);
 }

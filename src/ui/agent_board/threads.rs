@@ -365,6 +365,7 @@ fn untabbed(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::board_posts::BODY_CHARS;
 
     fn post(number: u64, at: i64, text: &str, body: &str) -> Post {
         Post {
@@ -451,6 +452,21 @@ mod tests {
         }
     }
 
+    /// A clock set wrongly makes an age long, not a row wider than the board.
+    #[test]
+    fn a_long_age_has_its_room() {
+        let old = post(1, 0, &"word ".repeat(40), "");
+        let thread = Thread {
+            root: 1,
+            posts: vec![&old],
+        };
+        let threads = Threads::new(&[thread], made_for(80), 1_800_000_000);
+        let row = threads.lines()[1].to_string();
+        assert!(row.contains("20833d"), "{row:?}");
+        assert!(row.ends_with("no answer"), "{row:?}");
+        assert_eq!(display_width(&row), 80, "{row:?}");
+    }
+
     /// Rows are made again once an age reads differently, or for another board,
     /// width or change of a post, and not before.
     #[test]
@@ -503,6 +519,14 @@ mod tests {
         let long = paged(&post(1, 0, "t", &"x\n".repeat(100)), 60);
         assert_eq!(long.len(), 2 + SHOWN + 1);
         assert_eq!(long[10], "  \u{2026} 2 pages in all: Enter opens it");
+    }
+
+    /// As many tabs as a body may have hide nothing after them.
+    #[test]
+    fn a_line_of_tabs_hides_nothing() {
+        let tabs = format!("{}x", "\t".repeat(BODY_CHARS - 1));
+        let rows = paged(&post(1, 0, "t", &tabs), 60);
+        assert_eq!(rows[2..], ["  \u{2502} ", "  \u{2502}> x"]);
     }
 
     /// Each further row of a line has another mark, and no row is wider than the
