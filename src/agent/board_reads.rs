@@ -72,7 +72,7 @@ type Place = (u64, usize);
 /// number is taken off, and a board begun anew gives its numbers again.
 fn mark(post: &Post) -> u64 {
     let mut hasher = DefaultHasher::new();
-    (post.number, post.at, &post.text, post.body.len()).hash(&mut hasher);
+    (post.number, post.at, &post.text, &post.body).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -314,8 +314,9 @@ impl Posts {
         let Some((newest, _)) = self.places(whose).next() else {
             return ("Nothing is on the board.".to_owned(), false);
         };
-        // A number that no post has yet hides none that is still to come.
-        let since = since.map(|n| n.min(newest.0));
+        // A number above every post's is of a board that has gone, or made up: it
+        // says nothing of those there are, nor of one still to come.
+        let since = since.filter(|n| *n <= newest.0);
         let others = |(_, post): &(Place, &Post)| post.tab != writer.reader.tab;
         let mut posts: Vec<(Place, &Post)> = self
             .places(whose)
