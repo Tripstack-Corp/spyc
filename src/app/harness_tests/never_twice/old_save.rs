@@ -112,3 +112,72 @@ fn an_old_save_takes_back_the_jar_a_later_session_started() {
         assert_eq!(runs_now, u32::try_from(all[1]).ok(), "{shown}");
     });
 }
+
+/// #2540: two sessions name one tab, as after a restore of part of a session
+/// that kept the tab, its jar silent, for later: the session it came from and
+/// the restoring spyc's own, the copy. Another spyc takes the tab from the
+/// first, restarts it, which gives it a new id and a new jar, saves and
+/// crashes. The copy restored later takes back the program that runs, and
+/// starts none beside it.
+#[test]
+fn a_copy_restored_after_its_tab_was_restarted_elsewhere_starts_no_second() {
+    copy_restored_after(1);
+}
+
+/// The same, restarted twice there with a save between: the last one's program
+/// is the one that runs.
+#[test]
+fn a_copy_restored_after_its_tab_was_restarted_twice_starts_no_second() {
+    copy_restored_after(2);
+}
+
+fn copy_restored_after(restarts: usize) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let (_, socket) = marked_tab(&mut app, dir.path());
+        lands(&mut app);
+        let saved = save_as(&mut app, 8, None).projects[0].tabs[0].clone();
+        let kept = SavedTab {
+            unopened: true,
+            ..saved.clone()
+        };
+        save_as(&mut app, 7, Some(&kept));
+        crash_away(&mut app, &socket);
+
+        // Another spyc takes the tab, restarts it, saves and crashes.
+        let shown = restored(&mut app, dir.path(), &tab_of(8), 1);
+        lands(&mut app);
+        assert_eq!(starts(dir.path()).len(), 1, "premise: taken back: {shown}");
+        let mut again = saved.clone();
+        for before in 1..=restarts {
+            let shown = restart_shows(&mut app, dir.path(), before);
+            let all = starts(dir.path()).len();
+            assert_eq!(all, before + 1, "premise: restarted: {shown}");
+            lands(&mut app);
+            let was = std::mem::replace(
+                &mut again,
+                save_as(&mut app, 8, None).projects[0].tabs[0].clone(),
+            );
+            assert_ne!(again.pane_id, was.pane_id, "premise: its id is new");
+            // A second save of the same, as spyc makes: the copy still names it.
+            save_as(&mut app, 8, None);
+        }
+        let _started = Ends(starts(dir.path()));
+        let last = starts(dir.path())[restarts];
+        crash_away(&mut app, &again.jar_socket.unwrap());
+
+        let shown = restored(&mut app, dir.path(), &tab_of(7), restarts + 1);
+        lands(&mut app);
+        let all = starts(dir.path());
+        let _all = Ends(all.clone());
+        assert!(runs(last), "premise: it runs on");
+        assert_eq!(
+            all.len(),
+            restarts + 1,
+            "a copy started beside {last}: {shown}"
+        );
+        let runs_now = tabs(&mut app).active().process_id();
+        assert_eq!(runs_now, u32::try_from(last).ok(), "{shown}");
+    });
+}
