@@ -565,6 +565,12 @@ fn the_highlight_stays_on_its_thread() {
             !settle(t, 1, &mut RunCtx::for_test()),
             "a frame for nothing"
         );
+        let elsewhere = Whose::Home("/elsewhere".into());
+        t.app.state.board_posts.replace(&elsewhere, Vec::new());
+        assert!(
+            !settle(t, 1, &mut RunCtx::for_test()),
+            "a frame for another project's board"
+        );
         let title = |t: &Many| t.app.view.project().pager.as_ref().unwrap().title.clone();
         assert!(title(t).contains("x takes off"), "{}", title(t));
         posts(t, 0, tab, json!({"text": "three"}));
