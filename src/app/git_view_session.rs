@@ -30,6 +30,7 @@ use super::pager_stream::{DrainOutcome, PagerStream, PagerStreamCmd, PagerStream
 
 mod colouring;
 mod loader;
+pub(in crate::app) mod perf;
 
 use colouring::{GitView, Laid, Run};
 use loader::{BuildProgress, LoaderWords};
