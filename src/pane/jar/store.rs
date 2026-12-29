@@ -616,6 +616,8 @@ pub(super) fn start_unless(
 
 /// What jars start from this session, for a start that asks now, `start` as
 /// [`start`] is; `None` once `wait_on` says no more, as [`Look::binary_while`].
+/// A look that was at work before this ask may have read a `spyc-jar` mended
+/// since: where it found none of use, one that begins after the ask says.
 pub fn ask(
     start: impl Fn() -> anyhow::Result<bool>,
     wait_on: impl FnMut() -> bool,
@@ -629,6 +631,12 @@ pub(super) fn ask_of(
     start: impl Fn() -> anyhow::Result<bool>,
     mut wait_on: impl FnMut() -> bool,
 ) -> anyhow::Result<Option<Binary>> {
+    let began = start()?;
+    let found = look.binary_while(&mut wait_on);
+    if began || !found.as_ref().is_some_and(Binary::worth_another_look) {
+        return Ok(found);
+    }
+    // Whoever begins this one, it is after this ask.
     start()?;
     Ok(look.binary_while(&mut wait_on))
 }
