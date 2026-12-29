@@ -207,7 +207,7 @@ fn failed_once_it_ran(app: &mut App, dir: &Path) -> i32 {
     pane.host.forget.forget();
     pane.host.set_told_to_end(true);
     pane.host.keep_looking_for(program);
-    let info = crate::pane::tabs::TabInfo::new(&hup_ignoring(dir), dir);
+    let info = crate::pane::tabs::TabInfo::new(hup_ignoring(dir), dir);
     let entry = crate::pane::tabs::TabEntry::new(pane, info);
     app.put_in_slot(entry, TabSlot::Append);
     first
