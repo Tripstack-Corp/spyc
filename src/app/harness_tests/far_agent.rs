@@ -729,7 +729,7 @@ fn a_far_agents_new_wait_ends_its_last() {
             let (reply, answer) = std::sync::mpsc::channel();
             let paths = vec![path.to_string()];
             far.app
-                .handle_scope_wait(Some(id.clone()), None, paths, 600_000, reply);
+                .handle_scope_wait(Some(id.clone()), None, paths, 600_000, reply, None);
             (answer, far.app.runtime.scope_waiters.len())
         };
         let (first, _held) = wait(&own, "x");

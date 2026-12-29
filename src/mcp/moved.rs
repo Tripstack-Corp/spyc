@@ -10,7 +10,8 @@
 //! the move has removed the project's context file, is answered so too, not
 //! that its project has closed: every move marks its panes before it removes
 //! the file (#2165). A request this spyc ran is never answered so, nor is a
-//! notification. An `initialize` naming one is answered "not run" too, and
+//! notification. One that waits in the loop as its connection closes is: it
+//! has changed nothing, and leaves the loop's list (`super::parked`). An `initialize` naming one is answered "not run" too, and
 //! never bound by its cwd instead: a proxy whose jar still names this spyc
 //! asks the jar again until it names the spyc that has the pane. A pane that
 //! comes back (`:attach project`) is answered here again.

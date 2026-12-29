@@ -96,6 +96,8 @@ pub(super) struct PendingScopeWait {
     pub(super) paths: Vec<String>,
     pub(super) deadline: std::time::Instant,
     pub(super) reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
+    /// Its number, when its connection may end it (`McpCommand::WaitEnded`).
+    pub(super) call: Option<u64>,
 }
 
 /// The requests of which only the newest counts, each numbered as it is made.

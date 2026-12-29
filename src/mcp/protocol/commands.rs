@@ -155,6 +155,7 @@ fn wait_for_scope_clear_command(
         pane,
         paths,
         timeout_ms: scope_wait_ms(args),
+        call: None,
     })
 }
 

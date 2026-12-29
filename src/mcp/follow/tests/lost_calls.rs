@@ -172,3 +172,84 @@ fn a_call_that_goes_on_waits_by_the_budget_of_the_spyc_it_goes_to() {
         answers[0]
     );
 }
+
+/// #817, #2107: a wait and the call after it, on this build's own server, as
+/// their pane moves to another spyc. Neither did anything on the first, so
+/// both go on to the spyc that has the pane, once each, and the agent reads
+/// that one's answer to each.
+#[test]
+fn a_wait_and_the_call_after_it_both_go_on_as_their_pane_moves() {
+    use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
+
+    const PANE: &str = "moved-817-both";
+    let dir = tempfile::Builder::new()
+        .prefix("pf")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let mcp = dir.path().join("later-spyc.sock");
+    let later = later_spyc(&mcp, &["2024-11-05"], json!({}), Duration::ZERO);
+    let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+    let (first, server_side) = UnixStream::pair().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<McpRequest>();
+    let (moved_tx, moved) = std::sync::mpsc::channel();
+    let main_loop = std::thread::spawn(move || {
+        let mut waits = Vec::new();
+        let mut heard = Vec::new();
+        for McpRequest { command, reply, .. } in rx {
+            heard.push(format!("{command:?}"));
+            let message = match command {
+                McpCommand::WaitForScopeClear { .. } => {
+                    waits.push(reply);
+                    crate::mcp::panes_moved([PANE.to_string()]);
+                    let _ = moved_tx.send(());
+                    continue;
+                }
+                McpCommand::Bind { .. } => {
+                    json!({"pane": true, "project": "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f5a6b"})
+                }
+                _ => json!({}),
+            };
+            let message = message.to_string();
+            let _ = reply.send(McpResponse::Ok { message });
+        }
+        (heard, waits)
+    });
+    let context = dir.path().join("context.json");
+    std::thread::spawn(move || {
+        let _ = crate::mcp::server::handle_socket_connection(server_side, &context, &tx);
+    });
+    let mut agent = WatchedAgent::start(dir.path(), &jar, first);
+    agent.say(
+        &json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                   "_meta": {crate::mcp::protocol::PANE_ID_META: PANE}}}),
+    );
+    agent.say(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    agent.say(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "wait_for_scope_clear",
+        "arguments": {"paths": ["src/a.rs"], "timeout_ms": 600_000}}}),
+    );
+    crate::patience::until("the wait to park", Duration::from_millis(5), || {
+        moved.try_recv().is_ok()
+    });
+    agent.say(&call(&json!(2), "list_scopes"));
+    let answered = [1, 2].iter().all(|id| agent.until_answer(&json!(id)));
+    let read = agent.done();
+    crate::mcp::panes_returned(&[PANE.to_string()]);
+    // Wakes the later spyc's accept, at once ended, when the proxy never came.
+    drop(UnixStream::connect(&mcp));
+    let went_on = later.join().expect("the later spyc ends");
+    assert!(answered, "a call wasn't answered: {read:#?}");
+    for id in [1, 2] {
+        let id = json!(id);
+        assert_eq!(calls_with(&went_on, &id), 1, "{id}: {went_on:#?}");
+        let answers = answers_to(&read, &id);
+        assert_eq!(answers.len(), 1, "{id}'s answers: {read:#?}");
+        assert_eq!(answers[0]["result"], json!({}), "{}", answers[0]);
+    }
+    let (heard, _waits) = main_loop.join().expect("the first spyc's loop ends");
+    assert!(
+        !heard.iter().any(|c| c == "ListScopes"),
+        "the call after the move ran: {heard:?}"
+    );
+}

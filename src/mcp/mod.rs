@@ -455,6 +455,7 @@ mod hooks;
 mod let_go;
 mod moved;
 mod pane_spyc;
+mod parked;
 mod protocol;
 mod proxy;
 /// Root-based readers (git/fs/file) shared with the Lua engine's live-read API

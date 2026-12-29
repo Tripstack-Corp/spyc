@@ -150,6 +150,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          connection (`jar::OwnLink::hand_over`), not `App::hand_over`",
     ),
     (
+        "src/mcp/parked.rs",
+        "await_answer",
+        "upgrade",
+        "`line` is the thread's `Weak<Line>` to its connection: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/jar/watch.rs",
         "told",
         "upgrade",
@@ -515,6 +521,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "write_spyc",
         false,
         "writes what an agent's MCP proxy sends a spyc, to its socket, in `spyc --mcp`, not in spyc",
+    ),
+    (
+        "src/mcp/parked.rs",
+        "start_waiting",
+        false,
+        "waits for the loop's answer to an agent's `wait_for_scope_clear` and writes it to the agent's socket: no file",
     ),
     (
         "src/mcp/protocol.rs",

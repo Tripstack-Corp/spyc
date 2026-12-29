@@ -34,7 +34,7 @@ const LOOP_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const WORKTREE_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `wait_for_scope_clear`'s bounds: the default wait when the caller gives no
-/// `timeout_ms`, and a hard ceiling so a wedged waiter can't pin a socket thread
+/// `timeout_ms`, and a hard ceiling so a wedged waiter can't pin its thread
 /// forever.
 const DEFAULT_SCOPE_WAIT_MS: u64 = 300_000;
 const MAX_SCOPE_WAIT_MS: u64 = 600_000;

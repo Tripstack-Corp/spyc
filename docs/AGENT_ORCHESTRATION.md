@@ -641,7 +641,7 @@ persisted** (survives `-r`), and a claim is **auto-released when its tab closes*
 |------|--------------|
 | `register_scope(paths, intent, pr?, note?)` | Claim a file set. `intent` = `editing` (informational) or `merging` (blocks others' waits). Returns `{claim_id, conflicting_merges}`. |
 | `list_scopes()` | The whole registry — who's touching what, intents, PRs. Check before you merge. A claim's intent reads `unknown` when a later spyc saved one this spyc doesn't know; it blocks no one. |
-| `wait_for_scope_clear(paths, timeout_ms?)` | **Block** until no *other* owner's `merging` claim overlaps `paths`, or the timeout fires (default 5 min, hard cap 10 min). Returns `{outcome: cleared|timed_out, conflicts}`. Your own claims never block you. |
+| `wait_for_scope_clear(paths, timeout_ms?)` | **Block** until no *other* owner's `merging` claim overlaps `paths`, or the timeout fires (default 5 min, hard cap 10 min). Returns `{outcome: cleared|timed_out, conflicts}`. Your own claims never block you. Your other calls are answered while it waits. Cancelling the call ends it, and so does closing the connection. One connection holds 8 waits at most. |
 | `release_scope(id)` | Drop a claim (also automatic on tab close). |
 
 `paths` are literal paths or globs (`src/app/*.rs`), a list or one alone as a string; overlap is checked either
