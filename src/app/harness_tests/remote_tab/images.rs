@@ -367,6 +367,91 @@ fn a_restarted_tab_isnt_given_the_last_programs_image() {
     });
 }
 
+/// Wait till a worker has landed what it did, with none of it looked at yet.
+fn landed(app: &mut App) {
+    eventually("a worker to land", || !app.runtime.far_images.is_empty());
+}
+
+/// `Esc` gives it up from the first, before the clipboard has been read, and
+/// that `Esc` isn't the agent's either.
+#[test]
+fn esc_gives_an_image_up_before_it_is_read() {
+    let Some(scene) = Scene::new("ri-unread") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let got = agent(scene, &mut app, 1);
+        with_image(Some((bytes(9_000), (30, 100))), || {
+            ctrl_v(&mut app);
+            press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+            assert!(app.flash_text().is_some_and(|said| said.contains("gave up")));
+            landed(&mut app);
+        });
+        round(&mut app);
+        let far = tabs(&mut app).active_info().far.clone();
+        assert_eq!(far.unwrap().image_on_its_way(), None, "it is sent");
+        had_nothing(&mut app, &got);
+        assert_eq!(images_there(scene), [] as [PathBuf; 0]);
+        scene.close(&mut app);
+    });
+}
+
+/// One given up when it has just come, which spyc hasn't seen yet, goes too.
+#[test]
+fn an_image_given_up_as_it_comes_doesnt_stay() {
+    let Some(scene) = Scene::new("ri-late") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let got = agent(scene, &mut app, 1);
+        with_image(Some((bytes(9_000), (30, 100))), || {
+            ctrl_v(&mut app);
+            landed(&mut app);
+            round(&mut app);
+            landed(&mut app);
+        });
+        assert_eq!(images_there(scene).len(), 1, "premise: it came");
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        eventually("the image to go", || {
+            round(&mut app);
+            images_there(scene).is_empty()
+        });
+        had_nothing(&mut app, &got);
+        scene.close(&mut app);
+    });
+}
+
+/// What was pasted into the last program neither goes to the next nor ends what
+/// is pasted into that.
+#[test]
+fn a_restarted_tabs_own_image_is_the_one_it_gets() {
+    let Some(scene) = Scene::new("ri-next") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let got = agent(scene, &mut app, 1);
+        with_image(Some((bytes(9_000), (30, 100))), || {
+            ctrl_v(&mut app);
+            landed(&mut app);
+        });
+        assert!(restart(&mut app));
+        lands_jarred(&mut app);
+        scene.start(2);
+        shows(&mut app, "ready");
+        let image = bytes(300_000);
+        with_image(Some((image.clone(), (640, 480))), || {
+            ctrl_v(&mut app);
+            let path = given(&mut app, &got);
+            assert!(std::fs::read(path).unwrap() == image, "the last one's");
+        });
+        assert_eq!(images_there(scene).len(), 1);
+        scene.close(&mut app);
+    });
+}
+
 /// A path goes to the tab its image was pasted into, whichever is in front.
 #[test]
 fn the_path_goes_to_its_own_tab() {
