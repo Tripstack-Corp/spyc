@@ -234,6 +234,7 @@ mod tests {
             (KeyCode::Enter, shift, PLAIN),
             (KeyCode::Backspace, shift, PLAIN),
             (KeyCode::Esc, shift, PLAIN),
+            (KeyCode::Backspace, ctrl, PLAIN),
             (KeyCode::Enter, ctrl, SURE),
             (KeyCode::Tab, ctrl, SURE),
             (KeyCode::Char('C'), ctrl | shift, SURE),

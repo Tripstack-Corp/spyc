@@ -735,6 +735,45 @@ fn early_lines_behind_a_command_wait_for_the_prompt_after_it() {
     assert_eq!(tab.sent(), format!("cat\r{MARKED}z"));
 }
 
+/// The same behind more commands than one: the lines wait for the prompt after
+/// the last of them, whoever is in front as each goes (#2779).
+#[test]
+fn early_lines_behind_two_commands_wait_for_the_prompt_after_the_last() {
+    for keys in ["true\rcat\r", "true\rtrue\rcat\r"] {
+        let mut tab = Tab::new("zsh");
+        typed_ahead(&mut tab, keys, Duration::ZERO);
+        let commands = keys.matches('\r').count();
+        for command in 0..commands {
+            tab.prints(&format!("{ON}zsh% "));
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: at {command}");
+            tab.prints(OFF);
+            tab.runs(JOB, "reading");
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: to {command}");
+            tab.fronts(SHELL);
+        }
+        tab.prints(&format!("{ON}zsh% "));
+        assert_eq!(tab.sent(), format!("{keys}{MARKED}z"));
+    }
+}
+
+/// So do lines pasted ahead of a shell that asks before spyc first looks: its
+/// marks are on for the first command, not for them.
+#[test]
+fn early_lines_behind_a_command_wait_though_the_shell_asked_first() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    typed_ahead(&mut tab, "true\rcat\r", Duration::ZERO);
+    assert!(tab.pane.lines_held().is_some(), "at the first prompt");
+    for _ in 0..2 {
+        tab.prints(OFF);
+        tab.runs(JOB, "reading");
+        assert!(tab.pane.lines_held().is_some(), "to a command");
+        tab.fronts(SHELL);
+        tab.printed(&format!("{ON}zsh% "));
+    }
+    assert_eq!(tab.sent(), format!("true\rcat\r{MARKED}z"));
+}
+
 /// On another host a group goes by its number there, and nothing is asked of
 /// this machine's process of that number: lines wait for the shell, and go to it
 /// marked once it asks.
