@@ -373,6 +373,18 @@ impl SshHost {
             Some((_, value)) => (*value).to_string(),
             None => root.join("remote").display().to_string(),
         };
+        // A login shell's own start-up files put the system's folders first
+        // (macOS's `path_helper`): these come after them.
+        for profile in [".profile", ".zprofile"] {
+            let _ = std::fs::write(
+                Path::new(&home).join(profile),
+                format!(
+                    "PATH=\"{}:{}:$PATH\"\n",
+                    root.join("far-bin").display(),
+                    crate::fork_lock::no_agents::folder().display()
+                ),
+            );
+        }
         let far_env = vars.iter().fold(String::new(), |mut words, (key, value)| {
             use std::fmt::Write as _;
             assert!(
@@ -1007,12 +1019,13 @@ fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
          StreamLocalBindUnlink yes\n\
          PermitUserRC no\n\
          AcceptEnv XDG_STATE_HOME XDG_RUNTIME_DIR\n\
-         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{env}{profile}\n\
+         SetEnv \"HOME={home}\" \"PATH={far_bin}:{no_agents}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{env}{profile}\n\
          LogLevel VERBOSE\n\
          {start_up}{helpers}",
         host_key = at("host_key"),
         authorized = at("authorized_keys"),
         far_bin = at("far-bin"),
+        no_agents = crate::fork_lock::no_agents::folder().display(),
     );
     let ssh = format!(
         "Host {HOST}\n\

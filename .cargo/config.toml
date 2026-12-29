@@ -22,3 +22,8 @@ MACOSX_DEPLOYMENT_TARGET = "13.0"
 # `fuzz/` and `crates/*` included, and to rust-analyzer's, which runs cargo too.
 # An exported CLIPPY_CONF_DIR takes precedence.
 CLIPPY_CONF_DIR = { value = ".config", relative = true }
+
+# A test binary is started with no real agent on its PATH; `cargo run`'s program
+# as ever (`src/no_agents.rs`).
+[target.'cfg(all())']
+runner = "scripts/test-runner.sh"

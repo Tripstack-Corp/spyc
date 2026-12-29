@@ -146,6 +146,8 @@ fn run_cli(env: &Env, args: &[&str]) -> Result<(), String> {
     if let Some(dir) = &env.claude_config_dir {
         command.env("CLAUDE_CONFIG_DIR", dir);
     }
+    #[cfg(test)]
+    crate::fork_lock::no_agents::told(&mut command);
     let mut child = crate::fork_lock::forking(|| command.spawn())
         .map_err(|e| format!("running {}: {e}", cli.display()))?;
     let deadline = Instant::now() + CLI_DEADLINE;
