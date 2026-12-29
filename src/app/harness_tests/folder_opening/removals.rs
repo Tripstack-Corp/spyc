@@ -61,3 +61,48 @@ fn picks_made_as_a_removal_runs_stay_as_they_are() {
         assert_eq!(picked(on), ["0dir"], "{:?}", on.said());
     });
 }
+
+/// Both columns show the folder. The picks of the one `R` was asked in come back there,
+/// and what the other has picked meanwhile is its own.
+#[test]
+fn a_removal_that_fails_picks_again_in_its_own_column() {
+    use crate::app::state::Side;
+    with_loop(|on| {
+        let here = on.here.clone();
+        super::jumps::open_b(on, &here);
+        super::jumps::land_all(on);
+        on.ctrl('a');
+        on.keys("a");
+        asked_of_three(on);
+        on.keys("y");
+        on.ctrl('a');
+        on.keys("b");
+        assert_eq!(on.dir(), here, "premise");
+        pick(on, &["y.txt"]);
+        refused(on);
+        let names = |side| on.app.state.col(side).picks.sorted();
+        let all = ["x.txt", "y.txt", "z.txt"].map(|name| here.join(name));
+        assert_eq!(names(Side::Left), all, "{:?}", on.said());
+        assert_eq!(names(Side::Right), [here.join("y.txt")]);
+    });
+}
+
+/// The user is in another project as it fails, and one of the files has a new name by
+/// then: that one isn't what was picked.
+#[test]
+fn a_removal_that_fails_picks_again_in_its_own_project() {
+    with_loop(|on| {
+        let (first, here, other) = (on.app.state.active, on.here.clone(), on.other());
+        asked_of_three(on);
+        std::fs::rename(here.join("y.txt"), here.join("w.txt")).unwrap();
+        let yes = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty());
+        let removal = on.app.handle_input(Event::Key(yes)).unwrap();
+        on.run(removal);
+        let id = on.app.add_test_project(&other);
+        on.app.switch_project(id);
+        refused(on);
+        assert_eq!(picked(on), [""; 0], "{:?}", on.said());
+        on.app.switch_project(first);
+        assert_eq!(picked(on), ["x.txt", "z.txt"], "{:?}", on.said());
+    });
+}
