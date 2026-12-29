@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use spyc_jar::client::Client;
 use spyc_jar::proto::{self, Msg};
 
 use super::fake::{FakeJar, Heard, WAIT, host_in_fake_jar};
@@ -26,8 +27,8 @@ fn acks_to(jar: &FakeJar, end: usize) {
 
 /// How long a read for output, or a look for an owner gone, waits before the
 /// wait it is in looks at its bound.
-const POLL: Duration = Duration::from_millis(200);
-const NAME: &str = "0123456789abcdef";
+pub(super) const POLL: Duration = Duration::from_millis(200);
+pub(super) const NAME: &str = "0123456789abcdef";
 
 /// A `spyc-jar` in `dir` started with a window of `window` bytes.
 fn jar_with_window(dir: &Path, window: usize) -> PathBuf {
@@ -43,14 +44,14 @@ fn jar_with_window(dir: &Path, window: usize) -> PathBuf {
 }
 
 /// A host of `spec`'s tab, whose program prints as much as it is asked for.
-fn asked_host(spec: Spec, dir: &Path) -> PtyHost {
+pub(super) fn asked_host(spec: Spec, dir: &Path) -> PtyHost {
     let forget = crate::pane::earlier::Forget::default();
     let command = crate::test_programs::prints_as_many_as_asked();
     spawn_spec(spec, &forget, &command, dir).unwrap()
 }
 
 /// What `host` hands over next, until `enough` of it is in.
-fn read_until(host: &PtyHost, what: &str, enough: impl Fn(&[u8]) -> bool) {
+pub(super) fn read_until(host: &PtyHost, what: &str, enough: impl Fn(&[u8]) -> bool) {
     let rx = host.event_rx.as_ref().expect("the output");
     let mut patience = Patience::new(what);
     let mut got = Vec::new();
@@ -64,7 +65,7 @@ fn read_until(host: &PtyHost, what: &str, enough: impl Fn(&[u8]) -> bool) {
 }
 
 /// Ask `host`'s program for `n` bytes, and read them all.
-fn asks_for(host: &mut PtyHost, n: usize) {
+pub(super) fn asks_for(host: &mut PtyHost, n: usize) {
     host.write_all(format!("{n}\n").as_bytes()).unwrap();
     read_until(host, &format!("{n} bytes"), |got| got.len() >= n);
 }
@@ -123,19 +124,25 @@ fn a_tab_taken_back_at_the_end_of_an_unanswered_window_prints_on_past_an_upgrade
     back.shutdown(END);
 }
 
-/// Own the jar at `socket`, have its program print `window` bytes, read them
-/// all, acknowledge none of them and go. Where they end.
-fn unanswered_window(place: &Place, socket: &Path, window: usize) -> u64 {
+/// A bare owner of the jar at `socket`, once its last has gone, and where its
+/// output ends.
+pub(super) fn bare_owner(place: &Place, socket: &Path) -> (Client, u64) {
     let token = tokens::load(place, socket).expect("the jar's token");
     let mut patience = Patience::new("the jar to have no owner");
-    let (mut owner, from) = loop {
+    loop {
         match place::connect_owner(&place.tokens, socket, WAIT, &token) {
-            Ok((owner, Msg::Welcome { head, .. })) => break (owner, head),
+            Ok((owner, Msg::Welcome { head, .. })) => return (owner, head),
             Ok((_, other)) => panic!("no welcome: {other:?}"),
             Err(e) => patience.tick(|| format!("{e:#}")),
         }
         std::thread::sleep(POLL);
-    };
+    }
+}
+
+/// Own the jar at `socket`, have its program print `window` bytes, read them
+/// all, acknowledge none of them and go. Where they end.
+fn unanswered_window(place: &Place, socket: &Path, window: usize) -> u64 {
+    let (mut owner, from) = bare_owner(place, socket);
     for msg in [
         Msg::Replay { from },
         Msg::Ack { offset: from },
@@ -146,17 +153,23 @@ fn unanswered_window(place: &Place, socket: &Path, window: usize) -> u64 {
         owner.send(&msg).unwrap();
     }
     let all = from + window as u64;
-    let mut patience = Patience::new("a window of output");
-    let mut end = from;
+    reads_to(&mut owner, all);
+    all
+}
+
+/// Read what the jar sends `owner`, acknowledging none of it, up to the byte
+/// `all`, where it ends.
+pub(super) fn reads_to(owner: &mut Client, all: u64) {
+    let mut patience = Patience::new(format!("output to {all}"));
+    let mut end = 0;
     while end < all {
         match owner.recv(POLL).unwrap() {
             Some(Msg::Output { offset, bytes }) => end = offset + bytes.len() as u64,
             Some(_) => {}
-            None => patience.tick(|| format!("{} bytes came", end - from)),
+            None => patience.tick(|| format!("it came to {end}")),
         }
     }
-    assert_eq!(end, all, "premise: exactly a window");
-    end
+    assert_eq!(end, all, "it printed what it was asked for");
 }
 
 /// Output cut anywhere, a frame's header included, with other frames between,

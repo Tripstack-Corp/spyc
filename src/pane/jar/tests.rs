@@ -1322,10 +1322,15 @@ fn replies_wait_until_the_replayed_tail_is_parsed() {
     assert_eq!(link::ReplayGate::open().cut_in(0, 10), 0);
 }
 
-const TAB: &str = "fedcba9876543210";
+pub(super) const TAB: &str = "fedcba9876543210";
 
 /// A pane tab in a real jar, taking back the jar at `adopt` when it runs.
-fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> crate::pane::Pane {
+pub(super) fn pane_in(
+    place: &Place,
+    command: &str,
+    cwd: &Path,
+    adopt: Option<PathBuf>,
+) -> crate::pane::Pane {
     crate::pane::Pane::launch(
         crate::pane::Launch {
             project_env: &[],
@@ -1349,7 +1354,7 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
     .unwrap()
 }
 
-fn screen(pane: &crate::pane::Pane) -> String {
+pub(super) fn screen(pane: &crate::pane::Pane) -> String {
     pane.with_screen(crate::pane::engine::TerminalScreen::contents)
 }
 
@@ -1366,7 +1371,7 @@ fn shows_typed(pane: &mut crate::pane::Pane, needle: &str) {
 }
 
 /// Wait until the pane's screen holds `needle`.
-fn shows(pane: &crate::pane::Pane, needle: &str) {
+pub(super) fn shows(pane: &crate::pane::Pane, needle: &str) {
     let mut patience = crate::patience::Patience::new(format!("{needle:?} to show"));
     while !screen(pane).contains(needle) {
         patience.tick(|| format!("{needle:?} never showed: {:?}", screen(pane)));
@@ -1445,7 +1450,7 @@ fn a_restored_tab_takes_its_running_jar_back() {
 
 /// How many bytes the jar at `socket` has printed, and the first it still
 /// holds.
-fn log_printed_and_base(socket: &Path) -> (u64, u64) {
+pub(super) fn log_printed_and_base(socket: &Path) -> (u64, u64) {
     let log = spyc_jar::client::describe(socket)
         .unwrap()
         .into_iter()

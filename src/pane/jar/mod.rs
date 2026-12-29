@@ -137,6 +137,8 @@ mod start_token_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
+mod taken_back_tests;
+#[cfg(test)]
 pub mod test_dir;
 #[cfg(test)]
 mod tests;
