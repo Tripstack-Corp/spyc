@@ -233,7 +233,12 @@ impl App {
         // Anything about to be reported — or written — should account for edits
         // made outside spyc's own ops, including to members the user never opened.
         self.scan_archive_edits();
-        match arg.trim() {
+        let arg = arg.trim();
+        let of_this_one = matches!(arg, "" | "info" | "write" | "discard" | "unmount");
+        if of_this_one && self.refuse_in_closed(&[self.state.asked_dir().to_path_buf()]) {
+            return Vec::new();
+        }
+        match arg {
             "" | "info" => {
                 self.archive_info();
                 Vec::new()
