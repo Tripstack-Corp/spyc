@@ -701,6 +701,9 @@ it, and restores it as it is now. A record changed meanwhile isn't written: it
 is compared with the file as it was once claimed, not as the marks say, which
 this restore's own starts change. A
 tab with no jar stays in it, as nothing says that another spyc has it.
+A save made since the record was read is told from it by its closed
+projects too: two saves in one second carry the same time, and the first one's
+closed project was written over the second one's (#2744).
 
 <!-- SPYC-TRAP: marks-into-the-record-first -->
 What the marks say of a record's tabs goes with this spyc's own save, which

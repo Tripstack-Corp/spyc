@@ -539,11 +539,18 @@ fn claim_to_restore(read: &Manifest) -> Claiming {
 
 /// Whether `a` and `b`, two reads of one record, are of one save of it. A
 /// record says when it was saved in seconds, and a spyc can save twice in
-/// one, so their tabs and tasks, what a restore brings back, are compared too.
+/// one, so what a restore brings back or writes again is compared too: the
+/// projects' directories and tabs, the tasks and the closed projects (#2744).
+/// Not an open project's id, made up at each read of a record of spyc 1's.
 fn same_save(a: &Manifest, b: &Manifest) -> bool {
     let held = |m: &Manifest| {
-        let tabs: Vec<_> = m.projects.iter().map(|p| &p.tabs).collect();
-        serde_json::to_value((tabs, &m.tasks)).ok()
+        let open = |p: &SavedProject| {
+            let dirs = [p.home.clone(), Some(p.start_dir.clone())];
+            (dirs, serde_json::to_value(&p.tabs).ok())
+        };
+        let open: Vec<_> = m.projects.iter().map(open).collect();
+        let rest = serde_json::to_value((&m.tasks, &m.closed_projects)).ok();
+        (open, rest)
     };
     claim::generation(a) == claim::generation(b) && held(a) == held(b)
 }
