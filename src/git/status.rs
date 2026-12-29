@@ -257,8 +257,9 @@ pub fn status_of(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {
     status_and_unlisted(repo, None).map(|(entries, _)| entries)
 }
 
-/// [`status_of`], by `index` where one is given in place of the repository's
-/// own, and whether a folder it would look in couldn't be listed.
+/// [`status_of`], and whether a folder it would look in couldn't be listed.
+/// Whoever deletes the tree gives the `index` to go by: untracked files are then
+/// listed even where the repository is set not to show them.
 pub fn status_and_unlisted(
     repo: &Opened,
     index: Option<&gix::index::File>,
@@ -311,7 +312,11 @@ fn walk(repo: &Opened, index: Option<&gix::index::File>) -> anyhow::Result<Walke
     // is shared with `collect_worktree_plan` via `make_status_platform`.
     let mut platform = make_status_platform(repo, UntrackedFiles::Collapsed)?;
     if let Some(index) = index {
-        platform = platform.index(index.clone().into());
+        // Set to show none, gix leaves out the walk that would find them.
+        let all = (repo.dirwalk_options()?)
+            .emit_untracked(gix::dir::walk::EmissionMode::CollapseDirectory);
+        platform = (platform.index(index.clone().into()))
+            .index_worktree_options_mut(|options| options.dirwalk_options = Some(all));
     }
 
     // Accumulate per repo-relative path: the staged column (TreeIndex) and the

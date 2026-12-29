@@ -22,7 +22,8 @@ pub fn changes(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {
     let workdir = repo.workdir().context("it has no working tree")?;
     let index = super::walk::index(repo)?;
     let unmarked = without_marks(workdir, &index);
-    let (mut entries, unlisted) = status_and_unlisted(repo, unmarked.as_ref())?;
+    let by = unmarked.as_ref().unwrap_or(&index);
+    let (mut entries, unlisted) = status_and_unlisted(repo, Some(by))?;
     if unlisted {
         return Err(unlisted_folder(repo));
     }
