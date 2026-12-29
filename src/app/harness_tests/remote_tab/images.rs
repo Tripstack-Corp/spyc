@@ -143,7 +143,7 @@ fn images_there(scene: &Scene) -> Vec<PathBuf> {
 /// Whether `text` is drawn.
 fn on_screen(app: &mut App, text: &str) -> bool {
     let buf = drawn(app);
-    let cells: String = buf.content.iter().map(|c| c.symbol()).collect();
+    let cells: String = buf.content.iter().map(ratatui::buffer::Cell::symbol).collect();
     cells.contains(text)
 }
 
@@ -225,7 +225,9 @@ fn half_way(scene: &Scene, app: &mut App, held: &ssh_host::Held) {
     ctrl_v(app);
     let part = || {
         let files = images_there(scene);
-        files.iter().any(|f| f.metadata().is_ok_and(|m| m.len() > 0))
+        files
+            .iter()
+            .any(|f| f.metadata().is_ok_and(|m| m.len() > 0))
     };
     let mut patience = crate::patience::Patience::new("a part of the image to be there");
     while !part() {
@@ -385,7 +387,7 @@ fn esc_gives_an_image_up_before_it_is_read() {
         with_image(Some((bytes(9_000), (30, 100))), || {
             ctrl_v(&mut app);
             press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
-            assert!(app.flash_text().is_some_and(|said| said.contains("gave up")));
+            says(&mut app, "gave up");
             landed(&mut app);
         });
         round(&mut app);

@@ -93,9 +93,9 @@ impl Images {
     }
 
     fn wanted(&self, number: u64) -> Option<Weak<()>> {
-        let state = self.lock();
-        let going = state.going.as_ref().filter(|going| going.number == number);
-        going.map(|going| Arc::downgrade(&going.wanted))
+        (self.lock().going.as_ref())
+            .filter(|going| going.number == number)
+            .map(|going| Arc::downgrade(&going.wanted))
     }
 
     /// The tab's directory in `kept`: the one there is, else a new name for one,
@@ -153,9 +153,10 @@ impl FarTab {
     /// Image `number` was read, and goes there now, `size` bytes of it. Whether
     /// it is still wanted.
     pub fn image_goes(&self, number: u64, size: u64) -> bool {
-        let mut state = self.tools.images.lock();
-        let going = state.going.as_mut().filter(|g| g.number == number);
-        going.map(|going| going.size = Some(size)).is_some()
+        (self.tools.images.lock().going.as_mut())
+            .filter(|going| going.number == number)
+            .map(|going| going.size = Some(size))
+            .is_some()
     }
 
     /// The size of the image on its way there, if one is.
@@ -188,11 +189,11 @@ impl FarTab {
     /// Whether the image at `path` there, which came, still is: its connection
     /// and the tab's directory are.
     pub fn image_is_there(&self, path: &str) -> bool {
-        let kept = ssh::hosts().tools_dir_now(&self.host);
-        let state = self.tools.images.lock();
-        let dir = state.dir.as_ref();
-        kept.zip(dir)
-            .is_some_and(|(kept, dir)| dir.is_in(&kept) && path.starts_with(&dir.path))
+        let Some(kept) = ssh::hosts().tools_dir_now(&self.host) else {
+            return false;
+        };
+        (self.tools.images.lock().dir.as_ref())
+            .is_some_and(|dir| dir.is_in(&kept) && path.starts_with(&dir.path))
     }
 
     /// Put `image`, paste `number`, on the tab's host: its path there. On a

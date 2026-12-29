@@ -77,9 +77,11 @@ fn input(image: &[u8], mark: &str) -> Vec<u8> {
     input
 }
 
-/// Put `image` at `spot` on the host `link` reaches. It ends once `wanted` has
-/// nobody holding it, or the link has gone, and by no clock: a slow link takes as
-/// long as it takes. The error says why there is no image there.
+/// Put `image` at `spot` on the host `link` reaches.
+///
+/// It ends once `wanted` has nobody holding it, or the link has gone, and by no
+/// clock: a slow link takes as long as it takes. The error says why there is no
+/// image there.
 pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<()> {
     for path in [spot.kept, spot.dir, spot.file] {
         word(path).map_err(|e| anyhow!("{e}"))?;

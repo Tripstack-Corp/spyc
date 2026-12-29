@@ -55,6 +55,14 @@ pub enum ImageWork {
     Remove(Paste, String),
 }
 
+impl ImageWork {
+    const fn paste(&self) -> &Paste {
+        match self {
+            Self::Read(paste, _) | Self::Send(paste, _) | Self::Remove(paste, _) => paste,
+        }
+    }
+}
+
 /// What came of it.
 pub struct ImageLanded {
     paste: Paste,
@@ -81,14 +89,12 @@ impl App {
         if plain(KeyCode::Enter)
             && let Some(was) = far.gives_image_up()
         {
-            self.state.flash_info(match was {
-                GivenUp::OnItsWay => {
-                    format!("sent without the image, which was still on its way to {host}")
-                }
-                GivenUp::Unread => "sent before the clipboard was read, so without an image \
-                                    it may hold"
-                    .to_string(),
-            });
+            let why = match was {
+                GivenUp::OnItsWay => "which was still on its way to",
+                GivenUp::Unread => "if the clipboard holds one: it wasn't read yet for",
+            };
+            self.state
+                .flash_info(format!("sent without the image, {why} {host}"));
             return None;
         }
         if plain(KeyCode::Esc) && far.gives_image_up().is_some() {
@@ -128,7 +134,9 @@ impl App {
         let far = tabs.active_info().far.as_ref()?;
         let size = format_size(far.image_on_its_way()?);
         let host = spyc_jar::clean::shown_name(&far.host);
-        Some(format!("sending (Esc gives up): an image, {size}, to {host}"))
+        Some(format!(
+            "sending (Esc gives up): an image, {size}, to {host}"
+        ))
     }
 
     fn far_of(&self, tab: &str) -> Option<FarTab> {
@@ -137,10 +145,7 @@ impl App {
 
     /// `work`, on a worker.
     pub(super) fn spawn_image_there(&self, work: ImageWork) {
-        let (ImageWork::Read(paste, _)
-        | ImageWork::Send(paste, _)
-        | ImageWork::Remove(paste, _)) = &work;
-        let paste = paste.clone();
+        let paste = work.paste().clone();
         let Some(far) = self.far_of(&paste.tab) else {
             return;
         };
