@@ -325,7 +325,10 @@ fn a_reread_after_a_write_from_x_lands_in_xs_column() {
             },
         });
         app.make_active(t.y);
-        settle_archive(app);
+        assert!(
+            land_until(app, |app| app.state.mounts.get(&zip).is_some()),
+            "it is read again"
+        );
         assert_eq!(
             app.state.cur().listing.dir,
             t.y_home,
@@ -336,7 +339,6 @@ fn a_reread_after_a_write_from_x_lands_in_xs_column() {
             zip,
             "X's column stayed in it"
         );
-        assert!(app.state.mounts.get(&zip).is_some(), "it is read again");
         assert!(
             app.flash_text()
                 .is_some_and(|f| f.starts_with("xproj: wrote")),
