@@ -450,6 +450,55 @@ fn a_session_handed_over_by_ctrl_d_keeps_the_truecolor_its_terminal_answered() {
     );
 }
 
+/// spyc's debug log is in the state directory, here below the folder spyc
+/// watches. A line it writes there is no change to tell itself of, which would
+/// write the next: each turn of that keeps the loop awake. Another spyc's log is
+/// a file like any other.
+#[test]
+fn a_debug_log_in_a_watched_folder_does_not_feed_itself() {
+    const OTHERS: &str = "spyc-debug-1.log";
+    let (_dir, root) = scratch();
+    let spyc = Spyc::start(&root, Kind::KeepsRgb, &[("SPYC_DEBUG", "1")]);
+    let state = root.join("state/spyc");
+    let own = || {
+        let files = std::fs::read_dir(&state).ok()?.flatten();
+        let mut names = files.map(|e| e.file_name().to_string_lossy().into_owned());
+        names.find(|name| name.starts_with("spyc-debug-") && name != OTHERS)
+    };
+    // The watcher's lines about `name`.
+    let heard = |name: &str| {
+        let log = own().and_then(|own| std::fs::read_to_string(state.join(own)).ok());
+        let about = format!("/{name} (listing=");
+        let log = log.unwrap_or_default();
+        let lines = log.lines().filter(|l| l.starts_with("watcher event: "));
+        lines.filter(|l| l.contains(&about)).count()
+    };
+    // Written again until it is heard: the first ones may come before spyc
+    // watches. Each is heard after the lines the one before it wrote.
+    for file in ["one", "two", "three", "four"].map(|name| root.join(name)) {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        patience::until_seen(
+            "spyc to hear of a file",
+            Duration::from_millis(200),
+            || {
+                std::fs::write(&file, "x").unwrap();
+                heard(name) > 0
+            },
+            || format!("{name}: {}", spyc.text()),
+        );
+    }
+    patience::until(
+        "spyc to hear of another spyc's debug log",
+        Duration::from_millis(200),
+        || {
+            std::fs::write(state.join(OTHERS), "x").unwrap();
+            heard(OTHERS) > 0
+        },
+    );
+    let own = own().unwrap();
+    assert_eq!(heard(&own), 0, "lines in {own} about itself");
+}
+
 /// Whether SGR parameter `p` sets a colour. `39`, `49` and `59` set the
 /// terminal's own.
 fn sets_a_colour(p: &str) -> bool {
