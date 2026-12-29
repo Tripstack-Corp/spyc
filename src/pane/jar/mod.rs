@@ -85,6 +85,8 @@ mod welcome;
 mod whose;
 
 #[cfg(test)]
+mod ack_tests;
+#[cfg(test)]
 mod build_info_tests;
 #[cfg(test)]
 mod client_rule_tests;
