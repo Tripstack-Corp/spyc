@@ -1049,6 +1049,41 @@ fn a_file_that_breaks_turns_no_reading_on() {
     });
 }
 
+/// A repo's file that is a link to one that isn't there now may have said that they
+/// don't. The user's own file for the project turns reading on over it, and then
+/// nothing says that they can't.
+#[test]
+fn a_repos_file_out_of_reach_turns_no_reading_on() {
+    use super::project_config::{project_file, with_config};
+    super::projects_open::with_three(|t| {
+        with_config(t, |t, config| {
+            let x = t.x_home.clone();
+            let launched = || {
+                let launched = crate::app::bootstrap::launch_config(&x).0;
+                let says = launched.problems(false).unwrap_or_default();
+                (launched.board.agents_read, says)
+            };
+            assert_eq!(launched(), (true, String::new()), "premise");
+            let repos = x.join(".spycrc.toml");
+            std::os::unix::fs::symlink(x.join("gone.toml"), &repos).unwrap();
+            let (reads, says) = launched();
+            assert!(!reads, "{says}");
+            assert!(says.contains("agents can't read the board"), "{says}");
+            project_file(config, "work", &x, "[board]\nagents_read = true\n");
+            for broken in [false, true] {
+                if broken {
+                    std::fs::remove_file(&repos).unwrap();
+                    std::fs::write(&repos, "[board\n").unwrap();
+                }
+                let (reads, says) = launched();
+                assert!(reads, "broken: {broken}: {says}");
+                assert!(says.contains("skipped"), "broken: {broken}: {says}");
+                assert!(!says.contains("agents can't"), "broken: {broken}: {says}");
+            }
+        });
+    });
+}
+
 /// A read on its way as the user turns reading off gives nothing, and what it
 /// would have given is still new once it is on again.
 #[test]
