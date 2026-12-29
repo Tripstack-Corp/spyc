@@ -61,14 +61,13 @@ fn second_restore(world: &World, name: &str) -> (Spyc, String) {
     (y, said)
 }
 
-/// The file and record of the session spyc `r` saves.
-fn saved_by(world: &World, r: &Spyc) -> serde_json::Value {
+/// The session spyc `r` saved; none where it has nothing to save.
+fn saved_by(world: &World, r: &Spyc) -> Option<serde_json::Value> {
     let dir = world.state().join("spyc/sessions");
     (std::fs::read_dir(dir).unwrap().flatten())
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .find(|saved| saved["pid"] == r.pid())
-        .unwrap_or_else(|| panic!("no session of {}", r.pid()))
 }
 
 /// Whether session `saved` has a tab by the id `tab`.
@@ -89,13 +88,11 @@ fn a_tab_one_restore_is_about_to_start_isnt_started_by_the_next() {
     let (x, pauses) = first_restore(&world, &name, &[LOOKS]);
     let looks = hold(&pauses.join(LOOKS), "the first restore's start stands");
     restore_noted(&world, &x);
-    assert!(
-        has(&saved_by(&world, &x), &tab),
-        "premise: the first has it"
-    );
+    let firsts = saved_by(&world, &x).expect("the first saves its session");
+    assert!(has(&firsts, &tab), "premise: the first has it: {firsts}");
     let (y, said) = second_restore(&world, &name);
     let by_second = world.starts().len();
-    let seconds = has(&saved_by(&world, &y), &tab);
+    let seconds = saved_by(&world, &y).is_some_and(|saved| has(&saved, &tab));
     if by_second > 0 {
         end_all(&world);
     }
@@ -124,10 +121,10 @@ fn a_tab_one_restore_has_marked_isnt_opened_by_the_next() {
     let (mut x, pauses) = first_restore(&world, &name, &[MARKED]);
     let marked = hold(&pauses.join(MARKED), "the first restore's start is marked");
     restore_noted(&world, &x);
-    let firsts = saved_by(&world, &x);
+    let firsts = saved_by(&world, &x).expect("the first saves its session");
     assert!(has(&firsts, &tab), "premise: the first has it: {firsts}");
     let (y, said) = second_restore(&world, &name);
-    let seconds = has(&saved_by(&world, &y), &tab);
+    let seconds = saved_by(&world, &y).is_some_and(|saved| has(&saved, &tab));
     let left = marks(&world);
     crash(&mut x);
     drop(marked);

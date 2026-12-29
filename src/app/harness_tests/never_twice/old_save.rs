@@ -144,7 +144,7 @@ fn copy_restored_after(restarts: usize) {
         let shown = restored(&mut app, dir.path(), &tab_of(8), 1);
         lands(&mut app);
         assert_eq!(starts(dir.path()).len(), 1, "premise: taken back: {shown}");
-        let mut again = saved.clone();
+        let mut again = saved;
         for before in 1..=restarts {
             let shown = restart_shows(&mut app, dir.path(), before);
             let all = starts(dir.path()).len();
