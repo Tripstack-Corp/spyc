@@ -1001,3 +1001,123 @@ fn posts_with_one_number_are_each_given() {
         );
     });
 }
+
+/// A file that said that agents don't read the board, and breaks while spyc runs or
+/// before it starts, turns nothing on: a repo's as well as the user's. Mended, it
+/// is in force again.
+#[test]
+fn a_file_that_breaks_turns_no_reading_on() {
+    const OFF: &str = "[board]\nagents_read = false\n";
+    const BROKEN: &str = "[board\nagents_read = false\n";
+    with_projects(THREE, 0, |t| {
+        let (one, two) = (t.agent(0), t.agent(0));
+        posts(t, 0, two, json!({"text": "hello"}));
+        let users = crate::config::home_dir().unwrap().join(".spycrc.toml");
+        let repos = t.home(0).join(".spycrc.toml");
+        let at = t.home(0);
+        for file in [&users, &repos] {
+            for (text, reads) in [
+                ("", true),
+                (BROKEN, false),
+                ("", true),
+                (OFF, false),
+                (BROKEN, false),
+                (OFF, false),
+                ("", true),
+            ] {
+                std::fs::write(file, text).unwrap();
+                t.app.reload_config();
+                let read = Agent::new(t, 0, one).read(t, json!({}));
+                assert_eq!(
+                    read.is_ok(),
+                    reads,
+                    "{}: {text:?}: {read:?}",
+                    file.display()
+                );
+                let launched = crate::app::bootstrap::launch_config(&at)
+                    .0
+                    .board
+                    .agents_read;
+                assert_eq!(launched, reads, "a launch: {}: {text:?}", file.display());
+                // Ten reads a minute are the most, and this isn't about them.
+                let home = t.app.state.active_project().home.clone().unwrap();
+                let here = std::iter::once(crate::agent::board_posts::Whose::Home(home));
+                let no_tab = std::collections::HashSet::new();
+                (t.app.state.board_posts).keep_only(&no_tab, &here.collect());
+            }
+        }
+    });
+}
+
+/// A read on its way as the user turns reading off gives nothing, and what it
+/// would have given is still new once it is on again.
+#[test]
+fn a_read_on_its_way_stops_as_reading_is_turned_off() {
+    use crate::agent::board_reads::Asked;
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    with_projects(THREE, 0, |t| {
+        let (one, two) = (t.agent(0), t.agent(0));
+        posts(t, 0, two, json!({"text": "hello"}));
+        let own = pane_id(t, 0, one);
+        for off in [true, false] {
+            let (reply, answer) = std::sync::mpsc::channel();
+            t.app.route_mcp_request(McpRequest {
+                command: McpCommand::ReadBoard {
+                    pane_id: own.clone(),
+                    asked: Asked::default(),
+                },
+                reply,
+                project: None,
+                pane_id: Some(own.clone()),
+                conn: Some(1),
+            });
+            t.app.state.active_project_mut().config.board.agents_read = !off;
+            t.app.flush_boards();
+            match answer.try_recv() {
+                Ok(McpResponse::Error { message }) if off => {
+                    assert!(message.contains("the settings say so"), "{message}");
+                }
+                Ok(McpResponse::Ok { message }) if !off => {
+                    assert!(message.contains("hello"), "{message}");
+                }
+                other => panic!("off: {off}: {other:?}"),
+            }
+            t.app.state.active_project_mut().config.board.agents_read = true;
+        }
+    });
+}
+
+/// An agent that names a number no post has, as one of a board that has gone, is
+/// given what is new to it: nothing is passed over for good.
+#[test]
+fn a_number_no_post_has_hides_nothing() {
+    with_projects(THREE, 0, |t| {
+        let (one, two) = (t.agent(0), t.agent(0));
+        for text in ["first", "second"] {
+            posts(t, 0, two, json!({"text": text}));
+        }
+        let mut reader = Agent::new(t, 0, one);
+        assert_eq!(reader.ids(t, json!({"since": 38})), [1, 2]);
+        assert_eq!(
+            reader.read(t, json!({"since": 38})).as_deref(),
+            Ok("Nothing new since #2.")
+        );
+    });
+}
+
+/// Of two posts alike but for their texts, with one number and time as on a disk
+/// with no lock, the one that is seen later is given too.
+#[test]
+fn a_post_much_like_one_given_is_given() {
+    with_projects(THREE, 0, |t| {
+        let (one, two) = (t.agent(0), t.agent(0));
+        posts(t, 0, two, json!({"text": "first"}));
+        let mut reader = Agent::new(t, 0, one);
+        reader.read(t, json!({})).unwrap();
+        for body in ["41 pass", "40 pass"] {
+            from_elsewhere(1, |_| json!({"post": 2, "body": body}));
+            let given = reader.given(t, json!({}));
+            assert_eq!(given["posts"][0]["body"], json!(body), "{given}");
+        }
+    });
+}

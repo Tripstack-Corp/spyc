@@ -1349,3 +1349,71 @@ fn a_thread_goes_from_an_older_file_and_not_from_a_later() {
     assert!(why.contains("a later spyc"), "{why}");
     assert_eq!(place.text(), was);
 }
+
+/// What the board shows as stopped is what the file refuses, or `+` would say
+/// that a thread takes answers which takes none. So it is where spycs gave one
+/// number twice, beside a line that lets a thread go on, a later spyc's note and
+/// an answer to nobody.
+#[test]
+fn a_thread_shown_as_stopped_is_stopped_in_the_file() {
+    let mut dice = 7_u64;
+    let mut below = |most: u64| {
+        dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (dice >> 33) % most
+    };
+    let mut stopped = 0;
+    for round in 0..300 {
+        let mut text = String::new();
+        let mut last = 0;
+        for n in 0..40 {
+            let line = if last > 0 && below(12) == 0 {
+                json!({"go_on": 1 + below(last), "at": NOW})
+            } else {
+                // One number in four is given again, to another answer: a thread
+                // that such a post began would have no number of its own.
+                let again = last > 1 && below(4) == 0;
+                last += u64::from(!again);
+                let kind = if below(10) == 0 { "note" } else { "progress" };
+                let mut line = json!({"post": last, "at": NOW, "kind": kind,
+                    "title": n.to_string(), "tab": "a", "agent": "claude", "place": "web:1"});
+                if last > 1 && (again || below(8) != 0) {
+                    line["answers"] = (1 + below(last - 1)).into();
+                }
+                line
+            };
+            text += &format!("{line}\n");
+        }
+        let (mut posts, whose) = (Posts::default(), Whose::Home("/web".into()));
+        posts.replace(&whose, super::lines::read(&text).said);
+        for thread in posts.threads(&whose) {
+            let root = thread.root;
+            let in_file = super::lines::stands(&text, root) == super::lines::Stands::Stopped;
+            assert_eq!(thread.stopped, in_file, "round {round}: #{root} of\n{text}");
+            stopped += usize::from(in_file);
+        }
+    }
+    assert!(stopped > 100, "premise: {stopped} stopped");
+}
+
+/// A thread whose first line can't be read any more is one thread still: the
+/// user can let it go on.
+#[test]
+fn a_thread_without_its_first_post_can_go_on() {
+    let place = Place::new();
+    let mut line = json!({"post": 2, "at": NOW, "kind": "progress", "title": "x", "tab": "a",
+        "agent": "claude", "place": "web:1", "answers": 1});
+    let mut lines = Vec::new();
+    for number in 2..8 {
+        line["post"] = number.into();
+        lines.push(line.clone());
+    }
+    place.holds(8, &lines);
+    let mut board = place.board();
+    assert!(
+        answer(&mut board, "no", 2)
+            .unwrap_err()
+            .contains("6 answers")
+    );
+    board.go_on(1, NOW).1.unwrap();
+    assert_eq!(answer(&mut board, "yes", 2), Ok(8));
+}
