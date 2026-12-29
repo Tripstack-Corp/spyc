@@ -304,7 +304,7 @@ impl App {
     /// the loop's drain lands them. Returns what is to follow.
     pub(crate) fn land_paged_files(&mut self) -> Vec<Effect> {
         let mut follows = Vec::new();
-        while self.runtime.paging > 0 {
+        while self.runtime.listing_refresh.paging > 0 {
             let results = &mut self.runtime.file_results;
             crate::patience::until("a page", std::time::Duration::from_millis(1), || {
                 !results.is_empty()

@@ -531,7 +531,8 @@ impl App {
         {
             let paged = |landed: &&Landed| matches!(landed.1, FileOutcome::FilePaged { .. });
             let paged = landed.iter().filter(paged).count();
-            self.runtime.paging = self.runtime.paging.saturating_sub(paged);
+            let paging = &mut self.runtime.listing_refresh.paging;
+            *paging = paging.saturating_sub(paged);
         }
         let changed = !(landed.iter()).all(|(_, outcome)| outcome.changes_nothing());
         self.settle_copies_in();

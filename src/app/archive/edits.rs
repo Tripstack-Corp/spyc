@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 
 use super::given::{Placed, added_again, is_saved, unrecorded_save};
+use crate::app::archive_ops::MaterializeThen;
 use crate::app::file_ops::PagerDest;
-use crate::app::{App, Message, Wake};
+use crate::app::{App, Effect, Message, Wake};
 use crate::archive::Change;
 use crate::archive::given::{Given, Owner};
 use crate::archive::index::ArchiveEntryKind;
@@ -505,6 +506,15 @@ impl App {
         Some(mount.archive().join(rel))
     }
 
+    /// Do `then` with a member whose bytes are there already. The user is still
+    /// where they asked, so it opens as a file outside an archive does.
+    pub(super) fn do_with_staged(&mut self, then: MaterializeThen, staged: &Path) -> Vec<Effect> {
+        match then {
+            MaterializeThen::OpenPager(dest) => self.open_where_asked(staged, dest),
+            then => self.do_after_materialize(then, staged),
+        }
+    }
+
     /// Open an already-extracted member, or a file that is no archive after
     /// all, as `Enter` and `D` do any file. It is read through the held state
     /// root (`FileSeek::read`).
@@ -512,7 +522,7 @@ impl App {
         let op = self.page_file(real, dest);
         #[cfg(test)]
         {
-            self.runtime.paging += 1;
+            self.runtime.listing_refresh.paging += 1;
         }
         self.spawn_file_op(op);
     }

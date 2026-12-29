@@ -723,15 +723,6 @@ impl App {
         effects
     }
 
-    /// Do `then` with a member whose bytes are there already. The user is still
-    /// where they asked, so it opens as a file outside an archive does.
-    fn do_with_staged(&mut self, then: MaterializeThen, staged: &Path) -> Vec<Effect> {
-        match then {
-            MaterializeThen::OpenPager(dest) => self.open_where_asked(staged, dest),
-            then => self.do_after_materialize(then, staged),
-        }
-    }
-
     /// Carry out what was waiting on a member's bytes.
     pub(super) fn do_after_materialize(
         &mut self,

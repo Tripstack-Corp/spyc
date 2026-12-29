@@ -218,6 +218,9 @@ pub(super) struct ListingRefresh {
     /// The folder reads that haven't landed, over every project
     /// (`App::let_out`), oldest first.
     pub(super) out: Vec<super::navigate::ReadOut>,
+    /// How many `FileOp::PageFile`s are out, for a test that waits for them.
+    #[cfg(test)]
+    pub(super) paging: usize,
 }
 
 /// The two channels to the background git worker; neither end in the test
@@ -491,9 +494,6 @@ pub(super) struct Runtime {
     /// Where off-thread file operations land, each tagged with the project
     /// that started it (`App::spawn_file_op`).
     pub(super) file_results: Landing<(super::state::ProjectId, file_ops::FileOutcome)>,
-    /// How many `FileOp::PageFile`s are out, for a test that waits for them.
-    #[cfg(test)]
-    pub(super) paging: usize,
     /// What is pasted by way of a worker.
     pub(super) pastes: Pastes,
     /// Where `J`'s off-thread default lands (`spawn_jump_default`).
@@ -715,8 +715,6 @@ impl Runtime {
             staging_watches: std::collections::HashMap::new(),
             editor_copies: Vec::new(),
             file_results: Landing::default(),
-            #[cfg(test)]
-            paging: 0,
             pastes: Pastes::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
