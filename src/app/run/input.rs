@@ -37,8 +37,10 @@ impl App {
                 }
             }
             // A mouse event comes only while `[mouse] capture` is on.
-            // A click and the wheel move the cursor, which the context file names.
+            // A click and the wheel move the cursor, which the context file names:
+            // written once they rest, as after keys.
             Event::Paste(_) | Event::Mouse(_) => {
+                ctx.last_input_at = Some(now);
                 self.view.project_mut().context_dirty = true;
                 self.act_on(ev, now, ctx, run)?;
             }
