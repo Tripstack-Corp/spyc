@@ -696,6 +696,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
     (
+        "src/pane/jar/store.rs",
+        "start_unless",
+        "look",
+        "the state of a look for spyc-jar, this session's: locks and flags that its worker \
+         reads and sets",
+    ),
+    (
         "src/remote/address.rs",
         "looked_up",
         "look_up",

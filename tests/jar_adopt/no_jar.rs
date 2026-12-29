@@ -170,11 +170,14 @@ fn with_no_room_on_disk_a_tab_says_why() {
     let dirs = dirs();
     let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let full = bin.path().join("spyc");
-    let script = format!(
-        "#!/bin/sh\ntrap '' XFSZ\nulimit -f 0\nexec '{}' \"$@\"\n",
-        env!("CARGO_BIN_EXE_spyc")
-    );
-    write_program(&full, &script).unwrap();
+    write_program(
+        &full,
+        format!(
+            "#!/bin/sh\ntrap '' XFSZ\nulimit -f 0\nexec '{}' \"$@\"\n",
+            env!("CARGO_BIN_EXE_spyc")
+        ),
+    )
+    .unwrap();
     let mut left = Leftovers(Vec::new());
     let a = Spyc::start_from(&full, &dirs, &[]);
     left.0.push(a.pid());
