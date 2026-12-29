@@ -129,7 +129,6 @@ fn names_far(effect: &Effect) -> bool {
         | Effect::NameSession { .. }
         | Effect::AskOrphanJarsAgain
         | Effect::DiscardOrphanJars { .. }
-        | Effect::RunTabsWithoutJars
         | Effect::Notify { .. }
         | Effect::ReadPaneText { .. }
         | Effect::RenderMermaid(_)

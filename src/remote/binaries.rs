@@ -108,7 +108,7 @@ fn own(exe: &Path, spyc: Source) -> Result<Sources, Failure> {
     use crate::pane::jar::store::{Binary, OURS, ready};
     let jar = match ready() {
         Some(Binary::Entry(at) | Binary::Beside(at, _)) => at,
-        Some(Binary::None(_)) | None => exe.with_file_name("spyc-jar"),
+        Some(Binary::None(_) | Binary::Short(_)) | None => exe.with_file_name("spyc-jar"),
     };
     Ok(Sources {
         jar: Source::open(jar)?,

@@ -508,7 +508,7 @@ A worktree is another checkout of the same repo.
 |-----|--------|
 | `Space w l` / `W l` | List them, to go to one |
 | `Space w n` / `W n` | Make one |
-| `Space w d` / `W d` | Delete the one you are in; asks first. The files of the repo's main checkout then show. Refused if it has changes, if an agent claimed it or while the other column is in it |
+| `Space w d` / `W d` | Delete the one you are in; asks first. The files of the repo's main checkout then show. Refused if it has changes, commits that are on no branch or not pushed from a submodule, or something spyc can't look at, if an agent claimed it or while the other column is in it |
 
 **Deleting one also deletes the files in it that Git ignores, such as `.env`, for good.** Copy out
 what you need first. The branch and its commits stay.

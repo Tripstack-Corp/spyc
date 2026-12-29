@@ -1111,7 +1111,7 @@ fn a_jar_taken_while_another_prompt_was_up_is_not_offered() {
     crate::state::with_state_root(dir.path(), || {
         let (program, socket) = left_by_a_crash(dir.path());
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        app.state.mode = Mode::Prompting(Prompt::simple(PromptKind::JarlessFallback, "asked"));
+        app.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, "asked"));
         look(&mut app);
         assert!(!offering(&app), "premise: the offer waits on the prompt");
         takes_back(&mut app, dir.path(), &socket);

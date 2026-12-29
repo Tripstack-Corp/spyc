@@ -1,2 +1,4 @@
 # `unwrap_used` polices production code; a test may unwrap.
 allow-unwrap-in-tests = true
+# `clippy::print_stderr`, on in both crates, polices production code too.
+allow-print-in-tests = true

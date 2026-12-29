@@ -14,6 +14,8 @@
 
 use std::path::Path;
 
+use anyhow::Context;
+
 /// Restore `rela_path` (repo-relative, forward slashes) into the worktree at
 /// `repo_root`, reading its blob from the index (then HEAD as a fallback for a
 /// fully-staged deletion). Refuses if the file already exists. Returns the
@@ -27,9 +29,13 @@ pub fn restore_to_worktree(repo_root: &Path, rela_path: &str) -> Result<usize, S
     }
 
     // Prefer the index (git's default restore source), then HEAD.
-    let (oid, executable) = index_blob(&repo, rela_path)
-        .or_else(|| head_blob(&repo, rela_path))
-        .ok_or_else(|| format!("{rela_path} is not tracked in the index or HEAD"))?;
+    let in_index = index_blob(&repo, rela_path).map_err(|e| format!("{e:#}"))?;
+    let found = match in_index {
+        Some(found) => Some(found),
+        None => head_blob(&repo, rela_path).map_err(|e| format!("{e:#}"))?,
+    };
+    let (oid, executable) =
+        found.ok_or_else(|| format!("{rela_path} is not tracked in the index or HEAD"))?;
 
     let data = repo
         .find_object(oid)
@@ -57,23 +63,34 @@ pub fn restore_to_worktree(repo_root: &Path, rela_path: &str) -> Result<usize, S
 }
 
 /// The blob id + executable bit for `rela_path` in the index, if present.
-fn index_blob(repo: &gix::Repository, rela_path: &str) -> Option<(gix::ObjectId, bool)> {
+fn index_blob(
+    repo: &gix::Repository,
+    rela_path: &str,
+) -> anyhow::Result<Option<(gix::ObjectId, bool)>> {
     use gix::bstr::BStr;
-    let index = repo.index().ok()?;
-    let entry = index.entry_by_path(BStr::new(rela_path.as_bytes()))?;
-    let executable = entry.mode == gix::index::entry::Mode::FILE_EXECUTABLE;
-    Some((entry.id, executable))
+    let index = repo.try_index().context("reading the index")?;
+    let entry = (index.as_ref()).and_then(|i| i.entry_by_path(BStr::new(rela_path.as_bytes())));
+    Ok(entry.map(|entry| {
+        let executable = entry.mode == gix::index::entry::Mode::FILE_EXECUTABLE;
+        (entry.id, executable)
+    }))
 }
 
 /// The blob id + executable bit for `rela_path` in the HEAD tree, if present.
-fn head_blob(repo: &gix::Repository, rela_path: &str) -> Option<(gix::ObjectId, bool)> {
-    let tree = repo.head_tree().ok()?;
-    let entry = tree.lookup_entry_by_path(Path::new(rela_path)).ok()??;
-    let executable = matches!(
-        entry.mode().kind(),
-        gix::object::tree::EntryKind::BlobExecutable
-    );
-    Some((entry.object_id(), executable))
+fn head_blob(
+    repo: &gix::Repository,
+    rela_path: &str,
+) -> anyhow::Result<Option<(gix::ObjectId, bool)>> {
+    let Some(tree) = super::discovery::head_tree(repo)? else {
+        return Ok(None);
+    };
+    let entry = (tree.lookup_entry_by_path(Path::new(rela_path)))
+        .with_context(|| format!("looking for {rela_path} in HEAD"))?;
+    Ok(entry.map(|entry| {
+        let kind = entry.mode().kind();
+        let executable = kind == gix::object::tree::EntryKind::BlobExecutable;
+        (entry.object_id(), executable)
+    }))
 }
 
 #[cfg(test)]

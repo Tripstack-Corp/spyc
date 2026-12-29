@@ -409,26 +409,6 @@ fn a_takeover_without_the_spycs_token_is_refused() {
     assert!(!kept.exists(), "a spyc that quit left its token");
 }
 
-/// A tab outside a jar would end with the spyc that has it, so the session
-/// stays, and the one who asked is told which tab.
-#[test]
-fn a_session_with_a_tab_outside_a_jar_isnt_taken() {
-    let dirs = Dirs::new();
-    opens(&dirs, "jars = false\n", &[counted(&dirs, "exec cat")]);
-    let mut old = Attached::start(&dirs, &[]);
-    old.wait_drawn(&dirs.mark());
-    eventually("the tab to have started", || starts(&dirs) == 1);
-    eventually("the session to be saved", || {
-        !saved_sessions::saved_names(&dirs.state).is_empty()
-    });
-    let name = saved_sessions::saved_names(&dirs.state).remove(0);
-    let said = refused_there(&dirs, &["attach", "-d", &name]);
-    assert!(said.contains("outside a jar"), "{said:?}");
-    assert!(runs(old.child.process_id().unwrap()));
-    assert_eq!(session_jars(&dirs), Vec::<PathBuf>::new());
-    old.quit_spyc();
-}
-
 /// A suspended spyc can hand nothing over: the flag says so, and the spyc,
 /// continued, keeps its session.
 #[test]

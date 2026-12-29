@@ -6,27 +6,32 @@
 
 use std::path::Path;
 
+use anyhow::Context;
+
+use crate::git::discovery::{head_commit, open};
 use crate::git::model::CommitMeta;
 
 /// The most recent `limit` commits reachable from HEAD, newest first. Empty when
-/// the repo can't be opened, HEAD is unborn, or the walk fails.
-pub fn recent(repo_root: &Path, limit: usize) -> Vec<CommitMeta> {
-    gix::open(repo_root).map_or_else(|_| Vec::new(), |repo| recent_of(&repo, limit))
+/// HEAD is unborn. A commit that isn't there is an error, as the history before
+/// it would look like none; one whose author or message can't be made out is
+/// left out.
+pub fn recent(repo_root: &Path, limit: usize) -> anyhow::Result<Vec<CommitMeta>> {
+    recent_of(&open(repo_root)?, limit)
 }
 
 /// [`recent`] of a repository already open.
-pub fn recent_of(repo: &gix::Repository, limit: usize) -> Vec<CommitMeta> {
-    let Ok(head) = repo.head_id() else {
-        return Vec::new();
+pub fn recent_of(repo: &gix::Repository, limit: usize) -> anyhow::Result<Vec<CommitMeta>> {
+    const WALKING: &str = "walking the history";
+    let Some(head) = head_commit(repo)? else {
+        return Ok(Vec::new());
     };
-    let Ok(walk) = repo.rev_walk([head.detach()]).all() else {
-        return Vec::new();
-    };
-    walk.filter_map(Result::ok)
-        .take(limit)
-        .filter_map(|info| repo.find_commit(info.id).ok())
-        .filter_map(|c| crate::git::diff_model::commit_meta(&c))
-        .collect()
+    let mut log = Vec::new();
+    for info in repo.rev_walk([head.id]).all().context(WALKING)?.take(limit) {
+        let id = info.context(WALKING)?.id;
+        let commit = (repo.find_commit(id)).with_context(|| format!("reading commit {id}"))?;
+        log.extend(crate::git::diff_model::commit_meta(&commit).ok());
+    }
+    Ok(log)
 }
 
 #[cfg(test)]
@@ -55,7 +60,7 @@ mod tests {
         commit(&root, "b.txt", "second");
         commit(&root, "c.txt", "third");
 
-        let log = recent(&root, 10);
+        let log = recent(&root, 10).expect("a log");
         assert_eq!(log.len(), 3);
         assert_eq!(log[0].subject, "third", "newest first");
         assert_eq!(log[2].subject, "first");
@@ -69,15 +74,32 @@ mod tests {
         for i in 0..5 {
             commit(&root, &format!("f{i}.txt"), &format!("c{i}"));
         }
-        assert_eq!(recent(&root, 2).len(), 2, "capped at the limit");
+        let log = recent(&root, 2).expect("a log");
+        assert_eq!(log.len(), 2, "capped at the limit");
     }
 
     #[test]
-    fn recent_empty_for_non_repo() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(
-            recent(tmp.path(), 10),
-            [] as [crate::git::model::CommitMeta; 0]
-        );
+    fn recent_is_empty_before_the_first_commit_alone() {
+        let (tmp, root) = init_repo();
+        assert_eq!(recent(&root, 10).expect("a log").len(), 0);
+        assert!(recent(tmp.path(), 10).is_err(), "a folder in no repository");
+    }
+
+    /// The history doesn't end where a commit is gone, but it does at the edge
+    /// of a shallow clone.
+    #[test]
+    fn a_commit_gone_from_the_history_is_named() {
+        let (_t, root) = init_repo();
+        commit(&root, "a.txt", "first");
+        let first = run_git(&root, &["rev-parse", "HEAD"]).trim().to_owned();
+        commit(&root, "b.txt", "second");
+        let second = run_git(&root, &["rev-parse", "HEAD"]);
+        let (dir, file) = first.split_at(2);
+        std::fs::remove_file(root.join(".git/objects").join(dir).join(file)).unwrap();
+
+        let why = format!("{:#}", recent(&root, 10).expect_err("a commit is gone"));
+        assert!(why.contains(&first), "{why}");
+        std::fs::write(root.join(".git/shallow"), second).unwrap();
+        assert_eq!(recent(&root, 10).expect("a log").len(), 1);
     }
 }

@@ -1257,8 +1257,6 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
         debug_dump: false,
         exec_replace: false,
         capture_launch_env: false,
-        record: None,
-        record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
         jar: Some(super::super::Spec {

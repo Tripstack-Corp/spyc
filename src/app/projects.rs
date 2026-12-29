@@ -500,6 +500,7 @@ impl App {
         for open in self.state.open_projects() {
             config.pane.agent_hud_as_beside(&open.config.pane);
         }
+        let problem = problem.or_else(|| config.problems(self.told_of_jars()));
         let mut user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         self.install_lua_maps(&mut user_keymap);
         let left = state::Commander::unread_at(&dir, &config);

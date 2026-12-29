@@ -158,10 +158,10 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
         .and_then(|v| v.to_str()?.parse::<u16>().ok());
     // A jar speaks every wire version from 1 to its own.
     if !wire.is_some_and(|w| (1..=crate::proto::VERSION).contains(&w)) {
-        eprintln!(
+        crate::said::say(format_args!(
             "spyc-jar: speaks wire version {}, asked for {wire:?}",
             crate::proto::VERSION
-        );
+        ));
         std::process::exit(WIRE_NOT_SERVED);
     }
     // `--detach`: this process only starts the jar, and says how that went.

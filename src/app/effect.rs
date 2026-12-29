@@ -199,10 +199,6 @@ pub enum Effect {
     /// worker; each failure comes back to be said (`App::discard_orphans`).
     DiscardOrphanJars { sockets: Vec<PathBuf> },
 
-    /// Start again without jars the tabs that waited on that answer
-    /// (`App::run_tabs_without_jars`).
-    RunTabsWithoutJars,
-
     /// A-class. Fire a desktop notification and/or ring the terminal bell that an agent
     /// pane changed to `Blocked` ("needs me") or `Done`. Emitted by
     /// `settle_agent_activity` on the status transition, gated by `[notify]` + focused-tab
@@ -849,7 +845,6 @@ pub mod matchers {
             | Effect::OpenDiskTree { .. }
             | Effect::AskOrphanJarsAgain
             | Effect::DiscardOrphanJars { .. }
-            | Effect::RunTabsWithoutJars
             | Effect::Notify { .. }
             | Effect::ReadPaneText { .. }
             | Effect::ChangeDir { .. }

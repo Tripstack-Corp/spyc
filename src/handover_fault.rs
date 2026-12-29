@@ -277,7 +277,7 @@ pub fn wrote(kind: Wrote) {
 /// panic.
 #[cfg(debug_assertions)]
 fn fail(message: &str) -> ! {
-    eprintln!("spyc: {message}");
+    crate::stderr_capture::say(format_args!("spyc: {message}"));
     panic!("{message}");
 }
 
@@ -333,7 +333,9 @@ pub fn reached(point: Point) {
     if point.name() != name || SEEN.fetch_add(1, Ordering::SeqCst) + 1 != *nth {
         return;
     }
-    eprintln!("spyc: handover fault at {name}:{nth}, as {VAR} asked");
+    crate::stderr_capture::say(format_args!(
+        "spyc: handover fault at {name}:{nth}, as {VAR} asked"
+    ));
     // SIGKILL can't be caught or blocked: it is delivered before the call
     // returns, and nothing after it runs.
     let _ = kill_process(getpid(), Signal::KILL);

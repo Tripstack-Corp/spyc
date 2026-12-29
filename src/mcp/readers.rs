@@ -640,8 +640,10 @@ pub(super) fn status_rows(entries: &[crate::git::status::StatusEntry]) -> Vec<Va
 /// `git_log`: the most recent `limit` commits reachable from the HEAD of the
 /// repository at `top`, newest first — `{short_id, author, time, subject}` per
 /// entry; `[]` on an unborn HEAD.
-pub(super) fn log_json(top: &Path, limit: usize) -> String {
-    commits_json(&crate::git::log::recent(top, limit))
+pub(super) fn log_json(top: &Path, limit: usize) -> Result<String, String> {
+    let commits = crate::git::log::recent(top, limit)
+        .map_err(|e| format!("the log of {}: {e:#}", top.display()))?;
+    Ok(commits_json(&commits))
 }
 
 /// [`log_json`]'s answer of `commits`.
@@ -675,9 +677,8 @@ pub(super) enum DiffMode {
 /// `git_diff`: the changes of the repository at `top` at the requested
 /// [`DiffMode`]. `paths` (repo-relative, forward-slash) optionally restricts the
 /// result; empty means everything. In-process gix via the `diff_model` builders
-/// (no `git` subprocess — the production guard forbids it). `None` for a
-/// repository that can't be read.
-pub(super) fn diff_at(top: &Path, mode: DiffMode, paths: &[String]) -> Option<DiffModel> {
+/// (no `git` subprocess — the production guard forbids it).
+pub(super) fn diff_at(top: &Path, mode: DiffMode, paths: &[String]) -> anyhow::Result<DiffModel> {
     match mode {
         DiffMode::Cached => crate::git::diff_model::diff_cached(top, paths),
         DiffMode::Unstaged => crate::git::diff_model::diff_index_to_worktree(top, paths),
@@ -1372,7 +1373,8 @@ mod tests {
             .expect("new.txt entry");
         assert_eq!(n["untracked"], json!(true));
 
-        let log: Value = serde_json::from_str(&log_json(&search_root(&ctx), 10)).unwrap();
+        let log = log_json(&search_root(&ctx), 10).expect("a log");
+        let log: Value = serde_json::from_str(&log).unwrap();
         let log = log.as_array().expect("log array");
         assert_eq!(log.len(), 1, "one commit");
         assert_eq!(log[0]["subject"], json!("first"));

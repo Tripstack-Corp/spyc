@@ -429,8 +429,8 @@ fn a_resumed_tab_keeps_its_scope_claims() {
 }
 
 /// A codex tab whose home isn't known, as one left by a jar that failed to
-/// start, still starts again when the jarless fallback restarts it: fresh,
-/// in its own command, as before.
+/// start, still starts again when it is restarted unasked: fresh, in its own
+/// command, as before.
 #[test]
 fn a_codex_tab_with_no_known_home_still_restarts_fresh() {
     use super::codex_home::launch;
