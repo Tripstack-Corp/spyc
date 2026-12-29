@@ -574,6 +574,56 @@ fn a_thread_goes_thirty_days_after_its_last_post() {
     assert_eq!(post(&mut place.board(), "next"), Ok(7), "numbers go on");
 }
 
+/// The line that a tab goes on under another id is kept with the posts it is
+/// about, whichever way they are kept, and goes with the last of them.
+#[test]
+fn a_restarted_tabs_posts_stay_its_own_as_the_board_is_trimmed() {
+    let goes_on =
+        |was: &str, tab: &str, days| json!({"tab": tab, "was": was, "at": NOW - days * DAY});
+    let (old, second) = (goes_on("t", "u", 40), goes_on("u", "v", 39));
+    let first = |at, body: usize| {
+        let mut line = line(1, at);
+        line["body"] = json!("x".repeat(body));
+        line
+    };
+    let mut answer = line(3, NOW);
+    answer["answers"] = json!(1);
+    answer["tab"] = json!("another");
+    // By age, its thread answered since, and by size, with a thread before it.
+    let aged = [
+        first(NOW - 41 * DAY, 0),
+        old.clone(),
+        second.clone(),
+        answer,
+    ];
+    let mut big = line(2, NOW);
+    big["body"] = json!("x".repeat(3 << 20));
+    let full = [
+        big,
+        first(NOW, 1 << 20),
+        goes_on("t", "u", 0),
+        goes_on("u", "v", 0),
+    ];
+    for lines in [&aged[..], &full] {
+        let place = Place::new();
+        place.holds(1, lines);
+        for _ in 0..2 {
+            let Read::Whole(said) = place.board().open(NOW).unwrap() else {
+                panic!("a first look says all");
+            };
+            let (mut posts, whose) = (Posts::default(), Whose::Home(place.home.clone()));
+            posts.replace(&whose, said);
+            assert_eq!(posts.newest("v").map(|post| post.number), Some(1));
+        }
+    }
+    let place = Place::new();
+    let mut last = line(4, NOW);
+    last["tab"] = json!("another");
+    place.holds(1, &[first(NOW - 41 * DAY, 0), old, second, last]);
+    assert_eq!(found(&place, NOW), [4]);
+    assert_eq!(place.lines().len(), 2, "{:?}", place.lines());
+}
+
 /// A spyc that runs for a month trims as it posts, and says what is left.
 #[test]
 fn posts_age_while_spyc_runs() {

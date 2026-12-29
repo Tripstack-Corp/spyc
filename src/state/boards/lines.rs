@@ -1,7 +1,7 @@
 //! The lines of a board's file: read, written, and which of them a trim keeps.
 //! Pure. The form is in the module's own doc ([`super`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
@@ -273,11 +273,9 @@ fn said(line: &Map<String, Value>) -> Option<Said> {
     let text = |name: &str| line.get(name).and_then(Value::as_str);
     let shown = |name: &str| spyc_jar::clean::shown_name(text(name).unwrap_or_default());
     let id = |name: &str| text(name).unwrap_or_default().to_owned();
-    if !line.contains_key("post") {
-        return text("was").and(text("tab")).map(|_| Said::Renamed {
-            was: id("was"),
-            tab: id("tab"),
-        });
+    if let Some((was, tab)) = renamed(line) {
+        let (was, tab) = (was.to_owned(), tab.to_owned());
+        return Some(Said::Renamed { was, tab });
     }
     let title: String = text("title")?.chars().take(TITLE_READ).collect();
     let post = number(line, "post")?;
@@ -295,6 +293,12 @@ fn said(line: &Map<String, Value>) -> Option<Said> {
     }))
 }
 
+/// The tab that `line` says goes on, and as which.
+fn renamed(line: &Map<String, Value>) -> Option<(&str, &str)> {
+    let text = |name: &str| line.get(name)?.as_str();
+    (text("was").zip(text("tab"))).filter(|_| !line.contains_key("post"))
+}
+
 /// A body as a file has it, no longer than one that an agent may post.
 fn body(text: &str) -> String {
     let cut = |text: &str| text[..text.floor_char_boundary(BODY_BYTES)].to_owned();
@@ -309,6 +313,8 @@ struct Together {
     /// Which line the last of them is: those that end first go first.
     order: usize,
     stays: bool,
+    /// It says that a tab goes on: it stays with that tab's posts.
+    renames: bool,
 }
 
 /// What a trim leaves of `text`, whole lines after the first.
@@ -327,7 +333,7 @@ pub(super) struct Trimmed {
 /// The lines are in the order they were written, whatever the clock said: one
 /// that says an earlier time than a line before it was written by a clock set
 /// back, and is as young as that line. A line from a clock far ahead keeps
-/// itself alone.
+/// itself alone. One that says a tab goes on stays as long as a post by that tab.
 pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
     let since = now.saturating_sub(KEPT_FOR);
     let lines = objects(text);
@@ -349,6 +355,7 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
                 last: None,
                 order,
                 stays: true,
+                renames: renamed(line).is_some(),
             });
         }
         let with = &mut together[place];
@@ -361,7 +368,8 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
         with.stays = with.last.is_none_or(|last| last >= since);
     }
     let mut left: u64 = together.iter().filter(|t| t.stays).map(|t| t.bytes).sum();
-    let mut by_age: Vec<usize> = (0..together.len()).collect();
+    let posts = (0..together.len()).filter(|&place| !together[place].renames);
+    let mut by_age: Vec<usize> = posts.collect();
     by_age.sort_by_key(|&place| together[place].order);
     by_age.pop();
     for place in by_age {
@@ -372,6 +380,18 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
             left -= together[place].bytes;
         }
     }
+    let kept = lines.iter().zip(&of_line);
+    let kept = kept.filter(|(_, place)| together[**place].stays);
+    let posts = kept.filter(|((_, line), _)| line.contains_key("post"));
+    let mut tabs: HashSet<&str> = posts
+        .filter_map(|((_, line), _)| line.get("tab")?.as_str())
+        .collect();
+    for ((_, line), &place) in lines.iter().zip(&of_line) {
+        if let Some((was, tab)) = renamed(line) {
+            together[place].stays = tabs.contains(was);
+            tabs.extend(together[place].stays.then_some(tab));
+        }
+    }
     let mut kept = String::with_capacity(left as usize);
     for ((line, _), &place) in lines.iter().zip(&of_line) {
         if together[place].stays {
@@ -379,7 +399,7 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
             kept.push('\n');
         }
     }
-    let stay = together.iter().filter(|t| t.stays);
+    let stay = together.iter().filter(|t| t.stays && !t.renames);
     Trimmed {
         less: together.iter().any(|t| !t.stays),
         oldest: stay.filter_map(|t| t.last).min(),
