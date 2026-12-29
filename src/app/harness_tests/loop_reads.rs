@@ -1,8 +1,7 @@
 //! What the loop leaves to a worker: it reads neither the disk nor another
-//! process for a delete's question, to look for agents in shell tabs or for a
-//! debounced autosave, so none of them holds up a key. An agent that a look
-//! has just found is another matter: whether to offer its wiring is still read
-//! on the loop.
+//! process for a delete's question, to look for agents in shell tabs, to offer
+//! the wiring of one it found or for a debounced autosave, so none of them
+//! holds up a key.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -262,6 +261,49 @@ fn a_look_for_an_agent_reads_nothing_on_the_loop() {
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
         assert_eq!(tabs.active_info().fg_checked_at, Some(due), "it looks");
         assert_eq!(reads, 0, "read on the loop");
+    });
+}
+
+/// Whether an agent just found in a shell tab is wired, or is to be asked
+/// about, is in files (#2704).
+#[test]
+fn an_agent_found_in_a_shell_tab_is_asked_about_with_no_read_on_the_loop() {
+    use crate::state::sessions::AgentKind;
+    in_a_folder(|app, dir| {
+        crate::wiring::with_env(super::shell_agents::wiring_env(dir), || {
+            let (wake, woken) = std::sync::mpsc::channel();
+            assert!(app.open_landed_tab_in("sh", dir));
+            app.runtime.pane_wake_tx = Some(wake);
+            app.view.mcp_running = true;
+            let found = crate::pane::RunningAgent {
+                kind: AgentKind::Claude,
+                pid: 1,
+                started_epoch_secs: 1,
+                backgrounded: false,
+                on_shared_daemon: false,
+            };
+            let reads = reads_of(|| {
+                let change = crate::app::shell_agents::Change::Started(found);
+                app.apply_shell_agent_change(0, change);
+            });
+            assert_eq!(reads, 0, "read on the loop");
+            let mut patience = crate::patience::Patience::new("the question about the agent");
+            while !app.apply_wiring_outcomes() {
+                patience.tick(|| says(app));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // Others wake it too.
+            let wakes = |woke| matches!(woke, crate::app::Message::Wake(Wake::Wiring));
+            assert!(woken.iter().any(wakes), "the loop sleeps on");
+            let asks = |app: &App| match &app.state.mode {
+                Mode::Prompting(asked) => match asked.kind {
+                    PromptKind::HookConsent { agent } => Some(agent),
+                    _ => None,
+                },
+                Mode::Normal => None,
+            };
+            assert_eq!(asks(app), Some(AgentKind::Claude));
+        });
     });
 }
 

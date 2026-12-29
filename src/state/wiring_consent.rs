@@ -26,6 +26,7 @@ const fn key(kind: AgentKind) -> Option<&'static str> {
 }
 
 fn load() -> Map<String, Value> {
+    crate::reads_here::reading();
     disk_path()
         .and_then(|p| crate::state::private::read_to_string(&p).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
