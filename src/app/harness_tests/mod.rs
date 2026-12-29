@@ -709,6 +709,7 @@ mod transcript_codex;
 mod transcript_mermaid;
 mod transcript_newest_first;
 mod transcript_parts_land;
+mod typed_ahead;
 mod unseen_ends;
 mod unseen_questions;
 mod upgrade_answers;
