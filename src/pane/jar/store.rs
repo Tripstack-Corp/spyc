@@ -476,22 +476,23 @@ pub(super) struct Look {
 /// This session's.
 static SESSION: Look = Look::new();
 
-/// The worker of a look, which lands an outcome however it ends: tabs wait on
-/// it with no other end but their own close.
-pub(super) struct Lands(pub(super) &'static Look);
+/// The worker of a look, which lands one outcome however it ends: tabs wait on
+/// it with no other end but their own close. `None` once it has landed: the look
+/// may be the next worker's by then.
+pub(super) struct Lands(pub(super) Option<&'static Look>);
 
 impl Lands {
     pub(super) fn land(&mut self, found: Binary) {
-        self.0.land(Some(found));
+        if let Some(look) = self.0.take() {
+            look.land(Some(found));
+        }
     }
 }
 
 impl Drop for Lands {
     fn drop(&mut self) {
-        if self.0.ready().is_none() {
-            let why = "the look for spyc-jar ended before it found one".to_string();
-            self.0.land(Some(Binary::None(why)));
-        }
+        let why = "the look for spyc-jar ended before it found one";
+        self.land(Binary::None(why.to_string()));
     }
 }
 
@@ -574,7 +575,7 @@ pub(super) fn start_unless(
     look.land(None);
     let spawned = crate::threads::refusable(std::thread::Builder::new())
         .spawn(move || {
-            let mut lands = Lands(look);
+            let mut lands = Lands(Some(look));
             let wanted = || !look.given_up();
             let binary = install_while(&root, &source, OURS, &wanted);
             let ours = match &binary {
@@ -585,7 +586,6 @@ pub(super) fn start_unless(
                 *HOLDING.lock().unwrap_or_else(PoisonError::into_inner) = hold(dir);
             }
             lands.land(binary.clone());
-            drop(lands);
             match &binary {
                 Binary::Entry(_) => {}
                 Binary::Beside(at, why) => crate::stderr_capture::say(format_args!(

@@ -312,7 +312,7 @@ mod checks {
     #[test]
     fn a_look_that_has_landed_never_ends_the_next() {
         static LOOK: store::Look = store::Look::new();
-        let mut first = store::Lands(&LOOK);
+        let mut first = store::Lands(Some(&LOOK));
         first.land(store::Binary::None("the first's".to_string()));
         // As `start_unless` begins another.
         LOOK.land(None);
@@ -324,7 +324,7 @@ mod checks {
     #[test]
     fn a_look_whose_worker_ends_early_lands() {
         static LOOK: store::Look = store::Look::new();
-        drop(store::Lands(&LOOK));
+        drop(store::Lands(Some(&LOOK)));
         let got = LOOK.ready();
         assert!(matches!(got, Some(store::Binary::None(_))), "{got:?}");
     }
