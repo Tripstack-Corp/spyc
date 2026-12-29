@@ -28,12 +28,23 @@ impl Shell<'_> {
         String::from_utf8(got).expect("text")
     }
 
-    /// What it was sent, once that ends with `last`.
+    /// What it was sent, once that ends with `last`. The loop goes round
+    /// meanwhile, so a tab whose connection ends is taken back.
     fn got_up_to(&self, app: &mut App, last: char) -> String {
-        eventually("the shell to read what was sent", || {
-            app.drain_pane_output();
-            self.got().ends_with(last)
-        });
+        let mut patience = crate::patience::Patience::new("the shell to read what was sent");
+        while !self.got().ends_with(last) {
+            super::stall::turn(app);
+            patience.tick(|| {
+                let pane = tabs(app).active();
+                let (up, held) = (pane.jarred() && !pane.is_closed(), pane.lines_held());
+                let (said, shows) = (flash(app), shown(app));
+                format!(
+                    "it got {:?}; connected {up}, held {held:?}, spyc says {said:?}, the tab {shows:?}",
+                    self.got()
+                )
+            });
+            std::thread::sleep(Duration::from_millis(20));
+        }
         self.got()
     }
 }
