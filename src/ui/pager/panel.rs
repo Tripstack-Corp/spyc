@@ -1,5 +1,6 @@
 //! The outline beside a page: its headings, each as deep as it is, the one
-//! being read marked. The page's text gets the rest of the pager, and all of it
+//! being read marked, or a diff's files and their hunks, the file read marked
+//! too. The page's text gets the rest of the pager, and all of it
 //! where that would be too narrow.
 //!
 //! The panel takes a list of entries in the order of their places. One too long
@@ -16,6 +17,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::PagerView;
+use crate::ui::diff_outline::Entries;
 use crate::ui::theme::Theme;
 use crate::ui::wrap::word_wrap_ranges;
 use crate::ui::{display_pad_right, hidden};
@@ -69,7 +71,8 @@ impl Look {
 }
 
 /// The entries laid out for one width, in rows. They are kept with the entries
-/// ([`super::outline::MarkdownFold`]), so another page never has them.
+/// ([`super::outline::MarkdownFold`], [`super::diff::DiffPage`]), so another page
+/// never has them.
 pub(super) struct Rows {
     width: usize,
     texts: Vec<String>,
@@ -90,6 +93,20 @@ impl Rows {
             width,
             texts,
             starts,
+        }
+    }
+
+    /// A diff's entries, each of one row.
+    pub(super) fn of_diff(entries: &Entries, width: usize) -> Self {
+        let row = |entry| {
+            #[cfg(test)]
+            crate::ui::markdown::outline::looked_at::add(1);
+            entries.row(entry, width)
+        };
+        Self {
+            width,
+            texts: (0..entries.len()).map(row).collect(),
+            starts: (0..=entries.len()).collect(),
         }
     }
 
@@ -158,6 +175,10 @@ impl PagerView {
     /// The columns the outline takes of a pager `room` wide inside its borders.
     pub(super) fn panel_width(&self, room: u16) -> Option<u16> {
         let shows = self.has_outline() && self.columns <= 1 && self.picker.is_none();
+        if self.diff_kept {
+            let is_beside = self.diff_beside > 0 && room >= self.diff_beside + TEXT_KEEPS;
+            return (shows && is_beside).then_some(self.diff_beside);
+        }
         self.outline.look.width(room).filter(|_| shows)
     }
 
@@ -245,10 +266,30 @@ impl PagerView {
 
     /// The outline's rows as last drawn, `None` before.
     fn rows_drawn(&self) -> Option<Ref<'_, Rows>> {
-        let rows = self.md_fold.as_ref()?.rows.borrow();
-        Ref::filter_map(rows, Option::as_ref).ok()
+        let rows = match &self.diff {
+            Some(page) => page.rows_drawn(),
+            None => &self.md_fold.as_ref()?.rows,
+        };
+        Ref::filter_map(rows.borrow(), Option::as_ref).ok()
     }
 
+    /// The outline's rows for `width` columns.
+    fn rows_for(&self, width: usize) -> Option<Ref<'_, Rows>> {
+        match &self.diff {
+            Some(page) => Some(page.rows_for(width)),
+            None => Some(self.md_fold.as_ref()?.rows_for(width)),
+        }
+    }
+
+    /// How many entries the outline has.
+    fn entry_count(&self) -> usize {
+        match &self.diff {
+            Some(page) => page.entries(),
+            None => self.entries().len(),
+        }
+    }
+
+    /// The headings of a Markdown page.
     fn entries(&self) -> &[Entry] {
         self.md_fold.as_ref().map_or(&[], |fold| &fold.headings)
     }
@@ -256,7 +297,7 @@ impl PagerView {
     /// Move the outline's cursor `by` entries and show the text there at once.
     /// One hidden in a fold shows the fold, which stays closed.
     pub fn move_in_outline(&mut self, by: isize) {
-        let Some(last) = self.entries().len().checked_sub(1) else {
+        let Some(last) = self.entry_count().checked_sub(1) else {
             return;
         };
         let to = match self.section_read() {
@@ -367,18 +408,21 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Th
     let edge = Style::default().fg(theme.status_suffix);
     let width = usize::from(area.width).saturating_sub(1);
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(height);
-    if let Some(fold) = &view.md_fold {
-        let rows = fold.rows_for(width);
+    if let Some(rows) = view.rows_for(width) {
         let marked = view.marked();
         let first = view.first_shown(&rows, marked, height);
-        let marked = marked.map_or(0..0, |(entry, _)| rows.of(entry));
+        let entry = marked.map(|(entry, _)| entry);
+        // A hunk's file is marked beside it.
+        let file = entry.and_then(|entry| Some(view.diff.as_ref()?.file_entry(entry)));
+        let file = file.map_or(0..0, |file| rows.of(file));
+        let marked = entry.map_or(0..0, |entry| rows.of(entry));
         for (i, text) in rows.texts.iter().enumerate().skip(first).take(height) {
             #[cfg(test)]
             crate::ui::markdown::outline::looked_at::add(1);
             let style = Style::default().fg(theme.status_path);
-            let style = if !marked.contains(&i) {
+            let style = if !marked.contains(&i) && !file.contains(&i) {
                 style
-            } else if view.outline.focused {
+            } else if view.outline.focused && marked.contains(&i) {
                 theme
                     .mark(style, theme.cursor_bg)
                     .add_modifier(Modifier::BOLD | theme.mono_underline())

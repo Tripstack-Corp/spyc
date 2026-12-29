@@ -175,7 +175,8 @@ fn an_agent_with_no_tab_here_is_not_named() {
         assert_eq!(head.len(), 4, "{head:?}");
         assert!(head[2].contains("^a 1  claude"), "{head:?}");
         key(t, KeyCode::Esc);
-        assert_eq!(copied(&click(&mut t.app, (x, y))), Some("b.rs"));
+        assert_eq!(copied(&click(&mut t.app, (x, y))), None);
+        assert_eq!(t.app.state.cur().cursor.index, 1);
         assert_eq!(popup(t), CLOSED);
         assert_eq!(said(t), "");
     });

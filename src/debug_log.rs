@@ -15,10 +15,16 @@
 //! when logging is *off* (the common case) it neither formats its
 //! arguments nor locks the global mutex — both were paid on per-wake /
 //! per-fs-event hot paths regardless of whether logging was active.
+//!
+//! The watcher logs each change it hears of, so it leaves this file out
+//! ([`is_own`]): in a watched folder each line would ask for the next.
 
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::sync::Mutex;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 struct LogState {
     file: Option<std::fs::File>,
@@ -34,6 +40,38 @@ static LOG: Mutex<LogState> = Mutex::new(LogState {
 /// log file is successfully opened; stays false otherwise. Reading it is a
 /// single relaxed load — cheap enough for the hottest paths.
 static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// The log, once there is one.
+static OWN: OnceLock<OwnLog> = OnceLock::new();
+
+/// Which file is the log: a copy has its name too, and a link to its folder
+/// gives it another path.
+struct OwnLog {
+    name: OsString,
+    /// The device and the inode.
+    file: (u64, u64),
+}
+
+impl OwnLog {
+    fn new(name: &str, file: &std::fs::File) -> std::io::Result<Self> {
+        let md = file.metadata()?;
+        Ok(Self {
+            name: name.into(),
+            file: (md.dev(), md.ino()),
+        })
+    }
+
+    fn is_at(&self, path: &Path) -> bool {
+        path.file_name() == Some(OsStr::new(&self.name))
+            && std::fs::symlink_metadata(path).is_ok_and(|md| (md.dev(), md.ino()) == self.file)
+    }
+}
+
+/// Whether the file at `path` is the one this spyc logs to. It takes no lock,
+/// and asks the disk only about a file of that name.
+pub fn is_own(path: &Path) -> bool {
+    OWN.get().is_some_and(|own| own.is_at(path))
+}
 
 fn log_file_name() -> String {
     let ts = crate::sysinfo::epoch_secs();
@@ -63,10 +101,14 @@ pub fn init(flag: bool) -> Option<String> {
     let path = crate::state::state_file_path(&name)?
         .to_string_lossy()
         .into_owned();
+    let own = OwnLog::new(&name, &f);
     let mut state = LOG.lock().expect("debug log mutex poisoned");
     state.file = Some(f);
     state.path = Some(path.clone());
     drop(state);
+    if let Ok(own) = own {
+        let _ = OWN.set(own);
+    }
     ENABLED.store(true, Ordering::Relaxed);
     Some(path)
 }
@@ -89,6 +131,28 @@ macro_rules! spyc_debug {
 
 #[cfg(test)]
 mod tests {
+    /// The log is known through a link to its folder. A copy with its name isn't
+    /// it, nor is a link of that name, nor the one made anew once it is gone.
+    #[test]
+    fn only_the_file_itself_is_the_own_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [state, link, copies] = ["state", "link", "copies"].map(|name| tmp.path().join(name));
+        std::fs::create_dir(&state).unwrap();
+        std::fs::create_dir(&copies).unwrap();
+        std::os::unix::fs::symlink(&state, &link).unwrap();
+        let file = std::fs::File::create(state.join("a.log")).unwrap();
+        let own = super::OwnLog::new("a.log", &file).unwrap();
+        assert!(own.is_at(&state.join("a.log")));
+        assert!(own.is_at(&link.join("a.log")));
+        std::fs::copy(state.join("a.log"), copies.join("a.log")).unwrap();
+        assert!(!own.is_at(&copies.join("a.log")));
+        assert!(!own.is_at(&state.join("b.log")));
+        std::os::unix::fs::symlink(state.join("a.log"), tmp.path().join("a.log")).unwrap();
+        assert!(!own.is_at(&tmp.path().join("a.log")));
+        std::fs::rename(copies.join("a.log"), state.join("a.log")).unwrap();
+        assert!(!own.is_at(&state.join("a.log")));
+    }
+
     /// With logging disabled (no `init`), the macro must be inert: the
     /// `enabled()` gate short-circuits before any `format!`/mutex lock.
     /// No test calls `init`, so the process-global flag stays false.

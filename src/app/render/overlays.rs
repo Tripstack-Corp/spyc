@@ -14,15 +14,56 @@ use crate::app::{App, Mode, OrphanDiscard, PromptKind};
 /// stands for.
 type ConsentAnswer = (&'static str, &'static str, KeyCode);
 
+/// A consent pop-up's title, widest width and answers.
+type ConsentFrame = (&'static str, u16, &'static [ConsentAnswer]);
+
+/// [`consent_frame`] for what a second key does to the jars.
+const fn discard_frame(asks: &OrphanDiscard) -> ConsentFrame {
+    match asks {
+        OrphanDiscard::Programs => (
+            " spyc — end their programs? ",
+            90,
+            &[
+                ("[Y] ", "shift-y ends them     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        OrphanDiscard::Jar => (
+            " spyc — discard the jar? ",
+            90,
+            &[
+                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        OrphanDiscard::Jars => (
+            " spyc — discard jars? ",
+            90,
+            &[
+                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+    }
+}
+
 /// A consent pop-up's title, widest width and answers, for each prompt that
 /// draws as one; `None` for any other.
-const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static [ConsentAnswer])> {
+const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
     Some(match kind {
         PromptKind::HookConsent { .. } => (
             " spyc — agent status ",
             68,
             &[
                 ("[y] ", "yes     ", KeyCode::Char('y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        PromptKind::BoardTakeOffConfirm(_) => (
+            " spyc — take a thread off the board ",
+            76,
+            &[
+                ("[y] ", "take it off     ", KeyCode::Char('y')),
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),
@@ -44,36 +85,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[Esc] ", "not now", KeyCode::Esc),
             ],
         ),
-        PromptKind::OrphanJarsDiscard {
-            asks: OrphanDiscard::Programs,
-        } => (
-            " spyc — end their programs? ",
-            90,
-            &[
-                ("[Y] ", "shift-y ends them     ", KeyCode::Char('Y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
-        PromptKind::OrphanJarsDiscard {
-            asks: OrphanDiscard::Jar,
-        } => (
-            " spyc — discard the jar? ",
-            90,
-            &[
-                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
-        PromptKind::OrphanJarsDiscard {
-            asks: OrphanDiscard::Jars,
-        } => (
-            " spyc — discard jars? ",
-            90,
-            &[
-                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
+        PromptKind::OrphanJarsDiscard { asks } => discard_frame(asks),
         PromptKind::OlderUpgrade => (
             " spyc — an older spyc is installed ",
             76,

@@ -20,7 +20,9 @@
 //! program has asked, its pastes go by its mode, on or off, as in any
 //! terminal: what a shell runs turns the marks off and reads its own input.
 //! What a program in front of the shell asked for says nothing of the shell
-//! ([`super::who_asked`]).
+//! ([`super::who_asked`]), nor of macOS's own bash, which never asks: that one,
+//! at its prompt in front, holds a paste whoever seems to have asked
+//! ([`super::silent_shell`]).
 //!
 //! That is for a paste to come. Lines that wait already go in only while the
 //! marks are on, at a prompt that has read all that was typed ahead of them: a
@@ -89,6 +91,10 @@ pub(super) struct Pastes {
     knew: Knew,
     /// What was parsed before the next look is a jar's replay.
     replayed: bool,
+    /// The group said to be in front as a paste last looked, and whether a shell
+    /// that never asks was there. Nothing once marks are asked for again: that shell may
+    /// have given way to another.
+    silent: Option<(u32, bool)>,
     /// What the user is to be told ([`Pane::take_input_notes`]).
     notes: Vec<String>,
 }
@@ -183,6 +189,20 @@ fn start_of_group(group: u32) -> Read {
     )
 }
 
+#[cfg(not(test))]
+use super::silent_shell::reads_in_front;
+
+/// A test's groups are silent as it says; any other is a process, read as one.
+#[cfg(test)]
+fn reads_in_front(there: [u32; 2], marks_on: bool) -> bool {
+    let group = there[1];
+    if STARTS.with(|starts| starts.borrow().contains_key(&group)) {
+        SILENT.with(|silent| silent.borrow().contains(&group))
+    } else {
+        super::silent_shell::reads_in_front(there, marks_on)
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     pub(super) static GONE: std::cell::RefCell<Vec<u32>> =
@@ -190,6 +210,9 @@ thread_local! {
     /// When a test's groups started, each a second of its own.
     pub(super) static STARTS: std::cell::RefCell<std::collections::BTreeMap<u32, u64>> =
         const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    /// Which of a test's groups are macOS's bash at its prompt.
+    pub(super) static SILENT: std::cell::RefCell<Vec<u32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl Pane {
@@ -249,7 +272,37 @@ impl Pane {
     /// on, or let in without them.
     fn takes_a_paste(&self) -> bool {
         let who = &self.pastes.knew.who;
-        who.lets_in() || (self.bracketed_paste_enabled() && who.at_its_prompt())
+        (who.lets_in() || (self.bracketed_paste_enabled() && who.at_its_prompt()))
+            && !self.is_silent()
+    }
+
+    /// Whether who is in front was found to be a shell that never asks for
+    /// marks: those that are on are another's.
+    fn is_silent(&self) -> bool {
+        (self.pastes.silent)
+            .is_some_and(|(group, never)| never && self.foreground_pgrp() == Some(group))
+    }
+
+    /// Look who is in front, for a paste made now. A program on another host
+    /// can't be looked at from here.
+    pub(super) fn look_for_a_silent_shell(&mut self) {
+        let front =
+            (self.foreground_pgrp()).filter(|_| self.pastes.guarded && !self.host.runs_far());
+        // Marks another group left on are none of what is in front.
+        let on = self.bracketed_paste_enabled() && self.pastes.knew.who.marks_are_its_own();
+        let program = self.host.program_group();
+        self.pastes.silent = front.map(|group| {
+            let there = [program.unwrap_or(group), group];
+            (group, reads_in_front(there, on))
+        });
+    }
+
+    /// The same for a paste held, once for each group in front and each asking.
+    pub(super) fn look_again_for_what_is_held(&mut self) {
+        let looked = self.pastes.silent.map(|(group, _)| group);
+        if self.holds_a_paste() && (looked.is_none() || looked != self.foreground_pgrp()) {
+            self.look_for_a_silent_shell();
+        }
     }
 
     /// Whether the user has said to send this program's pastes as they are.
@@ -282,6 +335,9 @@ impl Pane {
             }
         };
         let pastes = &mut self.pastes;
+        if !askings.is_empty() {
+            pastes.silent = None;
+        }
         // What a jar replays says that the marks are on, not who asks now.
         if std::mem::take(&mut pastes.replayed) {
             let asked = !askings.is_empty() && !pastes.knew.who.knows_whose_marks();
@@ -311,7 +367,9 @@ impl Pane {
     /// by another program than the one in front.
     pub(super) fn marks_a_paste(&self) -> bool {
         let who = &self.pastes.knew.who;
-        self.bracketed_paste_enabled() && (who.marks_are_its_own() || who.lets_in())
+        self.bracketed_paste_enabled()
+            && (who.marks_are_its_own() || who.lets_in())
+            && !self.is_silent()
     }
 
     /// What this pane knows for the pane that takes its place.
@@ -338,6 +396,7 @@ impl Pane {
             && !who.was_typed_ahead()
             && !who.runs_a_line()
             && !who.is_behind_another(at.map(|job| job.group))
+            && !self.is_silent()
     }
 
     /// Whether the program runs what it reads and the user hasn't said to send

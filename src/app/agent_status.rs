@@ -663,7 +663,7 @@ impl App {
             .flat_map(|(_, tabs)| tabs.tabs().iter().map(|tab| tab.info.id.clone()))
             .collect();
         self.state.codex_recovery.retain(|id, _| open.contains(id));
-        self.settle_boards(&open);
+        let board_said = self.settle_boards(&open);
         // Only track `agent_status` transitions when a Lua handler wants the
         // event (the common case has none → no per-tab bookkeeping). Collect
         // during the walk, fire after it (fire needs `&mut self`).
@@ -714,6 +714,7 @@ impl App {
         // What it changed beside a listing, or far down a large one, went
         // unheard (`app::watch`).
         changed |= stopped && self.state.walk_unheard();
+        changed |= board_said;
 
         // Fire `agent_status` for tabs whose SEMANTIC status transitioned (the
         // per-tab baseline in `fire_agent_status_event` dedups a repeat, so an

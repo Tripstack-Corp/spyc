@@ -11,6 +11,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::autosave::Next;
 use crate::app::landing::spawn_worker;
 use crate::app::{App, Wake};
 use crate::state::sessions::Manifest;
@@ -58,9 +59,12 @@ impl App {
         for saved in self.runtime.autosaves.drain() {
             let writing = self.runtime.autosave.writing.take();
             let wrote = writing.unwrap_or_else(|| self.session_fingerprint());
+            let followed = std::mem::take(&mut self.runtime.autosave.following);
             match saved {
                 Ok(manifest) => {
                     self.note_saved(wrote);
+                    self.runtime.autosave.next =
+                        Some(if followed { Next::Rests } else { Next::Follows });
                     self.listed_in_a_save(&manifest);
                 }
                 Err(e) => self.note_autosave_failed(&e, wrote),

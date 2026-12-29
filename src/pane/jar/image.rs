@@ -90,7 +90,7 @@ fn exe(pid: u32) -> Option<PathBuf> {
 
 /// A path to the file process `pid` runs.
 #[cfg(target_os = "macos")]
-fn exe(pid: u32) -> Option<PathBuf> {
+pub(in crate::pane) fn exe(pid: u32) -> Option<PathBuf> {
     let pid = i32::try_from(pid).ok()?;
     libproc::proc_pid::pidpath(pid).ok().map(PathBuf::from)
 }

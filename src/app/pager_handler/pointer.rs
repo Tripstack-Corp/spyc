@@ -116,6 +116,9 @@ impl App {
         };
         view.give_outline_the_keys(false);
         match view.outline_spot(ev.column, ev.row) {
+            Some(Spot::Edge) if view.diff_kept => {
+                view.flash = Some(super::outline::KEPT.into());
+            }
             Some(Spot::Edge) => {
                 // What a drag left selected would hold the page to its width.
                 view.cancel_visual();

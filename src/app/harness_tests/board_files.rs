@@ -34,7 +34,7 @@ fn boards() -> PathBuf {
 }
 
 /// The boards' files, by name.
-fn files() -> Vec<PathBuf> {
+pub(super) fn files() -> Vec<PathBuf> {
     let entries = std::fs::read_dir(boards()).into_iter().flatten();
     let mut files: Vec<PathBuf> = entries
         .map(|entry| entry.unwrap().path())
@@ -398,6 +398,8 @@ fn asks(pane: &str, text: &str, reply: std::sync::mpsc::Sender<McpResponse>) -> 
             pane_id: pane.to_owned(),
             kind: crate::agent::board_posts::Kind::Progress,
             text: text.to_owned(),
+            body: String::new(),
+            answers: None,
         },
         reply,
         project: None,

@@ -372,6 +372,10 @@ pub struct Piece {
 
 /// A file as laid out for one [`Look`].
 pub struct FilePlan {
+    /// The file's rows, by their place in the view, its header the first.
+    pub rows: Range<usize>,
+    /// The row of each hunk's header.
+    pub hunks: Vec<usize>,
     units: Vec<Unit>,
     /// The width of side-by-side line numbers.
     lnum_w: usize,
@@ -390,12 +394,16 @@ pub fn lay_out_file(
     if stopped() {
         return None;
     }
+    let first = out.len();
     let mut plan = FilePlan {
+        rows: first..first,
+        hunks: Vec::new(),
         units: Vec::new(),
         lnum_w: 0,
         pieces: Vec::new(),
     };
     let Some(hunks) = prepare_file(file, &look.theme, out) else {
+        plan.rows.end = out.len();
         return Some(plan);
     };
     plan.units = units(hunks, look.layout);
@@ -407,14 +415,35 @@ pub fn lay_out_file(
         let units = from..plan.units.len().min(from + PIECE_UNITS);
         let known = colours.filter(|c| c.cover(&plan.units[units.clone()]));
         let at = out.len();
-        rows(hunks, &plan, units.clone(), known, look, out);
+        for part in from_header_to_header(&plan.units, units.clone()) {
+            if matches!(plan.units[part.start], Unit::Header(_)) {
+                plan.hunks.push(out.len());
+            }
+            rows(hunks, &plan, part, known, look, out);
+        }
         plan.pieces.push(Piece {
             units,
             rows: at..out.len(),
             coloured: known.is_some(),
         });
     }
+    plan.rows.end = out.len();
     Some(plan)
+}
+
+/// `piece` of `units`, parted before each hunk's header.
+fn from_header_to_header(units: &[Unit], piece: Range<usize>) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut from = piece.start;
+    let of_it = units.iter().enumerate().take(piece.end);
+    for (at, unit) in of_it.skip(piece.start + 1) {
+        if matches!(unit, Unit::Header(_)) {
+            parts.push(from..at);
+            from = at;
+        }
+    }
+    parts.push(from..piece.end);
+    parts
 }
 
 /// The rows of `file`'s piece `at` in its colours, which `colours` is taken as

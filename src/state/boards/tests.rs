@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::file::{File, Read, sweep};
 use super::*;
-use crate::agent::board_posts::Kind;
+use crate::agent::board_posts::{Kind, Posts, Thread};
 
 /// Some day in 2026.
 const NOW: i64 = 1_798_495_200;
@@ -159,7 +159,7 @@ fn post(board: &mut File, text: &str) -> Result<u64, String> {
 fn numbers(said: &[Said]) -> Vec<u64> {
     let number = |said: &Said| match said {
         Said::Post(post) => Some(post.number),
-        Said::Renamed { .. } => None,
+        _ => None,
     };
     said.iter().filter_map(number).collect()
 }
@@ -346,7 +346,6 @@ fn a_file_that_isnt_this_boards_is_left_alone() {
 fn what_this_spyc_doesnt_know_is_passed_over_and_kept() {
     let place = Place::new();
     let mut with_body = line(3, NOW);
-    with_body["body"] = json!("# Report\n\nall of it");
     with_body["later"] = json!({"a": [1, 2]});
     let mut answer = line(4, NOW);
     answer["answers"] = json!(3);
@@ -399,7 +398,7 @@ fn a_line_that_is_no_post_is_passed_over() {
 fn what_a_file_says_is_cleaned() {
     let place = Place::new();
     let mut bad = line(1, NOW);
-    for name in ["title", "agent", "place", "branch"] {
+    for name in ["title", "agent", "place", "branch", "body"] {
         bad[name] = json!("a\u{1b}[2J\u{202e}b");
     }
     place.holds(1, &[bad]);
@@ -409,10 +408,146 @@ fn what_a_file_says_is_cleaned() {
     let [Said::Post(post)] = &said[..] else {
         panic!("{said:?}");
     };
-    for text in [&post.text, &post.agent, &post.place, &post.branch] {
+    for text in [
+        &post.text,
+        &post.agent,
+        &post.place,
+        &post.branch,
+        &post.body,
+    ] {
         assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
         assert!(text.contains('b'), "{text:?}");
     }
+}
+
+/// A body from another hand is cut at the bound a post's has, in the middle of
+/// no character, and one that answers itself or a later post answers nothing.
+#[test]
+fn a_body_or_an_answer_no_spyc_wrote_is_bounded() {
+    let place = Place::new();
+    let mut long = line(1, NOW);
+    long["body"] = json!("\u{202e}\u{6f22}".repeat(100_000));
+    let mut own = line(2, NOW);
+    own["answers"] = json!(2);
+    let mut later = line(3, NOW);
+    later["answers"] = json!(9);
+    place.holds(1, &[long, own, later]);
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    let posts: Vec<&Post> = said
+        .iter()
+        .filter_map(|said| match said {
+            Said::Post(post) => Some(post),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(posts.len(), 3);
+    let long = posts[0].body.len();
+    assert!((65_530..=65_536).contains(&long), "{long}");
+    assert_eq!((posts[1].answers, posts[2].answers), (None, None));
+}
+
+/// Post `text`, an answer to `to`.
+fn answer(board: &mut File, text: &str, to: u64) -> Result<u64, String> {
+    let mut post = Post {
+        answers: Some(to),
+        ..a_post(text)
+    };
+    board.post(&mut post).1.map(|_| post.number)
+}
+
+/// The largest body there is and the post it answers come back as they were
+/// written, with what JSON has to escape.
+#[test]
+fn a_whole_result_comes_back_whole() {
+    let place = Place::new();
+    post(&mut place.board(), "first").unwrap();
+    let body = crate::agent::board_posts::body(&"a\"\\\t\n".repeat(4_000)).unwrap();
+    let mut whole = Post {
+        body,
+        answers: Some(1),
+        ..a_post("whole")
+    };
+    place.board().post(&mut whole).1.unwrap();
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    assert_eq!(said.last(), Some(&Said::Post(whole)));
+    let first = &place.lines()[1];
+    assert!(first.get("body").is_none() && first.get("answers").is_none());
+}
+
+/// An answer goes only to a post that is in the file as it is written: one that
+/// another spyc has just posted, and none that it has just taken off.
+#[test]
+fn an_answer_needs_its_post_to_be_there() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    let why = answer(&mut here, "to nobody", 1).unwrap_err();
+    assert!(why.contains("#1"), "{why}");
+    assert!(!place.path().exists(), "no file for it");
+    post(&mut there, "one").unwrap();
+    assert_eq!(answer(&mut here, "two", 1), Ok(2));
+    assert_eq!(there.take_off(1, 2, NOW).1, Ok(2));
+    let why = answer(&mut here, "three", 2).unwrap_err();
+    assert!(why.contains("isn't on"), "{why}");
+    assert_eq!(post(&mut here, "three"), Ok(3), "no number twice");
+}
+
+/// A thread taken off leaves no word of it, in the file or beside it, and says
+/// so in a line of its own. What isn't of it stays to the letter. One that
+/// fails takes nothing off.
+#[test]
+fn a_thread_taken_off_leaves_the_others() {
+    let place = Place::new();
+    let mut later = line(6, NOW);
+    later["later"] = json!([1]);
+    let mut deep = line(4, NOW);
+    deep["answers"] = json!(3);
+    let mut answers = line(3, NOW);
+    answers["answers"] = json!(1);
+    let (go_on, of_two) = (json!({"go_on": 1, "at": NOW}), json!({"go_on": 2}));
+    let kept = [line(2, NOW), of_two, later];
+    let lines = [
+        line(1, NOW),
+        kept[0].clone(),
+        answers,
+        go_on,
+        deep,
+        kept[1].clone(),
+        kept[2].clone(),
+    ];
+    place.holds(1, &lines);
+    let name = place.path().file_name().unwrap().to_owned();
+    let left = place
+        .dir
+        .join(format!(".{}.77.tmp", name.to_str().unwrap()));
+    fs::write(&left, "a secret").unwrap();
+    let mut board = place.board();
+    let was = place.text();
+    let why = disk::with(Fault::NoNewFile, || board.take_off(1, 9, NOW))
+        .1
+        .unwrap_err();
+    assert!(why.contains("can't be written"), "{why}");
+    assert_eq!(place.text(), was);
+    assert_eq!(board.take_off(9, 9, NOW).1, Ok(0));
+    assert_eq!(place.text(), was, "no such thread");
+    let (_, stays) = board.take_off(1, 3, NOW);
+    assert!(stays.unwrap_err().contains("#4"), "one that wasn't shown");
+    assert_eq!(place.text(), was);
+    let (read, gone) = board.take_off(1, 4, NOW + 5);
+    let Read::Whole(said) = read else {
+        panic!("all that is left: {read:?}");
+    };
+    assert_eq!((numbers(&said), gone), (vec![2, 6], Ok(3)));
+    let off = json!({"off": 1, "at": NOW + 5});
+    assert_eq!(place.lines()[1..4], kept);
+    assert_eq!(place.lines()[4], off);
+    assert!(!left.exists());
+    assert_eq!(post(&mut board, "next"), Ok(7));
+    assert_eq!(found(&place, NOW), [2, 6, 7]);
+    assert_eq!(place.board().take_off(1, 9, NOW).1, Ok(0));
 }
 
 /// A thread goes thirty days after its last post, whole, and not before.
@@ -910,4 +1045,239 @@ fn a_board_in_memory_makes_no_file() {
         assert_eq!(notes.last(), Some(&Note::Cleared(whose.clone(), Ok(0))));
     }
     assert!(!place.path().exists());
+}
+
+/// The threads that a spyc which reads the file shows, by their posts.
+fn threads(place: &Place) -> Vec<(u64, Vec<u64>)> {
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    let (mut posts, whose) = (Posts::default(), Whose::Home(place.dir.clone()));
+    posts.replace(&whose, said);
+    let threads = posts.threads(&whose);
+    let numbers = |t: &Thread<'_>| (t.root, t.posts.iter().map(|p| p.number).collect());
+    threads.iter().map(numbers).collect()
+}
+
+/// What `x` takes out of the file is the thread that was shown: with a post in
+/// it of a kind this spyc doesn't know, and where two posts have one number, as
+/// two spycs may give on a disk with no lock.
+#[test]
+fn the_thread_shown_is_the_thread_taken_off() {
+    let place = Place::new();
+    let to = |post: u64, to: u64| {
+        let mut line = line(post, NOW);
+        line["answers"] = json!(to);
+        line
+    };
+    let mut note = to(2, 1);
+    note["kind"] = json!("note");
+    place.holds(1, &[line(1, NOW), note, to(4, 2), line(5, NOW)]);
+    assert_eq!(threads(&place), [(5, vec![5]), (1, vec![1, 4])]);
+    place.board().take_off(1, 9, NOW).1.unwrap();
+    assert_eq!(threads(&place), [(5, vec![5])]);
+    assert!(!place.text().contains("note"), "the note went with it");
+
+    let lines = [line(3, NOW), line(7, NOW), to(7, 3), to(8, 7)];
+    place.holds(1, &lines);
+    assert_eq!(threads(&place), [(7, vec![7, 8]), (3, vec![3, 7])]);
+    place.board().take_off(3, 9, NOW).1.unwrap();
+    assert_eq!(threads(&place), [(7, vec![7, 8])]);
+}
+
+/// What another spyc posted as `x` is refused, or fails, is said all the same.
+#[test]
+fn a_thread_that_stays_says_what_came() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    post(&mut here, "one").unwrap();
+    assert_eq!(answer(&mut there, "two", 1), Ok(2));
+    let (read, stays) = here.take_off(1, 1, NOW);
+    assert!(stays.unwrap_err().contains("#2"));
+    let Read::More(said) = read else {
+        panic!("the answer: {read:?}");
+    };
+    assert_eq!(numbers(&said), [2]);
+    assert_eq!(answer(&mut there, "three", 1), Ok(3));
+    let (read, failed) = disk::with(Fault::NoNewFile, || here.take_off(1, 3, NOW));
+    assert!(failed.is_err() && matches!(read, Read::More(_)), "{read:?}");
+}
+
+/// The threads that a spyc which reads the file shows, by their roots, each with
+/// the number and the title of its posts.
+fn titled(place: &Place) -> Vec<(u64, Vec<(u64, String)>)> {
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    let (mut posts, whose) = (Posts::default(), Whose::Home(place.dir.clone()));
+    posts.replace(&whose, said);
+    let titled = |t: &Thread<'_>| {
+        let posts = t.posts.iter().map(|p| (p.number, p.text.clone()));
+        (t.root, posts.collect())
+    };
+    posts.threads(&whose).iter().map(titled).collect()
+}
+
+/// Where a later spyc's note and a post have one number, an answer to it is in
+/// the thread of the one that is first in the file, on the screen too.
+#[test]
+fn an_answer_to_a_number_given_twice_is_in_one_thread() {
+    let place = Place::new();
+    let mut note = line(5, NOW);
+    note["kind"] = json!("note");
+    note["answers"] = json!(3);
+    let mut answer = line(6, NOW);
+    answer["answers"] = json!(5);
+    place.holds(1, &[line(3, NOW), note, line(5, NOW), answer]);
+    assert_eq!(threads(&place), [(3, vec![3, 6]), (5, vec![5])]);
+    assert_eq!(place.board().take_off(5, 5, NOW).1, Ok(1));
+    assert_eq!(threads(&place), [(3, vec![3, 6])]);
+}
+
+/// Whatever is in the file, `x` takes off the thread that was shown, all of it
+/// and nothing else: numbers given twice, a later spyc's notes, answers to posts
+/// that have gone, to themselves and to later ones.
+#[test]
+fn any_thread_shown_is_the_thread_taken_off() {
+    let mut seed = 817_u64;
+    let mut roll = move |sides: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % sides
+    };
+    let place = Place::new();
+    for round in 0..400 {
+        let lines: Vec<Value> = (0..4 + roll(6))
+            .map(|n| {
+                let number = 1 + roll(5);
+                if roll(8) == 0 {
+                    return json!({"go_on": number, "at": NOW});
+                }
+                let mut line = line(number, NOW);
+                line["title"] = json!(format!("line {n}"));
+                if roll(2) == 0 {
+                    line["kind"] = json!("note");
+                }
+                if roll(3) > 0 {
+                    line["answers"] = json!(1 + roll(7));
+                }
+                line
+            })
+            .collect();
+        place.holds(1, &lines);
+        let shown = titled(&place);
+        for (root, posts) in &shown {
+            place.holds(1, &lines);
+            let newest = posts.last().unwrap().0;
+            let gone = place.board().take_off(*root, newest, NOW).1;
+            assert_eq!(gone, Ok(posts.len()), "{round}: #{root} of {lines:#?}");
+            let mut left = shown.clone();
+            left.retain(|(other, _)| other != root);
+            assert_eq!(titled(&place), left, "{round}: #{root} of {lines:#?}");
+        }
+    }
+}
+
+/// A state folder that can't be written keeps every post, and says so.
+#[test]
+fn a_thread_in_a_folder_that_cant_be_written_stays() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let place = Place::new();
+    let mut board = place.board();
+    post(&mut board, "one").unwrap();
+    post(&mut board, "two").unwrap();
+    let was = place.text();
+    let mode = |mode| fs::set_permissions(&place.dir, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let (_, gone) = board.take_off(1, 1, NOW);
+    let text = place.text();
+    mode(0o700);
+    let why = gone.unwrap_err();
+    assert!(why.contains("can't be written"), "{why}");
+    assert_eq!(text, was);
+    assert_eq!(board.take_off(1, 1, NOW).1, Ok(1), "once it can be");
+    assert_eq!(found(&place, NOW), [2]);
+}
+
+/// A file cut off at any byte, as a crash leaves one, with what a rewrite cut
+/// off left beside it: `x` takes its thread and loses no other whole line.
+#[test]
+fn a_thread_is_taken_off_a_file_cut_anywhere() {
+    let place = Place::new();
+    let mut two = line(2, NOW);
+    two["body"] = json!("a \u{6f22}\n\tb");
+    let mut three = line(3, NOW);
+    three["answers"] = json!(1);
+    place.holds(1, &[line(1, NOW), two, three, line(4, NOW)]);
+    let whole = fs::read(place.path()).unwrap();
+    let head = whole.iter().position(|b| *b == b'\n').unwrap() + 1;
+    let first = whole[head..].iter().position(|b| *b == b'\n').unwrap() + 1 + head;
+    let name = place.path().file_name().unwrap().to_owned();
+    let left = place
+        .dir
+        .join(format!(".{}.77.tmp", name.to_str().unwrap()));
+    for cut in first..=whole.len() {
+        fs::write(place.path(), &whole[..cut]).unwrap();
+        fs::write(&left, &whole[..cut]).unwrap();
+        let mut there = found(&place, NOW);
+        let posts = there.len();
+        there.retain(|n| [2, 4].contains(n));
+        let gone = place.board().take_off(1, 4, NOW).1;
+        assert_eq!(gone, Ok(posts - there.len()), "{cut}");
+        assert_eq!(found(&place, NOW), there, "{cut}");
+        assert!(!left.exists(), "{cut}");
+        let next = post(&mut place.board(), "next").unwrap();
+        there.push(next);
+        assert_eq!(found(&place, NOW), there, "{cut}");
+    }
+}
+
+/// While one spyc takes threads off, another posts: each post that was answered
+/// is in the file, unless it was in a thread that went.
+#[test]
+fn a_thread_taken_off_loses_no_post_another_spyc_makes() {
+    fn again<T>(mut what: impl FnMut() -> Result<T, String>) -> T {
+        loop {
+            match what() {
+                Err(why) if why.contains("keeps the boards locked") => {}
+                done => return done.unwrap(),
+            }
+        }
+    }
+    let place = Place::new();
+    let (mut kept, mut answered) = (Vec::new(), 0);
+    std::thread::scope(|s| {
+        let posts = s.spawn(|| {
+            let mut there = place.board();
+            (0..150)
+                .map(|n| again(|| post(&mut there, &format!("kept {n}"))))
+                .collect::<Vec<u64>>()
+        });
+        let mut here = place.board();
+        for _ in 0..50 {
+            let root = again(|| post(&mut here, "to go"));
+            let last = again(|| answer(&mut here, "to go too", root));
+            answered += again(|| here.take_off(root, last, NOW).1);
+        }
+        kept = posts.join().unwrap();
+    });
+    assert_eq!(answered, 100, "both posts of each thread went");
+    assert_eq!(found(&place, NOW), kept);
+}
+
+/// An older file, whose posts have no body, is one whose threads go too, and
+/// a later spyc's is left as it is, with why.
+#[test]
+fn a_thread_goes_from_an_older_file_and_not_from_a_later() {
+    let place = Place::new();
+    place.holds(3, &[line(1, NOW), line(2, NOW)]);
+    assert_eq!(titled(&place).len(), 2);
+    assert_eq!(place.board().take_off(1, 1, NOW).1, Ok(1));
+    assert_eq!(found(&place, NOW), [2]);
+    let mut head = place.head(3);
+    head["board"] = json!(FORM + 1);
+    fs::write(place.path(), format!("{head}\n{}\n", line(2, NOW))).unwrap();
+    let was = place.text();
+    let why = place.board().take_off(2, 2, NOW).1.unwrap_err();
+    assert!(why.contains("a later spyc"), "{why}");
+    assert_eq!(place.text(), was);
 }

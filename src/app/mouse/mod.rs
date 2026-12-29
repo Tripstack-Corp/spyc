@@ -160,8 +160,10 @@ pub struct ListSelection {
     /// Copy absolute paths instead of bare names — the modifier held at press.
     pub full_path: bool,
     /// The press was on the row's claim mark, and the pointer has been on no
-    /// other row since: let go there, it says who claimed it and copies nothing.
+    /// other row since: let go there, it says who claimed it.
     pub on_mark: bool,
+    /// The cell pressed, as `(column, row)`.
+    pub pressed: (u16, u16),
 }
 
 impl ListSelection {

@@ -10,7 +10,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use rustix::fs::OFlags;
 use sha2::{Digest as _, Sha256};
 
-use super::{CAP, KEPT_FOR, ROOM, lines};
+use super::lines::{self, Without};
+use super::{CAP, KEPT_FOR, ROOM};
 use crate::agent::board_posts::{Post, Said};
 use crate::state::private;
 
@@ -145,6 +146,16 @@ impl File {
             let why = "the board's file has a post of the highest number there is";
             return (others, Err(why.to_owned()));
         }
+        if let Some(to) = post.answers {
+            // The lock is held, so it can't be taken off before the answer is in.
+            match self.text() {
+                Ok((_, rest)) if lines::has(&rest, to) => {}
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    return (others, Err(cant("read", &e)));
+                }
+                _ => return (others, Err(super::not_there(to))),
+            }
+        }
         post.number = self.next;
         let line = lines::of_post(post);
         let written = self.append(&line, held.is_some()).map(|()| {
@@ -175,21 +186,67 @@ impl File {
         }
         let done = self.text().and_then(|(head, rest)| {
             self.rewrite(&head, "")?;
-            // What a rewrite that was cut off left holds posts too.
-            let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-            let left = format!(".{name}.");
-            for file in private::list(&self.dir).unwrap_or_default() {
-                let own = file.name.to_string_lossy();
-                if own.starts_with(&left) && own.ends_with(".tmp") {
-                    let _ = private::remove(&file.path);
-                }
-            }
+            self.drop_leftovers();
             let posts = lines::read(&rest).said;
             Ok(posts.iter().filter(|s| matches!(s, Said::Post(_))).count())
         });
         self.forget();
         self.oldest = None;
         done.map_err(|e| cant("written", &e))
+    }
+
+    /// Take the thread of `root` out of the file, unless a post later than
+    /// `newest` is in it. Returns what the board says beside what was read before,
+    /// and how many posts went.
+    pub(super) fn take_off(
+        &mut self,
+        root: u64,
+        newest: u64,
+        at: i64,
+    ) -> (Read, Result<usize, String>) {
+        let _held = match lock(&self.dir) {
+            Ok(held) => held,
+            Err(e) => return (Read::Same, Err(not_locked(&e))),
+        };
+        let read = match self.read() {
+            Ok(read) => read,
+            Err(why) => return (Read::Same, Err(why)),
+        };
+        if self.seen.is_none() {
+            return (read, Ok(0));
+        }
+        let done = self.text().and_then(|(head, rest)| {
+            let without = lines::without(&rest, root, newest, at);
+            if let Without::Text(left, _) = &without {
+                self.rewrite(&head, left)?;
+                self.drop_leftovers();
+            }
+            Ok(without)
+        });
+        match done {
+            Err(e) => (read, Err(cant("written", &e))),
+            Ok(Without::Gone) => (read, Ok(0)),
+            Ok(Without::Newer(post)) => (read, Err(super::newer(post))),
+            Ok(Without::Text(_, gone)) => {
+                self.forget();
+                // They are gone, whether or not the rest can be read. Why it
+                // can't is said at the next look.
+                (self.read().unwrap_or(Read::Same), Ok(gone))
+            }
+        }
+    }
+
+    /// Remove what a rewrite of this board that was cut off left: it holds posts
+    /// too.
+    fn drop_leftovers(&self) {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let left = format!(".{name}.");
+        for file in private::list(&self.dir).unwrap_or_default() {
+            let own = file.name.to_string_lossy();
+            if own.starts_with(&left) && own.ends_with(".tmp") {
+                let _ = private::remove(&file.path);
+            }
+        }
     }
 
     fn read(&mut self) -> Result<Read, String> {

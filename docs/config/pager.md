@@ -10,8 +10,8 @@ pane's earlier output. For what you can do in it, see
 [pager]
 tab_width = 4                   # columns a tab takes in diffs and output (min 1)
 scrollback_line_numbers = false # ^a v opens with line numbers
-outline = true                  # a markdown file opens with its headings beside it
-outline_width = 30              # how wide they are, in percent of the pager (5 to 60)
+outline = true                  # a markdown file or a diff opens with its outline beside it
+outline_width = 30              # how wide that is, in percent of the pager (5 to 60)
 ```
 
 ## Tabs and line numbers
@@ -23,12 +23,12 @@ outline_width = 30              # how wide they are, in percent of the pager (5 
 
 ## The outline beside a markdown file
 
-- **`outline`** says whether a markdown file opens with its headings listed at the right. With
-  `false`, press `O` in the pager to see them.
+- **`outline`** says whether a markdown file opens with its headings listed at the right, and a
+  diff with its files and hunks. With `false`, press `O` in the pager to see them.
 - **`outline_width`** is how wide that list is, in percent of the pager. The text always keeps
   74 columns, line numbers included: where the list would leave it less, the list gets
   narrower, down to 24 columns. In a pager less than 100 columns wide it doesn't show, whatever
   you set here.
 
-`O`, `<`, `>` and a drag of the list's edge change both for every file you open, until you
+`O`, `<`, `>` and a drag of the list's edge change both for every file and diff you open, until you
 quit spyc. [The outline](../features/pager.md#see-the-outline-beside-the-text) has the keys.

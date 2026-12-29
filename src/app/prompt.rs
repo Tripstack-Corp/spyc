@@ -132,6 +132,8 @@ pub enum PromptKind {
     GraveyardPurgeAllConfirm(Vec<crate::state::graveyard::Entry>),
     /// Confirm taking every post off this board, `:board clear`.
     BoardClearConfirm(crate::agent::board_posts::Whose),
+    /// Confirm taking this thread off the board in view, `x` there.
+    BoardTakeOffConfirm(crate::state::boards::TakeOff),
     SetEnv,
     /// `!` — capture command output with ANSI colours, show in in-app pager.
     ShellCmdCaptured,
@@ -293,6 +295,7 @@ impl PromptKind {
         matches!(
             self,
             Self::HookConsent { .. }
+                | Self::BoardTakeOffConfirm(_)
                 | Self::ProjectTabsConsent { .. }
                 | Self::OlderUpgrade
                 | Self::TakeSession
