@@ -367,7 +367,7 @@ fn a_file_put_in_an_archive_read_again_is_not_put_in_the_outer_one() {
             names_on_disk(&outer, &["bundle.zip"]),
             ["deep/note.txt", "loose.txt"]
         );
-        assert_eq!(names_on_disk(&outer, &[]), ["bundle.zip"]);
+        assert_eq!(names_on_disk(&outer, &[]), ["README.md", "bundle.zip"]);
     });
 }
 
