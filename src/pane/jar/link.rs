@@ -501,7 +501,6 @@ pub(super) fn read_frames(
                 link.answer_asked_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),
-            Ok(Some(Msg::Description { fields })) => link.copies.described(&fields),
             Ok(Some(Msg::Pong { n })) => link.heard_pong(n),
             Ok(_) => {}
             Err(e) => {
@@ -775,6 +774,9 @@ impl MasterPty for JarMaster {
     /// size is kept and nothing sent, or a quit would say the jar never took
     /// it (#2206).
     fn resize(&self, size: PtySize) -> anyhow::Result<()> {
+        if self.link.rows_cols() != (size.rows, size.cols) {
+            self.link.copies.resized();
+        }
         *self
             .link
             .size

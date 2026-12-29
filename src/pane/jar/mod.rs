@@ -935,10 +935,6 @@ fn connect(
         key: take::OWNER_SPYC.into(),
         value: take::own_spyc().into(),
     })?;
-    if !here {
-        // How much its log keeps, for `Copies`.
-        out.send(&Msg::Describe)?;
-    }
     let link = Arc::new(Link {
         out,
         pid: if here { from.pid } else { 0 },

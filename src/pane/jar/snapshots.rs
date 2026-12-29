@@ -40,7 +40,8 @@ struct Copied {
     offset: u64,
     /// The bytes of its forms, as they crossed; 0 for no snapshot.
     bytes: u64,
-    size: (u16, u16),
+    /// The size the pane had, and has had since; `None` once it changed.
+    size: Option<(u16, u16)>,
 }
 
 /// What decides when a jar on another host is sent its next snapshot.
@@ -73,19 +74,25 @@ impl Copies {
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Copied {
             offset,
             bytes,
-            size,
+            size: Some(size),
         };
+    }
+
+    /// The pane changes size.
+    pub(super) fn resized(&self) {
+        (self.last.lock().unwrap_or_else(PoisonError::into_inner)).size = None;
     }
 
     /// Whether a snapshot at `offset`, a gap's bytes counted, is worth its
     /// way over the link: the jar keeps what was printed since the last one,
-    /// which a take-back replays. One is, all the same, when the pane's `size`
-    /// changed, since a replay parses everything at one size, and for a jar
-    /// whose log is too short to hold [`FAR_BEHIND`] more.
+    /// which a take-back replays. One is, all the same, when the pane changed
+    /// size since, even to the same `size` again, as a replay parses
+    /// everything at one, and for a jar whose log is too short to hold
+    /// [`FAR_BEHIND`] more.
     fn wants(&self, offset: u64, size: (u16, u16)) -> bool {
         let last = *self.last.lock().unwrap_or_else(PoisonError::into_inner);
         self.ring.load(Ordering::Acquire) < far_jar::RING
-            || last.size != size
+            || last.size != Some(size)
             || offset.saturating_sub(last.offset) >= last.bytes.min(FAR_BEHIND)
     }
 }

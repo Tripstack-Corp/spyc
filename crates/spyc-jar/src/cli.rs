@@ -10,8 +10,8 @@
 //! with `--env`, a start may say what the jar holds ([`Start::info_bytes`]),
 //! which a jar of an older build reads past.
 //!
-//! Options, which spyc leaves at their defaults: `--ring BYTES`,
-//! `--window BYTES`, `--deadline-ms N`, `--linger-ms N`,
+//! Options, which spyc leaves at their defaults, but for the first two of a jar
+//! on another host: `--ring BYTES`, `--window BYTES`, `--deadline-ms N`, `--linger-ms N`,
 //! `--linger-ownerless-ms N`. `--env`: the start carries the program's
 //! environment after its arguments ([`Start::env_bytes`]), for a jar started
 //! through ssh, whose own environment is sshd's. `--detach`: start the jar

@@ -447,22 +447,6 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
 /// bare client a test drives itself. The owner asks for the jar's log, from
 /// its head at the latest.
 pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> (FakeJar, T) {
-    fake_jar_keeping(4 << 20, pid, head, owner)
-}
-
-/// [`host_in_far_jar`], the jar's log one of `ring` bytes, as it says when its
-/// owner has it describe itself.
-pub fn host_in_far_jar_keeping(ring: u64) -> (FakeJar, PtyHost) {
-    fake_jar_keeping(ring, 0, 0, |socket| host_from(socket, 0, 0, Some("box")))
-}
-
-/// [`fake_jar_with`], its log one of `ring` bytes.
-fn fake_jar_keeping<T>(
-    ring: u64,
-    pid: u32,
-    head: u64,
-    owner: impl FnOnce(&Path) -> T,
-) -> (FakeJar, T) {
     let dir = test_dir::TestDir::new("jf");
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).expect("bind the fake jar's socket");
@@ -522,12 +506,6 @@ fn fake_jar_keeping<T>(
                 break;
             }
             if answers.holds(&m) {
-                continue;
-            }
-            if matches!(m, Msg::Describe) {
-                let log = format!("0 of {ring} bytes held, 0 printed, from 0");
-                let fields = vec![("log".into(), log)];
-                let _ = proto::write_msg(&mut answer, &Msg::Description { fields });
                 continue;
             }
             let taken = answered(&m, &mut answer, &refuses, &strays);

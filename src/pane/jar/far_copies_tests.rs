@@ -2,13 +2,19 @@
 //! log keeps (#2834).
 
 use super::*;
-use crate::pane::jar::fake::{FakeJar, host_in_fake_jar, host_in_far_jar_keeping};
+use crate::pane::jar::fake::{FakeJar, host_in_fake_jar, host_in_far_jar};
 use crate::pane::pty_host::{PtyEvent, PtyHost};
 
 /// The log of a jar this spyc starts on another host.
 const FAR_RING: u64 = 6 << 20;
 /// The log of a jar started with no `--ring`.
 const OLD_RING: u64 = 4 << 20;
+
+/// What a jar whose log keeps `ring` bytes says of it.
+fn log_of(ring: u64) -> [(String, String); 1] {
+    let log = format!("0 of {ring} bytes held, 0 printed, from 0");
+    [("log".into(), log)]
+}
 
 /// A tab whose jar has a snapshot of all its program printed.
 struct Copied {
@@ -25,16 +31,16 @@ struct Copied {
 
 impl Copied {
     /// A tab whose jar is on another host and keeps `ring` bytes, or is here.
-    /// What the jar says of itself has been heard.
+    /// What a far jar says of itself has been heard.
     fn new(ring: Option<u64>) -> Self {
-        let (jar, mut host) = ring.map_or_else(
-            || host_in_fake_jar(std::process::id()),
-            host_in_far_jar_keeping,
-        );
-        // Read after all the tab asked as it connected, so answered by now.
-        host.write_all(b"?").expect("the jar takes input");
-        while !matches!(jar.next(), Msg::Input { .. }) {}
+        let (jar, host) = match ring {
+            None => host_in_fake_jar(std::process::id()),
+            Some(_) => host_in_far_jar(0),
+        };
         let sink = host.snapshot_sink().expect("a host around a jar has one");
+        if let Some(ring) = ring {
+            sink.0.copies.described(&log_of(ring));
+        }
         let snapshotter = Snapshotter::new(sink);
         let past = (snapshotter.last_taken.checked_sub(WHILE_FLOWING))
             .expect("the machine has been up that long");
@@ -150,8 +156,7 @@ fn a_far_jar_that_keeps_less_has_a_snapshot_due_for_a_byte_more() {
 #[test]
 fn a_far_tabs_snapshot_is_never_more_than_two_mebibytes_behind() {
     let copies = Copies::default();
-    let log = format!("0 of {FAR_RING} bytes held, 0 printed, from 0");
-    copies.described(&[("log".into(), log)]);
+    copies.described(&log_of(FAR_RING));
     copies.sent(100, 6 << 20, (24, 80));
     let after = |n: u64| copies.wants(100 + n, (24, 80));
     assert!(!after((2 << 20) - 1));
@@ -174,5 +179,12 @@ fn a_far_tab_resized_has_a_snapshot_due_for_a_byte_more() {
     tab.takes_one("a resized tab's snapshot after one byte");
     tab.prints(b"x");
     assert!(!tab.is_due(), "due again, its size as it was");
+    // There and back, with what was printed at another size in between.
+    for (rows, cols) in [(24, 80), (30, 100)] {
+        tab.host.resize(rows, cols).expect("the jar takes a size");
+        while !matches!(tab.jar.next(), Msg::Resize { .. }) {}
+        tab.prints(b"x");
+    }
+    tab.takes_one("the snapshot of a tab that has its old size again");
     tab.jar.vanish();
 }
