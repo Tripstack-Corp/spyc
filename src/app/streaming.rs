@@ -41,8 +41,8 @@ const CAPTURE_KEPT_MAX: usize = 64 * 1_048_576;
 
 /// How many of its lines: one of a single letter takes some hundred bytes of
 /// memory once it is read, so 64 MiB of `yes` would take gigabytes. Output
-/// whose lines average 17 bytes or more meets the other limit first.
-const CAPTURE_LINES_MAX: usize = 4_000_000;
+/// whose lines average 34 bytes or more meets the other limit first.
+const CAPTURE_LINES_MAX: usize = 2_000_000;
 
 /// What a capture's pager reads its output with.
 pub(super) fn capture_output() -> Output {
