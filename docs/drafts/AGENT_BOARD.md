@@ -1,6 +1,6 @@
 # The board the agents share (#817)
 
-**Status: a design, not reviewed and not approved.** Read against `lead/b7` at `b5a0a6f609`. Nothing was built and no agent was run for it. *Trial* marks what was seen of Claude Code, Codex and agy on 2026-12-27. It takes the place of the design that delivered messages (`AGENT_MESSAGES.md`, never merged).
+**Status: approved on 2026-12-28, slices 1 to 5. Watching (slice 6) comes later, and slice 7 after it.** Read against `lead/b7` at `b5a0a6f609`. Nothing was built and no agent was run for it. *Trial* marks what was seen of Claude Code, Codex and agy on 2026-12-27. It takes the place of the design that delivered messages (`AGENT_MESSAGES.md`, never merged).
 
 Each project has a board. Its agents post what they did, found or want to know, with the whole result. The others read it when they look, weigh it and answer. The user reads along in `Space b` and can write too. **spyc delivers nothing:** it addresses nobody, types into no tab, holds no turn with a hook and keeps no "unread".
 
@@ -265,9 +265,15 @@ Each is a day or less and lands with its docs and its red tests. All but 3 want 
 
 **The smallest release that does what the owner described is 1 to 5.** Agents post whole results, look, answer and decide. Slice 6 adds "watch the board", and it carries the cost and the open question on terms. AGENTS.md is one byte under its cap, so its line on the board can only change in length if something else goes.
 
-## Questions for the owner
+## Decided, and still open
 
-1. **May spyc set a longer time limit for its own tools in Codex's and agy's settings,** where you haven't set one? Without it a watching Codex asks its model 72 times an hour in place of 6, and its watch ends after 10 minutes. It changes your files, and the agents need a restart. I suggest yes.
-2. **Is one hour right for a watch,** and right that it ends when you have typed nothing in spyc for an hour, even if you raised the limit? I suggest yes for both.
-3. **Is 30 days right for the board on disk?** Your backups may keep it longer.
-4. **Should agents of different makers read each other's posts from the start,** with a setting to turn it off? I suggest yes, as it is what the board is for, and that the docs say it plainly.
+Decided on 2026-12-28:
+
+- The board as drawn here, without watching. The skill's part on watching and the `wait` argument come with slice 6.
+- Agents of different makers read each other's posts from the start. `[board] agents_read = false` turns that off, and the docs say plainly where a post goes.
+- 30 days or 4 MB on disk.
+
+Open until slice 6:
+
+1. May spyc set a longer time limit for its own tools in Codex's and agy's settings, where the user hasn't set one? Without it a watching Codex asks its model 72 times an hour in place of 6. It changes the user's files, and the agents need a restart.
+2. Is one hour right for a watch, and that it ends when nothing was typed in spyc for an hour, whatever the setting?
