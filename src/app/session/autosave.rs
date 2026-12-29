@@ -4,6 +4,11 @@
 //! written on a worker (`autosave_worker.rs`), and counts as saved or failed
 //! once it has landed.
 //!
+//! What changed while an autosave was under way is saved as that one lands,
+//! whatever is left of its debounce (#2704): on a slow disk it is late enough.
+//! One save follows so, and what changes during it waits for a debounce from
+//! its landing, so a session that always changes isn't saved without a rest.
+//!
 //! A save that fails (a full disk, a state directory that can't be written)
 //! leaves the saved session behind the screen (#2100). It is said once, with
 //! its cause, and tried again though nothing changes: after the debounce,
@@ -48,6 +53,11 @@ pub(in crate::app) struct Autosave {
     pub(in crate::app) start_landed: bool,
     /// The fingerprint the autosave in flight writes.
     pub(super) writing: Option<u64>,
+    /// Whether the autosave in flight is one that [`Next::Follows`].
+    pub(super) following: bool,
+    /// What an autosave that has just landed leaves to the pass that takes it
+    /// in.
+    pub(super) next: Option<Next>,
     failing: Option<Failing>,
     /// What a quit saved, for its teardown to say more in
     /// (`App::save_what_a_quit_ended`).
@@ -56,6 +66,15 @@ pub(in crate::app) struct Autosave {
     /// a save lists it (#1793), so each is a change the next autosave writes,
     /// though nothing the session lists has changed.
     pub(in crate::app) jar_takes: u64,
+}
+
+/// When what changed during an autosave that landed is saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Next {
+    /// Now, right after it.
+    Follows,
+    /// After a debounce, it having followed another itself.
+    Rests,
 }
 
 /// The saves of this session that have failed since one last worked.
@@ -83,10 +102,13 @@ impl Autosave {
 
     /// Set when the unsaved session, its fingerprint `fp`, is due, where that
     /// isn't the plain debounce: a failed save's next try, sooner if the
-    /// session has changed since, and at once when a start `landed` last.
-    fn set_due(&mut self, fp: u64, landed: bool, now: Instant) {
-        if landed {
+    /// session has changed since, at once when a start `landed` last, and as
+    /// the autosave that just landed leaves it to be `next`.
+    fn set_due(&mut self, fp: u64, landed: bool, next: Option<Next>, now: Instant) {
+        if landed || next == Some(Next::Follows) {
             self.due = Some(now);
+        } else if next == Some(Next::Rests) {
+            self.due = Some(now + AUTOSAVE_DEBOUNCE);
         } else if let Some(failing) = &self.failing {
             self.due = if failing.tried == fp {
                 self.due.or(Some(now + failing.wait))
@@ -178,6 +200,7 @@ impl App {
     pub(in crate::app) fn note_session_saved(&mut self) {
         self.runtime.autosave.due = None;
         self.runtime.autosave.start_landed = false;
+        self.runtime.autosave.next = None;
         let fp = self.session_fingerprint();
         self.note_saved(fp);
     }
@@ -197,6 +220,8 @@ impl App {
         let dir = crate::state::sessions::sessions_dir()
             .map_or_default(|dir| crate::paths::display_tilde(&dir));
         crate::spyc_debug!("autosave failed: {dir}: {e:#}");
+        // When it is tried again is the failure's to say.
+        self.runtime.autosave.next = None;
         let before = self.runtime.autosave.failing.take();
         self.runtime.autosave.failing = Some(Failing {
             why: format!("this session isn't saved in {dir}: {e:#}; spyc tries again"),
@@ -218,7 +243,7 @@ impl App {
     /// session-relevant change arms `Deadline::Autosave` `AUTOSAVE_DEBOUNCE`
     /// out; when it has passed, persist, on a worker (`autosave_worker`). A
     /// start that landed is saved without the wait, once no other is under way
-    /// (#2539). A save that failed is due again after its wait. Only armed
+    /// (#2539), and so is what changed during an autosave, once (#2704). A save that failed is due again after its wait. Only armed
     /// while there is something to save ⇒ a clean/idle session wakes nothing (0
     /// dps). Needs a redraw only when it flashes a failure.
     pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
@@ -231,11 +256,12 @@ impl App {
         let unsaved = worth_saving
             .then(|| self.session_fingerprint())
             .filter(|fp| self.runtime.autosave.lacks(*fp));
+        let next = self.runtime.autosave.next.take();
         if let Some(fp) = unsaved {
             // Once the last start under way has landed, a burst of them is one
             // save.
             let landed = self.runtime.autosave.start_landed && !self.jar_start_pending();
-            self.runtime.autosave.set_due(fp, landed, now);
+            self.runtime.autosave.set_due(fp, landed, next, now);
         }
         match autosave_action(unsaved.is_some(), self.runtime.autosave.due, now) {
             AutosaveAction::Idle => {
@@ -254,6 +280,7 @@ impl App {
                 // listed (#1793).
                 crate::pause::at("autosave");
                 self.start_autosave();
+                self.runtime.autosave.following = next == Some(Next::Follows);
             }
         }
         // A due that has passed waits for the autosave in flight, not a clock.

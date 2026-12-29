@@ -109,6 +109,7 @@ impl App {
             }
         };
         let manifest = self.moved_manifest(id, &name);
+        self.finish_visits();
         self.hold_handover(manifest.id);
         // SPYC-TRAP(move-saved-before-release): the session is on disk before
         // any jar is let go; a spyc that dies in between strands nothing.

@@ -155,6 +155,7 @@ pub struct Status {
 /// `kind`'s wiring as it stands. `None` for an agent spyc doesn't wire here.
 #[must_use]
 pub fn status(kind: AgentKind, env: &Env) -> Option<Status> {
+    crate::reads_here::reading();
     match kind {
         AgentKind::Claude => Some(claude::status(env)),
         AgentKind::Codex => Some(codex::status(env)),

@@ -7,10 +7,12 @@
 //! `y` deletes the paths the question was asked about, counted or not
 //! (`pending_delete_preview`), and those are the paths counted. An answer
 //! that lands after its question has closed, or under a newer one, changes
-//! nothing. How many counts may be out is bounded (`graveyard_ops::counts`).
+//! nothing. A count stops as its question closes (`graveyard_ops::counts`).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{AppState, ApplyResult, Commander};
 use crate::app::graveyard_ops::GraveyardOp;
@@ -37,27 +39,30 @@ pub struct Removal {
 }
 
 impl Removal {
-    /// Count what removing `paths` takes. Walks the disk, so off spyc's first
-    /// thread.
-    pub fn count(paths: &[PathBuf]) -> Self {
+    /// Count what removing `paths` takes; `None` once `stop` is set, which is
+    /// looked at before each file. Walks the disk, so off spyc's first thread.
+    pub fn count(paths: &[PathBuf], stop: &AtomicBool) -> Option<Self> {
         let (mut files, mut dirs, mut inside) = (0, 0, 0);
         for path in paths {
             crate::reads_here::reading();
             #[cfg(test)]
             held::pass(path);
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
             match std::fs::symlink_metadata(path) {
                 Ok(found) if found.is_dir() => {
                     dirs += 1;
-                    inside += count_files_in_dir_capped(path, COUNT_CAP - inside);
+                    inside += count_files_in_dir_capped(path, COUNT_CAP - inside, stop)?;
                 }
                 _ => files += 1,
             }
         }
-        Self {
+        Some(Self {
             files,
             dirs,
             inside: Some(inside),
-        }
+        })
     }
 
     fn question(self) -> String {
@@ -127,6 +132,24 @@ impl AppState {
         dirs as u64
     }
 
+    /// The disks that `paths`, which the question up asks about, are on, as
+    /// their column's listing has them: `None` stands for those it doesn't
+    /// say.
+    pub fn disks_of(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        let asked: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let listed = self.col(self.side_of_question()).listing.entries.iter();
+        let mut found = 0;
+        let mut disks = HashSet::new();
+        for entry in listed.filter(|entry| asked.contains(entry.path.as_path())) {
+            found += 1;
+            disks.insert(entry.disk);
+        }
+        if found < asked.len() {
+            disks.insert(None);
+        }
+        disks.into_iter().collect()
+    }
+
     /// The question before a delete that is up, as `removals_asked` numbered it.
     pub fn removal_up(&self) -> Option<u64> {
         let asks =
@@ -178,8 +201,8 @@ impl AppState {
 /// Count regular-file entries inside `dir`, **stopping once `cap` is reached**,
 /// so a value of `cap` means "at least `cap`". Symlinks count as a single entry
 /// (not followed) to match what `remove_tree` will actually unlink. Iterative,
-/// so a deep tree can't blow the stack.
-fn count_files_in_dir_capped(dir: &Path, cap: u64) -> u64 {
+/// so a deep tree can't blow the stack. `None` once `stop` is set.
+fn count_files_in_dir_capped(dir: &Path, cap: u64, stop: &AtomicBool) -> Option<u64> {
     let mut n = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -191,20 +214,23 @@ fn count_files_in_dir_capped(dir: &Path, cap: u64) -> u64 {
             continue;
         };
         for ent in rd.flatten() {
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
             let Ok(md) = std::fs::symlink_metadata(ent.path()) else {
                 continue;
             };
             if md.file_type().is_symlink() || md.is_file() {
                 n += 1;
                 if n >= cap {
-                    return n;
+                    return Some(n);
                 }
             } else if md.is_dir() {
                 stack.push(ent.path());
             }
         }
     }
-    n
+    Some(n)
 }
 
 /// Files and folders whose count waits until a test lets it go, as it does on
@@ -242,6 +268,24 @@ pub mod held {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn counted(paths: &[PathBuf]) -> Removal {
+        Removal::count(paths, &AtomicBool::new(false)).expect("nothing stops it")
+    }
+
+    fn within(dir: &Path, cap: u64) -> u64 {
+        count_files_in_dir_capped(dir, cap, &AtomicBool::new(false)).expect("nothing stops it")
+    }
+
+    /// The count of a folder that has been told to stop looks no further into
+    /// it.
+    #[test]
+    fn a_count_told_to_stop_stops_inside_a_folder() {
+        asked(|_, dir, _, _| {
+            let stopped = AtomicBool::new(true);
+            assert_eq!(count_files_in_dir_capped(dir, 100, &stopped), None);
+        });
+    }
 
     /// `R` on a folder of three files, one of them in a folder below it.
     fn asked(body: impl FnOnce(&mut AppState, &Path, u64, Vec<PathBuf>)) {
@@ -285,7 +329,7 @@ mod tests {
                 "remove DIR (recursive, counting its files…)? (y/N): "
             );
             assert_eq!(state.pending_delete_preview.as_ref(), Some(&paths));
-            assert!(state.show_removal(ask, Removal::count(&paths)));
+            assert!(state.show_removal(ask, counted(&paths)));
             assert_eq!(
                 question(state),
                 "remove DIR (recursive, 3 file(s))? (y/N): "
@@ -302,9 +346,9 @@ mod tests {
             let (second, both) = ask(state, Some(2));
             assert_eq!(both, [dir.join("deep"), dir.join("z")]);
             let before = question(state).to_owned();
-            assert!(!state.show_removal(first, Removal::count(&deep)));
+            assert!(!state.show_removal(first, counted(&deep)));
             assert_eq!(question(state), before, "another question's count");
-            assert!(state.show_removal(second, Removal::count(&both)));
+            assert!(state.show_removal(second, counted(&both)));
             assert_eq!(
                 question(state),
                 "remove 1 file(s) + 1 dir(s) (recursive, 3 file(s))? (y/N): "
@@ -316,10 +360,10 @@ mod tests {
     fn a_count_that_lands_after_its_question_closed_changes_nothing() {
         asked(|state, _, ask, paths| {
             state.mode = Mode::Normal;
-            assert!(!state.show_removal(ask, Removal::count(&paths)));
+            assert!(!state.show_removal(ask, counted(&paths)));
             assert_eq!(question(state), "");
             state.mode = Mode::Prompting(Prompt::simple(PromptKind::QuitConfirm, "quit? "));
-            assert!(!state.show_removal(ask, Removal::count(&paths)));
+            assert!(!state.show_removal(ask, counted(&paths)));
             assert_eq!(question(state), "quit? ", "another prompt's text");
         });
     }
@@ -334,12 +378,12 @@ mod tests {
             let (ask, paths) = ask(state, None);
             assert_eq!(question(state), "remove 1 file(s)? (y/N): ");
             assert!(
-                !state.show_removal(ask, Removal::count(&paths)),
+                !state.show_removal(ask, counted(&paths)),
                 "nothing to draw again"
             );
             std::fs::remove_file(dir.join("z")).unwrap();
             std::fs::create_dir(dir.join("z")).unwrap();
-            assert!(state.show_removal(ask, Removal::count(&paths)));
+            assert!(state.show_removal(ask, counted(&paths)));
             assert_eq!(
                 question(state),
                 "remove DIR (recursive, 0 file(s))? (y/N): "
@@ -389,11 +433,11 @@ mod tests {
         }
 
         // Under the cap → exact recursive count.
-        assert_eq!(count_files_in_dir_capped(root, 100), 5);
+        assert_eq!(within(root, 100), 5);
         // Cap reached → walk stops; a return == cap means "at least cap"
         // (the prompt then shows `N+`).
-        assert_eq!(count_files_in_dir_capped(root, 3), 3);
+        assert_eq!(within(root, 3), 3);
         // A zero cap walks nothing.
-        assert_eq!(count_files_in_dir_capped(root, 0), 0);
+        assert_eq!(within(root, 0), 0);
     }
 }
