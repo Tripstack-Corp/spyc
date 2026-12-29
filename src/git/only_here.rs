@@ -14,7 +14,7 @@ const OWN_NAMES: [&str; 3] = ["refs/bisect/", "refs/worktree/", "refs/rewritten/
 /// Refuse to delete the worktree `repo` is of while it has the only name of a
 /// commit or holds changes that were set aside.
 pub fn refuse(repo: &gix::Repository) -> anyhow::Result<()> {
-    refuse_set_aside(repo.git_dir(), "it")?;
+    refuse_set_aside(repo.git_dir(), "the worktree")?;
     if let Some(commit) = on_no_name(repo).context("looking for what else has HEAD's commit")? {
         anyhow::bail!(
             "HEAD is at {}, which no branch or tag has: `git branch <name>` in it keeps it",
