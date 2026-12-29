@@ -499,6 +499,17 @@ setting alike: nothing decides what a build does by its version
   `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
   `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
   `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
+  <!-- SPYC-TRAP: nothing-left-takes-two-looks -->
+  One list of the processes under a program's ids can't say that none runs: one
+  that forks as it is looked at, and exits before it is read, reads as ended, and
+  its child is in no list made before the fork (#2659). So a look that finds
+  nothing is followed by another, until one lists no process the look before it
+  hadn't (`proc_group::running_under`): each of those had ended by then, and what
+  has ended forks no more. A process that went before its session could be read
+  counts as listed too. No wait and no number of looks concludes it: after 64 that
+  each list another, the start is refused. A signal 0 to the group wouldn't do
+  alone, as it answers for a zombie and says nothing of the session's other
+  groups.
   A refusal names less than it counts (#2048). It counts every process
   under the program's session and group ids that started no earlier than
   the program, but names one, with the `kill` that ends it, only while the
