@@ -253,9 +253,8 @@ Each direction has one rule:
   while spyc runs). spyc starts every jar from its own store copy, made and
   checked when spyc starts (decision L), so this arises only where the store
   can't be used. The start names `--wire N`; a jar that doesn't speak it
-  exits with 75 before anything starts, and spyc fails the tab and offers,
-  once a session, to run tabs without jars: it never runs the program another
-  way unasked (decision 6 of the production plan). A jar speaks every version
+  exits with 75 before anything starts, and spyc fails the tab, which says so:
+  it never runs the program another way. A jar speaks every version
   from 1 to its own unless a release says it stopped.
 - **An older spyc, a newer jar** (a downgrade). The jar welcomes the older
   version if it still speaks it, and otherwise refuses with reason 3; spyc

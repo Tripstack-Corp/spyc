@@ -97,7 +97,7 @@ pub fn with_a_startup_tab(dirs: &Dirs) -> PathBuf {
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
+            "[pane]\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
             starts.display()
         ),
     )

@@ -737,7 +737,7 @@ fn a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_i
     const UA: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1858";
     const UB: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1859";
     let tmp = short_dir();
-    super::super::manifest_v2::in_temp_home_with_jars(tmp.path(), |state_root| {
+    super::super::manifest_v2::in_temp_home(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let other = dir.join("other");
         std::fs::create_dir_all(&other).expect("make other");

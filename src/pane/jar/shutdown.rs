@@ -82,7 +82,11 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         answer => Unwritten::from(answer),
     };
     if yes {
-        eprint!("{}{}", unwritten.unfinished(), unwritten.unsaid());
+        crate::stderr_capture::say_text(format_args!(
+            "{}{}",
+            unwritten.unfinished(),
+            unwritten.unsaid()
+        ));
     } else if !agreed(
         &chosen,
         &tabs,
@@ -91,7 +95,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         &mut std::io::stdin().lock(),
         &mut std::io::stderr(),
     )? {
-        eprintln!("spyc: {} runs on", chosen.name);
+        crate::stderr_capture::say(format_args!("spyc: {} runs on", chosen.name));
         return Ok(());
     }
     crate::mcp::ask_shutdown(pid, &token, unwritten.named()).map_err(|e| {
@@ -118,15 +122,15 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     let left = left_of(&chosen.name);
     let ended = ended_as(&chosen.name, free, left.as_deref());
     if left.is_none() {
-        eprintln!("spyc: {ended}");
+        crate::stderr_capture::say(format_args!("spyc: {ended}"));
     }
     if !unwritten.named().is_empty() {
-        eprint!(
+        crate::stderr_capture::say_text(format_args!(
             "spyc: the unwritten changes listed for these archives were dropped:\n{}\
              An archive changed again after it was listed was kept whole instead: the next \
              spyc you start says so, and :events says where.\n",
             listed(unwritten.named())
-        );
+        ));
     }
     anyhow::ensure!(left.is_none(), ended);
     Ok(())

@@ -110,13 +110,12 @@ impl App {
         match read {
             Ok(new_config) if announce => self.adopt_config(new_config),
             Ok(new_config) => {
-                let warnings = self.install_config(new_config, true);
+                let problems = self.install_config(new_config, true);
                 let mut keymap = std::mem::take(&mut self.state.active_project_mut().user_keymap);
                 self.install_lua_maps(&mut keymap);
                 self.state.active_project_mut().user_keymap = keymap;
-                if !warnings.is_empty() {
-                    self.state
-                        .flash_error(format!("config: {}", warnings.join("; ")));
+                if let Some(problems) = problems {
+                    self.state.flash_error(problems);
                 }
             }
             Err(Unread { why, asks_again }) => {
@@ -193,25 +192,31 @@ impl App {
     /// or what was wrong in them.
     pub(super) fn adopt_config(&mut self, new_config: Config) {
         let count = new_config.sources.len();
-        let warnings = self.install_config(new_config, false);
+        let problems = self.install_config(new_config, false);
         // Non-fatal problems (bad scan-pattern regex, etc.) win over
         // the success note so a typo is visible the moment the rc is
         // saved, not only under --debug.
-        if warnings.is_empty() {
-            self.state
-                .flash_info(format!("reloaded {count} config file(s)"));
-        } else {
-            self.state
-                .flash_error(format!("config: {}", warnings.join("; ")));
+        match problems {
+            None => {
+                let text = format!("reloaded {count} config file(s)");
+                self.state.flash_info(text);
+            }
+            Some(problems) => self.state.flash_error(problems),
         }
     }
 
+    /// Whether an open project's config has said that `jars = false` does
+    /// nothing. Said once, it goes over no later reload's own note.
+    pub(super) fn told_of_jars(&self) -> bool {
+        (self.state.open_projects()).any(|p| p.config.tells_of_jars())
+    }
+
     /// Put `new_config` in force: keymap, theme, masks, and what `:agent hud`
-    /// chose unless the file changed `agent_hud` itself. Returns its warnings.
+    /// chose unless the file changed `agent_hud` itself. Returns what is wrong in them.
     /// A `moved` project's read, which no edit asked for, keeps the user's
     /// `:agent hud` choice whatever the files say, and the columns' mask
     /// toggles while the masks the files set are the same.
-    fn install_config(&mut self, new_config: Config, moved: bool) -> Vec<String> {
+    fn install_config(&mut self, new_config: Config, moved: bool) -> Option<String> {
         self.state.active_project_mut().user_keymap =
             UserKeymap::from_bindings(new_config.bindings.clone());
         // The theme is the project in view's; another project's colours take
@@ -226,14 +231,8 @@ impl App {
         // the rc file reverts the group to defaults on reload.
         let mut masks = IgnoreMasks::default();
         masks.apply_config(&new_config.ignore_masks);
-        let mut warnings = new_config.warnings.clone();
+        let problems = new_config.problems(self.told_of_jars());
         let before = &self.state.active_project().config;
-        // Running without jars is deprecated: said once, not over every
-        // reload's own note while the config in force already said it.
-        let deprecated = crate::pane::jar::JARLESS_DEPRECATED;
-        if before.warnings.iter().any(|w| w == deprecated) {
-            warnings.retain(|w| w != deprecated);
-        }
         let (before_hud, same_masks) = (
             before.pane.agent_hud,
             before.ignore_masks == new_config.ignore_masks,
@@ -271,7 +270,7 @@ impl App {
                 self.state.rebuild_rows_keeping_cursor_for(side);
             }
         }
-        warnings
+        problems
     }
 
     fn own_file_may_name_agent_hud(&self) -> bool {

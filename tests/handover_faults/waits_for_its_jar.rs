@@ -114,7 +114,7 @@ fn a_tab_whose_spyc_was_killed_in_mid_close_is_taken_back() {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let mut a = one_tab_in(&world, &home_running(&world, STUBBORN, true));
+    let mut a = one_tab_in(&world, &home_running(&world, STUBBORN));
     saved_as(&world, "running", &a);
     let name = session_name(&world);
     let first = world.starts()[0].0;
@@ -304,7 +304,7 @@ fn beside_a_prompted_codex(world: &World) -> (Spyc, i32, i32) {
     let codex = format!("{} 'fix it'", marking(world, "codex"));
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [{program:?}, {codex:?}]\n"),
+        format!("[pane]\ntabs = [{program:?}, {codex:?}]\n"),
     )
     .unwrap();
     let a = one_tab_in(world, &home);

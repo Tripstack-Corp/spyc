@@ -27,12 +27,14 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, bail};
 use sha2::{Digest, Sha256};
 use spyc_jar::store::{ENTRY_FILE, MARKER};
+
+use super::not_started;
 
 /// What the jars this session start from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,9 +45,12 @@ pub enum Binary {
     /// couldn't hold a copy that runs (a state directory mounted `noexec`,
     /// say).
     Beside(PathBuf, String),
-    /// No usable jar this session: the `spyc-jar` beside spyc is missing,
-    /// can't run, or isn't this build's.
+    /// No usable jar: the `spyc-jar` beside spyc is missing, can't run, or
+    /// isn't this build's.
     None(String),
+    /// None this machine has the means to run now: it is out of processes, open
+    /// files or room on disk.
+    Short(String),
 }
 
 /// The build a `spyc-jar` must say it is, as `build-info` prints it.
@@ -53,6 +58,17 @@ pub enum Binary {
 pub struct Build<'a> {
     pub commit: &'a str,
     pub built: &'a str,
+}
+
+impl Binary {
+    /// Whether to look again when another jar is asked for: there was none,
+    /// or what there was is gone.
+    fn worth_another_look(&self) -> bool {
+        match self {
+            Self::Entry(at) | Self::Beside(at, _) => !at.is_file(),
+            Self::None(_) | Self::Short(_) => true,
+        }
+    }
 }
 
 impl Build<'_> {
@@ -72,8 +88,9 @@ pub const OURS: Build<'static> = Build {
 /// a sweep leaves an entry whose `held` it can't lock alone.
 pub const HELD_FILE: &str = "held";
 
-/// The entry this spyc holds, kept open for its life.
-static HOLDING: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
+/// The entry this spyc holds, kept open for its life, or until another takes
+/// its place.
+static HOLDING: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
 /// Hold the entry directory `dir` for this spyc's life: a shared lock on its
 /// [`HELD_FILE`], released only when the process ends. `None` when the file
@@ -112,7 +129,7 @@ pub const UNTOUCHED: Duration = Duration::from_hours(24);
 /// started meanwhile: 72 at once took up to 15.8 s. A binary that can't run
 /// fails at once.
 const BUILD_INFO_POLL: Duration = Duration::from_millis(5);
-/// How often [`binary_while`] asks whether to wait on.
+/// How often [`Look::binary_while`] asks whether to wait on.
 const BINARY_POLL: Duration = Duration::from_millis(50);
 
 /// Copy `source` into the store at `root`, check it, and say what jars start
@@ -127,12 +144,12 @@ pub(super) fn install_while(
 ) -> Binary {
     let entry = match put(root, source) {
         Ok(entry) => entry,
-        Err(e) => return beside(source, build, format!("{e:#}"), wanted),
+        Err(e) => return beside(source, build, &e, wanted),
     };
     match says_its_build(&entry, wanted) {
         Ok(said) if build.said_by(&said) => Binary::Entry(entry),
         Ok(said) => Binary::None(another_build(source, &said, build)),
-        Err(e) => beside(source, build, format!("{e:#}"), wanted),
+        Err(e) => beside(source, build, &e, wanted),
     }
 }
 
@@ -142,22 +159,28 @@ pub fn install(root: &Path, source: &Path, build: Build) -> Binary {
     install_while(root, source, build, &|| true)
 }
 
-/// `source` itself, when the store has no copy that runs (`why`): only if it
+/// `source` itself, when the store has no copy that runs (`copy`): only if it
 /// runs as `build`.
-fn beside(source: &Path, build: Build, why: String, wanted: &dyn Fn() -> bool) -> Binary {
+fn beside(source: &Path, build: Build, copy: &anyhow::Error, wanted: &dyn Fn() -> bool) -> Binary {
     if !source.is_file() {
         return Binary::None(format!("there is no {}", source.display()));
     }
     match says_its_build(source, wanted) {
-        Ok(said) if build.said_by(&said) => Binary::Beside(source.to_path_buf(), why),
+        Ok(said) if build.said_by(&said) => {
+            Binary::Beside(source.to_path_buf(), format!("{copy:#}"))
+        }
         Ok(said) => Binary::None(another_build(source, &said, build)),
+        Err(e) if [&e, copy].into_iter().any(not_started::out_of_means) => Binary::Short(format!(
+            "{} can't run ({e:#}), nor a copy of it ({copy:#})",
+            source.display()
+        )),
         Err(e) => Binary::None(format!("{} can't run ({e:#})", source.display())),
     }
 }
 
 fn another_build(source: &Path, (commit, built): &(String, String), build: Build) -> String {
     format!(
-        "{} is another build ({commit} {built}, not {} {}): was spyc upgraded while it started?",
+        "{} is another build ({commit} {built}, not {} {}): if spyc was upgraded since it started, start it again",
         source.display(),
         build.commit,
         build.built
@@ -437,109 +460,208 @@ fn reported_builds(sockets: &Path) -> Option<std::collections::HashSet<String>> 
     Some(builds)
 }
 
-/// The store's outcome for this session, once the worker has it.
-static READY: Mutex<Option<Binary>> = Mutex::new(None);
-static READY_CV: Condvar = Condvar::new();
-/// Whether the worker was started, held while it is.
-static STARTED: Mutex<bool> = Mutex::new(false);
-/// When the worker was started.
-static SINCE: OnceLock<Instant> = OnceLock::new();
-/// spyc is quitting: the worker waits for no binary ([`give_up`]).
-static GIVEN_UP: AtomicBool = AtomicBool::new(false);
-
-/// Start the store's worker, once a session: copy, check, then sweep. With no
-/// thread to be had it is an error, and the next to ask starts it.
-pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) -> anyhow::Result<()> {
-    start_unless(&STARTED, root, source, sockets)
+/// A look for the binary jars start from, and what it found.
+pub(super) struct Look {
+    /// Whether the worker was started, held while it is.
+    started: Mutex<bool>,
+    /// When it was, the last time.
+    since: Mutex<Option<Instant>>,
+    /// What it found, once it has.
+    ready: Mutex<Option<Binary>>,
+    landed: Condvar,
+    /// spyc is quitting: the worker waits for no binary ([`give_up`]).
+    given_up: AtomicBool,
 }
 
-/// [`start`], unless `started` says it was.
+/// This session's.
+static SESSION: Look = Look::new();
+
+/// The worker of a look, which lands one outcome however it ends: tabs wait on
+/// it with no other end but their own close. `None` once it has landed: the look
+/// may be the next worker's by then.
+pub(super) struct Lands(pub(super) Option<&'static Look>);
+
+impl Lands {
+    pub(super) fn land(&mut self, found: Binary) {
+        if let Some(look) = self.0.take() {
+            look.land(Some(found));
+        }
+    }
+}
+
+impl Drop for Lands {
+    fn drop(&mut self) {
+        let why = "the look for spyc-jar ended before it found one";
+        self.land(Binary::None(why.to_string()));
+    }
+}
+
+impl Look {
+    pub(super) const fn new() -> Self {
+        Self {
+            started: Mutex::new(false),
+            since: Mutex::new(None),
+            ready: Mutex::new(None),
+            landed: Condvar::new(),
+            given_up: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn ready(&self) -> Option<Binary> {
+        self.ready
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(super) fn land(&self, found: Option<Binary>) {
+        *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = found;
+        self.landed.notify_all();
+    }
+
+    fn set_since(&self, since: Option<Instant>) {
+        *self.since.lock().unwrap_or_else(PoisonError::into_inner) = since;
+    }
+
+    fn given_up(&self) -> bool {
+        self.given_up.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn binary_while(&self, mut wait_on: impl FnMut() -> bool) -> Option<Binary> {
+        let mut ready = self.ready.lock().unwrap_or_else(PoisonError::into_inner);
+        while ready.is_none() {
+            // Asked with the lock let go: what it does may take a while.
+            drop(ready);
+            if !wait_on() {
+                return None;
+            }
+            ready = self
+                .landed
+                .wait_timeout_while(
+                    self.ready.lock().unwrap_or_else(PoisonError::into_inner),
+                    BINARY_POLL,
+                    |ready| ready.is_none(),
+                )
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        ready.clone()
+    }
+}
+
+/// Start the store's worker: copy, check, then sweep. Once a session, but the
+/// next to ask starts it again when it found no usable `spyc-jar`, which may
+/// have been mended, or when the one it found is gone. With no thread to be had
+/// it is an error, what the last worker found stands and the next to ask starts
+/// it. Whether this ask started it.
+pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) -> anyhow::Result<bool> {
+    start_unless(&SESSION, root, source, sockets)
+}
+
+/// [`start`], unless `look` was started and its outcome is awaited or of use.
 pub(super) fn start_unless(
-    started: &Mutex<bool>,
+    look: &'static Look,
     root: PathBuf,
     source: PathBuf,
     sockets: PathBuf,
-) -> anyhow::Result<()> {
-    let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
-    if *started {
-        return Ok(());
+) -> anyhow::Result<bool> {
+    let mut started = look.started.lock().unwrap_or_else(PoisonError::into_inner);
+    let last = look.ready();
+    if *started && (look.given_up() || !last.as_ref().is_some_and(Binary::worth_another_look)) {
+        return Ok(false);
     }
-    let since = Instant::now();
-    crate::threads::refusable(std::thread::Builder::new())
+    // Before the worker starts: it may be done before `spawn` returns.
+    look.set_since(Some(Instant::now()));
+    look.land(None);
+    let spawned = crate::threads::refusable(std::thread::Builder::new())
         .spawn(move || {
-            let wanted = || !GIVEN_UP.load(Ordering::Relaxed);
+            let mut lands = Lands(Some(look));
+            let wanted = || !look.given_up();
             let binary = install_while(&root, &source, OURS, &wanted);
-            match &binary {
-                Binary::Entry(_) => {}
-                Binary::Beside(at, why) => eprintln!(
-                    "spyc: jars start from {} this session; the store's copy can't run ({why})",
-                    at.display()
-                ),
-                Binary::None(_) if !wanted() => {}
-                Binary::None(why) => eprintln!("spyc: no usable spyc-jar this session: {why}"),
-            }
             let ours = match &binary {
                 Binary::Entry(e) => e.clone(),
                 _ => PathBuf::new(),
             };
             if let Some(dir) = ours.parent().filter(|d| !d.as_os_str().is_empty()) {
-                let _ = HOLDING.set(hold(dir));
+                *HOLDING.lock().unwrap_or_else(PoisonError::into_inner) = hold(dir);
             }
-            *READY.lock().unwrap_or_else(PoisonError::into_inner) = Some(binary);
-            READY_CV.notify_all();
+            lands.land(binary.clone());
+            match &binary {
+                Binary::Entry(_) => {}
+                Binary::Beside(at, why) => crate::stderr_capture::say(format_args!(
+                    "spyc: jars start from {} this session; the store's copy can't run ({why})",
+                    at.display()
+                )),
+                Binary::None(_) | Binary::Short(_) if !wanted() => {}
+                Binary::None(why) | Binary::Short(why) => {
+                    crate::stderr_capture::say(format_args!("spyc: no usable spyc-jar: {why}"));
+                }
+            }
             let removed = sweep(&root, &sockets, &ours, UNTOUCHED);
             crate::spyc_debug!("jar store sweep: {} entries removed", removed.len());
         })
-        .context("no thread could be started to ready spyc-jar")?;
-    let _ = SINCE.set(since);
-    *started = true;
+        .context("no thread could be started to ready spyc-jar");
+    match spawned {
+        Ok(_) => *started = true,
+        Err(e) => {
+            // Another tab may wait on it: what was found last stands.
+            look.set_since(None);
+            look.land(last);
+            return Err(e);
+        }
+    }
     drop(started);
-    Ok(())
+    Ok(true)
+}
+
+/// What jars start from this session, for a start that asks now, `start` as
+/// [`start`] is; `None` once `wait_on` says no more, as [`Look::binary_while`].
+/// A look that was at work before this ask may have read a `spyc-jar` mended
+/// since: where it found none of use, one that begins after the ask says.
+pub fn ask(
+    start: impl Fn() -> anyhow::Result<bool>,
+    wait_on: impl FnMut() -> bool,
+) -> anyhow::Result<Option<Binary>> {
+    ask_of(&SESSION, start, wait_on)
+}
+
+/// [`ask`], of `look`.
+pub(super) fn ask_of(
+    look: &Look,
+    start: impl Fn() -> anyhow::Result<bool>,
+    mut wait_on: impl FnMut() -> bool,
+) -> anyhow::Result<Option<Binary>> {
+    let began = start()?;
+    let found = look.binary_while(&mut wait_on);
+    if began || !found.as_ref().is_some_and(Binary::worth_another_look) {
+        return Ok(found);
+    }
+    // Whoever begins this one, it is after this ask.
+    start()?;
+    Ok(look.binary_while(&mut wait_on))
 }
 
 /// What jars start from this session, once the worker [`start`]ed has it;
 /// `None` before, without waiting.
 pub fn ready() -> Option<Binary> {
-    READY.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    SESSION.ready()
 }
 
 /// Since when the worker [`start`]ed is at work; `None` once it is done, or
 /// before it starts.
 pub fn waited_on_since() -> Option<Instant> {
-    ready().is_none().then(|| SINCE.get().copied()).flatten()
+    let since = *SESSION.since.lock().unwrap_or_else(PoisonError::into_inner);
+    since.filter(|_| ready().is_none())
 }
 
 /// Wait for no binary any more, as spyc goes, by a quit or a handover: a `spyc-jar` still slow to
 /// say its build is ended, no jar is usable, and every start that waits on
 /// the store lands. Changes nothing once the worker is done.
 pub fn give_up() {
-    GIVEN_UP.store(true, Ordering::Relaxed);
+    SESSION.given_up.store(true, Ordering::Relaxed);
 }
 
 /// Whether spyc goes, and so waits for no binary ([`give_up`]).
 pub fn given_up() -> bool {
-    GIVEN_UP.load(Ordering::Relaxed)
-}
-
-/// What jars start from this session, waiting for the worker [`start`]ed
-/// while `wait_on`, asked every [`BINARY_POLL`], says so; `None` once it
-/// doesn't.
-pub fn binary_while(mut wait_on: impl FnMut() -> bool) -> Option<Binary> {
-    let mut ready = READY.lock().unwrap_or_else(PoisonError::into_inner);
-    while ready.is_none() {
-        // Asked with the lock let go: what it does may take a while.
-        drop(ready);
-        if !wait_on() {
-            return None;
-        }
-        ready = READY_CV
-            .wait_timeout_while(
-                READY.lock().unwrap_or_else(PoisonError::into_inner),
-                BINARY_POLL,
-                |ready| ready.is_none(),
-            )
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
-    }
-    ready.clone()
+    SESSION.given_up()
 }

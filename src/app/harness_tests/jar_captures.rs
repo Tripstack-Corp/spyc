@@ -5,7 +5,7 @@
 //! jars; one sent to the background while its jar starts gets its jar in its
 //! task, and one closed meanwhile leaves nothing running.
 
-use super::jar_start::{built_jar, eventually, gated_jar, jar_app, jar_says, offering, short_dir};
+use super::jar_start::{built_jar, eventually, gated_jar, jar_app, jar_says, short_dir};
 use super::*;
 
 /// Land the capture's host as the loop's drain does, through
@@ -33,7 +33,7 @@ fn printed(app: &mut App) -> String {
 
 /// What the capture's pager shows, the capture drained as the loop drains
 /// it: its live output, or all of it once finished.
-fn shown(app: &mut App) -> String {
+pub(super) fn shown(app: &mut App) -> String {
     app.drain_pending_capture();
     app.view.project().pager.as_ref().map_or_default(|view| {
         view.lines
@@ -96,10 +96,9 @@ fn a_capture_runs_in_a_jar_that_ends_once_its_exit_is_read() {
     });
 }
 
-/// No usable jar: the capture says why, and spyc offers to run without
-/// jars.
+/// No usable jar: the capture says why, and runs nothing.
 #[test]
-fn a_capture_with_no_usable_jar_says_why_and_offers_to_run_without() {
+fn a_capture_with_no_usable_jar_says_why_and_runs_nothing() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let missing = dir.path().join("missing").join("spyc-jar");
@@ -107,7 +106,7 @@ fn a_capture_with_no_usable_jar_says_why_and_offers_to_run_without() {
         let ran = dir.path().join("ran");
         app.start_capture(&format!("touch {}", ran.display()), "x", "x");
         land(&mut app);
-        assert!(offering(&app), "spyc offers to run without jars");
+        assert!(matches!(app.state.mode, Mode::Normal), "spyc asks nothing");
         eventually("the capture says why", || {
             shown(&mut app).contains("installation")
         });
@@ -637,14 +636,11 @@ fn an_upgrade_in_place_ends_a_task_outside_a_jar_not_one_whose_jar_starts() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let task = |app: &mut App| {
-            app.start_capture("exec cat", "cat", "cat");
-            app.background_capture();
-        };
-        task(&mut app);
+        app.start_capture("exec cat", "cat", "cat");
+        app.background_capture();
         assert_eq!(app.ends_in_place(), None);
-        app.runtime.jarless.chosen = true;
-        task(&mut app);
+        app.capture_outside_a_jar();
+        app.background_capture();
         let said = |what: Option<crate::app::detach::Unjarred>| what.map(|u| u.said("", ""));
         assert_eq!(
             said(app.unjarred()).as_deref(),

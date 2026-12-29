@@ -340,8 +340,7 @@ fn the_wait_has_an_end_and_spyc_stays() {
 #[test]
 fn a_tab_outside_a_jar_is_refused_without_a_wait() {
     with_a_starting_tab(|app, dir| {
-        app.state.active_project_mut().config.pane.jars = false;
-        assert!(app.open_pane_tab_in("cat", dir));
+        app.open_tab_outside_a_jar("cat", dir);
         app.detach();
         let (said, row) = (flash(app), notice(app));
         open(dir, "a");

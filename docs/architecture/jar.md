@@ -609,10 +609,9 @@ quit that waits for the start.
   Linux, what `signal-hook` refuses (`SIGILL`, `SIGFPE`, `SIGSEGV`,
   which a fault still meets at their defaults) and the C library's own
   signals (32 and 33 under glibc, 32 to 34 under musl); `SIGKILL` and
-  `SIGSTOP` can't be ignored. A tab without a jar keeps a gap (#1612
-  removes it): spyc's own PTY start resets `SIGHUP`, `SIGINT`, `SIGQUIT`,
+  `SIGSTOP` can't be ignored. An overlay's program keeps a gap: spyc's own PTY start resets `SIGHUP`, `SIGINT`, `SIGQUIT`,
   `SIGTERM`, `SIGCHLD` and `SIGALRM` and empties the mask, so `nohup`
-  isn't its case, but every jarless program runs with `SIGTTOU` ignored,
+  isn't its case, but every such program runs with `SIGTTOU` ignored,
   which spyc ignores itself, as in 2.4.0, and with any other signal spyc
   inherited ignored outside those six. The jar itself works in
   `/`, keeping its starter's directory for the program alone, so a volume

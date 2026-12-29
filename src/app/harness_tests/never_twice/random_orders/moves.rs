@@ -75,6 +75,12 @@ pub(super) enum Move {
     Lapse,
     /// spyc is killed, and `spyc -r` takes its session.
     SpycKilled,
+    /// Another session's file names the tabs too, unopened, as a restore of part
+    /// of the session keeps those whose jars didn't answer.
+    Copied,
+    /// spyc is killed, and `spyc -r` takes that other session; the one it had is
+    /// the other from then on.
+    CopyRestored,
     JarKilled,
     /// The program is killed.
     Killed,
@@ -83,7 +89,7 @@ pub(super) enum Move {
 use Move::*;
 
 /// Each move and how often it is drawn beside the others.
-pub(super) const ALL: [(Move, u64); 37] = [
+pub(super) const ALL: [(Move, u64); 39] = [
     (Open, 6),
     (OpenStubborn, 5),
     (OpenClaude, 4),
@@ -119,6 +125,8 @@ pub(super) const ALL: [(Move, u64); 37] = [
     (Release, 6),
     (Lapse, 5),
     (SpycKilled, 5),
+    (Copied, 4),
+    (CopyRestored, 12),
     (JarKilled, 3),
     (Killed, 3),
 ];

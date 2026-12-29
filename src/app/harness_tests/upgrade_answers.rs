@@ -66,13 +66,11 @@ fn refused_in_place(what: &str, open: impl FnOnce(&mut App, &std::path::Path)) {
 #[test]
 fn an_upgrade_in_place_is_refused_for_what_runs_outside_a_jar() {
     refused_in_place("the tab sh", |app, dir| {
-        assert!(app.open_pane_tab_in("sh", dir));
+        app.open_tab_outside_a_jar("sh", dir);
     });
-    refused_in_place("the capture ! cat", |app, _| {
-        app.start_capture("exec cat", "cat", "cat");
-    });
+    refused_in_place("the capture ! cat", |app, _| app.capture_outside_a_jar());
     refused_in_place("task 1", |app, _| {
-        app.start_capture("exec cat", "cat", "cat");
+        app.capture_outside_a_jar();
         app.background_capture();
     });
 }

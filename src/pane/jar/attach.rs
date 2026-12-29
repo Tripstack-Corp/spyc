@@ -219,7 +219,7 @@ pub fn run(
     // Here for once this terminal has detached: spyc's screen is over it at once,
     // and the session's spyc says it there.
     if let Some(line) = &elsewhere {
-        eprintln!("spyc: {line}");
+        crate::stderr_capture::say(format_args!("spyc: {line}"));
     }
     name_this_terminal(&chosen.socket, elsewhere, cwd_file);
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
@@ -236,7 +236,7 @@ pub fn run(
         let died = super::session::token_of(&chosen.socket).as_deref() == Some(token.as_slice());
         super::session::forget_this_token(&chosen.socket, &token);
         if let Some(said) = session_over(&chosen.name, died) {
-            eprintln!("spyc: {said}");
+            crate::stderr_capture::say(format_args!("spyc: {said}"));
         }
     }
     attached.map_err(|e| way_on::or_lost(&chosen.name, e))
@@ -377,7 +377,9 @@ fn name_this_terminal(socket: &Path, line: Option<String>, cwd_file: Option<Path
         cwd_file: Some(cwd_file.unwrap_or_default()),
     };
     if let Err(e) = super::session::name_terminal(socket, &said) {
-        eprintln!("spyc: the session isn't told all of what terminal this is: {e:#}");
+        crate::stderr_capture::say(format_args!(
+            "spyc: the session isn't told all of what terminal this is: {e:#}"
+        ));
     }
 }
 
@@ -391,7 +393,9 @@ fn follow_this_agent(address: &str) {
     };
     let link = ssh_agent::session_link(&dir, address);
     if let Err(e) = agent.and_then(|a| ssh_agent::point(&link, &a)) {
-        eprintln!("spyc: the session's tabs keep the SSH agent they have: {e:#}");
+        crate::stderr_capture::say(format_args!(
+            "spyc: the session's tabs keep the SSH agent they have: {e:#}"
+        ));
     }
 }
 
@@ -536,7 +540,9 @@ fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<
         }
         // A refusal is said, and the terminal attaches to the session as it is.
         Err(e) => {
-            eprintln!("spyc: {name} isn't upgrading: {e:#}; attaching as it is");
+            crate::stderr_capture::say(format_args!(
+                "spyc: {name} isn't upgrading: {e:#}; attaching as it is"
+            ));
             Ok(())
         }
     }

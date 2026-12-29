@@ -195,10 +195,10 @@ pub(super) fn take_over(session: &Running) -> anyhow::Result<()> {
     let Some((pid, started)) = attached_now(session)? else {
         return Ok(());
     };
-    eprintln!(
+    crate::stderr_capture::say(format_args!(
         "spyc: {} is attached elsewhere (pid {pid}); taking it over",
         session.name
-    );
+    ));
     signal_client(session, pid, started, Signal::TERM)?;
     let until = Instant::now() + TAKEOVER_WAIT;
     let mut kill_at = Some(Instant::now() + TERM_GRACE);
@@ -208,10 +208,10 @@ pub(super) fn take_over(session: &Running) -> anyhow::Result<()> {
             Ok(Some(still)) if still == pid => {
                 if kill_at.is_some_and(|at| Instant::now() >= at) {
                     kill_at = None;
-                    eprintln!(
+                    crate::stderr_capture::say(format_args!(
                         "spyc: the client attached to {} (pid {pid}) didn't end on SIGTERM; ending it",
                         session.name
-                    );
+                    ));
                     signal_client(session, pid, started, Signal::KILL)?;
                 }
             }

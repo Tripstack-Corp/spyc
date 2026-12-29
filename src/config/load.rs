@@ -280,6 +280,21 @@ impl Config {
         Ok(cfg)
     }
 
+    /// Whether this config's files are told that `jars = false` does nothing.
+    pub fn tells_of_jars(&self) -> bool {
+        (self.warnings.iter()).any(|w| w == super::JARS_OFF_DOES_NOTHING)
+    }
+
+    /// What to say of this config's files, if anything, but not of `jars` when
+    /// that has been said (`told`): every project reads the same line.
+    pub fn problems(&self, told: bool) -> Option<String> {
+        let says = |w: &&String| !(told && *w == super::JARS_OFF_DOES_NOTHING);
+        let said: Vec<_> = (self.warnings.iter().filter(says))
+            .map(String::as_str)
+            .collect();
+        (!said.is_empty()).then(|| format!("config: {}", said.join("; ")))
+    }
+
     /// Load from an explicit list of candidate paths, all **trusted**. Later
     /// paths override earlier ones for settings; keymap bindings and ignore
     /// masks are **appended** in order so both files can contribute. Test-only
@@ -546,19 +561,8 @@ impl Config {
         {
             self.pane.agent_hud = Some(mode);
         }
-        if trust == Trust::Trusted
-            && let Some(b) = file.jars
-        {
-            self.pane.jars = b;
-            // Once, however many of your files say it, and not once a later
-            // one turns jars back on.
-            let said = |w: &String| w == crate::pane::jar::JARLESS_DEPRECATED;
-            if !b && !self.warnings.iter().any(said) {
-                self.warnings
-                    .push(crate::pane::jar::JARLESS_DEPRECATED.into());
-            } else if b {
-                self.warnings.retain(|w| !said(w));
-            }
+        if trust == Trust::Trusted && file.jars == Some(false) && !self.tells_of_jars() {
+            self.warnings.push(super::JARS_OFF_DOES_NOTHING.into());
         }
     }
 

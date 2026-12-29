@@ -5,7 +5,7 @@
 //! was drawn answers it. One whose end was seen closes with no question.
 
 use super::projects_close::leader_from_pane;
-use super::projects_open::with_three_outside_jars as with_three;
+use super::projects_open::with_three;
 use super::*;
 use crate::pane::tabs::AsGiven;
 
@@ -30,7 +30,7 @@ fn until_marked(app: &mut App, mark: &str) {
 /// pid, once the tab reads `[exited ?]`.
 fn unseen_tab(app: &mut App, dir: &std::path::Path) -> u32 {
     crate::shell::with_test_shell(crate::test_programs::LETS_GO_SHELL, || {
-        app.open_pane_tab(&crate::test_programs::drops_its_terminal(dir, false));
+        app.open_tab_outside_a_jar(&crate::test_programs::drops_its_terminal(dir, false), dir);
     });
     let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
     tabs.active_info_mut().relabel("vite");
@@ -252,7 +252,7 @@ fn a_quit_names_a_program_that_may_still_run_beside_one_that_does() {
     with_three(|t| {
         let app = &mut t.app;
         unseen_tab(app, &t.x_home);
-        assert!(app.open_pane_tab_in("sh", &t.x_home));
+        app.open_tab_outside_a_jar("sh", &t.x_home);
         let told = super::file_work::told_unfinished(app).to_string();
         for what in ["'vite' may still run, and this ends it", "the tab sh is"] {
             assert!(told.contains(what), "no {what:?}: {told}");

@@ -84,8 +84,7 @@ impl World {
             d = dir.display(),
             jar = built_jar().display(),
         );
-        let mut app = jar_app(dir, script(dir, "checked-jar", &body), HOLD);
-        app.runtime.jarless.chosen = seed.is_multiple_of(3);
+        let app = jar_app(dir, script(dir, "checked-jar", &body), HOLD);
         Self {
             app,
             dir: dir.to_path_buf(),
@@ -134,8 +133,7 @@ impl World {
         }
     }
 
-    /// A pass of the loop. A tab started again without a jar has another id,
-    /// and is the same start to whoever typed.
+    /// A pass of the loop. A tab started again has another id, and is the same start to whoever typed.
     fn pass(&mut self) {
         self.now += Duration::from_millis(400);
         let before = self.ids();

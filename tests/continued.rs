@@ -339,7 +339,7 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     tabs[0] = tab("sleep 5; ");
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [{}]\n", tabs.join(", ")),
+        format!("[pane]\ntabs = [{}]\n", tabs.join(", ")),
     )
     .unwrap();
     let runtime = tempfile::Builder::new()

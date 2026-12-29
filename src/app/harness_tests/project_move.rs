@@ -83,8 +83,7 @@ fn a_project_named_by_no_open_one_isnt_detached() {
 #[test]
 fn a_detach_is_refused_while_a_tab_of_the_project_runs_outside_a_jar() {
     with_two(|app, [x, _], homes, state| {
-        app.state.active_project_mut().config.pane.jars = false;
-        agent_tab_in(app, x, &homes[0], "claude");
+        app.open_tab_outside_a_jar("cat", &homes[0]);
         app.detach_project("xproj");
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("outside a jar"), "{flash}");
@@ -488,9 +487,8 @@ fn attaching_this_sessions_own_projects_is_refused() {
 /// `spyc/release` with a tab outside a jar: refused, nothing saved, spyc on.
 #[test]
 fn a_session_with_a_tab_outside_a_jar_isnt_released() {
-    with_two(|app, [x, _], homes, state| {
-        app.state.active_project_mut().config.pane.jars = false;
-        agent_tab_in(app, x, &homes[0], "claude");
+    with_two(|app, _, homes, state| {
+        app.open_tab_outside_a_jar("cat", &homes[0]);
         let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
         assert!(
             matches!(&answer, crate::mcp_cmd::McpResponse::Error { message } if message.contains("outside a jar")),
@@ -671,9 +669,8 @@ fn a_taken_session_opens_beside_this_one_and_its_file_goes() {
 /// tab; nothing is saved and the tab stays.
 #[test]
 fn a_tab_outside_a_jar_or_past_the_last_isnt_detached() {
-    with_two(|app, [x, _], homes, state| {
-        app.state.active_project_mut().config.pane.jars = false;
-        agent_tab_in(app, x, &homes[0], "claude");
+    with_two(|app, _, homes, state| {
+        app.open_tab_outside_a_jar("cat", &homes[0]);
         app.detach_tab("");
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("outside a jar"), "{flash}");

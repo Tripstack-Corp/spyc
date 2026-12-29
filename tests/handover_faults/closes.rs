@@ -34,24 +34,13 @@ impl Drop for Stopped {
 /// The only tab, running `runs`, is closed and spyc quit, the close's answer
 /// and the quit in one write: once spyc has gone its program has too, and then
 /// its jar and what the program started.
-fn quits_right_after_a_close(runs: Runs, jars: bool) {
+fn quits_right_after_a_close(runs: Runs) {
     let _turn = Turn::take();
     let world = World::new();
-    let mut a = with_tabs(&world, runs, jars, 1);
+    let mut a = with_tabs(&world, runs, 1);
     let tab: Family = families(&world)[0];
     let jar = (world.jars().first()).map(|s| answered_pid(s, "pid"));
-    if jars {
-        a.type_keys(b"\x01xy:q\r");
-    } else {
-        // A tab that reads as exited takes no answer typed ahead of its question.
-        a.type_keys(b"\x01x");
-        eventually(
-            "spyc asks whether to close the tab",
-            || squeezed(&a.text()).contains("itsprogrammaystillrun"),
-            || a.tail(),
-        );
-        a.type_keys(b"y:q\r");
-    }
+    a.type_keys(b"\x01xy:q\r");
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
     assert!(
         !alive(i32::try_from(tab.0).unwrap()),
@@ -69,19 +58,12 @@ fn quits_right_after_a_close(runs: Runs, jars: bool) {
 
 #[test]
 fn a_quit_right_after_a_close_ends_the_closed_tabs_program() {
-    quits_right_after_a_close(Runs::Loud, true);
+    quits_right_after_a_close(Runs::Loud);
 }
 
 #[test]
 fn a_quit_right_after_a_close_ends_a_jarred_program_that_let_go_of_its_terminal() {
-    quits_right_after_a_close(Runs::LetsGo, true);
-}
-
-/// Its tab reads as exited. It has two seconds to end on the hangup, as in a
-/// jar.
-#[test]
-fn a_quit_right_after_a_close_ends_a_program_that_let_go_of_its_terminal() {
-    quits_right_after_a_close(Runs::LetsGo, false);
+    quits_right_after_a_close(Runs::LetsGo);
 }
 
 /// A plain spyc whose two tabs answer pokes and ignore the ask to end, run
@@ -111,7 +93,7 @@ pub fn deaf_home(world: &World, count: usize) -> PathBuf {
     let tab = answers.replacen("sh -c '", "sh -c 'trap \"\" TERM HUP; ", 1);
     assert_ne!(tab, answers, "premise: the program is a `sh -c`");
     let home = world.home("ha", 0);
-    let config = format!("[pane]\njars = true\ntabs = {:?}\n", vec![tab; count]);
+    let config = format!("[pane]\ntabs = {:?}\n", vec![tab; count]);
     std::fs::write(home.join(".spycrc.toml"), config).unwrap();
     home
 }
