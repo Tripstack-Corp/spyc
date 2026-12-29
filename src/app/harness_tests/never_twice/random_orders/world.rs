@@ -12,6 +12,7 @@ use crate::pane::jar::session::OwnJar;
 use crate::pane::pty_host::PtyHost;
 use crate::pane::tabs::{PendingResumeSend, TabEntry};
 use crate::patience::Patience;
+use crate::state::sessions::SavedProgramState;
 use crate::test_programs::{jar_held_by, notes_its_starts_and_lines};
 use rustix::process::{Pid, Signal, kill_process};
 use std::sync::Arc;
@@ -780,7 +781,7 @@ impl World {
     }
 
     /// spyc is killed, and `spyc -r` takes what its last save has: a tab whose
-    /// program has ended starts again.
+    /// program has ended starts again, but a command that no quit ended.
     pub fn killed_and_restored(&mut self) {
         let id = self.app().state.session_id;
         self.same = Some(roll(self.app()));
@@ -866,6 +867,21 @@ impl World {
                 if slot.runs().is_none() {
                     slot.may = slot.starts().len() + 1;
                     slot.over = None;
+                    // A command is left ended that no quit told to end (#2788).
+                    // One that runs and has yet to note its start is taken back.
+                    let ran = tab.program_state == SavedProgramState::Running;
+                    let runs = tab.jar_program.is_some_and(crate::pane::jar::runs);
+                    if ran && !runs && slot.kind != Kind::Claude {
+                        slot.may = slot.starts().len();
+                        slot.over = Some(slot.may);
+                    }
+                }
+                // So is one that had ended, its save naming what ran.
+                let ended = tab.program_state == SavedProgramState::Ended;
+                let had_ended = ended && tab.says_it_ran();
+                if had_ended && slot.runs().is_none() && slot.kind != Kind::Claude {
+                    slot.may = slot.starts().len();
+                    slot.over = Some(slot.may);
                 }
             }
             let fx = next.restore_session(&saved);

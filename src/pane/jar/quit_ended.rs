@@ -5,8 +5,10 @@
 //! owner, its program ended by the quit's signal. Taken back, its tab would
 //! stand at `[exited signal 15]` where its agent should resume; the tab is
 //! started again instead, as one whose jar has gone is. Only a session's
-//! restore asks (`Spec::after_quit`): a live tab's jar and one no spyc owned
-//! show how their program ended, whatever signal ended it (#2131).
+//! restore asks (`Spec::after_quit`), and only of a program its save says was
+//! told to end, as a quit's save does (#2788): any other signal is the
+//! system's or a `kill`'s. A live tab's jar and one no spyc owned show how
+//! their program ended, whatever signal ended it (#2131).
 //!
 //! Version 1 has no word for a jar told to end, so the exit decides, as the
 //! jar gives it over the owner connection the take-back just made. A clock
@@ -47,18 +49,24 @@ const REAP_WAIT: Duration = Duration::from_secs(5);
 /// pid is `program`, ended by a quit's signal, as the jar says. The jar is
 /// told that its exit was read, so it goes.
 pub(super) fn ended_by_quit(client: &mut Client, program: u32) -> anyhow::Result<bool> {
+    let quit = exit_of(client, program)?.is_some_and(|exit| is_a_quits(&exit));
+    if quit {
+        client.send(&Msg::AckExit)?;
+    }
+    Ok(quit)
+}
+
+/// How the program of the jar `client` just became the owner of, whose pid is
+/// `program`, ended, as the jar says; `None` while it runs.
+pub(super) fn exit_of(client: &mut Client, program: u32) -> anyhow::Result<Option<String>> {
     let until = Instant::now() + REAP_WAIT;
     loop {
         let said = Described::over(client, ADOPT_WAIT)?;
         if let Some(exit) = said.field("exit") {
-            let quit = is_a_quits(exit);
-            if quit {
-                client.send(&Msg::AckExit)?;
-            }
-            return Ok(quit);
+            return Ok(Some(exit.to_string()));
         }
         if !has_ended(&said, program) || Instant::now() >= until {
-            return Ok(false);
+            return Ok(None);
         }
         std::thread::sleep(LET_GO_POLL);
     }
@@ -271,6 +279,22 @@ mod tests {
         (place, socket, lock)
     }
 
+    /// The program of a tab as a quit's save names it: told to end, and ended.
+    fn told_and_ended() -> Earlier {
+        let mut program = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .process_group(0)
+            .fork_spawn()
+            .expect("spawn cat");
+        let named = crate::pane::jar::process_of(program.id()).expect("premise: it runs");
+        assert!(program.wait().is_ok(), "its input closed, it ends");
+        Earlier::Ran {
+            program: named,
+            told: true,
+            jarred: true,
+        }
+    }
+
     /// A restore's take-back of a jar whose program a signal ended, up to
     /// its exit being read: the tab's stand-in and the take-back, its jar's
     /// lock held until what's returned with them is dropped.
@@ -286,7 +310,7 @@ mod tests {
         let (tab, watch) = crate::pane::jar::starting_watched("", Some(&socket), (24, 80));
         let spec = crate::pane::jar::spec_for(Some(place), "jqe", None)
             .unwrap()
-            .after_a_quit(Some(Earlier::Ended))
+            .after_a_quit(Some(told_and_ended()))
             .watched(Some(watch));
         let back = std::thread::spawn(move || {
             crate::pane::jar::take::back(&spec, &socket, (24, 80))
@@ -344,7 +368,7 @@ mod tests {
     }
 
     /// While the jar goes, the tab says a signal ended its program. It never
-    /// says a quit did: a program killed after a crash is started again too.
+    /// says a quit did: another's kill can have come before the quit's.
     #[test]
     fn a_tab_whose_jar_ends_says_a_signal_ended_its_program() {
         use std::io::Read as _;
@@ -401,9 +425,9 @@ mod tests {
     /// stays refused, where that one's goes on.
     #[test]
     fn a_jar_gone_with_no_word_isnt_one_a_quit_ended() {
-        let quit = starts_after("jqq", Earlier::Ended, |s| jar(s, 0, &["signal 15"]));
+        let quit = starts_after("jqq", told_and_ended(), |s| jar(s, 0, &["signal 15"]));
         assert!(quit.unwrap(), "premise: after a quit's end the tab starts");
-        let gone = starts_after("jqg", Earlier::Ended, |s| {
+        let gone = starts_after("jqg", told_and_ended(), |s| {
             let listener = UnixListener::bind(s).unwrap();
             std::thread::spawn(move || drop(listener.accept().unwrap()))
         });
@@ -428,7 +452,7 @@ mod tests {
             .expect("spawn cat");
         let saved = Earlier::Ran {
             program: crate::pane::jar::process_of(program.id()).unwrap(),
-            told: false,
+            told: true,
             jarred: true,
         };
         let start = starts_after("jqr", saved, |s| jar(s, 0, &["signal 15"]));

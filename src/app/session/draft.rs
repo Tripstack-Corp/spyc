@@ -14,9 +14,10 @@ use std::path::{Path, PathBuf};
 use crate::agent::AgentProfile;
 use crate::agent::claude_home::Lookup;
 use crate::pane::TabInfo;
+use crate::pane::jar::remote::FarTab;
 use crate::pane::tabs::{AsGiven, TabEntry};
 use crate::state::Picks;
-use crate::state::sessions::{AgentKind, Manifest, SavedProject, SavedTab};
+use crate::state::sessions::{AgentKind, Manifest, SavedProgramState, SavedProject, SavedTab};
 
 /// Conversations already saved for an earlier tab, by the codex home they live
 /// under (see `App::draft_project`).
@@ -274,6 +275,19 @@ pub(super) fn draft_tab(
     } else {
         profile.command_without_resume(&t.info.command)
     };
+    let ended = t.pane.host.saw_program_end();
+    let (program_state, remote) = match &t.info.far {
+        Some(far) if ended => {
+            let (state, remote) = far.saved_ended();
+            (state, Some(remote))
+        }
+        far => (t.pane.program_state(), far.as_ref().map(FarTab::saved)),
+    };
+    // `ended` is also what a tab is saved whose start ran nothing: that one
+    // names nothing that ran (`SavedTab::says_it_ran`, #2788).
+    let ran = ended
+        || program_state != SavedProgramState::Ended
+        || t.pane.host.forget.took_back_in_vain();
     let tab = SavedTab {
         command: saved_command,
         // Strip any `[exited N]` suffix — that's
@@ -298,13 +312,14 @@ pub(super) fn draft_tab(
         jar_socket: listed_jar(t).map(Path::to_path_buf),
         live: None,
         jar_process: (t.pane.host.jar_facts().process)
-            .or_else(|| t.pane.host.forget.left_to_end()?.jar),
-        jar_program: t.pane.saved_program(),
-        program_state: t.pane.program_state(),
+            .or_else(|| t.pane.host.forget.left_to_end()?.jar)
+            .filter(|_| ran),
+        jar_program: t.pane.saved_program().filter(|_| ran),
+        program_state,
         // SPYC-TRAP(remote-never-local): whatever its pane shows.
         copy_of: crate::app::remote_tabs::saved_copy_of(&t.info),
         built_by_spyc: t.info.built_by_spyc,
-        remote: (t.info.far.as_ref()).map(crate::pane::jar::remote::FarTab::saved),
+        remote,
         vim: None,
     };
     (tab, reads)

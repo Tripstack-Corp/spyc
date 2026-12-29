@@ -7,7 +7,8 @@ use super::detach_window::{
     LOOKED, Stopped, crashed_plain, hold, judged_row, listed, ownerless, signal, spyc_r_row_in,
 };
 use super::kept_for_later::{another_spyc, answer, looks_landed};
-use super::two_restores::spyc_r_held;
+use super::saved_since::tabs_saved_by;
+use super::two_restores::{spyc_r_held, start_held};
 use super::*;
 
 fn answers_with_no_owner(jar: &Path) {
@@ -156,7 +157,8 @@ fn a_discard_ends_no_jar_a_pick_is_about_to_take() {
 /// D picks the session, C's `Y` discards its jars, and one or both are killed,
 /// each so many ms after the pick, the first tab's jar silent meanwhile in some.
 /// Whatever that ended, a last `-r` spyc has the session whole: each tab's
-/// program runs once, in a jar it owns.
+/// program runs on in a jar it owns or the tab is left ended, none started
+/// again, and `:start-held` starts those, once.
 #[test]
 fn a_session_picked_discarded_and_its_spycs_killed_comes_back_whole() {
     let _turn = Turn::take();
@@ -200,18 +202,39 @@ fn a_session_picked_discarded_and_its_spycs_killed_comes_back_whole() {
             answered_owner(jar) == Some(e.pid())
                 && pid_of(jar, "program_pid").is_some_and(|p| live().contains(&p))
         };
+        let run_its = |n| live().len() == n && world.jars().iter().filter(|j| its(j)).count() == n;
+        let said = || {
+            format!(
+                "silent {silent}, Y at {yes}, D killed at {kill_d}, C at {kill_c:?}: {:?} run, \
+                 of {:?}; {}",
+                live(),
+                world.starts(),
+                e.tail()
+            )
+        };
+        let mut ended = 0;
+        eventually(
+            "the last spyc has each tab, its program in a jar of its own or ended",
+            || {
+                let tabs = tabs_saved_by(&world, &e);
+                let are = |state: &str| {
+                    let is = |t: &&serde_json::Value| t["program_state"] == state;
+                    tabs.iter().filter(is).count()
+                };
+                ended = are("ended");
+                tabs.len() == TABS && ended + are("running") == TABS && run_its(TABS - ended)
+            },
+            said,
+        );
+        assert_eq!(world.starts().len(), TABS, "started again: {}", said());
+        if ended > 0 {
+            start_held(&world, &e, ended);
+        }
         eventually(
             "the last spyc has each tab's program once, in a jar of its own",
-            || live().len() == TABS && world.jars().iter().filter(|j| its(j)).count() == TABS,
-            || {
-                format!(
-                    "silent {silent}, Y at {yes}, D killed at {kill_d}, C at {kill_c:?}: {:?} run, \
-                     of {:?}; {}",
-                    live(),
-                    world.starts(),
-                    e.tail()
-                )
-            },
+            || run_its(TABS),
+            said,
         );
+        assert_eq!(world.starts().len(), TABS + ended, "{}", said());
     }
 }

@@ -1,6 +1,7 @@
 //! `:start-held`, and its row in a held tab's menu (#2018): start every tab a
 //! restore left unstarted (`TabInfo::held`) in the project in view, as `^a R`
-//! starts one: a copy's, and one held for the prompt its command may give.
+//! starts one: a copy's, one held for the prompt its command may give, and one
+//! whose command had ended (#2788).
 //!
 //! It asks once, naming each command, since each may do again what the
 //! original did or still does, or send its prompt again; nothing here can
@@ -13,8 +14,10 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::super::pane_tabs::lacks_its_codex_home;
-use super::super::{App, Effect, Mode, Prompt, PromptKind};
-use crate::pane::TabInfo;
+use super::super::{App, Effect, Mode, Prompt, PromptKind, TabEntry};
+
+/// What a tab left ended may do once started, as its row says it.
+const ENDED: &str = "may do again what it did";
 
 /// A held tab the question names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +28,8 @@ pub struct HeldTab {
     command: String,
     /// Whether a copy of a session held it.
     copied: bool,
+    /// Whether its program had ended, and nothing else held it.
+    ended: bool,
     /// Its row in the question, cleaned for the screen.
     pub row: String,
 }
@@ -39,6 +44,21 @@ fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
+/// Why it asks before it starts `tabs`.
+fn why_ask(tabs: &[HeldTab]) -> &'static str {
+    let ended = |tab: &HeldTab| tab.ended;
+    if tabs.iter().any(|tab| tab.copied) {
+        "This is a copy of a session, and each may do again what its original did, \
+         or still does."
+    } else if tabs.iter().all(ended) {
+        "Each has ended, and may do again what it did."
+    } else if tabs.iter().any(ended) {
+        "Each may do again what it did, or send again a prompt that was sent already."
+    } else {
+        "Each may send again a prompt that was sent already."
+    }
+}
+
 impl App {
     /// Ask whether to start the held tabs of the project in view, or say that
     /// there are none to start.
@@ -50,12 +70,7 @@ impl App {
                 .flash_info(format!("start-held: no held tab to start here{left}"));
             return Vec::new();
         }
-        let why = if tabs.iter().any(|tab| tab.copied) {
-            "This is a copy of a session, and each may do again what its original did, \
-             or still does."
-        } else {
-            "Each may send again a prompt that was sent already."
-        };
+        let why = why_ask(&tabs);
         let question = format!("Start {}? {why}", counted(tabs.len(), "held tab"));
         let project = self.state.active;
         let question = Prompt::simple(PromptKind::StartHeld { project, tabs }, question);
@@ -134,7 +149,7 @@ impl App {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         (tabs.into_iter().flat_map(|t| t.tabs().iter().enumerate()))
             .filter(|(idx, _)| !self.may_run_without_spyc(*idx))
-            .filter_map(|(idx, entry)| held_tab(idx, &entry.info))
+            .filter_map(|(idx, entry)| held_tab(idx, entry))
             .collect()
     }
 
@@ -151,15 +166,25 @@ impl App {
     }
 }
 
-/// The tab at `idx`, `info`, as the question names it, when a restore held it.
-fn held_tab(idx: usize, info: &TabInfo) -> Option<HeldTab> {
-    if !info.held() {
+/// The tab at `idx`, `entry`, as the question names it, when a restore held it or
+/// left it ended.
+fn held_tab(idx: usize, entry: &TabEntry) -> Option<HeldTab> {
+    let info = &entry.info;
+    let ended = !info.held() && entry.came_back_ended();
+    if !info.held() && !ended {
         return None;
     }
     let far = info.far.as_ref().map(|far| far.host.as_str());
     let sends = crate::agent::behind_a_shell::command_gives_a_prompt(&info.command);
     let doubt = info.copy_of.as_deref().map_or_else(
-        || "sends any prompt again".to_owned(),
+        || {
+            (if ended {
+                ENDED
+            } else {
+                "sends any prompt again"
+            })
+            .to_owned()
+        },
         |by| may_do_again(far.unwrap_or(by), sends),
     );
     let command = crate::shell::assignments::without_values(&info.command);
@@ -167,6 +192,7 @@ fn held_tab(idx: usize, info: &TabInfo) -> Option<HeldTab> {
         id: info.id.clone(),
         command: info.command.clone(),
         copied: info.copy_of.is_some(),
+        ended,
         row: format!(
             "tab {}: {}   ({})",
             idx + 1,

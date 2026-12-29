@@ -282,7 +282,7 @@ fn a_tab_being_taken_back_ends_before_it_is_asked_for(back: TakenBack, gone: boo
 }
 
 /// The next spyc has the session by a `handover`, or else restores it after a
-/// crash, which starts what has ended.
+/// crash: neither runs a command again that has ended.
 fn ended_as_it_was_taken_back(back: TakenBack, gone: bool, handover: bool) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -331,9 +331,8 @@ fn ended_as_it_was_taken_back(back: TakenBack, gone: bool, handover: bool) {
         let all = starts(dir.path());
         let _started = Ends(all.clone());
         drop(go);
-        let copies = if handover { 1 } else { 2 };
-        assert_eq!(all.len(), copies, "saved {state:?}, its starts");
-        assert_eq!(tabs(&mut app).active().is_closed(), handover);
+        assert_eq!(all.len(), 1, "saved {state:?}, its starts");
+        assert!(tabs(&mut app).active().is_closed());
     });
 }
 
@@ -353,9 +352,10 @@ fn a_second_handover_starts_no_tab_the_first_is_still_taking_back() {
     a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::HandedOver, true);
 }
 
-/// A crash as the tab was taken back is no handover: `spyc -r` starts it.
+/// A crash as the tab was taken back told nothing to end: `spyc -r` leaves its
+/// command ended (#2788).
 #[test]
-fn a_crash_as_a_tab_is_taken_back_has_it_started_again_once() {
+fn a_crash_as_a_tab_is_taken_back_leaves_its_command_ended() {
     ended_as_it_was_taken_back(TakenBack::Lapsed, true, false);
 }
 

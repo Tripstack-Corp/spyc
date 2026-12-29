@@ -86,6 +86,19 @@ impl PtyHost {
         self.jar_facts.keep_looking_for(program);
     }
 
+    /// This stand-in's tab ran `program`, in the jar `process`, and they have
+    /// ended: the next save names them, so says that something ran (#2788).
+    pub const fn had_run(
+        &mut self,
+        process: Option<crate::pane::jar::JarProcess>,
+        program: Option<crate::pane::jar::JarProcess>,
+    ) {
+        self.jar_facts.process = process;
+        if let Some(program) = program {
+            self.keep_looking_for(program);
+        }
+    }
+
     /// This stand-in's restart never saw `program` end: the tab names what of
     /// it still runs, and starts by nothing it says (#2025).
     pub const fn left_unended(&mut self, program: crate::pane::jar::JarProcess) {
@@ -305,6 +318,11 @@ impl PtyHost {
     /// Whether the program was taken back from its jar rather than started.
     pub const fn adopted(&self) -> bool {
         self.adopted
+    }
+
+    /// Whether its program had ended when this spyc took its jar back.
+    pub const fn ended_away(&self) -> bool {
+        self.ended_away
     }
 
     /// Whether its jar was given more input than a terminal surely holds,

@@ -57,6 +57,7 @@ use super::{
     ADOPT_WAIT, Adoption, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose, connect,
     offsets, snapshots, tokens,
 };
+use crate::pane::earlier::Earlier;
 
 /// How often a wait for a jar to let a connection of this spyc's go asks it.
 pub(super) const LET_GO_POLL: Duration = Duration::from_millis(100);
@@ -522,8 +523,8 @@ enum Try {
 
 /// One ask of the jar at `socket` to be taken for `spec`'s tab; `known`, the
 /// jar as a process, is read from the owner connection's peer if not known
-/// yet. Only a session's restore (`after_quit`) finds its program ended by a
-/// quit.
+/// yet. Only a session's restore (`after_quit`) of a program told to end finds
+/// it ended by a quit.
 fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<JarProcess>) -> Try {
     let place = &spec.place;
     // A socket file gone a moment (its jar binds it again) is a silence; a
@@ -559,7 +560,7 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
             .and_then(super::process_of);
     }
     if let Msg::Welcome { child_pid, .. } = welcome
-        && spec.after_quit.is_some()
+        && spec.after_quit.is_some_and(Earlier::told)
     {
         match super::quit_ended::ended_by_quit(&mut client, child_pid) {
             Ok(true) => return Try::EndedByQuit,
@@ -567,11 +568,25 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
             Err(e) => return silent_or_met(&e),
         }
     }
+    let ended_away = match (&welcome, spec.only_back) {
+        (Msg::Welcome { child_pid, .. }, true) => {
+            match super::quit_ended::exit_of(&mut client, *child_pid) {
+                Ok(exit) => exit.is_some(),
+                Err(e) => return silent_or_met(&e),
+            }
+        }
+        _ => false,
+    };
     let size = match (&welcome, &spec.watch) {
         (Msg::Welcome { rows, cols, .. }, Some(watch)) => watch.taken_back_at((*rows, *cols), size),
         _ => size,
     };
-    match take(client, welcome, place, socket, size, spec.replay_from, None) {
+    let known_of_it = KnownOfIt {
+        replay_from: spec.replay_from,
+        far: None,
+        ended_away,
+    };
+    match take(client, welcome, place, socket, size, known_of_it) {
         Ok(mut jarred) => {
             jarred.tokens = Some(place.tokens.clone());
             marked.runs(jarred.program);
@@ -781,6 +796,17 @@ pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
     }
 }
 
+/// What a take-back knows of the jar it takes.
+#[derive(Default)]
+pub(super) struct KnownOfIt<'a> {
+    /// Where the host of a lapsed capture or task had read to.
+    pub(super) replay_from: Option<u64>,
+    /// The host of a jar on another one.
+    pub(super) far: Option<&'a str>,
+    /// Its program had ended before this spyc had it, and is said to have.
+    pub(super) ended_away: bool,
+}
+
 /// A jar that welcomed this spyc as its owner, taken: its snapshot chosen
 /// and its replay asked for, or, for a lapsed capture or task, its replay
 /// asked for from `replay_from`, where its host had read to. `far` names the
@@ -791,8 +817,11 @@ pub(super) fn take(
     place: &Place,
     socket: &Path,
     (rows, cols): (u16, u16),
-    replay_from: Option<u64>,
-    far: Option<&str>,
+    KnownOfIt {
+        replay_from,
+        far,
+        ended_away,
+    }: KnownOfIt<'_>,
 ) -> anyhow::Result<Jarred> {
     let Msg::Welcome {
         child_pid,
@@ -840,6 +869,7 @@ pub(super) fn take(
         offsets,
         gate: ReplayGate::until(head),
         far: far.map(str::to_owned),
+        ended_away,
     };
     let jarred = connect(client, resume, socket, (rows, cols), place.repaint_hold)?;
     if (had_rows, had_cols) != (rows, cols) {
@@ -863,6 +893,7 @@ pub(super) fn take(
             suspended: Some(suspended),
             kitty_wake,
             size: (rows, cols),
+            ended_away,
         }),
         ..jarred
     })

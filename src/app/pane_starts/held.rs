@@ -38,8 +38,7 @@ impl App {
             return None;
         }
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let process = entry.pane.host.jar_facts().process;
-        let socket = entry.pane.jar_socket()?;
+        let (socket, process) = last_jar(&entry.pane)?;
         (jar::held(Some(socket), process).is_some() || entry.pane.host.own_link().is_some())
             .then(|| (socket.to_path_buf(), process))
     }
@@ -137,7 +136,7 @@ impl App {
             .as_ref()?
             .tabs()
             .iter()
-            .find(|entry| entry.pane.jar_socket() == Some(socket))
+            .find(|entry| last_jar(&entry.pane).is_some_and(|(at, _)| at == socket))
             .map(|entry| entry.pane.host.jar_facts())
     }
 
@@ -436,6 +435,14 @@ impl App {
             .filter(|at| Some(*at) == socket)
             .is_some_and(|s| !jar::token_known(self.runtime.jar_place.as_ref(), s))
     }
+}
+
+/// The jar `pane`'s tab names: its own, or the one its last start left as it
+/// failed, told to end and perhaps not gone yet, with its program (#2788).
+fn last_jar(pane: &Pane) -> Option<(&Path, Option<jar::JarProcess>)> {
+    let own = pane.jar_socket();
+    own.map(|at| (at, pane.host.jar_facts().process))
+        .or_else(|| pane.host.forget.left_jar())
 }
 
 /// `pane`, a tab left detached with no program named, in place of
