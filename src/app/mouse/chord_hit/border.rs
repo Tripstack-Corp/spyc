@@ -4,9 +4,8 @@
 //!
 //! What gives way, in order: `? all keys`; the agent's name, cut to no fewer
 //! than [`AGENT_LEAST`] columns; the key and the name; then the end of the
-//! file's name. The count stays, as it says that there are more agents. What is
-//! claimed inside a directory isn't said if the directory's name has to be cut
-//! for it.
+//! entry's name, and all of it where not a column is left. The word and the
+//! count stay: they say that there is a claim, and that there are more agents.
 
 use super::head::{HeadLine, HeadPart, HeadRow, INSIDE, Part, cut_end, forms};
 use crate::ui::display_width;
@@ -40,7 +39,7 @@ pub fn lay_out(
 }
 
 /// [`lay_out`] with who claimed the entry, `all_keys` being the title after its
-/// name; `None` where nobody did or a directory's has no room.
+/// name; `None` where nobody did.
 fn claimed(
     name: &str,
     all_keys: &str,
@@ -58,8 +57,7 @@ fn claimed(
     else {
         return None;
     };
-    let is_inside = *heading == INSIDE;
-    let word = if is_inside {
+    let word = if *heading == INSIDE {
         "claimed inside"
     } else {
         "claimed"
@@ -75,10 +73,11 @@ fn claimed(
     let key = key.map_or_else(String::new, |key| format!("{key} "));
     let before = format!(" {name} · {word}: ");
     let around = display_width(&before) - 1 + display_width(&key) + count_w;
-    let agent_room = room.saturating_sub(around);
+    let agent_room = room.checked_sub(around);
     let agent_w = display_width(agent);
     let mut after = String::new();
-    let mut parts = if agent_w.min(AGENT_LEAST) <= agent_room {
+    let agent_room = agent_room.filter(|room| agent_w.min(AGENT_LEAST) <= *room);
+    let mut parts = if let Some(agent_room) = agent_room {
         if around + agent_w + display_width(all_keys) <= room {
             all_keys.clone_into(&mut after);
         }
@@ -89,11 +88,12 @@ fn claimed(
         ]
     } else {
         let left = room.saturating_sub(display_width(&format!(" · {word}")) + count_w);
-        if left == 0 || (is_inside && display_width(name) > left) {
-            return None;
-        }
+        let before = match left {
+            0 => " ".to_owned(),
+            _ => format!(" {} · ", cut_end(name, left)),
+        };
         vec![
-            part(None, Part::Plain, format!(" {} · ", cut_end(name, left))),
+            part(None, Part::Plain, before),
             part(Some(*entry), Part::Plain, word.to_owned()),
         ]
     };
