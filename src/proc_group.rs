@@ -43,6 +43,8 @@ pub use exact::{Exact, same as exact_same};
 pub use left_running::left_running;
 #[cfg(test)]
 pub mod exact_tests;
+#[cfg(test)]
+mod look_again_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod unseen_tests;
 #[cfg(test)]
@@ -517,6 +519,11 @@ thread_local! {
     /// boot time a read on it sees: Linux's boot time is the wall clock less
     /// the time since boot, so a step moves it by as much (#1697).
     pub static CLOCK_STEP: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    /// What happens as the next looks on this thread for what a program left
+    /// have listed its processes and not yet read them, a step for each look
+    /// (#2659).
+    pub static AS_LISTED: std::cell::RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
     /// A process as a test shows it to this thread: its pid, which a signal
     /// still reaches, and its `/proc/<pid>/stat`. It stands for one the
     /// kernel is reaping, a moment no test can hold.
@@ -859,9 +866,12 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     } else {
         boot_time()
     };
-    let mut left: Vec<u32> = group_pids(pid)
-        .into_iter()
+    let listed: Vec<u32> = (group_pids(pid).into_iter())
         .chain(session_pids(pid))
+        .collect();
+    #[cfg(test)]
+    as_listed();
+    let mut left: Vec<u32> = (listed.into_iter())
         .filter(|p| *p != std::process::id())
         .filter(|p| left_by_exactly(boot, started, exact, read_of(*p)))
         .collect();
@@ -875,6 +885,15 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     Left {
         pids: left,
         tied: judged == Some(Saved::Ours),
+    }
+}
+
+/// The next step of [`AS_LISTED`], if a test left one.
+#[cfg(test)]
+fn as_listed() {
+    let step = AS_LISTED.with_borrow_mut(std::collections::VecDeque::pop_front);
+    if let Some(step) = step {
+        step();
     }
 }
 
