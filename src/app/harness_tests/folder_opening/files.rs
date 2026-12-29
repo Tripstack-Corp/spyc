@@ -9,7 +9,7 @@ use crate::ui::pager::{Mount, PagerView};
 
 type Open = fn(&mut Loop);
 
-fn z(on: &Loop) -> PathBuf {
+pub(super) fn z(on: &Loop) -> PathBuf {
     on.here.join("z.txt")
 }
 
@@ -18,7 +18,7 @@ fn enter(on: &mut Loop) {
     on.keys("\n");
 }
 
-fn split(on: &mut Loop) {
+pub(super) fn split(on: &mut Loop) {
     on.on(&z(on));
     on.ctrl('s');
     on.keys("|");
@@ -79,14 +79,14 @@ fn until_read(on: &mut Loop, slow: &ReadWatch) {
 }
 
 /// Go on until nothing is being opened.
-fn land_file(on: &mut Loop) {
+pub(super) fn land_file(on: &mut Loop) {
     crate::patience::until("the file to land", Duration::from_millis(1), || {
         on.pass();
         !on.app.state.a_folder_is_opening()
     });
 }
 
-fn pager(on: &Loop) -> Option<&PagerView> {
+pub(super) fn pager(on: &Loop) -> Option<&PagerView> {
     on.app.view.project().pager.as_ref()
 }
 

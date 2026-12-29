@@ -1,0 +1,176 @@
+//! Two files on their way at once, a table's `m` and the split's, and what is
+//! left where one ends (#2837).
+
+use super::files::{land_file, pager, split, z};
+use super::jumps::open_b;
+use super::*;
+
+/// `name`, a table of one record, open in the pager.
+fn table(on: &mut Loop, name: &str) -> PathBuf {
+    let csv = on.here.join(name);
+    std::fs::write(&csv, "id,name\n1,Ann\n2,Bob\n").unwrap();
+    on.app.state.refresh_listing();
+    on.on(&csv);
+    on.keys("\n");
+    land_file(on);
+    assert!(is_table(on), "premise: a table");
+    csv
+}
+
+fn is_table(on: &Loop) -> bool {
+    pager(on).expect("a pager").table.is_some()
+}
+
+fn said_in_the_pager(on: &Loop) -> &str {
+    pager(on).expect("a pager").flash.as_deref().unwrap_or("")
+}
+
+/// Have the table say that its file is slow to be read.
+fn have_it_said(on: &mut Loop) {
+    let later = std::time::Instant::now() + Duration::from_secs(1);
+    assert!(on.app.settle_folder_notice(later, &mut on.ctx));
+    assert!(said_in_the_pager(on).starts_with("reading (Esc gives up)"));
+}
+
+/// `m` in a table that was closed meanwhile is nothing to the next one.
+#[test]
+fn a_table_closed_as_it_turns_leaves_the_next_one_its_keys() {
+    with_loop(|on| {
+        let a = table(on, "a.csv");
+        let slow = ReadWatch::holding(&a);
+        on.keys("m");
+        slow.until_held();
+        on.keys("q");
+        table(on, "b.csv");
+        on.keys("m");
+        crate::patience::until("the other table's text", Duration::from_millis(5), || {
+            on.pass();
+            !is_table(on)
+        });
+        on.press(KeyCode::Esc);
+        assert!(pager(on).is_none(), "`Esc` closes it");
+        slow.let_go();
+        on.land();
+    });
+}
+
+/// The notice comes back after a key, as `Esc` still gives the file up.
+#[test]
+fn a_table_says_that_it_waits_after_a_key_too() {
+    with_loop(|on| {
+        let slow = ReadWatch::holding(&table(on, "a.csv"));
+        on.keys("m");
+        slow.until_held();
+        have_it_said(on);
+        on.keys("j");
+        assert!(said_in_the_pager(on).starts_with("reading (Esc gives up)"));
+        on.press(KeyCode::Esc);
+        assert!(said_in_the_pager(on).starts_with("gave up opening"));
+        on.keys("j");
+        assert_eq!(said_in_the_pager(on), "");
+        slow.let_go();
+        on.land();
+    });
+}
+
+/// Why a table couldn't turn is said in it, where the notice was.
+#[test]
+fn a_table_whose_file_goes_as_it_turns_says_so() {
+    with_loop(|on| {
+        let csv = table(on, "a.csv");
+        let slow = ReadWatch::holding(&csv);
+        on.keys("m");
+        slow.until_held();
+        have_it_said(on);
+        std::fs::remove_file(&csv).unwrap();
+        slow.let_go();
+        on.land();
+        assert!(is_table(on));
+        let said = said_in_the_pager(on);
+        assert!(
+            said.contains("a.csv") && !said.starts_with("reading"),
+            "{said}"
+        );
+    });
+}
+
+/// `m` in a table leaves the split its file, which was asked for before.
+#[test]
+fn a_table_that_turns_leaves_the_split_its_file() {
+    with_loop(|on| {
+        let slow = ReadWatch::holding(&z(on));
+        split(on);
+        slow.until_held();
+        table(on, "a.csv");
+        on.keys("m");
+        crate::patience::until("the text", Duration::from_millis(5), || {
+            on.pass();
+            !is_table(on)
+        });
+        slow.let_go();
+        on.land();
+        let preview = on.app.view.project().right_pager.as_ref();
+        assert_eq!(preview.expect("the split's file").title, "z.txt");
+    });
+}
+
+/// A `b` that didn't open over a restored split whose file never came leaves no
+/// blank column.
+#[test]
+fn a_blank_split_ends_with_the_b_opened_over_it() {
+    with_loop(|on| {
+        let slow = ReadWatch::holding(&z(on));
+        split(on);
+        slow.let_go();
+        on.land();
+        drop(slow);
+        let shape = on.app.state.active_project().vsplit.expect("a split");
+        on.app.view.project_mut().right_pager = None;
+        let file = z(on);
+        let slow = ReadWatch::holding(&file);
+        on.app.restore_preview(&file, shape);
+        slow.until_held();
+        let sub = on.sub.clone();
+        let folder = ReadWatch::holding(&sub);
+        open_b(on, &sub);
+        folder.until_held();
+        slow.let_go();
+        crate::patience::until("the split's file", Duration::from_millis(5), || {
+            on.pass();
+            on.app.view.project().beside.is_none()
+        });
+        on.press(KeyCode::Esc);
+        folder.let_go();
+        on.land();
+        assert!(on.app.view.project().right_pager.is_none(), "premise");
+        assert!(on.app.state.active_project().vsplit.is_none());
+    });
+}
+
+/// What was typed as an image came was for the image: `q` doesn't quit spyc.
+#[test]
+fn keys_typed_as_an_image_comes_are_not_the_lists() {
+    with_loop(|on| {
+        let png = super::super::project_landings::write_png(&on.here);
+        on.app.state.refresh_listing();
+        let slow = ReadWatch::holding(&png);
+        on.on(&png);
+        let at = on.app.state.cur().cursor.index;
+        assert!(at > 0, "premise: a row above it");
+        on.keys("\n");
+        slow.until_held();
+        on.keys("k");
+        slow.let_go();
+        crate::patience::until("the look", Duration::from_millis(1), || {
+            on.app
+                .runtime
+                .file_results
+                .any(|(_, outcome)| !outcome.changes_nothing())
+        });
+        let (_, effects) = on.app.apply_file_outcomes();
+        assert!(matches!(&effects[..], [Effect::OpenImage(_)]));
+        on.settle();
+        assert_eq!(on.app.state.cur().cursor.index, at, "`k` moved the list");
+        assert!(on.app.state.folders.typed_ahead.is_none());
+    });
+}
