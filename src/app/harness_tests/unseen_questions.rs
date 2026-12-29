@@ -255,11 +255,16 @@ fn the_offer_to_wire_an_agent_waits_until_no_question_stands() {
             typed(&mut app, KeyCode::Char('n'));
             assert_eq!(question(&app), None);
 
-            tick(&mut app, &mut ctx);
+            let mut patience = crate::patience::Patience::new("the offer, read on a worker");
+            while question(&app).is_none() {
+                patience.tick(|| format!("{:?}", app.flash_text()));
+                tick(&mut app, &mut ctx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             let offer = question(&app);
             assert!(
                 offer.as_ref().is_some_and(|q| q.contains("live status")),
-                "the offer never came: {offer:?}"
+                "another question came: {offer:?}"
             );
             typed(&mut app, KeyCode::Char('n'));
             assert_eq!(question(&app), offer, "answered before it was drawn");

@@ -303,11 +303,12 @@ impl App {
             Change::Started(running) => {
                 forget_agent(info);
                 info.running = Some(running);
-                info.status_hooks_at_spawn = super::wiring::hooks_present(running.kind);
+                // Until the look below lands.
+                info.status_hooks_at_spawn = false;
                 let id = info.id.clone();
                 self.state.codex_recovery.remove(&id);
                 // As a launched agent tab does: ask once for the agent.
-                self.offer_wiring(running.kind);
+                self.wiring_of_found(id, running);
                 true
             }
         }
