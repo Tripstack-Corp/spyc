@@ -311,7 +311,8 @@ impl App {
         config_paths_of(open.map(|p| (p.start_dir.clone(), p.label())))
     }
 
-    /// The parent dirs of [`Self::candidate_config_paths`], each once: what
+    /// The boards' folder, where another spyc's posts land, and
+    /// the parent dirs of [`Self::candidate_config_paths`], each once: what
     /// the watch worker watches, since an editor that replaces a file on save
     /// removes the inode a file watch would follow. One that doesn't exist yet
     /// is watched once it does: the worker retries it on every resend.
@@ -326,6 +327,14 @@ impl App {
                 out.push(parent.to_path_buf());
             }
         }
+        out.extend(
+            self.runtime
+                .pickers
+                .boards
+                .files
+                .folder()
+                .map(Path::to_path_buf),
+        );
         out
     }
 

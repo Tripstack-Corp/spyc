@@ -130,6 +130,8 @@ pub enum PromptKind {
     /// destination are different. Holds the entries there were as it asked:
     /// one buried since is kept.
     GraveyardPurgeAllConfirm(Vec<crate::state::graveyard::Entry>),
+    /// Confirm taking every post off this board, `:board clear`.
+    BoardClearConfirm(crate::agent::board_posts::Whose),
     SetEnv,
     /// `!` — capture command output with ANSI colours, show in in-app pager.
     ShellCmdCaptured,

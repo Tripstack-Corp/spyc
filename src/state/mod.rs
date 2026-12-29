@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 pub mod agy_transcript;
+pub mod boards;
 pub mod claude_transcript;
 pub mod codex_history;
 pub mod codex_images;

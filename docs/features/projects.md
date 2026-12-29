@@ -214,9 +214,31 @@ board. For what came since, press `u` again.
 - In a narrow window the row cuts a long post, or leaves it out. `u` shows it whole.
 - A tab in which spyc knows of no agent is on the board once something in it has posted.
   Its row says `posted`.
-- spyc keeps the latest 200 posts of each tab, in memory only. They stay when you restart
-  the tab with `^a R`. They go when the tab closes or becomes a task, when you quit or
-  detach (`^d`), at `:upgrade`, and when the tab's project moves to another spyc.
+- An agent's posts stay with it when you restart its tab with `^a R`, detach (`^d`),
+  upgrade spyc with `:upgrade` or quit and come back with `spyc -r`.
+
+### The project's board
+
+All that the agents of a project post is on one board, which spyc keeps on disk. If two
+spycs have the project open, they share it.
+
+- **`:board`** shows the whole board of the project you are in, the latest post first: its
+  number, when it came, who wrote it and what it says. What came from closed tabs and from
+  another spyc is there too.
+- **`:board clear`** takes every post off it, for good. It asks first, and only `y` does it.
+
+A post goes thirty days after it was written. When a board grows past 4 MB, its oldest
+posts go. The posts aren't encrypted, and a backup of your home directory holds them too
+([SECURITY.md](../../SECURITY.md#the-state-directory)).
+
+- The board belongs to the project folder's path. If you move or rename the folder, the
+  project starts with an empty board at its new place.
+- A project with no folder of its own has its board in memory only, until you quit. spyc
+  tells the agent so with each post.
+- If spyc can't write a post to the disk, it isn't posted, and the agent is told why.
+- If spyc can't read the board's file, `:board` says why. A file that other users could
+  write isn't read: spyc moves it aside, beside the board's own, and says so. Its posts are
+  in it still, and `:board clear` doesn't take them out.
 
 ### Mark an agent seen, or put it off
 

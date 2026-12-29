@@ -592,10 +592,14 @@ tab's, is refused. A post is a claim, so it is drawn after `says:`, or `asks:`
 for a question, as any text can end like one. It is cleaned as a
 notification's text is, and nothing acts on it: no dot, notification,
 permission or order on the board. `AppState::board_posts`
-(`src/agent/board_posts.rs`) keeps 200 for each tab by its id and takes 10 a
-minute, a window that slides. `^a R` gives the tab another id and its posts go
-along. None is saved: they go with the tab, and at `:q`, `^d` and `:upgrade`. A
-post asks for no frame of its own. The board in view draws it as it settles
+(`src/agent/board_posts.rs`) takes 10 a minute from a tab, a window that
+slides, and holds what this spyc has read of each project's board. The board is
+a file in the state directory that every spyc on the project shares
+(`src/state/boards.rs`). A thread of its own writes it, and the agent is
+answered once its post is in the file, so what was answered is there after
+`:upgrade`, a crash and `spyc -r`. `^a R` gives the tab another id and its posts
+go along. The event log says that a post came, its number and its length, never
+a word of it. A post asks for no frame of its own. The board in view draws it as it settles
 before the loop's next wait, once for all that came, and with the board closed
 nothing is drawn.
 

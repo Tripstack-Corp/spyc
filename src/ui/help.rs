@@ -291,6 +291,10 @@ const SECTIONS: &[Section] = &[
                 "the session's event log: every message the status line showed, with its time",
             ),
             (
+                ":board  :board clear",
+                "all that agents posted on this project's board, newest first; clear takes it off the disk, once you say y",
+            ),
+            (
                 ":hints",
                 "the menu hints that have faded; :hints reset brings them back, :hints off|on hides and shows every key hint for this run",
             ),

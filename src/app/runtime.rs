@@ -623,9 +623,8 @@ impl TabAgent {
 /// What two pickers have learnt off the loop.
 #[derive(Default)]
 pub(super) struct Pickers {
-    /// The branch and worktree of each agent on the board in view, landed with
-    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
-    pub(super) agents: super::agent_board::places::Places,
+    /// What the agent board looks up off the loop, and the boards on disk.
+    pub(super) boards: super::agent_board::Boards,
     /// What the remote hosts' picker knows (`Space h`).
     pub(super) hosts: super::remote_hosts::Known,
 }

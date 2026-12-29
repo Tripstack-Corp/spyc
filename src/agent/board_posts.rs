@@ -1,19 +1,22 @@
-//! What agents post on the user's agent board with `post_to_board` (#817): one
+//! What agents post on their project's board with `post_to_board` (#817): one
 //! line each, what it is doing, a result or a question.
 //!
-//! Pure: how a line is checked and cleaned, how many are kept, how often a tab
-//! may post, and in what order they are read. They are kept by their tab's id,
-//! in memory only, and go as the tab does. A post is what an agent claims. It
-//! is only ever shown, as the agent's own words, and nothing in spyc acts on
-//! one.
+//! Pure: how a line is checked and cleaned, how often a tab may post, whose
+//! board a post is on and in what order posts are read. The boards here are
+//! what this spyc has read of them; `crate::state::boards` keeps them on disk.
+//! A post is what an agent claims. It is only ever shown, as the agent's own
+//! words, and nothing in spyc acts on one.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+use crate::project_id::ProjectId;
 
 /// The longest line an agent may post, in characters as it wrote them.
 pub const TEXT_CHARS: usize = 300;
-/// The posts kept for one tab: past it the oldest go.
-pub const KEPT: usize = 200;
+/// The posts kept of a board that has no file: past it the oldest go.
+pub const KEPT_IN_MEMORY: usize = 2_000;
 /// The posts one tab may make in any [`MINUTE`].
 pub const A_MINUTE: usize = 10;
 const MINUTE: Duration = Duration::from_secs(60);
@@ -44,14 +47,44 @@ impl Kind {
     }
 }
 
+/// Whose board it is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Whose {
+    /// The project's at this path, kept in a file.
+    Home(PathBuf),
+    /// A project's that has no home, or with no state directory to keep it in:
+    /// in memory only.
+    Project(ProjectId),
+}
+
 /// One post.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Post {
+    /// `#38`: counts up on its board and is never given twice.
+    pub number: u64,
+    /// When it was written, in seconds since 1970.
+    pub at: i64,
     pub kind: Kind,
     /// Cleaned by [`line`].
     pub text: String,
-    /// The clock when it came, as it is shown.
-    pub at: String,
+    /// The id of its writer's tab.
+    pub tab: String,
+    /// Its writer's name and place as it wrote, `codex` and `web:3`.
+    pub agent: String,
+    pub place: String,
+    /// The branch its writer was on, empty where spyc hadn't looked.
+    pub branch: String,
+}
+
+/// What a line of a board's file says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    Post(Post),
+    /// The tab `was` goes on under the id `tab`.
+    Renamed {
+        was: String,
+        tab: String,
+    },
 }
 
 /// `raw` as a post keeps it: its ends trimmed, and cleaned as a notification's
@@ -78,68 +111,146 @@ pub fn line(raw: &str) -> Result<String, String> {
     Ok(spyc_jar::clean::shown(text, usize::MAX))
 }
 
-/// One tab's posts.
+/// One board, as this spyc has read it.
 #[derive(Debug, Default)]
-struct Tab {
-    /// Oldest first.
-    posts: VecDeque<Post>,
-    /// When each post of the last [`MINUTE`] came, oldest first.
-    lately: VecDeque<Instant>,
+struct Board {
+    /// By number, so the latest is last. Where two spycs gave one number twice,
+    /// each such post has a place of its own.
+    posts: BTreeMap<(u64, usize), Post>,
+    /// The place in `posts` of each tab's latest.
+    newest: HashMap<String, (u64, usize)>,
 }
 
-/// Every tab's posts, by its id.
+impl Board {
+    fn add(&mut self, post: Post) {
+        let newest = self.newest.entry(post.tab.clone()).or_default();
+        let mut place = (post.number, 0);
+        while self.posts.get(&place).is_some_and(|there| *there != post) {
+            place.1 += 1;
+        }
+        *newest = place.max(*newest);
+        self.posts.insert(place, post);
+    }
+
+    fn renamed(&mut self, was: &str, tab: &str) {
+        let Some(newest) = self.newest.remove(was) else {
+            return;
+        };
+        for post in self.posts.values_mut().filter(|post| post.tab == was) {
+            tab.clone_into(&mut post.tab);
+        }
+        let own = self.newest.entry(tab.to_owned()).or_default();
+        *own = newest.max(*own);
+    }
+}
+
+/// Every board this spyc has read, and how often each tab has posted lately.
 #[derive(Debug, Default)]
 pub struct Posts {
-    tabs: HashMap<String, Tab>,
+    boards: HashMap<Whose, Board>,
+    /// When each post of the last [`MINUTE`] came, by its tab's id, oldest
+    /// first.
+    lately: HashMap<String, VecDeque<Instant>>,
+    /// The id a tab goes on under, by the one it had: a post on its way to the
+    /// file as its tab was restarted lands under the old one.
+    renamed: HashMap<String, String>,
 }
 
 impl Posts {
-    /// Keep `post`, made by the agent in `tab` at `now`. `Err` is how many
+    /// Count a post that the agent in `tab` makes at `now`. `Err` is how many
     /// seconds the tab has to wait before it may post again.
-    pub fn add(&mut self, tab: &str, post: Post, now: Instant) -> Result<(), u64> {
-        let tab = self.tabs.entry(tab.to_owned()).or_default();
+    pub fn may_post(&mut self, tab: &str, now: Instant) -> Result<(), u64> {
+        let lately = self.lately.entry(tab.to_owned()).or_default();
         let age = |at: &Instant| now.saturating_duration_since(*at);
-        while tab.lately.front().is_some_and(|at| age(at) >= MINUTE) {
-            tab.lately.pop_front();
+        while lately.front().is_some_and(|at| age(at) >= MINUTE) {
+            lately.pop_front();
         }
-        if tab.lately.len() >= A_MINUTE
-            && let Some(oldest) = tab.lately.front()
+        if lately.len() >= A_MINUTE
+            && let Some(oldest) = lately.front()
         {
             let left = MINUTE.saturating_sub(age(oldest));
             return Err(left.as_millis().div_ceil(1_000) as u64);
         }
-        tab.lately.push_back(now);
-        if tab.posts.len() >= KEPT {
-            tab.posts.pop_front();
-        }
-        tab.posts.push_back(post);
+        lately.push_back(now);
         Ok(())
+    }
+
+    /// `whose` board says this, and nothing else.
+    pub fn replace(&mut self, whose: &Whose, said: Vec<Said>) {
+        self.boards.insert(whose.clone(), Board::default());
+        self.add(whose, said);
+    }
+
+    /// `whose` board says this too.
+    pub fn add(&mut self, whose: &Whose, said: Vec<Said>) {
+        let board = self.boards.entry(whose.clone()).or_default();
+        for said in said {
+            match said {
+                Said::Post(mut post) => {
+                    while let Some(tab) = self.renamed.get(&post.tab) {
+                        post.tab.clone_from(tab);
+                    }
+                    board.add(post);
+                }
+                Said::Renamed { was, tab } => board.renamed(&was, &tab),
+            }
+        }
+        while matches!(whose, Whose::Project(_)) && board.posts.len() > KEPT_IN_MEMORY {
+            board.posts.pop_first();
+        }
     }
 
     /// The latest post of the agent in `tab`.
     pub fn newest(&self, tab: &str) -> Option<&Post> {
-        self.tabs.get(tab)?.posts.back()
+        let posts = self.boards.values();
+        let own = posts.filter_map(|board| board.posts.get(board.newest.get(tab)?));
+        own.max_by_key(|post| (post.at, post.number))
     }
 
-    /// Every post kept for `tab`, the latest first.
-    pub fn newest_first(&self, tab: &str) -> impl Iterator<Item = &Post> {
-        let posts = self.tabs.get(tab).into_iter();
-        posts.flat_map(|tab| tab.posts.iter().rev())
+    /// Every post of the agent in `tab`, the latest first.
+    pub fn newest_first(&self, tab: &str) -> Vec<&Post> {
+        let boards = self.boards.values();
+        let boards = boards.filter(|board| board.newest.contains_key(tab));
+        let posts = boards.flat_map(|board| board.posts.values());
+        let mut own: Vec<&Post> = posts.filter(|post| post.tab == tab).collect();
+        own.sort_by_key(|post| std::cmp::Reverse((post.at, post.number)));
+        own
     }
 
-    /// Forget the posts of every tab but those `open`.
-    pub fn keep_only(&mut self, open: &HashSet<String>) {
-        self.tabs.retain(|tab, _| open.contains(tab));
+    /// Every post on `whose` board, the latest first.
+    pub fn on(&self, whose: &Whose) -> impl Iterator<Item = &Post> {
+        let board = self.boards.get(whose).into_iter();
+        board.flat_map(|board| board.posts.values().rev())
+    }
+
+    /// Forget how often each tab but those `open` has posted, and each board
+    /// but those of a project `here` and those with a post of an `open` tab's.
+    pub fn keep_only(&mut self, open: &HashSet<String>, here: &HashSet<Whose>) {
+        self.lately.retain(|tab, _| open.contains(tab));
+        self.renamed.retain(|_, tab| open.contains(tab));
+        self.boards.retain(|whose, board| {
+            here.contains(whose) || board.newest.keys().any(|tab| open.contains(tab))
+        });
     }
 
     /// The tab `from` goes on under the id `to`, as one restarted in its place
-    /// does.
-    pub fn renamed(&mut self, from: &str, to: &str) {
-        if from != to
-            && let Some(tab) = self.tabs.remove(from)
-        {
-            self.tabs.insert(to.to_owned(), tab);
+    /// does. Returns the boards it has posted on.
+    pub fn renamed(&mut self, from: &str, to: &str) -> Vec<Whose> {
+        if from == to {
+            return Vec::new();
         }
+        if let Some(lately) = self.lately.remove(from) {
+            self.lately.insert(to.to_owned(), lately);
+            self.renamed.insert(from.to_owned(), to.to_owned());
+        }
+        let mut on = Vec::new();
+        for (whose, board) in &mut self.boards {
+            if board.newest.contains_key(from) {
+                board.renamed(from, to);
+                on.push(whose.clone());
+            }
+        }
+        on
     }
 }
 
@@ -152,45 +263,80 @@ mod tests {
         crate::pane::TabInfo::new("claude", "/tmp").spawn_at
     }
 
-    fn post(text: &str) -> Post {
-        Post {
-            kind: Kind::Progress,
-            text: text.to_owned(),
-            at: String::new(),
-        }
+    /// Post `number` of the agent in `tab`, its text the number.
+    fn post(number: u64, tab: &str) -> Said {
+        Said::Post(Post {
+            number,
+            text: number.to_string(),
+            tab: tab.to_owned(),
+            ..Post::default()
+        })
     }
 
-    fn texts(posts: &Posts, tab: &str) -> Vec<String> {
-        posts.newest_first(tab).map(|p| p.text.clone()).collect()
+    fn numbers(posts: &Posts, tab: &str) -> Vec<u64> {
+        posts.newest_first(tab).iter().map(|p| p.number).collect()
+    }
+
+    fn home(name: &str) -> Whose {
+        Whose::Home(PathBuf::from(name))
+    }
+
+    fn set<T: Clone + Eq + std::hash::Hash>(of: &[T]) -> HashSet<T> {
+        of.iter().cloned().collect()
     }
 
     #[test]
     fn the_latest_post_is_read_first() {
-        let (mut posts, now) = (Posts::default(), start());
-        for text in ["one", "two", "three"] {
-            posts.add("a", post(text), now).unwrap();
-        }
-        posts.add("b", post("other"), now).unwrap();
-        assert_eq!(texts(&posts, "a"), ["three", "two", "one"]);
-        assert_eq!(posts.newest("a"), Some(&post("three")));
-        assert_eq!(texts(&posts, "b"), ["other"], "each tab has its own");
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        // As another spyc's posts are read: not in their order.
+        posts.add(&web, vec![post(1, "a"), post(4, "b"), post(3, "a")]);
+        posts.add(&web, vec![post(2, "a")]);
+        assert_eq!(numbers(&posts, "a"), [3, 2, 1]);
+        assert_eq!(posts.newest("a").map(|p| p.number), Some(3));
+        assert_eq!(numbers(&posts, "b"), [4], "each tab has its own");
         assert_eq!(posts.newest("c"), None);
+        let all: Vec<u64> = posts.on(&web).map(|p| p.number).collect();
+        assert_eq!(all, [4, 3, 2, 1]);
+        assert_eq!(posts.on(&home("/api")).count(), 0, "another's board");
     }
 
-    /// Past the bound the oldest go, and the bound is each tab's own.
+    /// Two spycs may give one number twice where the disk has no locks: neither
+    /// post hides the other.
     #[test]
-    fn two_hundred_posts_are_kept_for_a_tab() {
-        let (mut posts, start) = (Posts::default(), start());
-        for n in 0..205u64 {
-            let at = start + Duration::from_secs(n * 10);
-            posts.add("a", post(&n.to_string()), at).unwrap();
+    fn two_posts_of_one_number_are_both_there() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        posts.add(&web, vec![post(1, "a"), post(1, "b"), post(2, "a")]);
+        // One read a second time is the same post.
+        posts.add(&web, vec![post(1, "b")]);
+        let all: Vec<u64> = posts.on(&web).map(|p| p.number).collect();
+        assert_eq!(all, [2, 1, 1]);
+        assert_eq!(numbers(&posts, "a"), [2, 1]);
+        assert_eq!(numbers(&posts, "b"), [1]);
+        assert_eq!(posts.newest("b").map(|p| p.tab.as_str()), Some("b"));
+    }
+
+    /// A board with no file to trim keeps no more than its bound, and one with
+    /// a file is as long as the file.
+    #[test]
+    fn a_board_in_memory_has_a_bound() {
+        let mut posts = Posts::default();
+        let (none, web) = (Whose::Project(ProjectId::new()), home("/web"));
+        for whose in [&none, &web] {
+            posts.add(whose, (1..=2_005).map(|n| post(n, "a")).collect());
         }
-        posts.add("b", post("b"), start).unwrap();
-        let kept = texts(&posts, "a");
-        assert_eq!(kept.len(), 200);
-        assert_eq!(kept.first().map(String::as_str), Some("204"));
-        assert_eq!(kept.last().map(String::as_str), Some("5"));
-        assert_eq!(texts(&posts, "b").len(), 1);
+        let last = |whose| posts.on(whose).last().map(|p| p.number);
+        assert_eq!((posts.on(&none).count(), last(&none)), (2_000, Some(6)));
+        assert_eq!((posts.on(&web).count(), last(&web)), (2_005, Some(1)));
+    }
+
+    /// A board read again whole says what the file does, and no more.
+    #[test]
+    fn a_board_read_whole_replaces_what_was_there() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        posts.add(&web, vec![post(1, "a"), post(2, "b")]);
+        posts.replace(&web, vec![post(2, "b")]);
+        assert_eq!(posts.newest("a"), None);
+        assert_eq!(numbers(&posts, "b"), [2]);
     }
 
     /// Ten posts in any minute, not in each minute of the clock. A refusal
@@ -201,38 +347,60 @@ mod tests {
         let (mut posts, start) = (Posts::default(), start());
         let at = |ms| start + Duration::from_millis(ms);
         for n in 0..10 {
-            posts.add("a", post("x"), at(n * 1_000)).unwrap();
+            posts.may_post("a", at(n * 1_000)).unwrap();
         }
-        assert_eq!(posts.add("a", post("x"), at(9_000)), Err(51));
-        assert_eq!(posts.add("a", post("x"), at(9_500)), Err(51), "rounded up");
-        assert_eq!(posts.add("a", post("x"), at(59_999)), Err(1));
-        assert_eq!(texts(&posts, "a").len(), 10, "a refused one was kept");
-        assert_eq!(posts.add("b", post("x"), at(9_000)), Ok(()), "another tab");
-        assert_eq!(posts.add("a", post("x"), at(60_000)), Ok(()));
+        assert_eq!(posts.may_post("a", at(9_000)), Err(51));
+        assert_eq!(posts.may_post("a", at(9_500)), Err(51), "rounded up");
+        assert_eq!(posts.may_post("a", at(59_999)), Err(1));
+        assert_eq!(posts.may_post("b", at(9_000)), Ok(()), "another tab");
+        assert_eq!(posts.may_post("a", at(60_000)), Ok(()));
         assert_eq!(
-            posts.add("a", post("x"), at(60_000)),
+            posts.may_post("a", at(60_000)),
             Err(1),
             "the second is next to go"
         );
     }
 
     #[test]
-    fn posts_go_with_their_tab_and_follow_its_id() {
-        let (mut posts, now) = (Posts::default(), start());
+    fn posts_follow_their_tabs_id_and_so_does_its_limit() {
+        let (mut posts, now, web) = (Posts::default(), start(), home("/web"));
         for _ in 0..10 {
-            posts.add("a", post("a"), now).unwrap();
+            posts.may_post("a", now).unwrap();
         }
-        posts.add("b", post("b"), now).unwrap();
-        posts.renamed("a", "a2");
-        assert_eq!(texts(&posts, "a"), [""; 0]);
-        assert_eq!(texts(&posts, "a2").len(), 10);
-        assert_eq!(posts.add("a2", post("a"), now), Err(60), "and its limit");
-        posts.renamed("b", "b");
-        posts.renamed("nobody", "b");
-        assert_eq!(texts(&posts, "b"), ["b"]);
-        posts.keep_only(&HashSet::from(["b".to_owned()]));
-        assert_eq!(texts(&posts, "a2"), [""; 0]);
-        assert_eq!(texts(&posts, "b"), ["b"]);
+        posts.add(&web, vec![post(1, "a"), post(2, "b")]);
+        assert_eq!(posts.renamed("a", "a2"), std::slice::from_ref(&web));
+        assert_eq!(numbers(&posts, "a"), [0; 0]);
+        assert_eq!(numbers(&posts, "a2"), [1]);
+        assert_eq!(posts.may_post("a2", now), Err(60), "and its limit");
+        // One on its way to the file as the tab got its new id.
+        posts.add(&web, vec![post(3, "a")]);
+        assert_eq!(numbers(&posts, "a2"), [3, 1]);
+        assert_eq!(posts.renamed("b", "b"), [], "the same id");
+        assert_eq!(posts.renamed("nobody", "b"), []);
+        assert_eq!(numbers(&posts, "b"), [2]);
+        // What the file says of another spyc's tab.
+        let was = Said::Renamed {
+            was: "b".to_owned(),
+            tab: "b2".to_owned(),
+        };
+        posts.add(&web, vec![was]);
+        assert_eq!(numbers(&posts, "b2"), [2]);
+        assert_eq!(posts.newest("b"), None);
+    }
+
+    /// A board goes from memory once no project here has it and no tab here
+    /// wrote on it.
+    #[test]
+    fn a_board_is_kept_for_its_project_and_for_its_writers() {
+        let (web, api) = (home("/web"), home("/api"));
+        let mut posts = Posts::default();
+        posts.add(&web, vec![post(1, "a")]);
+        posts.add(&api, vec![post(1, "b")]);
+        let left = |posts: &Posts| (posts.on(&web).count(), posts.on(&api).count());
+        posts.keep_only(&set(&["b".to_owned()]), &set(std::slice::from_ref(&web)));
+        assert_eq!(left(&posts), (1, 1), "its project's, then its writer's");
+        posts.keep_only(&HashSet::new(), &set(std::slice::from_ref(&web)));
+        assert_eq!(left(&posts), (1, 0));
     }
 
     #[test]

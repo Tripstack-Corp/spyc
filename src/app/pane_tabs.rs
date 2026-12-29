@@ -449,17 +449,19 @@ impl App {
     pub(super) fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
         let closes = self.closes().clone();
         let mut held = 0;
+        let mut renamed = None;
         match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
             (Some(tabs), TabSlot::Replace(idx)) => {
-                if let Some(old) = tabs.tabs().get(idx) {
-                    let posts = &mut self.state.board_posts;
-                    posts.renamed(&old.info.id, &entry.info.id);
-                }
+                let old = tabs.tabs().get(idx).map(|old| old.info.id.clone());
+                renamed = old.map(|old| (old, entry.info.id.clone()));
                 held = tabs.tabs().get(idx).map_or(0, |e| e.pane.held_bytes());
                 tabs.replace_at(idx, entry, &closes);
             }
             (Some(tabs), TabSlot::Append) => tabs.push(entry),
             (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
+        }
+        if let Some((was, tab)) = renamed {
+            self.rename_poster(&was, &tab);
         }
         self.say_never_sent(held);
     }
