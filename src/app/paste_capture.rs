@@ -95,6 +95,11 @@ impl App {
             .pane
             .pending_images
             .remove(&id);
+        self.state
+            .active_project_mut()
+            .pane
+            .image_labels_before
+            .remove(&id);
         let epoch = self
             .state
             .active_project_mut()

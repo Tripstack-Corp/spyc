@@ -674,6 +674,8 @@ impl super::App {
             encoded: std::sync::Arc::new(encoded),
             dims,
             captured_at: crate::sysinfo::epoch_secs(),
+            label: None,
+            taken_out: false,
         });
         // Drop the oldest past the cap; the sequence keeps counting so the
         // numbers the user was shown stay meaningful.

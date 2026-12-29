@@ -187,8 +187,6 @@ impl App {
         if self.apply_image_outcomes() | self.apply_away_recaps() | self.apply_watch_notes() {
             ctx.draw.mark(3);
         }
-        // Whatever changed the tab, the image or the size came before this.
-        self.kick_paste_preview();
 
         // Vsplit preview reloads (woke us via `Message::Wake(Wake::PreviewReload)`) —
         // install the rebuilt right-column view, preserving scroll. Always
@@ -242,6 +240,8 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
+        // Whatever changed the tab, its screen, the image or the size came before.
+        self.kick_paste_preview();
         // The long searches in tables come after the rows they may go on in.
         if self.apply_agent_hud_updates() | self.apply_claim_looks() | self.settle_table_searches()
         {

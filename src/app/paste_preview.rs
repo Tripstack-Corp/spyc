@@ -15,11 +15,16 @@
 //!   place, or none while something covers the pane.
 //! - **Drawn** by `render/overlays.rs`, a copy of cells.
 //!
+//! An image taken out of the message takes its preview along where the agent's
+//! screen says so for sure: its label was seen in the message, and the message,
+//! shown whole, no longer has it (`settle_labels`). Otherwise the preview stays
+//! till the message is sent. The image stays in `^a g` either way.
+//!
 //! A preview that goes needs no full repaint. The cells iTerm2 and Sixel paint
 //! over are marked `Skip`, which ratatui's diff counts as a difference, so the
 //! next frame writes each of them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
@@ -75,7 +80,7 @@ pub struct ShownPreview {
     key: PreviewKey,
     /// The box, border and all.
     pub rect: Rect,
-    /// How many unsent images there are.
+    /// How many unsent images the message has.
     pub of: usize,
 }
 
@@ -167,6 +172,67 @@ impl App {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The active tab's unsent images that are still in the message, as far as
+    /// is known, oldest first.
+    fn previewed_images(&self) -> impl DoubleEndedIterator<Item = &PendingImage> {
+        self.active_unsent_images()
+            .iter()
+            .filter(|image| !image.taken_out)
+    }
+
+    /// The numbers of the images named in the active tab's message, if all of
+    /// it is on the screen.
+    fn typed_image_labels(&self) -> Option<BTreeSet<u32>> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        let tab = tabs.active();
+        if tab.is_scrolling() || tab.is_closed() {
+            return None;
+        }
+        tabs.active_info()
+            .agent()
+            .typed_image_labels(&tab.visible_lines())
+    }
+
+    /// An image is being pasted: what the message names now isn't it. Called
+    /// before the agent gets the key.
+    pub(super) fn note_labels_before_paste(&mut self) {
+        let Some(named) = self.typed_image_labels() else {
+            return;
+        };
+        let ours: BTreeSet<u32> = (self.active_unsent_images().iter())
+            .filter_map(|image| image.label)
+            .collect();
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let pane = &mut self.state.active_project_mut().pane;
+        pane.image_labels_before
+            .entry(tabs.active_info().id.clone())
+            .or_default()
+            .extend(named.difference(&ours));
+    }
+
+    /// Settle which unsent images the active tab's message still names. A
+    /// message that can't be read whole changes nothing.
+    fn settle_taken_out_images(&mut self) {
+        if self.active_unsent_images().is_empty() {
+            return;
+        }
+        let Some(seen) = self.typed_image_labels() else {
+            return;
+        };
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let id = &tabs.active_info().id;
+        let pane = &mut self.state.active_project_mut().pane;
+        let none = BTreeSet::new();
+        let before = pane.image_labels_before.get(id).unwrap_or(&none);
+        if let Some(images) = pane.pending_images.get_mut(id) {
+            super::state::settle_labels(images, before, &seen);
+        }
+    }
+
     /// The preview the active tab should have, whatever covers it: its newest
     /// unsent image, for the pane as `layout` has it.
     fn paste_preview_wanted(&self, layout: &FrameLayout) -> Option<PreviewKey> {
@@ -181,7 +247,7 @@ impl App {
         if !self.view.shows_image_colours(protocol) {
             return None;
         }
-        let newest = self.active_unsent_images().last()?;
+        let newest = self.previewed_images().next_back()?;
         let tab_id = &self.runtime.project().pane_tabs.as_ref()?.active_info().id;
         let font = picker.font_size();
         Some(PreviewKey {
@@ -207,6 +273,7 @@ impl App {
     /// Have the worker build the preview the active tab should have, if it
     /// isn't built, and let go of each whose image was sent.
     pub(super) fn kick_paste_preview(&mut self) {
+        self.settle_taken_out_images();
         let projects = &self.state;
         self.view.paste_previews.built.retain(|tab_id, _| {
             projects
@@ -226,7 +293,7 @@ impl App {
         if built.is_some_and(|built| built.key == key) {
             return;
         }
-        let Some(newest) = self.active_unsent_images().last() else {
+        let Some(newest) = self.previewed_images().next_back() else {
             return;
         };
         let encoded = Arc::clone(&newest.encoded);
@@ -278,7 +345,7 @@ impl App {
         let image = built.cells.as_ref().filter(|_| built.key == key)?.area;
         let pane = layout.pane?;
         let rect = place(pane, self.rows_above_the_prompt(pane)?, image.as_size())?;
-        let of = self.active_unsent_images().len();
+        let of = self.previewed_images().count();
         let covered = rect.intersects(layout.prompt) || self.activity_hud_covers(rect);
         (!covered).then_some(ShownPreview { key, rect, of })
     }

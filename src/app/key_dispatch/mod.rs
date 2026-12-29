@@ -263,6 +263,9 @@ impl App {
                 // chance to keep a copy of what it just took. Purely additive:
                 // the key still forwards below, unmodified.
                 let capture = self.plan_clipboard_capture(key);
+                if !capture.is_empty() {
+                    self.note_labels_before_paste();
+                }
                 // Commit prompt tracking only after the input queue accepts it.
                 // Clipboard capture rides alongside the key forward, which the
                 // Claude vim `Esc` guard may drop (`esc_guard`).

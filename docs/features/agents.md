@@ -566,18 +566,22 @@ the tab's pane, above the agent's prompt:
 ```
 
 A click on it opens the image full-screen. With several unsent images it is the newest, and
-its border says `2 of 2`. It goes when you
-send the message. It hides while another tab, a menu, a pager or the tab's scrollback is in
-front, and where the pane has no room for it: under 45 columns, or with fewer than five
-rows above the prompt. On a terminal that can't show images it is drawn in blocks of colour,
-which is enough to tell one screenshot from another but not to read it.
+its border says `2 of 2`.
+
+It goes when you send the message, or when you take the image out of the message again. spyc
+sees the second by the image's label, while your message is one or two lines long. In a
+longer message the preview stays till you send it.
+
+It hides while another tab, a menu, a pager or the tab's scrollback is in front, and where
+the pane has no room for it: under 45 columns, or with fewer than five rows above the prompt.
+On a terminal that can't show images it is drawn in blocks of colour, which is enough to tell
+one screenshot from another but not to read it.
 
 These copies are only in memory, unless you save one or open it with `o`. They go when you
 press `Enter` in the tab, even an `Enter` that doesn't send the message, such as one that
-picks from a list. `Shift+Enter`, `Alt+Enter` and `Ctrl+Enter`, which start a new line,
-keep them. Once it is sent,
-the image is in the agent's record. To turn off both the copies and the preview, set
-`preview_pasted_images = false` under `[pane]`.
+picks from a list. `Shift+Enter`, `Alt+Enter` and `Ctrl+Enter`, which start a new line, keep
+them. Once it is sent, the image is in the agent's record. To turn off both the copies and
+the preview, set `preview_pasted_images = false` under `[pane]`.
 
 ### Labels and repeats
 

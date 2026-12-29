@@ -678,6 +678,11 @@ impl App {
                 .pane
                 .image_capture_epochs
                 .remove(id);
+            self.state
+                .active_project_mut()
+                .pane
+                .image_labels_before
+                .remove(id);
         }
         // The closed tab may have had a stashed scrollback pager whose stream is
         // parked by id; reclaim it now that the tab is gone.
