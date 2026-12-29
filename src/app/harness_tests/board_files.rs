@@ -482,6 +482,8 @@ fn a_change_in_the_boards_folder_is_looked_at() {
             .unwrap()
             .to_path_buf();
         assert!(t.app.config_parents().contains(&folder), "it isn't watched");
+        // The board is opened on its own thread, which could come after the post.
+        t.app.flush_boards();
         number(&mut other, 0, 0, "from the other");
         let theirs = pane_id(&mut other, 0, 0);
         let change = |path: PathBuf| {
