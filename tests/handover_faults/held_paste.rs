@@ -532,7 +532,7 @@ fn read_in_a_part(jars: bool) {
     sh.shows("bash-3.2$");
     for (at, reads) in [
         "(echo up-$((0+1)); read a; read b; echo \"got-$a-$b-1\")",
-        "{ echo up-$((1+1)); while read l; do echo \"$l-2\"; [ $l = four ] && break; done; } | cat",
+        "{ echo up-$((1+1)); read a; read b; echo \"got-$a-$b-2\"; } | cat",
     ]
     .into_iter()
     .enumerate()
@@ -540,7 +540,7 @@ fn read_in_a_part(jars: bool) {
         sh.a.type_keys(format!("{reads}\r").as_bytes());
         sh.shows(&format!("up-{}", at + 1));
         sh.a.type_keys(b"\x1b[200~three\nfour\n\x1b[201~");
-        sh.shows(["got-three-four-1", "four-2"][at]);
+        sh.shows(&format!("got-three-four-{}", at + 1));
         assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
     }
     sh.a.type_keys(b"exit\r");
