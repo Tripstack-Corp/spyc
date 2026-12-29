@@ -97,6 +97,9 @@ fn a_command_whose_restart_began_nothing_is_run_again() {
                 eventually("the command to run again", || starts(dir.path()).len() == 1);
                 end(&mut app);
             } else {
+                // A program that has just started has yet to note it.
+                let ended = tabs(&mut app).active().is_closed();
+                assert!(ended, "it was started: {}", held_text(&mut app));
                 let said = held_text(&mut app);
                 assert!(starts(dir.path()).is_empty(), "it was run: {said}");
             }
