@@ -790,6 +790,45 @@ fn letting_go_of_an_interrupt_starts_no_typing_that_stopped() {
     assert_eq!(tab.sent(), "\x03z");
 }
 
+/// Typing that stopped is still stopped in the pane that takes the tab back: what comes
+/// next belongs to the text that was cut.
+#[test]
+fn typing_that_stopped_stays_so_in_the_pane_that_takes_the_tab_back() {
+    let (mut lapsed, mut tab) = (Tab::new("cat"), Tab::new("cat"));
+    lapsed.pane.stop_typing(1);
+    tab.pane.carry_held_input(lapsed.pane.take_held_input());
+    let key = |c, mods| KeyEvent::new(KeyCode::Char(c), mods);
+    let more = tab.pane.send_key(key('x', KeyModifiers::NONE));
+    assert!(more.is_err(), "it goes on");
+    assert!(tab.pane.send_paste("more").is_err(), "a paste goes on");
+    (tab.pane.send_key(key('c', KeyModifiers::CONTROL))).unwrap();
+    assert_eq!(tab.sent(), "\x03z");
+}
+
+/// A tab that holds lines from its start stops the typing at the most it holds. A
+/// `^c` would only wait behind them, so what is said names the chord that starts it
+/// again, and that does.
+#[test]
+fn typing_past_what_a_starting_tab_holds_goes_on_once_that_is_dropped() {
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "", Duration::ZERO);
+    let nearly = vec![b'x'; (1 << 20) - LINES.len() - 2];
+    tab.pane.send_bytes(&nearly).unwrap();
+    tab.key('a');
+    tab.key('b');
+    let key = |c, mods| KeyEvent::new(KeyCode::Char(c), mods);
+    for (c, mods) in [
+        ('x', KeyModifiers::NONE),
+        ('c', KeyModifiers::CONTROL),
+        ('y', KeyModifiers::NONE),
+    ] {
+        let said = tab.pane.send_key(key(c, mods)).unwrap_err().to_string();
+        assert!(said.contains("^a Del") && !said.contains("^c"), "{said}");
+    }
+    assert!(tab.pane.drop_held_lines().is_some());
+    assert_eq!(tab.sent(), "z");
+}
+
 /// Lines behind commands wait too at a shell that asks before spyc first looks: its
 /// marks are on for the first command, not for them.
 #[test]
