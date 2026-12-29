@@ -553,7 +553,8 @@ The agent reads your clipboard itself when you press its paste key: `^v` for all
 also `Ctrl+Alt+V` for Codex and `Alt+V` for Antigravity, on a terminal that passes them on.
 spyc reads the clipboard at the same moment and keeps a copy. The agent's paste isn't
 changed. In a shell tab, spyc doesn't look. For an agent on another host, it
-[sends the image there](pane.md#paste-an-image-to-an-agent-on-a-host) instead, and keeps no copy.
+[sends the image there](pane.md#paste-an-image-to-an-agent-on-a-host) instead. It keeps no copy, and
+no preview shows.
 
 While an image waits to be sent, a small preview of it shows in the bottom right corner of
 the tab's pane, above the agent's prompt:
