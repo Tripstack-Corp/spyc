@@ -2,26 +2,40 @@
 //! user's ssh configuration says, unless the host has `compression = false`,
 //! and never what keeps a host from being reached.
 
-use super::ssh_host::Setup;
-use super::{Far, NAME, connect_bounded, fork_lock, with_config};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// Connect with `ssh` writing down what it does, and give the compression it
-/// agreed on with the host, there and back, in its own words. The connection
-/// is spyc's own: the harness's was made before, with no such log.
-fn agreed(far: &mut Far) -> Vec<String> {
+use super::ssh_host::Setup;
+use super::{Far, NAME, Patience, connect_bounded, fork_lock, with_config};
+
+/// Have every `ssh` of spyc's write down what it does, in the file given back.
+fn keep_log(far: &mut Far) -> PathBuf {
     let log = far.host.local_dir().join("ssh.log");
     far.ssh.args.extend(["-v".into(), "-E".into()]);
     far.ssh.args.push(log.clone().into_os_string());
+    log
+}
+
+/// The compression each connection in `log` agreed on with the host, there and
+/// back, in ssh's own words.
+fn agreed_in(log: &Path) -> Vec<String> {
+    let said = std::fs::read_to_string(log).expect("ssh's log");
+    said.lines()
+        .filter(|l| l.contains("debug1: kex: "))
+        .filter_map(|l| l.split_once("compression: "))
+        .map(|(_, how)| how.trim().to_string())
+        .collect()
+}
+
+/// Connect, and give what was agreed. The connection is spyc's own: the
+/// harness's was made before, with no such log.
+fn agreed(far: &mut Far) -> Vec<String> {
+    let log = keep_log(far);
     let ready =
         connect_bounded(far).unwrap_or_else(|f| panic!("connect: {f}\n{}", far.host.said()));
     assert!(ready.pushed, "premise: a fresh host: {ready:?}");
-    let said = std::fs::read_to_string(&log).expect("ssh's log");
-    let kex = said.lines().filter(|l| l.contains("debug1: kex: "));
-    let agreed: Vec<String> = kex
-        .filter_map(|l| l.split_once("compression: "))
-        .map(|(_, how)| how.trim().to_string())
-        .collect();
-    assert_eq!(agreed.len(), 2, "one connection, there and back: {said}");
+    let agreed = agreed_in(&log);
+    assert_eq!(agreed.len(), 2, "one connection, there and back");
     agreed
 }
 
@@ -48,6 +62,26 @@ fn compression_turned_off_leaves_it_to_the_users_configuration() {
         far.ssh.compression = false;
         assert_eq!(agreed(&mut far), wanted, "with {lines:?}");
     }
+}
+
+/// A connection that is up stays as it was made when the setting changes, and
+/// the next one goes by the new value.
+#[test]
+fn a_changed_setting_holds_from_the_next_connection() {
+    let Some(mut far) = Far::start() else { return };
+    assert_eq!(agreed(&mut far), ZLIB, "premise");
+    let log = far.host.local_dir().join("ssh.log");
+    far.ssh.compression = false;
+    connect_bounded(&far).unwrap_or_else(|f| panic!("again: {f}"));
+    assert_eq!(agreed_in(&log), ZLIB, "the one that is up");
+    far.host.kill_link();
+    let mut patience = Patience::new("spyc's master to end with its link");
+    while far.hosts.connected(NAME).is_some() {
+        patience.tick(|| far.host.said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    connect_bounded(&far).unwrap_or_else(|f| panic!("after the link: {f}"));
+    assert_eq!(agreed_in(&log)[2..], NONE, "the next one");
 }
 
 /// A host that refuses compression is readied without it.
