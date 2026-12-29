@@ -72,7 +72,7 @@ pub struct NewProject {
     pub dir: PathBuf,
     pub anchor: PathBuf,
     pub config: Config,
-    /// What was wrong with its config.
+    /// Why its config didn't load, if it didn't.
     pub problem: Option<String>,
     /// Its files, as they were before they were read.
     pub(in crate::app) files: Look,
@@ -86,11 +86,7 @@ impl NewProject {
     pub fn read(dir: &Path, anchor: &Path, places: &ConfigPlaces) -> Self {
         let files = Look::at_opening(dir, anchor, places);
         let (config, problem) = match places.load_for_project(dir, anchor) {
-            Ok(config) => {
-                let warned = (!config.warnings.is_empty())
-                    .then(|| format!("config: {}", config.warnings.join("; ")));
-                (config, warned)
-            }
+            Ok(config) => (config, None),
             Err(e) => (
                 places.stand_in(anchor),
                 Some(format!("config error: {e:#}")),

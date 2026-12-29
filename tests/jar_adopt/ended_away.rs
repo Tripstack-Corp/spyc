@@ -15,7 +15,7 @@ fn dirs_counting(rest: impl FnOnce(&Dirs) -> String) -> Dirs {
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'echo $$ >> {}; {rest}'\"]\n",
+            "[pane]\ntabs = [\"sh -c 'echo $$ >> {}; {rest}'\"]\n",
             dirs.pidfile.display()
         ),
     )

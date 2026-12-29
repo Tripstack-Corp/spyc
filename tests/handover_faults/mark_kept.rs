@@ -24,7 +24,7 @@ fn failed(world: &mut World, program: &str) -> Failed {
     (world.knobs).push(("SPYC_PANIC_AT", "tui.jar-parts.err:1".into()));
     let acts = world.pause_fifo();
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let (home, dir) = (home_running(world, program, true), world.project("alpha"));
+    let (home, dir) = (home_running(world, program), world.project("alpha"));
     let a = Spyc::start(world, spyc, (&home, &dir), &[], None);
     let stands = hold(&acts, "the new jar stands as it acts on its owner");
     let f = failed_as(world, a, stands, 1);
@@ -35,7 +35,7 @@ fn failed(world: &mut World, program: &str) -> Failed {
 /// [`Failed`] in `world`, the tab one that `spyc -r` left ended, as the program
 /// and the jar its session names have, and that `^a R` then starts.
 fn failed_restored(world: &mut World, program: &str) -> Failed {
-    let mut a = one_tab_in(world, &home_running(world, program, true));
+    let mut a = one_tab_in(world, &home_running(world, program));
     saved_as(world, "running", &a);
     let first = world.starts()[0].0;
     let jar = jar_of_program(world, first);
@@ -309,7 +309,7 @@ fn a_start_whose_connection_fails_is_saved_as_any_failed_start() {
     let mut world = World::new();
     (world.knobs).push(("SPYC_PANIC_AT", "tui.connect.err:1".into()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let (home, dir) = (home_running(&world, PLAIN, true), world.project("alpha"));
+    let (home, dir) = (home_running(&world, PLAIN), world.project("alpha"));
     let mut a = Spyc::start(&world, spyc, (&home, &dir), &[], None);
     saved_as(&world, "told_to_end", &a);
     let tab = saved_tabs(&world).remove(0);

@@ -211,17 +211,17 @@ fn a_program_taken_back_is_no_longer_told_to_end() {
     });
 }
 
-/// With jars off the program is spyc's own child, and goes with a crash.
+/// A spyc before 3.1 may have run it outside a jar, its own child: the save names
+/// the program and no jar.
 #[test]
-fn a_command_run_without_a_jar_isnt_run_again_after_a_crash() {
+fn a_command_an_older_spyc_ran_outside_a_jar_isnt_run_again() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let (mut child, mut tab) = running_command_tab(dir.path());
         tab.jar_socket = None;
         let mut saved = session_of(&[tab]);
         saved.process_table = crate::proc_group::table::here();
-        let mut app = App::test_app(dir.path().to_path_buf());
-        app.state.active_project_mut().config.pane.jars = false;
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         // It runs on past the spyc that had it.
         restore(&mut app, &saved);
         let said = held_text(&mut app);

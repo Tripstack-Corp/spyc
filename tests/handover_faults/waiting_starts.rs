@@ -87,7 +87,7 @@ fn a_save_made_as_a_tab_waited_that_lands_late_starts_no_second() {
     let (asked, go) = (world.root.join("jar-asked"), world.root.join("jar-go"));
     let slow = gated(&asked, &go, Path::new(env!("CARGO_BIN_EXE_spyc-jar")));
     write_program(bin.join("spyc-jar"), slow).unwrap();
-    let home = home_running(&world, STUBBORN, true);
+    let home = home_running(&world, STUBBORN);
     let mut a = Spyc::start(&world, &spyc, (&home, &world.project("alpha")), &[], None);
     eventually(
         "spyc asks the slow spyc-jar",

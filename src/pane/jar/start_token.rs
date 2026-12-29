@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 
-use super::place::Place;
+use super::place::{INSTEAD, Place};
 use super::{END_HELD_WAIT, ENDING_POLL, Watch, ending, tokens};
 use crate::state::private;
 
@@ -82,7 +82,7 @@ impl Starting {
         let path = PathBuf::from(path);
         loop {
             let file = private::open_file(&path, OFlags::empty())
-                .with_context(|| format!("open {}", path.display()))?;
+                .map_err(|e| anyhow::anyhow!("open {}: {e}. {INSTEAD}", path.display()))?;
             match flock(&file, FlockOperation::NonBlockingLockExclusive) {
                 Ok(()) => {
                     let path = path.clone();

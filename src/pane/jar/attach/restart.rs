@@ -43,7 +43,9 @@ pub(super) fn after_restart(
 ) -> anyhow::Result<Option<crate::mcp::Behind>> {
     let mut wait = Wait::start();
     if !wait.goes_on_restarting(pid) {
-        eprintln!("spyc: the session's spyc {how}, and may be restarting: waiting for it");
+        crate::stderr_capture::say(format_args!(
+            "spyc: the session's spyc {how}, and may be restarting: waiting for it"
+        ));
     }
     loop {
         std::thread::sleep(TAKEOVER_POLL);
@@ -100,12 +102,12 @@ impl Wait {
         let now = Instant::now();
         self.until = now + UPGRADE_WAIT;
         if !std::mem::replace(&mut self.said, true) {
-            eprintln!(
+            crate::stderr_capture::say(format_args!(
                 "spyc: the session's spyc is restarting for an upgrade: waiting for it (^C stops waiting)"
-            );
+            ));
         }
         if now >= self.slow_at && !std::mem::replace(&mut self.said_slow, true) {
-            eprintln!("spyc: it is still restarting: waiting on");
+            crate::stderr_capture::say("spyc: it is still restarting: waiting on");
         }
         true
     }

@@ -24,8 +24,6 @@ fn with_marked(test: impl FnOnce(&mut Many)) {
             named.contains_key("box"),
             "premise: the user's file is read"
         );
-        // A test's configuration has jars off, and that is what was read.
-        t.app.jars_in_every_project();
         test(t);
     });
 }

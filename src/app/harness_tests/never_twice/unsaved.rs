@@ -62,8 +62,6 @@ pub(super) fn restart_fails(app: &mut App, dir: &Path) {
         !tabs(app).active().starting()
     });
     app.runtime.jar_place.as_mut().unwrap().binary = binary;
-    // Not without a jar either, which it offers.
-    app.handle_key(key('n')).unwrap();
     assert_eq!(starts(dir).len(), 1, "premise: nothing started");
 }
 

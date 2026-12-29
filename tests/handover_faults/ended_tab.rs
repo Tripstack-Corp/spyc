@@ -66,7 +66,7 @@ fn home_with(world: &World, name: &str, tabs: &[String]) -> PathBuf {
     let tabs: Vec<String> = tabs.iter().map(|t| format!("\"{t}\"")).collect();
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [{}]\n", tabs.join(", ")),
+        format!("[pane]\ntabs = [{}]\n", tabs.join(", ")),
     )
     .unwrap();
     home

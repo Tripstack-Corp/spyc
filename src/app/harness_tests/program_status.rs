@@ -329,18 +329,6 @@ fn a_job_stopped_before_any_look(app: &mut App, dir: &std::path::Path) {
     );
 }
 
-/// #1729, without a jar: [`a_job_stopped_before_any_look`].
-#[test]
-fn a_job_stopped_before_any_look_takes_its_working_report_with_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    crate::state::with_state_root(&tmp.path().join("state"), || {
-        let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
-        a_job_stopped_before_any_look(&mut app, &dir);
-    });
-}
-
 /// #1729 in a jar, as a user's tabs run: the foreground a look and a report
 /// see is the one the jar last reported, not the PTY's own.
 #[test]

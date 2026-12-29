@@ -158,7 +158,7 @@ fn copy_beside_another(
 #[test]
 fn a_copys_project_reopened_keeps_its_held_program_unstarted() {
     let tmp = short_dir();
-    super::super::manifest_v2::in_temp_home_with_jars(tmp.path(), |_| {
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
         let (mut app, copy, q) = copy_beside_another(&tmp, &dir, &ran);
@@ -198,7 +198,7 @@ fn a_copys_project_reopened_keeps_its_held_program_unstarted() {
 #[test]
 fn a_copys_project_attached_keeps_its_held_program_unstarted() {
     let tmp = short_dir();
-    super::super::manifest_v2::in_temp_home_with_jars(tmp.path(), |_| {
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
         let (mut app, copy, q) = copy_beside_another(&tmp, &dir, &ran);
@@ -224,7 +224,7 @@ fn a_copys_project_attached_keeps_its_held_program_unstarted() {
 #[test]
 fn a_copys_tabs_attached_keep_the_held_program_unstarted() {
     let tmp = short_dir();
-    super::super::manifest_v2::in_temp_home_with_jars(tmp.path(), |_| {
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
         let (mut app, copy, q) = copy_beside_another(&tmp, &dir, &ran);

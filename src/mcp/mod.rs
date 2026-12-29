@@ -596,7 +596,7 @@ pub fn reach(sock: &Path) -> std::io::Result<UnixStream> {
     crate::state::private::connect(sock).inspect_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             mcp_log(&format!("refused {}: {e}", sock.display()));
-            eprintln!("spyc: {e}");
+            crate::stderr_capture::say(format_args!("spyc: {e}"));
         }
     })
 }

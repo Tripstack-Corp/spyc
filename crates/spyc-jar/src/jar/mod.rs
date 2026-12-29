@@ -888,11 +888,11 @@ fn keep_socket(path: &Path, fds: Option<&Mutex<()>>) -> (Option<UnixListener>, b
             .create(dir);
         if let Err(e) = crate::store::private_dir(dir) {
             if !SAID.swap(true, Ordering::SeqCst) {
-                eprintln!(
+                crate::said::say(format_args!(
                     "spyc-jar: not listening again at {}: its directory is open to others or \
                      not this user's ({e:#})",
                     path.display()
-                );
+                ));
             }
             return (None, false);
         }

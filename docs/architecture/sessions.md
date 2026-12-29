@@ -281,10 +281,7 @@ begun, nothing of the tab runs, and `spyc -r` starts it (#2563,
 `Start::got_no_further`). That holds only once the spyc that made the mark has
 gone, which is judged only in the process table the mark names or an earlier
 boot of that machine; a mark of 3.0 names none, and its tab stays refused. A
-start in a jar or with jars off that comes after replaces such a mark or doesn't
-go ahead, and one with jars off that is refused, as its look comes after its
-mark, puts back the mark it replaced, which may be the last word of a program
-that runs. A restart's mark is
+start that comes after replaces such a mark or doesn't go ahead. A restart's mark is
 passed over while the program the save names runs too: a restart ends that one
 first, so the save is the later of the two. Where that program has ended and the
 restart began nothing, the tab is read as one whose start ran nothing, and
@@ -292,10 +289,10 @@ restart began nothing, the tab is read as one whose start ran nothing, and
 `^a R` ended the program, to start it again. Only the mark of the spyc that made
 the save says so, since another's may be older than the save. One whose jar was asked, the
 mark's later writes having failed, names no program, and the tab stays refused. A mark is no saved-session field: a spyc that
-knows only the pid and start in it reads those. A restart with
-`[pane] jars = false` is marked the same way, by its tab's id; closed before a
-save lists it, its mark goes with the first save made once its program has
-ended. The sweep of gone jars spares
+knows only the pid and start in it reads those. A spyc before
+3.1 marked a restart outside a jar the same way, by its tab's id, and such a mark is
+still read: closed before a save listed it, it goes with the first save made once
+its program has ended. The sweep of gone jars spares
 the jars both the save and the marks name. The mark of another spyc that runs is
 never a save's to take, whatever tab the save lists: only that spyc's own save
 says what its start began (#2743).
@@ -355,9 +352,7 @@ already there is an earlier start's, and stays until `mark_start` replaces it,
 unless it says nothing of a start, as that of a jar asked or taken back, or is
 that of a start that got no further in a spyc that has gone. Left there as
 `spyc -r` makes that start again, it would have a second `spyc -r`, of what the
-first left of the session, start the tab too. A
-restart with jars off in the place of a marked tab goes no further than a mark
-of its own that can't be written: the one there would speak for it.
+first left of the session, start the tab too.
 
 <!-- SPYC-TRAP: jar-asked-on-disk-first -->
 A crash between a restart's jar starting and its answer left that jar with no
@@ -710,8 +705,9 @@ is left to it only when its jar said a live spyc owns it. That is safe where a
 tab's wouldn't be: a restore never starts a task again, and a jar with an owner
 refuses a second, the task then `detached`. A pick asks the jars again when a
 running spyc's session names a task of the one picked, as its picker's answers
-may be older than that spyc's take. A tab without a jar goes by that
-restore's rules too: a program without one starts again beside the first.
+may be older than that spyc's take. A tab that a
+spyc before 3.1 runs without a jar goes by that restore's rules too: its program
+starts again beside the first.
 
 <!-- SPYC-TRAP: part-restored-tabs-leave-the-record -->
 A jar tells a later restore of the record whose a tab is only while the tab
@@ -733,9 +729,8 @@ A tab saved as its first start waited for `spyc-jar` names no jar, and the start
 a restore makes of it says nothing on disk until it has looked. Left in the
 record, a second `spyc -r` made just then started its program too, or, once the
 first one's mark was there, opened a tab it could only close (#2743). So a tab
-with no jar goes by its id, where this spyc runs its tabs in jars. With jars off
-it stays in the record, and a later restore starts it again beside the first, as
-does one with no id. Where the record can't be written, or was saved
+with no jar goes by its id. One with no id
+stays in the record, and a later restore starts it again beside the first. Where the record can't be written, or was saved
 again meanwhile, it may still name what this restore took, so the claim stays:
 while this spyc runs, a restore of that session is a copy, which starts no tab's
 program. A save made since the record was read is told from it by its closed

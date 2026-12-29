@@ -442,7 +442,7 @@ fn the_resynchronizing_byte_ends_a_sequence_cut_by_a_gap() {
     assert!(screen(&[b'\x1b', b']', b'0', b';', link::RESYNC]).contains("1;2Hafter"));
 }
 
-/// A tab with jars on, its program a mark that it ran.
+/// A tab, its program a mark that it ran.
 fn spawn_marking(place: &Place, mark: &Path) -> anyhow::Result<PtyHost> {
     spawn_in(
         place,
@@ -455,9 +455,9 @@ fn spawn_marking(place: &Place, mark: &Path) -> anyhow::Result<PtyHost> {
 /// taken for hung, which is no verdict on the state.
 const HANG_GUARD: Duration = crate::patience::HANG_GUARD;
 
-/// With jars on, a tab's program runs in a jar or not at all: a jar that won't run (one of
+/// A tab's program runs in a jar or not at all: a jar that won't run (one of
 /// another wire version exits with 75) or isn't there fails the tab at once, saying why, and
-/// the program never runs; either offers to run tabs without one. "At once" is the hour's hold:
+/// the program never runs. "At once" is the hour's hold:
 /// a tab waiting on it would still wait at the hang guard, so no clock decides it.
 #[test]
 fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
@@ -482,7 +482,7 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
                 let _ = done.send(
                     spawn_marking(&place, &mark)
                         .err()
-                        .map(|e| (format!("{e:#}"), no_usable_jar(&e).is_some())),
+                        .map(|e| (format!("{e:#}"), e.is::<NoUsableJar>())),
                 );
             });
         }
@@ -499,7 +499,7 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
         assert!(e.contains(why), "{}: {e}", binary.display());
         assert!(
             unusable,
-            "{}: said as no usable jar, which offers jarless tabs: {e}",
+            "{}: not said as no usable jar: {e}",
             binary.display()
         );
         std::thread::sleep(Duration::from_millis(300));
@@ -529,35 +529,21 @@ fn a_tab_whose_jar_ends_without_answering_fails_and_says_so() {
     assert!(!mark.exists(), "the program ran");
 }
 
-/// The rule's one door: the only launch on a PTY of spyc's own is a tab's
-/// with jars off, and it asks first the jar the start's record names
-/// (SPYC-TRAP `jar-never-twice`). Fails closed.
+/// A program goes on a PTY of spyc's own only where its start asks for no jar,
+/// as an overlay's does: one that asks for a jar gets it, or an error. What asks
+/// for none is `no_start_with_a_record_reaches_a_pty_around_its_jar`'s to say.
+/// Fails closed.
 #[test]
-fn with_jars_on_no_path_launches_the_program_outside_its_jar() {
+fn no_start_that_asks_for_a_jar_launches_the_program_outside_it() {
     let host = crate::guard_support::production_half(include_str!("../pty_host.rs"));
-    let callers = |name: &str| -> Vec<&str> {
-        host.lines()
-            .filter(|l| l.contains(&format!("{name}(")) && !l.trim_start().starts_with("fn "))
-            .collect()
-    };
-    let calls = callers("spawn_unless_held");
-    assert_eq!(calls.len(), 1, "spawn_unless_held's callers: {calls:?}");
-    assert!(
-        calls[0].trim_start().starts_with("None => "),
-        "a PTY of spyc's only for a tab with no jar asked for: {calls:?}"
-    );
-    let native = callers("spawn_native");
+    let native: Vec<&str> = host
+        .lines()
+        .filter(|l| l.contains("spawn_native(") && !l.trim_start().starts_with("fn "))
+        .collect();
     assert_eq!(native.len(), 1, "spawn_native's callers: {native:?}");
-    let gate = host
-        .split("fn spawn_unless_held(")
-        .nth(1)
-        .and_then(|body| body.split("\nfn ").next())
-        .expect("premise: spawn_unless_held is there");
-    let asked = gate.find("super::jar::held(spec.record, spec.record_process)");
-    let started = gate.find("spawn_native(");
     assert!(
-        asked.is_some() && started.is_some() && asked < started,
-        "spawn_native only after the jar the record names was asked: {gate}"
+        native[0].trim_start().starts_with("None => "),
+        "a PTY of spyc's only where no jar is asked for: {native:?}"
     );
     let jar = crate::guard_support::production_half(include_str!("mod.rs"));
     assert!(
@@ -672,13 +658,6 @@ fn a_sweep_removes_only_old_sockets_whose_lock_is_free() {
     assert!(token_of(&place, &live).exists());
 }
 
-#[test]
-fn jars_are_on_by_default_but_never_for_a_unit_test() {
-    assert!(by_default(false), "a spyc runs tabs in jars unasked");
-    assert!(!by_default(true), "a unit test's tabs start no jar");
-    const { assert!(!BY_DEFAULT) };
-}
-
 /// A binary snapshot says which build made it; another build's, or one
 /// with no stamp, is never decoded as this one's.
 #[test]
@@ -745,8 +724,6 @@ pub(super) fn spawn_spec(
         exec_replace: false,
         capture_launch_env: false,
         jar: Some(spec),
-        record: None,
-        record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: forget.clone(),
         keep_unfinished: false,
@@ -1234,8 +1211,6 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
             context_path: &dir.path().join("context"),
             extra_env: &[],
             jar: Some(new_spec(&place, "0123456789abcdef")),
-            record: None,
-            record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
         },
@@ -1367,8 +1342,6 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
                 adopt,
                 ..new_spec(place, TAB)
             }),
-            record: None,
-            record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
         },

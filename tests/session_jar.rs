@@ -1287,11 +1287,7 @@ fn a_detach_that_cant_bind_its_session_leaves_spyc_running_with_its_tabs() {
     use std::os::unix::fs::PermissionsExt;
     let dirs = Dirs::new();
     let _sessions = EndSessions(&dirs);
-    std::fs::write(
-        dirs.home.join(".spycrc.toml"),
-        "[pane]\njars = true\ntabs = [\"cat\"]\n",
-    )
-    .unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\ntabs = [\"cat\"]\n").unwrap();
     let mut plain = Attached::start(&dirs, &[]);
     plain.wait_drawn(&dirs.mark());
     let jars = dirs.runtime.join("spyc/jars");
@@ -1445,7 +1441,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let dirs = Dirs::new();
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
-        "[pane]\njars = true\ntabs = [\"sh -c 'printf ready-mark; exec cat'\"]\n",
+        "[pane]\ntabs = [\"sh -c 'printf ready-mark; exec cat'\"]\n",
     )
     .unwrap();
     let mut plain = Attached::start(&dirs, &[]);
@@ -2541,7 +2537,7 @@ fn detached_and_held_at(
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
+            "[pane]\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
             starts.display()
         ),
     )
@@ -2851,11 +2847,7 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
 fn spycs_started_together_each_save_a_session_of_their_own() {
     const TOGETHER: usize = 8;
     let dirs = Dirs::new();
-    std::fs::write(
-        dirs.home.join(".spycrc.toml"),
-        "[pane]\njars = false\ntabs = [\"cat\"]\n",
-    )
-    .unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\ntabs = [\"cat\"]\n").unwrap();
     let (mut spycs, gates): (Vec<_>, Vec<_>) = (0..TOGETHER)
         .map(|n| {
             let pause = dirs.root.path().join(format!("pause-{n}"));

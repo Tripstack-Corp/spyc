@@ -13,6 +13,9 @@
 //!    reads, and refuses a later one with reason 6, the jar running on
 //!    (`jar_compat/downgrade.rs`).
 //!
+//! Beside them, a released spyc that ran its tabs in no jar
+//! (`jar_compat/jars_off_before.rs`).
+//!
 //! The released binaries are `SPYC_JAR_OLD_BIN` and `SPYC_OLD_BIN` when they
 //! are set (`make test-jar-compat` fetches every release's from 3.0.0-rc.1 on
 //! and runs this with each), and otherwise the ones this crate builds. Every
@@ -41,6 +44,8 @@ mod test_programs;
 
 #[path = "jar_compat/downgrade.rs"]
 mod downgrade;
+#[path = "jar_compat/jars_off_before.rs"]
+mod jars_off_before;
 #[path = "jar_compat/released_spyc.rs"]
 mod released_spyc;
 

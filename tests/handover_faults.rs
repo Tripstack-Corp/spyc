@@ -120,9 +120,6 @@ mod closes;
 #[path = "handover_faults/closes_starting.rs"]
 mod closes_starting;
 
-#[path = "handover_faults/upgrade_unjarred.rs"]
-mod upgrade_unjarred;
-
 #[path = "handover_faults/taken_back.rs"]
 mod taken_back;
 
@@ -424,11 +421,7 @@ impl World {
         } else {
             String::new()
         };
-        std::fs::write(
-            home.join(".spycrc.toml"),
-            format!("[pane]\njars = true\n{tabs}"),
-        )
-        .unwrap();
+        std::fs::write(home.join(".spycrc.toml"), format!("[pane]\n{tabs}")).unwrap();
         home
     }
 

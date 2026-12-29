@@ -332,8 +332,6 @@ impl World {
         for d in ["one", "two", "home"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
-        // The projects a restore opens read it.
-        std::fs::write(dir.join("home/.spycrc.toml"), "[pane]\njars = true\n").unwrap();
         let tool = format!("#!/bin/sh\n{}\n", notes_its_starts_and_lines());
         crate::fork_lock::write_program(dir.join("tool"), tool).unwrap();
         // An earlier spyc's file, for `:upgrade` to find this one newer.
@@ -364,10 +362,7 @@ impl World {
         };
         let mut app = world.fresh();
         app.state.session_name = Some("OTTER".into());
-        let two = app.add_test_project(&world.place("two"));
-        app.as_project(two, |app| {
-            app.state.active_project_mut().config.pane.jars = true;
-        });
+        app.add_test_project(&world.place("two"));
         world.app = Some(app);
         world.save();
         world

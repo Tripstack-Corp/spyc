@@ -99,19 +99,18 @@ pub fn prints_on(world: &World) {
 fn plain_beside(world: &World, prints: Prints) -> (Spyc, Before) {
     let home = world.home("ha", TABS);
     if prints == Prints::WithoutEnd {
-        configure(world, &home, true);
+        configure(world, &home);
     }
     plain_in(world, &home, false, &[])
 }
 
-/// Have `home` open [`TABS`] tabs that ignore the ask to end, everything run
-/// in jars as `jars` says.
-fn configure(world: &World, home: &Path, jars: bool) {
+/// Have `home` open [`TABS`] tabs that ignore the ask to end.
+fn configure(world: &World, home: &Path) {
     let tab = format!(
         "sh -c 'trap \"\" TERM; echo $$ $(pwd -P) >> {} || exit 1; exec cat'",
         world.starts_file().display()
     );
-    let config = format!("[pane]\njars = {jars}\ntabs = {:?}\n", vec![tab; TABS]);
+    let config = format!("[pane]\ntabs = {:?}\n", vec![tab; TABS]);
     std::fs::write(home.join(".spycrc.toml"), config).unwrap();
 }
 
@@ -288,59 +287,6 @@ fn colon_q_ends_the_background_tasks() {
 #[test]
 fn colon_q_ends_background_tasks_that_print_without_end() {
     tasks_end_at(Prints::WithoutEnd, quit);
-}
-
-/// With `[pane] jars = false` each task runs on a PTY of spyc's own. macOS
-/// holds a program there in its exit until its terminal's output is read,
-/// and the loop that took it has stopped, so there this quit hung.
-#[test]
-fn colon_q_ends_tasks_without_jars_that_print_without_end() {
-    let _turn = Turn::take();
-    let world = World::new();
-    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let home = world.home("ha", 0);
-    configure(&world, &home, false);
-    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let mut a = Spyc::start_with(&world, spyc, (&home, &world.project("alpha")), &[], &[]);
-    a.wait_drawn("alpha-files.txt");
-    eventually(
-        "each tab's program starts",
-        || world.starts().len() == TABS,
-        || a.tail(),
-    );
-    let script = script(&world, Prints::WithoutEnd);
-    for (id, asked) in [(1, ""), (2, "trap \"\" TERM; ")] {
-        let command = format!("{asked}exec sh {}", script.display());
-        run_capture(&world, |k| a.type_keys(k), &command, || a.tail());
-        background(&world, &a, id);
-    }
-    let programs: Vec<i32> = world.starts().iter().map(|(pid, _)| *pid).collect();
-    assert_eq!(programs.len(), TABS + 2, "premise: each program runs");
-    assert!(world.jars().is_empty(), "premise: none in a jar");
-    let pid = a.pid();
-    quit(&mut a);
-    eventually(
-        "every program ends",
-        || !programs.iter().any(|p| alive(*p)),
-        || format!("{programs:?}: {}", a.tail()),
-    );
-    // Linux names a signal without its number.
-    let noted = noted_by(&world, pid);
-    for (task, ends) in [
-        ("task #1", ["signal 15", "Terminated"]),
-        ("task #2", ["signal 9", "Killed"]),
-    ] {
-        assert!(
-            (noted.iter())
-                .filter(|l| l.contains(&format!("quit: {task} (")))
-                .any(|l| ends
-                    .iter()
-                    .any(|e| l.ends_with(&format!(" ended \u{2014} {e}")))),
-            "the quit didn't note that {task} ended on {}: {noted:?}",
-            ends[0]
-        );
-    }
-    no_check_fired(&world, "a quit with tasks running without jars");
 }
 
 #[test]
@@ -535,19 +481,18 @@ const KITTY_CTRL_BACKSLASH: &[u8] = b"\x1b[92;5u";
 
 /// The `!` capture in front, printing so, is killed with `key`: its program
 /// ends and its jar too, spyc's tabs running on.
-fn kills_the_capture(prints: Prints, jars: bool, key: &[u8]) {
+fn kills_the_capture(prints: Prints, key: &[u8]) {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let home = world.home("ha", 0);
-    configure(&world, &home, jars);
+    configure(&world, &home);
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let a = Spyc::start_with(&world, spyc, (&home, &world.project("alpha")), &[], &[]);
     a.wait_drawn("alpha-files.txt");
-    let ours = if jars { TABS } else { 0 };
     eventually(
         "each tab's program starts",
-        || world.starts().len() == TABS && world.jars().len() == ours,
+        || world.starts().len() == TABS && world.jars().len() == TABS,
         || a.tail(),
     );
     let tabs = world.jars();
@@ -569,17 +514,17 @@ fn kills_the_capture(prints: Prints, jars: bool, key: &[u8]) {
     );
     let jar = (world.jars().iter())
         .find(|s| !tabs.contains(s))
-        .map(|s| answered_pid(s, "pid"));
-    assert_eq!(jar.is_some(), jars, "premise: the capture's jar");
+        .map(|s| answered_pid(s, "pid"))
+        .expect("premise: the capture's jar");
     a.type_keys(key);
     eventually(
         "the killed capture's program and its jar end",
-        || !alive(program) && jar.is_none_or(|j| !alive(j)),
+        || !alive(program) && !alive(jar),
         || {
             format!(
-                "its program {program} runs: {}; its jar {jar:?} runs: {}; {}",
+                "its program {program} runs: {}; its jar {jar} runs: {}; {}",
                 alive(program),
-                jar.is_some_and(alive),
+                alive(jar),
                 a.tail()
             )
         },
@@ -594,21 +539,14 @@ fn kills_the_capture(prints: Prints, jars: bool, key: &[u8]) {
 /// from spyc, or its jar waits for that to be read, for good.
 #[test]
 fn a_killed_captures_jar_ends_while_the_program_prints() {
-    kills_the_capture(Prints::WithoutEnd, true, KITTY_CTRL_BACKSLASH);
-}
-
-/// Without a jar, macOS holds the program in its exit until its terminal's
-/// output is read.
-#[test]
-fn a_killed_capture_without_a_jar_ends_while_it_prints() {
-    kills_the_capture(Prints::WithoutEnd, false, KITTY_CTRL_BACKSLASH);
+    kills_the_capture(Prints::WithoutEnd, KITTY_CTRL_BACKSLASH);
 }
 
 /// #2466: a terminal without the kitty keyboard protocol sends `^\` as one
 /// byte, which reaches spyc as `Ctrl+4`.
 #[test]
 fn the_plain_byte_for_ctrl_backslash_kills_a_capture() {
-    kills_the_capture(Prints::Nothing, true, b"\x1c");
+    kills_the_capture(Prints::Nothing, b"\x1c");
 }
 
 /// What `a` left on the terminal once its screen had gone.

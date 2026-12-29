@@ -91,7 +91,10 @@ impl<'a> BackFrom<'a> {
     /// its save names: a start would look for that, and run the command again
     /// if it ended meanwhile.
     pub(super) fn starts_nothing(self, tab: &SavedTab) -> bool {
-        self.leaves_ended(tab) && tab.copy_of.is_none() && tab.jar_program.is_some()
+        self.leaves_ended(tab)
+            && tab.copy_of.is_none()
+            && tab.jar_program.is_some()
+            && tab.jar_socket.is_some()
     }
 
     /// Why the start of `tab`, on another host, runs.
@@ -266,7 +269,7 @@ impl App {
         } else if has_ended(tab) {
             ComesBack::Ended
         } else {
-            // Its program runs, with no jar, and may end before a start looks for it:
+            // Its program outlived its jar, and may end before a start looks for it:
             // that starts nothing either (`BackFrom::starts_nothing`). Where nothing
             // names the program, its start refuses.
             ComesBack::ByItsPlan

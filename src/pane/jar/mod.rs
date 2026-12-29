@@ -1,4 +1,4 @@
-//! A pane tab's program in a `spyc-jar` (#1099, `[pane] jars`): the jar holds
+//! A pane tab's program in a `spyc-jar` (#1099): the jar holds
 //! the program and its PTY, and outlives spyc. `PtyHost` drives it through
 //! [`Jarred`]'s stand-ins for the PTY master and the child.
 //!
@@ -25,12 +25,12 @@
 //! - `welcome`: why a new jar's start failed before it welcomed spyc.
 //! - `whose`: whose a jar is, as it tells an agent's MCP proxy.
 //!
-//! With jars on, a tab's program runs in a jar or not at all: a jar that
+//! A tab's program runs in a jar or not at all: a jar that
 //! can't be started, ends before it answers (one that doesn't speak this
 //! spyc's wire version exits with 75 first) or doesn't answer while it holds
 //! the program fails the tab, and nothing runs (SPYC-TRAP `jar-or-nothing`).
-//! One with no usable `spyc-jar` fails with [`NoUsableJar`], and spyc offers
-//! to run tabs without jars (`app::jarless`).
+//! One with no usable `spyc-jar` fails with [`NoUsableJar`], and one whose
+//! sockets' directory can't be readied says so, each with what to do.
 //! Every wait here blocks, so the loop never makes one: a tab's jar is
 //! started or taken back on a worker (`app::pane_starts`).
 //!
@@ -168,7 +168,7 @@ pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost, note_of_record, note_was_shown};
-pub use not_started::{NoUsableJar, StillRuns, no_usable_jar};
+pub use not_started::{NoUsableJar, takes_a_socket};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
@@ -177,8 +177,8 @@ pub use spec::{Spec, caught_starting, jar_of, spec_for};
 pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
-    OwnedElsewhere, a_giver_runs, held_says, instance_to_hand, may_answer_later, owned,
-    owned_elsewhere_now, shown_ended, take_back_found_ended, took_over_from,
+    OwnedElsewhere, a_giver_runs, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
+    shown_ended, take_back_found_ended, took_over_from,
 };
 #[cfg(test)]
 pub use take::{in_own_jar, own_spyc};
@@ -253,21 +253,6 @@ pub fn process_of(pid: u32) -> Option<JarProcess> {
         }),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
-}
-
-/// The warning for a file of your own that turns jars off: running tabs
-/// without jars is deprecated in 3.0 and goes in 3.1 (#1611, #1612). Said when
-/// spyc starts, and by a reload only when the config in force didn't say it.
-pub const JARLESS_DEPRECATED: &str = "[pane] jars = false: running tabs without jars is deprecated, and \
-     goes in 3.1; remove the line to run them in jars";
-
-/// Whether tabs run in jars when no file of the user's says: yes, but not in
-/// a unit test, whose tabs would start jars in the user's own runtime
-/// directory. A test that wants jars turns them on, in a place of its own.
-pub const BY_DEFAULT: bool = by_default(cfg!(test));
-
-const fn by_default(unit_test: bool) -> bool {
-    !unit_test
 }
 
 /// `binary`, run once untimed. A test that starts the freshly built
@@ -640,7 +625,7 @@ fn start_bytes(start: &spyc_jar::cli::Start, told: &spyc_jar::cli::Info) -> Vec<
 /// Start a jar running `argv` in `cwd` at `rows` x `cols`, with `env` added
 /// to spyc's own, and take it as its owner.
 ///
-/// SPYC-TRAP(jar-or-nothing): with jars on, a tab's program runs in a jar or
+/// SPYC-TRAP(jar-or-nothing): a tab's program runs in a jar or
 /// not at all. A jar that can't be started is the tab's failure, said in the
 /// error, never a program run another way that would die with spyc.
 pub fn spawn(
@@ -680,9 +665,11 @@ pub fn spawn(
     {
         store::touch(entry);
     }
-    let token = start_token::StartToken::save_new(place, &socket, starting)?;
+    let token =
+        start_token::StartToken::save_new(place, &socket, starting).map_err(not_started::unkept)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
-    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())?;
+    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())
+        .map_err(not_started::unkept)?;
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
@@ -819,11 +806,11 @@ fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> 
         if let Ok(status) = jar.wait()
             && !status.success()
         {
-            eprintln!(
+            crate::stderr_capture::say(format_args!(
                 "spyc: the jar at {} ended: {status}; its record: {} (spyc --jars lists it)",
                 socket.display(),
                 spyc_jar::record::path(&socket).display()
-            );
+            ));
         }
     });
     process

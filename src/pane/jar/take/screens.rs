@@ -108,7 +108,7 @@ pub(in crate::pane::jar) fn no_token_told(socket: &Path, told: bool) -> String {
 /// it: once a kill has gone to it (`told`), never that it still runs, but
 /// what is known, that the kill went, its end wasn't seen, and the jar is
 /// held (#1792).
-pub fn held_says(socket: &Path, told: bool) -> String {
+fn held_says(socket: &Path, told: bool) -> String {
     if told {
         format!(
             "This tab's program was told to end in its jar at {}, and its end wasn't seen; the \

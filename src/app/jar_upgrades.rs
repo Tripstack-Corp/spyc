@@ -136,7 +136,7 @@ fn choose<'a>(
 fn upgrade_target(binary: Option<Binary>) -> Option<PathBuf> {
     match binary? {
         Binary::Entry(entry) => Some(entry),
-        Binary::Beside(..) | Binary::None(_) => None,
+        Binary::Beside(..) | Binary::None(_) | Binary::Short(_) => None,
     }
 }
 

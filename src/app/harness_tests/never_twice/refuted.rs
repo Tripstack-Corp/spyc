@@ -1,8 +1,7 @@
 //! #1792: a second restart while a restart's start is in flight, its program
-//! started and its pane not yet landed, starts nothing beside it, jars on or
-//! off and from `:hooks on!`; and a tab whose new jar refused spyc's hello,
-//! the program it started running on, starts nothing unchecked on `^a R` or
-//! on a restore.
+//! started and its pane not yet landed, starts nothing beside it; and a tab
+//! whose new jar refused spyc's hello, the program it started running on,
+//! starts nothing unchecked on `^a R` or on a restore.
 
 use super::*;
 use crate::app::pane_tabs::TabSlot;
@@ -12,110 +11,8 @@ fn live(all: &[i32]) -> Vec<i32> {
     all.iter().copied().filter(|p| runs(*p)).collect()
 }
 
-/// A tab restored with jars off whose jar runs [`marking`]: left
-/// `[detached]`, its save naming the program. Its program's pid.
-fn jars_off_detached_marking(app: &mut App, dir: &Path) -> i32 {
-    let (first, socket) = marked_tab(app, dir);
-    let mut saved = saved_tab(app, dir, &socket);
-    saved.jar_program = tabs(app).active().host.jar_facts().program();
-    saved.program_state = crate::state::sessions::SavedProgramState::Running;
-    assert!(
-        saved.jar_program.is_some(),
-        "premise: the save names the program"
-    );
-    crash_away(app, &socket);
-    app.state.active_project_mut().config.pane.jars = false;
-    assert!(app.spawn_pane_tab(
-        &saved.command,
-        dir,
-        TabSlot::Append,
-        None,
-        Some(&saved),
-        None,
-    ));
-    eventually("the restored tab is left to its jar", || {
-        app.drain_pane_output();
-        tabs(app).active().detached() || starts(dir).len() > 1
-    });
-    assert!(
-        tabs(app).active().detached(),
-        "premise: [detached], jars off"
-    );
-    first
-}
-
-/// Jars off: ^a R and y on a [detached] tab ends its program in its jar and
-/// starts it on spyc's PTY from a worker (Taking::Native). While that start
-/// has started its program and not yet landed, a second ^a R (or :hooks on!)
-/// on the tab, still starting, must start no copy beside it.
-fn second_restart_while_starting(hooks: bool) {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let first = jars_off_detached_marking(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        app.restart_active_tab();
-        assert!(restart_asked(&app), "premise: ^a R asks");
-        app.handle_key(key('y')).unwrap();
-        assert!(
-            tabs(&mut app).active().starting(),
-            "premise: a worker starts it"
-        );
-        eventually("the first restart's program to start", || {
-            starts(dir.path()).len() >= 2
-        });
-        let a = starts(dir.path())[1];
-        let _a = Ends(vec![a]);
-        assert!(
-            !alive(first) || !runs(first),
-            "premise: the old program ended"
-        );
-        assert!(
-            tabs(&mut app).active().starting(),
-            "premise: not landed yet"
-        );
-        let earlier = tabs(&mut app).active().earlier();
-        app.state.flash = None;
-        if hooks {
-            let idx = tabs(&mut app).active_index();
-            let refuses = app.refuses_restart_beside_its_jar(idx);
-            let cmd = tabs(&mut app).active_info().command.clone();
-            let spawned = app.spawn_agent_into_tab(idx, &cmd, dir.path(), None);
-            assert!(!refuses || !spawned, "premise: a refusal spawns nothing");
-        } else {
-            app.restart_active_tab();
-            if restart_asked(&app) {
-                app.handle_key(key('y')).unwrap();
-            }
-        }
-        std::thread::sleep(Duration::from_millis(700));
-        let all = starts(dir.path());
-        let _all = Ends(all.clone());
-        let running = live(&all);
-        let flash = app.flash_text().unwrap_or_default().to_string();
-        app.apply_pane_starts();
-        assert!(
-            running.len() <= 1,
-            "two copies at once: started {all:?}, running {running:?}; the second start \
-             looked for {earlier:?}; flash: {flash}"
-        );
-    });
-}
-
-/// Jars off, `^a R` twice.
-#[test]
-fn a_second_restart_while_a_jars_off_restart_starts_starts_no_copy_beside_it() {
-    second_restart_while_starting(false);
-}
-
-/// Jars off, `^a R` then `:hooks on!`.
-#[test]
-fn a_hooks_restart_while_a_jars_off_restart_starts_starts_no_copy_beside_it() {
-    second_restart_while_starting(true);
-}
-
-/// Jars on, the same: each restart's jar has its own socket, so no lock
-/// keeps the second out.
+/// `^a R` twice: each restart's jar has its own socket, so no lock keeps the
+/// second out.
 #[test]
 fn a_second_restart_while_a_jarred_restart_starts_starts_no_copy_beside_it() {
     let dir = short_dir();

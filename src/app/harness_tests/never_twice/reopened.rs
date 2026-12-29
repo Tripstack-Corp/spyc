@@ -26,7 +26,6 @@ fn reopened_as_its_jar_goes(
 ) {
     with_three(|t| {
         let dir = short_dir();
-        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
         let Three { app, y, y_home, .. } = t;
         let place = app.runtime.jar_place.as_mut().unwrap();
         place.binary = pausing_at(dir.path(), "files-gone");
@@ -351,11 +350,13 @@ fn a_quit_as_a_tab_waits_for_its_jar_leaves_it_to_the_next_restore() {
 /// gone, `^a R` starts the tab.
 #[test]
 fn a_tab_whose_program_left_a_child_doesnt_start_as_its_jar_goes() {
+    // The child ignores the close's signals from its first moment, and the pid
+    // the test waits for comes last.
     let program = |dir: &Path| {
         format!(
-            "sh -c 'echo $$ >> {}; (trap \"\" HUP TERM; exec tail -f /dev/null) & echo $! > {}; exec cat'",
-            dir.join("pid").display(),
-            dir.join("child").display()
+            "sh -c 'trap \"\" HUP TERM; tail -f /dev/null & echo $! > {}; trap - HUP TERM; echo $$ >> {}; exec cat'",
+            dir.join("child").display(),
+            dir.join("pid").display()
         )
     };
     reopened_as_its_jar_goes(program, |app, dir, first, going| {

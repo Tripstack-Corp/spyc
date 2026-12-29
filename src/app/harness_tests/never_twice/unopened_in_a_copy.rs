@@ -188,7 +188,6 @@ fn a_copys_project_opened_again_takes_no_codex_of_the_originals() {
     for made in MADE {
         with_three(|t| {
             let dir = short_dir();
-            std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
             let Three { app, .. } = t;
             let mut original = Original::runs_in(dir.path());
             let place = &original.spyc.as_ref().unwrap().runtime.jar_place;

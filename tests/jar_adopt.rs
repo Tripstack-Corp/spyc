@@ -1,7 +1,7 @@
 #![cfg(unix)]
 //! `kill -9` of spyc, then `spyc -r`: a tab's program, running in its jar,
-//! is taken back by the new spyc rather than started again (`[pane] jars`).
-//! And a spyc with no usable jar offers to run its tabs without one.
+//! is taken back by the new spyc rather than started again. And a tab that no
+//! jar can start for says why, and starts once that is mended.
 //! Driven through the binary on a PTY of the test's own, with a stand-in
 //! agent, and every directory the test's own.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
@@ -478,7 +478,7 @@ fn dirs_running(rest: &str) -> Dirs {
     std::fs::write(
         d.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'echo $$ > {}; {rest}'\"]\n",
+            "[pane]\ntabs = [\"sh -c 'echo $$ > {}; {rest}'\"]\n",
             d.pidfile.display()
         ),
     )
@@ -1047,7 +1047,7 @@ fn dirs_with_agent(rest: &str) -> Dirs {
     std::fs::write(
         d.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\n\n[[pane.tab]]\ncommand = \"sh -c 'echo $$ > {}; {rest}'\"\nagent = \"claude\"\n",
+            "[[pane.tab]]\ncommand = \"sh -c 'echo $$ > {}; {rest}'\"\nagent = \"claude\"\n",
             d.pidfile.display()
         ),
     )
@@ -1132,7 +1132,7 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
     );
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [\"{tab}\", \"{tab}\"]\n"),
+        format!("[pane]\ntabs = [\"{tab}\", \"{tab}\"]\n"),
     )
     .unwrap();
     // A spyc of the test's own, beside a `spyc-jar` that, once told, stops
@@ -1520,7 +1520,7 @@ fn ctrl_d_keeps_a_tabs_last_status_report() {
 #[test]
 fn ctrl_d_with_a_slow_session_jar_keeps_spyc_drawing_and_answering() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let bin = dirs.root.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
@@ -2437,7 +2437,7 @@ fn startup_tabs_each_get_a_jar_of_their_own() {
     let tab = format!("sh -c 'echo $$ >> {}; exec cat'", dirs.pidfile.display());
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
-        format!("[pane]\njars = true\ntabs = [\"{tab}\", \"{tab}\"]\n"),
+        format!("[pane]\ntabs = [\"{tab}\", \"{tab}\"]\n"),
     )
     .unwrap();
     let mut left = Leftovers(Vec::new());
@@ -2455,46 +2455,6 @@ fn startup_tabs_each_get_a_jar_of_their_own() {
     }
     assert!(!refused(), "a tab was left not started");
     assert_eq!(noted(&dirs.pidfile).len(), 2, "both programs ran");
-}
-
-/// Jars are on by default; a spyc installed without its `spyc-jar` starts
-/// no tab's program, says to check its installation, and offers to run tabs
-/// without jars. Taken, the tab's program runs.
-#[test]
-fn a_spyc_with_no_spyc_jar_beside_it_offers_to_run_tabs_without_jars() {
-    let dirs = dirs();
-    std::fs::write(
-        dirs.home.join(".spycrc.toml"),
-        format!(
-            "[pane]\ntabs = [\"sh -c 'echo $$ > {}; exec cat'\"]\n",
-            dirs.pidfile.display()
-        ),
-    )
-    .unwrap();
-    // The spyc this build made, alone in a directory: linked, so macOS
-    // doesn't scan a new copy on its first run.
-    let alone = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let binary = alone.path().join("spyc");
-    if std::fs::hard_link(env!("CARGO_BIN_EXE_spyc"), &binary).is_err() {
-        copy_program(env!("CARGO_BIN_EXE_spyc"), &binary).unwrap();
-    }
-    let mut left = Leftovers(Vec::new());
-    let spyc = Spyc::start_from(&binary, &dirs, &[]);
-    left.0.push(spyc.pid());
-    eventually("spyc offers to run tabs without jars", || {
-        spyc.shows("run without jars")
-    });
-    assert!(spyc.shows("installation"), "says to check the installation");
-    assert!(!dirs.pidfile.exists(), "a program ran before the answer");
-    spyc.type_keys(b"y");
-    spyc.eventually("the tab's program runs", || {
-        !noted(&dirs.pidfile).is_empty()
-    });
-    left.0.extend(noted(&dirs.pidfile));
-    assert!(
-        sockets_under(&dirs.runtime.join("spyc").join("jars")).is_empty(),
-        "no jar was started"
-    );
 }
 
 /// `spyc --jars` lists this user's jars by what each holds: a tab's by its
@@ -2540,7 +2500,7 @@ fn saved_task_socket(state: &Path) -> Option<PathBuf> {
 #[test]
 fn spyc_r_after_a_kill_takes_a_running_capture_back() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let mut left = Leftovers(Vec::new());
     let capture = format!(
         "!echo $$ >> {}; printf capture-mark; exec cat",
@@ -2629,6 +2589,8 @@ mod codex_moved;
 mod ended_away;
 #[path = "jar_adopt/held_calls.rs"]
 mod held_calls;
+#[path = "jar_adopt/jars_setting.rs"]
+mod jars_setting;
 #[path = "jar_adopt/knobs.rs"]
 mod knobs;
 #[path = "jar_adopt/moved_held.rs"]
@@ -2637,6 +2599,8 @@ mod moved_held;
 mod moves;
 #[path = "jar_adopt/nested.rs"]
 mod nested;
+#[path = "jar_adopt/no_jar.rs"]
+mod no_jar;
 #[path = "jar_adopt/older_install.rs"]
 mod older_install;
 #[path = "jar_adopt/slow_spyc_jar.rs"]

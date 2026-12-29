@@ -110,7 +110,7 @@ fn knobs_seen(seen: &Path) -> Vec<String> {
 #[test]
 fn a_program_luas_os_execute_starts_sees_no_debug_knob() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let seen = dirs.root.path().join("env");
     let cfg = dirs.home.join(".config");
     std::fs::create_dir_all(cfg.join("spyc")).unwrap();
@@ -144,7 +144,7 @@ fn a_program_luas_os_execute_starts_sees_no_debug_knob() {
 #[test]
 fn a_clipboard_helper_sees_no_debug_knob() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     std::fs::write(dirs.project.join("listed-mark"), "").unwrap();
     let seen = dirs.root.path().join("env");
     let helper = dirs.root.path().join("clipboard");
@@ -178,7 +178,7 @@ fn the_system_opener_sees_no_debug_knob() {
     let dirs = dirs();
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
-        "[pane]\njars = false\ntabs = [\"sh -c 'printf https://example.invalid/knob-mark; exec cat'\"]\n",
+        "[pane]\ntabs = [\"sh -c 'printf https://example.invalid/knob-mark; exec cat'\"]\n",
     )
     .unwrap();
     let seen = dirs.root.path().join("env");
@@ -257,7 +257,7 @@ fn a_tabs_program_in_a_jar_sees_no_debug_knob() {
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
         format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'env > {0}.new; mv {0}.new {0}; exec cat'\"]\n",
+            "[pane]\ntabs = [\"sh -c 'env > {0}.new; mv {0}.new {0}; exec cat'\"]\n",
             seen.display()
         ),
     )
@@ -280,7 +280,7 @@ fn a_tabs_program_in_a_jar_sees_no_debug_knob() {
 #[test]
 fn spyc_jar_build_info_sees_no_debug_knob() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let seen = dirs.root.path().join("env");
     let bin = dirs.root.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
