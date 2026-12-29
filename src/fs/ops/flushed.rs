@@ -90,7 +90,8 @@ impl ToDisk {
         if !there.is_dir() {
             return Ok(());
         }
-        for entry in unless_closed(fs::read_dir(at)).at(at)?.into_iter().flatten() {
+        let held = unless_closed(fs::read_dir(at)).at(at)?;
+        for entry in held.into_iter().flatten() {
             self.tree(&entry.at(at)?.path())?;
         }
         self.folder(at)

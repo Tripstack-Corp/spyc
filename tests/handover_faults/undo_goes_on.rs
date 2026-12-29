@@ -31,7 +31,11 @@ fn an_undo_cut_short_goes_on_with_the_next_one() {
     let mut a = Spyc::start(&world, spyc, (&home, &project), &[], None);
     a.wait_drawn("big");
     a.type_keys(b"Ry");
-    eventually("it is away", || a.text().contains(":graveyard"), || a.tail());
+    eventually(
+        "it is away",
+        || a.text().contains(":graveyard"),
+        || a.tail(),
+    );
     assert!(!big.exists(), "premise");
     std::fs::create_dir(&big).unwrap();
     std::fs::write(big.join("mine"), "new").unwrap();

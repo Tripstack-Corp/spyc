@@ -33,7 +33,11 @@ fn shut(at: &Path, shut: bool) {
 /// Nothing is said of an attribute that a system puts on each file, as SELinux does.
 #[test]
 fn only_what_a_user_gave_a_file_is_missed() {
-    let its_own = ["security.selinux", "system.nfs4_acl", "com.apple.provenance"];
+    let its_own = [
+        "security.selinux",
+        "system.nfs4_acl",
+        "com.apple.provenance",
+    ];
     let users = [
         "user.note",
         "com.apple.metadata:_kMDItemUserTags",

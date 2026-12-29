@@ -166,8 +166,12 @@ fn a_copy_onto_a_pipe_no_one_reads_says_so() {
     std::thread::spawn(move || {
         let _ = done.send(run_file_op(op));
     });
-    let outcome = landed.recv_timeout(crate::patience::HANG_GUARD);
-    let said = said(&mut app, outcome.expect("it waits for a reader"));
+    let (mut outcome, every) = (None, std::time::Duration::from_millis(5));
+    crate::patience::until("the copy to end with no reader", every, || {
+        outcome = landed.try_recv().ok();
+        outcome.is_some()
+    });
+    let said = said(&mut app, outcome.unwrap());
     assert!(said.contains("nothing reads"), "{said}");
     assert!(said.contains("to/a.txt"), "{said}");
 }
