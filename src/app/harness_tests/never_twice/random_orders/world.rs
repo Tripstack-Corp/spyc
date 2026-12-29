@@ -136,6 +136,8 @@ pub(super) struct World {
     pub cut: Option<Arc<AtomicBool>>,
     /// The session that closed a project, and that project's tabs.
     pub closed: Option<(Option<u64>, Vec<usize>)>,
+    /// Another session whose file names the tabs.
+    pub copy: Option<u64>,
     /// The tabs there were as a session was handed over or saved.
     pub same: Option<Roll>,
     /// What a move typed that is none of the lines is on its way.
@@ -347,6 +349,7 @@ impl World {
             lapsed: false,
             cut: None,
             closed: None,
+            copy: None,
             same: None,
             other_input: false,
             resumed: Vec::new(),
@@ -381,6 +384,10 @@ impl World {
         app.state.session_id = Some(crate::state::sessions::new_id());
         let jar = self.dir.join("jar");
         jar_start::jars_in(&mut app, &self.dir, jar, crate::pane::jar::place::HOLD);
+        // Beside the sessions, where a restore reads the marks.
+        let sessions = crate::state::sessions::sessions_dir().expect("a state root");
+        let place = app.runtime.jar_place.as_mut().expect("set above");
+        place.tokens = sessions.with_file_name("jar-tokens");
         app
     }
 
@@ -448,6 +455,8 @@ impl World {
                     && self.other.is_none()
             }
             Detach | Upgrade | SpycKilled => !self.slots.is_empty(),
+            Copied => front.is_some() && self.copy.is_none() && self.other.is_none(),
+            CopyRestored => self.copy_has_every_tab(),
             Attach | SwitchSpyc => self.other.is_some(),
             Hold => !self.held,
             Release => self.held,
@@ -469,6 +478,7 @@ impl World {
                 | Detach
                 | Upgrade
                 | SpycKilled
+                | CopyRestored
                 | Attach
         ) {
             self.leftovers_go();
@@ -779,6 +789,56 @@ impl World {
     pub fn killed_and_restored(&mut self) {
         let id = self.app().state.session_id;
         self.same = Some(roll(self.app()));
+        self.killed();
+        self.restores(id);
+    }
+
+    /// The session's file again, as another session's, its tabs unopened.
+    pub fn copied(&mut self) {
+        let mut copy = self.app().build_manifest();
+        left_by_a_gone_spyc(&mut copy);
+        copy.id = crate::state::sessions::new_id();
+        copy.name = "COPY".into();
+        copy.tasks.clear();
+        copy.closed_projects.clear();
+        for tab in copy.projects.iter_mut().flat_map(|p| &mut p.tabs) {
+            tab.unopened = true;
+        }
+        crate::state::sessions::save_session(&copy).unwrap();
+        self.copy = Some(copy.id);
+    }
+
+    /// Whether the other session names every tab spyc has, and spyc has nothing
+    /// else.
+    fn copy_has_every_tab(&self) -> bool {
+        let (Some(copy), Some(app)) = (self.copy, self.app.as_ref()) else {
+            return false;
+        };
+        let has = roll(app);
+        let Some(saved) = crate::state::sessions::saved(copy) else {
+            return false;
+        };
+        let named: Vec<usize> = (saved.projects.iter().flat_map(|p| &p.tabs))
+            .filter_map(|t| slot_of(&t.command))
+            .collect();
+        let has_all = has.projects.iter().flatten().all(|n| named.contains(n));
+        has_all && has.tasks.is_empty() && self.other.is_none() && self.closed.is_none()
+    }
+
+    /// spyc is killed, and `spyc -r` takes the other session's file.
+    pub fn killed_and_copy_restored(&mut self) {
+        let own = self.app().state.session_id;
+        let copy = std::mem::replace(&mut self.copy, own);
+        self.killed();
+        if let Some(mut saved) = own.and_then(crate::state::sessions::saved) {
+            left_by_a_gone_spyc(&mut saved);
+            crate::state::sessions::save_session(&saved).unwrap();
+        }
+        self.restores(copy);
+    }
+
+    /// spyc goes, with all it held in memory.
+    fn killed(&mut self) {
         for t in self.slots.iter_mut().flat_map(|s| &mut s.typed) {
             t.owed = Owed::AtMostOnce;
         }
@@ -798,6 +858,10 @@ impl World {
         }
         self.leave(gone);
         self.leftovers_go();
+    }
+
+    /// `spyc -r` takes session `id` as it was last saved.
+    fn restores(&mut self, id: Option<u64>) {
         let mut next = self.fresh();
         let saved = crate::state::sessions::load_manifests();
         if let Some(mut saved) = saved.into_iter().find(|m| Some(m.id) == id) {

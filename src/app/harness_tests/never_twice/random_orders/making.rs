@@ -80,6 +80,8 @@ impl World {
             LateStart => self.next_start_is_late(),
             Lapse => self.lapse(),
             SpycKilled => self.killed_and_restored(),
+            Copied => self.copied(),
+            CopyRestored => self.killed_and_copy_restored(),
             JarKilled => self.jar_killed(),
             Killed => {
                 let slot = self.front().expect("a tab").slot;
