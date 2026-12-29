@@ -302,6 +302,12 @@ impl PtyHost {
         }
     }
 
+    /// Take it for a program an earlier spyc had, as [`Self::adopted`] says.
+    #[cfg(test)]
+    pub const fn had_an_earlier_spyc(&mut self) {
+        self.adopted = true;
+    }
+
     /// Whether the program was taken back from its jar rather than started.
     pub const fn adopted(&self) -> bool {
         self.adopted

@@ -277,6 +277,7 @@ impl WhoAsked {
 
 #[cfg(test)]
 mod tests {
+    use super::super::modes::{Modes, SharedModes};
     use super::*;
 
     /// A look with every group running.
@@ -427,6 +428,126 @@ mod tests {
         };
         who.look((Some(1), Some(3)), (&[asking], false), |g| g != 2);
         assert!(!who.lets_in(), "what the shell ran after it");
+    }
+
+    /// What spyc comes to know, in the order it does.
+    #[derive(Clone, Copy)]
+    enum News {
+        /// The jar says that a group is in front.
+        Front(u32),
+        /// Output, read with that group in front, that blinks the marks or not.
+        Output { by: u32, blinks: bool },
+    }
+
+    /// Who is let in after `news`, of a zsh typed at, the loop having looked after
+    /// each that `looks` has a bit for and at the end; and whether `JOB` was seen
+    /// in front before the look that read the marks.
+    fn told(news: &[News], looks: u32, far: bool) -> (bool, bool) {
+        const JOB: u32 = 2;
+        let modes = SharedModes::default();
+        let mut who = WhoAsked::default();
+        who.runs_a_shell(true, true);
+        who.look((Some(1), Some(1)), (&[], false), |_| true);
+        who.sent(Some(1), 1, false);
+        let (mut front, mut seen_first) = (1, false);
+        let looks = looks | 1 << (news.len() - 1);
+        for (at, news) in news.iter().enumerate() {
+            match *news {
+                News::Front(group) => front = group,
+                News::Output { by, blinks } => {
+                    modes.read_with_in_front(Some(by));
+                    if blinks {
+                        modes.note_asked();
+                    }
+                    modes.publish(Modes::default());
+                }
+            }
+            if looks & (1 << at) != 0 {
+                let (askings, on) = modes.take_askings();
+                if !askings.is_empty() {
+                    seen_first = who.pile.iter().any(|seen| seen.group == JOB);
+                }
+                let runs = |group| !far || group == 1 || group == front;
+                who.look((Some(1), Some(front)), (&askings, on), runs);
+            }
+        }
+        (who.lets_in(), seen_first)
+    }
+
+    const fn output(by: u32, blinks: bool) -> News {
+        News::Output { by, blinks }
+    }
+
+    /// A shell that never asks, run by the tab's own and at its prompt, runs a
+    /// program that does: read late or in time, and whenever the loop looks, that
+    /// lets nothing into the shell once it was seen in front.
+    #[test]
+    fn what_a_program_ran_lets_nothing_into_it_in_any_order() {
+        use News::Front;
+        let in_time = [
+            Front(2),
+            output(2, false),
+            Front(3),
+            output(3, true),
+            Front(2),
+            output(2, false),
+        ];
+        let late = [
+            Front(2),
+            output(2, false),
+            Front(3),
+            output(3, false),
+            Front(2),
+            output(2, true),
+        ];
+        let mut looked_at = 0;
+        for news in [in_time, late] {
+            for (looks, far) in (0..1 << 6).flat_map(|looks| [(looks, false), (looks, true)]) {
+                let (let_in, seen_first) = told(&news, looks, far);
+                looked_at += u32::from(seen_first);
+                assert!(!let_in || !seen_first, "looks {looks:06b}, far {far}");
+            }
+        }
+        assert!(looked_at > 64, "premise: {looked_at}");
+    }
+
+    /// A command typed ahead at a shell that asks is let in, whether that asking is
+    /// read before the command is said to be in front or after, whenever the loop
+    /// looks.
+    #[test]
+    fn a_command_typed_ahead_is_let_in_in_any_order() {
+        use News::Front;
+        let orders = [
+            [
+                output(1, false),
+                output(1, true),
+                Front(2),
+                output(2, false),
+            ],
+            [
+                output(1, false),
+                Front(2),
+                output(2, true),
+                output(2, false),
+            ],
+            [
+                output(1, true),
+                Front(2),
+                output(2, false),
+                output(2, false),
+            ],
+            [
+                Front(2),
+                output(2, true),
+                output(2, false),
+                output(2, false),
+            ],
+        ];
+        for news in &orders {
+            for (looks, far) in (0..1 << 4).flat_map(|looks| [(looks, false), (looks, true)]) {
+                assert!(told(news, looks, far).0, "looks {looks:04b}, far {far}");
+            }
+        }
     }
 
     /// An earlier pane that knew nobody leaves what this one has seen.

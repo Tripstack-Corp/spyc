@@ -528,6 +528,8 @@ fn marks_asked_for_before_a_command_already_seen_in_front_were_the_shells() {
         assert!(app.open_pane_tab_in(&program, &dir));
         land(&mut app);
         shows(&mut app, "starting");
+        app.set_pane_focus(true);
+        type_keys(&mut app, "cat\r");
         let mut held = None;
         eventually("the jar held between two reads", || {
             held = spyc_jar::pause::Gate::open_now(&point).ok();
