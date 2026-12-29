@@ -38,6 +38,8 @@ pub(in crate::app) struct BoardFiles {
     unread: HashMap<Whose, String>,
     /// The folder the files are in, once it is there.
     folder: Option<PathBuf>,
+    /// Whether what the thread did was flashed since the last pass.
+    has_said: bool,
 }
 
 impl BoardFiles {
@@ -91,8 +93,8 @@ impl App {
 
     /// Take what the thread said, and have it read the board of each project
     /// opened, or given another home, since the last pass. `tabs` are the ids
-    /// of those open.
-    pub(in crate::app) fn settle_boards(&mut self, tabs: &HashSet<String>) {
+    /// of those open. Returns whether it said something, which needs a frame.
+    pub(in crate::app) fn settle_boards(&mut self, tabs: &HashSet<String>) -> bool {
         self.apply_board_notes();
         let open = self.state.open_projects().map(|p| p.id);
         let mut opened: HashMap<_, _> = open.map(|id| (id, self.board_of(id))).collect();
@@ -105,12 +107,16 @@ impl App {
         let here = opened.values().cloned().collect();
         self.runtime.pickers.boards.files.opened = opened;
         self.state.board_posts.keep_only(tabs, &here);
+        std::mem::take(&mut self.runtime.pickers.boards.files.has_said)
     }
 
     /// Take what the thread said into the Model. A board in view asks for its
     /// own frame (`App::settle_agent_board`).
     pub(in crate::app) fn apply_board_notes(&mut self) {
         for note in self.runtime.pickers.boards.files.notes.drain() {
+            // The frame for the key that asked was drawn before the disk answered.
+            let says = matches!(note, Note::TakenOff(..) | Note::Cleared(..));
+            self.runtime.pickers.boards.files.has_said |= says;
             let posts = &mut self.state.board_posts;
             let unread = &mut self.runtime.pickers.boards.files.unread;
             if let Note::Whole(whose, _) | Note::More(whose, _) | Note::Posted(whose, _) = &note {
@@ -129,6 +135,7 @@ impl App {
                     if unread.get(&whose) != Some(&why) {
                         self.state.flash_error(format!("board: {why}"));
                         unread.insert(whose, why);
+                        self.runtime.pickers.boards.files.has_said = true;
                     }
                 }
                 Note::TakenOff(thread, gone) => self.note_taken_off(&thread, gone),
