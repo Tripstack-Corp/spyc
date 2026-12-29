@@ -2,10 +2,10 @@
 //! session and group: as many as it takes for the last to say for certain that
 //! nothing does (#2659).
 
-#[cfg(test)]
-use super::AS_LISTED;
 #[cfg(target_os = "macos")]
 use super::group_pids;
+#[cfg(test)]
+use super::{AS_LISTED, NONE_LISTED};
 
 /// The processes in the session and the group `leader` led that `counts`, each
 /// read once listed.
@@ -20,7 +20,7 @@ use super::group_pids;
 pub(super) fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Vec<u32> {
     let mut before: Option<Vec<u32>> = None;
     for _ in 0..LOOKS {
-        let Listed { members, unread } = listed_under(leader);
+        let Listed { members, unread } = look(leader);
         #[cfg(test)]
         as_listed();
         let left: Vec<u32> = (members.iter().copied())
@@ -44,6 +44,14 @@ pub(super) fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Vec<u3
 /// How many looks in a row may each list a process the one before hadn't,
 /// before [`running_under`] gives up on finding that nothing runs.
 const LOOKS: usize = 64;
+
+fn look(leader: u32) -> Listed {
+    #[cfg(test)]
+    if NONE_LISTED.get() {
+        return Listed::default();
+    }
+    listed_under(leader)
+}
 
 /// The next step of [`AS_LISTED`], if a test left one.
 #[cfg(test)]

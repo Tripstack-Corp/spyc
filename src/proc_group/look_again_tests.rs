@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt as _;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
 
-use super::{AS_LISTED, left_of_exactly};
+use super::{AS_LISTED, NONE_LISTED, left_of_exactly};
 use crate::fork_lock::Fork as _;
 use crate::pane::jar::JarProcess;
 
@@ -119,4 +119,21 @@ fn a_grandchild_forked_as_the_next_look_is_made_is_found() {
     assert_eq!(pids.len(), 2, "a second look wasn't made: {left:?}");
     assert!(super::alive(pids[1]), "premise: the grandchild runs");
     assert_eq!(left, [pids[1]], "a restart would start beside it");
+}
+
+/// A look that can't list what runs says nothing of it: the program that has
+/// gone may have left something, and a start beside that is refused.
+#[test]
+fn a_look_that_can_list_nothing_never_says_that_nothing_runs() {
+    let mut program = Program::start("read x; sleep 600 & echo $!");
+    let saved = program.saved;
+    let child = program.forks();
+    program.child.wait().expect("the program ends");
+    let left = || left_of_exactly(saved.pid, saved.started, saved.exact);
+    assert_eq!(left().pids, [child], "premise: its child runs");
+    NONE_LISTED.set(true);
+    let unlisted = left();
+    NONE_LISTED.set(false);
+    assert!(!unlisted.is_empty(), "a restart would start beside {child}");
+    assert!(unlisted.named().is_empty(), "{unlisted:?}");
 }

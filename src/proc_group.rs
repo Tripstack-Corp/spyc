@@ -525,6 +525,9 @@ thread_local! {
     /// (#2659).
     pub static AS_LISTED: std::cell::RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    /// Whether this thread can't list the processes that run, as when no file
+    /// can be opened for it.
+    pub static NONE_LISTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A process as a test shows it to this thread: its pid, which a signal
     /// still reaches, and its `/proc/<pid>/stat`. It stands for one the
     /// kernel is reaping, a moment no test can hold.
