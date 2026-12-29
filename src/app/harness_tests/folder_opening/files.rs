@@ -190,6 +190,26 @@ fn keys_typed_as_a_file_opens_are_its_views() {
     });
 }
 
+/// So are they by every other way in: `q` closes the view, not spyc.
+#[test]
+fn a_q_typed_as_a_file_opens_is_its_views_by_every_way_in() {
+    for (name, open) in OPENERS {
+        with_loop(|on| {
+            let slow = ReadWatch::holding(&z(on));
+            open(on);
+            until_read(on, &slow);
+            on.keys("q");
+            assert!(!on.app.state.should_quit, "{name}: the list took it");
+            slow.let_go();
+            land_file(on);
+            on.settle();
+            assert!(pager(on).is_none(), "{name}: `q` closed it");
+            assert!(!on.app.state.should_quit, "{name}");
+            assert_eq!(on.said(), "", "{name}: no key was dropped");
+        });
+    }
+}
+
 /// A file that is there is drawn once, open.
 #[test]
 fn a_fast_file_is_drawn_once() {

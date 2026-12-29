@@ -4,6 +4,8 @@
 use super::files::{land_file, pager, split, z};
 use super::jumps::open_b;
 use super::*;
+use crate::app::state::Side;
+use crate::app::vsplit::opening_vsplit;
 
 /// `name`, a table of one record, open in the pager.
 fn table(on: &mut Loop, name: &str) -> PathBuf {
@@ -32,6 +34,20 @@ fn have_it_said(on: &mut Loop) {
     let due = on.ctx.scheduler.next().expect("a wake for the notice");
     assert!(on.app.settle_folder_notice(due, &mut on.ctx));
     assert!(said_in_the_pager(on).starts_with("reading (Esc gives up)"));
+}
+
+/// `m` twice is the table again, however slow its text is.
+#[test]
+fn m_typed_twice_leaves_the_table() {
+    with_loop(|on| {
+        let slow = ReadWatch::holding(&table(on, "a.csv"));
+        on.keys("m");
+        slow.until_held();
+        on.keys("m");
+        slow.let_go();
+        on.land();
+        assert!(is_table(on));
+    });
 }
 
 /// `m` in a table that was closed meanwhile is nothing to the next one.
@@ -113,6 +129,86 @@ fn a_table_that_turns_leaves_the_split_its_file() {
         on.land();
         let preview = on.app.view.project().right_pager.as_ref();
         assert_eq!(preview.expect("the split's file").title, "z.txt");
+    });
+}
+
+/// The split's own keys, typed before it is there, are for it: its height, its
+/// width and, once it has the keyboard, what is typed next.
+#[test]
+fn keys_typed_for_the_split_before_it_is_there_are_its() {
+    with_loop(|on| {
+        std::fs::write(z(on), "a line\n".repeat(400)).unwrap();
+        let here = on.here.clone();
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
+        on.app.set_pane_focus(false);
+        let pane = on.app.state.active_project().pane.pane_height_pct;
+        let opens = opening_vsplit(on.app.state.active_project().config.layout.vsplit_mode);
+        let slow = ReadWatch::holding(&z(on));
+        split(on);
+        slow.until_held();
+        let at = on.app.state.cur().cursor.index;
+        for key in ["f", "+", "l"] {
+            on.ctrl('a');
+            on.keys(key);
+        }
+        on.keys("G");
+        slow.let_go();
+        on.land();
+        on.settle();
+        let project = on.app.state.active_project();
+        let split = project.vsplit.expect("the split");
+        assert_eq!(split.mode, opens.mode.flipped(), "its height");
+        assert_eq!(split.width_pct, opens.width_pct + 5, "its width");
+        assert_eq!(project.pane.pane_height_pct, pane, "the pane's height");
+        assert_eq!(split.focus, Side::Right);
+        let preview = on.app.view.project().right_pager.as_ref();
+        assert!(preview.expect("a preview").scroll > 300, "`G` is its");
+        assert_eq!(on.app.state.cur().cursor.index, at, "the list's cursor");
+    });
+}
+
+/// A split given up as it was to have the keys gives them back where they were.
+#[test]
+fn a_split_given_up_leaves_the_pane_its_keys() {
+    with_loop(|on| {
+        let here = on.here.clone();
+        assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
+        on.app.set_pane_focus(false);
+        let slow = ReadWatch::holding(&z(on));
+        split(on);
+        slow.until_held();
+        on.app.set_pane_focus(true);
+        on.app.snapshot_pane_routing();
+        on.ctrl('a');
+        on.keys("l");
+        assert!(!on.app.state.pane_focused(), "premise: the split's keys");
+        on.press(KeyCode::Esc);
+        assert!(on.app.state.pane_focused());
+        slow.let_go();
+        on.land();
+        assert!(on.app.state.active_project().vsplit.is_none());
+    });
+}
+
+/// A session's split that had the keys has those typed as its file comes.
+#[test]
+fn keys_typed_as_a_restored_split_comes_are_its() {
+    with_loop(|on| {
+        let file = z(on);
+        std::fs::write(&file, "a line\n".repeat(400)).unwrap();
+        let mut shape = opening_vsplit(on.app.state.active_project().config.layout.vsplit_mode);
+        shape.focus = Side::Right;
+        let slow = ReadWatch::holding(&file);
+        on.app.restore_preview(&file, shape);
+        slow.until_held();
+        let at = on.app.state.cur().cursor.index;
+        on.keys("G");
+        slow.let_go();
+        on.land();
+        on.settle();
+        assert_eq!(on.app.state.cur().cursor.index, at, "the list's cursor");
+        let preview = on.app.view.project().right_pager.as_ref();
+        assert!(preview.expect("a preview").scroll > 300);
     });
 }
 
