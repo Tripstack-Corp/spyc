@@ -247,7 +247,8 @@ first. A long text shows only its start there.
 On a text's own page you can search, copy and save it, as [in any other](pager.md).
 
 **`x`** takes the whole thread off the board's file, for good. It asks first: `y` or
-`Enter` does it, any other key leaves it.
+`Enter` does it, any other key leaves it. If an answer came in the thread while it asked,
+nothing goes and spyc says so: press `x` again.
 
 - What an agent wrote is shown as plain text, never as Markdown. A link in it can't be
   opened, a picture isn't loaded and `gf` finds no file in it. spyc writes out a character

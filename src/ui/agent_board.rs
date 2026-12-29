@@ -347,13 +347,26 @@ impl Board {
         self
     }
 
-    /// The board drawn for `room` columns, its threads as they were made
-    /// ([`Threads::new`]) under its agents: each group's heading, and a row for
+    /// The board drawn for `room` columns: its agents, and its threads as they
+    /// were made ([`Threads::new`]) under them.
+    pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
+        self.with_threads(self.agent_lines(room, theme))
+    }
+
+    /// `agents` with the threads' lines after them.
+    pub fn with_threads(&self, mut agents: Vec<Line<'static>>) -> Vec<Line<'static>> {
+        if let Some(threads) = &self.threads {
+            agents.extend_from_slice(threads.lines());
+        }
+        agents
+    }
+
+    /// The agents drawn for `room` columns: each group's heading, and a row for
     /// each agent with its glyph, name, place and age, then why, its checkout and
     /// what it posted. The name and the place are cut in a narrow terminal, and
     /// the checkout cut then dropped, then what it posted, so what the agent
     /// needs shows.
-    pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
+    pub fn agent_lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
         let cap = (room.saturating_sub(FIXED_COLS + WHY_COLS) / 2).clamp(NAME_MIN, NAME_MAX);
         let widest = |text: fn(&Row) -> &str| {
             let widths = self.rows.iter().map(|row| display_width(text(row)));
@@ -400,11 +413,7 @@ impl Board {
                 Line::from(Span::styled(format!("{} ({n})", group.heading()), heading))
             }
         });
-        let mut lines: Vec<Line<'static>> = drawn.collect();
-        if let Some(threads) = &self.threads {
-            lines.extend_from_slice(threads.lines());
-        }
-        lines
+        drawn.collect()
     }
 }
 

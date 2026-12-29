@@ -375,7 +375,7 @@ impl AppState {
             | PromptKind::ArchiveMountConfirm { .. }
             | PromptKind::ArchiveWriteConfirm { .. }
             | PromptKind::BoardClearConfirm(_)
-            | PromptKind::BoardTakeOffConfirm { .. }
+            | PromptKind::BoardTakeOffConfirm(_)
             | PromptKind::GraveyardPurgeAllConfirm(_) => PromptResult::Handled,
             // These need terminal/overlay/pager — caller handles them.
             // Terminal-touching — handled by `App::dispatch_prompt`.

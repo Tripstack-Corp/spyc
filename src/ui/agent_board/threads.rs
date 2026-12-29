@@ -193,12 +193,13 @@ fn lines(rows: &[ThreadRow], made_for: &MadeFor) -> Vec<Line<'static>> {
         widths.max().unwrap_or(0)
     };
     let number_w = widest(&|row| format!("#{}", row.number));
+    let age_w = widest(&|row| row.age.clone()).max(3);
     let agent_w = widest(&|row| row.agent.clone()).min(name_most);
     let place_w = widest(&|row| row.place.clone()).min(name_most);
     let laid_out = |parts: Parts| {
         let end_w = widest(&|row| row.end(parts.pages));
         let before = [
-            (true, 1 + number_w + 2 + 3 + 2),
+            (true, 1 + number_w + 2 + age_w + 2),
             (parts.agent, agent_w + 2),
             (parts.place, place_w + 1),
             (parts.kind, 8 + 2),
@@ -216,7 +217,7 @@ fn lines(rows: &[ThreadRow], made_for: &MadeFor) -> Vec<Line<'static>> {
     let dim = Style::default().add_modifier(Modifier::DIM);
     let line = |row: &ThreadRow| {
         let number = format!("#{}", row.number);
-        let mut text = format!(" {number:<number_w$}  {:>3}  ", row.age);
+        let mut text = format!(" {number:<number_w$}  {:>age_w$}  ", row.age);
         if parts.agent {
             text += &display_pad_right(&cut(&row.agent, agent_w), agent_w);
             if parts.place {
@@ -352,12 +353,16 @@ fn body(post: &Post, room: usize, lines: &mut Vec<Line<'static>>) {
 /// `text` with spaces to the next stop in place of each tab.
 fn untabbed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    // Kept as it goes: a body may be 20,000 tabs in one line.
+    let mut at = 0;
     for (n, cell) in text.split('\t').enumerate() {
         if n > 0 {
-            let to = TAB - display_width(&out) % TAB;
+            let to = TAB - at % TAB;
             out.extend(std::iter::repeat_n(' ', to));
+            at += to;
         }
         out.push_str(cell);
+        at += display_width(cell);
     }
     out
 }

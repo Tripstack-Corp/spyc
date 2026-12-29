@@ -10,7 +10,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use rustix::fs::OFlags;
 use sha2::{Digest as _, Sha256};
 
-use super::{CAP, KEPT_FOR, ROOM, lines};
+use super::lines::{self, Without};
+use super::{CAP, KEPT_FOR, ROOM};
 use crate::agent::board_posts::{Post, Said};
 use crate::state::private;
 
@@ -194,28 +195,45 @@ impl File {
         done.map_err(|e| cant("written", &e))
     }
 
-    /// Take the thread of `root` out of the file. Returns what the board says
-    /// then, and how many posts went.
-    pub(super) fn take_off(&mut self, root: u64, at: i64) -> Result<(Read, usize), String> {
-        let _held = lock(&self.dir).map_err(|e| not_locked(&e))?;
-        let read = self.read()?;
+    /// Take the thread of `root` out of the file, unless a post later than
+    /// `newest` is in it. Returns what the board says beside what was read before,
+    /// and how many posts went.
+    pub(super) fn take_off(
+        &mut self,
+        root: u64,
+        newest: u64,
+        at: i64,
+    ) -> (Read, Result<usize, String>) {
+        let _held = match lock(&self.dir) {
+            Ok(held) => held,
+            Err(e) => return (Read::Same, Err(not_locked(&e))),
+        };
+        let read = match self.read() {
+            Ok(read) => read,
+            Err(why) => return (Read::Same, Err(why)),
+        };
         if self.seen.is_none() {
-            return Ok((read, 0));
+            return (read, Ok(0));
         }
         let done = self.text().and_then(|(head, rest)| {
-            let (left, gone) = lines::without(&rest, root, at);
-            if gone > 0 {
-                self.rewrite(&head, &left)?;
+            let without = lines::without(&rest, root, newest, at);
+            if let Without::Text(left, _) = &without {
+                self.rewrite(&head, left)?;
                 self.drop_leftovers();
             }
-            Ok(gone)
+            Ok(without)
         });
-        let gone = done.map_err(|e| cant("written", &e))?;
-        if gone == 0 {
-            return Ok((read, 0));
+        match done {
+            Err(e) => (read, Err(cant("written", &e))),
+            Ok(Without::Gone) => (read, Ok(0)),
+            Ok(Without::Newer(post)) => (read, Err(super::newer(post))),
+            Ok(Without::Text(_, gone)) => {
+                self.forget();
+                // They are gone, whether or not the rest can be read. Why it
+                // can't is said at the next look.
+                (self.read().unwrap_or(Read::Same), Ok(gone))
+            }
         }
-        self.forget();
-        Ok((self.read()?, gone))
     }
 
     /// Remove what a rewrite of this board that was cut off left: it holds posts

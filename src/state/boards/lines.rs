@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{FORM, KEPT_FOR};
-use crate::agent::board_posts::{BODY_BYTES, Kind, Post, Said, TEXT_CHARS, clean_body};
+use crate::agent::board_posts::{BODY_BYTES, Kind, Post, Roots, Said, TEXT_CHARS, clean_body};
 
 /// The highest number a post has. One above it is no post's: with the number
 /// after the last there is, the next post would get the same again.
@@ -154,28 +154,45 @@ pub(super) fn has(text: &str, wanted: u64) -> bool {
     })
 }
 
+/// What taking a thread off leaves.
+pub(super) enum Without {
+    /// The lines there are then, and how many posts went.
+    Text(String, usize),
+    /// This post came in it since, and nothing goes.
+    Newer(u64),
+    /// No post of it is there.
+    Gone,
+}
+
 /// `text`, whole lines after the first, without any about the thread of `root`,
-/// and with one at its end that says when it was taken off. Returns how many
-/// posts went, too: with none `text` is as it was.
-pub(super) fn without(text: &str, root: u64, at: i64) -> (String, usize) {
+/// whose last post to be shown was `newest`, and with one at its end that says
+/// when it was taken off.
+pub(super) fn without(text: &str, root: u64, newest: u64, at: i64) -> Without {
     let lines = objects(text);
     let threads = Threads::of(&lines);
     let mut kept = String::with_capacity(text.len());
     let mut gone = 0;
     for (text, line) in &lines {
-        if about(line).is_some_and(|post| threads.root(post) == root) {
-            gone += usize::from(line.contains_key("post"));
+        if threads.root(line) == Some(root) {
+            // Of a post it can't show spyc can't tell the user.
+            match said(line) {
+                Some(Said::Post(post)) if post.number > newest => {
+                    return Without::Newer(post.number);
+                }
+                Some(Said::Post(_)) => gone += 1,
+                _ => {}
+            }
         } else {
             kept.push_str(text);
             kept.push('\n');
         }
     }
     if gone == 0 {
-        return (text.to_owned(), 0);
+        return Without::Gone;
     }
     kept.push_str(&of_off(root, at));
     kept.push('\n');
-    (kept, gone)
+    Without::Text(kept, gone)
 }
 
 /// The lines of `text` that are JSON objects, as written and as read.
@@ -186,30 +203,24 @@ fn objects(text: &str) -> Vec<(&str, Map<String, Value>)> {
         .collect()
 }
 
-/// The post that `line` is, or is about.
-fn about(line: &Map<String, Value>) -> Option<u64> {
-    let names = ["post", "go_on", "off"];
-    names.iter().find_map(|name| number(line, name))
-}
-
-/// Which thread each post is in.
-struct Threads(HashMap<u64, u64>);
+/// Which thread each line is in.
+struct Threads(Roots);
 
 impl Threads {
     fn of(lines: &[(&str, Map<String, Value>)]) -> Self {
-        let answers = lines
+        let posts = lines
             .iter()
-            .filter_map(|(_, line)| Some((number(line, "post")?, number(line, "answers")?)));
-        Self(answers.collect())
+            .filter_map(|(_, line)| Some((number(line, "post")?, number(line, "answers"))));
+        Self(Roots::of(posts))
     }
 
-    /// The number of the first post of the thread `post` is in.
-    fn root(&self, mut post: u64) -> u64 {
-        // Each post answers an earlier one, so this ends.
-        while let Some(&to) = self.0.get(&post).filter(|&&to| to < post) {
-            post = to;
+    /// The number of the first post of the thread that `line` is in, or is about.
+    fn root(&self, line: &Map<String, Value>) -> Option<u64> {
+        if let Some(post) = number(line, "post") {
+            return Some(self.0.root(post, number(line, "answers")));
         }
-        post
+        let about = number(line, "go_on").or_else(|| number(line, "off"));
+        about.map(|post| self.0.of_number(post))
     }
 }
 
@@ -227,7 +238,13 @@ pub(super) fn read(text: &str) -> Lines {
         if let Some(number) = number(&line, "post") {
             lines.highest = lines.highest.max(number);
         }
-        lines.said.extend(said(&line));
+        let passed = || {
+            Some(Said::Passed {
+                number: number(&line, "post")?,
+                answers: number(&line, "answers")?,
+            })
+        };
+        lines.said.extend(said(&line).or_else(passed));
     }
     lines
 }
@@ -307,9 +324,8 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
     let mut clock = i64::MIN;
     for (order, (text, line)) in lines.iter().enumerate() {
         let new = together.len();
-        let place = about(line).map_or(new, |post| {
-            *threads.entry(answers.root(post)).or_insert(new)
-        });
+        let root = answers.root(line);
+        let place = root.map_or(new, |root| *threads.entry(root).or_insert(new));
         let at = line.get("at").and_then(Value::as_i64);
         let believed = at.filter(|at| *at <= now.saturating_add(AHEAD));
         clock = clock.max(believed.unwrap_or(clock));

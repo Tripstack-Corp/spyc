@@ -26,7 +26,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),
-        PromptKind::BoardTakeOffConfirm { .. } => (
+        PromptKind::BoardTakeOffConfirm(_) => (
             " spyc — take a thread off the board ",
             76,
             &[

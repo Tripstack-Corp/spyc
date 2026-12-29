@@ -19,7 +19,7 @@ use super::super::state::ProjectId;
 use super::super::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use super::posts::{line_of, page};
 use crate::agent::board_posts::{Post, Whose};
-use crate::state::boards::{self, Note, Write};
+use crate::state::boards::{self, Note, TakeOff, Write, newer};
 use crate::ui::agent_board::threads::counted;
 
 /// How long spyc on its way out waits for what it was given to post to be in
@@ -131,18 +131,7 @@ impl App {
                         unread.insert(whose, why);
                     }
                 }
-                Note::TakenOff(whose, root, Ok(in_file)) => {
-                    let gone = in_file.max(posts.take_off(&whose, root));
-                    let said = match gone {
-                        0 => format!("#{root} had gone already"),
-                        1 => format!("#{root} taken off"),
-                        n => format!("#{root} taken off with {}", counted(n - 1, "answer")),
-                    };
-                    self.say_on_the_board(&said, false);
-                }
-                Note::TakenOff(_, root, Err(why)) => {
-                    self.say_on_the_board(&format!("#{root} wasn't taken off: {why}"), true);
-                }
+                Note::TakenOff(thread, gone) => self.note_taken_off(&thread, gone),
                 Note::Cleared(whose, Ok(in_file)) => {
                     let gone = in_file.max(posts.on(&whose).count());
                     posts.replace(&whose, Vec::new());
@@ -154,6 +143,34 @@ impl App {
                     .flash_error(format!("board: nothing was taken off: {why}")),
             }
         }
+    }
+
+    /// Say that `thread` went, `gone` posts of its file, or why it didn't.
+    fn note_taken_off(&mut self, thread: &TakeOff, gone: Result<usize, String>) {
+        let posts = &mut self.state.board_posts;
+        let root = thread.root;
+        let gone = match &thread.whose {
+            // One not in the file under this number is still shown if it was.
+            Whose::Home(_) => gone.inspect(|gone| {
+                if *gone > 0 {
+                    posts.take_off(&thread.whose, root);
+                }
+            }),
+            Whose::Project(_) => match posts.last_of(&thread.whose, root) {
+                Some(last) if last > thread.newest => Err(newer(last)),
+                _ => Ok(posts.take_off(&thread.whose, root)),
+            },
+        };
+        let (said, failed) = match gone {
+            Ok(0) => (format!("#{root} had gone already"), false),
+            Ok(1) => (format!("#{root} taken off"), false),
+            Ok(n) => {
+                let answers = counted(n - 1, "answer");
+                (format!("#{root} taken off with {answers}"), false)
+            }
+            Err(why) => (format!("#{root} wasn't taken off: {why}"), true),
+        };
+        self.say_on_the_board(&said, failed);
     }
 
     /// Note a post in the session's event log, which has no word of it.

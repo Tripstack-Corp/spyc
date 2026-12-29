@@ -323,12 +323,20 @@ impl App {
             None => (board, None),
         };
         let line = line.or_else(|| board.step(0, false));
-        let lines = board.lines(room, &self.view.theme);
-        if old == Some(&board) && view.lines == lines && view.picker_cursor == line {
+        let title = title(&board, line);
+        // The threads' lines are equal where the boards are: there may be
+        // thousands, and this runs at each pass.
+        let agents = board.agent_lines(room, &self.view.theme);
+        if old == Some(&board)
+            && view.picker_cursor == line
+            && view.title == title
+            && agents.iter().eq(view.lines.iter().take(agents.len()))
+        {
             return false;
         }
+        let lines = board.with_threads(agents);
         if let Some(view) = self.view.project_mut().pager.as_mut() {
-            title(&board, line).clone_into(&mut view.title);
+            title.clone_into(&mut view.title);
             view.lines = lines.into();
             view.agent_board = Some(board);
             view.picker_cursor = line;
@@ -359,7 +367,10 @@ impl App {
         let thread = self.thread_highlighted();
         match key.code {
             KeyCode::Enter if let Some(root) = thread => self.open_thread(root),
-            KeyCode::Char('x') if !with_ctrl_or_alt(key) => self.ask_to_take_off(thread?),
+            KeyCode::Char('x') if !with_ctrl_or_alt(key) => {
+                let whose = self.board_of(self.state.active_project().id);
+                self.ask_to_take_off(whose, thread?);
+            }
             KeyCode::Char('u' | 's' | '<') if thread.is_some() && !with_ctrl_or_alt(key) => {
                 let view = self.view.project_mut().pager.as_mut()?;
                 view.flash = Some("that key is an agent's: Enter opens the thread".to_owned());

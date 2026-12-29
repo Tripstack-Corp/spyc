@@ -122,6 +122,11 @@ pub enum Said {
         was: String,
         tab: String,
     },
+    /// A post that this spyc can't show, which answers `answers`.
+    Passed {
+        number: u64,
+        answers: u64,
+    },
 }
 
 /// `raw` as a post keeps it: its ends trimmed, and cleaned as a notification's
@@ -216,6 +221,41 @@ pub struct Thread<'a> {
     pub posts: Vec<&'a Post>,
 }
 
+/// The thread each number of a board is in, by that of its first post. The file
+/// and the Model both ask this, so what is taken off is what was shown.
+pub struct Roots(HashMap<u64, u64>);
+
+impl Roots {
+    /// From each post's number and what it answers. Of two posts with one number
+    /// the first is what an answer to it answers.
+    pub fn of(posts: impl Iterator<Item = (u64, Option<u64>)>) -> Self {
+        let mut answers = BTreeMap::new();
+        for (number, to) in posts {
+            answers.entry(number).or_insert(to);
+        }
+        let mut roots = Self(HashMap::with_capacity(answers.len()));
+        // Each answers a lower number, whose thread is known by then.
+        for (number, to) in answers {
+            let root = roots.root(number, to);
+            roots.0.insert(number, root);
+        }
+        roots
+    }
+
+    /// The thread of a post `number` that answers `to`.
+    pub fn root(&self, number: u64, to: Option<u64>) -> u64 {
+        match to.filter(|to| *to < number) {
+            Some(to) => self.of_number(to),
+            None => number,
+        }
+    }
+
+    /// The thread of the first post `number`.
+    pub fn of_number(&self, number: u64) -> u64 {
+        self.0.get(&number).copied().unwrap_or(number)
+    }
+}
+
 /// One board, as this spyc has read it.
 #[derive(Debug, Default)]
 struct Board {
@@ -224,6 +264,9 @@ struct Board {
     posts: BTreeMap<(u64, usize), Post>,
     /// The place in `posts` of each tab's latest.
     newest: HashMap<String, (u64, usize)>,
+    /// What each post that this spyc can't show answers: its own answers are in
+    /// that thread.
+    passed: HashMap<u64, u64>,
 }
 
 impl Board {
@@ -237,16 +280,10 @@ impl Board {
         self.posts.insert(place, post);
     }
 
-    /// The thread each number is in, by that of its first post. Each post
-    /// answers an earlier one, so that one's is known by then.
-    fn roots(&self) -> HashMap<u64, u64> {
-        let mut roots: HashMap<u64, u64> = HashMap::new();
-        for (&(number, _), post) in &self.posts {
-            let to = post.answers.filter(|to| *to < number);
-            let root = to.map_or(number, |to| roots.get(&to).copied().unwrap_or(to));
-            roots.entry(number).or_insert(root);
-        }
-        roots
+    fn roots(&self) -> Roots {
+        let shown = self.posts.iter().map(|((n, _), post)| (*n, post.answers));
+        let passed = self.passed.iter().map(|(n, to)| (*n, Some(*to)));
+        Roots::of(shown.chain(passed))
     }
 
     /// Take the thread of `root` off. Returns how many posts went.
@@ -254,7 +291,9 @@ impl Board {
         let roots = self.roots();
         let before = self.posts.len();
         self.posts
-            .retain(|(number, _), _| roots.get(number) != Some(&root));
+            .retain(|(n, _), post| roots.root(*n, post.answers) != root);
+        self.passed
+            .retain(|n, to| roots.root(*n, Some(*to)) != root);
         self.newest.clear();
         for (place, post) in &self.posts {
             self.newest.insert(post.tab.clone(), *place);
@@ -272,7 +311,9 @@ impl Board {
         let roots = self.roots();
         let mut threads: HashMap<u64, ((u64, usize), usize, usize)> = HashMap::new();
         for (place, post) in &self.posts {
-            let thread = threads.entry(roots[&place.0]).or_default();
+            let thread = threads
+                .entry(roots.root(place.0, post.answers))
+                .or_default();
             *thread = (*place, thread.1 + 1, thread.2 + post.bytes());
         }
         let mut oldest: Vec<_> = threads.into_iter().collect();
@@ -354,6 +395,9 @@ impl Posts {
                     board.add(post);
                 }
                 Said::Renamed { was, tab } => board.renamed(&was, &tab),
+                Said::Passed { number, answers } => {
+                    board.passed.insert(number, answers);
+                }
             }
         }
         if matches!(whose, Whose::Project(_)) {
@@ -383,7 +427,7 @@ impl Posts {
         let mut threads: Vec<Thread<'_>> = Vec::new();
         // From the latest post back, so a thread is met at its last.
         for ((number, _), post) in board.posts.iter().rev() {
-            let root = roots.get(number).copied().unwrap_or(*number);
+            let root = roots.root(*number, post.answers);
             let place = *at.entry(root).or_insert_with(|| {
                 threads.push(Thread {
                     root,
@@ -403,6 +447,12 @@ impl Posts {
     pub fn thread(&self, whose: &Whose, root: u64) -> Option<Thread<'_>> {
         let mut threads = self.threads(whose).into_iter();
         threads.find(|thread| thread.root == root)
+    }
+
+    /// The number of the last post in the thread of `root` on `whose` board.
+    pub fn last_of(&self, whose: &Whose, root: u64) -> Option<u64> {
+        let last = self.thread(whose, root)?.posts.last()?.number;
+        Some(last)
     }
 
     /// Whether a post `number` is on `whose` board, as far as this spyc has read.

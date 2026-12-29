@@ -120,11 +120,20 @@ pub enum Write {
         tab: String,
     },
     /// Take the thread of the post `root` off this board.
-    TakeOff { whose: Whose, root: u64 },
+    TakeOff(TakeOff),
     /// Take every post off this board.
     Clear(Whose),
     /// Answer once everything told before this is done.
     Flush(Sender<()>),
+}
+
+/// A thread to be taken off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakeOff {
+    pub whose: Whose,
+    pub root: u64,
+    /// The number of its last post, as it was shown: with a later one it stays.
+    pub newest: u64,
 }
 
 /// A post to be written.
@@ -167,10 +176,10 @@ pub enum Note {
     Unread(Whose, String),
     /// A post of this spyc's was written.
     Posted(Whose, Box<Post>),
-    /// The thread of `root` was taken off a board, so many posts of it, or why
-    /// it wasn't. What the board says without it has landed by then, but that
+    /// The thread was taken off its board, so many posts of it, or why it
+    /// wasn't. What the board says without it has landed by then, but that
     /// of a board in memory.
-    TakenOff(Whose, u64, Result<usize, String>),
+    TakenOff(TakeOff, Result<usize, String>),
     /// A board was cleared of so many posts, or why it wasn't.
     Cleared(Whose, Result<usize, String>),
 }
@@ -199,6 +208,11 @@ pub fn spawn(
 /// Why an answer to post `number` isn't posted.
 pub fn not_there(number: u64) -> String {
     format!("`answers` names #{number}, which isn't on your project's board")
+}
+
+/// Why a thread that post `number` came in stays.
+pub fn newer(number: u64) -> String {
+    format!("#{number} came in it since")
 }
 
 /// Every board the thread has been told of.
@@ -233,7 +247,7 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
             Write::Look(all) => all.iter().for_each(|whose| boards.look(whose)),
             Write::Post(posting) => boards.post(*posting),
             Write::Renamed { whose, was, tab } => boards.renamed(&whose, &was, &tab),
-            Write::TakeOff { whose, root } => boards.take_off(whose, root),
+            Write::TakeOff(thread) => boards.take_off(thread),
             Write::Clear(whose) => boards.clear(whose),
             Write::Flush(done) => {
                 let _ = done.send(());
@@ -327,18 +341,15 @@ impl Boards<'_> {
         }
     }
 
-    fn take_off(&mut self, whose: Whose, root: u64) {
+    fn take_off(&mut self, thread: TakeOff) {
         let at = (self.clock)();
         // A board in memory is the loop's to take it off.
-        let taken = self.file(&whose).map(|file| file.take_off(root, at));
-        let gone = match taken.unwrap_or(Ok((Read::Same, 0))) {
-            Ok((read, gone)) => {
-                self.say(&whose, read);
-                Ok(gone)
-            }
-            Err(why) => Err(why),
-        };
-        let _ = self.notes.send(Note::TakenOff(whose, root, gone));
+        let taken = self
+            .file(&thread.whose)
+            .map(|file| file.take_off(thread.root, thread.newest, at));
+        let (read, gone) = taken.unwrap_or((Read::Same, Ok(0)));
+        self.say(&thread.whose, read);
+        let _ = self.notes.send(Note::TakenOff(thread, gone));
     }
 
     fn clear(&mut self, whose: Whose) {

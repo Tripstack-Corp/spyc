@@ -159,7 +159,7 @@ fn post(board: &mut File, text: &str) -> Result<u64, String> {
 fn numbers(said: &[Said]) -> Vec<u64> {
     let number = |said: &Said| match said {
         Said::Post(post) => Some(post.number),
-        Said::Renamed { .. } => None,
+        _ => None,
     };
     said.iter().filter_map(number).collect()
 }
@@ -439,7 +439,7 @@ fn a_body_or_an_answer_no_spyc_wrote_is_bounded() {
         .iter()
         .filter_map(|said| match said {
             Said::Post(post) => Some(post),
-            Said::Renamed { .. } => None,
+            _ => None,
         })
         .collect();
     assert_eq!(posts.len(), 3);
@@ -489,7 +489,7 @@ fn an_answer_needs_its_post_to_be_there() {
     assert!(!place.path().exists(), "no file for it");
     post(&mut there, "one").unwrap();
     assert_eq!(answer(&mut here, "two", 1), Ok(2));
-    assert_eq!(there.take_off(1, NOW).map(|(_, gone)| gone), Ok(2));
+    assert_eq!(there.take_off(1, 2, NOW).1, Ok(2));
     let why = answer(&mut here, "three", 2).unwrap_err();
     assert!(why.contains("isn't on"), "{why}");
     assert_eq!(post(&mut here, "three"), Ok(3), "no number twice");
@@ -526,23 +526,28 @@ fn a_thread_taken_off_leaves_the_others() {
     fs::write(&left, "a secret").unwrap();
     let mut board = place.board();
     let was = place.text();
-    let why = disk::with(Fault::NoNewFile, || board.take_off(1, NOW)).unwrap_err();
+    let why = disk::with(Fault::NoNewFile, || board.take_off(1, 9, NOW))
+        .1
+        .unwrap_err();
     assert!(why.contains("can't be written"), "{why}");
     assert_eq!(place.text(), was);
-    assert_eq!(board.take_off(9, NOW).map(|(_, gone)| gone), Ok(0));
+    assert_eq!(board.take_off(9, 9, NOW).1, Ok(0));
     assert_eq!(place.text(), was, "no such thread");
-    let (read, gone) = board.take_off(1, NOW + 5).unwrap();
+    let (_, stays) = board.take_off(1, 3, NOW);
+    assert!(stays.unwrap_err().contains("#4"), "one that wasn't shown");
+    assert_eq!(place.text(), was);
+    let (read, gone) = board.take_off(1, 4, NOW + 5);
     let Read::Whole(said) = read else {
         panic!("all that is left: {read:?}");
     };
-    assert_eq!((numbers(&said), gone), (vec![2, 6], 3));
+    assert_eq!((numbers(&said), gone), (vec![2, 6], Ok(3)));
     let off = json!({"off": 1, "at": NOW + 5});
     assert_eq!(place.lines()[1..4], kept);
     assert_eq!(place.lines()[4], off);
     assert!(!left.exists());
     assert_eq!(post(&mut board, "next"), Ok(7));
     assert_eq!(found(&place, NOW), [2, 6, 7]);
-    assert_eq!(place.board().take_off(1, NOW).map(|(_, gone)| gone), Ok(0));
+    assert_eq!(place.board().take_off(1, 9, NOW).1, Ok(0));
 }
 
 /// A thread goes thirty days after its last post, whole, and not before.
@@ -1069,13 +1074,31 @@ fn the_thread_shown_is_the_thread_taken_off() {
     note["kind"] = json!("note");
     place.holds(1, &[line(1, NOW), note, to(4, 2), line(5, NOW)]);
     assert_eq!(threads(&place), [(5, vec![5]), (1, vec![1, 4])]);
-    place.board().take_off(1, NOW).unwrap();
+    place.board().take_off(1, 9, NOW).1.unwrap();
     assert_eq!(threads(&place), [(5, vec![5])]);
     assert!(!place.text().contains("note"), "the note went with it");
 
     let lines = [line(3, NOW), line(7, NOW), to(7, 3), to(8, 7)];
     place.holds(1, &lines);
     assert_eq!(threads(&place), [(7, vec![7, 8]), (3, vec![3, 7])]);
-    place.board().take_off(3, NOW).unwrap();
+    place.board().take_off(3, 9, NOW).1.unwrap();
     assert_eq!(threads(&place), [(7, vec![7, 8])]);
+}
+
+/// What another spyc posted as `x` is refused, or fails, is said all the same.
+#[test]
+fn a_thread_that_stays_says_what_came() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    post(&mut here, "one").unwrap();
+    assert_eq!(answer(&mut there, "two", 1), Ok(2));
+    let (read, stays) = here.take_off(1, 1, NOW);
+    assert!(stays.unwrap_err().contains("#2"));
+    let Read::More(said) = read else {
+        panic!("the answer: {read:?}");
+    };
+    assert_eq!(numbers(&said), [2]);
+    assert_eq!(answer(&mut there, "three", 1), Ok(3));
+    let (read, failed) = disk::with(Fault::NoNewFile, || here.take_off(1, 3, NOW));
+    assert!(failed.is_err() && matches!(read, Read::More(_)), "{read:?}");
 }

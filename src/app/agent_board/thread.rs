@@ -13,8 +13,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::posts::when;
 use super::with_ctrl_or_alt;
+use crate::agent::board_posts::Whose;
 use crate::app::{App, Effect, Mode, PagerView, Prompt, PromptKind};
-use crate::state::boards::Write;
+use crate::state::boards::{TakeOff, Write};
 use crate::ui::agent_board::At;
 use crate::ui::agent_board::threads::{MadeFor, ThreadPage, Threads, counted, page};
 use crate::ui::pager::PickerKind;
@@ -150,13 +151,33 @@ impl App {
 
     /// The keys of a thread's page: `j`/`k` and the keys that page move the
     /// highlight, Enter opens the whole body of the post it is on and `x` takes
-    /// the thread off. Others fall through to the pager's.
+    /// the thread off. `v` does nothing on it or on a body's page. Others fall
+    /// through to the pager's, and all but `v` while it selects.
     pub(in crate::app) fn handle_pager_thread(
         &mut self,
         key: KeyEvent,
         viewport: u16,
     ) -> Option<Vec<Effect>> {
-        self.picker_in_view(PickerKind::Thread).then_some(())?;
+        let view = self.active_pager_ref()?;
+        let on_thread = view.picker == Some(PickerKind::Thread);
+        let under = view.covered.as_ref();
+        let on_body = under.is_some_and(|under| under.board_thread.is_some());
+        if !on_thread && !on_body {
+            return None;
+        }
+        if key.code == KeyCode::Char('v') && !with_ctrl_or_alt(key) {
+            // An editor's return would leave these titles over any text.
+            let instead = if on_thread {
+                "Enter opens a body, and s there saves it"
+            } else {
+                "s saves it to a file, to edit there"
+            };
+            self.set_active_pager_flash(instead.to_owned());
+            return Some(Vec::new());
+        }
+        if on_body || view.is_placement() || view.is_visual() {
+            return None;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let page = isize::try_from(viewport.max(1)).unwrap_or(1);
         let half = (page / 2).max(1);
@@ -172,6 +193,8 @@ impl App {
             _ if with_ctrl_or_alt(key) => return None,
             KeyCode::Char('j') => 1,
             KeyCode::Char('k') => -1,
+            // The rows are laid out for the whole width.
+            KeyCode::Char('l') => 0,
             KeyCode::Char(' ') => page,
             KeyCode::Char('b') => -page,
             KeyCode::Enter => {
@@ -180,7 +203,9 @@ impl App {
             }
             KeyCode::Char('x') => {
                 let view = self.view.project().pager.as_ref()?;
-                self.ask_to_take_off(view.board_thread.as_ref()?.root);
+                let shown = view.board_thread.as_ref()?;
+                let (whose, root) = (shown.whose.clone(), shown.root);
+                self.ask_to_take_off(whose, root);
                 0
             }
             _ => return None,
@@ -231,12 +256,10 @@ impl App {
         self.put_over(body);
     }
 
-    /// Ask whether to take the thread of `root` off the board of the page or the
-    /// board in view. The question has none of an agent's words.
-    pub(super) fn ask_to_take_off(&mut self, root: u64) {
-        let project = self.state.active_project();
-        let (whose, label) = (self.board_of(project.id), project.label());
-        let label = spyc_jar::clean::shown_name(&label);
+    /// Ask whether to take the thread of `root` off `whose` board, which is in
+    /// view. The question has none of an agent's words.
+    pub(super) fn ask_to_take_off(&mut self, whose: Whose, root: u64) {
+        let label = spyc_jar::clean::shown_name(&self.state.active_project().label());
         let Some(thread) = self.state.board_posts.thread(&whose, root) else {
             if let Some(view) = self.view.project_mut().pager.as_mut() {
                 view.flash = Some(GONE.to_owned());
@@ -251,8 +274,14 @@ impl App {
             "Take #{}{answers} off the board of {label}, for good? [Y/n] ",
             thread.posts[0].number
         );
+        let newest = thread.posts.last().map_or(root, |post| post.number);
+        let thread = TakeOff {
+            whose,
+            root,
+            newest,
+        };
         self.state.mode = Mode::Prompting(Prompt::simple(
-            PromptKind::BoardTakeOffConfirm { whose, root },
+            PromptKind::BoardTakeOffConfirm(thread),
             question,
         ));
     }
@@ -263,7 +292,7 @@ impl App {
         let asked = std::mem::replace(&mut self.state.mode, Mode::Normal);
         let yes = matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter);
         let Mode::Prompting(Prompt {
-            kind: PromptKind::BoardTakeOffConfirm { whose, root },
+            kind: PromptKind::BoardTakeOffConfirm(thread),
             ..
         }) = asked
         else {
@@ -272,12 +301,15 @@ impl App {
         if !yes || with_ctrl_or_alt(key) {
             return Vec::new();
         }
-        if let Err(why) = self.write_on_board(Write::TakeOff { whose, root }) {
+        if let Err(why) = self.write_on_board(Write::TakeOff(thread.clone())) {
             self.say_on_the_board(&format!("nothing was taken off: {why}"), true);
             return Vec::new();
         }
         let slot = &mut self.view.project_mut().pager;
-        let on_it = |view: &PagerView| view.board_thread.as_ref().is_some_and(|t| t.root == root);
+        let on_it = |view: &PagerView| {
+            let shown = view.board_thread.as_ref();
+            shown.is_some_and(|t| t.root == thread.root && t.whose == thread.whose)
+        };
         if slot.as_ref().is_some_and(on_it) {
             *slot = slot.take().and_then(|view| view.covered).map(|view| *view);
             self.view.needs_full_repaint = true;
