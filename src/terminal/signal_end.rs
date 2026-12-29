@@ -94,12 +94,17 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
             libc::alarm(1);
         }
     }
-    let mut words = LastWords::of(sig);
+    let mut words = None;
     // 128 + signum is the shell's own convention for death by signal.
     let status = 128 + sig;
     let mut given = false;
     for looks in 0_u32.. {
-        if !given && last_word::is_ours(looks >= CUT_AFTER.load(Ordering::SeqCst)) && words.said() {
+        // What a client's terminal is sent goes by what the writer's last frame left
+        // on its stacks, so it is put together once that has ended.
+        if !given
+            && last_word::is_ours(looks >= CUT_AFTER.load(Ordering::SeqCst))
+            && words.get_or_insert_with(|| LastWords::of(sig)).said()
+        {
             put_the_settings_back();
             given = true;
         }

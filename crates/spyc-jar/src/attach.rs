@@ -396,6 +396,12 @@ fn show(out: impl AsFd, entries: &Shown, bytes: &[u8]) -> std::io::Result<()> {
     went
 }
 
+/// Write `bytes` as the output relay does, for a test of a signal that comes then.
+#[cfg(feature = "test-support")]
+pub fn shows(out: impl AsFd, bytes: &[u8]) -> std::io::Result<()> {
+    show(out, &Shown::default(), bytes)
+}
+
 /// How the output relay's end reaches the relay: told once, or, if the
 /// thread unwinds first, that it stopped.
 struct Told(Option<mpsc::Sender<Ended>>);

@@ -35,6 +35,8 @@ const UNTIMED: &str = "SPYC_END_UNTIMED";
 const BEGIN: &[u8] = b"<begin>";
 /// More than any terminal holds unread.
 const FRAME: usize = 4 << 20;
+/// A program's push of the keyboard's stack, and of the title's.
+const PUSHES: &str = "\x1b[>1u\x1b[22;0t";
 /// What a client ended by `SIGTERM` leaves said.
 const SAID: &str = "taken over";
 
@@ -48,7 +50,7 @@ fn a_process_on_a_terminal() {
         return;
     };
     let at = Path::new(&at);
-    if case == "a client" {
+    if case.starts_with("a client") {
         restore_on_signal(SAID);
     } else {
         stash_restore();
@@ -82,6 +84,19 @@ fn a_process_on_a_terminal() {
             );
             out.write_all(&vec![b'y'; FRAME]).unwrap();
             out.flush().unwrap();
+        }
+        "a client in a frame that pushes" => {
+            super::CUT_AFTER.store(u32::MAX, Ordering::SeqCst);
+            std::thread::spawn(|| {
+                last_word::keep_the_signals_off();
+                let frame = "x".repeat(FRAME) + PUSHES;
+                spyc_jar::attach::shows(std::io::stdout(), frame.as_bytes()).unwrap();
+            });
+            crate::patience::until(
+                "the writer",
+                Duration::from_millis(1),
+                last_word::is_writing,
+            );
         }
         "full" => {
             let mut terminal = File::from(own_terminal().unwrap());
@@ -514,6 +529,19 @@ fn a_client_ended_says_why_on_the_terminal_given_back() {
         .replace("\x1b[23;0t", "");
     let end = format!("{restore}{SAID}\r\n");
     assert_eq!(it.read_out(&end), (Some(128 + SIGTERM), vec![]));
+}
+
+/// The signal comes as the client's writer has a frame under way, whose end pushes on
+/// both stacks: the entries are taken off, though none was there when it came.
+#[test]
+fn a_client_ended_in_a_frame_takes_off_what_that_leaves() {
+    let mut it = OnATerminal::in_a_frame("a client in a frame that pushes", true);
+    it.signal(SIGTERM);
+    it.says("over");
+    let end = format!("{}{SAID}\r\n", terminal_restore_seq());
+    let (status, drawn) = it.read_out(&end);
+    assert_eq!(status, Some(128 + SIGTERM));
+    assert!(drawn.ends_with(PUSHES.as_bytes()), "premise");
 }
 
 /// A terminal that never reads again holds no spyc: it ends within its second, and the
