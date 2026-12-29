@@ -1416,6 +1416,10 @@ clipboard it gets the key as ever, and nothing is sent.
 - **While it is on its way** the prompt row gives its size and its host. **`Esc`** gives it up.
   So does `Enter`: your message goes without the image, as the path would come too late for it.
   One image goes at a time for each tab, and a second paste key does nothing until then.
+  What else you type goes to the agent at once, so the path comes after it.
+- **If the agent asks you something** when you press the key or as the image arrives, the path
+  isn't pasted, as it could answer the question. The image is removed there and spyc says so.
+  Answer, then press the key again.
 - **You can go to another tab.** The path goes to the tab you pasted in, unless you closed it or
   started its program again.
 - **20 MB is the most it sends**, counted as a PNG. A slow link takes as long as it takes.
@@ -1430,7 +1434,8 @@ The images are in a folder of the tab's own that only your user on the host can 
 names nobody can guess. They go when you close the tab, start its program again with `^a R` or
 leave spyc, and **when the link drops**. So an agent that opens the file only later may not find
 it: paste the image again. Until then they take up room on the host, often in its memory
-(`/run/user`).
+(`/run/user`). So a tab keeps its last 20 images there, or fewer if they pass 100 MB. The oldest
+go first.
 
 The setting `preview_pasted_images` has no say in this: it is about the copies that `^a g` shows.
 

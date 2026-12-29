@@ -173,7 +173,7 @@ fn a_pasted_image_goes_to_the_host_and_its_path_to_the_agent() {
                 ctrl_v(&mut app);
                 paths.push(given(&mut app, &got));
             });
-            says(&mut app, "ri-goes");
+            says(&mut app, "its path was pasted");
         }
         for path in &paths {
             assert_eq!(path.extension().unwrap(), "png");
