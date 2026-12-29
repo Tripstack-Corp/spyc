@@ -12,9 +12,13 @@
 # Linux spyc raised 2026-12-24: x86_64 is 30.97 MiB at main (8616515a15), over its
 # 30.90, and aarch64 was 26.50 of 26.80 at v3.0.0. No new dependency: 3.0's own
 # code, 0.6 MiB of it in the last 3.0.0 batches and 0.25 in 3.0.1's first three.
-spyc-macos-aarch64        57500000
+# spyc set again 2026-12-29 at 3.1's builds (91cc26115): x86_64 37622736 to
+# 40 MiB, aarch64 32210128 and macOS 31854112 to 10% over, which lowers the
+# Mac's. Since v3.0.2 x86_64 grew 3.2 MiB, most of it 3.1's own code; the rest
+# is generic code, the settings' parser, zip and the unwind tables.
+spyc-macos-aarch64        35100000
 spyc-jar-macos-aarch64      2097152
-spyc-linux-x86_64         35800000
+spyc-linux-x86_64         41943040
 spyc-jar-linux-x86_64      2097152
-spyc-linux-aarch64        30900000
+spyc-linux-aarch64        35500000
 spyc-jar-linux-aarch64     2097152
