@@ -125,8 +125,8 @@ pub(super) const ALL: [(Move, u64); 39] = [
     (Release, 6),
     (Lapse, 5),
     (SpycKilled, 5),
-    (Copied, 3),
-    (CopyRestored, 4),
+    (Copied, 4),
+    (CopyRestored, 12),
     (JarKilled, 3),
     (Killed, 3),
 ];
