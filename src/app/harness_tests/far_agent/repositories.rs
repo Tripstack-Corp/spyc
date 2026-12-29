@@ -283,7 +283,7 @@ fn a_git_folder_by_another_name_is_kept_back() {
             let dir = repo.join(name);
             std::fs::create_dir(&dir).unwrap();
             run_git(&dir, &["init", "-q", "--bare"]);
-            let url = "https://me:hunter2@example.invalid/x";
+            let url = "https://me:hunter2@example.invalid/x"; // trufflehog:ignore
             run_git(&dir, &["config", "remote.origin.url", url]);
         }
         for name in names {
