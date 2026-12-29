@@ -333,11 +333,12 @@ fn a_tab_restarted_since_its_save_and_kept_isnt_started_by_a_later_restore() {
     restarted_and_part_restored(true);
 }
 
-/// `spyc -r`, a project's directory away, leaves a tab ended whose program has,
-/// before the rest of the session is saved again and after. `^a R` starts it
-/// there: the record has lost the tab, and a later restore starts none.
-#[test]
-fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() {
+/// `spyc -r`, a project's directory away, of a session whose tab's program has
+/// ended. With `told`, a quit ended that and the restore starts the tab at once:
+/// it runs before the rest of the session is saved again. Without, the tab is left
+/// ended, before that save and after, and `^a R` starts it there. The record loses
+/// the tab all the same, and a later restore starts none.
+fn part_restored(told: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at("none-such");
     let mut a = one_tab(&world);
@@ -359,6 +360,9 @@ fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() 
     let tab = &mut second["tabs"][0];
     tab["pane_id"] = "01a2b32c-0000-7000-8000-000000000002".into();
     tab["jar_socket"] = world.root.join("away.sock").to_str().unwrap().into();
+    if told {
+        saved["projects"][0]["tabs"][0]["program_state"] = "told_to_end".into();
+    }
     saved["projects"].as_array_mut().unwrap().push(second);
     std::fs::write(&file, saved.to_string()).unwrap();
 
@@ -367,11 +371,18 @@ fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() 
     let (_, number) = judged_row(&k, &name);
     k.type_keys(&[number]);
     let held = hold(&go, "the restore stands, its own session saved");
-    assert_eq!(world.starts().len(), 1, "the restore ran it again");
+    if told {
+        started(&world, 2, &k);
+        marked_as_running(&world, world.starts()[1].0, &k);
+    } else {
+        assert_eq!(world.starts().len(), 1, "the restore ran it again");
+    }
     drop(held);
     std::fs::remove_file(&go).unwrap();
-    left_ended(&world, 1, &k);
-    start_ended(&k);
+    if !told {
+        left_ended(&world, 1, &k);
+        start_ended(&k);
+    }
     started(&world, 2, &k);
     std::thread::sleep(Duration::from_secs(4));
     shown(&world, &name, "restored but for the project away");
@@ -390,4 +401,14 @@ fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() 
         "{left}"
     );
     starts_no_more(&world, &name, (2, 1), &mut k);
+}
+
+#[test]
+fn a_tab_a_part_restore_starts_at_once_isnt_started_by_a_later_restore() {
+    part_restored(true);
+}
+
+#[test]
+fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() {
+    part_restored(false);
 }

@@ -431,3 +431,45 @@ fn running_command_tab(dir: &Path) -> (std::process::Child, SavedTab) {
     tab.program_state = SavedProgramState::Running;
     (child, tab)
 }
+
+/// A tab whose jar another spyc owns, detached here, its stand-in's end not read
+/// yet: a quit tells its program nothing, and its save doesn't say that it did,
+/// or the program's own end would read as the quit's.
+#[test]
+fn a_quit_beside_another_spycs_jar_doesnt_say_it_told_its_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _, _other) = landed_detached(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.save_session();
+        app.run_teardown();
+        assert!(alive(first), "premise: the quit leaves it to that spyc");
+        let saved = the_quits_save();
+        let state = saved.projects[0].tabs[0].program_state;
+        assert_eq!(state, SavedProgramState::Running, "it was told nothing");
+    });
+}
+
+/// A command started by `:start-held` that has ended since ended here: another
+/// `:start-held` leaves it alone.
+#[test]
+fn a_second_start_held_leaves_what_the_first_started_and_has_ended() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let mut saved = session_of(&[command_tab(dir.path())]);
+        saved.process_table = crate::proc_group::table::here();
+        restore(&mut app, &saved);
+        assert!(start_held(&mut app).is_some(), "premise: left ended");
+        land(&mut app);
+        eventually("it to run", || starts(dir.path()).len() == 1);
+        end_it(starts(dir.path())[0]);
+        eventually("the tab to see its end", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().is_closed()
+        });
+        assert_eq!(start_held(&mut app), None, "offered again");
+        assert_eq!(starts(dir.path()).len(), 1);
+    });
+}
