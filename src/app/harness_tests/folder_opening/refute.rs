@@ -4,6 +4,7 @@ use super::meanwhile::{lists, opens, read_now, refresh_until};
 use super::*;
 use crate::app::Mode;
 use crate::app::Wake;
+use crate::app::graveyard_ops::GraveyardOutcome;
 use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
 use crate::app::state::{Side, ZoomTarget};
 
@@ -256,13 +257,47 @@ fn sweep_over_a_pane() {
     });
 }
 
+/// The file is still listed as the removal runs, so `j` and `dd` wait for its end,
+/// however it ends, and `Esc` drops them.
+#[test]
+fn keys_after_a_removal_wait_for_its_end() {
+    for gives_up in [false, true] {
+        with_loop(|on| {
+            for name in ["a.txt", "b.txt", "c.txt"] {
+                std::fs::write(on.sub.join(name), "").unwrap();
+            }
+            // One more removal, which ends when the test says so.
+            let results = &on.app.runtime.graveyard.results;
+            let other = results.sender_awaited(on.app.loop_waker(Wake::Graveyard));
+            on.keys("\n");
+            on.keys("ddyjdd");
+            on.land();
+            on.app.runtime.graveyard.results.wait_for_one();
+            on.pass();
+            on.pass();
+            assert_eq!(on.asked_to_delete(), None, "{:?}", on.said());
+            if gives_up {
+                on.press(KeyCode::Esc);
+            }
+            let failed = GraveyardOutcome::Failed("R: no".to_owned());
+            assert!(other.send((on.app.state.active, failed)).is_ok());
+            land_what_was_started(on);
+            assert_eq!(on.asked_to_delete().is_some(), !gives_up, "{:?}", on.said());
+            if gives_up {
+                on.keys("dd");
+                assert!(on.asked_to_delete().is_some(), "the list takes keys again");
+            }
+        });
+    }
+}
+
 /// `p` pressed while a yank still copies puts what it brings, where `p` was
 /// pressed.
 #[test]
 fn a_put_pressed_before_the_yank_has_landed_puts_what_it_yanks() {
     with_loop(|on| {
-        let wake = on.app.loop_waker(Wake::Inventory);
-        let yank = on.app.runtime.inventory_results.sender_awaited(wake);
+        let results = &on.app.runtime.inventory_results;
+        let yank = results.sender_awaited(on.app.loop_waker(Wake::Inventory));
         on.keys("p");
         let said = on.said().to_owned();
         assert!(!said.contains("empty"), "{said:?}");
