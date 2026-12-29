@@ -55,6 +55,8 @@ pub struct EditorCopy {
     name: std::ffi::OsString,
     /// The copy's size and modification time when spyc last looked.
     seen: Option<(u64, std::time::SystemTime)>,
+    /// What was last saved to it couldn't be put back, and is nowhere else.
+    pub(super) only_here: bool,
     /// What it held when the staged copy last held the same.
     pub(super) taken: super::kept::Taken,
     /// Whether the note beside `folder` says so.
@@ -286,6 +288,7 @@ impl App {
             known,
             rereading: false,
             seen,
+            only_here: false,
             taken,
             noted: true,
             copy,
@@ -338,6 +341,7 @@ impl App {
                 continue;
             }
             c.seen = now;
+            c.only_here = now.is_some();
             if now.is_none() {
                 continue;
             }
@@ -381,6 +385,7 @@ impl App {
                 put.push((c.archive.clone(), vec![c.inner.clone()]));
             }
             c.taken.now(now, &saved);
+            c.only_here = false;
             c.noted = false;
         }
         for what in said {
@@ -390,6 +395,32 @@ impl App {
             self.state.flash_error(why);
         }
         self.record_replacements(put)
+    }
+
+    /// Drop each copy an editor has of a member of an archive just closed to make
+    /// room, and say so: spyc can't tell whether that editor is still open, and one
+    /// that is has nowhere left to save to. A copy whose archive went in another way
+    /// had gone before ([`Self::put_back_edits`]). As an error, so that what the archive
+    /// that opens has to say doesn't take its place unseen.
+    pub(super) fn say_what_editors_lost(&mut self) {
+        let mounts = &self.state.mounts;
+        let (kept, lost): (Vec<_>, Vec<_>) = std::mem::take(&mut self.runtime.editor_copies)
+            .into_iter()
+            .partition(|c| c.rereading || mounts.get(&c.archive).is_some());
+        self.runtime.editor_copies = kept;
+        let Some(first) = lost.first() else {
+            return;
+        };
+        let more = match lost.len() - 1 {
+            0 => String::new(),
+            n => format!(" (+{n} more)"),
+        };
+        self.state.flash_error(format!(
+            "closed {} to make room, and with it the copy an editor had of {}{more}: \
+             if that is still open, save it elsewhere",
+            super::display_name(&first.archive),
+            first.name.to_string_lossy(),
+        ));
     }
 
     /// `archive` was written and its mount goes for the re-read: each copy an

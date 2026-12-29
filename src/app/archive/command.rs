@@ -55,7 +55,8 @@ impl App {
     }
 
     /// Archives that must not be evicted: one a column is standing in, one
-    /// carrying changes the user hasn't written back, or one that an archive inside
+    /// carrying changes the user hasn't written back, one whose member an editor saved
+    /// where spyc couldn't take it back, or one that an archive inside
     /// it is being read from. `Mounts::insert` spares one that another open one is
     /// inside.
     pub(super) fn protected_archives(&self) -> Vec<PathBuf> {
@@ -72,6 +73,8 @@ impl App {
                 .filter(|m| m.is_dirty())
                 .map(|m| m.archive().to_path_buf()),
         );
+        let copies = self.runtime.editor_copies.iter();
+        out.extend((copies.filter(|c| c.only_here)).map(|c| c.archive().to_path_buf()));
         // No mount is of an archive while it is read, and one inside another is read
         // from that one's tree.
         out.extend(

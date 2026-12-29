@@ -1,4 +1,4 @@
-//! The picks a copy or a move works on. They go as it starts, so that what the
+//! The picks a copy, a move or a removal works on. They go as it starts, so that what the
 //! user picks meanwhile is for what they do next, and come back if it fails.
 
 use std::collections::{HashMap, HashSet};
@@ -39,6 +39,14 @@ impl WorkedOn {
         self
     }
 
+    /// Those a removal `left`, if any is there; `None` for none.
+    pub fn left_by_removal(mut self, left: &[PathBuf]) -> Option<Self> {
+        let left: HashSet<&PathBuf> = left.iter().collect();
+        self.paths.retain(|path| left.contains(path));
+        let left = self.still_there();
+        (!left.paths.is_empty()).then_some(left)
+    }
+
     /// The same, for one that begins after all.
     pub const fn begun_anew(mut self) -> Self {
         self.since = None;
@@ -50,8 +58,8 @@ impl WorkedOn {
     }
 }
 
-/// The copies and moves asked for and not yet begun, each by the files it
-/// reads: those out of an archive read other copies than were picked.
+/// The copies, moves and removals asked for and not yet begun, each by the files it
+/// reads or removes: those out of an archive read other copies than were picked.
 #[derive(Debug, Default)]
 pub struct Work(Vec<(Vec<PathBuf>, WorkedOn)>);
 
@@ -85,6 +93,25 @@ impl AppState {
         self.folders.work.expect(paths, on);
     }
 
+    /// The removal asked for next is of `paths`, in `side`. Their picks go now, as the
+    /// user has said yes to it.
+    pub(in crate::app) fn will_remove(&mut self, side: Side, paths: &[PathBuf]) {
+        let on = WorkedOn {
+            project: self.active,
+            side,
+            dir: self.col(side).listing.dir.clone(),
+            paths: paths.to_vec(),
+            since: None,
+            files: HashMap::new(),
+        };
+        let on = self.unpick_worked_on(on);
+        let removes: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        self.folders.work.take(&removes);
+        if let Some(on) = on {
+            self.folders.work.expect(&removes, on);
+        }
+    }
+
     /// End the picks the copy or move that starts works on: what to give
     /// [`Self::pick_again`] if it fails.
     pub(in crate::app) fn unpick_worked_on(&mut self, mut on: WorkedOn) -> Option<WorkedOn> {
@@ -106,7 +133,7 @@ impl AppState {
         (!on.paths.is_empty()).then_some(on)
     }
 
-    /// Pick again what a copy or move that failed worked on. Not once the user
+    /// Pick again what a copy, a move or a removal that failed worked on. Not once the user
     /// has picked or unpicked others, which are for what they do next, or has
     /// left the folder, though they came back. One whose name changed case meanwhile is
     /// picked by the name it is listed by. Whether it did.

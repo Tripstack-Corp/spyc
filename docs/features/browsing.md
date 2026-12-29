@@ -548,9 +548,11 @@ If the other column or another project has picked what you move, the pick follow
 list shows it by its new name, and ends where it doesn't.
 
 To another disk, `M` is a copy, refused as above if a link there leads back, then a removal.
-spyc removes a file or a folder here only once all of it has arrived there. If something
-didn't, it all stays, and spyc says which file and why. A file that another program changes
-or adds meanwhile isn't removed.
+spyc removes a file or a folder here only once all of it has arrived there and is written to
+that disk, so a power cut doesn't lose it. If something didn't arrive, or the disk can't
+write it, it all stays, and spyc says which file and why. A file that another program changes
+or adds meanwhile isn't removed. When you move several, spyc copies 256 MiB of them or more
+before it removes any here, so that it waits for the disk once and not for each.
 
 - **The copy keeps** each file's and folder's mode, group, times and extended attributes, as
   far as the other disk can hold them and you may set them. On macOS, a folder's ACL entries
@@ -777,8 +779,8 @@ it opens. spyc says `<Empty>` only of a folder it has read that holds nothing.
 - **A menu is for the entry it names.** If the list has changed under it, its next key only
   closes it, and spyc says so.
 - **Your picks** are dropped once a copy, a move or a removal starts on them. Others stay.
-  What a failed copy or move left undone is picked again, unless you have picked other files
-  or left the folder by then.
+  What one that failed or was refused left undone is picked again, unless you have picked
+  other files or left the folder by then.
 
 ### On a disk that stops answering
 

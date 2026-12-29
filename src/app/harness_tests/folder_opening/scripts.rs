@@ -140,3 +140,79 @@ fn a_d_typed_before_an_agents_picks_removes_none_of_them() {
         });
     }
 }
+
+/// What follows is about what the pattern would have picked, not `y.txt`, picked before.
+#[test]
+fn a_script_ends_at_a_pattern_that_isnt_valid() {
+    let init = "spyc.command('mine', function()
+        spyc.pick('z*', '[')
+        spyc.cmd('chmod')
+        spyc.notify('all done')
+    end)";
+    with_script(init, |on| {
+        pick_y(on);
+        on.keys(":mine\n");
+        ended(on);
+        assert!(!is_executable(on, "y.txt"), "{:?}", on.said());
+        let said = on.said();
+        assert!(said.contains('[') && said.contains("dropped"), "{said:?}");
+        let picks = on.app.state.cur().picks.sorted();
+        assert_eq!(picks, [on.here.join("y.txt")]);
+    });
+}
+
+/// The one it asks for in the folder it opens, too.
+#[test]
+fn a_script_ends_at_a_pattern_that_isnt_valid_in_a_folder_it_opened() {
+    let init = "spyc.command('mine', function()
+        spyc.navigate(spyc.cwd() .. '/sub')
+        spyc.pick('[')
+        spyc.cmd('chmod')
+    end)";
+    with_script(init, |on| {
+        on.keys(":mine\n");
+        ended(on);
+        land_all(on);
+        assert_eq!(on.dir(), on.sub, "premise: {:?}", on.said());
+        assert!(!is_executable(on, "sub/inner.txt"), "{:?}", on.said());
+    });
+}
+
+/// Where the program that `mine` starts runs, the user having gone to `other` since. As the
+/// executor has it: `None` is the folder the column is in by then.
+fn shells_folder(init: &str, check: impl FnOnce(&Loop, Option<PathBuf>)) {
+    with_script(init, |on| {
+        on.keys(":mine\n");
+        let other = on.other();
+        on.app.state.chdir(&other).unwrap();
+        let mut asked = Vec::new();
+        crate::patience::until("the script", Duration::from_millis(1), || {
+            asked.extend(on.app.handle_lua_done().1);
+            on.app.runtime.lua_inflight.is_none()
+        });
+        let shell = asked.into_iter().find_map(|effect| match effect {
+            Effect::ForegroundExec { cwd, .. } => Some(cwd),
+            _ => None,
+        });
+        check(on, shell.expect("a shell"));
+    });
+}
+
+#[test]
+fn a_scripts_shell_opens_where_the_script_started() {
+    let init = "spyc.command('mine', function() spyc.action('start_shell') end)";
+    shells_folder(init, |on, folder| {
+        assert_eq!(on.dir(), on.other(), "premise");
+        assert_eq!(folder.as_deref(), Some(&*on.here));
+    });
+}
+
+/// It waits for the folder, and is for that one.
+#[test]
+fn a_scripts_shell_after_a_cd_opens_where_that_went() {
+    let init = "spyc.command('mine', function()
+        spyc.cmd('cd sub')
+        spyc.action('start_shell')
+    end)";
+    shells_folder(init, |_, folder| assert_eq!(folder, None));
+}
