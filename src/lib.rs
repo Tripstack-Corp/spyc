@@ -329,7 +329,17 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
             detach,
             force,
         }) => {
-            return Some(pane::jar::attach::run(name.as_deref(), *detach, *force));
+            let cwd_file = cwd_file_target(
+                cli,
+                std::env::var_os(CWD_FILE_ENV).as_deref(),
+                &std::env::current_dir().unwrap_or_default(),
+            );
+            return Some(pane::jar::attach::run(
+                name.as_deref(),
+                *detach,
+                *force,
+                cwd_file,
+            ));
         }
         Some(Sub::Shutdown { name, yes }) => {
             return Some(pane::jar::shutdown::run(name.as_deref(), *yes));
