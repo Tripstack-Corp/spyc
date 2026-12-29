@@ -589,6 +589,15 @@ impl Mounts {
         self.reading_again.iter().any(|at| path.starts_with(at))
     }
 
+    /// The archive being read again after a write that `path` is at or inside, the
+    /// innermost of several; `None` for a path in an open one inside it.
+    pub fn read_again_at(&self, path: &Path) -> Option<&Path> {
+        let at = self.reading_again.iter().filter(|at| path.starts_with(at));
+        let at = at.max_by_key(|at| at.as_os_str().len())?;
+        let open = self.resolve(path);
+        (!open.is_some_and(|(mount, _)| mount.archive().starts_with(at))).then_some(at.as_path())
+    }
+
     /// The paths its members were known by, of an `archive` written and with no
     /// mount since.
     pub fn given_before(&self, archive: &Path) -> GivenOut {

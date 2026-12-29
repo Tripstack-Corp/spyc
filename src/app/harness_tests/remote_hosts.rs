@@ -12,8 +12,15 @@ use crate::ui::remote_hosts::{Board, More, Row, State};
 const PROJECTS: &str = "This project's hosts";
 const OTHERS: &str = "Other hosts";
 
+/// Taken by one test at a time: the hosts are one table for the process, and while one
+/// test connects or holds them the others can't see how a host stands.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// `web` and `api` open, the user in `web`, whose own files name `hosts`.
 pub(super) fn with_hosts(hosts: &[&str], test: impl FnOnce(&mut Many)) {
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     with_projects(&["web", "api"], 0, |t| {
         for id in t.ids.clone() {
             t.app.make_active(id);

@@ -277,7 +277,14 @@ fn an_archive_written_inside_another_is_a_change_to_write_there() {
     ];
     let spyc = Attached::start_env(&dirs, &[], env);
     spyc.wait_drawn(&dirs.mark());
-    let at = |what: &str| eventually("the cursor is there", || dirs.context_shows(what));
+    let at = |what: &str| {
+        patience::until_seen(
+            &format!("the cursor on {what}"),
+            Duration::from_millis(50),
+            || dirs.context_shows(what),
+            || screen::shown(&spyc.text(), (30, 100)),
+        );
+    };
     at("outer.zip");
     spyc.type_keys(b"\r");
     at("inner.zip");
@@ -295,7 +302,24 @@ fn an_archive_written_inside_another_is_a_change_to_write_there() {
     std::thread::sleep(Duration::from_millis(500));
     drop(written);
     spyc.wait_for("the inner one is written", "write there too");
-    spyc.type_keys(b":archive unmount\r");
+    let screen = || screen::shown(&spyc.text(), (30, 100));
+    let shows = |what: &str, is: &dyn Fn(&str) -> bool| {
+        patience::until_seen(what, Duration::from_millis(50), || is(&screen()), screen);
+    };
+    // It is refused while spyc reads the inner one again, so ask until it isn't.
+    let refused = |shown: &str| shown.contains("is being read after its write");
+    loop {
+        spyc.type_keys(b":archive unmount");
+        shows("the command", &|now| now.contains(":archive unmount"));
+        spyc.type_keys(b"\r");
+        shows("an answer", &|now| {
+            let asked = now.contains(":archive unmount");
+            !asked && (now.contains("unmounted inner.zip") || refused(now))
+        });
+        if !refused(&screen()) {
+            break;
+        }
+    }
     at("inner.zip");
     spyc.type_keys(b":archive write\r");
     eventually("the outer one has the change", || {
