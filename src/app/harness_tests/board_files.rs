@@ -165,6 +165,37 @@ fn two_spycs_share_a_projects_board() {
     });
 }
 
+/// `:board` asks the disk, and its page has what it says, with no watcher to tell of
+/// it: over an old page, and where nothing was known. A page the user has left stays
+/// away.
+#[test]
+fn board_shows_what_another_spyc_posted_since() {
+    with_projects(THREE, 0, |t| {
+        let (mut other, _jars) = t.beside();
+        t.agent(0);
+        other.agent(0);
+        let asks = |t: &mut Many| {
+            t.app.dispatch_command("board");
+            t.app.flush_boards();
+            lines(&t.app).unwrap_or_default()
+        };
+        settle(t, 1, &mut RunCtx::for_test());
+        t.app.flush_boards();
+        number(&mut other, 0, 0, "one there");
+        let page = asks(t);
+        assert_eq!(page.len(), 1, "nothing was known: {page:?}");
+        number(&mut other, 0, 0, "two there");
+        let page = asks(t);
+        assert_eq!(page.len(), 2, "an old page: {page:?}");
+        number(&mut other, 0, 0, "three there");
+        t.app.dispatch_command("board");
+        press(t, KeyCode::Char('q'));
+        t.app.flush_boards();
+        assert_eq!(lines(&t.app), None, "the user left it");
+        assert_eq!(asks(t).len(), 3);
+    });
+}
+
 /// Another project's board is another's, though both folders have one name.
 #[test]
 fn projects_of_one_name_have_a_board_each() {

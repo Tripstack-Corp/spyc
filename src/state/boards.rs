@@ -112,6 +112,8 @@ pub enum Write {
     Open(Whose),
     /// Look at these boards again, as their files may have changed.
     Look(Vec<Whose>),
+    /// Look at this board again, and say once it is done.
+    LookFor(Whose),
     /// Put this on the board, under the next number and the time.
     Post(Box<Posting>),
     /// The tab `was` goes on under the id `tab`: written on a board that names it.
@@ -177,6 +179,9 @@ pub enum Note {
     More(Whose, Vec<Said>),
     /// A board's file can't be read, and why.
     Unread(Whose, String),
+    /// A board was looked at, as [`Write::LookFor`] asked: what it says, or why it
+    /// can't be read, has landed by then.
+    Looked(Whose),
     /// A post of this spyc's was written.
     Posted(Whose, Box<Post>),
     /// The thread was taken off its board, so many posts of it, or why it
@@ -248,6 +253,11 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
         match told {
             Write::Open(whose) => boards.open(&whose),
             Write::Look(all) => all.iter().for_each(|whose| boards.look(whose)),
+            Write::LookFor(whose) => {
+                boards.look(&whose);
+                boards.say_unread();
+                let _ = notes.send(Note::Looked(whose));
+            }
             Write::Post(posting) => boards.post(*posting),
             Write::Renamed { whose, was, tab } => boards.renamed(&whose, &was, &tab),
             Write::TakeOff(thread) => boards.take_off(thread),
