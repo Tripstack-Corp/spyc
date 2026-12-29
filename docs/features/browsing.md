@@ -754,8 +754,8 @@ it opens. spyc says `<Empty>` only of a folder it has read that holds nothing.
 - **A menu is for the entry it names.** If the list has changed under it, its next key only
   closes it, and spyc says so.
 - **Your picks** are dropped once a copy, a move or a removal starts on them. Others stay.
-  What a failed copy or move left undone is picked again, unless you have picked other files
-  or left the folder by then.
+  What one that failed or was refused left undone is picked again, unless you have picked
+  other files or left the folder by then.
 
 ### On a disk that stops answering
 
