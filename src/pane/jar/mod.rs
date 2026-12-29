@@ -56,6 +56,7 @@ pub mod far_name;
 pub mod image;
 mod kitty_owner;
 mod link;
+pub mod listed;
 pub mod listing;
 mod not_started;
 mod offsets;
@@ -831,8 +832,8 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
-    /// The host of a jar on another one (#2182), whose pids are its own:
-    /// `pid` is then 0.
+    /// The host of a jar on another one (#2182), `pid` then a number of that
+    /// host's, which means nothing here.
     far: Option<String>,
 }
 
@@ -947,7 +948,8 @@ fn connect(
     })?;
     let link = Arc::new(Link {
         out,
-        pid: from.pid,
+        pid: if here { from.pid } else { 0 },
+        leads: from.pid,
         far: from.far,
         jar,
         fg: std::sync::atomic::AtomicU32::new(0),

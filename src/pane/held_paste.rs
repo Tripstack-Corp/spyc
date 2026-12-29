@@ -62,18 +62,22 @@ pub(super) struct Knew {
 }
 
 /// A process group that was in front, told from a later one of its number by
-/// when its leader started.
+/// when its leader started, and on another host by that number alone: what a
+/// process of that number here is says nothing of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Job {
     group: u32,
-    started: Read,
+    started: Option<Read>,
 }
 
 impl Job {
     /// `None` when its leader has gone or its start can't be read.
     fn of(group: u32) -> Option<Self> {
         let started = start_of_group(group);
-        matches!(started.start, Start::At(_)).then_some(Self { group, started })
+        matches!(started.start, Start::At(_)).then_some(Self {
+            group,
+            started: Some(started),
+        })
     }
 }
 
@@ -206,10 +210,18 @@ impl Pane {
             && text.contains(['\n', '\r'])
     }
 
+    fn job(&self, group: u32) -> Option<Job> {
+        if self.host.runs_far() {
+            let started = None;
+            return Some(Job { group, started });
+        }
+        Job::of(group)
+    }
+
     /// Who is in front now, if the terminal says and it can be told from a later
     /// one.
     fn in_front(&self) -> Option<Job> {
-        self.foreground_pgrp().and_then(Job::of)
+        self.foreground_pgrp().and_then(|group| self.job(group))
     }
 
     /// Who a paste made now is for: who is in front, or, until the jar has said,
@@ -217,7 +229,7 @@ impl Pane {
     /// jar has, that one was all along.
     pub(super) fn pasted_at(&self) -> Option<Job> {
         match self.foreground_pgrp() {
-            Some(group) => Job::of(group),
+            Some(group) => self.job(group),
             None => self.pastes.knew.front,
         }
     }
@@ -257,7 +269,17 @@ impl Pane {
         // The marks first: the jar names who is in front ahead of what that
         // program printed, so what is read next is as new as they are.
         let (mut askings, on) = self.modes.take_askings();
-        let seen = (self.process_id(), self.foreground_pgrp());
+        let seen @ (program, front) = (self.host.program_group(), self.foreground_pgrp());
+        // Whether a group on another host still runs can't be asked: one out of sight
+        // counts as gone, so what it asked for lets nothing in.
+        let far = self.host.runs_far();
+        let runs = |group| {
+            if far {
+                program == Some(group) || front == Some(group)
+            } else {
+                group_runs(group)
+            }
+        };
         let pastes = &mut self.pastes;
         // What a jar replays says that the marks are on, not who asks now.
         if std::mem::take(&mut pastes.replayed) {
@@ -267,7 +289,7 @@ impl Pane {
                 times: 1,
             }));
         }
-        pastes.knew.who.look(seen, (&askings, on), group_runs);
+        pastes.knew.who.look(seen, (&askings, on), runs);
     }
 
     /// `bytes` are about to be sent: with the marks on, that says who asked, and
@@ -326,7 +348,7 @@ impl Pane {
     /// Whether what was pasted at `at` is for the tab's own shell, or for what
     /// that runs in its startup files.
     pub(super) fn is_for_the_shell(&self, at: Option<Job>) -> bool {
-        at.is_none_or(|at| Some(at.group) == self.process_id()) || self.shell_still_starts()
+        at.is_none_or(|at| Some(at.group) == self.host.program_group()) || self.shell_still_starts()
     }
 
     pub(super) fn shell_still_starts(&self) -> bool {

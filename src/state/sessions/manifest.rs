@@ -171,6 +171,14 @@ pub struct SavedProject {
     /// reaches the file.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+    /// The remote hosts on the project's list, by name (`app::remote_hosts`). A 3.0
+    /// spyc passes over it. One that can't be read is no list.
+    #[serde(
+        default,
+        deserialize_with = "super::remote::hosts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub remote_hosts: Vec<String>,
 }
 
 impl SavedProject {
@@ -647,6 +655,7 @@ impl Manifest {
             active_tab: v1.active_tab,
             agent_hud: v1.agent_hud,
             env: BTreeMap::new(),
+            remote_hosts: Vec::new(),
         };
         Self {
             version: MANIFEST_VERSION,
@@ -706,6 +715,7 @@ impl Manifest {
             active_tab: 0,
             agent_hud: None,
             env: BTreeMap::new(),
+            remote_hosts: Vec::new(),
         };
         Self {
             version: MANIFEST_VERSION,
@@ -1089,6 +1099,7 @@ mod tests {
             active_tab: 0,
             agent_hud: None,
             env: BTreeMap::new(),
+            remote_hosts: Vec::new(),
         }
     }
 

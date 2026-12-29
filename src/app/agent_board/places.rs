@@ -147,7 +147,7 @@ impl App {
     /// Take the places that landed and, with the board in view (`shown`),
     /// start a look at each agent due one.
     pub(super) fn settle_board_places(&mut self, shown: bool, now: Instant) {
-        self.runtime.board_places.take_landed(shown);
+        self.runtime.pickers.agents.take_landed(shown);
         if !shown {
             return;
         }
@@ -163,7 +163,7 @@ impl App {
                     continue;
                 }
                 open.insert(info.id.clone());
-                let places = &self.runtime.board_places;
+                let places = &self.runtime.pickers.agents;
                 if places.due(&info.id, info.last_output_at, now) {
                     looks.push(Look {
                         pane: info.id.clone(),
@@ -174,7 +174,7 @@ impl App {
                 }
             }
         }
-        let places = &mut self.runtime.board_places;
+        let places = &mut self.runtime.pickers.agents;
         places.found.retain(|pane, _| open.contains(pane));
         places.looked.retain(|pane, _| open.contains(pane));
         for look in looks {

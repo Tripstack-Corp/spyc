@@ -312,10 +312,10 @@ pub enum Effect {
     /// `runtime.makefile_reads` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
-    /// Connect to a remote host and ready it (`:remote connect`) on a
-    /// worker; it lands on the project's `remote_results` and wakes with
+    /// Connect to a remote host and ready it, or end its connection, on a
+    /// worker; it lands on the project's `remote_results` or `pickers.hosts.ended`, with
     /// `Message::Wake(Wake::Remote)`.
-    RemoteConnect(super::remote_host::RemoteConnect),
+    Remote(super::remote_host::Work),
 
     /// Read what `:pane-info` asks of a tab on a detached worker: its jar's
     /// describe, or a jarless tab's foreground process. It lands on its
@@ -859,7 +859,7 @@ pub mod matchers {
             | Effect::Inventory(_)
             | Effect::ReadMakefile(_)
             | Effect::ReadPaneInfo(_)
-            | Effect::RemoteConnect(_)
+            | Effect::Remote(_)
             | Effect::Worktree(_) => false,
         }
     }

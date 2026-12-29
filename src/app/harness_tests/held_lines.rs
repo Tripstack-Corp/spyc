@@ -48,7 +48,7 @@ fn type_keys(app: &mut App, text: &str) {
     }
 }
 
-fn ctrl_a(app: &mut App, code: KeyCode) {
+pub(super) fn ctrl_a(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL))
         .unwrap();
     press(app, code);

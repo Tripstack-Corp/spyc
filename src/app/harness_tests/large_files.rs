@@ -461,6 +461,7 @@ fn a_closed_file_of_a_host_says_how_to_read_it_again() {
     use crate::app::pager_handler::{FarLook, build_far_view};
     with_file("here.log", b"here\n", |app, _| {
         let look = FarLook {
+            production: false,
             theme: crate::ui::theme::Theme::default(),
             rendered: false,
             wrap: 80,

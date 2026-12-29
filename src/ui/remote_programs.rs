@@ -1,0 +1,168 @@
+//! What runs on one remote host, as `Enter` on it in `Space h` lists it: each
+//! program with its project, its directory and who has it.
+//!
+//! Pure, as `ui::remote_hosts` is. `app::remote_hosts` gathers the rows, their
+//! text cleaned already, and a row is its jar's socket there.
+
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+
+use crate::ui::project_chips::cut;
+use crate::ui::remote_hosts::cut_end;
+use crate::ui::theme::Theme;
+use crate::ui::{display_pad_right, display_width};
+
+/// One program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub socket: String,
+    pub name: String,
+    pub project: String,
+    pub cwd: String,
+    /// Who has it, in words.
+    pub has: String,
+    /// `Enter` does something with it.
+    pub opens: bool,
+}
+
+/// The programs on `host`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Programs {
+    pub host: String,
+    rows: Vec<Program>,
+    /// What is said with no row: that it is being asked, or why it can't tell.
+    pub said: String,
+}
+
+impl Programs {
+    /// `rows`, those `Enter` can open or go to first, each part by name.
+    pub fn new(host: String, mut rows: Vec<Program>, said: String) -> Self {
+        rows.sort_by(|a, b| (!a.opens, &a.name, &a.socket).cmp(&(!b.opens, &b.name, &b.socket)));
+        Self { host, rows, said }
+    }
+
+    /// The program on `line`, the last one past the end.
+    pub fn row_at(&self, line: usize) -> Option<&Program> {
+        self.rows.get(line).or_else(|| self.rows.last())
+    }
+
+    pub fn line_of(&self, socket: &str) -> Option<usize> {
+        self.rows.iter().position(|row| row.socket == socket)
+    }
+
+    /// The line after `line`, or before it, no further than either end.
+    pub fn step(&self, line: usize, down: bool) -> Option<usize> {
+        let last = self.rows.len().checked_sub(1)?;
+        let to = if down {
+            line + 1
+        } else {
+            line.saturating_sub(1)
+        };
+        Some(to.min(last))
+    }
+
+    /// The rows drawn for `room` columns. Who has it comes before the directory,
+    /// which takes what is left.
+    pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
+        if self.rows.is_empty() {
+            return vec![Line::from(Span::styled(
+                cut_end(&self.said, room),
+                Style::default().fg(theme.prompt_prefix),
+            ))];
+        }
+        let widest = |text: fn(&Program) -> &String, most: usize| {
+            let widths = self.rows.iter().map(|row| display_width(text(row)));
+            widths.max().unwrap_or(0).min(most)
+        };
+        let widths = [
+            widest(|r| &r.name, (room / 3).max(12)),
+            widest(|r| &r.has, (room / 3).max(20)),
+            widest(|r| &r.project, (room / 6).max(8)),
+        ];
+        let draw = |row: &Program| {
+            let mut text = String::from("  ");
+            for (cell, width) in [&row.name, &row.has, &row.project].into_iter().zip(widths) {
+                if width > 0 {
+                    text.push_str(&display_pad_right(&cut(cell, width), width));
+                    text.push_str("  ");
+                }
+            }
+            let left = room.saturating_sub(display_width(&text));
+            text.push_str(&cut(&row.cwd, left));
+            let style = if row.opens {
+                Style::default()
+            } else {
+                Style::default().add_modifier(Modifier::DIM)
+            };
+            Line::from(Span::styled(text.trim_end().to_owned(), style))
+        };
+        self.rows.iter().map(draw).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(socket: &str, name: &str, has: &str, opens: bool) -> Program {
+        Program {
+            socket: socket.into(),
+            name: name.into(),
+            project: "web".into(),
+            cwd: "/srv/web".into(),
+            has: has.into(),
+            opens,
+        }
+    }
+
+    fn drawn(programs: &Programs, room: usize) -> Vec<String> {
+        let lines = programs.lines(room, &Theme::default());
+        lines.iter().map(ToString::to_string).collect()
+    }
+
+    /// What can be opened comes first, and nothing runs past the edge.
+    #[test]
+    fn the_programs_that_open_come_first() {
+        let rows = vec![
+            row("c", "make", "started from elsewhere", false),
+            row("b", "claude@gpu", "no tab has it", true),
+            row("a", "claude@gpu", "in a tab here", true),
+        ];
+        let programs = Programs::new("gpu".into(), rows, String::new());
+        assert_eq!(
+            drawn(&programs, 80),
+            [
+                "  claude@gpu  in a tab here           web  /srv/web",
+                "  claude@gpu  no tab has it           web  /srv/web",
+                "  make        started from elsewhere  web  /srv/web",
+            ]
+        );
+        assert_eq!(programs.line_of("c"), Some(2));
+        assert_eq!(programs.step(2, true), Some(2));
+        assert_eq!(programs.step(0, false), Some(0));
+        for line in drawn(&programs, 40) {
+            assert!(display_width(&line) <= 40, "{line:?}");
+        }
+    }
+
+    /// With nothing to list the reason is the one line, and no row is stepped to.
+    #[test]
+    fn an_empty_list_says_why() {
+        let programs = Programs::new("gpu".into(), Vec::new(), "asking gpu".into());
+        assert_eq!(drawn(&programs, 80), ["asking gpu"]);
+        assert_eq!(programs.step(0, true), None);
+        assert!(programs.row_at(0).is_none());
+    }
+
+    /// A reason with no room for all of it shows that it was cut, and so does a
+    /// directory.
+    #[test]
+    fn what_is_cut_says_so() {
+        let said = "buildbox can't tell what runs there: no answer within 15 s";
+        let programs = Programs::new("buildbox".into(), Vec::new(), said.into());
+        assert!(drawn(&programs, 52)[0].contains('…'));
+        let rows = vec![row("a", "claude@gpu", "no tab has it", true)];
+        let programs = Programs::new("gpu".into(), rows, String::new());
+        assert!(drawn(&programs, 38)[0].contains('…'));
+    }
+}

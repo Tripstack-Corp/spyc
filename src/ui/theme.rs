@@ -23,6 +23,9 @@ pub const SPICE_HEAT: [(u8, u8, u8); 4] = [
     (0xFF, 0xC4, 0x36), // spark
 ];
 
+/// The mark of a tab or an agent on a production host ([`Theme::production`]).
+pub const PROD: &str = "PROD";
+
 /// Runtime colour theme. Every field corresponds to a named colour that can be
 /// overridden by the user's `.spycrc.toml` `[colors]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +145,17 @@ impl Theme {
             style.remove_modifier(Modifier::REVERSED)
         } else {
             style.add_modifier(Modifier::REVERSED)
+        }
+    }
+
+    /// The mark of a production host, which is a word: on red, and in mono in
+    /// reverse video.
+    pub fn production(&self) -> Style {
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        if self.mono {
+            bold.add_modifier(Modifier::REVERSED)
+        } else {
+            bold.fg(self.cursor_fg).bg(self.delete_warning)
         }
     }
 

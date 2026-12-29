@@ -31,14 +31,16 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
 use super::own_session::{self, Leader, NoPlace, Place};
+use super::said::{self, why_ended};
 use super::tools_dir::ToolsDir;
 use super::{control, given_up};
 
@@ -98,7 +100,7 @@ impl Ssh {
             .map_or_else(|| PathBuf::from("/"), |base| base.join("ssh"))
     }
 
-    fn base_command(&self) -> Command {
+    pub(super) fn base_command(&self) -> Command {
         ssh_command(&self.program, &self.args, &self.env)
     }
 
@@ -126,6 +128,7 @@ impl Ssh {
         let mut command = self.base_command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
+            .args(said::WITH_ITS_ADDRESS)
             .args(foreground)
             .args(["-o", "ClearAllForwardings=yes", "-o", "GatewayPorts=no"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
@@ -363,8 +366,12 @@ pub struct Master {
     control: PathBuf,
     /// What every `ssh` through it takes too ([`Ssh::foreground_option`]).
     foreground: &'static [&'static str],
-    process: Mutex<Option<Leader>>,
+    pub(super) process: Mutex<Option<Leader>>,
+    /// The user's disconnect is ending it (`super::standing`).
+    pub(super) leaving: AtomicBool,
     said: Mutex<File>,
+    /// Where it is connected to ([`said::connected_to`]), once it has answered.
+    pub(super) at: OnceLock<Option<IpAddr>>,
     /// When its login is given up.
     until: Instant,
     /// Held by the connect that looks at its login.
@@ -421,7 +428,9 @@ impl Master {
             control,
             foreground,
             process: Mutex::new(Some(place.lead(child))),
+            leaving: AtomicBool::new(false),
             said: Mutex::new(said),
+            at: OnceLock::new(),
             until: Instant::now() + MASTER_WAIT,
             looks: Mutex::new(()),
             answered: Mutex::new(None),
@@ -483,6 +492,7 @@ impl Master {
             return Some(Err(Failure::CantConnect(self.why_gone())));
         }
         if crate::state::private::look(&self.control).is_ok() && self.check(ssh) {
+            self.at.get_or_init(|| said::connected_to(&self.said()));
             return Some(Ok(()));
         }
         (Instant::now() >= self.until).then(|| {
@@ -530,13 +540,16 @@ impl Master {
         }
     }
 
-    /// Whether the master's process still runs.
+    /// Whether the master's process still runs, and isn't being ended.
     pub fn alive(&self) -> bool {
-        self.process
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(Leader::alive)
+        let leaving = self.leaving.load(Ordering::SeqCst);
+        !leaving
+            && self
+                .process
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(Leader::alive)
     }
 
     /// Why the master no longer runs: spyc ended it, or what its `ssh` said
@@ -561,12 +574,17 @@ impl Master {
     /// Why the master's `ssh` ended, in its words ([`why_ended`]); empty when
     /// it gave no reason.
     fn last_said(&self) -> String {
+        why_ended(&self.said())
+    }
+
+    /// All that the `ssh` of the master has said.
+    fn said(&self) -> String {
         let text = crate::child_io::written(
             &mut self.said.lock().unwrap_or_else(PoisonError::into_inner),
             OUTPUT_MAX,
         )
         .unwrap_or_default();
-        why_ended(&String::from_utf8_lossy(&text))
+        String::from_utf8_lossy(&text).into_owned()
     }
 
     /// End the master and what it started, by its own pid ([`Leader::end`]),
@@ -711,7 +729,7 @@ pub(super) const ANSWER: &str = "spyc-answers";
 
 /// What a far script said: all after its first [`ANSWER`] line. The whole
 /// output when there is none, for the failure to show.
-fn answer(out: &str) -> &str {
+pub(super) fn answer(out: &str) -> &str {
     let mut rest = out;
     while let Some((line, after)) = rest.split_once('\n') {
         if line == ANSWER {
@@ -720,44 +738,6 @@ fn answer(out: &str) -> &str {
         rest = after;
     }
     out
-}
-
-/// The line of `said`, all an `ssh` said, that tells why it ended.
-///
-/// Its last, but for a host reached through a jump host's `ssh` or a
-/// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
-/// pipe to it closed, naming its end `UNKNOWN port`. A jump's that couldn't
-/// reach the host says why, then `stdio forwarding failed`. The last line
-/// before those is taken there, as before `Disconnected from`, which follows
-/// a host's own reason for hanging up. A warning (`Warning: `, or `** ` as for a
-/// weak key exchange) is never the reason; empty when there is nothing else.
-///
-/// A jump host's banner is taken for one when its `ssh` then gives none: ssh
-/// prints a banner as it came, with nothing to mark it, so it reads as a
-/// `ProxyCommand`'s own words do.
-fn why_ended(said: &str) -> String {
-    let warning = |l: &str| {
-        l.starts_with("** ")
-            || l.get(..8)
-                .is_some_and(|w| w.eq_ignore_ascii_case("warning:"))
-    };
-    let closed = |l: &str| {
-        l.contains("UNKNOWN port")
-            || l.starts_with("kex_exchange_")
-            || l == "stdio forwarding failed"
-            || l.starts_with("Disconnected from ")
-    };
-    let mut last = None;
-    for line in said.lines().rev().map(str::trim) {
-        if line.is_empty() || warning(line) {
-            continue;
-        }
-        if !closed(line) {
-            return line.to_string();
-        }
-        last = last.or(Some(line));
-    }
-    last.unwrap_or_default().to_string()
 }
 
 /// What is said of a login given up after [`MASTER_WAIT`], its `ssh` having
@@ -805,7 +785,7 @@ pub struct Hosts {
     /// Set by [`Hosts::end_all`], under `masters`' lock: no master starts
     /// after it.
     ended: AtomicBool,
-    readied: Mutex<HashMap<String, (Link, super::Ready)>>,
+    pub(super) readied: Mutex<HashMap<String, (Link, super::Ready)>>,
     /// How to connect each host a tab may need, whether or not it has been.
     ways: Mutex<HashMap<String, super::Way>>,
     /// What this build is for each target it was readied on.
@@ -816,7 +796,8 @@ pub struct Hosts {
 
 impl Hosts {
     /// Keep `way` as how to connect host `name`, in place of an older one, and
-    /// have a tab that waits for it try that way at once.
+    /// have a tab that waits for it try that way at once, unless the user has
+    /// disconnected it.
     pub fn note_way(&self, name: &str, way: super::Way) {
         self.ways
             .lock()
@@ -857,7 +838,7 @@ impl Hosts {
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned()
-            .ok_or_else(|| Failure::Other(format!("no host named {name} in [remote.hosts]")))?;
+            .ok_or_else(|| Failure::Other(format!("spyc knows no host named {name}")))?;
         way.ready(self, name)?;
         self.connected(name).ok_or_else(|| Failure::Lost {
             step: "using it",
@@ -878,6 +859,10 @@ impl Hosts {
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if self.ended.load(Ordering::SeqCst) {
             return Err(Failure::CantConnect("spyc is ending".into()));
+        }
+        // Asked under the lock that ends a disconnected host's master.
+        if self.is_cut_off(name) {
+            return Err(Failure::CutOff);
         }
         let running = masters
             .get(name)
@@ -954,12 +939,13 @@ impl Hosts {
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if masters.get(name).is_some_and(|m| Arc::ptr_eq(m, master)) {
             masters.remove(name);
-            drop(masters);
+            // Under `masters`' lock, or it could be the next master's.
             self.readied
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(name);
         }
+        drop(masters);
     }
 
     /// End every master, each by its own pid, and start none after.
@@ -1248,7 +1234,7 @@ mod tests {
         );
         let many = "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures";
         let said = why_ended(&format!("{many}\r\nDisconnected from 10.0.0.2 port 22\r\n"));
-        assert_eq!(said, many);
+        assert_eq!(said, many.replace("10.0.0.2", "(address)"));
         assert!(super::super::Failure::CantConnect(said).would_ask());
         assert_eq!(why_ended(""), "");
     }

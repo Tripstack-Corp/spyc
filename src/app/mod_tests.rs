@@ -991,6 +991,7 @@ mod guard_tests {
             "lua",
             "mcp",
             "project_move",
+            "remote_hosts",
             "render",
             "session",
             "sources",

@@ -237,6 +237,10 @@ struct Cli {
     #[arg(long)]
     jars: bool,
 
+    /// The same for another spyc to read, a JSON object a line.
+    #[arg(long, hide = true)]
+    jars_json: bool,
+
     /// Disable the embedded Lua engine for this session — no worker thread, and
     /// `map KEY lua` / init.lua won't run. The startup equivalent of `:lua off`.
     #[arg(long)]
@@ -349,6 +353,9 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     if cli.jars {
         pane::jar::listing::print();
         return Some(Ok(()));
+    }
+    if cli.jars_json {
+        return Some(pane::jar::listed::print());
     }
     if let Some(list) = cli.install_agents.as_deref() {
         return Some(wiring::run_cli(true, list));
@@ -664,6 +671,7 @@ struct AppGone;
 impl Drop for AppGone {
     fn drop(&mut self) {
         remote::ssh::hosts().end_all();
+        remote::address::end_all();
         // A copy still runs then, and the process ends under it.
         if std::thread::panicking() {
             fs::ops::end_running();

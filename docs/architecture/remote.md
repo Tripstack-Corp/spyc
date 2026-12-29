@@ -87,8 +87,16 @@ socket path spyc gives it has each `%` doubled: a runtime directory holding one
 It expands `${VAR}` there too and has no way to escape one, so a runtime
 directory holding `${` is refused before any `ssh` runs (#2305).
 
-spyc never reads ssh's configuration: the alias goes to `ssh` as written. What
-the user's configuration may not decide, spyc's own options do:
+The alias goes to `ssh` as written, and spyc connects by nothing it reads in ssh's
+configuration. It reads that for two things. One is the names `Tab` offers as a host is
+added (`remote::ssh_names`): on a worker, plain files only, up to a limit of size,
+depth and number, and nothing leaves it but the names. The other is the address `Space h`
+shows for a host that isn't connected (`remote::address`): `ssh -G`, on a worker with a
+limit of time, while that list is open. It connects to nothing, but runs a `Match exec` of
+the user's as any `ssh` does. A connected host's address is what the master says it
+connected to (`LogLevel=VERBOSE`, `remote::said`), never what the host says of itself.
+What the user's
+configuration may not decide, spyc's own options do:
 
 - **A helper never logs in.** Every helper runs through the master with `-S`
   and `ProxyCommand=false`: with the master gone a helper fails, and spyc
@@ -306,6 +314,31 @@ stop (`Failure::would_ask`), as one after another may lock an account, and `^a R
 tried again. While ssh lives the jar is asked again, for as long as it takes. A link can stand
 still again in the middle of a hello, and the jar answers one it didn't get whole with
 `INVALID`: that refuses nobody, so the take-back asks again. Any other refusal is final.
+
+A host the user disconnects is marked so before its connection ends (`Hosts::cut_off`,
+`src/remote/standing.rs`), and `Hosts::master`, the one place a connection starts, refuses
+it under the lock that ends the old one. So a tab's wait, a close and an agent's read are
+all refused, and only what the user asks for (`Hosts::ask_for`) takes the mark off. The
+old connection stays registered until its `ssh` has ended (`Master::leaving`): the host's
+next one listens on the same socket path, which that end removes, so it waits. A connect
+that a disconnect cut short, the user having asked for the host again since, is made
+again by the same worker (`bootstrap::connect`). The picker's look at a host waits for no
+lock and asks no host.
+
+What else runs on a host is its own `spyc --jars-json`, run from the checked store entry
+(`remote::programs`) through the connection that is there. The picker asks each connected
+host once, on a worker each. The `ssh` is ended after 15 s or 1 MiB, and that is no answer:
+nothing concludes from it that a program has gone. Each jar the reply names is matched, by
+its socket, to the token and the mark this machine keeps (`jar::remote::kept`), so a host's
+word alone opens nothing. The mark also keeps the tab's id, its command and its directory
+as they were sent, and those are what an opened tab has: `^a R` goes by them later, and
+would else run what the host said. One that is opened is taken back and never started
+(`Why::Found`), whatever its tab's mark names by then. One that proves to be another spyc's
+is ended by no close of the tab here.
+
+A jar with no owner isn't always free: a session that disconnected the host, or lost it,
+still has a tab waiting for it. So the last save of each other session running here is
+read too (`project_move::others`), and a jar one of them names is asked of that session.
 
 A start whose tab goes gives up the `ssh` it waits for at once (`src/remote/given_up.rs`):
 a script's, its own child, is ended, and says no more of the host than a lost answer does.

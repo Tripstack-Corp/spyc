@@ -57,15 +57,17 @@ impl App {
     fn adopt_reads(&mut self, reads: Reads, look: settle::Look) {
         self.view.config_reads.read = Some(look);
         let mut problem = None;
-        for (id, read) in reads {
-            if id == self.state.active {
-                self.adopt_read(read, true);
-            } else if let Some(flash) = self.adopt_read_elsewhere(id, read, true)
-                && problem.is_none()
-            {
-                problem = Some(flash);
+        self.keeps_marks(|app| {
+            for (id, read) in reads {
+                if id == app.state.active {
+                    app.adopt_read(read, true);
+                } else if let Some(flash) = app.adopt_read_elsewhere(id, read, true)
+                    && problem.is_none()
+                {
+                    problem = Some(flash);
+                }
             }
-        }
+        });
         let users_problem = self
             .state
             .flash

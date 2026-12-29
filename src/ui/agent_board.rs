@@ -10,7 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::ui::project_chips::{BLOCKED_RED, ProjectAttention, cut, glyph};
-use crate::ui::theme::Theme;
+use crate::ui::theme::{PROD, Theme};
 use crate::ui::{display_pad_right, display_truncate, display_width};
 
 /// What a listed agent wants from the user, the most urgent first.
@@ -159,6 +159,8 @@ pub struct Row {
     pub agent: String,
     /// Where it is: `web:2`, or `tab 2` with one project open.
     pub place: String,
+    /// It is on a production host.
+    pub production: bool,
     /// How long it has been so ([`age`]); empty when that isn't known.
     pub age: String,
     /// Why it is listed where it is: `permission: Bash`, `finished`.
@@ -284,8 +286,11 @@ impl Board {
     /// each agent with its glyph, name, place and age, then why, its checkout and
     /// what it posted. The name and the place are cut in a narrow terminal, and
     /// the checkout cut then dropped, then what it posted, so what the agent
-    /// needs shows.
+    /// needs shows. With an agent on a production host, a column before the names has
+    /// its mark, never cut.
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
+        let marks = self.rows.iter().any(|row| row.production);
+        let room = room.saturating_sub(if marks { 1 + PROD.len() } else { 0 });
         let cap = (room.saturating_sub(FIXED_COLS + WHY_COLS) / 2).clamp(NAME_MIN, NAME_MAX);
         let widest = |text: fn(&Row) -> &str| {
             let widths = self.rows.iter().map(|row| display_width(text(row)));
@@ -326,7 +331,18 @@ impl Board {
         let drawn = entries.iter().zip(begun).map(|(entry, begun)| match entry {
             Entry::Agent(row) => {
                 let (text, checkout) = begun.unwrap_or_default();
-                row.line((text, checkout), says_at, room, theme)
+                let mut line = row.line((text, checkout), says_at, room, theme);
+                if marks {
+                    let mark = if row.production {
+                        Span::styled(PROD, theme.production())
+                    } else {
+                        Span::raw(" ".repeat(PROD.len()))
+                    };
+                    // After the glyph and the blank before it.
+                    line.spans.insert(2, mark);
+                    line.spans.insert(2, Span::raw(" "));
+                }
+                line
             }
             Entry::Heading(group, n) => {
                 Line::from(Span::styled(format!("{} ({n})", group.heading()), heading))
@@ -443,6 +459,7 @@ mod tests {
             dot: None,
             agent: "claude".to_owned(),
             place: "web:1".to_owned(),
+            production: false,
             age: "5m".to_owned(),
             why: "why".to_owned(),
             checkout: Checkout::default(),

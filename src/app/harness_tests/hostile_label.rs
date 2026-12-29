@@ -292,7 +292,8 @@ fn the_tab_bar_shows_a_hostile_label_cleaned_and_cut() {
                 "stored as given"
             );
             for scrolling in [false, true] {
-                let cell = &crate::app::mouse::tab_hit::tab_layout(tabs, scrolling, 400)[0];
+                let cell =
+                    &crate::app::mouse::tab_hit::tab_layout(tabs, scrolling, 400, |_| false)[0];
                 let drawn = cell.label_text.trim().to_owned();
                 assert!(!drawn.chars().any(raw), "shown raw: {drawn:?}");
                 assert!(width(&drawn) <= 60, "{} columns: {drawn}", width(&drawn));

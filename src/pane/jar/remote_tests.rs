@@ -122,6 +122,19 @@ fn what_a_remote_tab_runs_is_ended_once() {
     assert!(never.close().is_none(), "a tab that started nothing");
 }
 
+/// A tab whose program proves to be another spyc's ends nothing of it as it
+/// closes, however that spyc's link is by then; a restart the user asks for is its
+/// own again.
+#[test]
+fn a_tab_ends_no_program_another_spyc_has() {
+    let tab = named();
+    assert!(tab.ends_its_own(), "premise");
+    tab.is_anothers();
+    assert!(!tab.ends_its_own());
+    assert!(tab.close().is_none(), "its close ends that program");
+    assert!(tab.pass_on().ends_its_own(), "the restarted one");
+}
+
 /// A start is kept on disk before it is sent, so a spyc that dies before its
 /// next save still asks after that jar and not the one before.
 #[test]
@@ -129,12 +142,11 @@ fn a_remote_start_is_kept_before_a_save_names_it() {
     let dir = TestDir::new("rtk");
     let place = place(dir.path());
     let later = SOCKET.replace("9e10", "aaaa");
-    let kept = SavedRemote {
-        host: "buildbox".into(),
-        instance: String::new(),
-        socket: later.clone(),
+    let keep = |id: &str, host: &str| {
+        let mark = mark::Mark::of_start(&FarTab::new(id, host, None), &later, "cat");
+        mark::keep(&place, &mark).unwrap();
     };
-    mark::keep(&place, "tab", &kept).unwrap();
+    keep("tab", "buildbox");
     let tab = named();
     tab.read_mark(&place);
     assert_eq!(tab.jar().socket, later);
@@ -145,12 +157,8 @@ fn a_remote_start_is_kept_before_a_save_names_it() {
         "a gone jar's mark"
     );
     // Another tab's, and another host's, aren't this one's.
-    mark::keep(&place, "other", &kept).unwrap();
-    let elsewhere = SavedRemote {
-        host: "elsewhere".into(),
-        ..kept
-    };
-    mark::keep(&place, "tab", &elsewhere).unwrap();
+    keep("other", "buildbox");
+    keep("tab", "elsewhere");
     let tab = named();
     tab.read_mark(&place);
     assert_eq!(tab.jar().socket, SOCKET);

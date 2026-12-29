@@ -137,7 +137,7 @@ impl App {
             return;
         };
         let width = self.view.term_size.0;
-        let cells = super::mouse::tab_hit::tab_layout(tabs, false, width);
+        let cells = self.tab_cells(tabs, false, width);
         let zoomed = self.state.active_project().pane.zoom == super::state::ZoomTarget::BottomPane;
         let tag = if zoomed { ZOOM_TAG.len() as u16 } else { 0 };
         let mut room = width.saturating_sub(tag);

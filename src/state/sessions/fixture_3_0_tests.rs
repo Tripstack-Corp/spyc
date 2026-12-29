@@ -695,6 +695,10 @@ const ADDED_SINCE_3_0: &[(&str, &str)] = &[
         "SavedVim.turn_open",
         "as `SavedVim.mode`; `false` is not known",
     ),
+    (
+        "SavedProject.remote_hosts",
+        "none: a project with no hosts on its list",
+    ),
 ];
 
 /// Fields 3.0 writes that the run which made the fixture could not, each
