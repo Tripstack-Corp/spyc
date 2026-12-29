@@ -296,6 +296,20 @@ the jars both the save and the marks name. The mark of another spyc that runs is
 never a save's to take, whatever tab the save lists: only that spyc's own save
 says what its start began (#2743).
 
+<!-- SPYC-TRAP: restarts-mark-outlives-its-save -->
+Two sessions can name one tab: a restore of part of a session keeps a tab whose
+jar was silent saved in its own too. Another spyc then takes the tab from one of
+them and restarts it, and its save names the new id alone. Once that save had
+taken the restart's mark, nothing linked the other file's tab to the program that
+ran, and restored later it started a second one (#2540). So a save leaves the
+mark of a tab that had other ids before while another session's file names one of
+those (`named_by_another`), and spyc goes on holding them for the tab's next
+restart, whose mark then says them too. The files are read as text: one that
+can't be read or parsed counts as naming the tab. The mark goes with the first
+save made once no other file does, or with its jar's token. No saved session has
+a field for it, so a spyc that takes the mark at its own save, as every one
+before this did, loses the link as before.
+
 <!-- SPYC-TRAP: waiting-start-marked -->
 The first jar of a session waits for the store to run `spyc-jar` once, however
 long that takes. A tab saved meanwhile names no program, and with no mark yet

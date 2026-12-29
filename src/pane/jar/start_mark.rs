@@ -624,7 +624,12 @@ fn is_mark(name: &str) -> bool {
 /// mark need say this spyc is starting it (#1793). A save made as a tab's
 /// start was still going says nothing of what that start began, so the mark
 /// that does stays for a later one (#2539, #2585).
-fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
+///
+/// SPYC-TRAP(restarts-mark-outlives-its-save): so does a restart's while
+/// another session's file names the tab by an id it had before (#2540): the
+/// mark alone says which program that file's tab is now. Such tabs' ids.
+fn taken_by_a_save(dir: &Path, manifest: &Manifest) -> BTreeSet<String> {
+    let mut named_before = BTreeSet::new();
     let tabs = || {
         let closed = manifest.closed_projects.iter().map(|c| &c.project);
         (manifest.projects.iter().chain(closed)).flat_map(|p| &p.tabs)
@@ -637,7 +642,9 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
             let _changing = changing();
             let said = read(&path);
             let replaces = (said.as_ref()).map_or_else(Vec::new, |s| s.start.replaces.clone());
-            if !mid_start(tab) {
+            if crate::state::sessions::named_by_another(dir, manifest.id, &replaces) {
+                named_before.insert(tab.pane_id.clone());
+            } else if !mid_start(tab) {
                 take_mark(dir, &path, said);
             }
             // The tab's starts between that save and this one, all over.
@@ -678,6 +685,7 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
             take_mark(dir, &path, said);
         }
     }
+    named_before
 }
 
 /// A save has taken what the mark at `path` says, `said`, [`CHANGING`] held:
@@ -898,19 +906,20 @@ pub(super) fn names_what_runs(place: &Place, socket: &Path) -> bool {
 }
 
 /// [`taken_by_a_save`] `place`'s tokens directory, else this user's: what
-/// `App::listed_in_a_save` does after a save of this spyc's session.
-pub fn listed_in_a_save(place: Option<&Place>, manifest: &Manifest) {
+/// `App::listed_in_a_save` does after a save of this spyc's session. The ids of
+/// the tabs that another session's file names by an id they had before.
+pub fn listed_in_a_save(place: Option<&Place>, manifest: &Manifest) -> BTreeSet<String> {
     let dir = match place {
         Some(place) => place.tokens.clone(),
         None => match super::place::tokens_dir() {
             Ok(dir) => dir,
             Err(e) => {
                 crate::spyc_debug!("jar start marks: none looked for: {e:#}");
-                return;
+                return BTreeSet::new();
             }
         },
     };
-    taken_by_a_save(&dir, manifest);
+    taken_by_a_save(&dir, manifest)
 }
 
 /// The marks this spyc has written since its process began it.

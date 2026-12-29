@@ -10,10 +10,12 @@
 //! A save takes the marks it says as much as, so an older save of the same tab
 //! has only that later one to go by: one whose program has ended is read with
 //! the program that runs now ([`follow_each_other`], #2571). A tab `^a R` gave
-//! a new id since is linked to its old one by the mark alone, so once a save
-//! has taken that, nothing tells an older save in another file of it.
+//! a new id since is linked to its old one by the mark alone, so a save leaves
+//! that while another session's file names the old one ([`named_by_another`],
+//! #2540).
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar::start_mark::{Start, mid_start};
@@ -77,6 +79,27 @@ pub(super) fn follow_each_other(sessions: &mut [Manifest]) {
             tab.unopened = false;
         }
     }
+}
+
+/// Whether the file of a session but `own`, beside the tokens directory
+/// `tokens`, names a tab by one of `ids`. Read as text: one this spyc can't
+/// parse counts, and so does one that is there and can't be read.
+pub fn named_by_another(tokens: &Path, own: u64, ids: &[String]) -> bool {
+    let ids: Vec<String> = (ids.iter().filter(|id| !id.is_empty()))
+        .map(|id| format!("\"{id}\""))
+        .collect();
+    if ids.is_empty() {
+        return false;
+    }
+    let own = super::session_file_name(own);
+    let sessions = tokens.with_file_name("sessions");
+    let files = crate::state::private::list(&sessions).into_iter().flatten();
+    (files.filter(|f| f.name != own.as_str()))
+        .filter(|f| f.path.extension().is_some_and(|x| x == "json"))
+        .any(|f| match crate::state::private::read_to_string(&f.path) {
+            Ok(text) => ids.iter().any(|id| text.contains(id)),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        })
 }
 
 /// The start in `tab`'s place that its save doesn't name: its last restart,
