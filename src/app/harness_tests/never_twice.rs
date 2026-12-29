@@ -16,6 +16,7 @@ use std::time::Duration;
 mod checker;
 mod checker_model;
 mod earlier;
+mod ended_away;
 mod ended_elsewhere;
 mod exited;
 mod failed_first;

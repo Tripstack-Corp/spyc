@@ -25,6 +25,7 @@ mod back;
 mod checker;
 mod copies;
 mod dropped;
+mod ended_away;
 mod files;
 mod joined;
 mod leaving;
