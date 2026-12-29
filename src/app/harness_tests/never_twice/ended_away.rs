@@ -152,11 +152,11 @@ fn a_quit_as_an_ended_command_is_taken_back_doesnt_say_it_ended_it() {
     });
 }
 
-/// A signal ends a shell and a command alike with no spyc there, and each shows
-/// it. Where the save says that a quit told it to end, the signal is the
-/// quit's, and either starts again.
+/// A signal ends a command with no spyc there, and its tab shows it. Where the save
+/// says that a quit told it to end, the signal is the quit's, and it starts again.
+/// A shell starts again after either.
 #[test]
-fn a_signal_is_a_quits_only_where_the_save_says_so() {
+fn a_commands_signal_is_a_quits_only_where_the_save_says_so() {
     for command in ["sh", "cat"] {
         for told in [false, true] {
             let dir = short_dir();
@@ -176,8 +176,9 @@ fn a_signal_is_a_quits_only_where_the_save_says_so() {
                 restore(&mut app, &saved);
                 let (label, now) = (label(&mut app), tabs(&mut app).active().process_id());
                 let ended = tabs(&mut app).active().is_closed();
-                assert_eq!(ended, !told, "{command}, told {told}: {label}");
-                if told {
+                let again = told || command == "sh";
+                assert_eq!(ended, !again, "{command}, told {told}: {label}");
+                if again {
                     assert_ne!(now, Some(first), "{command}: not started again");
                     end(&mut app);
                 } else {

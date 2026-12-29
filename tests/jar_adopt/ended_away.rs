@@ -1,5 +1,6 @@
 //! #2788: a tab's command that ended with no spyc there isn't run again by
-//! `spyc -r`: it may be a deploy. The design is `docs/drafts/ENDED_WHILE_AWAY.md`.
+//! `spyc -r`: it may be a deploy. A shell and an agent start again. The design is
+//! `docs/drafts/ENDED_WHILE_AWAY.md`.
 
 use super::*;
 
@@ -66,21 +67,18 @@ fn running(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32, i32, PathBuf) {
     (spyc, program, jar, socket)
 }
 
-/// Restore the session with `spyc -r`, and check that it left the tab, whose
-/// program was `program`, ended rather than run its command again.
-fn comes_back_without_a_second_run(dirs: &Dirs, left: &mut Leftovers, program: i32) {
+/// Restore the session with `spyc -r` until its tab, whose program was
+/// `program`, shows its end or has run its command again: that spyc, and each run
+/// by now.
+fn restored(dirs: &Dirs, left: &mut Leftovers, program: i32) -> (Spyc, Vec<i32>) {
     assert_eq!(noted(&dirs.pidfile), [program], "premise: it ran once");
     let back = Spyc::start(dirs, &["-r"]);
     left.0.push(back.pid());
     back.eventually("the restore picker", || back.shows("Enter restore"));
-    let screen = || {
-        let seen = String::from_utf8_lossy(&back.seen.lock().unwrap()).into_owned();
-        screen::shown(&seen, (30, 100))
-    };
     // A startup probe still waiting may take a key: again, while the picker is up.
     let mut looks = 0;
     back.eventually("the tab back, ended, or its command run again", || {
-        let shown = screen();
+        let shown = drawn(&back);
         if looks % 40 == 0 && shown.contains("Enter restore") {
             back.type_keys(b"\r");
         }
@@ -90,11 +88,24 @@ fn comes_back_without_a_second_run(dirs: &Dirs, left: &mut Leftovers, program: i
     });
     let runs = noted(&dirs.pidfile);
     left.0.extend(&runs);
+    (back, runs)
+}
+
+/// What `spyc` shows now.
+fn drawn(spyc: &Spyc) -> String {
+    let seen = String::from_utf8_lossy(&spyc.seen.lock().unwrap()).into_owned();
+    screen::shown(&seen, (30, 100))
+}
+
+/// Restore the session with `spyc -r`, and check that it left the tab, whose
+/// program was `program`, ended rather than run its command again.
+fn comes_back_without_a_second_run(dirs: &Dirs, left: &mut Leftovers, program: i32) {
+    let (back, runs) = restored(dirs, left, program);
     assert_eq!(
         runs,
         [program],
         "`spyc -r` ran the command a second time; it drew:\n{}",
-        screen()
+        drawn(&back)
     );
 }
 
@@ -184,4 +195,71 @@ fn a_command_seen_to_end_before_a_crash_isnt_run_again() {
     });
     spyc.crash();
     comes_back_without_a_second_run(&dirs, &mut left, program);
+}
+
+/// Directories for a spyc whose one tab is a stand-in for the program `name`: it
+/// adds its pid to the pidfile each time it runs, then shows what it is typed.
+/// spyc is told not to wire any agent up.
+fn dirs_with_a_stand_in(name: &str) -> Dirs {
+    let dirs = dirs();
+    let state = dirs.state.join("spyc");
+    std::fs::create_dir_all(&state).unwrap();
+    let no = r#"{"claude": false, "codex": false, "agy": false, "zot": false}"#;
+    std::fs::write(state.join("wiring.json"), no).unwrap();
+    let program = dirs.root.path().join(name);
+    let script = format!(
+        "#!/bin/sh\necho $$ >> {}\nexec cat\n",
+        dirs.pidfile.display()
+    );
+    write_program(&program, script).unwrap();
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        format!("[pane]\ntabs = [\"{}\"]\n", program.display()),
+    )
+    .unwrap();
+    dirs
+}
+
+/// A signal that no quit sent ends the one tab's program, a stand-in for `name`,
+/// its jar still there to say so, and `spyc -r` starts it again: a second
+/// program once the first has ended, and no third. That spyc.
+fn starts_again_after_a_kill(dirs: &Dirs, left: &mut Leftovers, agent: bool) -> Spyc {
+    let (spyc, program, _, socket) = running(dirs, left);
+    spyc.crash();
+    kill(program);
+    eventually("the jar has the end", || {
+        described(&socket, "exit").is_some_and(|exit| exit == "signal 9")
+    });
+    if agent {
+        as_claude_tab(&dirs.state, &socket);
+    }
+    let (back, runs) = restored(dirs, left, program);
+    assert_eq!(runs.len(), 2, "it was left ended:\n{}", drawn(&back));
+    back.eventually("a save that names the second program", || {
+        saved_tab(dirs).is_some_and(|tab| {
+            tab["program_state"] == "running" && tab["jar_program"]["pid"] == runs[1]
+        })
+    });
+    assert_eq!(noted(&dirs.pidfile), runs, "it was started twice");
+    assert!(alive(runs[1]), "it doesn't run");
+    back
+}
+
+/// A shell does no work by itself, so it isn't left for the user to start.
+#[test]
+fn a_shell_killed_with_no_spyc_there_starts_again() {
+    let dirs = dirs_with_a_stand_in("bash");
+    let mut left = Leftovers(Vec::new());
+    starts_again_after_a_kill(&dirs, &mut left, false);
+}
+
+/// Nor is an agent: it goes back to its conversation.
+#[test]
+fn an_agent_killed_with_no_spyc_there_goes_back_to_its_conversation() {
+    let dirs = dirs_with_a_stand_in("claude");
+    let mut left = Leftovers(Vec::new());
+    let back = starts_again_after_a_kill(&dirs, &mut left, true);
+    back.eventually("it goes back to its conversation", || {
+        drawn(&back).contains("/resume jar-thread")
+    });
 }

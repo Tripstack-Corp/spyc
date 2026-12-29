@@ -124,3 +124,25 @@ fn a_far_command_a_quit_ended_is_run_again() {
         scene.close(&mut app);
     });
 }
+
+/// A signal that no quit sent ends an agent there: its tab starts again, as one
+/// here does.
+#[test]
+fn a_far_agent_a_signal_ended_starts_again() {
+    let Some(scene) = Scene::new("rt-away-agent") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = ended_saved_as(scene, Left::Jar, |tab| {
+            tab.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
+        });
+        eventually("its end, or another start", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            scene.starts().len() > 1 || label(&mut app).ends_with(']')
+        });
+        let said = shown(&mut app);
+        assert_eq!(scene.starts().len(), 2, "it was left ended: {said}");
+        scene.close(&mut app);
+    });
+}
