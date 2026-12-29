@@ -276,6 +276,9 @@ impl Config {
             // One that fails has set nothing: it is merged once all of it is read.
             if let Err(e) = cfg.load_file(project, Trust::Project, false, but) {
                 cfg.warnings.push(format!("skipped: {e:#}"));
+                // It may have said that they don't.
+                cfg.board.agents_read = false;
+                cfg.warnings.push(super::board::KEPT_OFF.to_owned());
             }
         }
         cfg.delete.confirm |= in_doubt && asks;

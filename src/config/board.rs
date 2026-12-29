@@ -14,8 +14,8 @@ pub(super) const KEPT_OFF: &str = "agents can't read the board";
 pub struct BoardConfig {
     /// Whether an agent may read what the project's other agents posted
     /// (`read_board`). What it reads goes to its maker, so it is off where a
-    /// file of the user's that may say so can't be read, and a repo's file can
-    /// turn it off and not on.
+    /// file that may say so can't be read, and a repo's file can turn it off and
+    /// not on.
     pub agents_read: bool,
 }
 
