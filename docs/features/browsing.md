@@ -300,7 +300,7 @@ Picks end when you leave the directory. File operations act on them, and in a sh
 - **`yy`** copies the picked files, or the one under the cursor, into the inventory. It
   takes files only, not directories.
 - **`p`** puts them all in the current directory, or only those you tagged, and takes them
-  out of the inventory.
+  out of the inventory. If you press it while `yy` still copies, it waits for that.
 - **`Y`** takes the file under the cursor out of the inventory.
 - **`z`** empties the inventory into the graveyard, without asking.
 - **`i`** shows the inventory in place of the list, or goes back.

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use super::landing::spawn_worker;
-use super::{App, Wake};
+use super::{App, Effect, FlashKind, Wake};
 use crate::state::inventory::{Inventory, NotPut, Refused};
 
 /// Inventory operations that involve filesystem IO.
@@ -318,6 +318,29 @@ impl App {
             }
         }
         true
+    }
+
+    /// The put of a `p` pressed while the inventory was still being changed,
+    /// once all of that has landed: into the folder it was pressed in. One that
+    /// has nothing to put leaves the word on why the yank failed.
+    pub(super) fn take_due_put(&mut self) -> Vec<Effect> {
+        if self.runtime.inventory_results.awaited() > 0 {
+            return Vec::new();
+        }
+        let Some((project, dest)) = self.state.put_waits.take() else {
+            return Vec::new();
+        };
+        if project != self.state.active {
+            self.state
+                .flash_error("nothing was put: you left the project before the yank was done");
+            return Vec::new();
+        }
+        let failed =
+            matches!(&self.state.flash, Some(said) if matches!(said.kind, FlashKind::Error));
+        if failed && self.state.inventory.items().next().is_none() {
+            return Vec::new();
+        }
+        self.put_inventory_in(dest)
     }
 
     fn apply_one_inventory_outcome(&mut self, outcome: InventoryOutcome) {

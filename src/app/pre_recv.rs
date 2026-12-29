@@ -176,9 +176,12 @@ impl App {
         self.take_landing(landed, ctx, terminal, foreground_exec);
 
         // Drain any off-thread inventory ops (yank/remove/clear/put) that landed.
+        // A `p` that waited for them follows.
         if self.apply_inventory_outcomes() {
             ctx.draw.mark(3);
         }
+        let put = self.take_due_put();
+        self.take_landing((false, put), ctx, terminal, foreground_exec);
 
         // Mermaid render+open results (woke us via `Message::Wake(Wake::Image)`) —
         // surface success/failure in the pager status line — and away recaps
