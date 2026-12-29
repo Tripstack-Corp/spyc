@@ -258,7 +258,7 @@ too, or from the start directory.
 - After that, `navigate_to`, `pick_files` and the searches act on `b`.
 - If `b` showed a preview, spyc sets it aside. `^s x` in the file list closes `b` and brings
   the preview back, read again from the disk. When you open `b` yourself, with `^s n`, a
-  preview there is gone for good.
+  preview there closes. After `^s x`, `^s r` opens it again.
 
 If a worktree is deleted in any other way, a column that shows it goes to `PROJECT_HOME`, or
 to the nearest folder above that is still there. spyc says `directory not found, …`.

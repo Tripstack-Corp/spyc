@@ -186,6 +186,7 @@ second file list. The left side is called `a` and the right side `b`.
 | Key | What it does |
 |---|---|
 | `^s \|` or `^a \|` | Opens a preview of the file under the cursor. With a preview open, it shows the file you have moved to, or closes if that is the same one or a directory |
+| `^s r` | Opens the preview you closed last again, as it was |
 | `^s n` | Opens a second file list on the right |
 | `^s x` | Closes the second list |
 | `^s f` or `^a f` | Switches the split between full height and the top only |
@@ -212,10 +213,22 @@ go straight to `b`, and `^a a` or `^a h` then takes you back to the pane.
 ### Preview a file
 
 The preview opens at half the width, with Markdown rendered. When the file is saved, in
-any editor or by an agent, the preview shows the new text and keeps your place. A Markdown, JSON
-or CSV file that you turned to its source with `m` stays that way. After you change its width, rendered Markdown wraps to the new width at the next save.
+any editor or by an agent, the preview shows the new text and keeps your place,
+your search and your folds. A Markdown, JSON or CSV file that you turned to its source with `m`
+stays that way. After you change its width, rendered Markdown wraps to the new width at the
+next save.
 
 A directory has no preview. On one, `^s |` warns you, or closes an open preview.
+
+If you close a preview by accident, press **`^s r`** in the file list. It opens again as it
+was: the file, your place in it, the side `m` chose, the search, the folds, and the split's
+width and height. The side that had the keyboard has it again. This works however the preview
+closed, and also after a second list (`^s n`) took its place, once you close that list.
+
+- If the file has changed since, you see the new text. If it is gone, you see the text it
+  had, and the title says why. The text of a large file is read again, so there spyc can only
+  say that it is gone.
+- spyc keeps the last preview you closed in each project, until you quit or run `:upgrade`.
 
 ### A second file list
 

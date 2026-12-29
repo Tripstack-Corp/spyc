@@ -195,6 +195,7 @@ fn a_preview_read_again_stays_on_its_record() {
             theme: app.view.theme.clone(),
             other_side: true,
             wrap_width: 80,
+            known: None,
             outline: app.outline_look(),
         });
         app.runtime.preview.landed.land(again);
