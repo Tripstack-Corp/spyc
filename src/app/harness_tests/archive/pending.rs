@@ -574,8 +574,9 @@ fn a_put_member_can_be_opened_yanked_and_deleted() {
                 crate::app::file_ops::PagerDest::Overlay { scroll: None },
             ),
         );
-        assert!(fx.is_empty(), "nothing to extract: {fx:?}");
-        app.land_paged_files();
+        let extracts = |e: &Effect| matches!(e, Effect::Archive(_));
+        assert!(!fx.iter().any(extracts), "nothing to extract: {fx:?}");
+        app.open_folders(fx);
         assert_eq!(
             app.state.flash.as_ref().map(|f| f.text.clone()),
             None,

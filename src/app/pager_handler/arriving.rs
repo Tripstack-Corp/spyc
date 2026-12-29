@@ -194,14 +194,24 @@ impl App {
     /// Have the extracted member at `path`, or a file whose name was an
     /// archive's, read and shown at `dest`, wherever the user is by then.
     pub(in crate::app) fn page_file(&self, path: &Path, dest: PagerDest) -> FileOp {
-        let seek = match dest {
-            PagerDest::TopPane => self.seek_for_top_pane(path),
-            _ => self.file_seek(path, None),
-        };
         FileOp::PageFile {
             path: path.to_path_buf(),
-            seek: Box::new(seek),
+            seek: Box::new(self.seek_for(path, dest)),
             dest,
+        }
+    }
+
+    /// [`Self::open_file`] with the read that `dest` takes.
+    pub(in crate::app) fn open_here(&mut self, path: &Path, dest: PagerDest) -> Vec<Effect> {
+        let seek = self.seek_for(path, dest);
+        let read = self.open_file(path, seek, dest, None);
+        read.map(Effect::FileOp).into_iter().collect()
+    }
+
+    fn seek_for(&self, path: &Path, dest: PagerDest) -> FileSeek {
+        match dest {
+            PagerDest::TopPane => self.seek_for_top_pane(path),
+            _ => self.file_seek(path, None),
         }
     }
 

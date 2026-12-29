@@ -273,8 +273,9 @@ fn re_opening_a_member_extracts_it_no_more() {
 
         app.apply(&Action::Down(1)).unwrap();
         let fx = app.apply(&Action::EnterOrDisplay).unwrap();
-        assert!(fx.is_empty(), "nothing is extracted again: {fx:?}");
-        assert!(app.land_paged_files().is_empty());
+        let extracts = |e: &Effect| matches!(e, Effect::Archive(_));
+        assert!(!fx.iter().any(extracts), "nothing is extracted: {fx:?}");
+        assert!(app.open_folders(fx).is_empty());
         assert!(app.view.project().pager.is_some(), "the member is paged");
     });
 }
