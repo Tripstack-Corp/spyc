@@ -343,7 +343,11 @@ fn copy_file(
     if let Some(old) = &old {
         if !old.is_file() && !old.is_dir() {
             // A device or a FIFO is written into.
-            let copied = copy_bytes(src, &at, &There::Nothing);
+            let copied = if special::is_pipe(old) {
+                special::write_into_pipe(src, &at)
+            } else {
+                copy_bytes(src, &at, &There::Nothing)
+            };
             return copied.map_err(|e| named::copying(e, src, &at));
         }
         let opened = fs::OpenOptions::new().write(true).open(&at);

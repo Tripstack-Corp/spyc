@@ -534,7 +534,9 @@ lists them all.
 
 **Pipes, sockets and devices.** A named pipe is made anew, and spyc never reads it. A socket
 or a device can't be copied: `not copied: 'run/app.sock' (a socket)`. The same goes for a
-pipe on a disk that holds none, such as exFAT.
+pipe on a disk that holds none, such as exFAT. If a pipe is where a file is to go, spyc
+writes the file into it, for the program that reads it. If no program does, spyc doesn't
+wait for one: `nothing reads the pipe 'out/log'`.
 
 ### What a move does
 

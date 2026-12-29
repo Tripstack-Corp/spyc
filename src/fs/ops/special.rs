@@ -1,5 +1,5 @@
 //! What is copied and is no file, folder or link: a named pipe, a socket or a device.
-//! None is ever opened. A pipe holds up whoever opens it until its other end is open too, for ever if
+//! None is ever opened to read. A pipe holds up whoever opens it until its other end is open too, for ever if
 //! that never is, what is read from it is gone from it, and a device may have no end.
 //!
 //! A pipe is made anew, as it has nothing of its own. A socket is its program's and a
@@ -8,11 +8,12 @@
 
 use super::named::Named as _;
 use super::own_source::Copies;
+use rustix::fs::OFlags;
 use std::ffi::CString;
-use std::fs::{self, FileType, Metadata};
+use std::fs::{self, File, FileType, Metadata};
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 const PIPE: &str = "a named pipe";
@@ -31,6 +32,10 @@ pub(super) fn what(kind: FileType) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+pub(super) fn is_pipe(there: &Metadata) -> bool {
+    there.file_type().is_fifo()
 }
 
 /// Bring `src`, which is `what` and as `there` says, to `dst`, or note that it isn't.
@@ -62,6 +67,24 @@ pub(super) fn bring(
         }
         Ok(())
     })
+}
+
+/// Write the file `src` into the pipe `at`, if someone reads it. Whoever opens one that no
+/// one reads waits for a reader, which may never come.
+pub(super) fn write_into_pipe(src: &Path, at: &Path) -> io::Result<()> {
+    let mut from = File::open(src)?;
+    let mut options = File::options();
+    let options = options.write(true).custom_flags(libc::O_NONBLOCK);
+    let mut to = options.open(at).map_err(|e| {
+        if e.raw_os_error() != Some(libc::ENXIO) {
+            return e;
+        }
+        let why = format!("nothing reads the pipe '{}'", super::brief(at));
+        io::Error::other(why)
+    })?;
+    // It takes what its reader makes room for, as with any program that writes there.
+    rustix::fs::fcntl_setfl(&to, OFlags::empty())?;
+    io::copy(&mut from, &mut to).map(drop)
 }
 
 /// Whether `e`, of making a pipe, says that the disk is of a kind that has none, as
