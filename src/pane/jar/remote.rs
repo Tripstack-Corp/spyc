@@ -172,13 +172,14 @@ impl FarTab {
     /// The tab `id` a saved session records as `saved`, in the far directory
     /// `cwd`, its program `ran` so.
     pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path, ran: SavedProgramState) -> Self {
+        use SavedProgramState::{Running, ToldToEnd};
         let tab = Self::new(id, &saved.host, cwd.to_str());
         *tab.lock() = FarJar {
             socket: saved.socket.clone(),
             instance: saved.instance.clone(),
             gone: ran == SavedProgramState::Ended,
             asked: true,
-            heard: ran == SavedProgramState::Running || !saved.instance.is_empty(),
+            heard: matches!(ran, Running | ToldToEnd) || !saved.instance.is_empty(),
             ..FarJar::default()
         };
         tab

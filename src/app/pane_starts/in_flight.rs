@@ -48,10 +48,11 @@ struct Began {
 }
 
 impl Began {
-    /// `tab`, saved as it started, as it was left. Whether it was one.
+    /// `tab`, saved as it started, as it was left; or, saved as taken back and
+    /// told to end since, as that. Whether it was either.
     fn name(self, tab: &mut SavedTab) -> bool {
         if !jar::start_mark::mid_start(tab) {
-            return false;
+            return self.told && self.program == tab.jar_program && told_to_end(tab);
         }
         tab.jar_socket = self.socket;
         tab.jar_process = self.process;
@@ -63,6 +64,16 @@ impl Began {
         };
         true
     }
+}
+
+/// `tab`, saved with a program that ran, as one whose program a quit, or its
+/// project's closing, told to end (#2788). Whether it was one.
+fn told_to_end(tab: &mut SavedTab) -> bool {
+    let ran = tab.program_state == SavedProgramState::Running;
+    if ran {
+        tab.program_state = SavedProgramState::ToldToEnd;
+    }
+    ran
 }
 
 /// The start of a tab whose project closed meanwhile.
@@ -88,8 +99,8 @@ impl App {
         let mut left: Vec<(String, Began)> = Vec::new();
         let mut said = false;
         loop {
-            for start in self.runtime.pane_starts.drain() {
-                left.extend(self.what_began(&start).map(|b| (start.tab.clone(), b)));
+            for mut start in self.runtime.pane_starts.drain() {
+                left.extend(self.what_began(&mut start).map(|b| (start.tab.clone(), b)));
                 ended.extend(self.end_landed_start(start));
             }
             let waiting = self.runtime.pane_starts.awaited();
@@ -126,18 +137,20 @@ impl App {
         }
     }
 
-    /// What a restore is to know of the tab `start` is for: the program its
-    /// pane runs, as any save of a landed tab names it, one a failed start told
-    /// to end, or that the start ran nothing in the place of a tab that had
-    /// nothing before it either. `None` where nothing says.
-    fn what_began(&self, start: &PaneStart) -> Option<Began> {
-        if let Ok(pane) = &start.pane {
+    /// What a restore is to know of the tab `start` is for, whose program the
+    /// caller tells to end next: the program its pane runs, told so unless its
+    /// end is in already, one a failed start told to end, or that the start
+    /// ran nothing in the place of a tab that had nothing before it either.
+    /// `None` where nothing says.
+    fn what_began(&self, start: &mut PaneStart) -> Option<Began> {
+        if let Ok(pane) = &mut start.pane {
+            let told = pane.has_one_to_end();
             let facts = pane.host.jar_facts();
             return Some(Began {
                 socket: pane.jar_socket().map(std::path::Path::to_path_buf),
                 process: facts.process,
                 program: Some(facts.program()?),
-                told: false,
+                told,
             });
         }
         let stands = |e: &&crate::pane::TabEntry| e.pane.stands_in_for(&start.start);
@@ -184,6 +197,23 @@ impl App {
         self.runtime.closed.starts.extend(starting);
     }
 
+    /// Say in `saved`, project `id` as closing it keeps it, which of its tabs'
+    /// programs that tells to end.
+    pub(in crate::app) fn say_what_closing_tells(
+        &mut self,
+        id: ProjectId,
+        saved: &mut SavedProject,
+    ) {
+        let sets = (self.runtime.every_tab_set_mut()).filter(|(p, _)| *p == id);
+        for entry in sets.flat_map(|(_, tabs)| tabs.tabs_mut()) {
+            if entry.pane.has_one_to_end()
+                && let Some(tab) = (saved.tabs.iter_mut()).find(|t| t.pane_id == entry.info.id)
+            {
+                told_to_end(tab);
+            }
+        }
+    }
+
     /// `saved`, a project closed here, with each tab it caught starting named
     /// as its start left it. `Err` with one's label while that is still to come.
     pub(in crate::app) fn as_its_starts_left_it(
@@ -212,8 +242,8 @@ impl App {
 
     /// End what `start`, which no tab waits for, has, and note what it began
     /// for the project its tab was closed with.
-    pub(super) fn end_closed_start(&mut self, start: PaneStart) {
-        let began = self.what_began(&start);
+    pub(super) fn end_closed_start(&mut self, mut start: PaneStart) {
+        let began = self.what_began(&mut start);
         if let Some(closed) = self.runtime.closed.starts.get_mut(&start.tab) {
             closed.began.clone_from(&began);
             if let Some(began) = began {
@@ -233,15 +263,29 @@ impl App {
     /// nothing of what those starts began: save what each has said since, or
     /// `spyc -r` could start none of them again.
     fn save_what_a_quit_ended(&mut self, left: &[(String, Began)]) {
+        self.save_again_at_quit(|tab| {
+            (left.iter().find(|(id, _)| *id == tab.pane_id))
+                .is_some_and(|(_, began)| began.clone().name(tab))
+        });
+    }
+
+    /// The quit's save was made with the tabs `told` running: save that this
+    /// quit told them to end, once it has. A spyc killed between the two leaves
+    /// them saved as running, so nothing says it ended a program that it never
+    /// told, and that may have ended by itself since (#2788).
+    pub(in crate::app) fn save_what_a_quit_told(&mut self, told: &[String]) {
+        self.save_again_at_quit(|tab| told.contains(&tab.pane_id) && told_to_end(tab));
+    }
+
+    /// Save the quit's save again with each tab that `says` changes.
+    fn save_again_at_quit(&mut self, mut says: impl FnMut(&mut SavedTab) -> bool) {
         let Some(mut manifest) = self.runtime.autosave.at_quit.take() else {
             return;
         };
         let closed = (manifest.closed_projects.iter_mut()).map(|c| &mut c.project);
         let mut changed = false;
         for tab in (manifest.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs) {
-            if let Some((_, began)) = left.iter().find(|(id, _)| *id == tab.pane_id) {
-                changed |= began.clone().name(tab);
-            }
+            changed |= says(tab);
         }
         if changed && crate::state::sessions::save_session(&manifest).is_ok() {
             self.listed_in_a_save(&manifest);

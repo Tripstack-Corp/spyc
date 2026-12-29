@@ -448,7 +448,10 @@ impl App {
                 && tab.remote.is_some()
             {
                 tab.remote = Some(far.saved());
-                tab.program_state = SavedProgramState::Ended;
+                // One this quit told to end is saved so already.
+                if tab.program_state != SavedProgramState::ToldToEnd {
+                    tab.program_state = SavedProgramState::Ended;
+                }
                 changed = true;
             }
         }
