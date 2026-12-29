@@ -22,10 +22,22 @@ pub(super) fn tab_in(scene: &Scene, app: &mut App, folder: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-/// Have the tab's program print `line`, which may wrap: its last word shows.
+/// Have the tab's program print `line`. Its last word shows, wrapped itself
+/// where the folder it names has a long path, as macOS's temporary one has.
 pub(super) fn prints(app: &mut App, line: &str) {
     type_into(app, format!("{line}\r").as_bytes());
-    shows(app, line.split_whitespace().next_back().unwrap());
+    let word = line.split_whitespace().next_back().unwrap();
+    let screen = |app: &mut App| {
+        tabs(app)
+            .active()
+            .with_screen(crate::pane::engine::TerminalScreen::contents)
+    };
+    let mut patience = crate::patience::Patience::new(format!("the screen to show {word:?}"));
+    while !screen(app).replace('\n', "").contains(word) {
+        app.drain_pane_output();
+        patience.tick(|| format!("it shows {:?}", screen(app)));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Forget what the last look left: its pager and what was said.
