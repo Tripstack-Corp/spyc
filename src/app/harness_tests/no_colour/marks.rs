@@ -120,6 +120,7 @@ fn list_drag(app: &mut App) -> Vec<Pair> {
         focus: 2,
         full_path: false,
         on_mark: false,
+        pressed: (0, 1),
     });
     let [a, b, c, d] = ["aaa", "bbb", "ccc", "ddd"].map(|name| at(app, name));
     vec![

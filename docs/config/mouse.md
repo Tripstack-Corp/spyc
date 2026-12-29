@@ -49,7 +49,7 @@ program's own right-click menu, type `:mouse off`. What each menu offers is
 under [Mouse](../features/mouse.md#right-click-the-menu-of-whats-under-it).
 
 In the file list, a left click on a row moves the cursor to that row and copies
-its name. A right-click moves the cursor too, and the menu's title names the
+nothing. A right-click moves the cursor too, and the menu's title names the
 entry, so you can see which one it is before you choose.
 
 ## Which right-click reaches spyc
@@ -83,7 +83,7 @@ Drag to select, and let go to copy. In some places you also hold a key:
 | **An agent tab** (claude, Codex, agy) | Drag. The pane holds still while the agent goes on. A click that doesn't move still reaches the agent, when you let go. |
 | **Another program that uses the mouse** (vim, htop) | **Ctrl+drag.** A plain drag goes to the program. Ctrl+drag also works where the program can't select text. |
 | **Any other pane, and spyc's own text** | Drag. |
-| **The file list** | Drag to copy the names. Hold Ctrl when you press to copy absolute paths. |
+| **The file list** | Drag over the rows to copy their names. Hold Ctrl when you press to copy absolute paths. A click copies nothing. |
 | **Your terminal's own selection** | Hold **Shift** (Option or Fn on iTerm2), or type `:mouse off`. spyc doesn't see this drag, so it can't hold the pane still: new output can move the text under it. |
 
 You don't need the mouse to copy from `:activity dump`, `:grep`, `:why-git` and
