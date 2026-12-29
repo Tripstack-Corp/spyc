@@ -975,6 +975,7 @@ fn connect(
         lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         copies: snapshots::Copies::default(),
+        acks: link::Acks::default(),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),
     });

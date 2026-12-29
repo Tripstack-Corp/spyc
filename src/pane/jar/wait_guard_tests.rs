@@ -45,7 +45,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 63] = [
+    const SHORTER: [(&str, &str, &str); 64] = [
         (
             "src/pane/jar/kitty_owner.rs",
             "STOP_SHOWS",
@@ -120,6 +120,11 @@ mod checks {
             "src/pane/jar/described.rs",
             "ASK_WAIT",
             "a take-back's ask who owns its jar: running out is no answer, and the jar is asked again",
+        ),
+        (
+            "src/pane/jar/link/acks.rs",
+            "EVERY",
+            "the least time between two answers to small pieces of output, not a wait",
         ),
         (
             "src/pane/jar/link/silence.rs",

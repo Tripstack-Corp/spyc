@@ -4,7 +4,7 @@
 //!
 //! One reader thread takes the jar's frames. Output goes to `PtyHost`'s reader
 //! through a bounded channel, whose backpressure paces the program, and is
-//! acknowledged once handed over. Everything spyc sends goes through the
+//! acknowledged once handed over ([`Acks`]). Everything spyc sends goes through the
 //! connection's [`Outbox`], whose own thread does the writing and the pings.
 //! The foreground process group and the exit arrive as frames and are kept, so
 //! no call here waits on the jar.
@@ -27,6 +27,7 @@ use super::place::{SocketState, state_after_end};
 use super::repaint::Repaint;
 use super::watch::{Starting, Watch};
 
+mod acks;
 mod gone;
 mod input;
 mod silence;
@@ -35,6 +36,7 @@ mod undelivered;
 use gone::{GoneChild, GoneMaster, NoteReader};
 use input::JarWriter;
 
+pub(super) use acks::Acks;
 pub(super) use input::Answers;
 pub(super) use undelivered::Undelivered;
 pub use undelivered::bytes_of;
@@ -116,6 +118,8 @@ pub(super) struct Link {
     pub answered: AtomicBool,
     /// When a far jar is next sent a snapshot.
     pub copies: super::snapshots::Copies,
+    /// How far the jar has been told that its output is read.
+    pub acks: Acks,
     /// The jar's answers to the input sent over it (#2073).
     pub input: input::Answers,
     /// What a far jar never answered for, its connection failed.
@@ -427,9 +431,11 @@ pub(super) fn read_frames(
     loop {
         let now = Instant::now();
         if repaint.ran_out(now) {
+            link.acks.settle(&link.out);
             link.resize_pty_back();
         }
         let since = now.duration_since(began);
+        link.acks.look(since, &link.out);
         if silence.ping_due(since) {
             pings += 1;
             let _ = link.out.send(&Msg::Ping { n: pings });
@@ -471,7 +477,7 @@ pub(super) fn read_frames(
                 if !live.is_empty() && pane_gone(bytes.send(live.to_vec())) {
                     break;
                 }
-                let _ = link.out.send(&Msg::Ack { offset: end });
+                link.acks.read(end, began.elapsed(), &link.out);
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
                 let status = if signaled {
@@ -487,6 +493,7 @@ pub(super) fn read_frames(
                 // Before the exit is told: a quit closes the connection once
                 // it has it, and an ack sent after that is refused, so a jar
                 // that keeps its exit until it is read would stay for good.
+                link.acks.settle(&link.out);
                 let _ = link.out.send(&Msg::AckExit);
                 link.set_exit(status);
                 break;

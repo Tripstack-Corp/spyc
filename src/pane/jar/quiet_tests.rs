@@ -5,6 +5,9 @@ use spyc_jar::proto::Msg;
 use super::fake::host_in_fake_jar;
 use crate::pane::pty_host::PtyEvent;
 
+/// How often a test looks at how far the reader is.
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(5);
+
 /// A program with a spinner prints a few bytes at a time. Each answer goes
 /// over the link when the jar is on another host, and the jar needs one only
 /// well before its window is full: pieces that come close together share it.
@@ -87,7 +90,7 @@ fn a_connection_let_go_answers_what_it_read() {
     jar.send(&Msg::Foreground { pgid: 77 });
     crate::patience::until(
         "the reader to pass the second piece",
-        std::time::Duration::from_millis(5),
+        LOOK_EVERY,
         || {
             host.jar_signals()
                 .is_some_and(|s| s.0.fg.load(std::sync::atomic::Ordering::Relaxed) == 77)
@@ -95,7 +98,8 @@ fn a_connection_let_go_answers_what_it_read() {
     );
     host.jar_signals()
         .expect("a tab in a jar")
-        .close_and_wait(std::time::Instant::now() + std::time::Duration::from_secs(10));
+        .0
+        .close_and_wait(super::fake::WAIT);
     let through = jar
         .rest()
         .into_iter()

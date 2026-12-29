@@ -1,9 +1,19 @@
 //! A jar's connection closed once what spyc queued for it is written, and
 //! what a test reads of its outbox meanwhile.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::Signals;
+use super::link::Link;
+
+impl Link {
+    /// End the connection, the output that was read answered, once all that is
+    /// queued is written, or after `bound`; what wasn't, by kind.
+    pub(super) fn close_and_wait(&self, bound: Duration) -> spyc_jar::client::Unsent {
+        self.acks.settle(&self.out);
+        self.out.close_and_wait(bound)
+    }
+}
 
 impl Signals {
     /// The bytes queued for the jar and not yet written.
@@ -50,7 +60,6 @@ impl Signals {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(until);
         }
         self.0
-            .out
             .close_and_wait(until.saturating_duration_since(Instant::now()))
     }
 
