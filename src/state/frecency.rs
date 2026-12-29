@@ -20,6 +20,9 @@ struct Entry {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Frecency {
     entries: HashMap<PathBuf, Entry>,
+    /// A folder was entered that no write of the list has.
+    #[serde(skip)]
+    unsaved: bool,
 }
 
 impl Frecency {
@@ -42,8 +45,8 @@ impl Frecency {
         f64::from(e.count) * recency
     }
 
-    /// Record a visit to `dir`. Bumps count and timestamp, prunes if
-    /// over the entry cap, and persists to disk.
+    /// Record a visit to `dir`: bump its count and time, and prune if over the
+    /// entry cap. The loop writes it (`App::settle_visits`).
     pub fn record(&mut self, dir: &Path) {
         let now = epoch_secs();
         let e = self.entries.entry(dir.to_path_buf()).or_insert(Entry {
@@ -56,7 +59,13 @@ impl Frecency {
         if self.entries.len() > MAX_ENTRIES {
             self.prune(now);
         }
-        let _ = self.save();
+        self.unsaved = true;
+    }
+
+    /// The list to write, if a folder was entered since the last time this was
+    /// asked.
+    pub fn take_unsaved(&mut self) -> Option<Self> {
+        std::mem::take(&mut self.unsaved).then(|| self.clone())
     }
 
     /// Remove lowest-scored entries to bring the count back to `MAX_ENTRIES`.
@@ -90,7 +99,8 @@ impl Frecency {
 
     // ── Persistence ─────────────────────────────────────────────
 
-    fn disk_path() -> Option<PathBuf> {
+    /// Where the list is kept.
+    pub fn disk_path() -> Option<PathBuf> {
         state_dir().map(|d| d.join("frecency.json"))
     }
 
@@ -105,13 +115,11 @@ impl Frecency {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
-    /// Serialize and write. Creates the parent directory if needed.
-    pub fn save(&self) -> std::io::Result<()> {
-        let Some(path) = Self::disk_path() else {
-            return Ok(());
-        };
+    /// Serialize and write to `path`. Creates the parent directory if needed.
+    /// It takes as long as the disk does.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let text = serde_json::to_string(self).unwrap_or_default();
-        crate::state::private::write(&path, text.as_bytes())
+        crate::state::private::write(path, text.as_bytes())
     }
 }
 

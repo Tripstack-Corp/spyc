@@ -311,6 +311,7 @@ fn prompt_pattern_pick() {
             size: 0,
             mtime: std::time::SystemTime::UNIX_EPOCH,
             id: None,
+            disk: None,
         },
         Entry {
             path: PathBuf::from("/tmp/test/bar.txt"),
@@ -319,6 +320,7 @@ fn prompt_pattern_pick() {
             size: 0,
             mtime: std::time::SystemTime::UNIX_EPOCH,
             id: None,
+            disk: None,
         },
     ];
     s.dispatch_prompt(&PromptKind::PatternPick, "*.rs");

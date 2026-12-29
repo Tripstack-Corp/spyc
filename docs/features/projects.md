@@ -498,7 +498,8 @@ without them.
 
 spyc saves when you quit, and about two seconds after each change, such as a new tab,
 another directory or a new split size. So a crash, a power cut or a `kill -9` loses the
-last couple of seconds at most.
+last couple of seconds. On a slow disk it loses what changed since the save that was
+still being written began: spyc makes one save at a time, and the next right after it.
 
 The first save waits until the session has a tab, a split, a scope claim, a variable
 saved with `:setenv -p` or a `!` command or background task in a jar. Before that, a

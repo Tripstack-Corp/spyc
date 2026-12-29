@@ -45,6 +45,8 @@ pub struct Entry {
     pub mtime: SystemTime,
     /// `None` for one that isn't on a disk, or can't be told.
     pub id: Option<FileId>,
+    /// The number of the disk it is on; `None` for one that isn't on a disk.
+    pub disk: Option<u64>,
 }
 
 impl Entry {
@@ -66,6 +68,7 @@ impl Entry {
             size,
             mtime,
             id: FileId::of(md),
+            disk: Some(std::os::unix::fs::MetadataExt::dev(md)),
         }
     }
 
@@ -83,6 +86,7 @@ impl Entry {
             size: 0,
             mtime: SystemTime::UNIX_EPOCH,
             id: None,
+            disk: None,
         }
     }
 
@@ -166,6 +170,7 @@ mod kind_suffix_tests {
             size: 0,
             mtime: SystemTime::UNIX_EPOCH,
             id: None,
+            disk: None,
         };
         assert_eq!(mk("d", EntryKind::Dir).display_name(), "d/");
         assert_eq!(mk("x", EntryKind::Executable).display_name(), "x*");
