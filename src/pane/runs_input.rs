@@ -117,24 +117,41 @@ pub(super) fn runs_its_input(command: &str) -> bool {
 /// typed first is that shell's to read: not at the far end of `ssh`, nor behind
 /// `sudo`, which may ask for a password.
 pub(super) fn runs_a_shell_here(command: &str) -> bool {
-    command.trim().is_empty() || shell_here(command).is_some()
+    command.trim().is_empty() || names_a_shell_here(command)
 }
 
-/// Whether that shell is one that asks for paste marks at each prompt. bash
-/// isn't: macOS's own never does. Nor is one that `command` doesn't name.
+/// Whether each shell that `command` has read its tab asks for paste marks at
+/// each prompt. bash isn't known to: macOS's own never does. Nor is one that
+/// `command` doesn't name, a zsh or fish given a command, which may be a bash,
+/// or one with an option off (`zsh +Z` has no line editor).
 pub(super) fn asks_at_each_prompt(command: &str) -> bool {
-    shell_here(command).is_some_and(|shell| matches!(shell.as_str(), "zsh" | "fish"))
+    let asks = |words: &Vec<String>| {
+        let words = past_its_own(words);
+        let known = (words.first()).is_some_and(|w| matches!(program(w), "zsh" | "fish"));
+        let odd = |w: &String| {
+            let short = w.starts_with('-') && !w.starts_with("--") && w.contains('c');
+            short || w.starts_with('+') || w.starts_with("--command")
+        };
+        known && !words.iter().any(odd)
+    };
+    names_a_shell_here(command)
+        && simple_commands(command)
+            .is_some_and(|all| all.iter().filter(|words| runs(words)).all(asks))
 }
 
-/// The shell that `command` names and leaves its tab to.
-fn shell_here(command: &str) -> Option<String> {
-    let last = simple_commands(command)?
-        .into_iter()
-        .rfind(|w| !w.is_empty())?;
+/// Whether `command` names the shell it leaves its tab to.
+fn names_a_shell_here(command: &str) -> bool {
+    let last = simple_commands(command).and_then(|all| all.into_iter().rfind(|w| !w.is_empty()));
+    last.is_some_and(|words| {
+        let words = past_its_own(&words);
+        (words.first()).is_some_and(|first| SHELLS.contains(&program(first))) && runs(words)
+    })
+}
+
+/// `words` from its program on, past the assignments and `exec` before it.
+fn past_its_own(words: &[String]) -> &[String] {
     let own = |w: &&String| is_assignment(w) || w.as_str() == "exec";
-    let words = &last[last.iter().take_while(own).count()..];
-    let shell = program(words.first()?);
-    (SHELLS.contains(&shell) && runs(words)).then(|| shell.to_owned())
+    &words[words.iter().take_while(own).count()..]
 }
 
 /// The simple commands of `line` that read the terminal, each as its words

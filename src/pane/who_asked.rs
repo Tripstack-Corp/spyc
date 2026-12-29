@@ -13,12 +13,12 @@
 //! a shell turns the marks off for what it runs.
 //!
 //! An asking with the marks off again may have been another's, a program come
-//! and gone before a look, so it lets in what its group runs but not the group
-//! itself. Something sent to the group with its marks on settles it: a shell
-//! reads its next command that way before it runs anything. Output can be read
-//! late, with the next program of the line in front already. That one is let in
-//! by it only in the tab of a shell that is known to ask at each prompt: macOS's
-//! bash ran a paste that way.
+//! and gone before a look. So it says nothing, but in the tab of a shell that is
+//! known to ask at each prompt, where it lets in what its group runs, though not
+//! the group itself. Something sent to the group with its marks on settles it: a
+//! shell reads its next command that way before it runs anything. Output can be
+//! read late, with the next program of the line in front already: that one is
+//! let in the same way, in such a tab alone. macOS's bash ran a paste that way.
 //!
 //! A shell that asks does so once for each line it reads. So the lines typed
 //! at the tab's own shell with its marks off are counted: until it has asked
@@ -60,9 +60,9 @@ impl Seen {
         }
     }
 
-    /// Whether what it runs is let in: it asked, for each line it was typed.
-    const fn lets_in_what_it_runs(&self) -> bool {
-        self.let_in || (self.asks > 0 && self.asks >= self.lines)
+    /// Whether it asked for each line it was typed.
+    const fn asked_for_each_line(&self) -> bool {
+        self.asks > 0 && self.asks >= self.lines
     }
 }
 
@@ -136,7 +136,8 @@ impl WhoAsked {
             return false;
         }
         self.drop_gone(runs);
-        let let_in = (self.pile.last()).is_some_and(Seen::lets_in_what_it_runs);
+        let asked = |below: &Seen| self.asks_always && below.asked_for_each_line();
+        let let_in = (self.pile.last()).is_some_and(|below| below.let_in || asked(below));
         if self.pile.len() == DEEPEST {
             self.pile.remove(1);
         }
