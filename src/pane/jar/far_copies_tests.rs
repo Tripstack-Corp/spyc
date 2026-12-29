@@ -145,6 +145,19 @@ fn a_far_jar_that_keeps_less_has_a_snapshot_due_for_a_byte_more() {
     tab.jar.vanish();
 }
 
+/// The largest snapshot is replaced once 2 MiB was printed: past that the
+/// jar's log would hold too little of what is printed with no spyc there.
+#[test]
+fn a_far_tabs_snapshot_is_never_more_than_two_mebibytes_behind() {
+    let copies = Copies::default();
+    let log = format!("0 of {FAR_RING} bytes held, 0 printed, from 0");
+    copies.described(&[("log".into(), log)]);
+    copies.sent(100, 6 << 20, (24, 80));
+    let after = |n: u64| copies.wants(100 + n, (24, 80));
+    assert!(!after((2 << 20) - 1));
+    assert!(after(2 << 20));
+}
+
 /// A replay parses what was printed at the size it ends at, so a tab that
 /// changed size has a snapshot as soon as a local one does.
 #[test]

@@ -114,6 +114,8 @@ pub(super) struct Link {
     pub lost: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
+    /// When a far jar is next sent a snapshot.
+    pub copies: super::snapshots::Copies,
     /// The jar's answers to the input sent over it (#2073).
     pub input: input::Answers,
     /// What a far jar never answered for, its connection failed.
@@ -122,7 +124,7 @@ pub(super) struct Link {
 
 impl Link {
     /// The PTY's size as the pane has it.
-    fn rows_cols(&self) -> (u16, u16) {
+    pub(super) fn rows_cols(&self) -> (u16, u16) {
         let size = self.size.lock().unwrap_or_else(PoisonError::into_inner);
         (size.rows, size.cols)
     }
@@ -499,6 +501,7 @@ pub(super) fn read_frames(
                 link.answer_asked_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),
+            Ok(Some(Msg::Description { fields })) => link.copies.described(&fields),
             Ok(Some(Msg::Pong { n })) => link.heard_pong(n),
             Ok(_) => {}
             Err(e) => {

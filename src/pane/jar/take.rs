@@ -842,6 +842,9 @@ pub(super) fn take(
         far: far.map(str::to_owned),
     };
     let jarred = connect(client, resume, socket, (rows, cols), place.repaint_hold)?;
+    if let Some(sink) = &jarred.snapshots {
+        sink.0.copies.taken_back(snapshot.as_ref(), &fetched);
+    }
     if (had_rows, had_cols) != (rows, cols) {
         jarred.master.resize(PtySize {
             rows,

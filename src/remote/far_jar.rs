@@ -34,6 +34,10 @@ use super::{Failure, Ready};
 /// Where the far side keeps the starts sent to it, under spyc's state.
 const STARTS: &str = "jar-starts";
 
+/// How many bytes a far jar's log keeps: 2 MiB more than another's, as its
+/// last snapshot may be that much older (`pane::jar::snapshots`, #2834).
+pub const RING: u64 = 6 << 20;
+
 /// How a start came out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Began {
@@ -143,7 +147,7 @@ fn start_script(at: &Ready, name: &str) -> Result<String, Failure> {
          mkdir \"$n\" 2>/dev/null || {{ echo \"failed its host was told to run it no more\"; exit 0; }}; \
          mc > \"$n/machine\"; bt > \"$n/boot\" && test -s \"$n/boot\" || \
          {{ true > \"$n/off\"; echo \"failed $n can not be written\"; exit 0; }}; \
-         r=$(\"./$j\" --wire 1 --detach --env); set -- $r; test \"$1\" = ready && st \"$2\" > \"$n/jar\"; \
+         r=$(\"./$j\" --wire 1 --detach --env --ring {RING}); set -- $r; test \"$1\" = ready && st \"$2\" > \"$n/jar\"; \
          echo \"$r\" > \"$n/said\"; echo \"$r\"; {SWEEP}"
     ))
 }

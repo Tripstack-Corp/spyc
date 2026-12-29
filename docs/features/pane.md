@@ -1264,6 +1264,10 @@ Its environment is the host's. spyc adds a terminal type, `xterm-256color` with 
 colour. Where it can give the tab [its tools](#spycs-tools-for-an-agent-on-a-host), it also adds
 `SPYC_MCP_SOCK` and `SPYC_PANE_ID`, by which an agent there finds them.
 
+A tab that prints a lot doesn't hold up what you type, even on a slow connection. In return,
+a tab that comes back after the connection dropped can take some seconds more to show its
+screen there.
+
 Some things don't work for a remote tab:
 
 - Its paths are the host's, so the keys that open one [show the host's file](#files-on-a-host),

@@ -99,6 +99,8 @@ pub mod fake;
 #[cfg(test)]
 mod fake_tests;
 #[cfg(test)]
+mod far_log_tests;
+#[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
 mod half_frame_tests;
@@ -933,6 +935,10 @@ fn connect(
         key: take::OWNER_SPYC.into(),
         value: take::own_spyc().into(),
     })?;
+    if !here {
+        // How much its log keeps, for `Copies`.
+        out.send(&Msg::Describe)?;
+    }
     let link = Arc::new(Link {
         out,
         pid: if here { from.pid } else { 0 },
@@ -970,6 +976,7 @@ fn connect(
         severed: std::sync::atomic::AtomicBool::new(false),
         lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
+        copies: snapshots::Copies::default(),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),
     });
