@@ -10,7 +10,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use ratatui_image::picker::{Picker, ProtocolType};
 
 use super::{App, ForegroundExec, RunCtx};
-use crate::app::image_ops::ImageOutcome;
+use crate::app::image_ops::{ClipboardCaptureOp, ImageOutcome};
 use crate::app::{Effect, state};
 use crate::pane::Pane;
 use crate::pane::engine::{Engine, TerminalScreen};
@@ -195,18 +195,23 @@ impl Spyc {
 
     /// Press a key and do what it asks, but for reading this machine's
     /// clipboard: what it asked is given back.
-    fn press(&mut self, code: KeyCode, modifiers: KeyModifiers) -> bool {
+    fn press(&mut self, code: KeyCode, modifiers: KeyModifiers) -> Option<ClipboardCaptureOp> {
         let effects = self.app.handle_key(KeyEvent::new(code, modifiers)).unwrap();
         self.run(effects)
     }
 
-    fn run(&mut self, effects: Vec<Effect>) -> bool {
-        let (captures, rest): (Vec<_>, Vec<_>) = effects
-            .into_iter()
-            .partition(|e| matches!(e, Effect::CaptureClipboardImage(_)));
+    fn run(&mut self, effects: Vec<Effect>) -> Option<ClipboardCaptureOp> {
+        let mut capture = None;
+        let mut rest = Vec::new();
+        for effect in effects {
+            match effect {
+                Effect::CaptureClipboardImage(op) => capture = Some(op),
+                other => rest.push(other),
+            }
+        }
         self.app
             .run_effects(rest, &mut self.terminal, &self.foreground);
-        !captures.is_empty()
+        capture
     }
 
     fn chord(&mut self, c: char) {
@@ -216,18 +221,40 @@ impl Spyc {
 
     /// Paste an image, `^v`, with `clipboard` as what spyc's worker reads.
     fn paste(&mut self, clipboard: Vec<u8>) {
-        assert!(self.press(KeyCode::Char('v'), KeyModifiers::CONTROL));
-        let tab_id = self.tabs().active_info().id.clone();
-        let epochs = &self.app.state.active_project().pane.image_capture_epochs;
-        let epoch = epochs.get(&tab_id).copied().unwrap_or(0);
+        let asked = self.press_paste();
+        self.land(asked, clipboard);
+    }
+
+    /// `^v` alone: what it asks spyc's worker to read.
+    fn press_paste(&mut self) -> ClipboardCaptureOp {
+        self.press(KeyCode::Char('v'), KeyModifiers::CONTROL)
+            .expect("the paste key is captured")
+    }
+
+    /// The worker is done with what a paste asked: it read `clipboard`.
+    fn land(&mut self, asked: ClipboardCaptureOp, clipboard: Vec<u8>) {
         let read = image::load_from_memory(&clipboard).unwrap();
         self.app.file_image_outcome(ImageOutcome::Captured {
-            tab_id,
-            epoch,
+            tab_id: asked.tab_id,
+            epoch: asked.epoch,
             encoded: clipboard,
             dims: (read.width(), read.height()),
         });
         self.frame();
+    }
+
+    /// The size of the image a click on the preview opens, closed again.
+    fn previewed(&mut self) -> (u32, u32) {
+        let shown = self
+            .preview()
+            .unwrap_or_else(|| panic!("no preview:\n{}", self.screen()));
+        self.click(shown.x, shown.y);
+        self.frame();
+        let opened = self.app.view.image_view.as_ref().expect("a click opens it");
+        let dims = opened.dims;
+        self.press(KeyCode::Char('q'), KeyModifiers::NONE);
+        self.frame();
+        dims
     }
 
     /// Land what the workers bring, as the loop does until none is at work,
@@ -251,17 +278,13 @@ impl Spyc {
     /// Draw if the loop would: what the terminal was sent.
     fn draw(&mut self) -> String {
         let clear = self.app.step_pager_repaint().1;
-        let area = Rect::new(0, 0, self.size.0, self.size.1);
         let handed = handed_over(|| {
-            if clear {
-                self.terminal.resize(area).unwrap();
-            }
             let now = std::time::Instant::now();
             self.app
                 .render_frame(
                     &mut self.terminal,
                     &self.foreground,
-                    false,
+                    clear,
                     false,
                     now,
                     &mut self.ctx,
@@ -557,6 +580,14 @@ fn a_cleared_screen_gets_the_image_again() {
         assert!(sent.contains("\x1b_G"), "no image after a clear");
         assert!(spyc.preview().is_some());
     });
+    with_spyc(ProtocolType::Iterm2, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        spyc.app.view.needs_full_repaint = true;
+        let sent = spyc.frame();
+        assert!(sent.contains("\x1b[2J"), "premise: a clear");
+        assert_eq!(sent.matches("1337;File").count(), 1);
+        assert!(!sent.contains("\x1b[?2026"), "the image was in a sync wrap");
+    });
 }
 
 /// With the capture off there is no image, and turned off later, none shown.
@@ -569,7 +600,8 @@ fn the_setting_that_turns_the_capture_off_hides_the_preview() {
         config.pane.preview_pasted_images = false;
         spyc.frame();
         assert_eq!(spyc.count(KITTY_CELL), 0, "{}", spyc.screen());
-        assert!(!spyc.press(KeyCode::Char('v'), KeyModifiers::CONTROL));
+        let asked = spyc.press(KeyCode::Char('v'), KeyModifiers::CONTROL);
+        assert!(asked.is_none());
     });
 }
 
@@ -632,31 +664,109 @@ fn a_new_line_in_the_message_keeps_the_preview() {
     });
 }
 
-/// An agent's label for an image, once seen in a message shown whole, says
+/// Claude Code's label for an image, once seen in a message shown whole, says
 /// when the image is taken out of it, and put back.
 #[test]
 fn an_image_taken_out_of_the_message_takes_its_preview_along() {
-    for agent in ["claude", "codex"] {
-        with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
-            spyc.tabs().active_info_mut().command = agent.into();
-            spyc.paste(png(800, 400));
-            spyc.says(&["look [Image #1]"]);
-            assert!(spyc.preview().is_some(), "{}", spyc.screen());
-            spyc.paste(png(300, 600));
-            spyc.says(&["look [Image #1] [Image #2]"]);
-            assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
-            let both = spyc.preview();
-            spyc.says(&["look [Image #1]"]);
-            assert!(!spyc.screen().contains("2 of 2"), "{}", spyc.screen());
-            assert!(spyc.preview().is_some(), "{agent}:\n{}", spyc.screen());
-            spyc.says(&["look"]);
-            assert!(spyc.preview().is_none(), "{agent}:\n{}", spyc.screen());
-            assert_eq!(spyc.count(KITTY_CELL), 0);
-            spyc.says(&["look [Image #1] [Image", "#2]"]);
-            assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
-            assert_eq!(spyc.preview(), both.map(|b| Rect { y: b.y - 1, ..b }));
-        });
-    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        spyc.says(&["look [Image #1]"]);
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+        spyc.paste(png(300, 600));
+        spyc.says(&["look [Image #1] [Image #2]"]);
+        assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+        let both = spyc.preview();
+        spyc.says(&["look [Image #1]"]);
+        assert!(!spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+        assert_eq!(spyc.previewed(), (800, 400));
+        spyc.says(&["look"]);
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+        assert_eq!(spyc.count(KITTY_CELL), 0);
+        spyc.says(&["look [Image #1] [Image", "#2]"]);
+        assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+        assert_eq!(spyc.preview(), both.map(|b| Rect { y: b.y - 1, ..b }));
+    });
+}
+
+/// Codex numbers the images left again when one is taken out, so a number says
+/// nothing of which it was. A message with none left has no image.
+#[test]
+fn codexs_images_are_out_of_the_message_once_it_names_none() {
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.tabs().active_info_mut().command = "codex".into();
+        spyc.paste(png(800, 400));
+        spyc.says(&["[Image #1]"]);
+        spyc.paste(png(300, 600));
+        spyc.says(&["[Image #1] [Image #2]"]);
+        spyc.says(&["[Image #1]"]);
+        assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+        spyc.says(&["none"]);
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+        // The next one is the first again, and is not one of those two.
+        spyc.paste(png(500, 500));
+        spyc.says(&["[Image #1]"]);
+        assert!(!spyc.screen().contains(" of "), "{}", spyc.screen());
+        assert_eq!(spyc.previewed(), (500, 500));
+        spyc.says(&["none"]);
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+    });
+}
+
+/// Codex shows an empty line of a message as it does the one under it.
+#[test]
+fn an_empty_line_in_codexs_message_does_not_end_the_preview() {
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.tabs().active_info_mut().command = "codex".into();
+        spyc.paste(png(800, 400));
+        spyc.says(&["[Image #1]"]);
+        spyc.says(&["a", "", "[Image #1]"]);
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+    });
+}
+
+/// The agent may show an image's label before spyc has read the image, and the
+/// next paste come meanwhile.
+#[test]
+fn two_quick_pastes_get_their_own_labels() {
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        let first = spyc.press_paste();
+        spyc.says(&["[Image #1]"]);
+        let second = spyc.press_paste();
+        spyc.land(first, png(800, 400));
+        spyc.says(&["[Image #1] [Image #2]"]);
+        spyc.land(second, png(300, 600));
+        assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+        spyc.says(&["[Image #1]"]);
+        assert!(!spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+        assert_eq!(spyc.previewed(), (800, 400));
+    });
+}
+
+/// Where the prompt can't be found and the lowest eight rows stay free, a
+/// small pane still has a small preview.
+#[test]
+fn a_small_pane_with_no_prompt_to_find_has_a_small_preview() {
+    with_spyc(ProtocolType::Kitty, (80, 24), |spyc| {
+        spyc.print(b"\x1b[2J\x1b[Hno prompt here");
+        spyc.until_pane_shows("no prompt here");
+        spyc.paste(png(300, 600));
+        let shown = spyc.preview().unwrap_or_else(|| panic!("{}", spyc.screen()));
+        assert_eq!(shown.bottom(), spyc.pane().bottom() - 8);
+    });
+}
+
+/// A restart puts a new tab in the old one's place, whose images go with it.
+#[test]
+fn a_restarted_tab_leaves_no_image_behind() {
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        let cwd = spyc.app.state.active_project().left.listing.dir.clone();
+        assert!(spyc.app.spawn_agent_into_tab(0, "/bin/cat", &cwd, None));
+        spyc.frame();
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+        let pane = &spyc.app.state.active_project().pane;
+        assert!(pane.pending_images.is_empty());
+    });
 }
 
 /// What isn't sure ends nothing: a long message, which an agent may show in
