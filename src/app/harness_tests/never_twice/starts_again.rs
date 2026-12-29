@@ -352,11 +352,10 @@ fn a_restore_after_a_restart_with_no_place_for_a_token_starts_the_tab() {
     restarted_with_no_place_for_a_token(true);
 }
 
-/// `^a R` while the directory for jars' sockets can't be written ends nothing:
-/// the program runs on and the tab says why. Once it can be, `^a R` ends it and
-/// starts one copy.
-#[test]
-fn a_restart_with_no_place_for_a_socket_leaves_its_program_running() {
+/// `^a R` while no jar can start in the directory for their sockets, its mode
+/// `unfit`, ends nothing: the program runs on and the tab says `why`. Once one
+/// can, `^a R` ends it and starts one copy.
+fn restarted_with_no_place_for_a_socket(unfit: u32, why: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     // Root writes in any directory.
     if rustix::process::geteuid().is_root() {
@@ -369,7 +368,7 @@ fn a_restart_with_no_place_for_a_socket_leaves_its_program_running() {
         let _ends = Ends(vec![first]);
         let sockets = app.runtime.jar_place.as_ref().unwrap().sockets().to_owned();
         let mode = |m| std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(m));
-        mode(0o500).unwrap();
+        mode(unfit).unwrap();
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         app.handle_key(key('y')).unwrap();
@@ -379,11 +378,21 @@ fn a_restart_with_no_place_for_a_socket_leaves_its_program_running() {
         mode(0o700).unwrap();
         assert!(runs(first), "the restart ended the program: {shown}");
         assert_eq!(starts(dir.path()), vec![first], "a second copy: {shown}");
-        assert!(shown.contains("Permission denied"), "{shown}");
+        assert!(shown.contains(why), "{shown}");
         assert!(shown.contains("XDG_RUNTIME_DIR"), "{shown}");
         starts_one_copy(&mut app, dir.path(), first);
         assert!(!runs(first), "two copies run");
     });
+}
+
+#[test]
+fn a_restart_with_no_place_for_a_socket_leaves_its_program_running() {
+    restarted_with_no_place_for_a_socket(0o500, "Permission denied");
+}
+
+#[test]
+fn a_restart_with_the_sockets_open_to_others_leaves_its_program_running() {
+    restarted_with_no_place_for_a_socket(0o755, "open to other");
 }
 
 /// The same save, the program it names running on: refused beside it, with
