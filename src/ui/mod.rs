@@ -12,6 +12,7 @@ pub mod agent_hud;
 pub mod ansi_lines;
 pub mod blame_render;
 pub mod color_depth;
+pub mod diff_outline;
 pub mod diff_render;
 pub mod disk_tree;
 pub mod emoji_diff;

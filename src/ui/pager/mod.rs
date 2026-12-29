@@ -12,6 +12,7 @@ use ratatui::text::Line;
 mod above;
 pub mod below;
 mod construct;
+pub mod diff;
 mod display_only;
 mod held;
 pub mod held_keys;
@@ -487,6 +488,13 @@ pub struct PagerView {
     /// Empty when nothing is folded, in which case the mapping is the identity
     /// and every lookup falls back to it.
     pub md_kept: Vec<usize>,
+    /// The files and hunks of the diff the view shows.
+    diff: Option<Box<diff::DiffPage>>,
+    /// The columns the outline takes beside the diff as it was last laid out.
+    pub diff_beside: u16,
+    /// The diff is from the history: nothing lays it out anew, so its outline
+    /// stays as it was.
+    pub diff_kept: bool,
     /// The outline beside the page.
     pub outline: panel::Panel,
     /// A CSV or TSV file's rows, shown in place of `lines`, which has none.
