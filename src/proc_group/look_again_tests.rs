@@ -137,3 +137,15 @@ fn a_look_that_can_list_nothing_never_says_that_nothing_runs() {
     assert!(!unlisted.is_empty(), "a restart would start beside {child}");
     assert!(unlisted.named().is_empty(), "{unlisted:?}");
 }
+
+/// A process whose `/proc` files can't be read has gone, or is hidden from this
+/// user, only when the kernel says so: with no file left to open, any may run.
+#[test]
+fn a_process_unread_for_want_of_a_file_isnt_gone() {
+    use rustix::io::Errno;
+    let gone = |e: Errno| super::looks::gone_or_hidden(&e.into());
+    let says = [Errno::NOENT, Errno::SRCH, Errno::ACCESS, Errno::PERM].map(gone);
+    assert_eq!(says, [true; 4]);
+    let says_nothing = [Errno::MFILE, Errno::NFILE, Errno::NOMEM].map(gone);
+    assert_eq!(says_nothing, [false; 3]);
+}

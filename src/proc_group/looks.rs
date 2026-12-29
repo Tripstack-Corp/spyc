@@ -16,11 +16,15 @@ use super::{AS_LISTED, NONE_LISTED};
 /// no process that the look before it hadn't: each of those had ended by then,
 /// and one that has ended forks no more. No wait and no count of looks says
 /// that nothing runs: past [`LOOKS`] of them the leader is counted, as what
-/// may run on under its ids.
+/// may run on under its ids. So is it when a look can't list the processes, or
+/// can't read one for a reason of spyc's own, as with no file left to open:
+/// what wasn't seen isn't known to have gone.
 pub(super) fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Vec<u32> {
     let mut before: Option<Vec<u32>> = None;
     for _ in 0..LOOKS {
-        let Listed { members, unread } = look(leader);
+        let Ok(Listed { members, unread }) = look(leader) else {
+            return vec![leader];
+        };
         #[cfg(test)]
         as_listed();
         let left: Vec<u32> = (members.iter().copied())
@@ -45,10 +49,10 @@ pub(super) fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Vec<u3
 /// before [`running_under`] gives up on finding that nothing runs.
 const LOOKS: usize = 64;
 
-fn look(leader: u32) -> Listed {
+fn look(leader: u32) -> std::io::Result<Listed> {
     #[cfg(test)]
     if NONE_LISTED.get() {
-        return Listed::default();
+        return Err(std::io::Error::other("a test's"));
     }
     listed_under(leader)
 }
@@ -75,18 +79,19 @@ struct Listed {
 
 /// List the processes in the group and the session `leader` led. A session read
 /// as 0 (a kernel thread's, or one outside this pid namespace) is none that it
-/// names.
+/// names. A group that can't be listed reads as an empty one (`libproc` takes an
+/// older error for that list's): the session is looked for in every process.
 #[cfg(target_os = "macos")]
-fn listed_under(leader: u32) -> Listed {
+fn listed_under(leader: u32) -> std::io::Result<Listed> {
     use libproc::processes::{ProcFilter, pids_by_type};
     let mut listed = Listed {
         members: group_pids(leader),
         unread: Vec::new(),
     };
     let Ok(sid) = i32::try_from(leader) else {
-        return listed;
+        return Ok(listed);
     };
-    for pid in pids_by_type(ProcFilter::All).unwrap_or_default() {
+    for pid in pids_by_type(ProcFilter::All)? {
         let session = i32::try_from(pid)
             .ok()
             .and_then(rustix::process::Pid::from_raw)
@@ -97,38 +102,52 @@ fn listed_under(leader: u32) -> Listed {
             None => listed.unread.push(pid),
         }
     }
-    listed
+    Ok(listed)
 }
 
 /// The pids are all listed, then read from the last: the newest are those
 /// most likely to go before they are read.
 #[cfg(target_os = "linux")]
-fn listed_under(leader: u32) -> Listed {
+fn listed_under(leader: u32) -> std::io::Result<Listed> {
     let mut listed = Listed::default();
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return listed;
-    };
-    let pids: Vec<u32> = dir
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .collect();
+    let mut pids: Vec<u32> = Vec::new();
+    for entry in std::fs::read_dir("/proc")? {
+        pids.extend(entry?.file_name().to_str().and_then(|n| n.parse().ok()));
+    }
     for pid in pids.into_iter().rev() {
-        match group_and_session(pid) {
+        match group_and_session(pid)? {
             Some(ids) if ids.contains(&leader) => listed.members.push(pid),
             Some(_) => {}
             None => listed.unread.push(pid),
         }
     }
-    listed
+    Ok(listed)
 }
 
 /// The group and the session in one read of `/proc/<pid>/stat`, the third and
-/// the fourth field after the `comm`.
+/// the fourth field after the `comm`; `None` for one that has gone, or that is
+/// hidden from this user.
 #[cfg(target_os = "linux")]
-fn group_and_session(pid: u32) -> Option<[u32; 2]> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let mut ids = stat[stat.rfind(')')? + 1..].split_whitespace().skip(2);
-    Some([ids.next()?.parse().ok()?, ids.next()?.parse().ok()?])
+fn group_and_session(pid: u32) -> std::io::Result<Option<[u32; 2]>> {
+    let stat = match std::fs::read(format!("/proc/{pid}/stat")) {
+        Err(e) if gone_or_hidden(&e) => return Ok(None),
+        stat => stat?,
+    };
+    let stat = String::from_utf8_lossy(&stat);
+    let ids = || {
+        let mut ids = stat[stat.rfind(')')? + 1..].split_whitespace().skip(2);
+        Some([ids.next()?.parse().ok()?, ids.next()?.parse().ok()?])
+    };
+    Ok(ids())
+}
+
+/// Whether `e`, of a read in `/proc/<pid>`, says that the process has gone or
+/// is another user's. Any other says nothing of it.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn gone_or_hidden(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    matches!(e.kind(), NotFound | PermissionDenied)
+        || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
 }
 
 /// Whether a signal finds the group `leader` led though a look listed no
@@ -149,6 +168,6 @@ const fn unlisted_group(_leader: u32) -> bool {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn listed_under(_leader: u32) -> Listed {
-    Listed::default()
+fn listed_under(_leader: u32) -> std::io::Result<Listed> {
+    Ok(Listed::default())
 }

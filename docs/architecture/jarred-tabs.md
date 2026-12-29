@@ -508,7 +508,9 @@ setting alike: nothing decides what a build does by its version
   hadn't (`proc_group/looks.rs`): each of those had ended by then, and what
   has ended forks no more. A process that went before its session could be read
   counts as listed too. No wait and no number of looks concludes it: after 64 that
-  each list another, the start is refused. A signal 0 to the group wouldn't do
+  each list another, the start is refused, as it is when the processes can't be
+  listed or read at all, with no file left to open: what a look didn't see isn't
+  known to have gone. A signal 0 to the group wouldn't do
   alone, as it answers for a zombie and says nothing of the session's other
   groups; on Linux, whose `/proc` is listed a part at a time, one that finds the
   group while the look listed none of it asks for another look.
