@@ -540,6 +540,24 @@ mod terminal_tests {
     }
 }
 
+/// What `--verbose` says of this build and the terminal.
+fn print_build() {
+    println!("\u{1f336}\u{fe0f} spyc {}", env!("CARGO_PKG_VERSION"));
+    println!("  git:     {}", env!("SPYC_GIT_SHA"));
+    println!("  built:   {}", env!("SPYC_BUILD_TIME"));
+    println!("  rustc:   {}", env!("SPYC_RUSTC_VERSION"));
+    println!("  TERM:    {}", std::env::var("TERM").unwrap_or_default());
+    println!(
+        "  COLOR:   {}",
+        std::env::var("COLORTERM").unwrap_or_default()
+    );
+    println!(
+        "  os:      {} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+}
+
 /// Binary entry point. `src/main.rs` is a thin shim that just calls this;
 /// all the real startup logic lives here so the crate can also be a library.
 pub fn run() -> Result<()> {
@@ -606,20 +624,7 @@ pub fn run() -> Result<()> {
         ));
     }
     if cli.verbose {
-        println!("\u{1f336}\u{fe0f} spyc {}", env!("CARGO_PKG_VERSION"));
-        println!("  git:     {}", env!("SPYC_GIT_SHA"));
-        println!("  built:   {}", env!("SPYC_BUILD_TIME"));
-        println!("  rustc:   {}", env!("SPYC_RUSTC_VERSION"));
-        println!("  TERM:    {}", std::env::var("TERM").unwrap_or_default());
-        println!(
-            "  COLOR:   {}",
-            std::env::var("COLORTERM").unwrap_or_default()
-        );
-        println!(
-            "  os:      {} {}",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        );
+        print_build();
         return Ok(());
     }
 
