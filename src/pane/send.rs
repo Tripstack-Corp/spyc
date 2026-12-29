@@ -121,6 +121,7 @@ impl Pane {
     /// by themselves.
     pub fn send_paste(&mut self, text: &str) -> anyhow::Result<()> {
         self.look_who_asked();
+        self.look_for_a_silent_shell();
         let replayed = self.host.replay_ended();
         let at = self.pasted_at();
         if replayed && self.would_run(text) {
@@ -445,6 +446,7 @@ impl Pane {
             return;
         }
         self.look_who_asked();
+        self.look_again_for_what_is_held();
         self.look_at_the_line(None);
         self.keep_what_would_run();
         if self.left_for_good() && self.early.is_some() {

@@ -559,7 +559,8 @@ An image you have pasted but not sent yet comes first in the list:
 The agent reads your clipboard itself when you press its paste key: `^v` for all three, and
 also `Ctrl+Alt+V` for Codex and `Alt+V` for Antigravity, on a terminal that passes them on.
 spyc reads the clipboard at the same moment and keeps a copy. The agent's paste isn't
-changed. In a shell tab, spyc doesn't look.
+changed. In a shell tab, spyc doesn't look. For an agent on another host, it
+[sends the image there](pane.md#paste-an-image-to-an-agent-on-a-host) instead, and keeps no copy.
 
 These copies are only in memory, unless you save one or open it with `o`. They go when you
 press `Enter` in the tab, even an `Enter` that doesn't send the message. Once it is sent,

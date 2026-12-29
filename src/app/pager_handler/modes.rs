@@ -6,7 +6,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::PagerAction;
+use super::{PagerAction, PagerView};
 use crate::app::{App, Effect};
 use crate::ui::pager::PickerKind;
 
@@ -238,7 +238,8 @@ impl App {
     }
 
     /// Chord follow-ups: `[b`/`]b` buffer history, `[t`/`]t` task cycle,
-    /// `[[`/`]]` heading motion, and the `z` fold prefix (`za`/`zR`/`zM`).
+    /// `[[`/`]]` heading and file motion, `[c`/`]c` hunk motion, and the `z`
+    /// fold prefix (`za`/`zR`/`zM`).
     pub(super) fn handle_pager_bracket(
         &mut self,
         key: KeyEvent,
@@ -265,12 +266,17 @@ impl App {
             if let Some(action) = PagerAction::of_bracket(bracket, key) {
                 return Some(self.apply_pager_key(action));
             }
-            // [[ / ]] — previous / next Markdown heading, vim's section motion.
-            if matches!(key.code, KeyCode::Char('[' | ']')) {
+            // [[ / ]] — previous / next Markdown heading or file of a diff,
+            // vim's section motion. [c / ]c — hunk, as in vim's diff mode.
+            if matches!(key.code, KeyCode::Char('[' | ']' | 'c')) {
                 let forward = bracket == ']';
                 if let Some(view) = active_pager_mut!(self) {
-                    if !view.has_outline() {
-                        view.flash = Some("no outline (rendered Markdown only)".into());
+                    if view.has_diff() {
+                        go_in_diff(view, key.code == KeyCode::Char('c'), forward);
+                    } else if key.code == KeyCode::Char('c') {
+                        view.flash = Some("no hunks (a diff has them)".into());
+                    } else if !view.has_outline() {
+                        view.flash = Some("no outline (rendered Markdown and diffs only)".into());
                     } else if !view.goto_heading(forward, viewport) {
                         view.flash = Some(
                             if forward {
@@ -299,12 +305,30 @@ impl App {
     }
 
     /// The `z` chord's second key: `za`, `zR` and `zM` on a rendered Markdown
-    /// outline, and those with `zr` and `zm` on a directory's tree.
+    /// outline or a diff's files, and those with `zr` and `zm` on a directory's
+    /// tree.
     fn pager_fold_chord(&mut self, key: KeyEvent, viewport: u16) {
         use crate::app::pager_stream::PagerStreamCmd as Cmd;
         let Some(view) = active_pager_mut!(self) else {
             return;
         };
+        if view.has_diff() {
+            match key.code {
+                KeyCode::Char('a') if !view.toggle_file(viewport) => {
+                    view.flash = Some("no file on the screen to fold".into());
+                }
+                KeyCode::Char('R') => {
+                    view.fold_all_files(false);
+                    view.flash = Some("every file opened".into());
+                }
+                KeyCode::Char('M') => {
+                    view.fold_all_files(true);
+                    view.flash = Some("every file folded".into());
+                }
+                _ => {}
+            }
+            return;
+        }
         if view.has_outline() {
             match key.code {
                 KeyCode::Char('a') => {
@@ -334,7 +358,7 @@ impl App {
             return;
         }
         if let Some(view) = active_pager_mut!(self) {
-            view.flash = Some("nothing to fold (rendered Markdown, or `L`'s tree)".into());
+            view.flash = Some("nothing to fold (rendered Markdown, a diff, or `L`'s tree)".into());
         }
     }
 
@@ -543,6 +567,17 @@ fn visual_mode_switch(
         return true;
     }
     false
+}
+
+/// `[[`, `]]`, `[c` and `]c` in a diff.
+fn go_in_diff(view: &mut PagerView, hunk: bool, forward: bool) {
+    use crate::ui::pager::diff::Stop;
+    let stop = if hunk { Stop::Hunk } else { Stop::File };
+    if !view.go_in_diff(stop, forward) {
+        let end = if forward { "last" } else { "first" };
+        let what = if hunk { "hunk" } else { "file" };
+        view.flash = Some(format!("{end} {what}"));
+    }
 }
 
 #[cfg(test)]

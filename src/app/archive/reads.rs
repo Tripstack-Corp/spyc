@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 
 use super::display_name;
 use crate::app::archive_ops::ArchiveOutcome;
+use crate::app::archive_route::shown_kind;
 use crate::app::state::ProjectId;
 use crate::app::{App, Effect};
+use crate::fs::EntryKind;
 
 /// A request that joined a read in flight (`Runtime::archive_reads`): the
 /// project it came from, and the effect it held back for the mount, `None`
@@ -31,6 +33,39 @@ impl App {
     pub(super) fn is_reading_in(&self, staging: &Path) -> bool {
         let mut reads = self.runtime.archive_reads.keys();
         reads.any(|read| read.starts_with(staging))
+    }
+
+    /// Whether one of `dirs` is in an archive that isn't open, saying so when it is:
+    /// one being read again after its write, or that couldn't be. A column stays in it
+    /// meanwhile, and its paths name the archive outside it, if that is open, so what
+    /// the user asks for there would be done to that one.
+    pub(super) fn refuse_in_closed(&mut self, dirs: &[PathBuf]) -> bool {
+        let mounts = &self.state.mounts;
+        let why = dirs.iter().find_map(|dir| {
+            if let Some(at) = mounts.read_again_at(dir) {
+                let name = display_name(at);
+                return Some(format!(
+                    "archive: {name} is being read after its write — try again in a moment"
+                ));
+            }
+            let (mount, inner) = mounts.resolve(dir)?;
+            let ends = inner.match_indices('/').map(|(at, _)| at);
+            let file = ends.chain([inner.len()]).map(|end| &inner[..end]);
+            let is_file = |at: &&str| {
+                let kind = shown_kind(mount, at);
+                matches!(kind, Some(EntryKind::File | EntryKind::Executable))
+            };
+            let name = file.into_iter().find(is_file)?;
+            let name = display_name(&mount.index.mount_path(name));
+            Some(format!(
+                "archive: {name} isn't open — leave it (u) and open it again"
+            ))
+        });
+        let refused = why.is_some();
+        if let Some(why) = why {
+            self.state.flash_error(why);
+        }
+        refused
     }
 
     /// Record that a read of `read` starts.

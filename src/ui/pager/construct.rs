@@ -87,6 +87,9 @@ impl PagerView {
             display_only: super::DisplayOnly::default(),
             md_fold: None,
             md_kept: Vec::new(),
+            diff: None,
+            diff_beside: 0,
+            diff_kept: false,
             outline: super::panel::Panel::default(),
             table: None,
         }
@@ -145,6 +148,13 @@ impl PagerView {
             && let Some(source) = self.alt_lines.as_deref()
         {
             return source
+                .iter()
+                .map(line_plain_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        if let Some(rows) = self.unfolded_diff() {
+            return rows
                 .iter()
                 .map(line_plain_text)
                 .collect::<Vec<_>>()
@@ -239,6 +249,8 @@ impl PagerView {
             return;
         } else {
             self.scroll_to_bottom(viewport_height);
+            // The end is what is read now, also where it was in view already.
+            self.now_reading(None);
         }
         self.say_if_more_below();
     }
@@ -356,6 +368,16 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("W", "toggle line wrap (default on for content pagers)"),
             ("m", "formatted ↔ source (.md .json .csv .tsv)"),
             ("f", "toggle full-width / centered"),
+        ],
+    ),
+    (
+        "Diff",
+        &[
+            ("[[  ]]", "previous / next file"),
+            ("[c  ]c", "previous / next hunk"),
+            ("za", "fold / unfold the file you're reading"),
+            ("zM  zR", "fold every file / open them all"),
+            ("O  Tab  <  >", "the outline of files and hunks, as below"),
         ],
     ),
     (

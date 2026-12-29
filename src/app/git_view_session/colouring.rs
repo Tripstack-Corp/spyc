@@ -25,9 +25,12 @@ use crate::app::pager_stream::RenderCtx;
 use crate::fs::WakingSender;
 use crate::pane::PaneWake;
 use crate::ui::blame_render::{self, BlameColours};
+use crate::ui::diff_outline::{Entries, Map};
 use crate::ui::diff_render::pieces::{self, FileColours, FilePlan, Look, PIECE_UNITS};
 use crate::ui::diff_render::{self, DiffLayout, DiffOpts};
 use crate::ui::pager::PagerView;
+use crate::ui::pager::diff::Laid as LaidDiff;
+use crate::ui::pager::panel;
 
 /// The most rows one pass of the loop puts into the view, so that a backlog, as
 /// of a project that was out of view, is taken in over several.
@@ -38,6 +41,8 @@ pub struct GitView {
     pub content: GitViewContent,
     /// By file, a blame being one; `None` before its first piece.
     colours: Vec<Mutex<Option<Colours>>>,
+    /// The files and hunks of a diff or a show.
+    entries: Option<Arc<Entries>>,
 }
 
 enum Colours {
@@ -50,6 +55,8 @@ pub struct Laid {
     pub look: Look,
     files: Vec<Plan>,
     rows: VecDeque<Line<'static>>,
+    /// Where a diff's files and hunks are in those, until they are shown.
+    diff: Option<LaidDiff>,
 }
 
 enum Plan {
@@ -124,15 +131,26 @@ pub fn look(content: &GitViewContent, layout: DiffLayout, width: usize, ctx: &Re
 #[allow(clippy::significant_drop_tightening)]
 impl GitView {
     pub fn new(content: GitViewContent) -> Self {
-        let files = match &content {
-            GitViewContent::Diff(model) => model.files.len(),
-            GitViewContent::Show(show) => show.1.files.len(),
-            GitViewContent::Blame(_) => 1,
+        let model = match &content {
+            GitViewContent::Diff(model) => Some(model),
+            GitViewContent::Show(show) => Some(&show.1),
+            GitViewContent::Blame(_) => None,
         };
+        let files = model.map_or(1, |model| model.files.len());
+        let entries = model.map(|model| Arc::new(Entries::of(model)));
         Self {
             content,
+            entries,
             colours: std::iter::repeat_with(Mutex::default).take(files).collect(),
         }
+    }
+
+    /// The columns the outline takes beside the view in a pager `room` wide.
+    pub fn beside(&self, outline: panel::Look, room: u16) -> u16 {
+        let entries = self.entries.as_ref();
+        let lists = entries.is_some_and(|entries| entries.are_worth_a_list());
+        let width = outline.width(room).filter(|_| lists);
+        width.unwrap_or(0)
     }
 
     /// Lay the whole view out for `look`, plain but for the pieces whose
@@ -174,10 +192,19 @@ impl GitView {
                 vec![Plan::Blame(pieces)]
             }
         };
+        let diff = self.entries.as_ref().map(|entries| LaidDiff {
+            entries: Arc::clone(entries),
+            map: Map::of(files.iter().filter_map(|plan| match plan {
+                Plan::Diff(plan) => Some(plan),
+                Plan::Blame(_) => None,
+            })),
+            marker: look.theme.diff_meta_style(),
+        });
         Some(Laid {
             look,
             files,
             rows: rows.into(),
+            diff,
         })
     }
 
@@ -311,8 +338,8 @@ impl Queued {
 }
 
 enum Landed {
-    /// All the view's rows.
-    Rows(Manner, VecDeque<Line<'static>>),
+    /// All the view's rows, and where a diff's files are in them.
+    Rows(Manner, Option<LaidDiff>, VecDeque<Line<'static>>),
     /// The rows from `at` on, in their colours.
     Piece { at: usize, rows: Vec<Line<'static>> },
     /// The worker is through, or was stopped.
@@ -327,7 +354,7 @@ pub struct Run {
     /// What landed and has yet to go into the view.
     backlog: VecDeque<Landed>,
     progress: Arc<BuildProgress>,
-    /// The row at the top of the screen, as of the last pass.
+    /// The row at the top of the screen, folds aside, as of the last pass.
     shown: Arc<AtomicUsize>,
     wake: PaneWake,
 }
@@ -356,7 +383,8 @@ impl Run {
                 let laid = laid.or_else(|| {
                     let mut laid = view.lay_out(look, &progress)?;
                     let rows = std::mem::take(&mut laid.rows);
-                    parts.send(Landed::Rows(laid.manner(), rows)).ok()?;
+                    let landed = Landed::Rows(laid.manner(), laid.diff.take(), rows);
+                    parts.send(landed).ok()?;
                     Some(laid)
                 });
                 if let Some(laid) = laid {
@@ -381,10 +409,8 @@ impl Run {
     /// mouse if `dragging`), since a selection goes by its rows' places: the
     /// key or the button that ends it is followed by the next drain.
     pub fn drain(&mut self, view: &mut PagerView, dragging: bool) -> (bool, bool) {
-        self.shown.store(view.scroll, Ordering::Relaxed);
+        self.shown.store(view.line_on_top(), Ordering::Relaxed);
         self.backlog.extend(self.landed.try_iter());
-        // A row of the view takes one of the screen or more.
-        let on_screen = view.scroll..view.scroll + usize::from(view.last_viewport_h.get().max(1));
         let (mut changed, mut room) = (false, ROWS_PER_PASS);
         while let Some(landed) = self.backlog.pop_front() {
             match landed {
@@ -392,21 +418,15 @@ impl Run {
                     self.backlog.push_front(rows);
                     break;
                 }
-                Landed::Rows(manner, rows) => {
+                Landed::Rows(manner, diff, rows) => {
                     // A drag that is over, whose rows are gone.
                     view.cancel_visual();
-                    show(view, manner, rows);
+                    show(view, manner, diff, rows);
                     changed = true;
                 }
                 Landed::Piece { at, rows } => {
-                    let until = at + rows.len();
-                    changed |= at < on_screen.end && on_screen.start < until;
                     room = room.saturating_sub(rows.len());
-                    let len = view.lines.len();
-                    let place = at.min(len)..until.min(len);
-                    for (row, coloured) in view.lines.range_mut(place).zip(rows) {
-                        *row = coloured;
-                    }
+                    changed |= view.put_diff_rows(at, rows);
                 }
                 Landed::Done => return (changed, true),
                 Landed::Failed(why) => {
@@ -434,16 +454,18 @@ impl Drop for Run {
 
 /// Show `laid` in `view`, taking its rows.
 pub fn show_laid(view: &mut PagerView, laid: &mut Laid) {
-    show(view, laid.manner(), std::mem::take(&mut laid.rows));
+    let rows = std::mem::take(&mut laid.rows);
+    show(view, laid.manner(), laid.diff.take(), rows);
 }
 
-fn show(view: &mut PagerView, manner: Manner, rows: VecDeque<Line<'static>>) {
-    drop_off_loop(std::mem::replace(&mut view.lines, rows));
+fn show(
+    view: &mut PagerView,
+    manner: Manner,
+    diff: Option<LaidDiff>,
+    rows: VecDeque<Line<'static>>,
+) {
     view.show_line_numbers = manner.line_numbers;
-    view.wrap = manner.wrap;
-    // The two layouts have different numbers of rows: a `scroll` past the new
-    // end would show nothing.
-    view.clamp_scroll_auto();
+    drop_off_loop(view.show_rows(diff, rows, manner.wrap));
 }
 
 /// Free `value` on a thread of its own: a large view's rows and model take the

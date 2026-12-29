@@ -458,6 +458,10 @@ saved both before that read and during it, the last save is the pending one. spy
 puts the earlier one in a directory like
 [those above](#changes-spyc-keeps-for-you).
 
+Until spyc has read the archive again, you can't put, copy, move or rename a file there, and
+`:archive write`, `discard`, `unmount` and `info` do nothing but say so. Try again a moment
+later. If that read fails, leave the archive (`u`) and open it again.
+
 **After a write or `:archive discard`.** A save is a pending change, even to a
 member that nobody has opened since.
 

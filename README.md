@@ -40,7 +40,7 @@ spyc puts your agents and builds beside a keyboard-driven file manager, and lets
 - **You see which one needs you.** Each tab has a dot that turns red the moment its agent is waiting on you, with a desktop notification, across every project you have open.
 - **Your builds run beside them.** `Space m` runs a Makefile target, and `^Z` sends it to the background while you carry on. Its tag turns green or red when it ends, and `gB` shows what it printed.
 
-Agents can build it. You have to live it. You'll use and look after the result long after the agent has finished, so spyc keeps the reading close: `gd` shows what changed in a file, `gM` shows the whole branch and `|` puts either one side by side.
+The agents build it but you need to own it. You'll use and look after the result long after the agent has finished, so spyc keeps the reading close: `gd` shows what changed in a file, `gM` shows the whole branch and `|` puts either one side by side.
 
 Claude Code, Codex, Antigravity and zot are supported out of the box; any terminal program runs in a tab.
 

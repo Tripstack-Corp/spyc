@@ -199,7 +199,7 @@ pub enum Wake {
     /// `runtime.file_results`.
     FileOp,
     /// A middle-click clipboard read (`Effect::PasteFromClipboard`) finished and
-    /// landed its result on `runtime.clipboard_paste_results`. Payloadless
+    /// landed its result on `runtime.pastes.clipboard`. Payloadless
     /// wake of the same shape as `Graveyard`; `apply_clipboard_pastes`
     /// drains it in the pre-recv scan and feeds the text to `handle_paste`.
     ClipboardPaste,
@@ -277,7 +277,8 @@ pub enum Wake {
     PaneInfo,
     /// A remote host's connect or disconnect (`Effect::Remote`) landed on
     /// the asking project's `remote_results` or on `runtime.pickers.hosts.ended`;
-    /// `apply_remote_outcomes` and `apply_remote_ends` drain them.
+    /// `apply_remote_outcomes` and `apply_remote_ends` drain them. Or a step of
+    /// an image pasted there did, on `runtime.pastes.far_images` (`apply_far_images`).
     Remote,
     /// An off-thread inventory op (`Effect::Inventory`) finished.
     Inventory,

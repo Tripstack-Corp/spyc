@@ -60,8 +60,8 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 - **MCP**: the Model Context Protocol, the way an agent asks a program for things.
   Agents use it to see and drive spyc
   ([details](features/agents.md)).
-- **Outline**: the list of a Markdown file's headings, beside the text in the pager. `O` shows
-  or hides it ([details](features/pager.md#see-the-outline-beside-the-text)).
+- **Outline**: the list of a Markdown file's headings, or of a diff's files and hunks, beside the
+  text in the pager. `O` shows or hides it ([details](features/pager.md#see-the-outline-beside-the-text)).
 - **Overlay**: a program or view drawn over the file list while the pane stays in
   sight, such as the editor `V` opens.
 - **Pager**: spyc's built-in viewer, for files, diffs and the output of commands.

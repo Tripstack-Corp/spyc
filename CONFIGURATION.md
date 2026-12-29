@@ -142,7 +142,7 @@ include_pager_title = true     # what you copy in the pager starts with a line t
 [pager]
 tab_width = 4                  # how wide a tab is in diffs and output (1 or more); in a file it is 8
 scrollback_line_numbers = false # `^a v` starts with line numbers (`l` turns them on or off)
-outline = true                 # a Markdown file's headings are listed beside it (`O` turns that on or off)
+outline = true                 # a Markdown file's headings, or a diff's files, are listed beside it (`O` turns that on or off)
 outline_width = 30             # how wide that list is, in percent of the pager (5 to 60)
 
 [markdown]

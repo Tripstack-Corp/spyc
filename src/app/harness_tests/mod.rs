@@ -593,6 +593,7 @@ mod cwd_file;
 mod default_strip;
 mod detach_at_work;
 mod detach_waits;
+mod diff_outline;
 mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;
