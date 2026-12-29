@@ -808,8 +808,7 @@ impl World {
         self.copy = Some(copy.id);
     }
 
-    /// Whether the other session names every tab spyc has, and spyc has nothing
-    /// else.
+    /// Whether the other session names every tab and task spyc has.
     fn copy_has_every_tab(&self) -> bool {
         let (Some(copy), Some(app)) = (self.copy, self.app.as_ref()) else {
             return false;
@@ -821,8 +820,8 @@ impl World {
         let named: Vec<usize> = (saved.projects.iter().flat_map(|p| &p.tabs))
             .filter_map(|t| slot_of(&t.command))
             .collect();
-        let has_all = has.projects.iter().flatten().all(|n| named.contains(n));
-        has_all && has.tasks.is_empty() && self.other.is_none() && self.closed.is_none()
+        let mut all = has.projects.iter().flatten().chain(&has.tasks);
+        all.all(|n| named.contains(n)) && self.other.is_none() && self.closed.is_none()
     }
 
     /// spyc is killed, and `spyc -r` takes the other session's file.
