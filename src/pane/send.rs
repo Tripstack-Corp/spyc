@@ -20,6 +20,13 @@
 //! program has said how it wants its input ([`super::early`]). There a `^c`
 //! drops what was held before it, as in a terminal's line, and goes on; not in
 //! a pane that says it holds lines, which only their two chords settle.
+//!
+//! What waits has a most, here and in the input's own queue. A paste or a
+//! report past it is refused whole. A key past it is where typing stops
+//! ([`Pane::stop_typing`]): with the keys after it dropped only till there is
+//! room, a program would read a text with a hole in it, and a shell run that.
+//! Nothing says when the text is over, so `^c` starts the typing again, which
+//! also clears the line that was cut.
 
 use super::early::{Early, Landed, Needs, try_again_in};
 use super::held_paste::{Job, Knew};
@@ -58,6 +65,8 @@ pub struct HeldInput {
     /// Some was refused past [`HELD_MOST`]: nothing typed after that is held
     /// either, or it would go without what came before it.
     refused: bool,
+    /// Typing stopped at a key past the most that waits, behind so many bytes.
+    stopped: Option<usize>,
 }
 
 impl Held {
@@ -84,6 +93,14 @@ impl Pane {
     /// yet to say how it wants its keys. That program had no key's press yet, so
     /// a release is dropped.
     pub fn send_key(&mut self, key: crossterm::event::KeyEvent) -> anyhow::Result<()> {
+        if interrupts(key) {
+            self.held_input.stopped = None;
+        } else if key.kind == crossterm::event::KeyEventKind::Release
+            && self.held_input.stopped.is_some()
+        {
+            return Ok(());
+        }
+        self.goes_on()?;
         let held = Held::Key(key);
         if self.holds_for_its_start() {
             if key.kind == crossterm::event::KeyEventKind::Release {
@@ -102,12 +119,47 @@ impl Pane {
         if self.holding(&held) {
             return self.hold(held);
         }
-        self.send_key_now(key)
+        self.send_key_now(key).map_err(|e| {
+            if queue_full(&e) {
+                self.stop_typing(self.host.input_queued())
+            } else {
+                e
+            }
+        })
+    }
+
+    /// Typing stops here, `behind` so many bytes that wait: the error that says
+    /// so.
+    fn stop_typing(&mut self, behind: usize) -> anyhow::Error {
+        self.held_input.stopped = Some(behind);
+        self.typing_stopped(behind)
+    }
+
+    fn typing_stopped(&self, behind: usize) -> anyhow::Error {
+        let behind = if behind < 1 << 20 {
+            super::jar::bytes_of(behind)
+        } else {
+            format!("{:.1} MiB", behind as f64 / f64::from(1 << 20))
+        };
+        let why = if self.host.input_queued() > 0 {
+            super::pty_host::NOT_SENT
+        } else {
+            "input was not sent"
+        };
+        anyhow::anyhow!("{why}: typing stopped behind {behind} not read yet; ^c starts it again")
+    }
+
+    /// Fail once typing has stopped, for all that comes after.
+    fn goes_on(&self) -> anyhow::Result<()> {
+        self.held_input
+            .stopped
+            .map_or(Ok(()), |behind| Err(self.typing_stopped(behind)))
     }
 
     /// Write arbitrary bytes to the child (e.g. paste, or send-selection);
     /// held, in order, while a taken-back tab awaits its jar's answer.
     pub fn send_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        self.goes_on()?;
         let held = Held::Bytes(bytes.to_vec());
         if self.holding(&held) {
             return self.hold(held);
@@ -120,6 +172,7 @@ impl Pane {
     /// yet to read the replay that says the mode, or while its lines would run
     /// by themselves.
     pub fn send_paste(&mut self, text: &str) -> anyhow::Result<()> {
+        self.goes_on()?;
         self.look_who_asked();
         let replayed = self.host.replay_ended();
         let at = self.pasted_at();
@@ -146,6 +199,7 @@ impl Pane {
     /// Deliver the payload of a confirmed file-pipe prompt through the same
     /// worker; held, in order, like the rest.
     pub(crate) fn send_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        self.goes_on()?;
         let held = Held::Pipe(bytes);
         if self.holding(&held) {
             return self.hold(held);
@@ -158,6 +212,9 @@ impl Pane {
     fn hold(&mut self, input: Held) -> anyhow::Result<()> {
         let much = self.held_input.refused || self.held_input.bytes() + input.len() > HELD_MOST;
         if much && self.holds_for_its_start() {
+            if matches!(input, Held::Key(_)) && !self.held_input.refused {
+                return Err(self.stop_typing(self.held_input.bytes()));
+            }
             self.held_input.refused = true;
             anyhow::bail!(
                 "this tab holds at most {} MiB until its program takes it: this wasn't kept, nor \
@@ -242,6 +299,7 @@ impl Pane {
         let later = std::mem::replace(&mut self.held_input.held, earlier.held);
         self.held_input.held.extend(later);
         self.held_input.refused |= earlier.refused;
+        self.held_input.stopped = earlier.stopped.or(self.held_input.stopped);
         self.early = earlier.early.or(self.early);
     }
 

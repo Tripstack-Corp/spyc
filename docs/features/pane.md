@@ -110,6 +110,10 @@ spyc looks up the directory the tab's program is in at the moment you press `^a 
 - A yes is refused while other input still waits to reach the pane. Otherwise it goes as
   one paste, and the pane takes no other input until it is written.
 - An ordinary paste of more than 8 MiB is refused.
+- What you type while a program is busy waits for it, up to 8 MiB. So does a paste from a
+  terminal that sends it as plain typing. Past that, typing stops at one place and spyc
+  says so. Nothing you type after it is sent until you press `^c`, so the program never
+  gets a text with a piece missing in the middle.
 - A tab in a jar takes at most 16 MiB at once. spyc refuses a larger one and sends none
   of it.
 - What `^a P` and `^a i` send always goes marked as a paste. spyc doesn't hold it for a
@@ -746,7 +750,8 @@ meanwhile.
   never asks for paste marks gets them only by `^a >`.
 - If the program doesn't start, or you close or restart the tab first, none of it is sent
   and spyc says how much it was.
-- A tab holds up to 1 MiB, and says so when that is reached.
+- A tab holds up to 1 MiB, and says so when that is reached. If you were typing, `^c`
+  starts again from nothing.
 
 When one spyc hands its tabs to another, by `^d`, `:upgrade`, `:detach` or `:attach`,
 only `^a R` starts a tab whose program has ended.
