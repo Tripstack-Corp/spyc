@@ -352,13 +352,7 @@ fn relay_output(
             match rx.recv(ATTACH_PING) {
                 Ok(Some(Msg::Output { offset, bytes })) => {
                     crate::panic_at::reached(crate::panic_at::Point::AttachOutput);
-                    let now = {
-                        let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
-                        entries.shown(&bytes);
-                        entries.clone()
-                    };
-                    let wrote = crate::last_word::write_then(&out, &bytes, || now.tell());
-                    if wrote.is_err() {
+                    if show(&out, &entries, &bytes).is_err() {
                         break Ended::Leave("the terminal went away");
                     }
                     let shown = offset + bytes.len() as u64;
@@ -380,6 +374,16 @@ fn relay_output(
     })
     .context("a thread for the program's output")?;
     Ok(())
+}
+
+/// Write `bytes` of the program's output to the terminal, and count what each part
+/// leaves there as it is taken: a signal may cut off the rest.
+fn show(out: impl AsFd, entries: &Shown, bytes: &[u8]) -> std::io::Result<()> {
+    crate::last_word::write_told(out, bytes, |taken| {
+        let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
+        entries.shown(taken);
+        entries.tell();
+    })
 }
 
 /// How the output relay's end reaches the relay: told once, or, if the
@@ -676,5 +680,63 @@ mod tests {
         ] {
             assert_eq!(detaches(keys, first), ends, "{keys:?}, first: {first}");
         }
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    //! What the client counts of a frame that the terminal has no room for yet.
+
+    use std::io::Read as _;
+
+    use super::*;
+
+    /// More than a pipe holds.
+    const FRAME: usize = 1 << 20;
+
+    /// One test at a time: what is told to a signal's handler is one for the process.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    /// A frame on its way to a terminal that has taken some of it, and what shows it.
+    struct Halfway {
+        terminal: std::io::PipeReader,
+        out: std::io::PipeWriter,
+        writer: std::thread::JoinHandle<std::io::Result<()>>,
+    }
+
+    impl Halfway {
+        /// The frame is `first`, so much that the terminal must be read, then `last`.
+        fn through(first: &str, last: &str) -> Self {
+            let (mut terminal, out) = std::io::pipe().unwrap();
+            // Another test's are told no more.
+            Entries::default().tell();
+            let mut frame = first.as_bytes().to_vec();
+            frame.resize(FRAME, b'x');
+            frame.extend_from_slice(last.as_bytes());
+            let to = out.try_clone().unwrap();
+            let writer = std::thread::spawn(move || show(to, &Shown::default(), &frame));
+            // Room is made for a second piece, so the first was counted.
+            let mut seen = vec![0; 2 * 65536];
+            terminal.read_exact(&mut seen).unwrap();
+            Self {
+                terminal,
+                out,
+                writer,
+            }
+        }
+    }
+
+    /// A signal may end the client before the rest of a frame is out: what the terminal
+    /// took is on its stacks, and what it didn't isn't.
+    #[test]
+    fn what_the_terminal_took_of_a_frame_is_counted() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut half = Halfway::through("\x1b[>1u\x1b[22;0t", "\x1b[22;0t\x1b[22;0t");
+        let told = left();
+        assert_eq!((told.keyboard, told.title), (1, 1), "half way");
+        drop(half.out);
+        half.terminal.read_to_end(&mut Vec::new()).unwrap();
+        half.writer.join().unwrap().unwrap();
+        assert_eq!((left().keyboard, left().title), (1, 3), "all of it");
     }
 }

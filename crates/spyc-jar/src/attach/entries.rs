@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const LONGEST: usize = 16;
 
 /// The entries left by the output shown so far.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(super) struct Entries {
     /// On the main screen and on the alternate one.
     keyboard: [usize; 2],
