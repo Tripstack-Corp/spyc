@@ -809,6 +809,10 @@ pub fn file_type_label(path: &Path) -> String {
         return "special file".to_string();
     }
 
+    if let Some(size) = super::not_here::size_to_download(&md) {
+        return format!("not on this Mac, {}", format_size(size));
+    }
+
     // Peek at up to 512 bytes of the head for magic-byte sniffing.
     let head = read_head(path, 512).unwrap_or_default();
     // Binary signatures via the `infer` crate's maintained matcher set

@@ -13,6 +13,7 @@
 //! *construct* throwaway repos to test the gix code against. The
 //! [`no_subprocess_git_in_production`] guard test enforces that.
 
+mod away;
 pub mod blame;
 pub mod branch;
 pub mod dating;

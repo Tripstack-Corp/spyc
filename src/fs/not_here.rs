@@ -26,9 +26,77 @@ pub const fn size_to_download(_md: &Metadata) -> Option<u64> {
     None
 }
 
+/// Tells whether a file's contents were read, by its access time, for a test of
+/// code that is only to look. A file last read before it was written has a new
+/// one at its next read, on macOS and on Linux.
+#[cfg(test)]
+pub mod unread {
+    use std::fs::{File, FileTimes};
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    pub struct Unread(PathBuf, SystemTime);
+
+    impl Unread {
+        /// `path`, as if last read long ago. Its other times stay.
+        pub fn of(path: &Path) -> Self {
+            let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_times(FileTimes::new().set_accessed(long_ago))
+                .unwrap();
+            Self(path.to_path_buf(), long_ago)
+        }
+    }
+
+    pub fn was_read(file: &Unread) -> bool {
+        std::fs::metadata(&file.0).unwrap().accessed().unwrap() != file.1
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::unread::{Unread, was_read};
     use super::*;
+
+    /// What a list shows of a file, how it is sorted, what `F` finds and the
+    /// long listing take no byte of its contents, so none starts a download.
+    #[test]
+    fn a_list_a_search_by_name_and_the_details_read_no_contents() {
+        use crate::fs::listing::{Listing, SortMode};
+        let tmp = tempfile::tempdir().unwrap();
+        let names = ["a.txt", "b.csv", "c.png", "d.zip", "e.md", "noext"];
+        let paths = names.map(|name| tmp.path().join(name));
+        for path in &paths {
+            std::fs::write(path, "text\n").unwrap();
+        }
+        let files = paths.each_ref().map(|path| Unread::of(path));
+        let unread = |what: &str| {
+            for file in &files {
+                assert!(!was_read(file), "{what} read a file");
+            }
+        };
+
+        let mut listing = Listing::read(tmp.path()).unwrap();
+        assert_eq!(listing.entries.len(), names.len());
+        for mode in [
+            SortMode::Name,
+            SortMode::Size,
+            SortMode::Mtime,
+            SortMode::Ext,
+        ] {
+            listing.sort(mode, false);
+        }
+        unread("the list");
+        assert_ne!(crate::fs::finder::find_paths(tmp.path(), "a", 10).len(), 0);
+        unread("`F`");
+        let refs = paths.each_ref().map(std::path::PathBuf::as_path);
+        assert_ne!(crate::fs::long_listing::format_long_listing(&refs).len(), 0);
+        unread("the long listing");
+
+        // The time does tell: `:filetype` reads the start of a file.
+        crate::fs::ops::file_type_label(&paths[0]);
+        assert!(was_read(&files[0]), "this disk keeps no access times");
+    }
 
     #[test]
     fn one_flag_says_that_a_file_isnt_here() {
