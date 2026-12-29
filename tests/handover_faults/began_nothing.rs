@@ -40,17 +40,11 @@ fn a_crash_after_a_save_between_a_first_starts_mark_and_its_jar_starts_the_tab()
 /// A spyc `killed` before its tab's start began anything. The next one starts
 /// the tab, and is killed as it stands at `point`, before it saves: the program
 /// it started is never passed over for the start before it.
-pub fn started_since_and_killed(jars: bool, point: &str, killed: fn(&World, &Path) -> String) {
+pub fn started_since_and_killed(point: &str, killed: fn(&World, &Path) -> String) {
     let _turn = Turn::take();
     let world = world_pausing_at("jar-marked");
-    let home = home_running(&world, STUBBORN, true);
+    let home = home_running(&world, STUBBORN);
     let name = killed(&world, &home);
-    let rc = home.join(".spycrc.toml");
-    let text = std::fs::read_to_string(&rc).unwrap();
-    std::fs::write(&rc, text.replace("jars = true", &format!("jars = {jars}"))).unwrap();
-    let marks = std::fs::read_dir(world.state().join("spyc/jar-tokens"));
-    let marked = (marks.into_iter().flatten().flatten())
-        .any(|e| e.path().extension().is_some_and(|x| x == "starting"));
     let names_nothing = || {
         let tabs = saved_tabs(&world);
         tabs.len() == 1
@@ -71,17 +65,10 @@ pub fn started_since_and_killed(jars: bool, point: &str, killed: fn(&World, &Pat
     let held = hold(&go, "the -r spyc stands before its save");
     started(&world, 1, &r);
     let first = world.starts()[0].0;
-    // A start with jars off is marked only in the place of a mark.
-    if jars || marked {
-        marked_as_running(&world, first, &r);
-    }
-    if jars {
-        let jar = jar_of_program(&world, first);
-        crash(&mut r);
-        kill_now(jar);
-    } else {
-        crash(&mut r);
-    }
+    marked_as_running(&world, first, &r);
+    let jar = jar_of_program(&world, first);
+    crash(&mut r);
+    kill_now(jar);
     drop(held);
     std::fs::remove_file(&go).unwrap();
     assert!(alive(first), "premise: the program runs on");
@@ -116,11 +103,5 @@ pub fn none_starts_beside(world: &World, name: &str, first: i32) {
 
 #[test]
 fn a_start_since_in_a_jar_is_never_passed_over_for_the_one_that_began_nothing() {
-    started_since_and_killed(true, "autosave", killed_as_marked);
-}
-
-/// With jars off too, whose start has no jar to mark.
-#[test]
-fn a_start_since_with_jars_off_is_never_passed_over_for_the_one_that_began_nothing() {
-    started_since_and_killed(false, "autosave", killed_as_marked);
+    started_since_and_killed("autosave", killed_as_marked);
 }

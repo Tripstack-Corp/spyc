@@ -81,7 +81,7 @@ guards=(
   pane::jar::tests::every_send_the_jar_makes_answers_a_gone_peer_with_epipe
   pane::jar::tests::every_thread_the_jar_starts_can_be_refused
   pane::jar::tests::no_timer_in_jar_code_is_written_inline
-  pane::jar::tests::with_jars_on_no_path_launches_the_program_outside_its_jar
+  pane::jar::tests::no_start_that_asks_for_a_jar_launches_the_program_outside_it
   pane::pty_host::shell_tests::no_code_of_spycs_looks_the_user_up_in_a_shared_buffer
   proc_group::tests::no_start_or_boot_time_is_read_but_start_ofs
   state::private_tests::one_check_decides_which_directories_spyc_trusts

@@ -63,7 +63,8 @@ pub fn mcp_log(msg: &str) {
 
 /// Whether to log full MCP message/response *bodies* (opt-in). Off by
 /// default: a `get_file_content` response is the entire file text, so
-/// logging bodies mirrors every file the agent reads into the log. Set
+/// logging bodies mirrors every file the agent reads into the log, and every
+/// word it posts on a board (`post_to_board`). Set
 /// `SPYC_MCP_DEBUG=1` to include bodies when diagnosing a protocol issue.
 fn log_bodies() -> bool {
     std::env::var_os("SPYC_MCP_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
@@ -159,13 +160,10 @@ fn control_params(token: &[u8]) -> serde_json::Value {
     serde_json::json!({ "token": String::from_utf8_lossy(token) })
 }
 
-/// The archives with unwritten changes in the spyc of `pid`, for
+/// The archives with unwritten changes in the spyc of `pid` and its unfinished work, for
 /// `spyc shutdown`'s question, with the session's `token`. `Ok(None)` from a
 /// spyc that predates the question; an error says why it didn't answer.
-pub fn ask_unwritten(
-    pid: i32,
-    token: &[u8],
-) -> anyhow::Result<Option<Vec<crate::mcp_cmd::UnwrittenArchive>>> {
+pub fn ask_unwritten(pid: i32, token: &[u8]) -> anyhow::Result<Option<crate::mcp_cmd::WouldEnd>> {
     use anyhow::Context as _;
     let pid = u32::try_from(pid).context("a spyc's pid is positive")?;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
@@ -176,15 +174,7 @@ pub fn ask_unwritten(
         &params,
         UPGRADE_ANSWER_WAIT,
     )?;
-    if reply["error"]["code"] == -32601 {
-        return Ok(None);
-    }
-    if let Some(why) = reply["error"]["message"].as_str() {
-        anyhow::bail!("{why}");
-    }
-    let archives = &reply["result"]["archives"];
-    anyhow::ensure!(archives.is_array(), "its answer names no archives: {reply}");
-    Ok(Some(protocol::archives(archives)))
+    protocol::would_end(&reply)
 }
 
 /// Have the spyc of `pid` save its session and quit, ending its tabs, as
@@ -606,7 +596,7 @@ pub fn reach(sock: &Path) -> std::io::Result<UnixStream> {
     crate::state::private::connect(sock).inspect_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             mcp_log(&format!("refused {}: {e}", sock.display()));
-            eprintln!("spyc: {e}");
+            crate::stderr_capture::say(format_args!("spyc: {e}"));
         }
     })
 }

@@ -166,7 +166,7 @@ impl App {
         }
         // A `:pane-info` read (`Wake::PaneInfo`) or a remote host's connect
         // (`Wake::Remote`) landed.
-        if self.apply_pane_info_reads() | self.apply_remote_outcomes() {
+        if self.apply_pane_info_reads() | self.apply_remote_outcomes() | self.apply_remote_ends() {
             ctx.draw.mark(3);
         }
 
@@ -281,8 +281,9 @@ impl App {
         if !agent_fx.is_empty() {
             self.run_effects(agent_fx, terminal, foreground_exec);
         }
-        // The agent board in view shows what that walk settled.
-        if self.settle_agent_board(now_pre, ctx) {
+        // The agent board in view shows what that walk settled, the remote hosts
+        // how each stands.
+        if self.settle_agent_board(now_pre, ctx) | self.settle_remote_hosts(now_pre, ctx) {
             ctx.draw.mark(3);
         }
 
@@ -314,14 +315,9 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // A tab with no usable jar, its offer held while another prompt was
-        // open (`app::jarless`), an agent to wire and the questions a worker's
-        // look came to, held the same way.
-        if self.offer_jarless()
-            | self.offer_older_upgrade()
-            | self.offer_waiting_wiring()
-            | self.offer_take_session()
-        {
+        // An agent to wire and the questions a worker's look came to, each
+        // held while another prompt was open.
+        if self.offer_older_upgrade() | self.offer_waiting_wiring() | self.offer_take_session() {
             ctx.draw.mark(3);
         }
         // Jars no spyc owns: looked for once startup settles, and offered once

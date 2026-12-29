@@ -53,11 +53,22 @@ pub struct Orphan {
     pub session: String,
 }
 
+#[cfg(not(test))]
+fn this_users() -> Option<Place> {
+    Place::for_this_user().ok()
+}
+
+/// No unit test looks for jars in the user's own runtime directory.
+#[cfg(test)]
+const fn this_users() -> Option<Place> {
+    None
+}
+
 /// The jars in `place` (this user's when `None`) that no spyc owns. Waits
 /// on the store's check, for a place, and on each jar's answer: never on the
 /// loop.
 pub fn find(place: Option<Place>) -> Vec<Orphan> {
-    let Some(place) = place.or_else(|| Place::for_this_user().ok()) else {
+    let Some(place) = place.or_else(this_users) else {
         return Vec::new();
     };
     // A test holds the look here, before it reads any jar.

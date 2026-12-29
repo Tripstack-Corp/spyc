@@ -186,6 +186,53 @@ fn another_spyc_is_refused_while_a_copy_runs() {
     });
 }
 
+/// What the session's spyc tells `spyc shutdown` isn't finished.
+pub(super) fn told_unfinished(app: &mut App) -> serde_json::Value {
+    let told = app.execute_mcp_command(crate::mcp_cmd::McpCommand::UnwrittenArchives);
+    let McpResponse::Ok { message } = told else {
+        panic!("{told:?}");
+    };
+    let answer: serde_json::Value = serde_json::from_str(&message).unwrap();
+    assert!(
+        answer["archives"].is_array(),
+        "an older `spyc shutdown` reads this: {answer}"
+    );
+    answer["unfinished"].clone()
+}
+
+/// #2785: `spyc shutdown` asks in another terminal, so it is told of the copy and
+/// the open editor, in the words `:q` asks in.
+#[test]
+fn a_shutdown_is_told_of_a_copy_and_an_open_editor_in_the_words_of_a_quit() {
+    use super::detach_at_work::{an_editor, no_editor};
+    while_copying(|app, finish| {
+        let dir = app.state.cur().listing.dir.clone();
+        an_editor(app, &dir, false);
+        app.runtime.project_mut().overlay_shows.0 = "notes.txt".into();
+        let both = told_unfinished(app);
+        app.quit_command();
+        let asked = question(app);
+        app.state.mode = Mode::Normal;
+        no_editor(app);
+        let copy = told_unfinished(app);
+        finish(app);
+        let none = told_unfinished(app);
+
+        let both: Vec<String> = serde_json::from_value(both).expect("a list of what is unfinished");
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert_eq!(both[0], "notes.txt is still open");
+        assert!(
+            both[1].starts_with("the copy to ") && both[1].ends_with(SAID),
+            "{both:?}"
+        );
+        for said in &both {
+            assert!(asked.contains(said), "`:q` says it otherwise: {asked:?}");
+        }
+        assert_eq!(copy, serde_json::json!([both[1]]));
+        assert_eq!(none, serde_json::json!([]), "nothing is unfinished");
+    });
+}
+
 const EXTRACTS: &str = "still running and would be cut short";
 
 fn copy_of(member: PathBuf, dest: PathBuf) -> Effect {

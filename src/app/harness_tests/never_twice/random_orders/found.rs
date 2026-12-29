@@ -284,3 +284,30 @@ fn a_stopped_program_whose_jar_is_killed_is_never_started_beside() {
         Restart,
     ]);
 }
+
+/// Another session's file names the tab by the id it had before its restart, and
+/// the program of the restarted one ends, or its start fails: both sessions
+/// restored one after the other, only one of them starts the tab.
+#[test]
+fn a_restarted_tab_that_ended_is_one_tab_in_both_sessions() {
+    holds(&[Open, Copied, Restart, Exits, CopyRestored, CopyRestored]);
+}
+
+#[test]
+fn a_tab_whose_restart_stopped_is_one_tab_in_both_sessions() {
+    holds(&[
+        OpenStubborn,
+        Copied,
+        RestartStops,
+        CopyRestored,
+        JarKilled,
+        CopyRestored,
+    ]);
+}
+
+/// The restarted tab is a task as its spyc is killed: the other session, which
+/// names it by the id before, takes its program back.
+#[test]
+fn a_restarted_tab_made_a_task_isnt_started_by_the_other_session() {
+    holds(&[Open, Copied, Restart, ToTask, CopyRestored]);
+}

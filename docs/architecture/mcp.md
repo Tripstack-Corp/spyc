@@ -82,7 +82,7 @@ pane, by `get_spyc_context` on a connection that names it. With no owner named,
 or one that hasn't the pane, the spyc that launched the agent is asked the
 same: its pid may be another spyc's by then. So is it when the jar runs and
 doesn't answer in time, as on a machine under load: whose it is isn't known then.
-With no jar to ask, the pane's own gone or a tab under `[pane] jars = false`, the
+With no jar to ask, the pane's own gone or a tab that a spyc before 3.1 runs outside one, the
 launching spyc's socket is taken when it answers. After that come the spycs rooted at the
 agent's directory or above, each only when it says it holds the pane, as a
 restored tab's does. A jar that says it holds another tab, or a capture, isn't

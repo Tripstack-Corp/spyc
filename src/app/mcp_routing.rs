@@ -155,8 +155,7 @@ impl App {
             text,
         } = command
         {
-            let _ = reply.send(self.post_to_board(project, &pane_id, kind, text));
-            return;
+            return self.post_to_board(project, &pane_id, kind, text, reply);
         }
         match self.mcp_target(&command, project) {
             Some(target) => self.in_project(target, |app| {

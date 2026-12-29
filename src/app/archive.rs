@@ -552,6 +552,7 @@ impl App {
                     watch,
                 );
                 self.restore_late_edits(&archive);
+                self.say_what_editors_lost();
                 effects
             }
             ArchiveOutcome::Materialized { real, then } => {
@@ -648,6 +649,7 @@ impl App {
             });
         }
         self.restore_late_edits(&archive);
+        self.say_what_editors_lost();
         self.view.needs_full_repaint = true;
         effects
     }
@@ -655,7 +657,9 @@ impl App {
     /// Record a landed mount in the (global) mount table, with the watch on
     /// its staging folder when it has one, handing back the clean-up of
     /// whatever it evicted. A watch left from an earlier mount of the same
-    /// archive goes either way: it names nothing about this one.
+    /// archive goes either way: it names nothing about this one. What an editor has
+    /// saved goes back first, as an archive with changes isn't evicted; the caller
+    /// says which editors' copies went ([`Self::say_what_editors_lost`]).
     fn record_mount(
         &mut self,
         mount: ArchiveMount,
@@ -670,6 +674,7 @@ impl App {
                 self.runtime.staging_watches.remove(&archive);
             }
         }
+        self.put_back_edits();
         let protected = self.protected_archives();
         let evicted = self.state.mounts.insert(mount, &protected);
         self.rejoin_editor_copies(&archive);

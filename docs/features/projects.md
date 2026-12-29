@@ -174,7 +174,8 @@ Each row has the agent's mark, its tab's name and where it is. Rows under **Noth
 new**, and rows that say `tab closed` or `ended`, have no mark. `web:2` is tab 2 of the
 project `web`, and with one project open you see `tab 2`. Then come how long it has been
 so, why, and the git branch it works on. An agent in a worktree other than the project's
-has that too: `feat/login in web-login`. In a narrow window the names are cut, then the
+has that too: `feat/login in web-login`. `PROD` before a name says that the tab is on a
+[production host](pane.md#production-hosts). In a narrow window the names are cut, then the
 worktree goes, then the branch. Last comes [what the agent says](#what-an-agent-says), if
 it has posted anything. It takes the room of the branch in a narrow window.
 
@@ -213,9 +214,31 @@ board. For what came since, press `u` again.
 - In a narrow window the row cuts a long post, or leaves it out. `u` shows it whole.
 - A tab in which spyc knows of no agent is on the board once something in it has posted.
   Its row says `posted`.
-- spyc keeps the latest 200 posts of each tab, in memory only. They stay when you restart
-  the tab with `^a R`. They go when the tab closes or becomes a task, when you quit or
-  detach (`^d`), at `:upgrade`, and when the tab's project moves to another spyc.
+- An agent's posts stay with it when you restart its tab with `^a R`, detach (`^d`),
+  upgrade spyc with `:upgrade` or quit and come back with `spyc -r`.
+
+### The project's board
+
+All that the agents of a project post is on one board, which spyc keeps on disk. If two
+spycs have the project open, they share it.
+
+- **`:board`** shows the whole board of the project you are in, the latest post first: its
+  number, when it came, who wrote it and what it says. What came from closed tabs and from
+  another spyc is there too.
+- **`:board clear`** takes every post off it, for good. It asks first, and only `y` does it.
+
+A post goes thirty days after it was written. When a board grows past 4 MB, its oldest
+posts go. The posts aren't encrypted, and a backup of your home directory holds them too
+([SECURITY.md](../../SECURITY.md#the-state-directory)).
+
+- The board belongs to the project folder's path. If you move or rename the folder, the
+  project starts with an empty board at its new place.
+- A project with no folder of its own has its board in memory only, until you quit. spyc
+  tells the agent so with each post.
+- If spyc can't write a post to the disk, it isn't posted, and the agent is told why.
+- If spyc can't read the board's file, `:board` says why. A file that other users could
+  write isn't read: spyc moves it aside, beside the board's own, and says so. Its posts are
+  in it still, and `:board clear` doesn't take them out.
 
 ### Mark an agent seen, or put it off
 
@@ -826,10 +849,6 @@ one that you closed while it was starting.
 - **An editor or anything else is open above the pane or in column `b`.** spyc says what
   is open and in which project. Close it first. From its own jar `^d` ends none of these
   and doesn't refuse.
-- **A tab runs outside a jar.** spyc names it, with its project if that is another one.
-  This includes an `[exited ?]` tab outside a jar while its program may still run. Close
-  the tab first. A tab whose program has ended doesn't count. From its own jar `^d`
-  doesn't refuse for this.
 - **A Claude isn't back in its conversation yet.** After `^a R` or `spyc -r`, spyc types
   `/resume` about two seconds after Claude starts, and presses `Enter` again while
   Claude hasn't taken it. That takes 8 seconds or so at most. Try again a moment later.
@@ -918,7 +937,7 @@ as far as spyc can tell. So you need `-d` there too.
 When spyc was started in the other terminal and never detached, `-d` may be unable to
 take it. It then changes nothing and says why:
 
-- a tab runs outside a jar or is still starting, or a `^d` or `:upgrade` there waits for
+- a tab runs outside a jar, as a spyc before 3.1 could run one, or is still starting, or a `^d` or `:upgrade` there waits for
   one
 - an archive has pending changes
 - a copy or other work on files is still running
@@ -1043,7 +1062,8 @@ default.
 It says why it can't upgrade, and attaches to the session as it is, when:
 
 - there is no newer spyc where the session's spyc runs from
-- a tab is outside a jar, or was just moved there and is still being taken back. It
+- a tab is outside a jar, as a spyc before 3.1 could run one, or was just moved there and
+  is still being taken back. It
   waits a moment for one of those first.
 - an editor or anything else is open above the pane or in column `b`
 - a Claude isn't back in its conversation yet
@@ -1093,7 +1113,7 @@ here again.
 spyc refuses when:
 
 - it is the only project open. `^d` detaches all of spyc.
-- a tab is outside a jar or still starting
+- a tab is still starting
 - a Claude isn't back in its conversation yet. Try again a moment later.
 - an editor is open. spyc names its file.
 - a program hasn't read all its input
@@ -1121,7 +1141,7 @@ nothing and spyc says why. Give the command again.
 spyc refuses when one of those projects is open here too. It also refuses when that
 session has:
 
-- a tab outside a jar
+- a tab outside a jar, as a spyc before 3.1 could run one
 - a Claude that isn't back in its conversation yet
 - an editor open
 - a program that hasn't read all its input
@@ -1147,7 +1167,7 @@ claims and whether it was waiting for you, and the new session answers its next 
 with no error. The project stays here. The new session has a copy of the project with
 only that tab, so `spyc attach NAME` shows the tab where it was.
 
-spyc doesn't move a tab that is outside a jar, that is still starting or has ended,
+spyc doesn't move a tab that is still starting or has ended,
 whose Claude isn't back in its conversation yet, or whose program hasn't read all its
 input.
 
@@ -1183,12 +1203,18 @@ attached or not. Without a name it ends the one session that runs in a jar of it
 If there are several, it asks which, and lists those open in another terminal too.
 
 - It lists the tabs and tasks that will end, and the archives whose pending changes will
-  be lost, then asks. Only a yes ends the session. An archive that changed after the
-  question is kept ([Archives](archives.md)).
-- **It doesn't warn you about a copy, a move, other work on files or a Lua script that is
-  still running,** which it cuts short, or about an open editor.
-- With `-y` it doesn't ask, and says afterwards which changes it dropped. With several
-  sessions, give the name too, or it still asks which.
+  be lost, then asks. Only a yes ends the session. After a no, or with nothing to read an
+  answer from, the session runs on, and that is no error. An archive that changed after the
+  question is kept ([Archives](archives.md)). If a copy or other work began meanwhile, it
+  names that and asks again.
+- It also names a copy, a move, other work on files or a Lua script that is still
+  running, which it cuts short, and an editor that is open over the file list. It
+  names a tab on another host, a program that may still run though its terminal closed, and
+  pasted lines that a tab still holds. If the session's spyc is older and can't tell, the
+  question says so.
+- With `-y` it doesn't ask. It still names the work it cuts short, and says afterwards
+  which changes it dropped. With several sessions, give the name too, or it still asks
+  which.
 - It refuses inside spyc, in a pane or in a shell that spyc started. Use a terminal
   outside spyc.
 - While the session's spyc restarts for an `:upgrade`, `spyc shutdown` says that it

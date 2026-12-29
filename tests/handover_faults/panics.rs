@@ -458,10 +458,7 @@ pub fn answering_home(world: &World, tabs: usize) -> PathBuf {
     std::fs::create_dir(&home).unwrap();
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!(
-            "[pane]\njars = true\ntabs = [{}]\n",
-            vec![tab; tabs].join(", ")
-        ),
+        format!("[pane]\ntabs = [{}]\n", vec![tab; tabs].join(", ")),
     )
     .unwrap();
     home

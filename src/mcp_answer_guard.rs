@@ -219,7 +219,8 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "src/mcp/protocol/control.rs",
         "request/UNWRITTEN_METHOD",
         1,
-        "`spyc/unwritten`'s archive paths, to spyc's own `shutdown`, which cleans each as it shows it",
+        "`spyc/unwritten`'s archive paths and unfinished work, to spyc's own `shutdown`, which \
+         cleans each as it shows it",
     ),
     (
         "send_message(",

@@ -19,7 +19,10 @@ const TOOL: &str = "post_to_board";
 
 /// Serve what `client` asks over one connection as the loop does. Returns
 /// whether a post asked for a frame, too.
-fn wire<T: Send>(app: &mut App, client: impl FnOnce(&mut Conn) -> T + Send) -> (T, bool) {
+pub(super) fn wire<T: Send>(
+    app: &mut App,
+    client: impl FnOnce(&mut Conn) -> T + Send,
+) -> (T, bool) {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut conn = Conn::open(app.view.project().context_path.clone(), tx);
     let mut ctx = RunCtx::for_test();
@@ -35,15 +38,17 @@ fn wire<T: Send>(app: &mut App, client: impl FnOnce(&mut Conn) -> T + Send) -> (
         }
         client.join().expect("the client finishes")
     });
+    // What was answered has landed.
+    app.apply_board_notes();
     (answer, draws)
 }
 
-fn pane_id(t: &mut Many, i: usize, tab: usize) -> String {
+pub(super) fn pane_id(t: &mut Many, i: usize, tab: usize) -> String {
     t.edit(i, tab, |info| info.id.clone())
 }
 
 /// The whole reply to `args` posted over a connection naming `pane`.
-fn reply_to(app: &mut App, pane: Option<&str>, args: Value) -> Value {
+pub(super) fn reply_to(app: &mut App, pane: Option<&str>, args: Value) -> Value {
     let pane = pane.map(str::to_owned);
     let ask = move |c: &mut Conn| {
         c.initialize(pane.as_deref());
@@ -52,13 +57,13 @@ fn reply_to(app: &mut App, pane: Option<&str>, args: Value) -> Value {
     wire(app, ask).0
 }
 
-fn said(reply: &Value) -> String {
+pub(super) fn said(reply: &Value) -> String {
     let text = reply["result"]["content"][0]["text"].as_str();
     text.unwrap_or_else(|| panic!("{reply}")).to_owned()
 }
 
 /// Why `args` were refused.
-fn refusal(app: &mut App, pane: Option<&str>, args: Value) -> String {
+pub(super) fn refusal(app: &mut App, pane: Option<&str>, args: Value) -> String {
     let reply = reply_to(app, pane, args);
     assert_eq!(reply["result"]["isError"], json!(true), "served: {reply}");
     said(&reply)
@@ -70,7 +75,7 @@ fn posts(t: &mut Many, i: usize, tab: usize, args: Value) -> String {
     let reply = reply_to(&mut t.app, Some(&pane), args);
     assert_ne!(reply["result"]["isError"], json!(true), "refused: {reply}");
     let said = said(&reply);
-    assert!(said.starts_with("Posted."), "{said}");
+    assert!(said.starts_with("Posted as #"), "{said}");
     said
 }
 
@@ -413,10 +418,11 @@ fn a_hostile_post_is_shown_cleaned() {
 }
 
 /// `^a R` keeps what the tab has posted, though its program is another and so
-/// is its id; closing the tab forgets it.
+/// is its id. Closed, it has no row, and its posts are still the board's.
 #[test]
 fn posts_stay_with_a_restarted_tab() {
     with_projects(THREE, 0, |t| {
+        t.agent(1);
         let tab = t.agent(0);
         let before = pane_id(t, 0, tab);
         posts(t, 0, tab, json!({"text": "half way"}));
@@ -434,13 +440,15 @@ fn posts_stay_with_a_restarted_tab() {
         let row = row(t, "aproj:1", 1);
         assert!(row.contains("says: half way"), "{row}");
         press(t, KeyCode::Char('q'));
-        // Closed, its posts go: nothing is left under the id it had.
-        let now = pane_id(t, 0, tab);
-        assert!(t.app.state.board_posts.newest(&now).is_some(), "premise");
         t.app.close_active_tab_now();
         let at = t.at(2);
         t.app.settle_agent_activity(at, &mut RunCtx::for_test());
-        assert_eq!(t.app.state.board_posts.newest(&now), None);
+        let rows = board(t).concat();
+        assert!(!rows.contains("half way"), "{rows}");
+        press(t, KeyCode::Char('q'));
+        t.app.dispatch_command("board");
+        let page = lines(&t.app).expect("the project's board").concat();
+        assert!(page.contains("says: half way"), "{page}");
     });
 }
 

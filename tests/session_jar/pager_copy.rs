@@ -4,9 +4,6 @@
 
 use super::*;
 
-#[path = "../common/screen.rs"]
-mod screen;
-
 const LINE: &str = "\tgo build\t./...";
 
 #[test]

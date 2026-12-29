@@ -16,7 +16,7 @@ mod worktree_claims;
 use commands::{create_worktree_command, own_tab_command};
 pub use control::held_at_most;
 pub(super) use control::{
-    LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, archives,
+    LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, would_end,
 };
 
 use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget};

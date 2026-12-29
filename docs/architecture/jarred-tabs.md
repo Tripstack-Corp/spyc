@@ -105,14 +105,13 @@ its kind before it ships.
 ## A pane in a jar
 
 <!-- SPYC-TRAP: jar-or-nothing -->
-With `[pane] jars` on, a pane tab's program runs in a `spyc-jar`
+A pane tab's program runs in a `spyc-jar`
 (`src/pane/jar/`), whose socket stands in for the PTY master and the child:
 `PtyHost` drives it through `portable-pty`'s traits, as it drives a local
 program. So do a task's and a `!` capture's; an overlay runs on a PTY of
-spyc's own. Jars are on by default, and `[pane] jars = false` is spyc without them:
-every program on a PTY of spyc's, ending with it. Every build reads the
-setting alike: nothing decides what a build does by its version
-(`src/version_guard.rs`).
+spyc's own. `[pane] jars = false`, which turned jars off in 3.0, is read only
+to say that it does nothing (#1612). Every build does the same: nothing
+decides what a build does by its version (`src/version_guard.rs`).
 
 - **A program runs in its jar or not at all** (the owner's decision of
   2026-11-15). A jar that can't be started, ends before it answers (one that
@@ -121,21 +120,25 @@ setting alike: nothing decides what a build does by its version
   fails the tab, which says which and ends `[not started]`. Running the program another way made a tab that looked
   like any other and died with spyc, and kept two ways of hosting a pane
   alive. `jar::spawn` returns a jar or an error, and
-  `with_jars_on_no_path_launches_the_program_outside_its_jar` holds
+  `no_start_that_asks_for_a_jar_launches_the_program_outside_it` holds
   `PtyHost::spawn` to one launch on a PTY of spyc's own, a start with no jar
   asked for, and `no_start_with_a_record_reaches_a_pty_around_its_jar` holds
-  `src/app` to those starts: an overlay, and a tab or capture with jars off.
-- **No usable jar is the user's call** (the owner's decision of 2026-11-16,
-  `src/app/jarless.rs`). A `spyc-jar` missing from beside spyc, one that
-  can't run, one of another build, or one that doesn't speak spyc's wire
-  version fails the tab with `jar::NoUsableJar`: it ends `[not started]`,
-  saying to check spyc's installation, and spyc offers once a session, in a
-  pop-up, to run tabs without jars. Taken, each such tab starts again on a
-  PTY of spyc's, and so does every tab after until spyc quits; declined,
-  they stay `[not started]`. A restored tab whose jar may still run is never
-  started that way, since its program would run twice. Unit tests start
-  with jars off (`jar::BY_DEFAULT`), so none starts a jar in the
-  user's own runtime directory.
+  `src/app` to one such start, an overlay's, beside `crate::perf`'s scenarios,
+  which no user runs.
+- **A tab with no jar to run in says why and what to do** (#1612). A
+  `spyc-jar` missing from beside spyc, one that can't run, one of another
+  build, or one that doesn't speak spyc's wire version fails the tab with
+  `jar::NoUsableJar`: it ends `[not started]`, saying to check spyc's
+  installation. A runtime directory that can't be made, or isn't this user's
+  alone, fails it with what to set instead (`Place::prepare`). `^a R` starts
+  it once that is mended: a store that found no usable `spyc-jar` looks again
+  for the next start (`store::start`). No unit test starts a jar in the user's
+  own runtime directory (`pane_starts::this_users`).
+- **What a spyc before 3.1 left outside a jar is still looked for.** A session
+  it saved with jars off names such a tab's program and no jar, and a restart it
+  made there left a mark with no token. A restore looks for that program as for
+  any other, never starts a second one beside it, and starts the tab in a jar
+  once it has ended. Tests make such a tab with `App::open_tab_outside_a_jar`.
 - **A jar knows what it holds** (R18, `src/app/jar_info.rs`). spyc tells
   each tab's jar `is`, `pane_id`, `label`, `agent`, `project` and
   `project_home` on the loop's pass before it waits, only what changed since
@@ -172,7 +175,7 @@ setting alike: nothing decides what a build does by its version
   `spyc_jar::cli::UNTIL_READ`): with spyc there, the jar ends as spyc
   acknowledges the exit, which it does as it reads it; after a crash, the
   jar waits for a spyc to read it. No usable jar fails the capture with
-  why, and offers to run without jars.
+  why and what to do.
 
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
@@ -205,23 +208,21 @@ setting alike: nothing decides what a build does by its version
 <!-- SPYC-TRAP: jar-never-twice -->
 - **Every start whose record names a jar asks that jar first** (review 3.0,
   C1 and C2). The invariant above was once kept call site by call site, and
-  the sites without the check (a restore with jars off, `^a R` on a detached
-  tab, a restored tab whose id a live tab held) each ran a program twice. Now
-  a tab's start carries the jar its record names (a restored tab's saved one,
-  the one a restart replaces) to `jar::held`, which asks the jar's lock, and
-  `PtyHost::spawn` asks it again before any program reaches a PTY of spyc's.
+  the sites without the check (`^a R` on a detached tab, a restored tab whose
+  id a live tab held) each ran a program twice. Now a tab's start carries the
+  jar its record names (a restored tab's saved one, the one a restart replaces)
+  to `jar::held`, which asks the jar's lock.
   The lock is asked before the socket file: a cleaner can delete a live
   jar's socket, which the jar binds again, and a held lock still says it runs.
   A held jar is taken back, or, for a restart, has its program ended through
-  it and is seen to go before anything starts; with jars off, a restored tab
-  whose jar runs is left `[detached]`, its screen saying why and what to do.
+  it and is seen to go before anything starts.
   A retake waits on the jar, never on one welcome's clock: it closes the
   tab's old connection first, asks again while the jar is silent, and waits
   for the jar to say a connection of this spyc's has gone (P1). Only a jar
   another spyc owns, or one this spyc has no token for, leaves the tab
   detached, and `^a R` there is refused, naming the owner, whom it asks the
   jar for at that moment. Guarded by
-  `with_jars_on_no_path_launches_the_program_outside_its_jar` and
+  `no_start_that_asks_for_a_jar_launches_the_program_outside_it` and
   `no_start_with_a_record_reaches_a_pty_around_its_jar`.
   The jar's files aren't the only evidence (refuter round 4, R4-1): a logout
   and a login between two of a jar's checks take its socket and lock file
@@ -291,8 +292,9 @@ setting alike: nothing decides what a build does by its version
   later session started again, whose own program has ended, is read with the
   program the later save names while that runs and the later spyc doesn't, since
   that save took the start's mark (`started_since::follow_each_other`, #2571).
-  A tab `^a R` gave a new id has no such link once a save has taken its mark: an
-  older save of it in another file starts a second copy. Only a
+  A tab `^a R` gave a new id is linked to its old one by its mark alone, which a
+  save leaves while another session's file names that one
+  (`restarts-mark-outlives-its-save`, #2540). Only a
   file written before the field, which leaves it out, restores a tab naming
   nothing as one that had no program.
   A start names only what it starts (#1792, the owner's option 1, after
@@ -499,6 +501,20 @@ setting alike: nothing decides what a build does by its version
   `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
   `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
   `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
+  <!-- SPYC-TRAP: nothing-left-takes-two-looks -->
+  One list of the processes under a program's ids can't say that none runs: one
+  that forks as it is looked at, and exits before it is read, reads as ended, and
+  its child is in no list made before the fork (#2659). So a look that finds
+  nothing is followed by another, until one lists no process the look before it
+  hadn't (`proc_group/looks.rs`): each of those had ended by then, and what
+  has ended forks no more. A process that went before its session could be read
+  counts as listed too. No wait and no number of looks concludes it: after 64 that
+  each list another, the start is refused, as it is when the processes can't be
+  listed or read at all, with no file left to open: what a look didn't see isn't
+  known to have gone. A signal 0 to the group wouldn't do
+  alone, as it answers for a zombie and says nothing of the session's other
+  groups; on Linux, whose `/proc` is listed a part at a time, one that finds the
+  group while the look listed none of it asks for another look.
   A refusal names less than it counts (#2048). It counts every process
   under the program's session and group ids that started no earlier than
   the program, but names one, with the `kill` that ends it, only while the

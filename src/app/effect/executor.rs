@@ -89,7 +89,6 @@ impl App {
                 Effect::OpenDiskTree { root } => self.open_disk_tree(root),
                 Effect::AskOrphanJarsAgain => self.ask_orphans_again(),
                 Effect::DiscardOrphanJars { sockets } => self.discard_orphans(sockets),
-                Effect::RunTabsWithoutJars => self.run_tabs_without_jars(),
                 // A-class: the only side effect of a terminal-title update;
                 // compose + dedup already happened loop-side.
                 Effect::SetTerminalTitle { title } => {
@@ -151,12 +150,9 @@ impl App {
                         let _ = capture.host.signal_foreground(sig);
                     }
                 }
-                Effect::ForegroundExec {
-                    program,
-                    args,
-                    pause_after,
-                    subshell,
-                } => self.run_foreground(terminal, fg, &program, &args, pause_after, subshell),
+                program @ Effect::ForegroundExec { .. } => {
+                    self.run_foreground(terminal, fg, program);
+                }
                 // The tar+zstd / trash IO runs on a detached worker, never the
                 // event loop.
                 Effect::Graveyard(op) => self.spawn_graveyard_op(op),
@@ -200,7 +196,7 @@ impl App {
                 Effect::Inventory(op) => self.spawn_inventory_op(op),
                 Effect::ReadMakefile(read) => self.spawn_makefile_read(read),
                 Effect::ReadPaneInfo(read) => self.spawn_pane_info_read(read),
-                Effect::RemoteConnect(op) => self.spawn_remote_connect(op),
+                Effect::Remote(work) => self.spawn_remote(work),
             }
         }
     }
@@ -259,19 +255,21 @@ impl App {
         }
     }
 
-    /// Hand the terminal to `program` (`$`, `$EDITOR`, a `unix` binding), then
-    /// put the TUI back. The child runs in the focused column's directory, or
-    /// inside an archive the one holding it: a navigation earlier in this tick
-    /// has moved the column but not the process.
-    fn run_foreground(
-        &mut self,
-        terminal: &mut Tui,
-        fg: &ForegroundExec,
-        program: &str,
-        args: &[String],
-        pause_after: bool,
-        subshell: bool,
-    ) {
+    /// Hand the terminal to the program of an [`Effect::ForegroundExec`] (`$`,
+    /// `$EDITOR`, a `unix` binding), then put the TUI back. The child runs in `cwd`, or
+    /// with none in the focused column's directory, or inside an archive the one holding
+    /// it: a navigation earlier in this tick has moved the column but not the process.
+    fn run_foreground(&mut self, terminal: &mut Tui, fg: &ForegroundExec, effect: Effect) {
+        let Effect::ForegroundExec {
+            program,
+            args,
+            pause_after,
+            subshell,
+            cwd,
+        } = effect
+        else {
+            return;
+        };
         // Capture the result instead of `?`-propagating it: a failed spawn
         // (missing/misspelled $EDITOR/$SHELL) used to bubble out of
         // run_effects → App::run and exit spyc, dropping every pane PtyHost
@@ -282,11 +280,11 @@ impl App {
         let mut typed_before = 0;
         let fg_result = fg.run(
             terminal,
-            (program, args),
+            (&program, &args),
             pause_after,
             subshell,
             crate::app::proc::ChildPlace {
-                cwd: Some(self.desired_process_cwd()),
+                cwd: Some(cwd.as_deref().unwrap_or_else(|| self.desired_process_cwd())),
                 env: &env,
             },
             || {
@@ -316,7 +314,9 @@ impl App {
         // Flash a failed spawn last (so it's the message left on screen) —
         // never fatal. The TUI and pager were already restored above.
         if let Err(e) = fg_result {
-            self.state.flash_error(format!("{program}: {e:#}"));
+            let folder = cwd.as_deref().unwrap_or_else(|| self.desired_process_cwd());
+            let why = crate::app::proc::not_started(&program, folder, &e);
+            self.state.flash_error(why);
         }
     }
 

@@ -1,5 +1,5 @@
-//! Starting a pane: its program on a PTY of spyc's own, or in a jar when the
-//! tab asks for one, with the environment every pane's program gets.
+//! Starting a pane: a tab's program in a jar, an overlay's on a PTY of spyc's
+//! own, with the environment every pane's program gets.
 
 use std::path::Path;
 
@@ -8,7 +8,7 @@ use super::pty_host::{PtyHost, PtySpec};
 
 use super::{Pane, PaneEngine, PaneWake, engine, jar};
 
-/// What a pane tab runs, where, and whether in a jar.
+/// What a pane runs, where, and in which jar.
 pub struct Launch<'a> {
     pub command: &'a str,
     pub rows: u16,
@@ -23,11 +23,8 @@ pub struct Launch<'a> {
     pub shell: Option<&'a str>,
     /// The tab's SSH agent link (`super::ssh_agent`), its `SSH_AUTH_SOCK`.
     pub ssh_agent: Option<&'a Path>,
+    /// A tab's: see `PtySpec::jar`.
     pub jar: Option<jar::Spec>,
-    /// The jar the tab's record names: see `PtySpec::record`.
-    pub record: Option<&'a Path>,
-    /// That jar as a process, when the record names it.
-    pub record_process: Option<jar::JarProcess>,
     /// The program the tab had before, which must have ended before this
     /// one starts (`super::earlier`).
     pub earlier: super::earlier::Earlier,
@@ -97,8 +94,6 @@ impl Pane {
                 shell: None,
                 ssh_agent: None,
                 jar: None,
-                record: None,
-                record_process: None,
                 earlier: super::earlier::Earlier::None,
                 forget: crate::pane::earlier::Forget::default(),
             },
@@ -106,8 +101,7 @@ impl Pane {
         )
     }
 
-    /// Spawn a pane as `launch` describes: in a jar when it asks for one and
-    /// one can be started.
+    /// Spawn a pane as `launch` describes: in a jar when it asks for one.
     pub fn launch(launch: Launch, wake: PaneWake) -> anyhow::Result<Self> {
         let Launch {
             command,
@@ -120,8 +114,6 @@ impl Pane {
             shell,
             ssh_agent,
             jar,
-            record,
-            record_process,
             earlier,
             forget,
         } = launch;
@@ -164,8 +156,6 @@ impl Pane {
             exec_replace: true,
             capture_launch_env: !extra_env.is_empty(),
             jar,
-            record,
-            record_process,
             earlier,
             forget,
             keep_unfinished: true,
@@ -196,12 +186,13 @@ impl Pane {
     }
 
     /// A pane around `jar`, a jar on another host this spyc has just become
-    /// the owner of, or a stand-in for one; `marked`, whether its program wants
-    /// pastes marked, when the pane before it knew. `thread` is had before the
-    /// host is asked for anything.
+    /// the owner of, or a stand-in for one, running `command`; `marked`, whether
+    /// its program wants pastes marked, when the pane before it knew. `thread` is
+    /// had before the host is asked for anything.
     pub fn on_its_host(
         thread: ParserThread,
         jar: jar::Jarred,
+        command: &str,
         (rows, cols): (u16, u16),
         marked: Option<bool>,
         wake: PaneWake,
@@ -214,6 +205,7 @@ impl Pane {
         let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
         let mut pane = Self::adopt_on(thread, host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
+        pane.guard_pastes(command);
         Ok(pane)
     }
 

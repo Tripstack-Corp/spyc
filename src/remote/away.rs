@@ -55,6 +55,23 @@ struct Host {
     asks: bool,
     /// When it was last connected.
     made: Option<Instant>,
+    /// The user disconnected it: no try is made.
+    cut_off: bool,
+    /// How many times they have.
+    cuts: u64,
+    /// How many connects of it run, whoever asked for them.
+    connects: usize,
+    /// How the last connect of it to end failed, until the next begins.
+    last: Option<Failure>,
+}
+
+/// What [`Away::look`] sees of a host.
+pub(super) struct Look {
+    pub(super) cut_off: bool,
+    pub(super) cuts: u64,
+    pub(super) connecting: bool,
+    pub(super) next: Option<Instant>,
+    pub(super) failed: Option<Failure>,
 }
 
 impl Host {
@@ -68,6 +85,10 @@ impl Host {
             failed: None,
             asks: false,
             made: None,
+            cut_off: false,
+            cuts: 0,
+            connects: 0,
+            last: None,
         }
     }
 
@@ -87,6 +108,13 @@ impl Host {
     /// `told` failures.
     fn turn(&mut self, now: Instant, told: &mut u64) -> Turn {
         if self.trying {
+            return Turn::Waits(None);
+        }
+        if self.cut_off {
+            if self.failures > *told {
+                *told = self.failures;
+                return Turn::Failed(Failure::CutOff);
+            }
             return Turn::Waits(None);
         }
         if let Some(failed) = &self.failed {
@@ -117,6 +145,13 @@ impl Host {
         let Some(failed) = failed else {
             return;
         };
+        if self.cut_off {
+            // The one who made the try has heard of the disconnect by it.
+            if failed == Failure::CutOff {
+                *told = self.failures;
+            }
+            return;
+        }
         self.failures += 1;
         *told = self.failures;
         self.paused(now);
@@ -162,6 +197,53 @@ impl Away {
         turn
     }
 
+    /// Host `name` as it stands here.
+    pub(super) fn look(&self, name: &str) -> Look {
+        let state = self.lock();
+        let host = state.hosts.get(name);
+        let look = Look {
+            cut_off: host.is_some_and(|h| h.cut_off),
+            cuts: host.map_or(0, |h| h.cuts),
+            connecting: host.is_some_and(|h| h.trying || h.connects > 0),
+            next: host.and_then(|h| h.next),
+            failed: host.and_then(|h| h.last.clone()),
+        };
+        drop(state);
+        look
+    }
+
+    /// The user disconnects host `name`: each who waits is told so once.
+    pub(super) fn cut_off(&self, name: &str) {
+        self.change(name, |host| {
+            host.start_over();
+            (host.cut_off, host.asks, host.last) = (true, false, None);
+            host.failures += 1;
+            host.cuts += 1;
+        });
+    }
+
+    /// The user asks for host `name`.
+    pub(super) fn asked_for(&self, name: &str) {
+        self.change(name, |host| host.cut_off = false);
+    }
+
+    /// A connect of host `name` begins.
+    pub(super) fn connects(&self, name: &str) {
+        self.change(name, |host| {
+            host.connects += 1;
+            host.last = None;
+        });
+    }
+
+    /// A connect of host `name` has ended, failed as `failed` says.
+    pub(super) fn connect_ended(&self, name: &str, failed: Option<Failure>) {
+        let failed = failed.filter(|e| *e != Failure::CutOff && !super::given_up::was_given_up(e));
+        self.change(name, |host| {
+            host.connects -= 1;
+            host.last = failed;
+        });
+    }
+
     fn changes(&self) -> u64 {
         self.lock().changes
     }
@@ -180,6 +262,9 @@ impl Away {
     /// Host `name` has been connected.
     pub(super) fn connected(&self, name: &str) {
         self.change(name, |host| {
+            if host.cut_off {
+                return;
+            }
             let now = Instant::now();
             (host.failed, host.asks) = (None, false);
             host.made = Some(now);
@@ -256,10 +341,14 @@ impl Hosts {
         });
     }
 
-    /// Whether host `name` waits for the user, `ssh` having something to ask, or
-    /// is being tried since the user last asked for it.
+    /// Whether host `name` waits for the user, who disconnected it or whom `ssh`
+    /// has something to ask, or is being tried since the user last asked for it.
     pub fn waits_for_user(&self, name: &str) -> bool {
-        self.away.lock().hosts.get(name).is_some_and(|h| h.asks)
+        let state = self.away.lock();
+        let host = state.hosts.get(name);
+        let waits = host.is_some_and(|h| h.asks || h.cut_off);
+        drop(state);
+        waits
     }
 
     /// Have everyone who waits here look whether it is still wanted.

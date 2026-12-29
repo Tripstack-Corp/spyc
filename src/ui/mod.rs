@@ -27,6 +27,8 @@ pub mod markdown;
 pub mod pager;
 pub mod project_chips;
 pub mod prompt;
+pub mod remote_hosts;
+pub mod remote_programs;
 pub mod room;
 pub mod scrollback;
 pub mod status;

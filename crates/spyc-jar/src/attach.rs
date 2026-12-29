@@ -4,7 +4,9 @@
 //! spyc-jar attach …` would reach spyc's outer jar. It puts the terminal in raw mode, sends what is typed as input, writes
 //! output back, and on detach (`^\` read alone, or last of what was typed as it
 //! connected) or the program's exit sends a fixed reset:
-//! a relay that doesn't parse can't know which modes the program turned on.
+//! a relay that doesn't parse can't know which modes the program turned on. It knows
+//! only what the program has on the terminal's stacks (`entries`), whose entries
+//! below are the shell's.
 //! What was typed before it started is dropped, as typed blind; what is typed
 //! as it connects waits in the terminal until it can go.
 //!
@@ -40,8 +42,11 @@ use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsent, Unsp
 use crate::proto::{Msg, Role, reason};
 use crate::state::{OWNER_LEFT, OwnerLeft};
 
+mod entries;
 mod typed;
 mod window;
+use entries::Entries;
+pub use entries::{Left, left};
 use typed::{EndsWith, Typed};
 use window::Window;
 
@@ -86,8 +91,9 @@ const DETACH: u8 = 0x1c;
 /// mouse reporting, alternate scroll and bracketed paste; show the mouse pointer;
 /// pop the window title spyc pushed; show the cursor; reset SGR. spyc's own
 /// restore (`terminal_restore_seq`) undoes the same modes, and a test there
-/// compares the two with every mode spyc sets.
-const RESET: &[u8] = b"\x1b[?2026l\x1b7\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[>0p\x1b[23;0t\x1b[?25h\x1b[0m";
+/// compares the two with every mode spyc sets. An entry the program has taken off
+/// itself is left out ([`Entries::taken_off_by`]).
+const RESET: &str = "\x1b[?2026l\x1b7\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[>0p\x1b[23;0t\x1b[?25h\x1b[0m";
 
 /// Attach this terminal to the jar at `socket` until detach or exit.
 pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
@@ -98,27 +104,36 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     termios::tcsetattr(stdin.as_fd(), OptionalActions::Now, &raw)?;
     // The terminal goes back as it was found however this ends, a panic
     // unwinding through here included.
-    let given_back = GiveBack(saved);
+    let entries = Shown::default();
+    let given_back = GiveBack(saved, Arc::clone(&entries));
     // Keys typed before the program could be seen were typed blind: they
     // would land wherever its focus is now. Drop them, never queue them.
     let _ = termios::tcflush(stdin.as_fd(), termios::QueueSelector::IFlush);
     crate::panic_at::reached(crate::panic_at::Point::AttachRelay);
-    let ended = relay(socket, token);
+    let ended = relay(socket, token, &entries);
     drop(given_back);
     let why = ended?;
-    eprintln!("[{why}]");
+    crate::said::say(format_args!("[{why}]"));
     Ok(())
 }
 
 /// The terminal's settings before the attach, put back with [`RESET`] when
 /// this drops: on the way out, or as a panic unwinds.
-struct GiveBack(termios::Termios);
+struct GiveBack(termios::Termios, Shown);
+
+/// What the output shown so far left on the terminal's stacks.
+type Shown = Arc<Mutex<Entries>>;
 
 impl Drop for GiveBack {
     fn drop(&mut self) {
         let mut out = std::io::stdout();
-        let _ = out.write_all(RESET);
+        let mut entries = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = out.write_all(entries.taken_off_by(RESET).as_bytes());
         let _ = out.flush();
+        // A signal from here on finds the stacks the shell's.
+        *entries = Entries::default();
+        entries.tell();
+        drop(entries);
         let _ = termios::tcsetattr(std::io::stdin().as_fd(), OptionalActions::Now, &self.0);
     }
 }
@@ -173,7 +188,7 @@ fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Connected>> {
 
 /// Relay until detach, exit or a lost connection; why it ended. A
 /// connection the jar dropped for silence is made again.
-fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
+fn relay(socket: &Path, token: &[u8], entries: &Shown) -> anyhow::Result<Cow<'static, str>> {
     let (mut client, welcome) = Client::connect(socket, Role::Owner, ATTACH_WAIT, token)?;
     let Msg::Welcome { head, .. } = welcome else {
         anyhow::bail!("expected a welcome");
@@ -184,7 +199,7 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
     let (ended_tx, ended) = mpsc::channel();
     relay_size(&link)?;
     for n in 0.. {
-        let connected = match start(client, n, &written, &ended_tx) {
+        let connected = match start(client, n, &written, entries, &ended_tx) {
             Ok(connected) => connected,
             Err(e) => return met_in(&e).map(|met| met.to_string().into()).ok_or(e),
         };
@@ -217,7 +232,7 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
         // The terminal is still raw here: a line ends in `\r\n`.
         let unsent = tx.close_and_wait(WRITE_STALL);
         if let Some(said) = said_unsent(unsent) {
-            eprint!("[{said}]\r\n");
+            crate::said::say_text(format_args!("[{said}]\r\n"));
         }
         match end {
             Ended::Leave(why) if left > 0 && why != EXITED => {
@@ -250,6 +265,7 @@ fn start(
     client: Client,
     n: u64,
     written: &Arc<AtomicU64>,
+    entries: &Shown,
     ended: &mpsc::Sender<Ended>,
 ) -> anyhow::Result<Connected> {
     crate::pause::at("attach-welcomed");
@@ -268,7 +284,7 @@ fn start(
         tx.clone(),
         answers,
         n,
-        Arc::clone(written),
+        (Arc::clone(written), Arc::clone(entries)),
         ended.clone(),
     )?;
     let (sending, out) = (Arc::clone(&typed), tx.clone());
@@ -322,7 +338,7 @@ fn relay_output(
     tx: Outbox,
     typed: Arc<Typed>,
     n: u64,
-    written: Arc<AtomicU64>,
+    (written, entries): (Arc<AtomicU64>, Shown),
     ended: mpsc::Sender<Ended>,
 ) -> anyhow::Result<()> {
     crate::threads::start("attach-output", move || {
@@ -336,7 +352,13 @@ fn relay_output(
             match rx.recv(ATTACH_PING) {
                 Ok(Some(Msg::Output { offset, bytes })) => {
                     crate::panic_at::reached(crate::panic_at::Point::AttachOutput);
-                    if crate::last_word::write(&out, &bytes).is_err() {
+                    let now = {
+                        let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
+                        entries.shown(&bytes);
+                        entries.clone()
+                    };
+                    let wrote = crate::last_word::write_then(&out, &bytes, || now.tell());
+                    if wrote.is_err() {
                         break Ended::Leave("the terminal went away");
                     }
                     let shown = offset + bytes.len() as u64;
@@ -441,7 +463,9 @@ fn described(
         if say_at.is_some_and(|at| Instant::now() >= at) {
             say_at = None;
             // The terminal is still raw here: a line ends in `\r\n`.
-            eprint!("[the session doesn't answer: waiting for it; ^\\ leaves]\r\n");
+            crate::said::say_text(format_args!(
+                "[the session doesn't answer: waiting for it; ^\\ leaves]\r\n"
+            ));
         }
         std::thread::sleep(RECONNECT_RETRY);
     }

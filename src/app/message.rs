@@ -165,9 +165,13 @@ pub enum Wake {
     /// pre-recv scan.
     AwayRecap,
     /// An agent's branch and worktree, for its row on the agent board, landed
-    /// on `runtime.board_places`. Payloadless, same shape as `AwayRecap`;
+    /// on `runtime.pickers.boards.places`. Payloadless, same shape as `AwayRecap`;
     /// `settle_agent_board` drains it before every wait.
     BoardPlaces,
+    /// The boards' thread read or wrote one, and said so on
+    /// `runtime.pickers.boards.files`. Payloadless, same shape as `BoardPlaces`;
+    /// `settle_boards` drains it before every wait.
+    BoardFiles,
     /// What a scope claim covers, or where a column's directory is, landed on
     /// `runtime.claim_looks`. Payloadless, same shape as `Image`;
     /// `apply_claim_looks` drains it in the pre-recv scan.
@@ -271,9 +275,9 @@ pub enum Wake {
     /// `pane_info` flight. Payloadless, same shape as `Makefile`;
     /// `apply_pane_info_reads` drains it in the pre-recv scan.
     PaneInfo,
-    /// A remote host's connect (`Effect::RemoteConnect`) landed on
-    /// the asking project's `remote_results`. Payloadless, as `Makefile`;
-    /// `apply_remote_outcomes` drains every project's in the pre-recv scan.
+    /// A remote host's connect or disconnect (`Effect::Remote`) landed on
+    /// the asking project's `remote_results` or on `runtime.pickers.hosts.ended`;
+    /// `apply_remote_outcomes` and `apply_remote_ends` drain them.
     Remote,
     /// An off-thread inventory op (`Effect::Inventory`) finished.
     Inventory,

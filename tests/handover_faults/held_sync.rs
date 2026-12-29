@@ -187,7 +187,7 @@ fn restored_whole(
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let pauses = fifos(&world, "sp", &[]);
     world.spyc_pausing = Some(point.to_string());
-    let (mut owner, name, file) = saved_since::running(&world, true);
+    let (mut owner, name, file) = saved_since::running(&world);
     every_tab_started(&world, &owner);
     let jars = world.jars();
     let programs: Vec<i32> = (jars.iter())

@@ -141,9 +141,8 @@ const CASES: &[Case] = &[
         },
     ),
     (
-        "a tab outside a jar",
+        "a tab",
         |app, dir| {
-            app.state.active_project_mut().config.pane.jars = false;
             assert!(!app.open_pane_tab_in("cat", dir), "a tab opens");
         },
         |_| {},
@@ -252,5 +251,22 @@ fn a_task_stays_a_task() {
         app.promote_task_to_pane(None);
         assert_eq!(app.runtime.background_tasks.tasks.len(), 0);
         assert!(app.runtime.project().pane_tabs.is_some());
+    });
+}
+
+/// It removes nothing, so what it was of is picked again.
+#[test]
+fn a_removal_that_gets_no_thread_leaves_its_picks() {
+    with_app(|app, dir| {
+        let file = dir.join("a.txt");
+        app.state.cur_mut().picks.insert(&file);
+        let side = app.state.focused_side();
+        app.state.will_remove(side, std::slice::from_ref(&file));
+        assert!(app.state.cur().picks.is_empty(), "premise");
+        let paths = vec![file.clone()];
+        with_no_threads(|| app.spawn_graveyard_op(GraveyardOp::Archive { paths }));
+        app.apply_graveyard_outcomes();
+        assert!(error(app).is_some_and(|said| said.contains(NONE)));
+        assert_eq!(app.state.cur().picks.sorted(), [file]);
     });
 }

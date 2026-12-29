@@ -19,6 +19,8 @@ fn tab_now(app: &mut App) -> (String, Option<u32>) {
 
 /// A tab saved once running: its id then.
 fn saved_tab_running(app: &mut App, dir: &Path) -> String {
+    // As one a spyc runs has, so each save goes to the one file.
+    app.state.session_id = Some(1);
     marked_tab(app, dir);
     assert!(app.autosave_now());
     assert_eq!(marked(dir), [], "a save that lists the tab left its mark");
@@ -46,7 +48,7 @@ fn follows(app: &mut App, dir: &Path, before: &[String], shown: &str) {
 }
 
 /// `^a R` with no `spyc-jar` to run, once it has failed.
-fn restart_fails(app: &mut App, dir: &Path) {
+pub(super) fn restart_fails(app: &mut App, dir: &Path) {
     let missing = dir.join("no-such-jar");
     let place = app.runtime.jar_place.as_mut().unwrap();
     let binary = std::mem::replace(&mut place.binary, missing);
@@ -60,8 +62,6 @@ fn restart_fails(app: &mut App, dir: &Path) {
         !tabs(app).active().starting()
     });
     app.runtime.jar_place.as_mut().unwrap().binary = binary;
-    // Not without a jar either, which it offers.
-    app.handle_key(key('n')).unwrap();
     assert_eq!(starts(dir).len(), 1, "premise: nothing started");
 }
 

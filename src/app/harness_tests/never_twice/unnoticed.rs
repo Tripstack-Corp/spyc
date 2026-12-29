@@ -98,14 +98,13 @@ fn a_restore_that_failed_with_its_jar_held_leaves_no_ended_program_to_go_by() {
 }
 
 /// A start refused beside a program told to end keeps that a kill went, for
-/// the tab's next save: without a jar, as a restore is refused.
+/// the tab's next save: here a restore's, of a tab that had no jar.
 #[test]
 fn a_refused_restore_without_a_jar_keeps_that_its_program_was_told_to_end() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        app.state.active_project_mut().config.pane.jars = false;
-        assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
+        app.open_tab_outside_a_jar(&hup_ignoring(dir.path()), dir.path());
         eventually("its program started", || !starts(dir.path()).is_empty());
         let first = starts(dir.path())[0];
         let _ends = Ends(vec![first]);
@@ -119,8 +118,9 @@ fn a_refused_restore_without_a_jar_keeps_that_its_program_was_told_to_end() {
 }
 
 /// The same of a tab whose jar has gone: left beside its program by the
-/// restore, and then refused by `^a R`, with jars and without.
-fn a_refused_restart_keeps_the_kill(jars: bool) {
+/// restore, and then refused by `^a R`.
+#[test]
+fn a_refused_restart_keeps_that_its_program_was_told_to_end() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -135,20 +135,9 @@ fn a_refused_restart_keeps_the_kill(jars: bool) {
             SavedProgramState::ToldToEnd,
             "left beside it: {shown}"
         );
-        app.state.active_project_mut().config.pane.jars = jars;
         let shown = restart_shows(&mut app, dir.path(), 1);
         assert_eq!(starts(dir.path()), vec![first], "premise: refused: {shown}");
         let state = saved_now(&mut app).program_state;
         assert_eq!(state, SavedProgramState::ToldToEnd, "once refused: {shown}");
     });
-}
-
-#[test]
-fn a_refused_restart_keeps_that_its_program_was_told_to_end() {
-    a_refused_restart_keeps_the_kill(true);
-}
-
-#[test]
-fn a_refused_restart_without_jars_keeps_that_its_program_was_told_to_end() {
-    a_refused_restart_keeps_the_kill(false);
 }

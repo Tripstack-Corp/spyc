@@ -161,10 +161,10 @@ impl App {
         }
         // A test holds a restore here, its claim still held (#1882).
         crate::pause::at("restore.saved");
-        if let Some(record) = record {
-            self.leave_the_rest_of(read, record, held);
+        let says_so = record.is_some_and(|record| self.leave_the_rest_of(read, record, held));
+        if !says_so {
+            claim.keep();
         }
-        drop(claim);
     }
 
     /// `record`, the file `read` was read from, saved again with each start
@@ -210,30 +210,62 @@ impl App {
     /// left in the record, its program would start a second time (#2481).
     /// Called only once this spyc's own session, which lists those tabs, is
     /// saved, so a crash between the two saves loses none.
-    fn leave_the_rest_of(&mut self, read: &Manifest, record: Record, held: &HashSet<PathBuf>) {
+    ///
+    /// Whether the record names none of them now. One that still does would
+    /// have the next restore start their programs again, so this one keeps its
+    /// claim, and the next is a copy while this spyc runs (#2743).
+    fn leave_the_rest_of(
+        &mut self,
+        read: &Manifest,
+        record: Record,
+        held: &HashSet<PathBuf>,
+    ) -> bool {
         let mut taken = self.jars_taken_of(read);
         taken.extend(held.iter().cloned());
+        let ids = self.ids_taken();
         let Record { named, on_disk } = record;
-        if taken.is_empty() && on_disk.is_none() {
-            return;
+        // The record may have a tab in the jar it had before, or in none, and
+        // by the id it had before.
+        let ours = |tab: &SavedTab| match &tab.jar_socket {
+            Some(jar) => taken.contains(jar),
+            None => ids.contains(&tab.pane_id),
+        };
+        let (mut jars, mut jarless) = (taken.clone(), HashSet::new());
+        for (tab, _) in (tabs(&named).zip(tabs(read))).filter(|(_, read)| ours(read)) {
+            match &tab.jar_socket {
+                Some(jar) => _ = jars.insert(jar.clone()),
+                None => _ = jarless.insert(tab.pane_id.clone()),
+            }
+        }
+        jarless.remove("");
+        if jars.is_empty() && jarless.is_empty() && on_disk.is_none() {
+            return true;
         }
         // One saved since, by a spyc that knows no claims, isn't this one's.
         let now = crate::state::sessions::saved(read.id);
         if !now.is_some_and(|now| same_save(&now, on_disk.as_ref().unwrap_or(&named))) {
-            return;
+            return false;
         }
-        // The record may have a tab in the jar it had before.
-        let before: Vec<PathBuf> = (tabs(&named).zip(tabs(read)))
-            .filter(|(_, read)| (read.jar_socket.as_ref()).is_some_and(|s| taken.contains(s)))
-            .filter_map(|(tab, _)| tab.jar_socket.clone())
-            .collect();
-        taken.extend(before);
-        if let Err(e) = crate::state::sessions::save_session(&named.without_jars(&taken)) {
+        // A test holds a restore here, its claim still held.
+        crate::pause::at("restore.cuts");
+        let written = crate::state::sessions::save_session(&named.without(&jars, &jarless));
+        if let Err(e) = &written {
             self.state.note_error(&format!(
                 "{} still lists the tabs restored here: {e:#}",
                 shown_name(read)
             ));
         }
+        written.is_ok()
+    }
+
+    /// The ids of the tabs this spyc has now, for those the record names with
+    /// no jar: a start that waited for `spyc-jar` as it was saved names none
+    /// (#2743).
+    fn ids_taken(&self) -> HashSet<String> {
+        (self.runtime.every_tab_set())
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .map(|entry| entry.info.id.clone())
+            .collect()
     }
 
     /// The jars `read` names of the tabs and tasks this spyc has now: a tab
@@ -539,11 +571,18 @@ fn claim_to_restore(read: &Manifest) -> Claiming {
 
 /// Whether `a` and `b`, two reads of one record, are of one save of it. A
 /// record says when it was saved in seconds, and a spyc can save twice in
-/// one, so their tabs and tasks, what a restore brings back, are compared too.
+/// one, so what a restore brings back or writes again is compared too: the
+/// projects' directories and tabs, the tasks and the closed projects (#2744).
+/// Not an open project's id, made up at each read of a record of spyc 1's.
 fn same_save(a: &Manifest, b: &Manifest) -> bool {
     let held = |m: &Manifest| {
-        let tabs: Vec<_> = m.projects.iter().map(|p| &p.tabs).collect();
-        serde_json::to_value((tabs, &m.tasks)).ok()
+        let open = |p: &SavedProject| {
+            let dirs = [p.home.clone(), Some(p.start_dir.clone())];
+            (dirs, serde_json::to_value(&p.tabs).ok())
+        };
+        let open: Vec<_> = m.projects.iter().map(open).collect();
+        let rest = serde_json::to_value((&m.tasks, &m.closed_projects)).ok();
+        (open, rest)
     };
     claim::generation(a) == claim::generation(b) && held(a) == held(b)
 }
@@ -592,6 +631,68 @@ mod tests {
             let since = ["taken", "left", "new"];
             assert_eq!(kept_after(&session(&since)), since);
         });
+    }
+
+    /// #2744: a spyc saves twice in one second, its closed project another one
+    /// the second time, and crashes. A restore that read the first save doesn't
+    /// take the second for it, or it would write the project it read over the
+    /// one closed since, and that one's program would be named nowhere.
+    #[test]
+    fn a_record_whose_closed_project_changed_since_it_was_read_isnt_the_one_read() {
+        let dir = tempfile::tempdir().expect("a directory for the state");
+        let session = |closed: &str| {
+            let tab = serde_json::json!({
+                "command": "sh", "label": closed, "cwd": "/", "pane_id": closed,
+                "jar_socket": dir.path().join(closed), "program_state": "running",
+            });
+            let tab: SavedTab = serde_json::from_value(tab).expect("fixture");
+            let mut other = Manifest::one_project(2, 1, "SAGE", dir.path(), vec![tab]);
+            let mut session = Manifest::one_project(1, 1, "SAGE", dir.path(), Vec::new());
+            (session.closed_projects).push(crate::state::sessions::ClosedProject {
+                closed_secs: 1,
+                project: other.projects.remove(0),
+            });
+            session
+        };
+        crate::state::with_state_root(&dir.path().join("state"), || {
+            let save = |closed: &str| {
+                crate::state::sessions::save_session(&session(closed)).expect("save the session");
+                crate::state::sessions::load_manifests().remove(0)
+            };
+            let read = save("first");
+            save("second");
+            let closed_since = match claim_to_restore(&read) {
+                Claiming::Won(mut held) => {
+                    let record = *held.record.take().expect("the file");
+                    App::test_app(dir.path().to_path_buf()).names_what_runs(record, &read);
+                    None
+                }
+                Claiming::SavedSince(now) => Some(*now),
+                Claiming::Lost(why) | Claiming::Failed(why) => panic!("premise: {why}"),
+            };
+            let names = |m: &Manifest| tabs(m).map(|t| t.label.clone()).collect::<Vec<_>>();
+            let left = crate::state::sessions::saved(1).expect("the record");
+            assert_eq!(names(&left), ["second"], "one was written over the other");
+            assert_eq!(
+                closed_since.as_ref().map(names),
+                Some(vec!["second".into()])
+            );
+        });
+    }
+
+    /// The same record read twice is one save of it, whatever its version: one
+    /// of spyc 1's has its project's id made up at each read.
+    #[test]
+    fn two_reads_of_a_record_with_a_made_up_project_id_are_of_one_save() {
+        let read = || {
+            crate::state::sessions::parse_manifest(serde_json::json!({
+                "id": 7, "epoch_secs": 100, "saved_at": "then", "cwd": "/w", "tabs": [],
+                "active_tab": 0, "pane_height_pct": 45, "pane_focused": true,
+            }))
+            .expect("a session")
+        };
+        assert_ne!(read().projects[0].id, read().projects[0].id, "premise");
+        assert!(same_save(&read(), &read()));
     }
 
     /// SPYC-TRAP `marks-into-the-record-first`: a restore of part of a session

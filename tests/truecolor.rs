@@ -12,6 +12,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -123,6 +124,8 @@ struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Set once the terminal has met the end of what is written to it.
+    all_read: Arc<AtomicBool>,
 }
 
 impl Spyc {
@@ -170,9 +173,11 @@ impl Spyc {
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let all_read = Arc::new(AtomicBool::new(false));
         let mut reader = pair.master.try_clone_reader().unwrap();
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let all_read = Arc::clone(&all_read);
             std::thread::spawn(move || {
                 let _master = pair.master;
                 let mut buf = [0u8; 8192];
@@ -197,9 +202,15 @@ impl Spyc {
                         let _ = keys.write_all(&answer).and_then(|()| keys.flush());
                     }
                 }
+                all_read.store(true, Ordering::SeqCst);
             });
         }
-        Self { child, seen, keys }
+        Self {
+            child,
+            seen,
+            keys,
+            all_read,
+        }
     }
 
     fn type_keys(&self, keys: &[u8]) {
@@ -419,6 +430,12 @@ fn a_session_handed_over_by_ctrl_d_keeps_the_truecolor_its_terminal_answered() {
         "the first spyc to hand its session over and end",
         Duration::from_millis(50),
         || first.exited(),
+    );
+    // Its last words may still be on their way here once it has exited.
+    patience::until(
+        "the terminal to have read all that the first spyc wrote",
+        Duration::from_millis(50),
+        || first.all_read.load(Ordering::SeqCst),
     );
     assert!(
         first.text().contains("spyc attach"),

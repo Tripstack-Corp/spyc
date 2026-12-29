@@ -18,10 +18,7 @@ fn deaf(world: &World) -> String {
 fn two_starting_tabs(world: &World, exe: &Path) -> Spyc {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let home = world.home("ha", 0);
-    let config = format!(
-        "[pane]\njars = true\ntabs = {:?}\n",
-        [deaf(world), deaf(world)]
-    );
+    let config = format!("[pane]\ntabs = {:?}\n", [deaf(world), deaf(world)]);
     std::fs::write(home.join(".spycrc.toml"), config).unwrap();
     let a = Spyc::start(world, exe, (&home, &world.project("alpha")), &[], None);
     a.wait_drawn("alpha-files.txt");

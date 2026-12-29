@@ -111,6 +111,7 @@ impl App {
         let answer: Answer = match kind {
             PromptKind::RemoveConfirm => Self::handle_remove_confirm_key,
             PromptKind::GraveyardPurgeAllConfirm(_) => Self::handle_graveyard_purge_all_confirm,
+            PromptKind::BoardClearConfirm(_) => Self::handle_board_clear_confirm_key,
             PromptKind::HookConsent { .. } => Self::handle_hook_consent_key,
             PromptKind::SkillUpdate { .. } => Self::handle_skill_update_key,
             PromptKind::ProjectTabsConsent { .. } => Self::handle_project_tabs_consent_key,
@@ -122,9 +123,9 @@ impl App {
             PromptKind::ArchiveWriteConfirm { .. } => Self::handle_archive_write_confirm_key,
             PromptKind::ArchiveMountConfirm { .. } => Self::handle_archive_mount_confirm_key,
             PromptKind::LuaRunaway => Self::handle_lua_runaway_confirm_key,
-            PromptKind::JarlessFallback => Self::handle_jarless_fallback_key,
             PromptKind::OlderUpgrade => Self::handle_older_upgrade_key,
             PromptKind::TakeSession => Self::handle_take_session_key,
+            PromptKind::DisconnectHost(_) => Self::handle_disconnect_host_key,
             PromptKind::StartHeld { .. } => Self::handle_start_held_key,
             PromptKind::OrphanJars => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard { .. } => Self::handle_orphan_jars_discard_key,
@@ -177,8 +178,8 @@ impl App {
             return Vec::new();
         }
         // They are gone from the user's intent; the listing still shows the files
-        // until the worker unlinks them and the refresh lands.
-        self.state.unpick(side, &paths);
+        // until the worker unlinks them and the refresh lands. What stays is picked again.
+        self.state.will_remove(side, &paths);
         // Optimistically ghost the removed rows so they don't momentarily
         // vanish before the off-thread `git status` re-adds a tracked file as a
         // struck-through ghost (the post-`R` list "bounce"). Only with a git

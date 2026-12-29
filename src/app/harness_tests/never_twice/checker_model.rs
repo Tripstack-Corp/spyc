@@ -482,7 +482,6 @@ fn play(mut order: Order, late: bool) -> Result<Vec<Step>, String> {
     let mut result = Ok(Vec::new());
     with_three(|t| {
         let dir = short_dir();
-        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
         let tool = dir.path().join("tool");
         let body = crate::test_programs::notes_its_starts_and_lines();
         crate::fork_lock::write_program(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
