@@ -16,6 +16,32 @@ use super::reach::Opened;
 use super::status::{StatusEntry, status_and_unlisted};
 use crate::ui::list_view::GitChange;
 
+/// Refuse the worktree at `path` for any change in it, and for what can't be
+/// looked at, a repository that can't be opened included: the user can still
+/// delete the folder as any other, which keeps it in the graveyard.
+pub fn refuse_unless_clean(path: &Path) -> std::io::Result<()> {
+    let unsure = |e: anyhow::Error, way_on: &str| {
+        std::io::Error::other(format!(
+            "can't tell whether the worktree is clean{way_on}: {e:#}"
+        ))
+    };
+    let repo = Opened::own(path)
+        .map_err(|e| unsure(e, " (`R` on its folder moves it to the graveyard)"))?;
+    let changed = changes(&repo).map_err(|e| unsure(e, ""))?;
+    // Named, as `git status` may not list it.
+    if let Some(first) = changed.iter().map(|entry| &entry.rela_path).min() {
+        let more = match changed.len() - 1 {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        return Err(std::io::Error::other(format!(
+            "worktree contains modified or untracked files: {first}{more}. Commit them, or delete \
+             what you don't want"
+        )));
+    }
+    only_here::refuse(&repo).map_err(|e| std::io::Error::other(format!("{e:#}")))
+}
+
 /// All that changed in the working tree of `repo`, a submodule with anything of
 /// its own in it included, or what of it can't be looked at.
 pub fn changes(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {

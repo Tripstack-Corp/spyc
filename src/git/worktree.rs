@@ -695,36 +695,10 @@ fn remove_inner_with(
     // matching `git worktree remove` — unless the caller forces (safe-remove,
     // which archived the dirt first).
     if !force_dirty {
-        refuse_unless_clean(path)?;
+        super::removal_look::refuse_unless_clean(path)?;
     }
 
     tear_down(path, &admin_dir, delete, retry_ms)
-}
-
-/// Refuse the worktree at `path` for any change in it, and for what can't be
-/// looked at, a repository that can't be opened included: the user can still
-/// delete the folder as any other, which keeps it in the graveyard.
-fn refuse_unless_clean(path: &Path) -> std::io::Result<()> {
-    let unsure = |e: anyhow::Error, way_on: &str| {
-        std::io::Error::other(format!(
-            "can't tell whether the worktree is clean{way_on}: {e:#}"
-        ))
-    };
-    let repo = crate::git::reach::Opened::own(path)
-        .map_err(|e| unsure(e, " (`R` on its folder moves it to the graveyard)"))?;
-    let changed = crate::git::removal_look::changes(&repo).map_err(|e| unsure(e, ""))?;
-    // Named, as `git status` may not list it.
-    if let Some(first) = changed.iter().map(|entry| &entry.rela_path).min() {
-        let more = match changed.len() - 1 {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        return Err(std::io::Error::other(format!(
-            "worktree contains modified or untracked files: {first}{more}. Commit them, or delete \
-             what you don't want"
-        )));
-    }
-    crate::git::only_here::refuse(&repo).map_err(|e| std::io::Error::other(format!("{e:#}")))
 }
 
 /// Refuse `path` where its `.git` file names a part of the repository that
