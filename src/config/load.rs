@@ -87,6 +87,26 @@ impl ConfigPlaces {
         Config::load_for_project_of(self.home.as_deref(), start_dir, anchor, &files)
     }
 
+    /// The files the project started at `start_dir` is read from, its own and the
+    /// user's `~/.spycrc.toml`, whether they exist or not, and every file of the
+    /// user's for a project.
+    pub fn files_for(
+        &self,
+        start_dir: &Path,
+        anchor: &Path,
+    ) -> (Vec<PathBuf>, Vec<super::project_file::Entry>) {
+        let files = (self.projects.as_deref()).map_or_default(super::project_file::scan_dir);
+        let label = super::project_file::find(&files, anchor).0.map(|f| f.label);
+        let label = label.unwrap_or_else(|| crate::state::sessions::label_of(anchor));
+        let named = self
+            .projects
+            .iter()
+            .map(|d| d.join(format!("{label}.toml")));
+        let rc = |dir: &Path| dir.join(".spycrc.toml");
+        let own = std::iter::once(rc(start_dir)).chain(named);
+        (own.chain(self.home.as_deref().map(rc)).collect(), files)
+    }
+
     /// [`Config::stand_in`], with the project files listed first.
     pub fn stand_in(&self, anchor: &Path) -> Config {
         let scan = super::project_file::scan_dir;
