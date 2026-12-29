@@ -193,10 +193,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ssh = super::super::Ssh {
             program: "/nowhere/ssh".into(),
-            args: Vec::new(),
-            env: Vec::new(),
-            control_dir: dir.path().join("ctl"),
-            alive: super::super::Alive::default(),
+            ..super::super::Ssh::system(dir.path().join("ctl"))
         };
         let master = || hosts.master(&ssh, "a", "a.example").map(|_| ());
         hosts.cut_off("a");
@@ -223,10 +220,7 @@ mod tests {
         crate::fork_lock::write_program(&program, script).unwrap();
         super::super::Ssh {
             program,
-            args: Vec::new(),
-            env: Vec::new(),
-            control_dir: dir.join("ctl"),
-            alive: super::super::Alive::default(),
+            ..super::super::Ssh::system(dir.join("ctl"))
         }
     }
 
