@@ -1214,3 +1214,101 @@ fn a_line_cut_side_by_side_says_so_in_its_place() {
         assert_eq!(text(unified.last().unwrap()), format!("+{new}"));
     }
 }
+
+/// The spans `ranges` laid over `spans` one at a time gives, each splitting
+/// what the one before it left.
+fn laid_one_by_one(
+    mut spans: Vec<ratatui::text::Span<'static>>,
+    ranges: &[std::ops::Range<usize>],
+    bg: ratatui::style::Color,
+) -> Vec<ratatui::text::Span<'static>> {
+    use ratatui::text::Span;
+    for range in ranges.iter().filter(|r| !r.is_empty()) {
+        let mut pos = 0;
+        let mut out = Vec::new();
+        for Span { content, style } in spans {
+            let (start, end) = (pos, pos + content.len());
+            pos = end;
+            let (lo, hi) = (range.start.max(start), range.end.min(end));
+            if lo >= hi {
+                out.push(Span::styled(content, style));
+                continue;
+            }
+            let cuts = [(start, lo, style), (lo, hi, style.bg(bg)), (hi, end, style)];
+            for (from, to, style) in cuts.into_iter().filter(|(from, to, _)| from < to) {
+                out.push(Span::styled(
+                    content[from - start..to - start].to_string(),
+                    style,
+                ));
+            }
+        }
+        spans = out;
+    }
+    spans
+}
+
+/// The one pass gives the very spans the ranges give laid one at a time, over
+/// spans of any length (none among them) and characters of any width.
+#[test]
+fn ranges_laid_in_one_pass_are_as_laid_one_by_one() {
+    use ratatui::style::{Color, Style};
+    use ratatui::text::Span;
+    let mut seed = 11_u64;
+    let mut next = |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((seed >> 33) % below as u64) as usize
+    };
+    let chars = ['a', ' ', 'é', '日', '\u{301}', '👩', '\u{200d}', '\t'];
+    let (mut split, mut across, mut empty) = (0, 0, 0);
+    for turn in 0..800 {
+        let mut text = String::new();
+        let mut spans = Vec::new();
+        for i in 0..next(9) {
+            let content: String = (0..next(6)).map(|_| chars[next(chars.len())]).collect();
+            empty += usize::from(content.is_empty());
+            text.push_str(&content);
+            let style = Style::default().fg(Color::Indexed(i as u8));
+            spans.push(Span::styled(content, style));
+        }
+        // Cuts at characters, in order; every two that follow make a range.
+        let places = text.char_indices().map(|(i, _)| i).chain([text.len()]);
+        let cuts: Vec<usize> = places.filter(|_| next(3) == 0).collect();
+        let step = 1 + next(2);
+        let ranges: Vec<_> = cuts
+            .windows(2)
+            .step_by(step)
+            .map(|w| w[0]..w[1])
+            .chain((next(4) == 0).then_some(text.len()..text.len()))
+            .collect();
+        let want = laid_one_by_one(spans.clone(), &ranges, Color::Red);
+        split += usize::from(want.len() > spans.len());
+        across += usize::from(want.iter().filter(|s| s.style.bg.is_some()).count() > ranges.len());
+        let got = super::styled_content(spans, None, Some((&ranges, Color::Red)));
+        assert_eq!(got, want, "turn {turn}: {ranges:?} over {text:?}");
+    }
+    assert!(
+        split > 200 && across > 50 && empty > 200,
+        "premise: {split} split, {across} over an edge, {empty} empty spans"
+    );
+}
+
+/// Each span and each range is looked at once, so a line of many of both costs
+/// their number and not one times the other.
+#[test]
+fn overlay_ranges_looks_at_each_span_and_range_once() {
+    use ratatui::style::{Color, Style};
+    use ratatui::text::Span;
+    let spans: Vec<Span<'static>> = (0..100)
+        .map(|_| Span::styled("a o ".to_string(), Style::default()))
+        .collect();
+    let ranges: Vec<std::ops::Range<usize>> = (0..100).map(|i| (i * 4 + 2)..(i * 4 + 3)).collect();
+    super::OVERLAY_VISITS.with(|n| n.set(0));
+    let out = super::styled_content(spans, None, Some((&ranges, Color::Red)));
+    let visits = super::OVERLAY_VISITS.with(std::cell::Cell::get);
+    assert_eq!(
+        out.iter().map(|s| s.content.len()).sum::<usize>(),
+        400,
+        "byte length preserved"
+    );
+    assert_eq!(visits, 200, "looks at 100 spans and 100 ranges");
+}
