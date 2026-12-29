@@ -88,6 +88,9 @@ pub struct Asking {
     /// The process group in front as the output that asks was read, if known.
     pub group: Option<u32>,
     pub times: u32,
+    /// The first of them was in the first output read with that group in front:
+    /// what was in front before may have printed it.
+    pub at_once: bool,
 }
 
 /// The most askings kept for a pane that never looks at them.
@@ -96,8 +99,12 @@ const ASKINGS: usize = 16;
 /// The marks asked for since the pane last looked.
 #[derive(Debug, Default)]
 struct Asked {
-    /// The group in front of what is parsed now.
+    /// The group in front of what is parsed now, or the last one known.
     front: Option<u32>,
+    /// It wasn't said for the output parsed last.
+    unsaid: bool,
+    /// It was in front of none of the output just before this.
+    came: bool,
     /// Askings in the output being parsed, for the publish at its end.
     noted: u32,
     askings: Vec<Asking>,
@@ -132,9 +139,12 @@ impl SharedModes {
         (std::mem::take(&mut asked.askings), on)
     }
 
-    /// `group` was in front as the output parsed next was read.
+    /// `group`, if known, was in front as the output parsed next was read.
     pub fn read_with_in_front(&self, group: Option<u32>) {
-        self.asked().front = group;
+        let mut asked = self.asked();
+        asked.came = group.is_some() && asked.front != group && !asked.unsaid;
+        asked.unsaid = group.is_none();
+        asked.front = group.or(asked.front);
     }
 
     /// The output being parsed asks for pastes to be marked, as the modes at
@@ -149,14 +159,18 @@ impl SharedModes {
         let turned_on = modes.bracketed_paste && !self.get().bracketed_paste;
         let times = std::mem::take(&mut asked.noted).max(u32::from(turned_on));
         if times > 0 {
-            let group = asked.front;
+            let (group, at_once) = (asked.front, asked.came);
             match asked.askings.last_mut() {
                 Some(last) if last.group == group => last.times += times,
                 _ => {
                     if asked.askings.len() == ASKINGS {
                         asked.askings.remove(0);
                     }
-                    asked.askings.push(Asking { group, times });
+                    asked.askings.push(Asking {
+                        group,
+                        times,
+                        at_once,
+                    });
                 }
             }
         }
@@ -244,10 +258,35 @@ mod tests {
         let asking = |group, times| Asking {
             group: Some(group),
             times,
+            at_once: true,
         };
         let told = vec![asking(1, 4), asking(2, 1)];
         assert_eq!(shared.take_askings(), (told, true));
         assert_eq!(shared.take_askings(), (vec![], true));
+    }
+
+    /// Only an asking in the first output read with its group in front came at
+    /// once: output that asks for nothing counts, and so does output that came
+    /// with nobody said to be in front, which may have been that group's.
+    #[test]
+    fn an_asking_after_other_output_of_its_group_didnt_come_at_once() {
+        for (before, at_once) in [
+            (vec![], true),
+            (vec![Some(1)], true),
+            (vec![Some(1), Some(2)], false),
+            (vec![Some(1), None], false),
+            (vec![Some(2), None], false),
+        ] {
+            let shared = SharedModes::default();
+            for group in &before {
+                shared.read_with_in_front(*group);
+                publish(&shared, false);
+            }
+            shared.read_with_in_front(Some(2));
+            publish(&shared, true);
+            let (askings, _) = shared.take_askings();
+            assert_eq!(askings[0].at_once, at_once, "after {before:?}");
+        }
     }
 
     /// Askings nobody looks at don't pile up; the latest stay.

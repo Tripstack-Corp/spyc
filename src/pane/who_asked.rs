@@ -19,6 +19,9 @@
 //! shell reads its next command that way before it runs anything. Output can be
 //! read late, with the next program of the line in front already: that one is
 //! let in the same way, in such a tab alone. macOS's bash ran a paste that way.
+//! It may even have been seen in front before that output came. A shell that
+//! asks at each prompt has asked before it runs anything, so while that asking
+//! isn't read yet, the first to come is its own, unless what it ran has printed.
 //!
 //! A shell that asks does so once for each line it reads. So the lines typed
 //! at the tab's own shell with its marks off are counted: until it has asked
@@ -49,6 +52,11 @@ struct Seen {
     asks: u32,
     /// The lines typed at it with its marks off.
     lines: u32,
+    /// How many groups it ran that weren't seen before.
+    ran: u32,
+    /// It may have printed before what is read next: another has been in front
+    /// since, or the pane before this one saw it.
+    is_back: bool,
 }
 
 impl Seen {
@@ -58,6 +66,8 @@ impl Seen {
             let_in,
             asks: 0,
             lines: 0,
+            ran: 0,
+            is_back: false,
         }
     }
 
@@ -108,7 +118,9 @@ impl WhoAsked {
             let Some(group) = asking.group.or(front).or(last) else {
                 continue;
             };
-            came_asking = self.comes_to(group, &runs).then_some(group);
+            let came =
+                self.comes_to(group, &runs) || (asking.at_once && self.the_shells_asking_is_due());
+            came_asking = came.then_some(group);
             if let Some(seen) = self.pile.last_mut() {
                 seen.asks = seen.asks.saturating_add(asking.times);
             }
@@ -130,15 +142,26 @@ impl WhoAsked {
         }
     }
 
+    /// Whether the tab's own program ran what is in front, and an asking of its
+    /// own from before that is still to be read, if it asks at each prompt.
+    fn the_shells_asking_is_due(&self) -> bool {
+        matches!(&self.pile[..], [own, seen]
+            if own.asks < own.ran && seen.asks == 0 && !seen.is_back)
+    }
+
     /// `group` is in front. Whether it wasn't seen before.
     fn comes_to(&mut self, group: u32, runs: &impl Fn(u32) -> bool) -> bool {
         if let Some(at) = self.pile.iter().position(|seen| seen.group == group) {
+            self.pile[at].is_back |= at + 1 < self.pile.len();
             self.pile.truncate(at + 1);
             return false;
         }
         self.drop_gone(runs);
         let asked = |below: &Seen| self.asks_always && below.asked_for_each_line();
         let let_in = (self.pile.last()).is_some_and(|below| below.let_in || asked(below));
+        if let Some(below) = self.pile.last_mut() {
+            below.ran = below.ran.saturating_add(1);
+        }
         if self.pile.len() == DEEPEST {
             self.pile.remove(1);
         }
@@ -240,8 +263,9 @@ impl WhoAsked {
     }
 
     /// Take over what the pane before this one knew of the same program.
-    pub(super) fn take_over(&mut self, earlier: Self) {
-        if !earlier.pile.is_empty() {
+    pub(super) fn take_over(&mut self, mut earlier: Self) {
+        if let Some(front) = earlier.pile.last_mut() {
+            front.is_back = true;
             *self = Self {
                 a_shell: self.a_shell,
                 asks_always: self.asks_always,
@@ -260,6 +284,7 @@ mod tests {
         let asking = Asking {
             group: None,
             times: 1,
+            at_once: false,
         };
         let askings = if asked { &[asking][..] } else { &[] };
         who.look((Some(1), front), (askings, on), |_| true);
@@ -382,6 +407,7 @@ mod tests {
         let asking = Asking {
             group: Some(2),
             times: 1,
+            at_once: false,
         };
         let mut who = WhoAsked::default();
         who.look((Some(1), Some(2)), (&[asking], false), |g| g == 1);
@@ -397,6 +423,7 @@ mod tests {
         let asking = Asking {
             group: Some(2),
             times: 1,
+            at_once: false,
         };
         who.look((Some(1), Some(3)), (&[asking], false), |g| g != 2);
         assert!(!who.lets_in(), "what the shell ran after it");
