@@ -320,6 +320,66 @@ fn listing_a_folder_leaves_the_hosts_own_folders_as_they_are() {
     });
 }
 
+/// A click on the host's name in the top line goes to the host's `/`, and at
+/// its `/`, which nothing is above, nowhere.
+#[test]
+fn a_click_on_the_hosts_name_goes_no_higher_than_its_top() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    with_column("fk-mouse", |on| {
+        let _one = crate::mouse_test_lock();
+        crate::set_mouse_capture_for_test(true);
+        let _off = std::mem::DropGuard::new((), |()| crate::set_mouse_capture_for_test(false));
+        on.app.view.term_size = (200, 30);
+        let top = format!("{}:/", on.scene.name);
+        on.far();
+        for from in [on.named("srv"), top.clone()] {
+            assert_eq!(on.title(), from);
+            on.app.state.flash = None;
+            let buf = super::super::projects_attention::draw(&mut on.app, 200);
+            let cells: Vec<&str> = (0..200).map(|x| buf[(x, 0)].symbol()).collect();
+            let at = (0..200)
+                .find(|&x| cells[x..].concat().starts_with("fk-mouse:"))
+                .expect("the host's name in the top line");
+            let press = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: u16::try_from(at).unwrap(),
+                row: 0,
+                modifiers: KeyModifiers::empty(),
+            };
+            let effects = on.app.handle_mouse(press);
+            on.run(effects);
+            on.app.land_open_folders();
+            assert_eq!((on.title(), on.said()), (top.clone(), String::new()));
+        }
+    });
+}
+
+/// A host that is away, and one that would ask for a password, each say so;
+/// the column stays, and nothing is asked in the background.
+#[test]
+fn a_host_that_refuses_or_would_ask_leaves_the_column_where_it_is() {
+    with_column("fk-refuses", |on| {
+        let to = format!(":cd fk-refuses:{}\n", on.srv.display());
+        on.scene.unreachable();
+        on.go(&to);
+        let said = on.said();
+        assert!(said.contains("fk-refuses: can't connect"), "{said}");
+        assert_eq!(on.app.state.cur().listing.dir, on.here);
+
+        let keys = on.scene.ssh.remote_dir().with_file_name("authorized_keys");
+        let was = std::fs::read(&keys).unwrap();
+        std::fs::write(&keys, "").unwrap();
+        on.scene.note_way(None, &[]);
+        on.go(&to);
+        let said = on.said();
+        assert!(said.contains("Log in once with `ssh"), "{said}");
+        assert_eq!(on.app.state.cur().listing.dir, on.here);
+
+        std::fs::write(&keys, was).unwrap();
+        on.far();
+    });
+}
+
 /// `W d` counts a column that is on a host as in the last folder here, which
 /// its process, its save and its way back go by.
 #[test]
