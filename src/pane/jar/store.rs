@@ -55,6 +55,17 @@ pub struct Build<'a> {
     pub built: &'a str,
 }
 
+impl Binary {
+    /// Whether to look again when another jar is asked for: there was none,
+    /// or what there was is gone.
+    fn worth_another_look(&self) -> bool {
+        match self {
+            Self::Entry(at) | Self::Beside(at, _) => !at.is_file(),
+            Self::None(_) => true,
+        }
+    }
+}
+
 impl Build<'_> {
     /// Whether `build-info` said this build: its commit, then its time.
     fn said_by(&self, (commit, built): &(String, String)) -> bool {
@@ -72,8 +83,9 @@ pub const OURS: Build<'static> = Build {
 /// a sweep leaves an entry whose `held` it can't lock alone.
 pub const HELD_FILE: &str = "held";
 
-/// The entry this spyc holds, kept open for its life.
-static HOLDING: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
+/// The entry this spyc holds, kept open for its life, or until another takes
+/// its place.
+static HOLDING: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
 /// Hold the entry directory `dir` for this spyc's life: a shared lock on its
 /// [`HELD_FILE`], released only when the process ends. `None` when the file
@@ -447,10 +459,11 @@ static SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 /// spyc is quitting: the worker waits for no binary ([`give_up`]).
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
-/// Start the store's worker: copy, check, then sweep. Once a session, but one
-/// that found no usable `spyc-jar` is started again by the next to ask, who may
-/// have mended that. With no thread to be had it is an error, and the next to
-/// ask starts it.
+/// Start the store's worker: copy, check, then sweep. Once a session, but the
+/// next to ask starts it again when it found no usable `spyc-jar`, which may
+/// have been mended, or when the one it found is gone. With no thread to be had
+/// it is an error, what the last worker found stands and the next to ask starts
+/// it.
 pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) -> anyhow::Result<()> {
     start_unless(&STARTED, root, source, sockets)
 }
@@ -464,20 +477,17 @@ pub(super) fn start_unless(
     sockets: PathBuf,
 ) -> anyhow::Result<()> {
     let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
-    if *started {
-        let mut ready = READY.lock().unwrap_or_else(PoisonError::into_inner);
-        let found_none = !given_up() && matches!(*ready, Some(Binary::None(_)));
-        if found_none {
-            *ready = None;
-        }
-        drop(ready);
-        if !found_none {
-            return Ok(());
-        }
-        *started = false;
+    let last = ready();
+    if *started && (given_up() || !last.as_ref().is_some_and(Binary::worth_another_look)) {
+        return Ok(());
     }
-    let since = Instant::now();
-    crate::threads::refusable(std::thread::Builder::new())
+    let set = |found: Option<Binary>, since: Option<Instant>| {
+        *SINCE.lock().unwrap_or_else(PoisonError::into_inner) = since;
+        *READY.lock().unwrap_or_else(PoisonError::into_inner) = found;
+    };
+    // Before the worker starts: it may be done before `spawn` returns.
+    set(None, Some(Instant::now()));
+    let spawned = crate::threads::refusable(std::thread::Builder::new())
         .spawn(move || {
             let wanted = || !GIVEN_UP.load(Ordering::Relaxed);
             let binary = install_while(&root, &source, OURS, &wanted);
@@ -495,16 +505,23 @@ pub(super) fn start_unless(
                 _ => PathBuf::new(),
             };
             if let Some(dir) = ours.parent().filter(|d| !d.as_os_str().is_empty()) {
-                let _ = HOLDING.set(hold(dir));
+                *HOLDING.lock().unwrap_or_else(PoisonError::into_inner) = hold(dir);
             }
             *READY.lock().unwrap_or_else(PoisonError::into_inner) = Some(binary);
             READY_CV.notify_all();
             let removed = sweep(&root, &sockets, &ours, UNTOUCHED);
             crate::spyc_debug!("jar store sweep: {} entries removed", removed.len());
         })
-        .context("no thread could be started to ready spyc-jar")?;
-    *SINCE.lock().unwrap_or_else(PoisonError::into_inner) = Some(since);
-    *started = true;
+        .context("no thread could be started to ready spyc-jar");
+    match spawned {
+        Ok(_) => *started = true,
+        Err(e) => {
+            // Another tab may wait on it: what was found last stands.
+            set(last, None);
+            READY_CV.notify_all();
+            return Err(e);
+        }
+    }
     drop(started);
     Ok(())
 }
