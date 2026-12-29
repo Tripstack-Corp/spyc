@@ -32,7 +32,8 @@ pub(super) struct FileRemote {
 }
 
 /// One entry of `[remote.hosts]`: an ssh alias, or a table with the alias (the
-/// host's name when it gives none) and the path map.
+/// host's name when it gives none), the path map and whether the connection is
+/// compressed.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum FileHost {
@@ -41,6 +42,7 @@ enum FileHost {
         alias: Option<String>,
         #[serde(default)]
         map: BTreeMap<String, String>,
+        compression: Option<bool>,
     },
 }
 
@@ -71,9 +73,13 @@ impl RemoteConfig {
             return;
         }
         for (name, host) in file.hosts {
-            let (alias, map) = match host {
-                FileHost::Alias(alias) => (alias, BTreeMap::new()),
-                FileHost::Table { alias, map } => (alias.unwrap_or_else(|| name.clone()), map),
+            let (alias, map, compression) = match host {
+                FileHost::Alias(alias) => (alias, BTreeMap::new(), None),
+                FileHost::Table {
+                    alias,
+                    map,
+                    compression,
+                } => (alias.unwrap_or_else(|| name.clone()), map, compression),
             };
             match usable(&name, &alias) {
                 Ok(()) => {
@@ -83,6 +89,11 @@ impl RemoteConfig {
                     }));
                     // The file that names a host last says all of it.
                     self.maps.insert(name.clone(), map);
+                    if compression == Some(false) {
+                        self.uncompressed.insert(name.clone());
+                    } else {
+                        self.uncompressed.remove(&name);
+                    }
                     self.hosts.insert(name, alias);
                 }
                 Err(why) => warnings.push(format!(

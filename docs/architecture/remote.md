@@ -131,6 +131,9 @@ the user's configuration may not decide, spyc's own options do:
   8.7 refuses to run with an option it doesn't know, so each connect first asks
   `ssh` itself, with those options and `-V`, and leaves them out where they are
   unknown: such an `ssh` can't be told either by its configuration.
+- **Compressed.** The master alone takes `Compression=yes`, as all else goes through its
+  connection, unless the host has `compression = false`; an `ssh` built without zlib is
+  asked and spared it the same way (`remote::may_know`, #2833).
 
 All of it blocks, so it runs on a worker (`app::remote_host`, the `Effect` →
 worker → landing → `Wake` template). The masters sit in a registry the loop and

@@ -524,11 +524,13 @@
 #
 # As a table, a host also has a `map`: which directory there is which one
 # here. An agent there may read everything in those directories here, and
-# nothing else of this machine's.
+# nothing else of this machine's. The connection is compressed; with
+# `compression = false`, spyc leaves that to your ssh configuration.
 #
 # [remote.hosts.gpu]
 # alias = "gpubox"
 # map = { "/home/me/src/app" = "~/src/app" }
+# compression = false
 
 # ── prompts ───────────────────────────────────────────────────────────
 # Prompt templates: a message typed into the active pane tab by

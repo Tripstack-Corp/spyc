@@ -116,6 +116,7 @@ impl Ssh {
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
             .args(knows.foreground)
+            .args(knows.compression)
             .args(["-o", "ClearAllForwardings=yes", "-o", "GatewayPorts=no"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")
@@ -809,6 +810,15 @@ impl Hosts {
         self.hurry(name);
     }
 
+    /// Whether the next connection to host `name` asks for compression, where a
+    /// way there by `alias` is noted. One that stands stays as it was made.
+    pub fn set_compression(&self, name: &str, alias: &str, on: bool) {
+        let mut ways = self.ways.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(way) = ways.get_mut(name).filter(|way| way.alias == alias) {
+            way.ssh.compression = on;
+        }
+    }
+
     /// Whether the way noted for host `name` asks for compression.
     #[cfg(test)]
     pub fn way_compresses(&self, name: &str) -> Option<bool> {
@@ -1109,10 +1119,7 @@ mod tests {
                 .expect("a link with a socket")
         };
         for (what, command) in [
-            (
-                "the master",
-                ssh.master_command("buildbox", &control, ALL),
-            ),
+            ("the master", ssh.master_command("buildbox", &control, ALL)),
             ("a check of the master", ssh.base_command()),
             ("a helper", link.far_command()),
             ("a forward", forward(ForwardRequest::Forward)),
