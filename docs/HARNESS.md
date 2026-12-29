@@ -294,7 +294,7 @@ an agent makes of such a path is its own affair, and hasn't been checked against
 live one: the tests use a stand-in that records its input. An agent that attaches a
 pasted image path reads the file then or as the message is sent. For any other the
 path is text in the message, which it can open as a file. The file ends in `.png`
-and is one. It lasts until the tab closes or the link drops.
+and is one. It lasts until the tab closes, its program is started again or the link drops.
 
 Antigravity attachments come from `USER_INPUT` `media` entries in the session's
 `transcript.jsonl`, reading their on-disk image files when opened. Codex

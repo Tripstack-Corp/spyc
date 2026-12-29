@@ -22,7 +22,7 @@ use super::remote_host::Work;
 use super::state::ProjectId;
 use super::{App, Effect, Wake};
 use crate::clipboard::ClipboardImage;
-use crate::pane::jar::remote::FarTab;
+use crate::pane::jar::remote::{FarTab, GivenUp};
 use crate::remote::images::MOST;
 use crate::ui::format_size;
 
@@ -51,6 +51,8 @@ pub enum ImageWork {
     Read(Paste, KeyEvent),
     /// Send what it held.
     Send(Paste, Bytes),
+    /// Take away the image at this path there, given up as it came.
+    Remove(Paste, String),
 }
 
 /// What came of it.
@@ -64,6 +66,7 @@ enum What {
     Read(KeyEvent, Result<Option<ClipboardImage>, String>),
     /// The image's path there, or why it has none, and its size.
     Sent(Result<String, String>, u64),
+    Removed,
 }
 
 impl App {
@@ -74,15 +77,21 @@ impl App {
         let info = self.runtime.project().pane_tabs.as_ref()?.active_info();
         let far = info.far.as_ref()?;
         let host = spyc_jar::clean::shown_name(&far.host);
-        if key.modifiers.is_empty() && key.code == KeyCode::Enter && far.gives_image_up() {
-            self.state.flash_info(format!(
-                "sent without the image, which was still on its way to {host}"
-            ));
+        let plain = |code| key.modifiers.is_empty() && key.code == code;
+        if plain(KeyCode::Enter)
+            && let Some(was) = far.gives_image_up()
+        {
+            self.state.flash_info(match was {
+                GivenUp::OnItsWay => {
+                    format!("sent without the image, which was still on its way to {host}")
+                }
+                GivenUp::Unread => "sent before the clipboard was read, so without an image \
+                                    it may hold"
+                    .to_string(),
+            });
             return None;
         }
-        let gives_up = key.modifiers.is_empty() && key.code == KeyCode::Esc;
-        if gives_up && far.image_on_its_way().is_some() {
-            far.gives_image_up();
+        if plain(KeyCode::Esc) && far.gives_image_up().is_some() {
             self.took_key(key.code);
             self.state
                 .flash_info(format!("gave up sending the image to {host}"));
@@ -128,7 +137,9 @@ impl App {
 
     /// `work`, on a worker.
     pub(super) fn spawn_image_there(&self, work: ImageWork) {
-        let (ImageWork::Read(paste, _) | ImageWork::Send(paste, _)) = &work;
+        let (ImageWork::Read(paste, _)
+        | ImageWork::Send(paste, _)
+        | ImageWork::Remove(paste, _)) = &work;
         let paste = paste.clone();
         let Some(far) = self.far_of(&paste.tab) else {
             return;
@@ -168,6 +179,19 @@ impl App {
                     },
                 );
             }
+            ImageWork::Remove(_, path) => spawn_worker(
+                sender,
+                move || {
+                    let _cooking = cooking;
+                    far.remove_image(&path);
+                    let what = What::Removed;
+                    ImageLanded { paste, what }
+                },
+                move |_| ImageLanded {
+                    paste: stopped,
+                    what: What::Removed,
+                },
+            ),
         }
     }
 
@@ -181,6 +205,7 @@ impl App {
             let next = self.land_in(paste.project, |app| match what {
                 What::Read(key, read) => app.image_was_read(paste, key, read),
                 What::Sent(went, size) => app.image_was_sent(paste, went, size),
+                What::Removed => None,
             });
             effects.extend(next.flatten());
         }
@@ -196,11 +221,14 @@ impl App {
         let far = self.far_of(&paste.tab)?;
         let host = spyc_jar::clean::shown_name(&far.host);
         let Ok(Some((image, _))) = read else {
+            if !far.image_landed(paste.number) {
+                return None;
+            }
             if let Err(why) = read {
                 self.state
                     .flash_error(format!("the clipboard couldn't be read: {why}"));
             }
-            return far.image_landed(paste.number).then_some(Effect::SendToPane {
+            return Some(Effect::SendToPane {
                 target: PaneTarget::Tab(paste.tab),
                 input: PaneInput::Key(key),
                 on_ok: None,
@@ -208,7 +236,9 @@ impl App {
             });
         };
         if image.len() > MOST {
-            far.image_landed(paste.number);
+            if !far.image_landed(paste.number) {
+                return None;
+            }
             self.state.flash_error(format!(
                 "the image wasn't sent to {host}: it is {}, and spyc sends at most {}",
                 format_size(image.len() as u64),
@@ -216,11 +246,8 @@ impl App {
             ));
             return None;
         }
+        // Given up, which was said then, or its program was started again.
         if !far.image_goes(paste.number, image.len() as u64) {
-            self.state.flash_info(format!(
-                "the image wasn't sent to {host}: Enter was pressed, or the tab started again, \
-                 before it was read"
-            ));
             return None;
         }
         // Its line in the prompt row shows once no message does.
@@ -236,9 +263,10 @@ impl App {
         size: u64,
     ) -> Option<Effect> {
         let far = self.far_of(&paste.tab)?;
-        // Given up, which was said then.
+        // Given up, which was said then: one that came all the same goes.
         if !far.image_landed(paste.number) {
-            return None;
+            let path = went.ok()?;
+            return Some(Effect::Remote(Work::Image(ImageWork::Remove(paste, path))));
         }
         let host = spyc_jar::clean::shown_name(&far.host);
         let went = went.and_then(|path| {

@@ -8,7 +8,8 @@
 //! (`super::tools_dir`), `0700`, and in it one new file, `0600`, which it takes
 //! away unless every byte came. So a link that drops, a full disk and an image
 //! given up leave none, and nobody but the user there can read, guess or swap
-//! one.
+//! one. A link that goes in silence is seen there only when `sshd` gives it up,
+//! and until then what had come stays.
 //!
 //! It blocks, so it runs on a worker.
 
@@ -95,7 +96,8 @@ pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<(
             let why = match ended {
                 Ended::NotWanted => anyhow!("given up"),
                 Ended::Lost => anyhow!(
-                    "the link was lost on the way. Press the key again once the tab is back"
+                    "the link was lost on the way, or the host allows it no more sessions now. \
+                     Press the key again once the tab is back"
                 ),
                 Ended::TooMuch | Ended::TooLong => anyhow!("the host gave no answer spyc can use"),
                 Ended::Failed(why) => return Err(why),

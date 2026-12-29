@@ -54,6 +54,7 @@ mod tools;
 use back::passing;
 pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
 pub use end::end_there;
+pub use images::GivenUp;
 use pace::{Pace, wanted};
 
 /// A tab whose program runs on another host.

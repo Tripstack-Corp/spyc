@@ -1411,9 +1411,12 @@ clipboard it gets the key as ever, and nothing is sent.
 - **You can go to another tab.** The path goes to the tab you pasted in, unless you closed it or
   started its program again.
 - **20 MB is the most it sends**, counted as a PNG. A slow link takes as long as it takes.
-- **If the link drops**, nothing of the image is left on the host, the agent gets nothing and
-  spyc says so. Press the key again once the tab is back. While there is no connection spyc says
-  that too, and doesn't make one for this.
+- **If the link drops**, the agent gets nothing and spyc says so. Press the key again once the
+  tab is back. The host removes what had come once it sees that the link has gone. That is
+  most often at once, but can take it hours when this machine slept or changed networks. While
+  there is no connection spyc says that too, and doesn't make one for this.
+- **Press `Enter` or `Esc` before spyc has read the clipboard**, and the agent gets no paste key
+  either, even with no image there.
 
 The images are in a folder of the tab's own that only your user on the host can open, under
 names nobody can guess. They go when you close the tab, start its program again with `^a R` or

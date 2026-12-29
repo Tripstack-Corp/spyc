@@ -7,6 +7,7 @@
 //! to another pane or spyc, and an image on its way is then given up.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use anyhow::{anyhow, bail};
@@ -15,14 +16,23 @@ use super::super::tokens;
 use super::{FarTab, Link, ssh};
 use crate::remote::images::{Spot, put, remove};
 
+/// The next paste's number.
+static PASTES: AtomicU64 = AtomicU64::new(1);
+
+/// How far an image was when it was given up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GivenUp {
+    /// The clipboard hadn't been read.
+    Unread,
+    OnItsWay,
+}
+
 /// A remote tab's images.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Images(Arc<Mutex<State>>);
 
 #[derive(Debug, Default)]
 struct State {
-    /// How many pastes the tab has had.
-    pastes: u64,
     going: Option<Going>,
     dir: Option<Dir>,
 }
@@ -30,7 +40,8 @@ struct State {
 /// An image being read here or on its way there.
 #[derive(Debug)]
 struct Going {
-    /// Which of the tab's pastes it is.
+    /// Which paste it is, of any into any tab: a program started again in the
+    /// tab never takes the last one's for its own.
     number: u64,
     /// Its size, once it has been read here and goes.
     size: Option<u64>,
@@ -129,8 +140,7 @@ impl FarTab {
         if state.going.is_some() {
             return None;
         }
-        state.pastes += 1;
-        let number = state.pastes;
+        let number = PASTES.fetch_add(1, Ordering::Relaxed);
         state.going = Some(Going {
             number,
             size: None,
@@ -160,10 +170,19 @@ impl FarTab {
         state.going.take_if(|g| g.number == number).is_some()
     }
 
-    /// Give up the image being read or on its way. Whether one was on its way.
-    pub fn gives_image_up(&self) -> bool {
-        let given_up = self.tools.images.lock().going.take();
-        given_up.is_some_and(|going| going.size.is_some())
+    /// Give up the image being read or on its way, if there is one.
+    pub fn gives_image_up(&self) -> Option<GivenUp> {
+        let going = self.tools.images.lock().going.take()?;
+        let sent = going.size.is_some();
+        Some(if sent { GivenUp::OnItsWay } else { GivenUp::Unread })
+    }
+
+    /// Take the image at `path` there, which came once it was given up, away.
+    /// On a worker.
+    pub fn remove_image(&self, path: &str) {
+        if let Some((link, _)) = ssh::hosts().connected(&self.host) {
+            remove(&link, path);
+        }
     }
 
     /// Whether the image at `path` there, which came, still is: its connection
