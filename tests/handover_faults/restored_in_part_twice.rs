@@ -21,7 +21,7 @@ const CUTS: &str = "restore.cuts";
 /// A session whose spyc was killed as its one tab's start waited, and a
 /// project of it whose directory is away: the session's name and the tab's id.
 fn left_waiting(world: &World) -> (String, String) {
-    let home = home_running(world, STUBBORN, true);
+    let home = home_running(world, STUBBORN);
     let (mut a, _, name) = waiting_with(world, &home, 1, &[], gated);
     crash(&mut a);
     with_a_project_away(world, &name);
