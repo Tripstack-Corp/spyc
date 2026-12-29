@@ -48,8 +48,14 @@ pub fn committed_paths(
     let changes = repo.diff_tree_to_tree(Some(old), Some(new), opts)?;
     Ok(changes
         .iter()
-        .filter(|c| !(c.entry_mode().is_tree() && c.source_entry_mode_and_id().0.is_tree()))
+        .filter(|change| !of_a_folder(change))
         .flat_map(|c| [c.source_location(), c.location()])
         .map(|path| path.to_str_lossy().into_owned())
         .collect())
+}
+
+/// Whether `change` is of a folder itself. gix lists each beside the files in it
+/// that changed.
+pub fn of_a_folder(change: &gix::object::tree::diff::ChangeDetached) -> bool {
+    change.entry_mode().is_tree() && change.source_entry_mode_and_id().0.is_tree()
 }

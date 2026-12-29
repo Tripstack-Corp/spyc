@@ -55,7 +55,7 @@ use build::{
     collect_index_worktree_plan, collect_worktree_plan, is_in_conflict, own_index_change,
     staged_at, submodules_in_conflict, unchanged_from_old, with_conflicts,
 };
-use committed::{committed_paths, fold_committed};
+use committed::{committed_paths, fold_committed, of_a_folder};
 
 /// The diff machinery of `repo`, whose "new" side a null id reads from the
 /// working tree at `workdir`, tracked or not.
@@ -400,11 +400,11 @@ pub fn show_model(
     let mut truncated = false;
 
     // `show` has no path filter — every change in the commit is included.
-    for change in changes {
+    for change in changes.iter().filter(|change| !of_a_folder(change)) {
         if truncated {
             break;
         }
-        let file = build_tree_change_file(&mut rc, &repo, &change);
+        let file = build_tree_change_file(&mut rc, &repo, change);
         account_file(&file, &mut budget, &mut truncated);
         files.push(file);
     }
