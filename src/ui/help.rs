@@ -63,7 +63,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "Space b",
-                "list every agent, what it needs and what it says, to go to one",
+                "list every agent, what it needs and what it says, to go to one, and the threads on the project's board, to read one or take it off (x)",
             ),
             (
                 "Space h",
@@ -611,7 +611,11 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "O / Tab / < >",
-                "(in pager) the outline beside a markdown file: show or hide, to it and back, width",
+                "(in pager) the outline beside a markdown file or a diff: show or hide, to it and back, width",
+            ),
+            (
+                "[[ ]] / [c ]c / za",
+                "(in a diff) previous / next file, previous / next hunk, fold the file",
             ),
         ],
     },

@@ -258,6 +258,9 @@ impl App {
                     }
                     PaneKeyAction::Forward => {}
                 }
+                if let Some(effects) = self.image_key(key) {
+                    return Ok(effects);
+                }
                 // The agent reads the system clipboard itself on its paste key
                 // (the terminal can't carry image bytes), so this is spyc's one
                 // chance to keep a copy of what it just took. Purely additive:

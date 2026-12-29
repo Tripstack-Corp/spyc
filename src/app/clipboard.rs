@@ -641,12 +641,13 @@ impl super::App {
     /// helper that never answers. On the loop thread that is a total freeze: the
     /// input reader keeps reading, but nothing dispatches and no frame is drawn,
     /// with no key to break out. So this is the `graveyard_ops` template — the
-    /// worker lands its result on `runtime.clipboard_paste_results` and wakes
+    /// worker lands its result on `runtime.pastes.clipboard` and wakes
     /// the loop; `apply_clipboard_pastes` does the routing in the pre-recv scan.
     pub(super) fn spawn_clipboard_read(&self) {
         let results = self
             .runtime
-            .clipboard_paste_results
+            .pastes
+            .clipboard
             .sender(self.runtime.pane_wake_tx.clone(), Wake::ClipboardPaste);
         spawn_worker(results, crate::clipboard::paste, |why| {
             Err(std::io::Error::other(why))
@@ -666,7 +667,7 @@ impl super::App {
     /// move focus (only the left button does), so in practice "now" and "then"
     /// are the same place.
     pub(crate) fn apply_clipboard_pastes(&mut self) -> (bool, Vec<Effect>) {
-        let landed = self.runtime.clipboard_paste_results.drain();
+        let landed = self.runtime.pastes.clipboard.drain();
         if landed.is_empty() {
             return (false, Vec::new());
         }
@@ -809,7 +810,7 @@ mod paste_tests {
                 // one drain takes everything that landed since the last.
                 let deadline = Instant::now() + Duration::from_secs(20);
                 loop {
-                    let landed = app.runtime.clipboard_paste_results.len();
+                    let landed = app.runtime.pastes.clipboard.len();
                     if landed == 2 {
                         break;
                     }

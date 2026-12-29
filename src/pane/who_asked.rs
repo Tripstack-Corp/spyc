@@ -30,7 +30,8 @@
 //!
 //! What can't be told apart: a program in its shell's own group (`$(fzf)`)
 //! counts as the shell, `ssh` as all that runs at its far end, and a shell run
-//! from one that asked, or from an editor, as let in.
+//! from one that asked, or from an editor, as let in: macOS's own bash is known
+//! by what it is instead ([`super::silent_shell`]).
 
 use super::modes::Asking;
 

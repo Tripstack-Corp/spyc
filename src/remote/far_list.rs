@@ -275,8 +275,8 @@ fn from_hex(hex: &str) -> Option<PathBuf> {
 /// ends at [`WAIT`], and once `wanted` has nobody holding it. Blocks.
 pub fn ask(link: &Link, at: &Ready, host: &str, path: &Path, wanted: &Weak<()>) -> Result<Said> {
     let limits = Limits {
-        wait: WAIT,
-        most: MOST,
+        wait: Some(WAIT),
+        most: MOST + files::NOISE,
     };
     ask_within(link, at, host, path, limits, wanted)
 }
@@ -292,7 +292,8 @@ fn ask_within(
     let entry = in_its_entry(&format!("{}/spyc", at.entry), &at.spyc_sha256)
         .map_err(|e| anyhow!("{host}: {e}"))?;
     let script = format!("{entry} \"./$j\" --far-list {}", to_hex(path));
-    let ran = files::run(link, host, &script, "", limits, wanted)?;
+    let ran = files::run(link, &script, b"", limits, wanted)
+        .map_err(|ended| files::unanswered(ended, host, limits.wait.unwrap_or_default()))?;
     let said = files::after_the_mark(&ran.out).unwrap_or_default();
     if let Some(why) = said.strip_prefix(b"failed ") {
         let why = last_line(&String::from_utf8_lossy(why));
@@ -319,6 +320,7 @@ pub fn listing(host: &str, folder: FarFolder) -> Option<Listing> {
             .checked_add(Duration::from_secs(e.modified))
             .unwrap_or(SystemTime::UNIX_EPOCH),
         id: None,
+        disk: None,
     };
     let entries = folder.entries.into_iter().map(entry).collect();
     Some(Listing {
@@ -537,7 +539,10 @@ mod tests {
                 pushed: false,
             };
             let wanted = Arc::new(());
-            let limits = Limits { wait, most: 4096 };
+            let limits = Limits {
+                wait: Some(wait),
+                most: 4096,
+            };
             let watched = Arc::downgrade(&wanted);
             let said = ask_within(&link, &at, "box", Path::new("/srv"), limits, &watched);
             said.unwrap_err().to_string()

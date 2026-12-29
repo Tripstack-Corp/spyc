@@ -162,7 +162,7 @@ pub enum Effect {
     /// Write `learned.json`, what the user has learned of the keymap
     /// (`state::learned`). Emitted only when a count or the first-menu flag
     /// changed, so a key's writes stop once its hint has faded; small and that
-    /// rare, it is written in place, as `frecency.json` is.
+    /// rare, it is written in place.
     SaveLearned(crate::state::Learned),
 
     /// A-class. Set the terminal title. The compose + dedup stay loop-side
@@ -311,8 +311,9 @@ pub enum Effect {
     /// `runtime.makefile_reads` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
-    /// Connect to a remote host and ready it, or end its connection, on a
-    /// worker; it lands on the project's `remote_results` or `pickers.hosts.ended`, with
+    /// Connect to a remote host and ready it, end its connection or send it a
+    /// pasted image, on a worker; it lands on the project's `remote_results`,
+    /// `pickers.hosts.ended` or `runtime.pastes.far_images`, with
     /// `Message::Wake(Wake::Remote)`.
     Remote(super::remote_host::Work),
 
@@ -369,6 +370,8 @@ pub enum PaneTextSink {
 pub enum PaneTarget {
     Active,
     Overlay,
+    /// The tab of this id, in whichever project, in front or not.
+    Tab(String),
 }
 
 /// Apply accepted prompt/interrupt input to semantic and scrape-derived activity.

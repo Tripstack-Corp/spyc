@@ -45,7 +45,7 @@ pub const LOOK_WAIT: Duration = Duration::from_secs(5);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 /// What a login there may print around the answer.
-const NOISE: u64 = 64 * 1024;
+pub(super) const NOISE: u64 = 64 * 1024;
 
 /// The most paths one question holds.
 pub const MOST_PATHS: usize = 1000;
@@ -54,10 +54,10 @@ pub const MOST_PATHS: usize = 1000;
 const LONGEST: usize = 4096;
 
 /// The empty lines before a question's mark.
-const SPARE: usize = 16;
+pub(super) const SPARE: usize = 16;
 
 /// What the script says instead of the mark when its input has none.
-const UNASKED: &str = "unasked";
+pub(super) const UNASKED: &str = "unasked";
 
 /// What a host has at the first of the paths asked about that is there: its
 /// place among them.
@@ -130,7 +130,7 @@ pub fn askable(path: &Path) -> bool {
 }
 
 /// A mark no other question has, which no path is.
-fn new_mark() -> String {
+pub(super) fn new_mark() -> String {
     static ASKED: AtomicU64 = AtomicU64::new(0);
     let number = ASKED.fetch_add(1, Ordering::Relaxed);
     format!("spyc-asks-{}-{number}", std::process::id())
@@ -186,13 +186,14 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
             unreadable: None,
         });
     }
-    let limits = Limits {
-        wait: ask.wait(),
-        most: ask.most(),
-    };
     let mark = new_mark();
     let asked = question(paths, &mark)?;
-    let ran = run(link, host, &script(ask, &mark), &asked, limits, wanted)?;
+    let limits = Limits {
+        most: ask.most() + 1 + NOISE,
+        wait: Some(ask.wait()),
+    };
+    let ran = run(link, &script(ask, &mark), asked.as_bytes(), limits, wanted)
+        .map_err(|ended| unanswered(ended, host, ask.wait()))?;
     match read_reply(&ran.out, paths.len(), ask, &mark) {
         Ok(Reply {
             answer: Answer::File { at, .. },
@@ -216,100 +217,115 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
     }
 }
 
+/// Why `host`, given `wait` to answer, left nothing to read.
+pub(super) fn unanswered(ended: Ended, host: &str, wait: Duration) -> anyhow::Error {
+    match ended {
+        Ended::NotWanted => anyhow!("given up"),
+        Ended::TooMuch => {
+            anyhow!("{host} sent more than was asked for, so its answer was dropped")
+        }
+        Ended::TooLong => anyhow!(
+            "{host} hasn't answered within {} s, so spyc stopped waiting",
+            wait.as_secs()
+        ),
+        Ended::Lost => {
+            anyhow!("the link to {host} was lost while it answered: try again once it is back")
+        }
+        Ended::Failed(why) => why,
+    }
+}
+
 /// What an `ssh` left.
 pub(super) struct Ran {
-    code: Option<i32>,
+    pub code: Option<i32>,
     pub out: Vec<u8>,
-    err: Vec<u8>,
+    pub err: Vec<u8>,
 }
 
-/// How long a host may take over an answer, and the most bytes it may send.
+/// How far a wait for an `ssh` goes.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
-    pub wait: Duration,
+    /// The most bytes it may send.
     pub most: u64,
+    /// How long it may take; `None` for as long as the link is there.
+    pub wait: Option<Duration>,
 }
 
-/// Why a wait was ended before its `ssh` ended by itself.
-enum Stop {
+/// Why an `ssh` left nothing to read.
+#[derive(Debug)]
+pub(super) enum Ended {
     NotWanted,
     TooMuch,
     TooLong,
+    /// `ssh`'s own exit for a connection that went.
+    Lost,
+    /// This side failed.
+    Failed(anyhow::Error),
 }
 
-/// What `script` leaves there, `input` its standard input: its `ssh` is ended at
-/// one of `limits`, or once `wanted` has nobody holding it.
+impl<E: Into<anyhow::Error>> From<E> for Ended {
+    fn from(why: E) -> Self {
+        Self::Failed(why.into())
+    }
+}
+
+/// Run `script` on the far side with `input`, for as long as somebody holds
+/// `wanted` and `limits` let it.
 pub(super) fn run(
     link: &Link,
-    host: &str,
     script: &str,
-    input: &str,
+    input: &[u8],
     limits: Limits,
     wanted: &Weak<()>,
-) -> Result<Ran> {
+) -> Result<Ran, Ended> {
     let mut command = link.script_command(script).map_err(|why| anyhow!(why))?;
     let (mut out, out_theirs) = crate::child_io::output()?;
     let (mut err, err_theirs) = crate::child_io::output()?;
     command
-        .stdin(crate::child_io::input(input.as_bytes())?)
+        .stdin(crate::child_io::input(input)?)
         .stdout(out_theirs)
         .stderr(err_theirs);
     let mut child = crate::fork_lock::forking(|| command.spawn())
         .map_err(|e| anyhow!("run {}: {e}", link.program.display()))?;
     drop(command);
-    let most = limits.most + 1 + NOISE;
-    let until = Instant::now() + limits.wait;
-    let ended = loop {
+    let until = limits.wait.map(|wait| Instant::now() + wait);
+    let status = loop {
         if let Some(status) = child.try_wait()? {
-            break Ok(status);
+            break status;
         }
-        if let Some(stop) = stop(wanted, &[&out, &err], most, until) {
-            break Err(stop);
-        }
-        std::thread::sleep(LOOK_AGAIN);
-    };
-    let status = match ended {
-        Ok(status) => status,
-        Err(stop) => {
+        if let Some(ended) = ended(wanted, &[&out, &err], limits.most, until) {
             // It is this function's own child, not yet waited for.
             let _ = child.kill();
             let _ = child.wait();
-            match stop {
-                Stop::NotWanted => bail!("given up"),
-                Stop::TooMuch => {
-                    bail!("{host} sent more than was asked for, so its answer was dropped")
-                }
-                Stop::TooLong => bail!(
-                    "{host} hasn't answered within {} s, so spyc stopped waiting",
-                    limits.wait.as_secs()
-                ),
-            }
+            return Err(ended);
         }
+        std::thread::sleep(LOOK_AGAIN);
     };
-    // `ssh`'s own exit for a connection that went.
     if matches!(status.code(), None | Some(255)) {
-        bail!("the link to {host} was lost while it answered: try again once it is back");
+        return Err(Ended::Lost);
     }
-    if out.metadata()?.len() > most {
-        bail!("{host} sent more than was asked for, so its answer was dropped");
+    if out.metadata()?.len() > limits.most {
+        return Err(Ended::TooMuch);
     }
     Ok(Ran {
         code: status.code(),
-        out: crate::child_io::written(&mut out, most)?,
+        out: crate::child_io::written(&mut out, limits.most)?,
         err: crate::child_io::written(&mut err, NOISE)?,
     })
 }
 
 /// Why the wait is over, if it is.
-fn stop(wanted: &Weak<()>, sent: &[&File], most: u64, until: Instant) -> Option<Stop> {
+fn ended(wanted: &Weak<()>, sent: &[&File], most: u64, until: Option<Instant>) -> Option<Ended> {
     if wanted.strong_count() == 0 {
-        return Some(Stop::NotWanted);
+        return Some(Ended::NotWanted);
     }
     let too_much = |file: &&File| file.metadata().is_ok_and(|m| m.len() > most);
     if sent.iter().any(too_much) {
-        return Some(Stop::TooMuch);
+        return Some(Ended::TooMuch);
     }
-    (Instant::now() >= until).then_some(Stop::TooLong)
+    until
+        .is_some_and(|until| Instant::now() >= until)
+        .then_some(Ended::TooLong)
 }
 
 /// The first line of `rest`, which is taken off it.

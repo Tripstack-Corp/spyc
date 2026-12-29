@@ -369,6 +369,7 @@ mod tests {
             size,
             mtime: std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime_secs),
             id: None,
+            disk: None,
         }
     }
 

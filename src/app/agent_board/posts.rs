@@ -20,7 +20,8 @@ use super::CLOSED;
 use crate::agent::board_posts::{A_MINUTE, Kind, Post, Whose};
 use crate::mcp_cmd::McpResponse;
 use crate::pane::tabs::strip_exit_suffix;
-use crate::state::boards::{Posting, Write};
+use crate::state::boards::{Posting, Write, not_there};
+use crate::ui::agent_board::threads::counted;
 use crate::ui::agent_board::{ANSWER_THERE, lead};
 
 /// Why a post from a connection of `caller`'s project is refused, `holder`
@@ -65,20 +66,20 @@ fn answer(number: u64, kind: Kind, kept: bool) -> String {
 
 impl App {
     /// `post_to_board` from the connection of the agent in `pane_id`, bound to
-    /// `caller`. A refusal is answered here, and what is posted once it is in
+    /// `caller`, with what it `said`. A refusal is answered here, and what is posted once it is in
     /// the board's file.
     pub(in crate::app) fn post_to_board(
         &mut self,
         caller: Option<ProjectId>,
         pane_id: &str,
-        kind: Kind,
-        text: String,
+        said: Post,
         reply: Sender<McpResponse>,
     ) {
         let refused = |why: &str| McpResponse::Error {
             message: format!("post_to_board: nothing was posted: {why}"),
         };
-        let post = match self.post_of(caller, pane_id, kind, text) {
+        let kind = said.kind;
+        let post = match self.post_of(caller, pane_id, said) {
             Ok(post) => post,
             Err(why) => {
                 let _ = reply.send(refused(&why));
@@ -103,14 +104,13 @@ impl App {
         }
     }
 
-    /// The post `text` of the agent in `pane_id`, less its number and its time,
-    /// and the project whose board it is for; or why it may not post.
+    /// The post in which the agent in `pane_id` `said` so, less its number and
+    /// its time, and the project whose board it is for; or why it may not post.
     fn post_of(
         &mut self,
         caller: Option<ProjectId>,
         pane_id: &str,
-        kind: Kind,
-        text: String,
+        said: Post,
     ) -> Result<(ProjectId, Post), String> {
         let holder = self.runtime.project_of_pane(pane_id);
         let tab = self.runtime.tab_of_pane(pane_id);
@@ -125,8 +125,6 @@ impl App {
         // Room for the tab's number in what a name read from the file may have.
         let label = clean::shown(&label.unwrap_or_default(), clean::NAME_AT_MOST - 8);
         let post = Post {
-            kind,
-            text,
             tab: pane_id.to_owned(),
             agent: strip_exit_suffix(&entry.info.shown_label()),
             place: format!("{label}:{number}"),
@@ -134,8 +132,17 @@ impl App {
                 &self.runtime.pickers.boards.places.of(pane_id).branch,
                 clean::NAME_AT_MOST,
             ),
-            ..Post::default()
+            ..said
         };
+        let whose = self.board_of(project);
+        // A board on disk is looked at as the post is written: another spyc may
+        // have posted what this one answers.
+        if let (Whose::Project(_), Some(to)) = (&whose, post.answers) {
+            self.apply_board_notes();
+            if !self.state.board_posts.has(&whose, to) {
+                return Err(not_there(to));
+            }
+        }
         let may = self.state.board_posts.may_post(pane_id, Instant::now());
         may.map_err(|secs| format!("a tab may post {A_MINUTE} times a minute; wait {secs} s"))?;
         Ok((project, post))
@@ -173,11 +180,7 @@ impl App {
             "what {} ({}) says, newest first \u{2014} q to go back",
             row.agent, row.place
         );
-        let view = page(title, posts);
-        let slot = &mut self.view.project_mut().pager;
-        let board = slot.take().map(Box::new);
-        *slot = Some(view.over(board));
-        self.view.needs_full_repaint = true;
+        self.put_over(page(title, posts));
     }
 }
 
@@ -189,6 +192,13 @@ pub(super) fn page(title: String, posts: Vec<Line<'static>>) -> PagerView {
     // 300 characters fill rows that could pass for other posts.
     view.wrap_mark = Some("> ");
     view
+}
+
+/// The time `at`, in seconds since 1970, by the machine's zone.
+pub(super) fn when(at: i64) -> String {
+    let at = jiff::Timestamp::from_second(at).unwrap_or_default();
+    let at = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    at.strftime("%Y-%m-%d %H:%M").to_string()
 }
 
 /// A post on a page: when, its kind, and the words as the agent's. On a page of
@@ -204,11 +214,14 @@ pub(super) fn line_of(post: &Post, all: bool) -> Line<'static> {
     } else {
         Default::default()
     };
-    let at = jiff::Timestamp::from_second(post.at).unwrap_or_default();
-    let at = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    // Before the words, whose end can say anything.
+    let whole = match post.pages() {
+        0 => String::new(),
+        pages => format!("{}  ", counted(pages, "page")),
+    };
     let begun = format!(
-        "{number}{}  {:<8}  {by}{}",
-        at.strftime("%Y-%m-%d %H:%M"),
+        "{number}{}  {:<8}  {whole}{by}{}",
+        when(post.at),
         post.kind.name(),
         lead(asks)
     );

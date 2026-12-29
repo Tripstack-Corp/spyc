@@ -162,7 +162,7 @@ into anchors in `ARCHITECTURE.md`; the MCP context tool `get_spyc_context`.
 ## Messaging
 
 **What we believe:**
-> Agents can build it. You have to live it.
+> The agents build it but you need to own it.
 
 An agent can write the code and say it's done. You're the one who uses the
 result every day, looks after it and answers for it. So the details matter, and

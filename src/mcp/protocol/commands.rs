@@ -87,17 +87,21 @@ pub(super) fn own_tab_command(
 /// `post_to_board`'s arguments. Who posts is the connection's own tab: one
 /// with none is refused, and there is no argument to name another.
 fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, String> {
-    use crate::agent::board_posts::{Kind, line};
+    use crate::agent::board_posts::{Kind, body, line};
     let refuse = |why: String| format!("post_to_board: {why}. Nothing was posted.");
     let given = args.as_object().into_iter().flat_map(|args| args.keys());
     // What a client adds of its own accord: a name with `_` before it, and the
     // two labels agy has its model give its own tools' calls.
     let unknown = given.map(String::as_str).find(|name| {
-        !name.starts_with('_') && !matches!(*name, "text" | "kind" | "toolAction" | "toolSummary")
+        !name.starts_with('_')
+            && !matches!(
+                *name,
+                "text" | "kind" | "body" | "answers" | "toolAction" | "toolSummary"
+            )
     });
     if let Some(name) = unknown {
         return Err(refuse(format!(
-            "it doesn't take `{name}`. It takes `text`, one line, and `kind`"
+            "it doesn't take `{name}`. It takes `text`, one line, `body`, `kind` and `answers`"
         )));
     }
     let text = line(args["text"].as_str().unwrap_or_default()).map_err(refuse)?;
@@ -108,6 +112,20 @@ fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, St
             refuse(format!("`kind` must be one of: {names}"))
         })?,
     };
+    let body = match &args["body"] {
+        Value::Null => String::new(),
+        given => {
+            let given = given.as_str();
+            body(given.ok_or_else(|| refuse("`body` must be a string".to_owned()))?)
+                .map_err(refuse)?
+        }
+    };
+    let answers = match &args["answers"] {
+        Value::Null => None,
+        given => Some(given.as_u64().ok_or_else(|| {
+            refuse("`answers` must be a post's number, as 38 for #38".to_owned())
+        })?),
+    };
     let Some(pane_id) = caller.own_tab().map(String::from) else {
         let why = "this connection has no tab in spyc, so there is no agent to name";
         return Err(refuse(why.to_owned()));
@@ -116,6 +134,8 @@ fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, St
         pane_id,
         kind,
         text,
+        body,
+        answers,
     })
 }
 

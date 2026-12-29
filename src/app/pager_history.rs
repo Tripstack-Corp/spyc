@@ -79,7 +79,9 @@ struct Held {
 }
 
 impl Closed {
-    const fn new(view: PagerView) -> Self {
+    const fn new(mut view: PagerView) -> Self {
+        // Its stream is another view's from here on.
+        view.diff_kept = view.has_diff();
         Self { view, held: None }
     }
 

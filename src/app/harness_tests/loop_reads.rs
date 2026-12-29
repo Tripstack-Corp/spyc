@@ -1,8 +1,7 @@
 //! What the loop leaves to a worker: it reads neither the disk nor another
-//! process for a delete's question, to look for agents in shell tabs or for a
-//! debounced autosave, so none of them holds up a key. An agent that a look
-//! has just found is another matter: whether to offer its wiring is still read
-//! on the loop.
+//! process for a delete's question, to look for agents in shell tabs, to offer
+//! the wiring of one it found or for a debounced autosave, so none of them
+//! holds up a key.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -106,11 +105,42 @@ fn a_count_that_lands_leaves_the_question_to_what_was_typed_ahead() {
     });
 }
 
+/// `n` ends the count, which may have 50,000 files to go: here it had yet to
+/// look at the first (#2704).
+#[test]
+fn a_count_stops_when_its_question_closes() {
+    in_a_folder(|app, dir| {
+        let deep = dir.join("deep");
+        std::fs::create_dir(&deep).unwrap();
+        app.state.refresh_listing();
+        for closes in ['n', 'y', '\u{1b}'] {
+            let held = crate::app::state::removal::held::hold(&deep);
+            let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+            let Some(Effect::Graveyard(count)) = asked.pop() else {
+                panic!("nothing counts it");
+            };
+            app.spawn_graveyard_op(count);
+            app.handle_key(match closes {
+                '\u{1b}' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                answer => key(answer),
+            })
+            .unwrap();
+            app.apply_graveyard_outcomes();
+            drop(held);
+            let results = &mut app.runtime.graveyard.results;
+            results.wait_for_one();
+            let whole = |(_, outcome): &(_, GraveyardOutcome)| matches!(outcome, GraveyardOutcome::Counted { removal, .. } if removal.is_some());
+            assert!(!results.any(whole), "it went on after {closes:?}");
+            app.apply_graveyard_outcomes();
+        }
+    });
+}
+
 /// `R` and `n` over and over on a folder whose disk doesn't answer: a count
-/// that has begun can't be stopped, so each would leave a thread. The question
+/// stops only once the disk does, so each would leave a thread. The question
 /// asked last is still told, once the disk answers.
 #[test]
-fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
+fn a_disk_that_never_answers_holds_one_count() {
     in_a_folder(|app, dir| {
         let dead = dir.join("dead");
         std::fs::create_dir(&dead).unwrap();
@@ -131,7 +161,7 @@ fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
         }
         ask(app);
         let out = app.runtime.cooking.count() - before;
-        assert!((1..=4).contains(&out), "{out} counts wait on the disk");
+        assert_eq!(out, 1, "counts that wait on the disk");
         drop(held);
         let mut patience = crate::patience::Patience::new("the count of the question up");
         while !says(app).contains("1 file(s)") {
@@ -142,20 +172,22 @@ fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
     });
 }
 
-/// With as many counts out as may be, the question about another folder says
-/// that its files aren't counted. One that stopped on a panic gives up its
-/// place.
+/// A disk that doesn't answer keeps no other disk's files from being counted.
+/// A count that stopped on a panic gives up its place, and a question it was
+/// for says that its files aren't counted.
 #[test]
-fn a_question_past_the_most_counts_says_that_it_counts_nothing() {
+fn a_question_about_another_disk_is_counted_while_one_does_not_answer() {
     in_a_folder(|app, dir| {
-        let folders: Vec<_> = (0..33).map(|n| dir.join(format!("{n:02}"))).collect();
+        let folders = ["dead", "here"].map(|name| dir.join(name));
         for folder in &folders {
             std::fs::create_dir(folder).unwrap();
         }
-        let _held: Vec<_> = (folders.iter())
-            .map(|folder| crate::app::state::removal::held::hold(folder))
-            .collect();
+        let held = crate::app::state::removal::held::hold(&folders[0]);
         app.state.refresh_listing();
+        // As if each were a mount.
+        for (disk, entry) in (1..).zip(&mut app.state.cur_mut().listing.entries) {
+            entry.disk = Some(disk);
+        }
         let ask = |app: &mut App, row: usize| {
             app.state.cur_mut().cursor.index = row;
             let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
@@ -163,23 +195,26 @@ fn a_question_past_the_most_counts_says_that_it_counts_nothing() {
                 panic!("nothing counts it");
             };
             app.spawn_graveyard_op(count);
-            let said = says(app);
-            app.handle_key(key('n')).unwrap();
-            said
         };
-        for row in 0..32 {
-            let said = ask(app, row);
-            assert!(said.contains("counting its files…"), "{row}: {said}");
+        ask(app, 0);
+        app.handle_key(key('n')).unwrap();
+        ask(app, 1);
+        let mut patience = crate::patience::Patience::new("the count on the disk that answers");
+        while !says(app).contains("0 file(s)") {
+            patience.tick(|| says(app));
+            app.apply_graveyard_outcomes();
+            std::thread::sleep(Duration::from_millis(5));
         }
-        let said = ask(app, 32);
-        assert!(said.contains("its files not counted"), "{said}");
+        app.handle_key(key('n')).unwrap();
+        ask(app, 0);
+        let up = app.state.removal_up().unwrap();
         app.file_graveyard_outcome(GraveyardOutcome::Counted {
-            ask: 1,
+            ask: up,
             removal: None,
         });
-        assert!(!app.apply_graveyard_outcomes(), "its question has closed");
-        let said = ask(app, 32);
-        assert!(said.contains("counting its files…"), "{said}");
+        assert!(app.apply_graveyard_outcomes());
+        assert!(says(app).contains("its files not counted"), "{}", says(app));
+        drop(held);
     });
 }
 
@@ -230,6 +265,122 @@ fn a_look_for_an_agent_reads_nothing_on_the_loop() {
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
         assert_eq!(tabs.active_info().fg_checked_at, Some(due), "it looks");
         assert_eq!(reads, 0, "read on the loop");
+    });
+}
+
+/// Whether an agent just found in a shell tab is wired, or is to be asked
+/// about, is in files (#2704).
+#[test]
+fn an_agent_found_in_a_shell_tab_is_asked_about_with_no_read_on_the_loop() {
+    use crate::state::sessions::AgentKind;
+    in_a_folder(|app, dir| {
+        crate::wiring::with_env(super::shell_agents::wiring_env(dir), || {
+            let (wake, woken) = std::sync::mpsc::channel();
+            assert!(app.open_landed_tab_in("sh", dir));
+            app.runtime.pane_wake_tx = Some(wake);
+            app.view.mcp_running = true;
+            let found = crate::pane::RunningAgent {
+                kind: AgentKind::Claude,
+                pid: 1,
+                started_epoch_secs: 1,
+                backgrounded: false,
+                on_shared_daemon: false,
+            };
+            let reads = reads_of(|| {
+                let change = crate::app::shell_agents::Change::Started(found);
+                app.apply_shell_agent_change(0, change);
+            });
+            assert_eq!(reads, 0, "read on the loop");
+            let mut patience = crate::patience::Patience::new("the question about the agent");
+            while !app.apply_wiring_outcomes() {
+                patience.tick(|| says(app));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // Others wake it too.
+            let wakes = |woke| matches!(woke, crate::app::Message::Wake(Wake::Wiring));
+            assert!(woken.iter().any(wakes), "the loop sleeps on");
+            let asks = |app: &App| match &app.state.mode {
+                Mode::Prompting(asked) => match asked.kind {
+                    PromptKind::HookConsent { agent } => Some(agent),
+                    _ => None,
+                },
+                Mode::Normal => None,
+            };
+            assert_eq!(asks(app), Some(AgentKind::Claude));
+        });
+    });
+}
+
+/// The agent strip says whether the hooks of an agent just found are in place.
+/// A look that asks nothing, the user having answered, has it drawn all the
+/// same.
+#[test]
+fn hooks_found_in_place_by_a_look_are_drawn() {
+    use crate::state::sessions::AgentKind;
+    in_a_folder(|app, dir| {
+        let env = super::shell_agents::wiring_env(dir);
+        crate::wiring::with_env(env.clone(), || {
+            for wired in [true, false] {
+                crate::state::wiring_consent::set(AgentKind::Agy, Some(wired));
+                crate::wiring::install(AgentKind::Agy, &env).expect("agy is wired here");
+                app.runtime.pane_wake_tx = None;
+                assert!(app.open_landed_tab_in("sh", dir));
+                let (wake, woken) = std::sync::mpsc::channel();
+                app.runtime.pane_wake_tx = Some(wake);
+                let found = crate::pane::RunningAgent {
+                    kind: AgentKind::Agy,
+                    pid: 1,
+                    started_epoch_secs: 1,
+                    backgrounded: false,
+                    on_shared_daemon: false,
+                };
+                let tabs = app.runtime.project_mut().pane_tabs.as_ref().unwrap();
+                let newest = tabs.tabs().len() - 1;
+                app.apply_shell_agent_change(
+                    newest,
+                    crate::app::shell_agents::Change::Started(found),
+                );
+                let wakes = |woke| matches!(woke, crate::app::Message::Wake(Wake::Wiring));
+                assert!(woken.iter().any(wakes), "the look lands");
+                let draws = app.apply_wiring_outcomes();
+                let tabs = app.runtime.project_mut().pane_tabs.as_ref().unwrap();
+                let info = &tabs.tabs()[newest].info;
+                assert_eq!(info.status_hooks_at_spawn, wired, "premise");
+                assert_eq!(draws, wired, "drawn when it changed, and only then");
+            }
+        });
+    });
+}
+
+/// The agent a look was of has ended, and another runs in its tab by the time
+/// it lands: what it read is not of that one.
+#[test]
+fn a_look_says_nothing_of_the_agent_started_since() {
+    use crate::state::sessions::AgentKind;
+    in_a_folder(|app, dir| {
+        let env = super::shell_agents::wiring_env(dir);
+        crate::wiring::with_env(env.clone(), || {
+            crate::state::wiring_consent::set(AgentKind::Agy, Some(true));
+            crate::wiring::install(AgentKind::Agy, &env).expect("agy is wired here");
+            assert!(app.open_landed_tab_in("sh", dir));
+            let (wake, woken) = std::sync::mpsc::channel();
+            app.runtime.pane_wake_tx = Some(wake);
+            let agent = |pid| crate::pane::RunningAgent {
+                kind: AgentKind::Agy,
+                pid,
+                started_epoch_secs: 1,
+                backgrounded: false,
+                on_shared_daemon: false,
+            };
+            app.apply_shell_agent_change(0, crate::app::shell_agents::Change::Started(agent(1)));
+            let wakes = |woke| matches!(woke, crate::app::Message::Wake(Wake::Wiring));
+            assert!(woken.iter().any(wakes), "the look lands");
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.tabs_mut()[0].info.running = Some(agent(2));
+            assert!(!app.apply_wiring_outcomes(), "a frame for nothing");
+            let tabs = app.runtime.project_mut().pane_tabs.as_ref().unwrap();
+            assert!(!tabs.tabs()[0].info.status_hooks_at_spawn);
+        });
     });
 }
 

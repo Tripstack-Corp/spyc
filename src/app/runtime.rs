@@ -332,6 +332,8 @@ pub(super) struct Runtime {
     pub(super) autosave: super::session::Autosave,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
+    /// The list of visited folders, on its way to the disk.
+    pub(super) visits: super::navigate::VisitWrites,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
     /// asked for it. `Some` only between `open_pane_scroll_pager` arming the
     /// settle and `settle_pane_scroll` taking the shot, so idle stays 0 dps.
@@ -489,12 +491,8 @@ pub(super) struct Runtime {
     /// Where off-thread file operations land, each tagged with the project
     /// that started it (`App::spawn_file_op`).
     pub(super) file_results: Landing<(super::state::ProjectId, file_ops::FileOutcome)>,
-    /// Where the off-thread middle-click clipboard read lands
-    /// (`Effect::PasteFromClipboard`). The worker lands the read's result here
-    /// and wakes with `Message::Wake(Wake::ClipboardPaste)`; `apply_clipboard_pastes`
-    /// drains it each pre-recv scan. A middle click is cheap to repeat, so
-    /// reads can overlap, and each lands its own result.
-    pub(super) clipboard_paste_results: Landing<std::io::Result<String>>,
+    /// What is pasted by way of a worker.
+    pub(super) pastes: Pastes,
     /// Where `J`'s off-thread default lands (`spawn_jump_default`).
     /// Drained by `apply_jump_defaults`, which keeps only the answer to
     /// `latest.jump_default`.
@@ -617,6 +615,20 @@ impl TabAgent {
     }
 }
 
+/// Where what is read or sent for a paste lands.
+#[derive(Default)]
+pub(super) struct Pastes {
+    /// The middle click's clipboard read (`Effect::PasteFromClipboard`), landed
+    /// with `Wake::ClipboardPaste`; `apply_clipboard_pastes` drains it. A middle
+    /// click is cheap to repeat, so reads can overlap, and each lands its own
+    /// result.
+    pub(super) clipboard: Landing<std::io::Result<String>>,
+    /// What came of each image pasted at an agent on another host
+    /// (`app::far_images`), landed with `Wake::Remote`; `apply_far_images`
+    /// drains it.
+    pub(super) far_images: Landing<super::far_images::ImageLanded>,
+}
+
 /// What two pickers have learnt off the loop.
 #[derive(Default)]
 pub(super) struct Pickers {
@@ -659,6 +671,7 @@ impl Runtime {
             next_sink_id: 0,
             autosave: super::session::Autosave::default(),
             autosaves: Landing::default(),
+            visits: super::navigate::VisitWrites::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
             cooking: super::cooking::Cooking::default(),
@@ -699,7 +712,7 @@ impl Runtime {
             staging_watches: std::collections::HashMap::new(),
             editor_copies: Vec::new(),
             file_results: Landing::default(),
-            clipboard_paste_results: Landing::default(),
+            pastes: Pastes::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
             left_running: Landing::default(),
