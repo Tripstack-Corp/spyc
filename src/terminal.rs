@@ -449,6 +449,7 @@ pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
 pub fn restore_on_signal(said: &str) {
     let _ = TERMINATED_SAYS.set(format!("{said}\r\n"));
     stash_restore();
+    signal_end::restore_as_client(&terminal_restore_seq(), &term_title::pop_sequence());
     install_signal_handlers();
 }
 

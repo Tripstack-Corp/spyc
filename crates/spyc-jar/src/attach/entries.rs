@@ -1,18 +1,50 @@
-//! What the program has on the stacks of the client's terminal: the kitty keyboard's
-//! and the window title's. The reset the client writes as it ends takes off what the
-//! program left there and no more. One more is the shell's own, which a spyc that quit
-//! or detached took nothing of (#1847).
+//! What the program has on the stacks of the client's terminal: the kitty keyboard's,
+//! one for each screen, and the window title's. What gives the terminal back as the
+//! client ends, its reset or a signal's handler ([`left`]), takes off what the program
+//! left there and no more. One more is the shell's own, which a spyc that quit or
+//! detached took nothing of (#1847).
+
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The longest start of a sequence kept for the rest of it.
 const LONGEST: usize = 16;
 
 /// The entries left by the output shown so far.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Entries {
-    keyboard: usize,
+    /// On the main screen and on the alternate one.
+    keyboard: [usize; 2],
+    alternate: bool,
     title: usize,
+    /// The titles went around tmux, to the terminal it is in.
+    around_tmux: bool,
     /// A sequence's start, that the output so far ended in.
     begun: Vec<u8>,
+    /// Its escape came doubled, as in what tmux passes on.
+    doubled: bool,
+}
+
+/// What a signal's handler is to take off, each number at most 255.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Left {
+    /// On the screen that is shown.
+    pub keyboard: u8,
+    /// On the main screen, once the alternate one is left.
+    pub keyboard_below: u8,
+    pub title: u8,
+}
+
+/// [`Left`], a byte each.
+static LEFT: AtomicU32 = AtomicU32::new(0);
+
+/// What the program has on the terminal's stacks now. A signal's handler may ask.
+pub fn left() -> Left {
+    let [keyboard, keyboard_below, title, _] = LEFT.load(Ordering::SeqCst).to_le_bytes();
+    Left {
+        keyboard,
+        keyboard_below,
+        title,
+    }
 }
 
 impl Entries {
@@ -20,6 +52,7 @@ impl Entries {
     pub(super) fn shown(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             if byte == 0x1b {
+                self.doubled = self.begun == [0x1b];
                 self.begun.clear();
                 self.begun.push(byte);
             } else if !self.begun.is_empty() {
@@ -37,25 +70,59 @@ impl Entries {
 
     /// Count the sequence that has ended.
     fn count(&mut self) {
+        let keyboard = &mut self.keyboard[usize::from(self.alternate)];
         match &self.begun[1..] {
-            [b'[', b'>', .., b'u'] => self.keyboard += 1,
+            b"[?1049h" => self.alternate = true,
+            b"[?1049l" => self.alternate = false,
+            [b'[', b'>', .., b'u'] => *keyboard += 1,
             [b'[', b'<', many @ .., b'u'] => {
                 let many = std::str::from_utf8(many).ok().and_then(|n| n.parse().ok());
-                self.keyboard = self.keyboard.saturating_sub(many.unwrap_or(1));
+                *keyboard = keyboard.saturating_sub(many.unwrap_or(1));
             }
-            b"[22;0t" => self.title += 1,
+            b"[22;0t" => {
+                self.title += 1;
+                self.around_tmux = self.doubled;
+            }
             b"[23;0t" => self.title = self.title.saturating_sub(1),
             _ => {}
         }
     }
 
+    /// The keyboard's entries on the screen shown, and on the main one below it.
+    const fn keyboards(&self) -> (usize, usize) {
+        let [main, alternate] = self.keyboard;
+        if self.alternate {
+            (alternate, main)
+        } else {
+            (main, 0)
+        }
+    }
+
+    /// Say what is left to a signal's handler ([`left`]).
+    pub(super) fn tell(&self) {
+        let byte = |many: usize| u8::try_from(many).unwrap_or(u8::MAX);
+        let (keyboard, below) = self.keyboards();
+        let left = [byte(keyboard), byte(below), byte(self.title), 0];
+        LEFT.store(u32::from_le_bytes(left), Ordering::SeqCst);
+    }
+
     /// `reset`, which takes one entry off each stack, for what is there.
     pub(super) fn taken_off_by(&self, reset: &str) -> String {
-        [("\x1b[<1u", self.keyboard), ("\x1b[23;0t", self.title)]
-            .iter()
-            .fold(reset.to_owned(), |reset, (one, left)| {
-                reset.replace(one, if *left == 0 { "" } else { one })
-            })
+        const LEAVE: &str = "\x1b[?1049l";
+        let pop = |many: usize| match many {
+            0 => String::new(),
+            many => format!("\x1b[<{many}u"),
+        };
+        let (keyboard, below) = self.keyboards();
+        let title = if self.around_tmux {
+            "\x1bPtmux;\x1b\x1b[23;0t\x1b\\"
+        } else {
+            "\x1b[23;0t"
+        };
+        reset
+            .replace("\x1b[<1u", &pop(keyboard))
+            .replace(LEAVE, &format!("{LEAVE}{}", pop(below)))
+            .replace("\x1b[23;0t", &title.repeat(self.title))
     }
 }
 
@@ -95,7 +162,10 @@ mod tests {
             // A pop of what isn't there owes nothing.
             ("\x1b[<1u\x1b[>1u", "a\x1b[<1ubc"),
             // Wrapped for tmux.
-            ("\x1bPtmux;\x1b\x1b[22;0t\x1b\\", "ab\x1b[23;0tc"),
+            (
+                "\x1bPtmux;\x1b\x1b[22;0t\x1b\\",
+                "ab\x1bPtmux;\x1b\x1b[23;0t\x1b\\c",
+            ),
             // Not a push: a question and a change of the top entry's flags.
             ("\x1b[?u\x1b[=3;1u", "abc"),
         ] {

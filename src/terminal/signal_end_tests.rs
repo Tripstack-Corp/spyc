@@ -508,7 +508,11 @@ fn a_signal_to_a_program_about_to_start_leaves_the_terminal_as_it_is() {
 fn a_client_ended_says_why_on_the_terminal_given_back() {
     let mut it = OnATerminal::at("a client", false);
     it.signal(SIGTERM);
-    let end = format!("{}{SAID}\r\n", terminal_restore_seq());
+    // Its spyc has shown it nothing: no entry on a stack is spyc's.
+    let restore = terminal_restore_seq()
+        .replace("\x1b[<1u", "")
+        .replace("\x1b[23;0t", "");
+    let end = format!("{restore}{SAID}\r\n");
     assert_eq!(it.read_out(&end), (Some(128 + SIGTERM), vec![]));
 }
 

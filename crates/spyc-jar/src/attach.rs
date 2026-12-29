@@ -46,6 +46,7 @@ mod entries;
 mod typed;
 mod window;
 use entries::Entries;
+pub use entries::{Left, left};
 use typed::{EndsWith, Typed};
 use window::Window;
 
@@ -126,10 +127,13 @@ type Shown = Arc<Mutex<Entries>>;
 impl Drop for GiveBack {
     fn drop(&mut self) {
         let mut out = std::io::stdout();
-        let entries = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entries = self.1.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = out.write_all(entries.taken_off_by(RESET).as_bytes());
-        drop(entries);
         let _ = out.flush();
+        // A signal from here on finds the stacks the shell's.
+        *entries = Entries::default();
+        entries.tell();
+        drop(entries);
         let _ = termios::tcsetattr(std::io::stdin().as_fd(), OptionalActions::Now, &self.0);
     }
 }
@@ -348,11 +352,13 @@ fn relay_output(
             match rx.recv(ATTACH_PING) {
                 Ok(Some(Msg::Output { offset, bytes })) => {
                     crate::panic_at::reached(crate::panic_at::Point::AttachOutput);
-                    entries
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .shown(&bytes);
-                    if crate::last_word::write(&out, &bytes).is_err() {
+                    let now = {
+                        let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
+                        entries.shown(&bytes);
+                        entries.clone()
+                    };
+                    let wrote = crate::last_word::write_then(&out, &bytes, || now.tell());
+                    if wrote.is_err() {
                         break Ended::Leave("the terminal went away");
                     }
                     let shown = offset + bytes.len() as u64;
