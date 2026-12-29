@@ -1,6 +1,7 @@
 //! What is copied and is no file, folder or link: a named pipe, a socket or a device.
-//! None is ever opened to read. A pipe holds up whoever opens it until its other end is open too, for ever if
-//! that never is, what is read from it is gone from it, and a device may have no end.
+//! None is ever opened to read. A pipe holds up whoever opens it until its other end is
+//! open too, for ever if that never is, what is read from it is gone from it, and a device
+//! may have no end.
 //!
 //! A pipe is made anew, as it has nothing of its own. A socket is its program's and a
 //! device the system's: a copy leaves each out, brings the rest and says so at its end
@@ -73,9 +74,11 @@ pub(super) fn bring(
 /// one reads waits for a reader, which may never come.
 pub(super) fn write_into_pipe(src: &Path, at: &Path) -> io::Result<()> {
     let mut from = File::open(src)?;
-    let mut options = File::options();
-    let options = options.write(true).custom_flags(libc::O_NONBLOCK);
-    let mut to = options.open(at).map_err(|e| {
+    let opened = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(at);
+    let mut to = opened.map_err(|e| {
         if e.raw_os_error() != Some(libc::ENXIO) {
             return e;
         }
