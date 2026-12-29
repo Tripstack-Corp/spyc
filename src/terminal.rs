@@ -989,11 +989,11 @@ mod mouse_reporting_tests {
     fn attach_client_reset() -> String {
         let src = include_str!("../crates/spyc-jar/src/attach.rs");
         let literal = src
-            .split_once("const RESET: &[u8] =")
+            .split_once("const RESET: &str =")
             .expect("attach.rs has RESET")
             .1
-            .split_once("b\"")
-            .expect("RESET is a byte string")
+            .split_once('"')
+            .expect("RESET is a string")
             .1
             .split_once('"')
             .expect("RESET ends")

@@ -1,0 +1,105 @@
+//! What the program has on the stacks of the client's terminal: the kitty keyboard's
+//! and the window title's. The reset the client writes as it ends takes off what the
+//! program left there and no more. One more is the shell's own, which a spyc that quit
+//! or detached took nothing of (#1847).
+
+/// The longest start of a sequence kept for the rest of it.
+const LONGEST: usize = 16;
+
+/// The entries left by the output shown so far.
+#[derive(Debug, Default)]
+pub(super) struct Entries {
+    keyboard: usize,
+    title: usize,
+    /// A sequence's start, that the output so far ended in.
+    begun: Vec<u8>,
+}
+
+impl Entries {
+    /// `bytes` of the program's output are shown.
+    pub(super) fn shown(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            if byte == 0x1b {
+                self.begun.clear();
+                self.begun.push(byte);
+            } else if !self.begun.is_empty() {
+                self.begun.push(byte);
+                match self.begun[1..] {
+                    [b'['] | [b'[', .., b'0'..=b'?'] if self.begun.len() < LONGEST => {}
+                    _ => {
+                        self.count();
+                        self.begun.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Count the sequence that has ended.
+    fn count(&mut self) {
+        match &self.begun[1..] {
+            [b'[', b'>', .., b'u'] => self.keyboard += 1,
+            [b'[', b'<', many @ .., b'u'] => {
+                let many = std::str::from_utf8(many).ok().and_then(|n| n.parse().ok());
+                self.keyboard = self.keyboard.saturating_sub(many.unwrap_or(1));
+            }
+            b"[22;0t" => self.title += 1,
+            b"[23;0t" => self.title = self.title.saturating_sub(1),
+            _ => {}
+        }
+    }
+
+    /// `reset`, which takes one entry off each stack, for what is there.
+    pub(super) fn taken_off_by(&self, reset: &str) -> String {
+        [("\x1b[<1u", self.keyboard), ("\x1b[23;0t", self.title)]
+            .iter()
+            .fold(reset.to_owned(), |reset, (one, left)| {
+                reset.replace(one, if *left == 0 { "" } else { one })
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RESET: &str = "a\x1b[<1ub\x1b[23;0tc";
+
+    /// The reset after `output`, however it is cut in two.
+    fn reset_after(output: &str) -> String {
+        let resets: Vec<String> = (0..=output.len())
+            .map(|cut| {
+                let mut entries = Entries::default();
+                entries.shown(&output.as_bytes()[..cut]);
+                entries.shown(&output.as_bytes()[cut..]);
+                entries.taken_off_by(RESET)
+            })
+            .collect();
+        assert!(resets.iter().all(|r| *r == resets[0]), "{resets:?}");
+        resets[0].clone()
+    }
+
+    #[test]
+    fn only_what_the_program_left_is_taken_off() {
+        for (output, reset) in [
+            ("no entry \x1b[1;1H\x1b[0m", "abc"),
+            ("\x1b[>1u\x1b[22;0tdrawn", RESET),
+            (
+                "\x1b[>1u\x1b[22;0tdrawn\x1b[<1u\x1b[?1049l\x1b[23;0tsaved",
+                "abc",
+            ),
+            ("\x1b[>1u\x1b[22;0t$ \x1b[<1u", "ab\x1b[23;0tc"),
+            // An editor's own, by the shorter form, and by a number.
+            ("\x1b[>1u\x1b[>3u\x1b[<u", "a\x1b[<1ubc"),
+            ("\x1b[>1u\x1b[>3u\x1b[<2u", "abc"),
+            // A pop of what isn't there owes nothing.
+            ("\x1b[<1u\x1b[>1u", "a\x1b[<1ubc"),
+            // Wrapped for tmux.
+            ("\x1bPtmux;\x1b\x1b[22;0t\x1b\\", "ab\x1b[23;0tc"),
+            // Not a push: a question and a change of the top entry's flags.
+            ("\x1b[?u\x1b[=3;1u", "abc"),
+        ] {
+            assert_eq!(reset_after(output), reset, "{output:?}");
+        }
+    }
+}
