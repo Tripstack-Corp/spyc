@@ -165,9 +165,13 @@ pub enum Wake {
     /// pre-recv scan.
     AwayRecap,
     /// An agent's branch and worktree, for its row on the agent board, landed
-    /// on `runtime.board_places`. Payloadless, same shape as `AwayRecap`;
+    /// on `runtime.boards.places`. Payloadless, same shape as `AwayRecap`;
     /// `settle_agent_board` drains it before every wait.
     BoardPlaces,
+    /// The boards' thread read or wrote one, and said so on
+    /// `runtime.boards.files`. Payloadless, same shape as `BoardPlaces`;
+    /// `settle_boards` drains it before every wait.
+    BoardFiles,
     /// What a scope claim covers, or where a column's directory is, landed on
     /// `runtime.claim_looks`. Payloadless, same shape as `Image`;
     /// `apply_claim_looks` drains it in the pre-recv scan.

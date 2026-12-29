@@ -1,0 +1,693 @@
+//! The boards' files against what goes wrong: a full disk, a write cut half
+//! way, two spycs at once, a later spyc's file, another project's, and time.
+//! The clock is a number given, and the disk's faults are [`disk`]'s.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::file::{File, Read, sweep};
+use super::*;
+use crate::agent::board_posts::Kind;
+
+/// Some day in 2026.
+const NOW: i64 = 1_798_495_200;
+const DAY: i64 = 24 * 60 * 60;
+
+/// A disk that fails, on the thread that asks for it.
+pub(super) mod disk {
+    use std::cell::Cell;
+    use std::fs::File;
+    use std::io::{Error, ErrorKind, Result, Write as _};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Fault {
+        /// Not a byte more goes on it.
+        Full,
+        /// It fills up after so many bytes of a write.
+        CutAt(usize),
+        /// The same, and what was written can't be taken back: spyc or the
+        /// machine died there.
+        DiedAt(usize),
+        /// A file can be added to, not made.
+        NoNewFile,
+    }
+
+    thread_local! {
+        static FAULT: Cell<Option<Fault>> = const { Cell::new(None) };
+    }
+
+    /// Do `work` on a disk with `fault`.
+    pub fn with<T>(fault: Fault, work: impl FnOnce() -> T) -> T {
+        FAULT.set(Some(fault));
+        let done = work();
+        FAULT.set(None);
+        done
+    }
+
+    fn full() -> Error {
+        Error::from(ErrorKind::StorageFull)
+    }
+
+    pub fn put(file: &mut File, bytes: &[u8]) -> Option<Result<()>> {
+        let most = match FAULT.get()? {
+            Fault::Full => 0,
+            Fault::CutAt(most) | Fault::DiedAt(most) => most,
+            Fault::NoNewFile => return None,
+        };
+        file.write_all(&bytes[..most.min(bytes.len())]).unwrap();
+        Some(Err(full()))
+    }
+
+    pub fn cut_back() -> Option<Result<()>> {
+        matches!(FAULT.get()?, Fault::DiedAt(_)).then(|| Err(full()))
+    }
+
+    pub fn replace() -> Option<Result<()>> {
+        FAULT.get().map(|_| Err(full()))
+    }
+}
+
+use disk::Fault;
+
+/// A state directory's boards and one project.
+struct Place {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+    home: PathBuf,
+}
+
+impl Place {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let (dir, home) = (root.join("boards"), root.join("web"));
+        crate::state::private::make_dir(&dir).unwrap();
+        fs::create_dir(&home).unwrap();
+        Self {
+            _tmp: tmp,
+            dir,
+            home,
+        }
+    }
+
+    /// The project's board, as a spyc that starts now has it.
+    fn board(&self) -> File {
+        File::of(&self.dir, &self.home)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.board().path
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(self.path()).unwrap()
+    }
+
+    /// The file's lines, each of them JSON.
+    fn lines(&self) -> Vec<Value> {
+        let text = self.text();
+        let lines = text.lines().map(serde_json::from_str);
+        lines.map(|line| line.unwrap()).collect()
+    }
+
+    /// Put a board there with these lines after the first.
+    fn holds(&self, next: u64, lines: &[Value]) {
+        let mut text = format!("{}\n", self.head(next));
+        for line in lines {
+            text += &line.to_string();
+            text.push('\n');
+        }
+        fs::write(self.path(), text).unwrap();
+    }
+
+    fn head(&self, next: u64) -> Value {
+        json!({"board": 1, "project": self.home, "next": next})
+    }
+}
+
+fn a_post(text: &str) -> Post {
+    Post {
+        at: NOW,
+        text: text.to_owned(),
+        tab: "tab".to_owned(),
+        agent: "claude".to_owned(),
+        place: "web:1".to_owned(),
+        ..Post::default()
+    }
+}
+
+/// Post `text` at `at`. Returns the number it got, or why it has none.
+fn post_at(board: &mut File, text: &str, at: i64) -> Result<u64, String> {
+    let mut post = Post { at, ..a_post(text) };
+    board.post(&mut post).1.map(|_| post.number)
+}
+
+fn post(board: &mut File, text: &str) -> Result<u64, String> {
+    post_at(board, text, NOW)
+}
+
+fn numbers(said: &[Said]) -> Vec<u64> {
+    let number = |said: &Said| match said {
+        Said::Post(post) => Some(post.number),
+        Said::Renamed { .. } => None,
+    };
+    said.iter().filter_map(number).collect()
+}
+
+/// The numbers a spyc that starts at `now` finds on the board.
+fn found(place: &Place, now: i64) -> Vec<u64> {
+    match place.board().open(now).unwrap() {
+        Read::Whole(said) => numbers(&said),
+        Read::Same => Vec::new(),
+        Read::More(said) => panic!("a first look says all: {said:?}"),
+    }
+}
+
+fn line(number: u64, at: i64) -> Value {
+    json!({"post": number, "at": at, "kind": "result", "title": format!("post {number}"),
+           "tab": "t", "agent": "codex", "place": "web:2"})
+}
+
+#[test]
+fn a_post_comes_back_as_it_was_written() {
+    let place = Place::new();
+    let mut said = Post {
+        kind: Kind::Question,
+        branch: "feat/csv".to_owned(),
+        ..a_post("tabs or \"commas\"? \u{e9}\\u{1b}")
+    };
+    place.board().post(&mut said).1.unwrap();
+    assert_eq!(said.number, 1);
+    let read = place.board().open(NOW);
+    assert_eq!(read, Ok(Read::Whole(vec![Said::Post(said)])));
+}
+
+/// A post that can't be written leaves the file as it was, whatever part of it
+/// was. Its number is the next one's.
+#[test]
+fn a_full_disk_leaves_the_file_as_it_was() {
+    for fault in [Fault::Full, Fault::CutAt(1), Fault::CutAt(40)] {
+        let place = Place::new();
+        let mut board = place.board();
+        assert_eq!(post(&mut board, "one"), Ok(1));
+        let was = place.text();
+        let why = disk::with(fault, || post(&mut board, "lost")).unwrap_err();
+        assert!(why.contains("can't be written"), "{why}");
+        assert_eq!(place.text(), was);
+        assert_eq!(post(&mut board, "two"), Ok(2));
+        assert_eq!(found(&place, NOW), [1, 2]);
+        assert_eq!(place.lines().len(), 3);
+    }
+}
+
+/// The first post of all on a full disk: no spyc finds a board that says
+/// anything, and the next post makes one.
+#[test]
+fn a_board_whose_making_was_cut_off_is_made_again() {
+    let head = Place::new().head(1).to_string().len();
+    for cut in [0, 1, 20, head, head + 1, head + 20] {
+        let place = Place::new();
+        let mut board = place.board();
+        disk::with(Fault::DiedAt(cut), || post(&mut board, "lost")).unwrap_err();
+        assert_eq!(found(&place, NOW), [0; 0], "cut at {cut}");
+        assert_eq!(post(&mut place.board(), "one"), Ok(1), "cut at {cut}");
+        assert_eq!(post(&mut board, "two"), Ok(2), "cut at {cut}");
+        assert_eq!(found(&place, NOW), [1, 2], "cut at {cut}");
+    }
+}
+
+/// A line cut off by a crash was never answered, so it is no post, even one
+/// that lacks only its end. What is written after it is read.
+#[test]
+fn a_line_cut_off_is_no_post_and_spoils_no_other() {
+    let place = Place::new();
+    post(&mut place.board(), "one").unwrap();
+    let kept = place.text();
+    post(&mut place.board(), "lost").unwrap();
+    let whole = place.text().len() - kept.len();
+    for cut in [1, 30, whole - 1] {
+        fs::write(place.path(), &kept).unwrap();
+        let mut board = place.board();
+        board.open(NOW).unwrap();
+        disk::with(Fault::DiedAt(cut), || post(&mut board, "lost")).unwrap_err();
+        assert_eq!(place.text().len(), kept.len() + cut);
+        assert_eq!(found(&place, NOW), [1], "cut at {cut}");
+        assert_eq!(post(&mut board, "after"), Ok(2), "cut at {cut}");
+        let read = place.board().open(NOW).unwrap();
+        let Read::Whole(said) = read else {
+            panic!("{read:?}");
+        };
+        assert!(!format!("{said:?}").contains("lost"), "{said:?}");
+        assert_eq!(numbers(&said), [1, 2], "cut at {cut}");
+    }
+}
+
+/// Spycs that post at the same time: every post is there, whole, under a
+/// number of its own.
+#[test]
+fn spycs_that_post_at_once_never_share_a_number() {
+    const EACH: usize = 40;
+    let place = Place::new();
+    let mut given: Vec<u64> = std::thread::scope(|threads| {
+        let mut spycs = Vec::new();
+        for spyc in 0..4 {
+            let place = &place;
+            spycs.push(threads.spawn(move || {
+                let mut board = place.board();
+                // One kept waiting for the lock is told so, and asks again.
+                let mut one = |n: usize| loop {
+                    match post(&mut board, &format!("{spyc}-{n}")) {
+                        Ok(number) => return number,
+                        Err(why) => assert!(why.contains("locked"), "{why}"),
+                    }
+                };
+                (0..EACH).map(&mut one).collect::<Vec<_>>()
+            }));
+        }
+        spycs.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    given.sort_unstable();
+    assert_eq!(given, (1..=160).collect::<Vec<u64>>());
+    assert_eq!(found(&place, NOW), given);
+    assert_eq!(place.lines().len(), 161);
+}
+
+/// A look says what the others wrote since the last, and each once.
+#[test]
+fn a_look_says_only_what_is_new() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    assert_eq!(here.open(NOW), Ok(Read::Same), "no file yet");
+    post(&mut there, "one").unwrap();
+    let Ok(Read::Whole(said)) = here.look() else {
+        panic!("a file that came");
+    };
+    assert_eq!(numbers(&said), [1]);
+    assert_eq!(here.look(), Ok(Read::Same));
+    post(&mut there, "two").unwrap();
+    there.renamed("tab", "tab2", NOW).unwrap();
+    let Ok(Read::More(said)) = here.look() else {
+        panic!("lines that were added");
+    };
+    assert_eq!(numbers(&said), [2]);
+    assert!(matches!(&said[1], Said::Renamed { was, tab } if was == "tab" && tab == "tab2"));
+    assert_eq!(here.look(), Ok(Read::Same));
+}
+
+/// A file of a later spyc's form, of another project or that is no board is
+/// neither read nor written, and the agent is told which file.
+#[test]
+fn a_file_that_isnt_this_boards_is_left_alone() {
+    let place = Place::new();
+    let heads = [
+        (
+            json!({"board": 2, "project": place.home, "next": 9}),
+            "later spyc",
+        ),
+        (json!({"board": 2, "shape": "new"}), "later spyc"),
+        (
+            json!({"board": 1, "project": "/else/web", "next": 9}),
+            "another project's",
+        ),
+        (json!({"notes": []}), "isn't a board"),
+        (json!("words"), "isn't a board"),
+    ];
+    for (head, says) in heads {
+        let text = format!("{head}\n{}\n", line(1, NOW - 90 * DAY));
+        fs::write(place.path(), &text).unwrap();
+        let mut board = place.board();
+        for why in [
+            board.open(NOW).unwrap_err(),
+            board.look().unwrap_err(),
+            post(&mut board, "x").unwrap_err(),
+            board.renamed("t", "u", NOW).unwrap_err(),
+            board.clear().unwrap_err(),
+        ] {
+            assert!(why.contains(says), "{why}");
+            assert!(why.contains(place.path().to_str().unwrap()), "{why}");
+        }
+        assert_eq!(place.text(), text);
+    }
+}
+
+/// What a later spyc adds with no new version: this one shows what it knows of
+/// it, gives none of its numbers again, and a rewrite keeps it to the letter.
+#[test]
+fn what_this_spyc_doesnt_know_is_passed_over_and_kept() {
+    let place = Place::new();
+    let mut with_body = line(3, NOW);
+    with_body["body"] = json!("# Report\n\nall of it");
+    with_body["later"] = json!({"a": [1, 2]});
+    let mut answer = line(4, NOW);
+    answer["answers"] = json!(3);
+    let mut note = line(7, NOW);
+    note["kind"] = json!("note");
+    note["agent"] = json!("user");
+    let later = [
+        with_body,
+        answer,
+        note,
+        json!({"go_on": 3, "at": NOW}),
+        json!({"off": 5, "at": NOW}),
+        json!({"some": "thing"}),
+    ];
+    let mut lines = vec![line(1, NOW - 40 * DAY)];
+    lines.extend(later.clone());
+    place.holds(1, &lines);
+    let mut head = place.head(1);
+    head["later"] = json!("kept");
+    let text = place
+        .text()
+        .replacen(&place.head(1).to_string(), &head.to_string(), 1);
+    fs::write(place.path(), text).unwrap();
+
+    let mut board = place.board();
+    let Ok(Read::Whole(said)) = board.open(NOW) else {
+        panic!("a board to read");
+    };
+    assert_eq!(numbers(&said), [3, 4], "the old post went, by a rewrite");
+    assert_eq!(place.lines()[1..], later);
+    assert_eq!(place.lines()[0]["later"], json!("kept"));
+    assert_eq!(post(&mut board, "after the note"), Ok(8));
+}
+
+/// A line that no spyc wrote, or of numbers no post has, is no post, and
+/// doesn't move the numbers.
+#[test]
+fn a_line_that_is_no_post_is_passed_over() {
+    let place = Place::new();
+    place.holds(1, &[line(1, NOW), line(u64::MAX, NOW), line(1 << 51, NOW)]);
+    let mut text = place.text();
+    text += "not json\n[1, 2]\n\n{\"post\":\"2\"}\n{\"post\":-4}\n{\"was\":3}\n";
+    fs::write(place.path(), text).unwrap();
+    assert_eq!(found(&place, NOW), [1]);
+    assert_eq!(post(&mut place.board(), "next"), Ok(2));
+}
+
+/// Another hand may have written the file: what is shown of it is cleaned.
+#[test]
+fn what_a_file_says_is_cleaned() {
+    let place = Place::new();
+    let mut bad = line(1, NOW);
+    for name in ["title", "agent", "place", "branch"] {
+        bad[name] = json!("a\u{1b}[2J\u{202e}b");
+    }
+    place.holds(1, &[bad]);
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    let [Said::Post(post)] = &said[..] else {
+        panic!("{said:?}");
+    };
+    for text in [&post.text, &post.agent, &post.place, &post.branch] {
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+        assert!(text.contains('b'), "{text:?}");
+    }
+}
+
+/// A thread goes thirty days after its last post, whole, and not before.
+#[test]
+fn a_thread_goes_thirty_days_after_its_last_post() {
+    let place = Place::new();
+    let mut answer = line(3, NOW - 10 * DAY);
+    answer["answers"] = json!(1);
+    let mut second = line(4, NOW - 9 * DAY);
+    second["answers"] = json!(3);
+    let lines = [
+        line(1, NOW - 50 * DAY),
+        line(2, NOW - 45 * DAY),
+        answer,
+        second,
+        line(5, NOW - 30 * DAY),
+        line(6, NOW - 30 * DAY - 1),
+    ];
+    place.holds(1, &lines);
+    assert_eq!(found(&place, NOW), [1, 3, 4, 5]);
+    assert_eq!(found(&place, NOW + 21 * DAY), [1, 3, 4]);
+    // Once its last post is too old, all of it is.
+    assert_eq!(found(&place, NOW + 21 * DAY + 1), [0; 0]);
+    assert_eq!(post(&mut place.board(), "next"), Ok(7), "numbers go on");
+}
+
+/// A spyc that runs for a month trims as it posts, and says what is left.
+#[test]
+fn posts_age_while_spyc_runs() {
+    let place = Place::new();
+    let mut board = place.board();
+    board.open(NOW).unwrap();
+    post_at(&mut board, "old", NOW).unwrap();
+    post_at(&mut board, "newer", NOW + 20 * DAY).unwrap();
+    let mut last = a_post("last");
+    last.at = NOW + 31 * DAY;
+    let (others, written) = board.post(&mut last);
+    assert_eq!(others, Read::Same);
+    let Ok(Read::Whole(left)) = written else {
+        panic!("a trim says the whole board: {written:?}");
+    };
+    assert_eq!(numbers(&left), [2, 3]);
+    assert_eq!(found(&place, NOW + 31 * DAY), [2, 3]);
+}
+
+/// Past 4 MB the threads silent the longest go, whole, with room left for the
+/// posts to come. A post that is still being answered stays.
+#[test]
+fn a_full_board_loses_the_threads_silent_the_longest() {
+    let place = Place::new();
+    let body = "x".repeat(400 << 10);
+    let lines: Vec<Value> = (1..=11)
+        .map(|n| {
+            let mut line = line(n, NOW - 100 + n as i64);
+            line["body"] = json!(body);
+            if n == 11 {
+                line["answers"] = json!(1);
+            }
+            line
+        })
+        .collect();
+    place.holds(1, &lines);
+    let size = || fs::metadata(place.path()).unwrap().len();
+    assert!(size() > CAP);
+    let mut board = place.board();
+    assert_eq!(post(&mut board, "one more"), Ok(12));
+    assert!(size() <= CAP - ROOM, "{}", size());
+    let left = found(&place, NOW);
+    assert_eq!(left, [1, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    let ino = || std::os::unix::fs::MetadataExt::ino(&fs::metadata(place.path()).unwrap());
+    let was = ino();
+    assert_eq!(post(&mut board, "and one"), Ok(13));
+    assert_eq!(ino(), was, "rewritten for each post");
+}
+
+/// The latest thread stays, however big.
+#[test]
+fn a_board_of_one_huge_thread_keeps_it() {
+    let place = Place::new();
+    let mut huge = line(1, NOW);
+    huge["body"] = json!("x".repeat(CAP as usize));
+    place.holds(1, &[huge]);
+    assert_eq!(found(&place, NOW), [1]);
+}
+
+/// A trim that can't be written loses no post, and is made up for later.
+#[test]
+fn a_trim_that_fails_leaves_the_post_written() {
+    let place = Place::new();
+    place.holds(1, &[line(1, NOW - 40 * DAY)]);
+    let mut board = place.board();
+    let posted = disk::with(Fault::NoNewFile, || post(&mut board, "one"));
+    assert_eq!(posted, Ok(2));
+    assert_eq!(place.lines().len(), 3, "as it was, and the post");
+    assert_eq!(post(&mut board, "two"), Ok(3));
+    assert_eq!(found(&place, NOW), [2, 3]);
+}
+
+/// No number is given twice: not after a clear, not by a spyc that starts
+/// after one, and not by one that sees the file gone.
+#[test]
+fn a_number_is_never_given_again() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    post(&mut here, "one").unwrap();
+    post(&mut here, "two").unwrap();
+    assert_eq!(there.clear(), Ok(2));
+    assert_eq!(place.lines(), [place.head(3)]);
+    assert_eq!(here.look(), Ok(Read::Whole(Vec::new())));
+    assert_eq!(post(&mut place.board(), "three"), Ok(3));
+    assert_eq!(post(&mut here, "four"), Ok(4));
+    fs::remove_file(place.path()).unwrap();
+    assert_eq!(here.look(), Ok(Read::Whole(Vec::new())));
+    assert_eq!(post(&mut here, "five"), Ok(5));
+    assert_eq!(found(&place, NOW), [5]);
+}
+
+/// A clear that fails takes nothing off and says so. One that works takes what
+/// a rewrite cut off left behind, too, and no other board's.
+#[test]
+fn a_clear_leaves_no_word_or_all_of_them() {
+    let place = Place::new();
+    let mut board = place.board();
+    post(&mut board, "a secret").unwrap();
+    let name = place
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let left = place.dir.join(format!(".{name}.77.tmp"));
+    let another = place.dir.join(".other.0011.jsonl.77.tmp");
+    fs::write(&left, "a secret").unwrap();
+    fs::write(&another, "another's").unwrap();
+    let was = place.text();
+    let why = disk::with(Fault::NoNewFile, || board.clear()).unwrap_err();
+    assert!(why.contains("can't be written"), "{why}");
+    assert_eq!(place.text(), was);
+    assert_eq!(board.clear(), Ok(1));
+    assert!(!place.text().contains("secret"));
+    assert!(!left.exists() && another.exists());
+}
+
+#[test]
+fn a_clear_of_a_board_never_posted_on_makes_no_file() {
+    let place = Place::new();
+    assert_eq!(place.board().clear(), Ok(0));
+    assert_eq!(place.board().renamed("a", "b", NOW), Ok(Read::Same));
+    assert!(!place.path().exists());
+}
+
+/// Two projects in folders of one name, and one whose name says nothing a file
+/// can be called, have a file each. A link to a project leads to its board.
+#[test]
+fn a_file_is_the_projects_whole_path() {
+    let place = Place::new();
+    let dir = place.home.parent().unwrap();
+    let other = dir.join("else/web");
+    fs::create_dir_all(&other).unwrap();
+    let odd = dir.join("..; rm \u{1b}/web".replace('/', "_"));
+    fs::create_dir(&odd).unwrap();
+    std::os::unix::fs::symlink(&place.home, dir.join("link")).unwrap();
+    let path = |home: &Path| File::of(&place.dir, home).path;
+    assert_ne!(path(&place.home), path(&other));
+    assert_eq!(path(&place.home), path(&dir.join("link")));
+    let name = path(&odd).file_name().unwrap().to_str().unwrap().to_owned();
+    assert!(name.starts_with("____rm_"), "{name}");
+    let known = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    assert!(known, "{name}");
+    // The same on every machine and with every Rust: the file is found again.
+    let fixed = File::of(&place.dir, Path::new("/no/such/place/web")).path;
+    assert_eq!(fixed, place.dir.join("web.cc037ee5f9d058d8.jsonl"));
+}
+
+/// A start takes away the boards that nothing has written for thirty days, and
+/// what their rewrites left. A file that is no board's stays.
+#[test]
+fn a_board_nobody_writes_goes_after_thirty_days() {
+    let place = Place::new();
+    let put = |name: &str, at: i64| {
+        let path = place.dir.join(name);
+        fs::write(&path, "x").unwrap();
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(at as u64);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(at).unwrap();
+        path
+    };
+    let old = NOW - 30 * DAY - 1;
+    let gone = [put("a.00.jsonl", old), put(".a.00.jsonl.9.tmp", old)];
+    let stay = [
+        put("b.00.jsonl", NOW - 30 * DAY),
+        put("c.00.jsonl", NOW),
+        put("notes.txt", old),
+        put("changing.lock", old),
+    ];
+    sweep(&place.dir, NOW);
+    assert!(gone.iter().all(|path| !path.exists()));
+    assert!(stay.iter().all(|path| path.exists()));
+}
+
+/// The thread, told of `writes` in order. Returns all it said.
+fn told(dir: Option<PathBuf>, writes: impl IntoIterator<Item = Write>) -> Vec<Note> {
+    let (tx, notes) = channel();
+    let notes_to = WakingSender::new(tx, std::sync::Arc::new(|| {}));
+    let writer = spawn(dir, Box::new(|| NOW), notes_to).unwrap();
+    for write in writes {
+        writer.send(write).unwrap();
+    }
+    drop(writer);
+    notes.iter().collect()
+}
+
+/// A post for the thread, asked `ago`, and where its answer comes.
+fn posting(whose: &Whose, ago: Duration) -> (Write, Receiver<Result<u64, String>>) {
+    let (tx, answer) = channel();
+    let mut posting = Posting::new(whose.clone(), a_post("hello"), move |said| {
+        tx.send(said).unwrap();
+    });
+    posting.asked = posting.asked.checked_sub(ago).unwrap();
+    (Write::Post(Box::new(posting)), answer)
+}
+
+/// A post gets the thread's time and its number, and the note of it is there
+/// before the agent's answer.
+#[test]
+fn the_thread_notes_a_post_and_then_answers() {
+    let place = Place::new();
+    let whose = Whose::Home(place.home.clone());
+    let (tx, notes) = channel();
+    let writer = spawn(
+        Some(place.dir.clone()),
+        Box::new(|| NOW + 5),
+        WakingSender::new(tx, std::sync::Arc::new(|| {})),
+    )
+    .unwrap();
+    let (write, answer) = posting(&whose, Duration::ZERO);
+    writer.send(write).unwrap();
+    assert_eq!(answer.recv().unwrap(), Ok(1));
+    let there: Vec<Note> = notes.try_iter().collect();
+    let posted = Post {
+        number: 1,
+        at: NOW + 5,
+        ..a_post("hello")
+    };
+    assert_eq!(
+        there,
+        [
+            Note::Folder(place.dir),
+            Note::Posted(whose, Box::new(posted))
+        ]
+    );
+}
+
+/// An agent whose connection has all but given up is told so, and its post
+/// isn't written after that.
+#[test]
+fn a_post_the_disk_kept_waiting_isnt_written() {
+    let place = Place::new();
+    let whose = Whose::Home(place.home.clone());
+    let (write, answer) = posting(&whose, ANSWERED_WITHIN + Duration::from_secs(1));
+    let notes = told(Some(place.dir.clone()), [write]);
+    assert!(answer.recv().unwrap().unwrap_err().contains("too slow"));
+    assert_eq!(notes, [Note::Folder(place.dir.clone())]);
+    assert!(!place.path().exists());
+}
+
+/// With no state directory, and for a project with no home, posts are numbered
+/// and no file is made.
+#[test]
+fn a_board_in_memory_makes_no_file() {
+    let place = Place::new();
+    let home = Whose::Home(place.home.clone());
+    let none = Whose::Project(crate::project_id::ProjectId::new());
+    for (dir, whose) in [(None, &home), (Some(place.dir.clone()), &none)] {
+        let (one, first) = posting(whose, Duration::ZERO);
+        let (two, second) = posting(whose, Duration::ZERO);
+        let notes = told(dir, [one, two, Write::Clear(whose.clone())]);
+        assert_eq!(first.recv().unwrap(), Ok(1));
+        assert_eq!(second.recv().unwrap(), Ok(2));
+        assert_eq!(notes.last(), Some(&Note::Cleared(whose.clone(), Ok(0))));
+    }
+    assert!(!place.path().exists());
+}

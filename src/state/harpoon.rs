@@ -288,7 +288,7 @@ fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
 
 /// `file` once `lock` has locked it, asked again while a peer holds it; `None`
 /// where the file system has no `flock`, as a list is then changed without it.
-fn locked(
+pub(super) fn locked(
     file: std::fs::File,
     lock: impl Fn(&std::fs::File) -> rustix::io::Result<()>,
 ) -> std::io::Result<Option<std::fs::File>> {

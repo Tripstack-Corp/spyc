@@ -407,8 +407,8 @@ pub struct AppState {
     /// Pure question correlation keyed by ephemeral pane id; never persisted.
     pub codex_recovery:
         std::collections::HashMap<String, crate::agent::codex_recovery::CodexRecovery>,
-    /// What each tab's agent has posted for the agent board, by pane id; never
-    /// persisted.
+    /// What agents have posted on each project's board, as this spyc has read
+    /// it (`App::settle_boards`).
     pub board_posts: crate::agent::board_posts::Posts,
     pub user_host: String,
     pub pending_new_tab_cmd: Option<String>,

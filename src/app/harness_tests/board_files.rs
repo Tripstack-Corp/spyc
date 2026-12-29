@@ -192,7 +192,7 @@ fn a_project_with_no_home_keeps_its_board_in_memory() {
         assert!(told.contains("memory only"), "{told}");
         assert_eq!(number(t, 0, 0, "again"), 2);
         assert_eq!(shown(t, "hello").len(), 2);
-        assert_eq!(files(), [PathBuf::new(); 0]);
+        assert_eq!(files(), Vec::<PathBuf>::new());
     });
 }
 
@@ -205,9 +205,20 @@ fn a_moved_project_folder_starts_a_board_where_it_is_opened_next() {
         assert_eq!(number(t, 0, 0, "before"), 1);
         let (was, now) = (t.home(0), t.home(0).with_file_name("moved"));
         std::fs::rename(&was, &now).unwrap();
-        assert_eq!(number(t, 0, 0, "after"), 2, "the spyc that has it open");
+        let own = pane_id(t, 0, 0);
+        let posted = |t: &mut Many, text| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            t.app.route_mcp_request(asks(&own, text, reply));
+            match answer.recv().expect("an answer") {
+                McpResponse::Ok { message } => message,
+                McpResponse::Error { message } => panic!("refused: {message}"),
+            }
+        };
+        let after = posted(t, "after");
+        assert!(after.starts_with("Posted as #2."), "{after}");
         t.app.state.active_project_mut().home = Some(now);
-        assert_eq!(number(t, 0, 0, "at its new place"), 1);
+        let there = posted(t, "at its new place");
+        assert!(there.starts_with("Posted as #1."), "{there}");
         assert_eq!(files().len(), 2);
     });
 }
@@ -223,7 +234,7 @@ fn board_clear_takes_the_words_out_of_the_file() {
         t.app.dispatch_command("board clear");
         let asked = match &t.app.state.mode {
             Mode::Prompting(prompt) => prompt.prefix.clone(),
-            _ => panic!("it asked nothing"),
+            Mode::Normal => panic!("it asked nothing"),
         };
         assert!(
             asked.contains("2 posts") && asked.contains("aproj"),
@@ -271,7 +282,8 @@ fn the_event_log_has_no_word_of_a_post() {
         t.agent(1);
         number(t, 1, 0, "the password is hunter2");
         t.app.settle_events();
-        let events: Vec<String> = t.app.state.events.iter().map(|e| e.to_line()).collect();
+        let events = t.app.state.events.iter();
+        let events: Vec<_> = events.map(state::events::Event::to_line).collect();
         let own: Vec<_> = events
             .iter()
             .filter(|e| e.contains("#1 progress"))
@@ -382,5 +394,69 @@ fn the_loop_never_waits_for_the_disk() {
         assert!(matches!(&answered, McpResponse::Ok { message } if message.contains("#2")));
         assert_eq!(file().len(), 3);
         assert_eq!(shown(t, "held up").len(), 2);
+    });
+}
+
+/// spyc on its way out, by `:q`, `^d` or `:upgrade`, first has what it took
+/// written and answered.
+#[test]
+fn what_was_taken_is_written_before_spyc_goes() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let own = pane_id(t, 0, 0);
+        let answers: Vec<_> = (0..5)
+            .map(|n| {
+                let (reply, answer) = std::sync::mpsc::channel();
+                t.app
+                    .route_mcp_request(asks(&own, &format!("post {n}"), reply));
+                answer
+            })
+            .collect();
+        t.app.flush_boards();
+        for answer in answers {
+            assert!(matches!(answer.try_recv(), Ok(McpResponse::Ok { .. })));
+        }
+        assert_eq!(file().len(), 6);
+    });
+}
+
+/// The other spyc's posts come by the watcher: its folder is watched, and a
+/// change to a board has the loop look. A change elsewhere hasn't, nor has
+/// the lock that each look takes.
+#[test]
+fn a_change_in_the_boards_folder_is_looked_at() {
+    with_projects(THREE, 0, |t| {
+        let (mut other, _jars) = t.beside();
+        t.agent(0);
+        other.agent(0);
+        settle(t, 0, &mut RunCtx::for_test());
+        crate::patience::until("the folder", Duration::from_millis(5), || {
+            settle(t, 0, &mut RunCtx::for_test());
+            t.app.runtime.boards.files.folder().is_some()
+        });
+        let folder = t.app.runtime.boards.files.folder().unwrap().to_path_buf();
+        assert!(t.app.config_parents().contains(&folder), "it isn't watched");
+        number(&mut other, 0, 0, "from the other");
+        let theirs = pane_id(&mut other, 0, 0);
+        let change = |path: PathBuf| {
+            notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
+                .add_path(path)
+        };
+        let mut ctx = RunCtx::for_test();
+        let heard = |t: &mut Many, ctx: &mut RunCtx, event| {
+            ctx.fs_pending.push(event);
+            let now = t.at(1);
+            t.app.ingest_fs_and_maybe_refresh(now, ctx);
+            t.app.flush_boards();
+            t.app.state.board_posts.newest(&theirs).is_some()
+        };
+        assert!(
+            !heard(t, &mut ctx, change(t.home(0).join("x"))),
+            "elsewhere"
+        );
+        let lock = change(folder.join("changing.lock"));
+        assert!(!heard(t, &mut ctx, lock), "a look asks for the next");
+        let file = folder.join(files()[0].file_name().unwrap());
+        assert!(heard(t, &mut ctx, change(file)));
     });
 }

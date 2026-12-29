@@ -580,6 +580,7 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
 | `:lua` | Scripts: `status` / `on` / `off` / `reload` |
 | `:stderr` | spyc's own error log for this run. The status bar's `⚠N` counts the lines you haven't seen, and a click on it opens this |
 | `:events` / `:log` | The last 5,000 messages of this session, newest last, with their time, project and tab. It leaves out progress and hints. Kept across crashes, `^d` and `:upgrade` |
+| `:board` | All that agents posted on this project's [board](features/projects.md#the-projects-board), newest first. `clear` takes every post off it, once you say `y` |
 | `:prompt` | `:prompt <name>` types one of your `[prompts]` into the active tab. Alone, list them |
 | `:notify test` | Try every way spyc can notify you |
 | `:date` | The date and time, in UTC |

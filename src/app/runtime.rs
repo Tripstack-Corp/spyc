@@ -450,9 +450,8 @@ pub(super) struct Runtime {
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
-    /// The branch and worktree of each agent on the board in view, landed with
-    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
-    pub(super) board_places: super::agent_board::places::Places,
+    /// What the agent board looks up off the loop, and the boards on disk.
+    pub(super) boards: super::agent_board::Boards,
     /// What each scope claim covers and where each open column is
     /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
     /// `apply_claim_looks`.
@@ -690,7 +689,7 @@ impl Runtime {
             git_looks: Landing::default(),
             cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
-            board_places: super::agent_board::places::Places::default(),
+            boards: super::agent_board::Boards::default(),
             claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),

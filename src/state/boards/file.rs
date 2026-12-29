@@ -1,0 +1,368 @@
+//! One board's file: read what was added, append, trim and clear, under the
+//! lock every spyc takes. What is in a line is [`super::lines`]'.
+
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use rustix::fs::OFlags;
+use sha2::{Digest as _, Sha256};
+
+use super::{CAP, KEPT_FOR, ROOM, lines};
+use crate::agent::board_posts::{Post, Said};
+use crate::state::private;
+
+/// The most characters of a project's name in its file's.
+const NAME_CHARS: usize = 64;
+
+/// What ends a line that a crash or a full disk cut off, whose writer was never
+/// answered: no JSON ends so, even one that lacked only its line's end.
+const CUT_OFF: &str = "#\n";
+
+/// What a look at a file found.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Read {
+    /// Nothing new.
+    Same,
+    /// These lines were added.
+    More(Vec<Said>),
+    /// It is another file now, or was never read: these are all its lines.
+    Whole(Vec<Said>),
+}
+
+/// How far a file has been read: its inode, and the end of its last whole line.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    ino: u64,
+    end: u64,
+}
+
+pub(super) struct File {
+    dir: PathBuf,
+    pub(super) path: PathBuf,
+    project: PathBuf,
+    seen: Option<Seen>,
+    /// The next post's number, above every one this spyc has seen or given:
+    /// a file that went doesn't make it start again.
+    next: u64,
+    /// When the thread silent the longest was last posted in, or before;
+    /// `None` until a trim has looked.
+    oldest: Option<i64>,
+}
+
+impl File {
+    /// The file of the project at `home` in `dir`, under the path the disk
+    /// gives it, so a link to a project leads to the same board. It stays that
+    /// path's, though the folder is moved.
+    pub(super) fn of(dir: &Path, home: &Path) -> Self {
+        let project = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+        Self {
+            dir: dir.to_path_buf(),
+            path: dir.join(name(&project)),
+            project,
+            seen: None,
+            next: 1,
+            oldest: None,
+        }
+    }
+
+    /// Have the next look say the whole board.
+    pub(super) const fn forget(&mut self) {
+        self.seen = None;
+    }
+
+    /// The whole board, the threads too old taken off first.
+    pub(super) fn open(&mut self, now: i64) -> Result<Read, String> {
+        // One that can't be locked, on a disk that can't be written, is read.
+        let lock = lock(&self.dir);
+        let read = self.read()?;
+        let trimmed = lock.map_or(Read::Same, |_held| self.trim(now));
+        Ok(if trimmed == Read::Same { read } else { trimmed })
+    }
+
+    /// What was added since the last look.
+    pub(super) fn look(&mut self) -> Result<Read, String> {
+        // A peer that keeps the lock too long hides nothing: only whole lines
+        // are read.
+        let _held = lock(&self.dir);
+        self.read()
+    }
+
+    /// Write `post` under the next number. Returns what others wrote before it
+    /// and, once it is written, what a trim after it left.
+    pub(super) fn post(&mut self, post: &mut Post) -> (Read, Result<Read, String>) {
+        let _held = match lock(&self.dir) {
+            Ok(held) => held,
+            Err(e) => return (Read::Same, Err(not_locked(&e))),
+        };
+        let others = match self.read() {
+            Ok(others) => others,
+            Err(why) => return (Read::Same, Err(why)),
+        };
+        post.number = self.next;
+        let written = self.append(&lines::of_post(post)).map(|()| {
+            self.next = post.number + 1;
+            self.trim(post.at)
+        });
+        (others, written)
+    }
+
+    /// Write that the tab `was` goes on as `tab`, on a board there is.
+    pub(super) fn renamed(&mut self, was: &str, tab: &str, at: i64) -> Result<Read, String> {
+        let _held = lock(&self.dir).map_err(|e| not_locked(&e))?;
+        let read = self.read()?;
+        if self.seen.is_some() {
+            // One that isn't written costs an old post its place on a row.
+            let _ = self.append(&lines::of_renamed(was, tab, at));
+        }
+        Ok(read)
+    }
+
+    /// Take every post out of the file. Returns how many there were.
+    pub(super) fn clear(&mut self) -> Result<usize, String> {
+        let _held = lock(&self.dir).map_err(|e| not_locked(&e))?;
+        self.read()?;
+        if self.seen.is_none() {
+            return Ok(0);
+        }
+        let done = self.text().and_then(|(head, rest)| {
+            self.rewrite(&head, "")?;
+            // What a rewrite that was cut off left holds posts too.
+            let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+            let left = format!(".{name}.");
+            for file in private::list(&self.dir).unwrap_or_default() {
+                let own = file.name.to_string_lossy();
+                if own.starts_with(&left) && own.ends_with(".tmp") {
+                    let _ = private::remove(&file.path);
+                }
+            }
+            let posts = lines::read(&rest).said;
+            Ok(posts.iter().filter(|s| matches!(s, Said::Post(_))).count())
+        });
+        self.forget();
+        self.oldest = None;
+        done.map_err(|e| cant("written", &e))
+    }
+
+    fn read(&mut self) -> Result<Read, String> {
+        let mut file = match private::open_read(&self.path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let gone = self.seen.take().is_some();
+                return Ok(if gone {
+                    Read::Whole(Vec::new())
+                } else {
+                    Read::Same
+                });
+            }
+            Err(e) => return Err(cant("read", &e)),
+        };
+        let mut added = || -> io::Result<(Seen, bool, String)> {
+            let now = file.metadata()?;
+            let same = |seen: &Seen| seen.ino == now.ino() && seen.end <= now.len();
+            let from = self.seen.filter(same).map_or(0, |seen| seen.end);
+            file.seek(SeekFrom::Start(from))?;
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+            let seen = Seen {
+                ino: now.ino(),
+                end: from + whole as u64,
+            };
+            let text = String::from_utf8_lossy(&bytes[..whole]).into_owned();
+            Ok((seen, from == 0, text))
+        };
+        let (seen, anew, text) = added().map_err(|e| cant("read", &e))?;
+        let rest = if anew && let Some((head, after)) = text.split_once('\n') {
+            let next = lines::next_in(head, &self.project)
+                .map_err(|why| format!("{} {why}", self.path.display()))?;
+            self.next = self.next.max(next);
+            after
+        } else {
+            text.as_str()
+        };
+        let lines = lines::read(rest);
+        self.next = self.next.max(lines.highest + 1);
+        let before = self.seen.replace(seen);
+        if anew {
+            self.oldest = None;
+            // Its first line was cut off as it was made: it says nothing yet.
+            let still_none = before.is_some_and(|was| was.end == 0) && text.is_empty();
+            return Ok(if still_none {
+                Read::Same
+            } else {
+                Read::Whole(lines.said)
+            });
+        }
+        Ok(if lines.said.is_empty() {
+            Read::Same
+        } else {
+            Read::More(lines.said)
+        })
+    }
+
+    /// The first line, and the whole lines after it.
+    fn text(&self) -> io::Result<(String, String)> {
+        let bytes = private::read(&self.path)?;
+        let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+        let text = String::from_utf8_lossy(&bytes[..whole]);
+        let (head, rest) = text.split_once('\n').unwrap_or_default();
+        Ok((head.to_owned(), rest.to_owned()))
+    }
+
+    /// Add `line`, the lock held and the file just read: whole or not at all.
+    fn append(&mut self, line: &str) -> Result<(), String> {
+        let write = || -> io::Result<Seen> {
+            let mut file = private::open_file(&self.path, OFlags::APPEND)?;
+            let now = file.metadata()?;
+            let (ino, mut len) = (now.ino(), now.len());
+            let read = self.seen.filter(|seen| seen.ino == ino);
+            if read.is_none() && len > 0 {
+                return Err(io::Error::other("another program made it just now"));
+            }
+            let end = read.map_or(0, |seen| seen.end);
+            let mut text = String::new();
+            if end == 0 {
+                // New, or cut off in its first line, before any post was
+                // answered.
+                file.set_len(0)?;
+                len = 0;
+                text = lines::head(&self.project, self.next, None) + "\n";
+            } else if len > end {
+                CUT_OFF.clone_into(&mut text);
+            }
+            text.push_str(line);
+            text.push('\n');
+            if let Err(e) = put(&mut file, text.as_bytes()) {
+                let _ = cut_back(&file, len);
+                return Err(e);
+            }
+            Ok(Seen {
+                ino,
+                end: len + text.len() as u64,
+            })
+        };
+        self.seen = Some(write().map_err(|e| cant("written", &e))?);
+        Ok(())
+    }
+
+    /// Take off the threads too old at `now`, and with more than [`CAP`] in the
+    /// file those silent the longest. The posts are written: one that fails is
+    /// tried again at the next.
+    fn trim(&mut self, now: i64) -> Read {
+        let since = now.saturating_sub(KEPT_FOR);
+        let full = self.seen.is_some_and(|seen| seen.end > CAP);
+        let young = self.oldest.is_some_and(|oldest| oldest >= since);
+        if self.seen.is_none_or(|seen| seen.end == 0) || (young && !full) {
+            return Read::Same;
+        }
+        let most = if full { CAP - ROOM } else { u64::MAX };
+        let trimmed = self.text().and_then(|(head, rest)| {
+            let left = lines::trim(&rest, since, most);
+            if left.less {
+                self.rewrite(&head, &left.text)?;
+            }
+            Ok(left)
+        });
+        let Ok(left) = trimmed else {
+            self.oldest = None;
+            return Read::Same;
+        };
+        let read = if left.less {
+            self.forget();
+            self.read().unwrap_or(Read::Same)
+        } else {
+            Read::Same
+        };
+        self.oldest = left.oldest.or(Some(now));
+        read
+    }
+
+    /// Put a file with the first line `head`, brought up to date, and `rest` in
+    /// this one's place.
+    fn rewrite(&self, head: &str, rest: &str) -> io::Result<()> {
+        let head = lines::head(&self.project, self.next, Some(head));
+        replace(&self.path, format!("{head}\n{rest}").as_bytes())
+    }
+}
+
+/// `NAME.HASH.jsonl` for the project at `path`.
+fn name(path: &Path) -> String {
+    let own = path.file_name().unwrap_or_default().to_string_lossy();
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    let own: String = own
+        .chars()
+        .take(NAME_CHARS)
+        .map(|c| if plain(c) { c } else { '_' })
+        .collect();
+    let hash = Sha256::digest(path.as_os_str().as_bytes());
+    let hash = hash.iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b));
+    format!("{own}.{hash:016x}.jsonl")
+}
+
+/// The lock that a file is read and changed under, let go as it drops. One for
+/// every board, as a rewrite puts another file in a board's place.
+fn lock(dir: &Path) -> io::Result<Option<std::fs::File>> {
+    let file = private::open_file(&dir.join("changing.lock"), OFlags::empty())?;
+    crate::state::harpoon::locked(file, |file| {
+        rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+    })
+}
+
+fn not_locked(e: &io::Error) -> String {
+    if e.kind() == io::ErrorKind::WouldBlock {
+        return "another spyc keeps the boards locked: try again".to_owned();
+    }
+    cant("written", e)
+}
+
+fn cant(be: &str, e: &io::Error) -> String {
+    format!("the board's file can't be {be}: {e}")
+}
+
+/// Remove each board's file, and what a rewrite left, that nothing has written
+/// for [`KEPT_FOR`] at `now`.
+pub(super) fn sweep(dir: &Path, now: i64) {
+    let Ok(_held) = lock(dir) else {
+        return;
+    };
+    let since = u64::try_from(now.saturating_sub(KEPT_FOR)).unwrap_or(0);
+    let since = UNIX_EPOCH + Duration::from_secs(since);
+    for file in private::list(dir).unwrap_or_default() {
+        let name = file.name.to_string_lossy();
+        let own = name.ends_with(".jsonl") || (name.starts_with('.') && name.ends_with(".tmp"));
+        if own && file.is_file() && file.modified() < since {
+            let _ = private::remove(&file.path);
+        }
+    }
+}
+
+/// Write `bytes` at the end of `file`.
+fn put(file: &mut std::fs::File, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(failed) = super::tests::disk::put(file, bytes) {
+        return failed;
+    }
+    file.write_all(bytes)
+}
+
+/// Take what a failed [`put`] wrote off the end of `file`.
+fn cut_back(file: &std::fs::File, len: u64) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(failed) = super::tests::disk::cut_back() {
+        return failed;
+    }
+    file.set_len(len)
+}
+
+/// Put `bytes` in the place of the file at `path`, on the disk before it
+/// returns: a power cut leaves the old file or the new.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(failed) = super::tests::disk::replace() {
+        return failed;
+    }
+    private::write_synced(path, bytes)
+}

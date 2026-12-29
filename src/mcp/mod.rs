@@ -63,7 +63,8 @@ pub fn mcp_log(msg: &str) {
 
 /// Whether to log full MCP message/response *bodies* (opt-in). Off by
 /// default: a `get_file_content` response is the entire file text, so
-/// logging bodies mirrors every file the agent reads into the log. Set
+/// logging bodies mirrors every file the agent reads into the log, and every
+/// word it posts on a board (`post_to_board`). Set
 /// `SPYC_MCP_DEBUG=1` to include bodies when diagnosing a protocol issue.
 fn log_bodies() -> bool {
     std::env::var_os("SPYC_MCP_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")

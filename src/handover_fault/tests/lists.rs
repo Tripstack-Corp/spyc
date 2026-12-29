@@ -649,6 +649,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "reads a program's working directory",
     ),
     (
+        "src/state/boards.rs",
+        "spawn",
+        false,
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
         "src/state/event_log.rs",
         "spawn",
         false,
@@ -813,6 +819,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "program",
         "a dropped host's program of spyc's own (a `Child`): the thread only \
          calls its `wait`, which reaps it",
+    ),
+    (
+        "src/state/boards.rs",
+        "spawn",
+        "clock",
+        "reads the machine's clock",
     ),
     (
         "src/state/event_log.rs",
@@ -1719,6 +1731,36 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
     ("src/skill/mod.rs", "remove_in", "the agent skill's files"),
+    (
+        "src/state/boards.rs",
+        "run",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "clear",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "append",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "lock",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "sweep",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "replace",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
     (
         "src/state/event_log.rs",
         "append",

@@ -555,6 +555,7 @@ impl App {
         // Released jars no quit let go: a loop that ended another way. With
         // no word that the answer was written, they stay this session's.
         let _ = self.let_released_jars_go();
+        self.flush_boards();
         if !ends_jars {
             self.end_closed_starts("quit");
         }
@@ -656,6 +657,7 @@ impl App {
         };
         self.state.note_event(&format!("{crash}: {runs_on}"));
         self.finish_autosave_within(Duration::from_secs(5));
+        self.flush_boards();
         // A tab closed just before ends all the same (#2559).
         self.see_closes_out(crash);
         self.close_event_log();
