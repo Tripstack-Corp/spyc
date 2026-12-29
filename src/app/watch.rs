@@ -69,6 +69,21 @@ pub(super) const fn is_readonly_access(kind: EventKind) -> bool {
     )
 }
 
+/// Whether `ev` says only that `log` was written to, the file this spyc logs
+/// to, if it does. It logs each event it hears of, so one of these would ask
+/// for the next (`debug_log`). It goes by the name, as the watcher can name the
+/// file through a link. Its removal writes nothing, and is a change like any other.
+fn is_of_the_own_log(ev: &notify::Event, log: Option<&std::ffi::OsStr>) -> bool {
+    let Some(log) = log else {
+        return false;
+    };
+    let is_it = |path: &PathBuf| path.file_name() == Some(log);
+    !matches!(ev.kind, EventKind::Remove(_))
+        && !ev.need_rescan()
+        && !ev.paths.is_empty()
+        && ev.paths.iter().all(is_it)
+}
+
 /// What the watcher asks to hear: everything but opens and reads. Dropped here
 /// alone they still take room in inotify's queue, where counting a large tree,
 /// or walking it for git, can crowd out what matters, and an overflow asks for
@@ -293,6 +308,7 @@ pub fn spawn_watch_worker(
         }
         if let Ok(ev) = res
             && !is_readonly_access(ev.kind)
+            && !is_of_the_own_log(&ev, crate::debug_log::own_name())
         {
             let _ = watcher_tx.send(Message::FsEvent(ev));
         }
@@ -790,7 +806,10 @@ fn preview_parent_to_watch(preview: Option<&Path>, new_dir: &Path) -> Option<Pat
 
 #[cfg(test)]
 mod tests {
-    use super::{Message, Slots, Watches, gather, is_readonly_access, preview_parent_to_watch};
+    use super::{
+        Message, Slots, Watches, gather, is_of_the_own_log, is_readonly_access,
+        preview_parent_to_watch,
+    };
     use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, MetadataKind, ModifyKind};
     use notify::{EventKind, RecursiveMode};
     use std::collections::HashMap;
@@ -1168,6 +1187,35 @@ mod tests {
         assert!(is_readonly_access(EventKind::Access(AccessKind::Close(
             AccessMode::Read
         ))));
+    }
+
+    /// A write to this spyc's own debug log is no news, by whatever path it is
+    /// named. All else is: what comes with it, another spyc's log, and its
+    /// removal.
+    #[test]
+    fn only_a_write_to_the_own_log_is_no_news() {
+        let log = Some(std::ffi::OsStr::new("spyc-debug-7.log"));
+        let event = |kind, names: &[&str]| {
+            let event = notify::Event::new(kind);
+            let add = |event: notify::Event, name| event.add_path(PathBuf::from("/a").join(name));
+            names.iter().fold(event, add)
+        };
+        let written = EventKind::Modify(ModifyKind::Data(DataChange::Any));
+        let made = EventKind::Create(CreateKind::File);
+        let own = "link/spyc-debug-7.log";
+        assert!(is_of_the_own_log(&event(written, &[own]), log));
+        assert!(is_of_the_own_log(&event(made, &[own]), log));
+        for (kind, names) in [
+            (written, &[own, "b.txt"][..]),
+            (written, &["spyc-debug-8.log"]),
+            (written, &[]),
+            (EventKind::Remove(notify::event::RemoveKind::File), &[own]),
+        ] {
+            assert!(!is_of_the_own_log(&event(kind, names), log), "{names:?}");
+        }
+        let missed = event(EventKind::Other, &[own]).set_flag(notify::event::Flag::Rescan);
+        assert!(!is_of_the_own_log(&missed, log), "events were dropped");
+        assert!(!is_of_the_own_log(&event(written, &[own]), None));
     }
 
     #[test]
