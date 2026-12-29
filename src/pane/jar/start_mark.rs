@@ -553,6 +553,26 @@ pub(in crate::pane) fn mark_native(forget: &Forget) -> anyhow::Result<Option<Mar
     Ok(Some(marked))
 }
 
+#[cfg(test)]
+pub mod before_3_1 {
+    use super::{JarProcess, Marked, Start, path_of_tab};
+
+    /// The mark a spyc before 3.1 left of a start outside a jar, of `tab`,
+    /// which had the ids `replaces` before: beside no token, and it names
+    /// `program`.
+    pub fn mark_outside_a_jar(tab: &str, replaces: Vec<String>, program: Option<JarProcess>) {
+        let dir = crate::pane::jar::place::tokens_dir().expect("a tokens directory");
+        let start = Start {
+            tab: tab.to_string(),
+            replaces,
+            ..Start::default()
+        };
+        let mut marked = Marked::new(Some(path_of_tab(&dir, tab)), start, None);
+        marked.runs(program);
+        marked.keep();
+    }
+}
+
 /// Note in `forget` the ids its tab had before, as the marks of its last jar,
 /// `adopt`, and of the one at `socket` say.
 pub(super) fn note_replaced(forget: &Forget, place: &Place, adopt: Option<&Path>, socket: &Path) {

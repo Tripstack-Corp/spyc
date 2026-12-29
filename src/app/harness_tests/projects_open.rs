@@ -51,16 +51,6 @@ pub(super) fn with_three(test: impl FnOnce(&mut Three)) {
     });
 }
 
-/// [`with_three`], the tabs outside a jar.
-pub(super) fn with_three_outside_jars(test: impl FnOnce(&mut Three)) {
-    with_three(|t| {
-        for project in &mut t.app.state.projects {
-            project.config.pane.jars = false;
-        }
-        test(t);
-    });
-}
-
 pub(super) fn leader(app: &mut App, c: char) {
     app.handle_key(key(' ')).unwrap();
     app.handle_key(key(c)).unwrap();

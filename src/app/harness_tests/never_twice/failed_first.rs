@@ -26,10 +26,9 @@ fn with_no_place<T>(app: &mut App, dir: &Path, f: impl FnOnce(&mut App) -> T) ->
 }
 
 /// A program of a tab that ran without a jar, outliving its spyc: its pid and
-/// the tab's save. What this spyc starts from here on, it starts in jars.
+/// the tab's save.
 fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
-    app.state.active_project_mut().config.pane.jars = false;
-    assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
+    app.open_tab_outside_a_jar(&hup_ignoring(dir), dir);
     eventually("its program started", || !starts(dir).is_empty());
     let first = starts(dir)[0];
     let saved = saved_and_crashed(app);
@@ -37,7 +36,6 @@ fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
         saved.jar_socket.is_none() && saved.jar_program.is_some(),
         "premise: the save names the program, and no jar"
     );
-    app.state.active_project_mut().config.pane.jars = true;
     (first, saved)
 }
 

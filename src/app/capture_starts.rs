@@ -443,3 +443,31 @@ fn spawn_capture(
         keep_unfinished,
     })
 }
+
+/// `cmd`'s host on a PTY of this process's own, as a spyc before 3.1 ran a
+/// capture with `[pane] jars = false`.
+#[cfg(test)]
+pub(super) fn outside_a_jar(cmd: &str) -> PtyHost {
+    let (rows, cols) = capture_size();
+    PtyHost::spawn(crate::pane::pty_host::PtySpec {
+        command: cmd,
+        rows,
+        cols,
+        cwd: Path::new("/"),
+        env: &[],
+        project_env: &[],
+        shell: None,
+        term: "dumb",
+        nudge_winch: false,
+        debug_dump: false,
+        exec_replace: false,
+        capture_launch_env: false,
+        record: None,
+        record_process: None,
+        jar: None,
+        earlier: crate::pane::earlier::Earlier::None,
+        forget: crate::pane::earlier::Forget::default(),
+        keep_unfinished: false,
+    })
+    .expect("start the program")
+}

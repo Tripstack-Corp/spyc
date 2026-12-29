@@ -15,73 +15,13 @@ use super::*;
 /// jar and take its line out, never add one.
 const LIST: &str = "
 # About a program outside a jar, or one left running beside it: they go with it.
-app::detach::tests::a_detach_that_stays_and_cant_be_saved_says_so_and_is_saved_later
-app::detach::tests::a_detach_whose_save_under_another_name_fails_is_saved_later
-app::detach::tests::a_quit_warning_names_ctrl_d_only_where_it_keeps_everything_running
-app::detach::tests::detach_is_refused_while_a_capture_runs_outside_a_jar
-app::detach::tests::detach_is_refused_while_a_tab_runs_outside_a_jar
 app::harness_tests::command_settings::a_capture_that_holds_up_a_handover_is_named_by_its_program
-app::harness_tests::detach_waits::a_tab_outside_a_jar_is_refused_without_a_wait
-app::harness_tests::held_keys::what_is_typed_as_a_tab_restarts_goes_to_the_new_program
-app::harness_tests::jar_captures::an_upgrade_in_place_ends_a_task_outside_a_jar_not_one_whose_jar_starts
-app::harness_tests::never_twice::earlier::a_jars_off_restart_whose_jar_dies_after_its_read_starts_no_second_copy
-app::harness_tests::never_twice::earlier::a_restore_beside_what_a_jarless_tab_left_names_no_jar
-app::harness_tests::never_twice::exited::a_restart_without_jars_right_after_its_programs_exit_asks_nothing
-app::harness_tests::never_twice::exited::a_restart_without_jars_right_after_its_programs_exit_is_not_refused
-app::harness_tests::never_twice::failed_first::a_mid_start_save_whose_restore_failed_first_never_restarts
-app::harness_tests::never_twice::failed_first::a_restart_after_a_restart_that_failed_first_looks_for_the_program
-app::harness_tests::never_twice::failed_first::a_restart_after_a_restore_that_failed_first_looks_for_the_program
-app::harness_tests::never_twice::failed_first::a_restart_after_a_restore_whose_worker_panicked_first_looks_for_the_program
-app::harness_tests::never_twice::failed_first::a_save_naming_no_program_whose_restore_failed_first_never_restarts
-app::harness_tests::never_twice::failed_first::a_save_of_a_tab_whose_start_failed_first_names_its_program
-app::harness_tests::never_twice::failed_first::a_save_of_a_told_tab_whose_start_failed_first_says_it_was_told
-app::harness_tests::never_twice::looks_first::a_key_at_a_tab_that_cant_be_restarted_promises_no_restart
-app::harness_tests::never_twice::looks_first::a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run
-app::harness_tests::never_twice::looks_first::a_start_refused_for_its_long_directory_never_runs_a_second_copy
-app::harness_tests::never_twice::looks_first::a_start_that_stops_before_its_look_never_reads_as_ended
-app::harness_tests::never_twice::nothing_left::a_closed_tabs_mark_with_jars_off_goes_once_its_program_has_ended
-app::harness_tests::never_twice::nothing_left::a_restore_refused_beside_a_marked_program_leaves_its_mark
-app::harness_tests::never_twice::refuted::a_hooks_restart_while_a_jars_off_restart_starts_starts_no_copy_beside_it
-app::harness_tests::never_twice::refuted::a_second_restart_while_a_jars_off_restart_starts_starts_no_copy_beside_it
-app::harness_tests::never_twice::restarting_with_jars_off_ends_the_program_in_its_jar_first
-app::harness_tests::never_twice::starting::a_hooks_restart_with_jars_off_of_a_tab_still_starting_never_says_it_restarted
-app::harness_tests::never_twice::survivors::a_jarless_tab_restored_beside_what_it_left_starts_once_that_has_gone
-app::harness_tests::never_twice::survivors::a_jarless_tab_restored_into_a_jar_beside_what_it_left_starts_once_that_has_gone
-app::harness_tests::never_twice::survivors::a_tab_restored_beside_a_survivor_with_jars_off_starts_once_it_has_gone
-app::harness_tests::never_twice::told_right::a_kept_program_is_a_change_the_autosave_notices
-app::harness_tests::never_twice::unnoticed::a_refused_restore_without_a_jar_keeps_that_its_program_was_told_to_end
-app::harness_tests::never_twice::unreached::a_jarless_restart_whose_programs_start_cant_be_read_starts_no_second_copy
-app::harness_tests::never_twice::unreached::a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_has_gone
-app::harness_tests::never_twice::unreached::a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone
 app::harness_tests::no_threads::what_a_key_starts_fails_and_says_so
-app::harness_tests::pane_info::a_shell_tabs_long_command_is_its_foreground_and_the_shell_what_started
-app::harness_tests::program_status::a_job_stopped_before_any_look_takes_its_working_report_with_it
-app::harness_tests::project_move::a_detach_is_refused_while_a_tab_of_the_project_runs_outside_a_jar
-app::harness_tests::project_move::a_session_with_a_tab_outside_a_jar_isnt_released
-app::harness_tests::project_move::a_tab_outside_a_jar_or_past_the_last_isnt_detached
-app::harness_tests::project_move::a_taken_tab_whose_conversation_isnt_known_starts_fresh_and_says_so
 app::harness_tests::sessions_elsewhere::left_for_later::a_part_restore_without_jars_takes_its_tabs_out_of_the_record_too
-app::harness_tests::unseen_ends::a_detach_by_name_looks_at_the_project_named
-app::harness_tests::unseen_ends::a_detach_is_refused_for_a_program_that_may_still_run
-app::harness_tests::unseen_ends::a_detach_with_a_program_seen_to_end_is_not_refused
-app::harness_tests::unseen_ends::a_project_whose_program_was_seen_to_end_closes_with_no_question
-app::harness_tests::unseen_ends::a_quit_asks_about_a_program_that_may_still_run
-app::harness_tests::unseen_ends::a_quit_counts_the_programs_that_may_still_run
-app::harness_tests::unseen_ends::a_quit_names_a_program_that_may_still_run_beside_one_that_does
-app::harness_tests::unseen_ends::a_quit_with_a_program_seen_to_end_asks_nothing
-app::harness_tests::unseen_ends::a_refusal_names_the_project_of_a_tab_out_of_view
-app::harness_tests::unseen_ends::a_tab_whose_program_was_seen_to_end_closes_with_no_question
-app::harness_tests::unseen_ends::closing_a_project_asks_about_a_program_that_may_still_run
-app::harness_tests::unseen_ends::closing_a_tab_asks_about_a_program_that_may_still_run
-app::harness_tests::unseen_ends::ctrl_a_shift_k_asks_about_a_program_that_may_still_run
-app::harness_tests::unseen_ends::pane_to_task_asks_about_a_program_that_may_still_run
-app::harness_tests::unseen_ends::the_first_press_of_a_quit_names_a_program_that_may_still_run
-app::harness_tests::upgrade_answers::an_upgrade_in_place_is_refused_for_what_runs_outside_a_jar
-app::mouse::confirm_click_tests::a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 63;
+const STILL_OUTSIDE: usize = 3;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {

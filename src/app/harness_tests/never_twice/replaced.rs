@@ -3,8 +3,7 @@
 //! its tab by id and lands only on the start that launched it: each guards
 //! the other. Each test takes one such path while an earlier start's landing
 //! is outstanding (`^a R` again after a failed start, `^a R` while a failed
-//! start's landing waits, the fallback to running tabs without a jar,
-//! `:hooks on!`'s restart of a claude tab, and `spawn_agent_into_tab`), and
+//! start's landing waits, `:hooks on!`'s restart of a claude tab, and `spawn_agent_into_tab`), and
 //! the landing then arrives, oldest first. It lands neither on the tab the
 //! path made nor on that tab's start, nothing says `^a R` starts the tab
 //! again while what the earlier start ran still runs, and no two copies of

@@ -33,7 +33,7 @@ fn printed(app: &mut App) -> String {
 
 /// What the capture's pager shows, the capture drained as the loop drains
 /// it: its live output, or all of it once finished.
-fn shown(app: &mut App) -> String {
+pub(super) fn shown(app: &mut App) -> String {
     app.drain_pending_capture();
     app.view.project().pager.as_ref().map_or_default(|view| {
         view.lines
@@ -636,14 +636,11 @@ fn an_upgrade_in_place_ends_a_task_outside_a_jar_not_one_whose_jar_starts() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let task = |app: &mut App| {
-            app.start_capture("exec cat", "cat", "cat");
-            app.background_capture();
-        };
-        task(&mut app);
+        app.start_capture("exec cat", "cat", "cat");
+        app.background_capture();
         assert_eq!(app.ends_in_place(), None);
-        app.state.active_project_mut().config.pane.jars = false;
-        task(&mut app);
+        app.capture_outside_a_jar();
+        app.background_capture();
         let said = |what: Option<crate::app::detach::Unjarred>| what.map(|u| u.said("", ""));
         assert_eq!(
             said(app.unjarred()).as_deref(),

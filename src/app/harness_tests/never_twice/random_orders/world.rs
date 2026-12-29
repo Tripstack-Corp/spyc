@@ -358,10 +358,7 @@ impl World {
         };
         let mut app = world.fresh();
         app.state.session_name = Some("OTTER".into());
-        let two = app.add_test_project(&world.place("two"));
-        app.as_project(two, |app| {
-            app.state.active_project_mut().config.pane.jars = true;
-        });
+        app.add_test_project(&world.place("two"));
         world.app = Some(app);
         world.save();
         world

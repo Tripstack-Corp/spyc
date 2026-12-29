@@ -175,7 +175,7 @@ fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
         let shell = crate::test_programs::LETS_GO_SHELL;
         // Outside a jar, whose own terminal says when the program has gone.
         let mut app = app_over_entries(tmp);
-        crate::shell::with_test_shell(shell, || app.open_pane_tab(&command));
+        crate::shell::with_test_shell(shell, || app.open_tab_outside_a_jar(&command, tmp));
         app.set_pane_focus(true);
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
         tabs.active_info_mut().relabel("vite");

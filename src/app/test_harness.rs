@@ -85,6 +85,34 @@ impl App {
         }
     }
 
+    /// A tab running `cmd` in `cwd` on a PTY of this app's own, as a spyc
+    /// before 3.1 ran one with `[pane] jars = false`: a save of its may still
+    /// name what such a tab left, and nothing but a test opens one.
+    pub(crate) fn open_tab_outside_a_jar(&mut self, cmd: &str, cwd: &std::path::Path) {
+        use crate::pane::tabs::{TabEntry, TabInfo};
+        let context = self.view.project().context_path.clone();
+        let wake = self.make_pane_wake();
+        let pane = crate::pane::Pane::spawn(cmd, 24, 80, cwd, &context, wake).expect("the tab");
+        self.state.active_project_mut().focus = state::Focus::Pane;
+        let entry = TabEntry::new(pane, TabInfo::new(cmd, cwd));
+        self.put_in_slot(entry, super::pane_tabs::TabSlot::Append);
+    }
+
+    /// A `!` capture of `cat` on a PTY of this app's own, as
+    /// [`Self::open_tab_outside_a_jar`]'s tab is.
+    pub(crate) fn capture_outside_a_jar(&mut self) {
+        // With no place for a jar, the capture's own start starts nothing.
+        let place = self.runtime.jar_place.take();
+        self.state.active_project_mut().config.pane.jars = true;
+        self.start_capture("exec cat", "cat", "cat");
+        self.runtime.jar_place = place;
+        let capture = self.runtime.pending_capture.as_mut().expect("a capture");
+        capture.jar_start = None;
+        let host = super::capture_starts::outside_a_jar("exec cat");
+        let stand_in = std::mem::replace(&mut capture.host, host);
+        self.end_capture(stand_in);
+    }
+
     /// [`Self::open_landed_tab_in`] where `^a c` would open it.
     pub(crate) fn open_landed_tab(&mut self, cmd: &str) -> bool {
         self.open_landed_tab_in(cmd, &self.state.default_pane_cwd())
