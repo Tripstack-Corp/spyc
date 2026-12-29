@@ -502,12 +502,12 @@ impl Posts {
         }
         if let Some(lately) = self.lately.remove(from) {
             self.lately.insert(to.to_owned(), lately);
-            for tab in self.renamed.values_mut().filter(|tab| *tab == from) {
-                to.clone_into(tab);
-            }
-            self.renamed.remove(to);
-            self.renamed.insert(from.to_owned(), to.to_owned());
         }
+        for tab in self.renamed.values_mut().filter(|tab| *tab == from) {
+            to.clone_into(tab);
+        }
+        self.renamed.remove(to);
+        self.renamed.insert(from.to_owned(), to.to_owned());
         let mut on = Vec::new();
         for (whose, board) in &mut self.boards {
             if board.newest.contains_key(from) {
@@ -668,6 +668,19 @@ mod tests {
         posts.renamed("c", "a");
         posts.add(&web, vec![post(2, "a"), post(3, "b")]);
         assert_eq!(numbers(&posts, "a"), [3, 2, 1]);
+    }
+
+    /// A tab whose posts were read from the file, not made since spyc started, is
+    /// restarted: the file read whole again before it says so gives none of them back
+    /// to its old id.
+    #[test]
+    fn a_board_read_again_keeps_a_restarted_tabs_posts() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        posts.replace(&web, vec![post(1, "a")]);
+        posts.renamed("a", "b");
+        posts.replace(&web, vec![post(1, "a")]);
+        assert_eq!(numbers(&posts, "b"), [1]);
+        assert_eq!(numbers(&posts, "a"), [0; 0]);
     }
 
     /// A board goes from memory once no project here has it and no tab here
