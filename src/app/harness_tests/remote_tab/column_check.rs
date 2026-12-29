@@ -49,6 +49,8 @@ fn back_there(on: &mut Column) {
         on.app.apply(&Action::CloseSecondCommander).unwrap();
     }
     on.app.set_pane_focus(false);
+    // One that `:limit` left hides rows.
+    on.keys("=\n");
     if on.title() != on.named("srv") {
         on.far();
     }
@@ -163,7 +165,8 @@ fn two_columns_with_the_same_names_are_told_apart() {
         on.on("a.rs");
         on.go("dd");
         assert!(on.said().contains("fk-two:"), "{}", on.said());
-        on.go("y");
+        // A `y` that answers nothing begins a chord, which `Esc` drops.
+        on.go("y\u{1b}");
         assert!(on.here.join("a.rs").exists(), "`a` removed `b`'s file");
 
         on.app.vsplit_focus(crate::app::state::Side::Right);
@@ -176,7 +179,12 @@ fn two_columns_with_the_same_names_are_told_apart() {
         );
         on.go("y");
         let gone = on.here.join("a.rs");
-        eventually("the file here to go", || !gone.exists());
+        eventually("the file here to go", || {
+            on.app.apply_graveyard_outcomes();
+            let said = on.said();
+            assert!(!said.contains("NOT removed"), "{said}");
+            !gone.exists()
+        });
         assert!(tree(&on.srv) == there, "`b` changed a file there");
 
         // The other way about: `b` there, `a` here.
