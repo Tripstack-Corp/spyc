@@ -64,7 +64,8 @@ pub(super) fn bring(
             made => made.at(dst)?,
         }
         if copies.sources.moves() {
-            super::moved::times(there, dst);
+            let lacks = super::moved::file(src, there, dst, false);
+            copies.not_kept.note(src, lacks);
         }
         Ok(())
     })

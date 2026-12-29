@@ -30,6 +30,24 @@ fn shut(at: &Path, shut: bool) {
     mode(at, if shut { 0o555 } else { 0o755 });
 }
 
+/// Nothing is said of an attribute that a system puts on each file, as SELinux does.
+#[test]
+fn only_what_a_user_gave_a_file_is_missed() {
+    let its_own = ["security.selinux", "system.nfs4_acl", "com.apple.provenance"];
+    let users = [
+        "user.note",
+        "com.apple.metadata:_kMDItemUserTags",
+        "com.apple.ResourceFork",
+        "system.posix_acl_access",
+        "security.capability",
+    ];
+    for (names, is) in [(&its_own[..], false), (&users[..], true)] {
+        for name in names {
+            assert_eq!(moved::is_the_users(name.as_bytes()), is, "{name}");
+        }
+    }
+}
+
 /// The first failed on another file, and nothing replaces a read-only one: its source goes
 /// now, so what the copy there is without is said now.
 #[test]

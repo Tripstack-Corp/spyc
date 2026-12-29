@@ -531,16 +531,12 @@ fn take_what_was_left(folder: &Path, spared: &HashSet<(u64, u64)>) {
 
 /// Remove what killed purges left in the folders that the system trash `trash` is in: a
 /// purge unpacks in the nearest that is there, which before the first one may be the home
-/// (#2749). As far up as they are this user's: another's took none of spyc's.
+/// (#2749). One that takes nothing from this user has none of them.
 #[cfg(any(not(target_os = "macos"), test))]
 pub fn take_what_purges_left(trash: &Path) {
-    let me = rustix::process::getuid().as_raw();
     for folder in trash.ancestors().skip(1) {
-        match fs::metadata(folder) {
-            Ok(there) if there.uid() == me => take_what_was_left(folder, &HashSet::new()),
-            Ok(_) => return,
-            // It isn't there yet, and one above it may be.
-            Err(_) => {}
+        if rustix::fs::access(folder, rustix::fs::Access::WRITE_OK).is_ok() {
+            take_what_was_left(folder, &HashSet::new());
         }
     }
 }

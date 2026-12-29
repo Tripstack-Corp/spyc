@@ -96,6 +96,15 @@ pub(super) fn file(from: &Path, was: &Metadata, to: &Path, replaces: bool) -> La
     Lacks { group, attributes }
 }
 
+/// What a copy that is as `there` says, brought by an earlier move, is without of the file
+/// that is moved now and `was` so. A plain copy is to be given no group.
+pub(super) fn lacks_group(was: Option<&Metadata>, there: &Metadata) -> Lacks {
+    Lacks {
+        group: was.is_some_and(|was| was.gid() != there.gid() || gives_nothing()),
+        attributes: false,
+    }
+}
+
 /// Make the folder `to`, a copy of one that is as `was` says, by a move or a plain copy.
 /// It is no more open to others than that one, and takes files from its owner until
 /// [`Copies::close`] or [`close_as`].
@@ -212,7 +221,7 @@ fn lacks_attributes(from: &Path, to: &Path) -> bool {
 }
 
 /// Not one that a system gives each file by itself, and lets no one copy.
-fn is_the_users(name: &[u8]) -> bool {
+pub(super) fn is_the_users(name: &[u8]) -> bool {
     let given: [&[u8]; 3] = [
         b"system.posix_acl_access",
         b"system.posix_acl_default",

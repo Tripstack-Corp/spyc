@@ -353,6 +353,8 @@ fn copy_file(
         }
         let opened = fs::OpenOptions::new().write(true).open(&at);
         if opened.is_err() && again::is_brought(src, was, &at, old) {
+            let lacks = moved::lacks_group(was, old);
+            copies.not_kept.note(src, lacks);
             return Ok(());
         }
         opened.map_err(|e| {

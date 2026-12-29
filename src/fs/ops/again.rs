@@ -3,6 +3,7 @@
 //! taken as brought when it is as this one would make it. A restore from the graveyard
 //! replaces nothing either, and goes past what one that was cut short had brought.
 
+use super::apart::is_beside_a_file;
 use super::moved::{attribute, attributes};
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufRead as _, BufReader};
@@ -40,10 +41,14 @@ pub(super) fn is_restored(made: &Path, there: &Path) -> bool {
         let text = fs::read_link(made).ok();
         return text.is_some() && text == fs::read_link(there).ok();
     }
-    let kept = |at: &Metadata| (at.len(), at.mode(), at.uid(), at.mtime(), at.mtime_nsec());
+    // macOS makes the one beside a file anew each time, with a time of its own.
+    let beside = made.file_name().is_some_and(is_beside_a_file);
+    let same_time = (new.mtime(), new.mtime_nsec()) == (old.mtime(), old.mtime_nsec());
+    let kept = |at: &Metadata| (at.len(), at.mode(), at.uid());
     new.is_file()
         && old.is_file()
         && kept(&new) == kept(&old)
+        && (same_time || beside)
         && same_bytes(made, there).unwrap_or(false)
 }
 
