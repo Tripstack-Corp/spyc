@@ -186,3 +186,43 @@ fn a_tab_closed_as_its_lease_ends_whose_jar_is_silent_is_named() {
         super::survivors::end_it(program);
     });
 }
+
+/// A tab whose start failed once its program ran: a stand-in that names the
+/// program and, by its start, the jar, told to end and not gone yet. The tab
+/// before it had no jar there: a first start, or one of a tab left ended (#2788).
+fn failed_once_it_ran(app: &mut App, dir: &Path) -> i32 {
+    let (first, socket, jar) = hup_tab(app, dir);
+    let process = |pid: i32| crate::pane::jar::process_of(pid.unsigned_abs());
+    let left = crate::pane::earlier::LeftToEnd {
+        jar: process(jar.as_raw_nonzero().get()),
+        program: process(first),
+    };
+    assert!(left.jar.is_some(), "premise: the jar's process");
+    let program = left.program.expect("premise: the program runs");
+    crash_away(app, &socket);
+    let size = (24, 80);
+    let why = crate::pane::jar::ended("its start failed", crate::pane::jar::Lost::Unstarted, size);
+    let mut pane = crate::pane::Pane::standing_in(why, false, size, app.make_pane_wake()).unwrap();
+    pane.host.forget.leaves(left, socket);
+    pane.host.forget.forget();
+    pane.host.set_told_to_end(true);
+    pane.host.keep_looking_for(program);
+    let info = crate::pane::tabs::TabInfo::new(&hup_ignoring(dir), dir);
+    let entry = crate::pane::tabs::TabEntry::new(pane, info);
+    app.put_in_slot(entry, TabSlot::Append);
+    first
+}
+
+/// `^a R` ends that program in its jar and starts the tab, as it does for any
+/// tab whose jar still holds one, and never gives a `kill` for it.
+#[test]
+fn a_restart_after_a_start_that_failed_ends_what_it_left_in_its_jar() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let first = failed_once_it_ran(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        super::survivors::starts_one_copy(&mut app, dir.path(), first);
+        assert!(!runs(first), "started beside it");
+    });
+}
