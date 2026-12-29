@@ -11,6 +11,8 @@ use super::stall::turn;
 use super::*;
 use crate::clipboard::with_image;
 
+mod faults;
+
 /// What the terminal sends for `^v`.
 const CTRL_V: &str = "\u{16}";
 
@@ -30,12 +32,18 @@ fn bytes(len: usize) -> Vec<u8> {
 /// The host's stand-in for Claude Code, in a tab of its own: it asks for paste
 /// marks and keeps what it is sent. The file it keeps that in.
 fn agent(scene: &Scene, app: &mut App, nth: usize) -> PathBuf {
+    agent_drawing(scene, app, nth, ("claude", "\\033[?2004hready"))
+}
+
+/// A stand-in for the agent `name`, which draws `drawn`, in `printf`'s words and
+/// `ready` in it: the file it keeps what it is sent in.
+fn agent_drawing(scene: &Scene, app: &mut App, nth: usize, (name, drawn): (&str, &str)) -> PathBuf {
     let dir = scene.dir.path().join(format!("agent{nth}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let (program, got) = (dir.join("claude"), dir.join("got"));
+    let (program, got) = (dir.join(name), dir.join("got"));
     let body = format!(
         "#!/bin/sh\nstty raw -echo\necho \"$$ $HOME $PWD\" >> '{}'\n\
-         printf '\\033[?2004hready'\nexec cat > '{}'\n",
+         printf '{drawn}'\nexec cat > '{}'\n",
         scene.noted().display(),
         got.display()
     );
