@@ -415,7 +415,7 @@ impl App {
         while let Some(request) = requests.next() {
             let asked = self.state.folders.asked;
             match self.apply_lua_request(request) {
-                Ok(asked_for) => effects.extend(asked_for),
+                Ok(asked_for) => self.extend_from_here(&mut effects, asked_for),
                 Err(why) => {
                     let dropped = if requests.as_slice().is_empty() {
                         ""

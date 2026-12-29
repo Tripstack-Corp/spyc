@@ -105,8 +105,9 @@ spyc does what a script asks for in order, once the script has ended. After
 A script acts on the files that were selected when it started. Once it moves the
 cursor, picks or filters, it acts on what that gave. What you or an agent do
 while it runs doesn't change which files the script acts on, and what the script
-didn't move stays as you left it. A column that is in another folder by then
-stays there, and shows none of the script's picks.
+didn't move stays as you left it. A shell it starts (`start_shell`) opens in the
+folder the script is in, though you have left it. A column that is in another
+folder by then stays there, and shows none of the script's picks.
 
 If you have gone to the other column by then:
 
