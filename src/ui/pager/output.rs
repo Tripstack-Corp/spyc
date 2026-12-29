@@ -192,11 +192,7 @@ impl PagerView {
             return StartShown::NoneKept;
         };
         output.parser.finish(&mut self.lines);
-        if self.lines.is_empty() {
-            // As text with nothing in it has: one line, empty.
-            self.lines.push_back(Line::default());
-        }
-        match output.start {
+        let start = match output.start {
             Start::Kept { lines, .. } if !lines.is_empty() => {
                 self.prepend(lines, DisplayOnly::default(), Vec::new());
                 StartShown::Above
@@ -207,6 +203,11 @@ impl PagerView {
                 StartShown::InsteadOfTheEnd
             }
             Start::Dropped | Start::Kept { .. } => StartShown::NoneKept,
+        };
+        if self.lines.is_empty() {
+            // As text with nothing in it has: one line, empty.
+            self.lines.push_back(Line::default());
         }
+        start
     }
 }
