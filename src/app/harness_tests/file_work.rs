@@ -187,7 +187,7 @@ fn another_spyc_is_refused_while_a_copy_runs() {
 }
 
 /// What the session's spyc tells `spyc shutdown` isn't finished.
-fn told_unfinished(app: &mut App) -> serde_json::Value {
+pub(super) fn told_unfinished(app: &mut App) -> serde_json::Value {
     let told = app.execute_mcp_command(crate::mcp_cmd::McpCommand::UnwrittenArchives);
     let McpResponse::Ok { message } = told else {
         panic!("{told:?}");

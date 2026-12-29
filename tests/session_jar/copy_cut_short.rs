@@ -211,6 +211,40 @@ fn a_shutdown_names_the_copy_and_the_open_editor_it_ends() {
     assert!(names_both(&said), "`-y` doesn't say what it ends: {said}");
 }
 
+/// #2785: a yes ends what the question named. A copy begun while it waited is
+/// named before it is cut short, and with no more to answer the session runs on.
+#[test]
+fn a_copy_begun_while_a_shutdown_asks_isnt_ended_unnamed() {
+    let (dirs, dest) = project();
+    std::fs::remove_file(dest.join("big.txt")).unwrap();
+    let pauses = pauses(&dirs, POINT);
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(POINT)),
+        ("SPYC_PAUSE_DIR", &pauses),
+    ];
+    let jar = Jar::start_env(&dirs, session_socket(&dirs, NAME), env);
+    keep_token(&dirs, NAME);
+    jar.wait_for_spyc();
+    let terminal = Terminal::attach(&jar, (30, 100), PLAIN);
+    terminal.wait_for("the session drawn", NAME);
+    terminal.type_keys(b"j");
+    eventually("on the file", || dirs.context_shows("big.txt"));
+    let mut held = None;
+    let (_, said) = archives::shutdown_while(&dirs, &[NAME], "y\n", || {
+        terminal.type_keys(b"cdest\r");
+        held = Some(held_at_showing(pauses.join(POINT), || terminal.text()));
+    });
+    let (first, after) = said.split_once("[y/N]").expect("it asks");
+    assert!(!first.contains("the copy to "), "premise: {said}");
+    assert!(
+        after.contains("the copy to ") && after.contains(CUT_SHORT),
+        "it ended a copy it hadn't named: {said}"
+    );
+    assert!(spyc_runs(&jar), "one yes ended both: {said}");
+    assert!(made_in(&dest).is_some(), "the copy was ended: {said}");
+    drop(held);
+}
+
 /// Finder's Locked: a clone has it before spyc takes it off.
 #[cfg(target_os = "macos")]
 #[test]

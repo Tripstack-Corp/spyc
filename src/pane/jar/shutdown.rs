@@ -448,8 +448,13 @@ fn tabs_of(pid: i32) -> Vec<String> {
     )
     .pop()
     .unwrap_or_default();
+    tabs_in(&dir, pid)
+}
+
+/// [`tabs_of`], the jars' sockets in `dir`.
+pub fn tabs_in(dir: &Path, pid: i32) -> Vec<String> {
     let owner = pid.to_string();
-    super::place::sockets_in(&dir)
+    super::place::sockets_in(dir)
         .unwrap_or_default()
         .iter()
         .filter(|socket| socket_state(socket) == SocketState::Live)

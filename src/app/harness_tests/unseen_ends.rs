@@ -245,13 +245,18 @@ fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
 }
 
 /// With another tab's program running too, `:q` counts that one and names
-/// this one.
+/// this one. `spyc shutdown`, which finds tabs by their jars, is told of both, as
+/// neither has one (#2785).
 #[test]
 fn a_quit_names_a_program_that_may_still_run_beside_one_that_does() {
     with_three(|t| {
         let app = &mut t.app;
         unseen_tab(app, &t.x_home);
         assert!(app.open_pane_tab_in("sh", &t.x_home));
+        let told = super::file_work::told_unfinished(app).to_string();
+        for what in ["'vite' may still run, and this ends it", "the tab sh is"] {
+            assert!(told.contains(what), "no {what:?}: {told}");
+        }
         app.dispatch_command("q");
         let asked = question(app).unwrap_or_default();
         assert!(
