@@ -267,6 +267,9 @@ answer holds for every project.
   to the agent. The pane already has the keyboard when the question shows, so what you
   type to the agent must not answer it.
 
+A `y` or `n` you hold down answers this question only, not the next one. If your terminal
+can't tell a held key from one pressed again, a few letters may land in the agent's prompt.
+
 An agent finds new tools only when it starts, and Codex and Antigravity their hooks too.
 So if one was already running when you connected it, spyc says to restart it, once for
 each of its tabs, while that tab is in front. `^a R` there restarts it and goes back to

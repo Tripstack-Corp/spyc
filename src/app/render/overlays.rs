@@ -559,7 +559,10 @@ impl App {
             .into_iter()
             .map(|l| Line::from(Span::styled(format!(" {l}"), body_style)))
             .collect();
-        lines.push(Line::from("")); // spacer
+        // The spacer, or what became of a key or a paste that answered nothing.
+        let word = prompt.suggestion.as_deref().unwrap_or_default();
+        let dim = body_style.add_modifier(Modifier::DIM);
+        lines.push(Line::from(Span::styled(format!(" {word}"), dim)));
         let footer_row = u16::try_from(lines.len()).unwrap_or(u16::MAX);
         if footer_row < inner.height {
             self.record_consent_answers(answers, inner.x, inner.y + footer_row);
