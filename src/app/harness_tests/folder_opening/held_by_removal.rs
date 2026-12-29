@@ -6,7 +6,7 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use super::refute::split;
 use super::*;
 use crate::app::Wake;
-use crate::app::graveyard_ops::GraveyardOutcome;
+use crate::app::graveyard_ops::{GraveyardOp, GraveyardOutcome};
 use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
 use crate::app::state::Side;
 use crate::fs::WakingSender;
@@ -54,6 +54,22 @@ fn the_prompt_row_says_so_while_keys_wait_for_a_removal() {
         }
         ends(on, &removal);
         assert!(!drawn(&mut on.app).contains("Esc drops it"));
+    });
+}
+
+/// The count that a question names lands beside a removal, and isn't its end.
+#[test]
+fn a_count_that_lands_ends_no_wait() {
+    with_loop(|on| {
+        let removal = removes_and(on, "jdd");
+        let paths = std::sync::Arc::new(vec![on.sub.clone()]);
+        on.app
+            .spawn_graveyard_op(GraveyardOp::Count { ask: 0, paths });
+        on.app.runtime.graveyard.results.wait_for_one();
+        on.pass();
+        assert_eq!(on.asked_to_delete(), None, "{:?}", on.said());
+        ends(on, &removal);
+        assert!(on.asked_to_delete().is_some(), "{:?}", on.said());
     });
 }
 
