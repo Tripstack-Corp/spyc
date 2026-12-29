@@ -1141,7 +1141,8 @@ mod tests {
     /// A column in a worktree further down than a screen opens the list there.
     #[test]
     fn the_list_opens_with_its_cursor_on_the_screen() {
-        let tmp = tempfile::tempdir().unwrap();
+        // A short path, so that the row's end is on the screen as well.
+        let tmp = tempfile::tempdir_in("/tmp").unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             let mut app = App::test_app(dir.clone());

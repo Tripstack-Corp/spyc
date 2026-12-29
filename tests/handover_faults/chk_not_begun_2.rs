@@ -9,7 +9,7 @@ use super::*;
 
 /// The session's record, with a project more whose directory is away: a restore
 /// of the session leaves that one in the record.
-fn with_a_project_away(world: &World, name: &str) {
+pub fn with_a_project_away(world: &World, name: &str) {
     let mut saved = record(world, name);
     let mut away = saved["projects"][0].clone();
     away["id"] = "01a2b32c-0000-7000-8000-000000000001".into();

@@ -26,12 +26,14 @@ mod checker;
 mod copies;
 mod dropped;
 mod files;
+mod hosts;
 mod joined;
 mod leaving;
 mod lost_start;
 mod moved_on;
 mod name_taken;
 mod no_record;
+mod pastes;
 mod pressed;
 mod prompts;
 mod refused;
@@ -145,6 +147,7 @@ impl Scene {
                     interval_secs: self.keepalive,
                     count: 2,
                 },
+                compression: true,
             },
             alias: client.host.to_string(),
             sources: Arc::new(this_build),
@@ -352,6 +355,31 @@ fn a_remote_tab_runs_in_the_hosts_home_and_ends_with_its_close() {
         app.see_closes_out("test");
         assert!(!alive(pid), "closing the tab left its program");
         assert_eq!(scene.starts().len(), 1);
+    });
+}
+
+/// #2785: a shutdown ends a tab's program on its host as `:q` does, so its question
+/// names that tab beside those of this machine.
+#[test]
+fn a_shutdown_names_a_tab_on_a_host() {
+    let Some(scene) = Scene::new("rt-shut") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let far = scene.tab(&mut app);
+        let dir = scene.dir.path().to_path_buf();
+        assert!(app.open_pane_tab_in("cat", &dir), "a tab of this machine");
+        land(&mut app);
+        let own = i32::try_from(std::process::id()).unwrap();
+        let mut named = crate::pane::jar::shutdown::tabs_in(&dir.join("spyc/jars"), own);
+        let told = super::file_work::told_unfinished(&mut app);
+        named.extend(serde_json::from_value::<Vec<String>>(told).unwrap());
+        app.run_teardown();
+        assert!(!alive(far), "premise: the quit ends it");
+        let names = |what: &str| named.iter().any(|tab| tab.contains(what));
+        assert!(names("cat"), "premise: a tab of this machine: {named:?}");
+        assert!(names("@rt-shut"), "it ends unnamed: {named:?}");
     });
 }
 

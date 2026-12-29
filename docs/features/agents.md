@@ -235,10 +235,19 @@ too, or from the start directory.
   `<worktree>-<timestamp>`, so you can get it back.
 - The branch goes only if it is merged. It also stays if you are browsing in that
   worktree at the time.
-- A claimed worktree is refused.
+- A claimed worktree is refused. So is one with something in it that spyc can't look at, such
+  as a folder that is closed to you and that Git doesn't ignore. The answer names it.
+- One with commits that nothing else has is refused too: made while on no branch, or in a
+  submodule and not pushed. The answer names a commit. Give it a branch, or push it. A submodule
+  that was only fetched and checked out, at a tag or with `--depth 1` too, is no reason to stay.
+  If you worked in one and it is now at a tag that no branch of its remote has,
+  `git fetch origin "refs/tags/*:refs/remotes/origin/tags/*"` in it shows that the remote has it.
+- One is refused while a `git rebase --autostash` or `git merge --autostash` in it has changes
+  set aside. Finish it or abort it, and they come back.
 - A column that shows it goes to `PROJECT_HOME`.
-- If a program still writes there, such as a build into `target/`, some files can be left,
-  and the answer names them. If a removal was cut short, calling it again finishes it.
+- If a program still writes there, such as a build into `target/`, or an ignored folder is
+  closed to you, some files can be left, and the answer says where. If a removal was cut
+  short, calling it again finishes it.
 
 **When an agent opens column `b`:**
 

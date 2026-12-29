@@ -136,7 +136,7 @@ fn a_long_program_path_is_the_tabs_label_and_cut_only_where_drawn() {
             exe,
             "the label is its program, uncut"
         );
-        let drawn = crate::app::mouse::tab_hit::tab_layout(tabs, false, 400)[0]
+        let drawn = crate::app::mouse::tab_hit::tab_layout(tabs, false, 400, |_| false)[0]
             .label_text
             .trim()
             .to_owned();

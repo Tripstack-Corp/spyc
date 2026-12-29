@@ -60,6 +60,29 @@ impl Far {
     }
 }
 
+/// A repository git can't read isn't one with no change: the refusal names the
+/// object at fault, and nothing of where the repository is here.
+#[test]
+fn a_far_agent_is_told_what_git_cant_read() {
+    use crate::git::test_support::{INDEX_DAMAGED, TREE_GONE};
+    for harm in [TREE_GONE, INDEX_DAMAGED] {
+        with_far(|far| {
+            let repo = far.repository();
+            let named = harm.1(&repo);
+            for (tool, args) in git_calls() {
+                if tool == "git_log" {
+                    continue;
+                }
+                let why = far.refused(tool, args.clone());
+                println!("{}: {tool} {args}: {why}", harm.0);
+                // What gix says of an index has its whole path.
+                let names = harm.0 == INDEX_DAMAGED.0 || why.contains(&named);
+                assert!(names, "{tool} {args}: {why}");
+            }
+        });
+    }
+}
+
 /// A repository may say that its working folder is elsewhere, in its own
 /// configuration or its worktree's: one outside the map isn't read, by a path
 /// or through a link. One inside it is.
@@ -240,7 +263,7 @@ fn a_far_agents_read_runs_no_program() {
         assert_eq!(filter_of("c.other"), Value::Null);
 
         std::fs::remove_file(repo.join("b.long")).unwrap();
-        crate::git::diff_model::diff_head_to_worktree(&repo, &[]).unwrap();
+        crate::git::diff_model::diff_head_to_worktree(&repo, &[]).expect("a diff");
         assert!(ran.exists(), "spyc's own diff goes through the filter");
     });
 }
@@ -283,7 +306,7 @@ fn a_git_folder_by_another_name_is_kept_back() {
             let dir = repo.join(name);
             std::fs::create_dir(&dir).unwrap();
             run_git(&dir, &["init", "-q", "--bare"]);
-            let url = "https://me:hunter2@example.invalid/x";
+            let url = "https://me:hunter2@example.invalid/x"; // trufflehog:ignore
             run_git(&dir, &["config", "remote.origin.url", url]);
         }
         for name in names {

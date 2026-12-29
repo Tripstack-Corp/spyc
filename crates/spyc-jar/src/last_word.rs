@@ -66,6 +66,16 @@ pub fn stop_for_good() -> ! {
 ///
 /// The terminal's.
 pub fn write(out: impl AsFd, bytes: &[u8]) -> io::Result<()> {
+    write_then(out, bytes, || ())
+}
+
+/// [`write`], and `then` once all of it was taken: the handler has the last word after
+/// both.
+///
+/// # Errors
+///
+/// The terminal's.
+pub fn write_then(out: impl AsFd, bytes: &[u8], then: impl FnOnce()) -> io::Result<()> {
     let begun = Begun::now(&WRITING);
     for piece in bytes.chunks(PIECE) {
         if CUT.load(Ordering::SeqCst) {
@@ -74,6 +84,7 @@ pub fn write(out: impl AsFd, bytes: &[u8]) -> io::Result<()> {
         }
         write_whole(&out, piece)?;
     }
+    then();
     Ok(())
 }
 

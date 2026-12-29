@@ -23,9 +23,37 @@ host = "buildbox"
 cwd = "~/src/app"
 ```
 
-Only your own config files may name a host. A repository's `.spycrc.toml` with a
+Only you can name a host: in your own config files, or
+[in spyc](#hosts-added-in-spyc). A repository's `.spycrc.toml` with a
 `[remote.hosts]` has it ignored, and one whose startup tab has a `host` has its
 startup tabs ignored, each with a warning.
+
+## Hosts added in spyc
+
+You can also add a host without a config file: press `a` in [`Space
+h`](../features/pane.md#your-hosts-space-h), or type
+`:remote add staging me@staging.example`. The second word is what `ssh` is given, held to
+the same rules as an alias here. `Tab` completes it from
+[your ssh configuration](../features/pane.md#names-from-your-ssh-configuration).
+
+spyc keeps these hosts in a file of its own, `~/.local/state/spyc/remote_hosts.json`, for
+every session and project. It never writes your `.spycrc.toml`. If both name a host,
+`.spycrc.toml` wins. A host added this way has no `map`.
+
+## A production host: `production`
+
+```toml
+[remote.hosts.shop]
+alias = "shop-prod-1"
+production = true
+```
+
+spyc marks a production host in red wherever a tab on it shows, and asks before it closes or
+restarts a tab there or disconnects the host
+([details](../features/pane.md#production-hosts)). It is `false` when you leave it out. If
+two of your own files name the host, the later one says all of it, the mark too. A host you
+added in spyc has its mark in spyc's own file, by `P` in `Space h` or
+`:remote production <host>`. A repository's `.spycrc.toml` can neither set nor clear one.
 
 ## Files an agent there may read: `map`
 
@@ -68,6 +96,32 @@ isn't here is [read from the host](../features/pane.md#files-on-a-host). `^a s` 
 host's path for a file you selected here, and refuses one outside the mapped directories.
 Give this machine's side by its real path, not through a link, or `^a s` won't know the files
 under it. A path with `..` in it is always read from the host.
+
+## A compressed connection: `compression`
+
+spyc asks ssh to compress its connection to a host, so a tab's output takes less of a slow
+link. It asks even where your ssh configuration has `Compression no`. A host or an `ssh`
+that can't compress is connected all the same, without it.
+
+Compressing takes processor time at both ends. Typing feels the same, but on a fast local
+network a large file that is already compressed, such as an archive or a video, can take
+several times as long to come across. To turn it off for a host:
+
+```toml
+[remote.hosts.buildbox]
+alias = "buildbox"
+compression = false
+```
+
+spyc then asks for nothing, and your ssh configuration decides. After a reload, the
+change holds from the next connection; one that is up stays as it is.
+
+All tabs on a host share one connection and are compressed together. So somebody who can watch
+the network, and can also choose some of what a tab there prints (a web page an agent shows,
+say), may learn from the amount sent whether it matches a secret printed shortly before.
+OpenSSH advises against compression where trusted and untrusted text share a connection: turn it
+off for a host where that matters to you, and have no `Compression yes` for it in your ssh
+configuration.
 
 [`docs/features/pane.md`](../features/pane.md#tabs-on-a-remote-host) has what a
 remote tab does.

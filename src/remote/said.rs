@@ -1,0 +1,202 @@
+//! What a master's `ssh` says on its standard error: why it ended, and the
+//! address it is connected to.
+//!
+//! A host and every jump host on the way write there too (a banner), so nothing
+//! in it is taken for more than text but an address that parses as one.
+
+use std::net::IpAddr;
+
+/// Has `ssh` say where it is connected to ([`connected_to`]), whatever the user's
+/// configuration has it say.
+pub(super) const WITH_ITS_ADDRESS: [&str; 2] = ["-o", "LogLevel=VERBOSE"];
+
+/// How `ssh` notes that it has logged in: `Authenticated to NAME ([ADDRESS]:PORT)
+/// using "publickey".`, or `(via proxy)` in the address's place. It follows, on the
+/// same line, a banner that ends with no line break.
+const LOGGED_IN: &str = "Authenticated to ";
+
+/// The address at the other end of the connection of an `ssh` that `said` this:
+/// the one this machine connected to, as its own socket has it, not what the host
+/// calls itself, which is another behind a NAT. `None` through a proxy or a jump
+/// host, where that socket isn't the host's.
+///
+/// The last such note counts: a host's banner comes before it, and a jump host's
+/// `ssh`, which may note its own login, has logged in by then.
+pub(super) fn connected_to(said: &str) -> Option<IpAddr> {
+    let (_, note) = said.rsplit_once(LOGGED_IN)?;
+    let (_, at) = note.lines().next()?.split_once(" ([")?;
+    parsed(at.split_once("]:")?.0)
+}
+
+/// `text` as an address, without the interface that a link-local one names
+/// (`fe80::1%en0`).
+pub(super) fn parsed(text: &str) -> Option<IpAddr> {
+    let address = text.split('%').next()?;
+    address.parse().ok().map(|at: IpAddr| at.to_canonical())
+}
+
+/// How the other lines begin that `ssh` says only as [`WITH_ITS_ADDRESS`] has it:
+/// what the connection carried, and the host's keys it has kept
+/// (`UpdateHostKeys`), which come after the login and may name the address.
+const NOTES: [&str; 5] = [
+    "Transferred: ",
+    "Bytes per second: ",
+    "Learned new hostkey: ",
+    "Deprecating obsolete hostkey: ",
+    "Adding new key for ",
+];
+
+/// `line` up to a note of its connection that `ssh` makes as spyc asks it to.
+fn before_a_note(line: &str) -> &str {
+    // `FILE:LINE: Removed TYPE key for host HOST`.
+    let removed = line.contains(": Removed ") && line.contains(" key for host ");
+    if removed || NOTES.iter().any(|note| line.starts_with(note)) {
+        return "";
+    }
+    line.split(LOGGED_IN).next().unwrap_or_default()
+}
+
+/// `line` with each address in it as `(address)`: a reason is flashed and kept in
+/// the event log, where no host's address goes.
+fn without_addresses(line: &str) -> String {
+    let words = line.split(' ').map(|word| {
+        // `me@ADDRESS:`, `[ADDRESS]:22`.
+        let at = word.rsplit(['@', '[', '(']).next().unwrap_or_default();
+        let at = at.split([']', ')']).next().unwrap_or_default();
+        let at = at.trim_end_matches([':', '.', ',', ';']);
+        if parsed(at).is_some() {
+            word.replacen(at, "(address)", 1)
+        } else {
+            word.to_string()
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// The line of `said`, all an `ssh` said, that tells why it ended, without the
+/// address in it.
+///
+/// Its last, but for a host reached through a jump host's `ssh` or a
+/// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
+/// pipe to it closed, naming its end `UNKNOWN port`. A jump's that couldn't
+/// reach the host says why, then `stdio forwarding failed`. The last line
+/// before those is taken there, as before `Disconnected from`, which follows
+/// a host's own reason for hanging up. A warning (`Warning: `, or `** ` as for a
+/// weak key exchange) is never the reason; empty when there is nothing else.
+///
+/// A jump host's banner is taken for one when its `ssh` then gives none: ssh
+/// prints a banner as it came, with nothing to mark it, so it reads as a
+/// `ProxyCommand`'s own words do. What `ssh` notes of its connection
+/// ([`WITH_ITS_ADDRESS`]) is no reason either, and holds an address.
+pub(super) fn why_ended(said: &str) -> String {
+    let warning = |l: &str| {
+        l.starts_with("** ")
+            || l.get(..8)
+                .is_some_and(|w| w.eq_ignore_ascii_case("warning:"))
+    };
+    let closed = |l: &str| {
+        l.contains("UNKNOWN port")
+            || l.starts_with("kex_exchange_")
+            || l == "stdio forwarding failed"
+            || l.starts_with("Disconnected from ")
+    };
+    let mut last = None;
+    for line in said.lines().rev().map(|l| before_a_note(l).trim()) {
+        if line.is_empty() || warning(line) {
+            continue;
+        }
+        if !closed(line) {
+            return without_addresses(line);
+        }
+        last = last.or(Some(line));
+    }
+    without_addresses(last.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The address `ssh` says it is connected to, as OpenSSH 10.5 prints it, IPv4
+    /// and IPv6, also after a banner with no line break; none through a proxy, and
+    /// none that isn't an address.
+    #[test]
+    fn the_address_is_the_one_ssh_connected_to() {
+        let at = |said: &str| connected_to(said).map(|at| at.to_string());
+        let note = |at: &str| format!("Authenticated to box ({at}) using \"publickey\".\r\n");
+        let told = |address: &str| at(&note(&format!("[{address}]:22")));
+        assert_eq!(told("192.0.2.14").as_deref(), Some("192.0.2.14"));
+        assert_eq!(told("2001:db8::1:7").as_deref(), Some("2001:db8::1:7"));
+        assert_eq!(told("::ffff:192.0.2.14").as_deref(), Some("192.0.2.14"));
+        assert_eq!(told("fe80::1%en0").as_deref(), Some("fe80::1"));
+        assert_eq!(told("\u{1b}[31m192.0.2.14"), None);
+        assert_eq!(told("box.example"), None);
+        let forged = format!("Welcome {}hello ", note("[198.51.100.7]:22"));
+        let real = format!("{forged}{}", note("[192.0.2.14]:22"));
+        assert_eq!(at(&real).as_deref(), Some("192.0.2.14"));
+        assert_eq!(at(&format!("{forged}{}", note("via proxy"))), None);
+        assert_eq!(at(""), None);
+    }
+
+    /// What `ssh` notes of the connection is never why it ended, so no address
+    /// gets into a failure that way.
+    #[test]
+    fn a_note_of_the_connection_is_never_the_reason() {
+        let note = "Authenticated to box ([192.0.2.14]:22) using \"publickey\".\r\n";
+        let sums = "Transferred: sent 3692, received 3632 bytes, in 0.0 seconds\r\n\
+                    Bytes per second: sent 100032.5, received 98406.8\r\n";
+        assert_eq!(why_ended(&format!("{note}{sums}")), "");
+        assert_eq!(why_ended(&format!("hello {note}{sums}")), "hello");
+        let reason = "Timeout, server box not responding.";
+        assert_eq!(why_ended(&format!("{note}{reason}\r\n{sums}")), reason);
+    }
+
+    /// Nor is what it notes of the host's keys as it keeps them, as OpenSSH 10.5
+    /// prints it, which names the address and a file here.
+    #[test]
+    fn a_note_of_the_hosts_keys_is_never_the_reason() {
+        let note = "Authenticated to box ([192.0.2.14]:22) using \"publickey\".\r\n";
+        let keys = "Learned new hostkey: ECDSA SHA256:Xr7h\r\n\
+                    Deprecating obsolete hostkey: RSA SHA256:US5k\r\n\
+                    Adding new key for [192.0.2.14]:22 to /home/me/.ssh/known_hosts: \
+                    ecdsa-sha2-nistp256 SHA256:Xr7h\r\n\
+                    /home/me/.ssh/known_hosts:3: Removed RSA key for host [192.0.2.14]:22\r\n";
+        assert_eq!(why_ended(&format!("{note}{keys}")), "");
+        let reason = "Timeout, server box not responding.";
+        assert_eq!(why_ended(&format!("{note}{reason}\r\n{keys}")), reason);
+    }
+
+    /// A reason is flashed and kept in the event log, so an address in `ssh`'s own
+    /// words is left out of it. A name, a port, a time or a version is not one.
+    #[test]
+    fn a_reason_holds_no_address() {
+        for (said, reason) in [
+            (
+                "ssh: connect to host 192.0.2.14 port 22: Connection refused",
+                "ssh: connect to host (address) port 22: Connection refused",
+            ),
+            (
+                "Received disconnect from 2001:db8::1:7 port 22:2: Too many failures",
+                "Received disconnect from (address) port 22:2: Too many failures",
+            ),
+            (
+                "me@192.0.2.14: Permission denied (publickey).",
+                "me@(address): Permission denied (publickey).",
+            ),
+            (
+                "No ED25519 host key is known for [192.0.2.14]:2222 and you asked.",
+                "No ED25519 host key is known for [(address)]:2222 and you asked.",
+            ),
+            (
+                "Timeout, server fe80::1%en0 not responding.",
+                "Timeout, server (address) not responding.",
+            ),
+            (
+                "box.example: OpenSSH_10.5 at 12:30:07, port 22: refused",
+                "box.example: OpenSSH_10.5 at 12:30:07, port 22: refused",
+            ),
+        ] {
+            assert_eq!(why_ended(&format!("{said}\r\n")), reason);
+        }
+    }
+}

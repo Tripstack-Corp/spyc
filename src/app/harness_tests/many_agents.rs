@@ -23,7 +23,7 @@ pub(super) const SESSION: &str = "SAFFRON_CUMIN";
 pub(super) struct Many {
     pub(super) app: App,
     pub(super) ids: Vec<state::ProjectId>,
-    homes: Vec<PathBuf>,
+    pub(super) homes: Vec<PathBuf>,
     /// When the first agent's tab opened.
     start: Option<Instant>,
     /// The latest report's time, which the next may not come before.

@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 
 use super::super::framing::{send_as_is, send_error, send_result};
 use super::tell;
-use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer, UnwrittenArchive};
+use crate::mcp_cmd::{
+    McpCommand, McpRequest, McpResponse, ReleaseAnswer, UnwrittenArchive, WouldEnd,
+};
 
 /// The request `spyc attach` sends a spyc older than the one installed, once
 /// the user says yes, to have it `:upgrade`: answered `{"upgrading": true}`
@@ -34,9 +36,11 @@ pub(in crate::mcp) const UPGRADE_METHOD: &str = "spyc/upgrade";
 pub(in crate::mcp) const SHUTDOWN_METHOD: &str = "spyc/shutdown";
 
 /// The request `spyc shutdown` sends before it asks its user: which archives
-/// have unwritten changes, `{"archives": [{"path": …, "state": …}, …]}`
-/// ([`UnwrittenArchive`]). Its `params.token` is
-/// the session's (`control`).
+/// have unwritten changes, and what else isn't finished, in words:
+/// `{"archives": [{"path": …, "state": …}, …], "unfinished": ["…", …]}`
+/// ([`WouldEnd`]). A spyc from before #2785 sends no `unfinished`, and a
+/// `spyc shutdown` from before it reads `archives` alone, so both keep their
+/// shape. Its `params.token` is the session's (`control`).
 pub(in crate::mcp) const UNWRITTEN_METHOD: &str = "spyc/unwritten";
 
 /// The request `:attach project` sends another session's spyc to have it let
@@ -235,11 +239,32 @@ fn written_then(
 }
 
 /// The archives of the list `value`; none when it isn't one.
-pub(in crate::mcp) fn archives(value: &Value) -> Vec<UnwrittenArchive> {
+fn archives(value: &Value) -> Vec<UnwrittenArchive> {
     let list = value.as_array().map_or(&[][..], Vec::as_slice);
     list.iter()
         .filter_map(|v| serde::Deserialize::deserialize(v).ok())
         .collect()
+}
+
+/// What `reply`, the whole answer to [`UNWRITTEN_METHOD`], says; `None` from a
+/// spyc that predates the question. It must name the archives. A spyc that
+/// names no unfinished work, or in a shape this one can't read, doesn't say.
+pub(in crate::mcp) fn would_end(reply: &Value) -> anyhow::Result<Option<WouldEnd>> {
+    if reply["error"]["code"] == -32601 {
+        return Ok(None);
+    }
+    if let Some(why) = reply["error"]["message"].as_str() {
+        anyhow::bail!("{why}");
+    }
+    let result = &reply["result"];
+    anyhow::ensure!(
+        result["archives"].is_array(),
+        "its answer names no archives: {reply}"
+    );
+    Ok(Some(WouldEnd {
+        archives: archives(&result["archives"]),
+        unfinished: serde::Deserialize::deserialize(&result["unfinished"]).ok(),
+    }))
 }
 
 /// How long the socket thread waits for the loop to take up `spyc/release`:
@@ -442,5 +467,41 @@ mod tests {
             let sent = format!("{room} of the answer's {} bytes", whole.len());
             assert!(why.to_string().contains(&sent), "{why:#}");
         }
+    }
+}
+
+#[cfg(test)]
+mod would_end_tests {
+    use super::*;
+
+    fn read(result: &Value) -> WouldEnd {
+        would_end(&json!({ "result": result }))
+            .unwrap()
+            .expect("an answer")
+    }
+
+    /// A spyc from before #2785 names the archives alone, and a later one may say
+    /// more, or say it otherwise: the archives are read from each.
+    #[test]
+    fn an_older_and_a_newer_spycs_answer_are_read() {
+        let archives = json!([{ "path": "/w/pkg.zip", "state": "1" }]);
+        let older = read(&json!({ "archives": archives }));
+        assert_eq!(older.unfinished, None, "an older spyc said it has none");
+        let this = read(&json!({ "archives": archives, "unfinished": ["a.txt is still open"] }));
+        assert_eq!(this.unfinished, Some(vec!["a.txt is still open".into()]));
+        let newer = read(&json!({ "archives": archives, "unfinished": [{ "what": 1 }], "x": 2 }));
+        assert_eq!(newer.unfinished, None, "unread, and said to be none");
+        for each in [older, this, newer] {
+            assert_eq!(each.archives.len(), 1);
+            assert_eq!(each.archives[0].path, "/w/pkg.zip");
+        }
+    }
+
+    #[test]
+    fn a_spyc_that_predates_the_question_isnt_one_that_failed() {
+        let error = |code: i32| json!({ "error": { "code": code, "message": "no" } });
+        assert_eq!(would_end(&error(-32601)).unwrap(), None);
+        assert!(would_end(&error(-32000)).is_err());
+        assert!(would_end(&json!({ "result": {} })).is_err());
     }
 }

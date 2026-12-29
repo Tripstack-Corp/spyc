@@ -246,7 +246,7 @@ impl App {
                 ctx.watched_config.clear();
                 needs_reload = true;
             }
-            board_event |= self.runtime.boards.files.hears(&ev);
+            board_event |= self.runtime.pickers.boards.files.hears(&ev);
             git_event |= ev.paths.iter().any(|p| self.is_gitdir_status_path(p));
             preview_event |= ev.paths.iter().any(|p| self.is_preview_path(p));
             // A working-tree edit (any path that is NOT a `.git/index`/`HEAD`

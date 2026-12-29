@@ -43,6 +43,7 @@ pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
 pub use spared::kept_from_the_prune;
+pub use started_since::OtherSaves;
 pub use vim::SavedVim;
 pub use words::{format_relative_time, short_id};
 

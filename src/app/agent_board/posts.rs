@@ -129,7 +129,7 @@ impl App {
             agent: strip_exit_suffix(&entry.info.shown_label()),
             place: format!("{label}:{number}"),
             branch: clean::shown(
-                &self.runtime.boards.places.of(pane_id).branch,
+                &self.runtime.pickers.boards.places.of(pane_id).branch,
                 clean::NAME_AT_MOST,
             ),
             ..said

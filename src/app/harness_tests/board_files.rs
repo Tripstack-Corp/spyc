@@ -470,9 +470,17 @@ fn a_change_in_the_boards_folder_is_looked_at() {
         settle(t, 0, &mut RunCtx::for_test());
         crate::patience::until("the folder", Duration::from_millis(5), || {
             settle(t, 0, &mut RunCtx::for_test());
-            t.app.runtime.boards.files.folder().is_some()
+            t.app.runtime.pickers.boards.files.folder().is_some()
         });
-        let folder = t.app.runtime.boards.files.folder().unwrap().to_path_buf();
+        let folder = t
+            .app
+            .runtime
+            .pickers
+            .boards
+            .files
+            .folder()
+            .unwrap()
+            .to_path_buf();
         assert!(t.app.config_parents().contains(&folder), "it isn't watched");
         number(&mut other, 0, 0, "from the other");
         let theirs = pane_id(&mut other, 0, 0);

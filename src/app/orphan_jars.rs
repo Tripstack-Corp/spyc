@@ -217,7 +217,7 @@ impl App {
     }
 
     /// Whether this session runs programs in jars.
-    fn jars_wanted(&self) -> bool {
+    pub(super) fn jars_wanted(&self) -> bool {
         self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen
     }
 
@@ -314,16 +314,20 @@ impl App {
 
     /// A save of this spyc's session listed the tabs and tasks in `manifest`:
     /// the marks of their starts go (#1793), and with them the ids those tabs
-    /// had before (#2541).
+    /// had before (#2541), but where another session's file names a tab so
+    /// (#2540).
     pub(super) fn listed_in_a_save(&self, manifest: &crate::state::sessions::Manifest) {
-        crate::pane::jar::start_mark::listed_in_a_save(self.runtime.jar_place.as_ref(), manifest);
+        let place = self.runtime.jar_place.as_ref();
+        let others = crate::pane::jar::start_mark::listed_in_a_save(place, manifest);
         let saved: std::collections::HashSet<&str> = (manifest.projects.iter())
             .flat_map(|p| p.tabs.iter().map(|t| t.pane_id.as_str()))
             .collect();
         for (_, tabs) in self.runtime.every_tab_set() {
             for entry in tabs.tabs() {
-                if saved.contains(entry.info.id.as_str()) {
-                    entry.pane.host.forget.listed();
+                let forget = &entry.pane.host.forget;
+                let named = |o: &crate::state::sessions::OtherSaves| o.name(&forget.replaced());
+                if saved.contains(entry.info.id.as_str()) && !others.as_ref().is_none_or(named) {
+                    forget.listed();
                 }
             }
         }

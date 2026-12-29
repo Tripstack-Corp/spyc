@@ -2,6 +2,7 @@
 //! directory, the lines at the head of a menu, and the pop-up a click on the
 //! mark opens. Each test reads the screen and gives the app keys and clicks.
 
+mod border;
 mod in_between;
 mod many_claims;
 mod short_screen;

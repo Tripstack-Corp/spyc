@@ -165,8 +165,25 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
 }
 
 /// The title row of a bordered pager `width` cells wide: its title, with a
-/// flash beside it or how many lines it has.
+/// flash beside it or how many lines it has. A file of a production host's has that
+/// before all of it.
 fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -> Line<'static> {
+    const MARK: &str = " PRODUCTION ";
+    if !view.far.as_ref().is_some_and(|far| far.production) {
+        return title_after_mark(view, width, flash_style, theme);
+    }
+    let left = width.saturating_sub(u16::try_from(MARK.len()).unwrap_or(u16::MAX));
+    let mut line = title_after_mark(view, left, flash_style, theme);
+    line.spans.insert(0, Span::styled(MARK, theme.production()));
+    line
+}
+
+fn title_after_mark(
+    view: &PagerView,
+    width: u16,
+    flash_style: Style,
+    theme: &Theme,
+) -> Line<'static> {
     let room = width.saturating_sub(2);
     let title = shown_title(view, room);
     let title_style = Style::default()

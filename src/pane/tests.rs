@@ -680,7 +680,7 @@ mod kitty_answer_tests {
     fn a_take_back_with_nothing_to_replay_counts_only_what_was_printed() {
         for printed in [5, 0] {
             let (jar, host) = fake_jar_with(std::process::id(), printed, |socket| {
-                host_from(socket, printed, printed)
+                host_from(socket, printed, printed, None)
             });
             let (tx, woken) = std::sync::mpsc::channel();
             let wake: PaneWake = std::sync::Arc::new(move || {

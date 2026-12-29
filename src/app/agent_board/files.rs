@@ -72,7 +72,7 @@ impl App {
     /// Have the thread do `what`, started if it doesn't run. `Err` says why it
     /// can't.
     pub(super) fn write_on_board(&mut self, what: Write) -> Result<(), String> {
-        let what = match &self.runtime.boards.files.writer {
+        let what = match &self.runtime.pickers.boards.files.writer {
             Some(writer) => match writer.send(what) {
                 Ok(()) => return Ok(()),
                 Err(unsent) => unsent.0,
@@ -80,12 +80,12 @@ impl App {
             None => what,
         };
         let dir = crate::state::state_root().map(|root| root.join("boards"));
-        let notes = &self.runtime.boards.files.notes;
+        let notes = &self.runtime.pickers.boards.files.notes;
         let notes = notes.sender_waking(self.loop_waker(Wake::BoardFiles));
         let writer =
             boards::spawn(dir, boards::clock(), notes).map_err(|e| crate::threads::refused(&e))?;
         let sent = writer.send(what);
-        self.runtime.boards.files.writer = Some(writer);
+        self.runtime.pickers.boards.files.writer = Some(writer);
         sent.map_err(|_| "the thread that writes the boards has stopped".to_owned())
     }
 
@@ -98,26 +98,26 @@ impl App {
         let mut opened: HashMap<_, _> = open.map(|id| (id, self.board_of(id))).collect();
         opened.retain(|id, whose| {
             // Refused a thread, it asks again at the next pass.
-            self.runtime.boards.files.opened.get(id) == Some(&*whose)
+            self.runtime.pickers.boards.files.opened.get(id) == Some(&*whose)
                 || matches!(whose, Whose::Project(_))
                 || self.write_on_board(Write::Open(whose.clone())).is_ok()
         });
         let here = opened.values().cloned().collect();
-        self.runtime.boards.files.opened = opened;
+        self.runtime.pickers.boards.files.opened = opened;
         self.state.board_posts.keep_only(tabs, &here);
     }
 
     /// Take what the thread said into the Model. A board in view asks for its
     /// own frame (`App::settle_agent_board`).
     pub(in crate::app) fn apply_board_notes(&mut self) {
-        for note in self.runtime.boards.files.notes.drain() {
+        for note in self.runtime.pickers.boards.files.notes.drain() {
             let posts = &mut self.state.board_posts;
-            let unread = &mut self.runtime.boards.files.unread;
+            let unread = &mut self.runtime.pickers.boards.files.unread;
             if let Note::Whole(whose, _) | Note::More(whose, _) | Note::Posted(whose, _) = &note {
                 unread.remove(whose);
             }
             match note {
-                Note::Folder(folder) => self.runtime.boards.files.folder = Some(folder),
+                Note::Folder(folder) => self.runtime.pickers.boards.files.folder = Some(folder),
                 Note::Whole(whose, said) => posts.replace(&whose, said),
                 Note::More(whose, said) => posts.add(&whose, said),
                 Note::Posted(whose, post) => {
@@ -183,7 +183,7 @@ impl App {
 
     /// Look at the open projects' boards again.
     pub(in crate::app) fn look_at_boards(&mut self) {
-        let opened = self.runtime.boards.files.opened.values();
+        let opened = self.runtime.pickers.boards.files.opened.values();
         let kept = opened.filter(|whose| matches!(whose, Whose::Home(_)));
         let kept: Vec<Whose> = kept.cloned().collect();
         if !kept.is_empty() {
@@ -209,7 +209,7 @@ impl App {
     /// On the way out: wait until every post taken is in its file and its agent
     /// answered, or [`FLUSH_WAIT`] on a disk that hangs. Note them for the log.
     pub(in crate::app) fn flush_boards(&mut self) {
-        let Some(writer) = &self.runtime.boards.files.writer else {
+        let Some(writer) = &self.runtime.pickers.boards.files.writer else {
             return;
         };
         let (done, written) = std::sync::mpsc::channel();
@@ -266,7 +266,7 @@ pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
         ));
         return Vec::new();
     }
-    let why = app.runtime.boards.files.unread.get(&whose).cloned();
+    let why = app.runtime.pickers.boards.files.unread.get(&whose).cloned();
     if !posts.is_empty() {
         let title = format!("the board of {label}, newest first \u{2014} q to close");
         app.set_pager(page(title, posts));

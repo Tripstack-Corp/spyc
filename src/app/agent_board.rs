@@ -139,6 +139,8 @@ struct Rows<'a> {
     projects: &'a [(ProjectId, String)],
     places: &'a places::Places,
     posts: &'a Posts,
+    /// Whether a tab is on a production host.
+    production: &'a dyn Fn(&TabEntry) -> bool,
     now: Instant,
     list: Vec<Row>,
     next_age: Option<Instant>,
@@ -174,6 +176,7 @@ impl Rows<'_> {
             } else {
                 format!("tab {}", tab + 1)
             },
+            production: (self.production)(entry),
             age,
             why: why_and_work(info, group, closed),
             checkout: self.places.of(&info.id),
@@ -217,8 +220,9 @@ impl App {
         let tabs: HashMap<ProjectId, &PaneTabs> = self.runtime.every_tab_set().collect();
         let mut rows = Rows {
             projects: &projects,
-            places: &self.runtime.boards.places,
+            places: &self.runtime.pickers.boards.places,
             posts: &self.state.board_posts,
+            production: &|tab| self.is_on_production(tab),
             now,
             list: Vec::new(),
             next_age: None,

@@ -33,6 +33,7 @@ impl App {
             ProjectAction::List => self.open_project_switcher(),
             ProjectAction::Attention => self.go_to_attention(),
             ProjectAction::Board => self.open_agent_board(),
+            ProjectAction::Hosts => self.open_remote_hosts(),
             other => self.move_between_projects(other),
         }
     }
@@ -69,7 +70,8 @@ impl App {
             | ProjectAction::Close
             | ProjectAction::List
             | ProjectAction::Attention
-            | ProjectAction::Board => None,
+            | ProjectAction::Board
+            | ProjectAction::Hosts => None,
         };
         if let Some(id) = to {
             self.switch_project(id);
@@ -491,8 +493,10 @@ impl App {
             anchor,
             mut config,
             problem,
+            files,
             repo,
         } = new;
+        self.view.config_reads.note_opened(&dir, files);
         for open in self.state.open_projects() {
             config.pane.agent_hud_as_beside(&open.config.pane);
         }
@@ -556,6 +560,10 @@ impl App {
         let mut asks = format!("close project '{label}'{count}?");
         if let Some(held) = self.held_in_view() {
             asks = format!("{asks} {held}");
+        }
+        self.read_added_hosts();
+        if let Some(ends) = self.production_in_view() {
+            asks = format!("{asks} It {ends}.");
         }
         self.state.mode = Mode::Prompting(match unseen {
             None => Prompt::simple(kind, format!("{asks} [y/N] ")),

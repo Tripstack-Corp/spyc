@@ -175,7 +175,8 @@ Each row has the agent's mark, its tab's name and where it is. Rows under **Noth
 new**, and rows that say `tab closed` or `ended`, have no mark. `web:2` is tab 2 of the
 project `web`, and with one project open you see `tab 2`. Then come how long it has been
 so, why, and the git branch it works on. An agent in a worktree other than the project's
-has that too: `feat/login in web-login`. In a narrow window the names are cut, then the
+has that too: `feat/login in web-login`. `PROD` before a name says that the tab is on a
+[production host](pane.md#production-hosts). In a narrow window the names are cut, then the
 worktree goes, then the branch. Last comes [what the agent says](#what-an-agent-says), if
 it has posted anything. It takes the room of the branch in a narrow window.
 
@@ -1248,12 +1249,18 @@ attached or not. Without a name it ends the one session that runs in a jar of it
 If there are several, it asks which, and lists those open in another terminal too.
 
 - It lists the tabs and tasks that will end, and the archives whose pending changes will
-  be lost, then asks. Only a yes ends the session. An archive that changed after the
-  question is kept ([Archives](archives.md)).
-- **It doesn't warn you about a copy, a move, other work on files or a Lua script that is
-  still running,** which it cuts short, or about an open editor.
-- With `-y` it doesn't ask, and says afterwards which changes it dropped. With several
-  sessions, give the name too, or it still asks which.
+  be lost, then asks. Only a yes ends the session. After a no, or with nothing to read an
+  answer from, the session runs on, and that is no error. An archive that changed after the
+  question is kept ([Archives](archives.md)). If a copy or other work began meanwhile, it
+  names that and asks again.
+- It also names a copy, a move, other work on files or a Lua script that is still
+  running, which it cuts short, and an editor that is open over the file list. It
+  names a tab on another host, a program that may still run though its terminal closed, and
+  pasted lines that a tab still holds. If the session's spyc is older and can't tell, the
+  question says so.
+- With `-y` it doesn't ask. It still names the work it cuts short, and says afterwards
+  which changes it dropped. With several sessions, give the name too, or it still asks
+  which.
 - It refuses inside spyc, in a pane or in a shell that spyc started. Use a terminal
   outside spyc.
 - While the session's spyc restarts for an `:upgrade`, `spyc shutdown` says that it

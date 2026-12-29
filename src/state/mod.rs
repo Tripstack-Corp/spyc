@@ -28,6 +28,7 @@ pub mod picks;
 pub mod private;
 #[cfg(test)]
 mod private_tests;
+pub mod remote_hosts;
 pub mod scope_registry;
 pub mod session_names;
 pub mod sessions;

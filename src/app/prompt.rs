@@ -250,6 +250,9 @@ pub enum PromptKind {
     /// (`project_move::take_ask`): take it? Only `y` does; any other key leaves
     /// it there.
     TakeSession,
+    /// `D` in `Space h`, or `:remote disconnect`, on a host with tabs: only `y`
+    /// ends the connection to the host named.
+    DisconnectHost(String),
     /// `:start-held`: start the held tabs of `project`, each named? Only `y`
     /// does; any other key starts none.
     StartHeld {
@@ -302,6 +305,7 @@ impl PromptKind {
                 | Self::JarlessFallback
                 | Self::OlderUpgrade
                 | Self::TakeSession
+                | Self::DisconnectHost(_)
                 | Self::StartHeld { .. }
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }

@@ -45,8 +45,8 @@ impl Deref for Opened {
 
 impl Opened {
     /// The repository at `root`, as git reads it.
-    pub fn own(root: &Path) -> gix::error::Result<Self> {
-        let repo = gix::open(root)?;
+    pub fn own(root: &Path) -> anyhow::Result<Self> {
+        let repo = super::discovery::open(root)?;
         Ok(Self { repo, bounds: None })
     }
 

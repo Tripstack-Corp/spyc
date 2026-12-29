@@ -86,7 +86,7 @@ pub fn shutdown(dirs: &Dirs, args: &[&str], answer: &str) -> (bool, String) {
 
 /// [`shutdown`], with `meanwhile` done once it has asked, its question still
 /// unanswered.
-fn shutdown_while(
+pub fn shutdown_while(
     dirs: &Dirs,
     args: &[&str],
     answer: &str,

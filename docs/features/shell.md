@@ -301,6 +301,8 @@ with `Q`, `ZZ` or `:q`.
 
 - The directory is that of the column you are in, in the project in view. In an archive, it
   is the directory that holds the archive.
+- A session you came back to with `spyc attach` writes it too, for the shell you attached
+  from.
 - Detaching with `^d`, or `^D` with Shift, writes nothing, since spyc hasn't quit. Your shell
   stays where it was.
 - `$SPYC_CWD_FILE` can name the file too. The flag wins over it. A relative path starts from

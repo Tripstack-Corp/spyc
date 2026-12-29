@@ -263,6 +263,10 @@ impl App {
             self.tab_complete_spyc_command(&buffer);
             return;
         }
+        if is_command && let Some((before, typed, names)) = self.ssh_names_for(&buffer) {
+            self.offer_words(before, typed, names, "");
+            return;
+        }
         if is_command && let Some((before, typed)) = agent_to_replace(&buffer) {
             let agents = crate::skill::Host::ALL.map(crate::skill::Host::label);
             let named = agents.iter().filter(|name| name.starts_with(typed));

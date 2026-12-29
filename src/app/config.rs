@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 
 use super::state::{ProjectId, Side};
 use super::{App, Config, FlashKind, IgnoreMasks, Theme, UserKeymap};
-use crate::config::AgentHudKnown;
+use crate::config::{AgentHudKnown, ConfigPlaces};
 
 mod settle;
-pub(super) use settle::ConfigReads;
+pub(super) use settle::{ConfigReads, Look};
 
 /// What a reload read for each open project, the one in view last.
 type Reads = Vec<(ProjectId, Result<Config, Unread>)>;
@@ -57,15 +57,17 @@ impl App {
     fn adopt_reads(&mut self, reads: Reads, look: settle::Look) {
         self.view.config_reads.read = Some(look);
         let mut problem = None;
-        for (id, read) in reads {
-            if id == self.state.active {
-                self.adopt_read(read, true);
-            } else if let Some(flash) = self.adopt_read_elsewhere(id, read, true)
-                && problem.is_none()
-            {
-                problem = Some(flash);
+        self.keeps_marks(|app| {
+            for (id, read) in reads {
+                if id == app.state.active {
+                    app.adopt_read(read, true);
+                } else if let Some(flash) = app.adopt_read_elsewhere(id, read, true)
+                    && problem.is_none()
+                {
+                    problem = Some(flash);
+                }
             }
-        }
+        });
         let users_problem = self
             .state
             .flash
@@ -174,7 +176,9 @@ impl App {
                 }
                 continue;
             }
+            let look = Look::at_opening(&start_dir, &anchor, &ConfigPlaces::here());
             let found = read_config(project, &files);
+            self.view.config_reads.note_opened(&start_dir, look);
             read = true;
             if id == self.state.active {
                 self.adopt_read(found, false);
@@ -254,6 +258,11 @@ impl App {
                 self.state.active_project_mut().pane.agent_hud.choice = None;
             }
         }
+        // A tab that waits for its host connects by the way noted when it was asked for.
+        for (name, alias) in &new_config.remote.hosts {
+            let compresses = new_config.remote.compresses(name);
+            crate::remote::ssh::hosts().set_compression(name, alias, compresses);
+        }
         self.state.active_project_mut().config = new_config;
         if !(moved && same_masks) {
             let sides: Vec<_> = self.state.active_sides().collect();
@@ -298,38 +307,8 @@ impl App {
     /// directories holding these even when the files don't exist yet so
     /// that `touch ~/.spycrc.toml` picks up immediately.
     pub fn candidate_config_paths(&self) -> Vec<PathBuf> {
-        let mut out = Vec::new();
-        if let Some(home) = crate::config::home_dir() {
-            out.push(home.join(".spycrc.toml"));
-        }
-        // Anchor on each open project's start dir, not a browsed
-        // `listing.dir`, so the project rcs we watch (and reload on change)
-        // match what `reload_config` actually loads — and browsing into a
-        // hostile directory never causes us to watch/react to its
-        // `.spycrc.toml`.
-        out.extend(
-            self.state
-                .open_projects()
-                .map(|p| p.start_dir.join(".spycrc.toml")),
-        );
-        // The Lua entry point: a watch event on it routes through
-        // `reload_config` (which re-runs init.lua), so editing init.lua takes
-        // effect without `^R` / `:lua reload`. Watching its parent
-        // (`~/.config/spyc/`) also covers edits to `lua/<name>.lua` scripts
-        // that a `map KEY lua <name>` binding re-reads on each run anyway.
-        if let Some(init) = crate::state::config_root().map(|r| r.join("init.lua")) {
-            out.push(init);
-        }
-        // Each project's own file, or the one `:project config` would make:
-        // a new file may name any project, so the directory is watched.
-        if let Some(dir) = crate::config::project_file::dir() {
-            out.extend(
-                self.state
-                    .open_projects()
-                    .map(|p| dir.join(format!("{}.toml", p.label()))),
-            );
-        }
-        out
+        let open = self.state.open_projects();
+        config_paths_of(open.map(|p| (p.start_dir.clone(), p.label())))
     }
 
     /// The boards' folder, where another spyc's posts land, and
@@ -348,7 +327,14 @@ impl App {
                 out.push(parent.to_path_buf());
             }
         }
-        out.extend(self.runtime.boards.files.folder().map(Path::to_path_buf));
+        out.extend(
+            self.runtime
+                .pickers
+                .boards
+                .files
+                .folder()
+                .map(Path::to_path_buf),
+        );
         out
     }
 
@@ -428,6 +414,36 @@ impl App {
             )
         })
     }
+}
+
+/// The config files of the projects `open`, each its start directory and its
+/// label, whether they exist or not ([`App::candidate_config_paths`]).
+fn config_paths_of(open: impl Iterator<Item = (PathBuf, String)>) -> Vec<PathBuf> {
+    let (starts, labels): (Vec<_>, Vec<_>) = open.unzip();
+    let mut out = Vec::new();
+    if let Some(home) = crate::config::home_dir() {
+        out.push(home.join(".spycrc.toml"));
+    }
+    // Anchor on each open project's start dir, not a browsed
+    // `listing.dir`, so the project rcs we watch (and reload on change)
+    // match what `reload_config` actually loads — and browsing into a
+    // hostile directory never causes us to watch/react to its
+    // `.spycrc.toml`.
+    out.extend(starts.iter().map(|dir| dir.join(".spycrc.toml")));
+    // The Lua entry point: a watch event on it routes through
+    // `reload_config` (which re-runs init.lua), so editing init.lua takes
+    // effect without `^R` / `:lua reload`. Watching its parent
+    // (`~/.config/spyc/`) also covers edits to `lua/<name>.lua` scripts
+    // that a `map KEY lua <name>` binding re-reads on each run anyway.
+    if let Some(init) = crate::state::config_root().map(|r| r.join("init.lua")) {
+        out.push(init);
+    }
+    // Each project's own file, or the one `:project config` would make:
+    // a new file may name any project, so the directory is watched.
+    if let Some(dir) = crate::config::project_file::dir() {
+        out.extend(labels.iter().map(|label| dir.join(format!("{label}.toml"))));
+    }
+    out
 }
 
 /// `project`'s config as the files have it now, `files` the user's own for

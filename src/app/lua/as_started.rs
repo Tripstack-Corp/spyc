@@ -117,4 +117,18 @@ impl App {
         let from_there = |effect| self.anchor_change_dir(effect);
         effects.into_iter().map(from_there).collect()
     }
+
+    /// Add what one request `asked_for` to `effects`. A program it hands the terminal to
+    /// runs in the folder the column is in for the script, which the user may have left,
+    /// unless one of `effects` has yet to take the column to another.
+    pub(super) fn extend_from_here(&self, effects: &mut Vec<Effect>, asked_for: Vec<Effect>) {
+        for mut effect in asked_for {
+            if let Effect::ForegroundExec { cwd, .. } = &mut effect
+                && !(effects.iter()).any(|earlier| matches!(earlier, Effect::ChangeDir { .. }))
+            {
+                *cwd = Some(self.desired_process_cwd().to_path_buf());
+            }
+            effects.push(effect);
+        }
+    }
 }
