@@ -575,3 +575,31 @@ fn pasted_at_a_silent_program(jars: bool) {
     sh.a.type_keys(b"exit\r");
     sh.quit();
 }
+
+/// macOS's bash, in its startup file still, has printed nothing, so its jar hasn't
+/// said that it is in front of the zsh.
+#[test]
+fn macoss_bash_holds_a_paste_before_it_has_printed() {
+    pasted_before_it_has_printed(true);
+}
+
+#[test]
+fn macoss_bash_holds_a_paste_before_it_has_printed_without_a_jar() {
+    pasted_before_it_has_printed(false);
+}
+
+fn pasted_before_it_has_printed(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let starts = sh.world.root.join("bin/starts");
+    std::fs::write(starts, "echo x > $BEGAN\n: < $GO\n").unwrap();
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --rcfile $BIN/starts\r");
+    sh.wrote("began", "x\n");
+    sh.holds("a bash that starts");
+    sh.lets_go("go");
+    sh.shows("bash-3.2$");
+    sh.holds("the same at its prompt");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
