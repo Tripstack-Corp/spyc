@@ -714,6 +714,8 @@ mod vsplit;
 mod why_status;
 mod worktree_delete;
 mod worktree_list;
+mod worktree_marked;
+mod worktree_place;
 mod worktree_unread;
 mod writes_to_pane;
 mod yank_dir;

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// A repository with `f.txt` on `main`, `target/` ignored, and its worktree of
 /// the branch `feat`.
-fn with_tree(test: impl FnOnce(&Path, &Path)) {
+pub(super) fn with_tree(test: impl FnOnce(&Path, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let repo = fresh_repo(&std::fs::canonicalize(tmp.path()).unwrap());
@@ -26,7 +26,7 @@ fn with_tree(test: impl FnOnce(&Path, &Path)) {
 }
 
 /// `W d` of `tree`: what it says, or why it refused.
-fn w_d(tree: &Path) -> Result<String, String> {
+pub(super) fn w_d(tree: &Path) -> Result<String, String> {
     match run_worktree_job(WorktreeJob::RemoveClean(tree.to_path_buf())).response {
         McpResponse::Ok { message } => Ok(message),
         McpResponse::Error { message } => Err(message),
@@ -34,11 +34,11 @@ fn w_d(tree: &Path) -> Result<String, String> {
 }
 
 /// `remove_worktree` of `tree`.
-fn removed(repo: &Path, tree: &Path) -> Result<SafeRemoveReport, String> {
+pub(super) fn removed(repo: &Path, tree: &Path) -> Result<SafeRemoveReport, String> {
     safe_remove_worktree(tree, Some(repo)).map_err(|e| e.to_string())
 }
 
-fn has_branch(repo: &Path, name: &str) -> bool {
+pub(super) fn has_branch(repo: &Path, name: &str) -> bool {
     run_git(repo, &["branch", "--list", name]).contains(name)
 }
 
@@ -144,7 +144,7 @@ fn a_tree_whose_repository_went_is_kept() {
 
 /// A submodule `sub` in `tree`, committed there with `settings` in
 /// `.gitmodules`.
-fn add_submodule(repo: &Path, tree: &Path, settings: &str) {
+pub(super) fn add_submodule(repo: &Path, tree: &Path, settings: &str) {
     let from = repo.display().to_string();
     let local = ["-c", "protocol.file.allow=always"];
     let add = ["submodule", "--quiet", "add", &from, "sub"];
