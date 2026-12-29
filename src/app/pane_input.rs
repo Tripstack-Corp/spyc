@@ -21,7 +21,8 @@ impl App {
         if matches!(input, PaneInput::Held) {
             return self.send_held_lines();
         }
-        let result = match target {
+        let target = self.in_front_or_not(target);
+        let result = match &target {
             PaneTarget::Active => self.runtime.project_mut().pane_tabs.as_mut().map(|tabs| {
                 if let PaneInput::ConfirmedPipe { tab_id, .. } = &input
                     && *tab_id != tabs.active_info().id
@@ -50,6 +51,7 @@ impl App {
                 };
                 slot.map(|overlay| input.send_to(overlay))
             }
+            PaneTarget::Tab(id) => self.send_to_tab(id, &mut input, on_ok.is_some()),
         };
         match result {
             Some(Ok(())) => {
@@ -60,7 +62,7 @@ impl App {
                     self.track_accepted_pane_input(&input);
                 }
                 if let Some(message) = on_ok {
-                    let held = self.held_as_sent(target);
+                    let held = self.held_as_sent(&target);
                     self.state.flash_info(held.unwrap_or(message));
                 } else if matches!(target, PaneTarget::Active) {
                     self.say_held_without_room();
@@ -74,9 +76,41 @@ impl App {
         }
     }
 
+    /// `target`, as the active one when it is the tab in front.
+    fn in_front_or_not(&self, target: PaneTarget) -> PaneTarget {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        match target {
+            PaneTarget::Tab(id) if tabs.is_some_and(|t| t.active_info().id == id) => {
+                PaneTarget::Active
+            }
+            target => target,
+        }
+    }
+
+    /// Deliver `input` to the tab `id`, which isn't in front; `None` when it has
+    /// gone. What is `said` to have reached its program needs one.
+    fn send_to_tab(
+        &mut self,
+        id: &str,
+        input: &mut PaneInput,
+        said: bool,
+    ) -> Option<anyhow::Result<()>> {
+        let mut tabs = (self.runtime.every_tab_set_mut()).flat_map(|(_, tabs)| tabs.tabs_mut());
+        let entry = tabs.find(|entry| entry.info.id == id)?;
+        if said && program_ended(&entry.pane) {
+            return Some(Err(anyhow::anyhow!("the tab's program has ended")));
+        }
+        let result = input.send_to(&mut entry.pane);
+        if result.is_ok() {
+            let recovery = self.state.codex_recovery.get_mut(id);
+            clear_blocked_for_input(&mut entry.info, input, recovery);
+        }
+        Some(result)
+    }
+
     /// What to say of input just sent to `target` that its program hasn't got
     /// yet, held behind lines that wait or till the program is ready.
-    fn held_as_sent(&self, target: PaneTarget) -> Option<String> {
+    fn held_as_sent(&self, target: &PaneTarget) -> Option<String> {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let pane = tabs.filter(|_| matches!(target, PaneTarget::Active))?;
         if let Some(held) = pane.active().lines_held() {

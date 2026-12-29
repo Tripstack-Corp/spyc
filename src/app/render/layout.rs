@@ -12,7 +12,7 @@ pub(super) const MIN_FRAME_COLS: u16 = 10;
 pub(super) const MIN_FRAME_ROWS: u16 = 3;
 
 /// Whether a terminal of `area` is big enough to lay a frame out in (#1874).
-pub(in crate::app) const fn frame_fits(area: Rect) -> bool {
+pub(super) const fn frame_fits(area: Rect) -> bool {
     area.width >= MIN_FRAME_COLS && area.height >= MIN_FRAME_ROWS
 }
 

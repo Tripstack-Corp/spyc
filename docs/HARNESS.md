@@ -288,6 +288,24 @@ afterwards. The newest shows as a small preview above the agent's prompt, which
 `output_len` finds; where it can't, the pane's lowest eight rows stay free. The
 setting `[pane] preview_pasted_images = false` disables capture and preview.
 
+In a tab on another host the key would have the agent read that host's clipboard.
+So spyc holds the key back, sends the image there and pastes the file's path, as a
+bracketed paste of the path alone, with no space or quote in it
+([what the user sees](features/pane.md#paste-an-image-to-an-agent-on-a-host)). What
+an agent makes of such a path is its own affair, and hasn't been checked against a
+live one: the tests use a stand-in that records its input. An agent that attaches a
+pasted image path reads the file then or as the message is sent. For any other the
+path is text in the message, which it can open as a file. The file ends in `.png`
+and is one. It lasts until the tab closes, its program is started again, the link drops
+or enough later ones have come.
+
+No path goes to an agent that asks something, by its last report or by the screen
+rules below for Codex and `agy`, nor to a program that hasn't asked for paste marks:
+unmarked, its letters are keys, and `y` and `p` allow a command in Codex's approval
+(`tests/fixtures/codex-approval-exec.txt`). Claude Code has no screen rule, so without
+spyc's hooks on the host its question isn't seen, and the path goes to it as a marked
+paste. What each agent's question makes of a marked paste is unchecked too.
+
 Antigravity attachments come from `USER_INPUT` `media` entries in the session's
 `transcript.jsonl`, reading their on-disk image files when opened. Codex
 attachments come from current `item_completed` user inputs, legacy

@@ -169,6 +169,9 @@ impl App {
         if self.apply_pane_info_reads() | self.apply_remote_outcomes() | self.apply_remote_ends() {
             ctx.draw.mark(3);
         }
+        // So did a step of an image pasted at an agent there.
+        let landed = self.apply_far_images();
+        self.take_landing(landed, ctx, terminal, foreground_exec);
 
         // Drain finished Lua runs (woke via `Message::Wake(Wake::Lua)`): apply the
         // requests the script produced, running any effects they translate to.
@@ -403,6 +406,9 @@ impl App {
         // most that window. Armed only while dirty ⇒ idle stays 0 dps. It marks
         // a redraw itself when it flashes a failed save.
         self.settle_autosave(now_pre, ctx);
+        // A folder entered since the last pass (or a write of the list that
+        // landed, `Wake::Visits`): nothing to draw.
+        self.settle_visits();
 
         // An `$EDITOR` (or an agent) writing a member spyc extracted leaves no
         // trace but the file's own stats, so notice it here and record it —

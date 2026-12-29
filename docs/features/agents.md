@@ -158,9 +158,11 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
   from the output. A report lapses after a while unless the agent repeats it. But `blocked`
   stays until you answer, or a newer report replaces it.
 
-- **`post_to_board(text, [kind])`** posts one line of 300 characters at most for you to read
-  on the [agent board](projects.md#what-an-agent-says): what the agent is starting, a
-  `result`, or a `question`. It doesn't touch the dot and notifies nobody. Other agents
+- **`post_to_board(text, [kind], [body], [answers])`** posts one line of 300 characters at
+  most for you to read on the [agent board](projects.md#what-an-agent-says): what the agent
+  is starting, a `result`, or a `question`. `body` is a whole result of 20,000 characters at
+  most, which you [open from the board](projects.md#read-a-whole-result). `answers` is the
+  number of the post that this one answers. A text that is too long is refused, never cut. A post doesn't touch the dot and notifies nobody. Other agents
   don't see it. A tab can post 10 times a minute. After that, the refusal says how long to
   wait. spyc keeps the posts on disk for thirty days, on
   [the project's board](projects.md#the-projects-board), and answers the agent once its
@@ -550,7 +552,8 @@ An image you have pasted but not sent yet comes first in the list:
 The agent reads your clipboard itself when you press its paste key: `^v` for all three, and
 also `Ctrl+Alt+V` for Codex and `Alt+V` for Antigravity, on a terminal that passes them on.
 spyc reads the clipboard at the same moment and keeps a copy. The agent's paste isn't
-changed. In a shell tab, spyc doesn't look.
+changed. In a shell tab, spyc doesn't look. For an agent on another host, it
+[sends the image there](pane.md#paste-an-image-to-an-agent-on-a-host) instead, and keeps no copy.
 
 While an image waits to be sent, a small preview of it shows in the bottom right corner of
 the tab's pane, above the agent's prompt:

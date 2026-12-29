@@ -150,3 +150,49 @@ fn a_y_held_since_before_the_question_answers_nothing() {
         assert_eq!(wiring_consent::answer(AgentKind::Claude), Some(true));
     });
 }
+
+/// Start a look at claude, which nobody was asked about, whose worker has read
+/// by the time this returns.
+fn looked_at(app: &mut App) {
+    let (wake, woken) = std::sync::mpsc::channel();
+    app.runtime.pane_wake_tx = Some(wake);
+    app.offer_wiring(AgentKind::Claude);
+    // A worker lands and then wakes the loop whatever becomes of it.
+    woken.recv().expect("the look lands");
+    assert!(!asks(app, AgentKind::Claude), "premise: not taken in yet");
+}
+
+/// What a worker read may be older than the user's answer, which stands.
+#[test]
+fn an_answer_given_while_a_look_is_out_is_not_asked_for_again() {
+    with_app(|app, _| {
+        looked_at(app);
+        app.answer_wiring(AgentKind::Claude, false);
+        app.apply_wiring_outcomes();
+        app.runtime.pane_wake_tx = None;
+        assert!(
+            !asks(app, AgentKind::Claude),
+            "asked on what was read before"
+        );
+        app.offer_wiring(AgentKind::Claude);
+        assert!(!asks(app, AgentKind::Claude));
+        assert_eq!(wiring_consent::answer(AgentKind::Claude), Some(false));
+    });
+}
+
+/// A look that lands under another question leaves that one up, and its own
+/// comes once nothing is asked.
+#[test]
+fn a_look_that_lands_under_another_question_waits_for_it_to_close() {
+    with_app(|app, _| {
+        looked_at(app);
+        let other = Prompt::simple(PromptKind::QuitConfirm, "quit? ");
+        app.state.mode = Mode::Prompting(other);
+        assert!(!app.apply_wiring_outcomes(), "a frame for nothing");
+        assert!(!asks(app, AgentKind::Claude), "it took the other's place");
+        app.state.mode = Mode::Normal;
+        app.runtime.pane_wake_tx = None;
+        app.offer_waiting_wiring();
+        assert!(asks(app, AgentKind::Claude), "it is never asked");
+    });
+}

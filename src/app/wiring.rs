@@ -2,7 +2,8 @@
 //! MCP entry live in that agent's own user configuration (`src/wiring/`), set
 //! up once. This asks the one `[Y/n]` per agent, runs installs and removals on
 //! a worker, serves `:hooks`, makes the startup pass, and says what
-//! `:why-status` knows. What is said of an agent that ran as it was wired
+//! `:why-status` knows. What an agent that starts is looked up in is
+//! `wiring/look.rs`'s, and what is said of an agent that ran as it was wired
 //! is `wiring/restart.rs`'s.
 
 use std::fmt::Write as _;
@@ -18,6 +19,7 @@ use crate::wiring::{self, Env, Status};
 
 #[cfg(test)]
 mod consent_tests;
+mod look;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
@@ -55,6 +57,12 @@ pub(super) struct WiringWork {
     /// the loop with `Wake::Wiring`; `apply_wiring_outcomes` drains it every
     /// pre-recv scan.
     results: Landing<WiringOutcome>,
+    /// Where a worker lands what it read of an agent that started
+    /// (`wiring/look.rs`).
+    looks: Landing<look::Seen>,
+    /// How often the user has answered for an agent: what was read before the
+    /// last answer is read again.
+    answers: u64,
     /// The agents that started while something was being asked, oldest first,
     /// each to be offered once nothing is.
     to_offer: Vec<AgentKind>,
@@ -151,21 +159,31 @@ impl App {
     /// A prompt that is up keeps its place, and the offer waits for it to
     /// close ([`Self::offer_waiting_wiring`]).
     pub(super) fn offer_wiring(&mut self, kind: AgentKind) {
+        if self.may_offer(kind) {
+            self.look_at_wiring(kind, None);
+        }
+    }
+
+    /// Whether `kind` may be asked about now. With a prompt up it waits for
+    /// that to close.
+    fn may_offer(&mut self, kind: AgentKind) -> bool {
         if !matches!(self.state.mode, Mode::Normal) {
             let waiting = &mut self.runtime.wiring.to_offer;
             if !waiting.contains(&kind) {
                 waiting.push(kind);
             }
-            return;
+            return false;
         }
-        if !self.view.mcp_running
-            || !wiring::KINDS.contains(&kind)
-            || wiring_consent::answer(kind).is_some()
-        {
-            return;
+        self.view.mcp_running && wiring::KINDS.contains(&kind)
+    }
+
+    /// Ask whether to wire `kind`, for which no answer is kept. Whether it asks.
+    fn ask_to_wire(&mut self, kind: AgentKind) -> bool {
+        if !self.may_offer(kind) {
+            return false;
         }
         let Some(env) = Env::current() else {
-            return;
+            return false;
         };
         let name = wiring::name(kind);
         let file =
@@ -181,6 +199,7 @@ impl App {
                 "Show {name}'s live status on its tab, and give it spyc's tools? spyc adds its hooks to {file} and its MCP entry to {name}'s own settings, once, for every project.{restart}"
             ),
         ));
+        true
     }
 
     /// Make the next offer to wire an agent that waited, or else say what waits
@@ -238,8 +257,9 @@ impl App {
     /// Report what wiring workers did, and flag the tabs that must restart to
     /// load hooks they read only at startup. Returns whether anything landed.
     pub(super) fn apply_wiring_outcomes(&mut self) -> bool {
+        let looked = self.apply_wiring_looks();
         let landed = self.runtime.wiring.results.drain();
-        let any = !landed.is_empty();
+        let any = looked || !landed.is_empty();
         for outcome in landed {
             self.apply_wiring_outcome(outcome);
         }
@@ -349,9 +369,15 @@ impl App {
         }
     }
 
+    /// Record the user's answer for `kind`.
+    fn keep_answer(&mut self, kind: AgentKind, answer: Option<bool>) {
+        wiring_consent::set(kind, answer);
+        self.runtime.wiring.answers += 1;
+    }
+
     /// Record the user's answer for `kind` and act on it.
     fn set_wiring(&mut self, kind: AgentKind, answer: Option<bool>, restart: Option<String>) {
-        wiring_consent::set(kind, answer);
+        self.keep_answer(kind, answer);
         let name = wiring::name(kind);
         match answer {
             Some(true) => {
@@ -374,7 +400,7 @@ impl App {
         if yes {
             self.set_wiring(kind, Some(true), None);
         } else {
-            wiring_consent::set(kind, Some(false));
+            self.keep_answer(kind, Some(false));
             self.state.flash_info(format!(
                 "{name} not wired (`:hooks on {name}` to change that)"
             ));

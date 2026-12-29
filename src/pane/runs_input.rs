@@ -139,6 +139,14 @@ pub(super) fn asks_at_each_prompt(command: &str) -> bool {
             .is_some_and(|all| all.iter().filter(|words| runs(words)).all(asks))
 }
 
+/// Whether a bash started with `args` reads its commands from the terminal: it
+/// was given no script, nor a command, whatever that runs.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn bash_reads_the_terminal(args: &[String]) -> bool {
+    let command = |w: &String| w.starts_with('-') && !w.starts_with("--") && w.contains('c');
+    !args.iter().any(command) && shell_runs("bash", args)
+}
+
 /// Whether `command` names the shell it leaves its tab to.
 fn names_a_shell_here(command: &str) -> bool {
     let last = simple_commands(command).and_then(|all| all.into_iter().rfind(|w| !w.is_empty()));
@@ -398,7 +406,7 @@ fn agent_runs(words: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{asks_at_each_prompt, runs_a_shell_here, runs_its_input};
+    use super::{asks_at_each_prompt, bash_reads_the_terminal, runs_a_shell_here, runs_its_input};
 
     #[test]
     fn a_line_typed_first_is_read_by_a_shell_that_runs_here() {
@@ -436,6 +444,26 @@ mod tests {
             ("zsh -o vi; fish -C 'set x 1'", true),
         ] {
             assert_eq!(asks_at_each_prompt(command), asks, "{command:?}");
+        }
+    }
+
+    /// Unlike a tab's command, one given `-c 'exec zsh'` is no bash at a prompt.
+    #[test]
+    fn a_bash_reads_the_terminal_unless_it_is_given_what_to_run() {
+        for (args, reads) in [
+            ("", true),
+            ("-l", true),
+            ("--norc -i", true),
+            ("--rcfile notes -o noclobber", true),
+            ("-s one", true),
+            ("run.sh", false),
+            ("-x run.sh", false),
+            ("--norc run.sh -i", false),
+            ("-c zsh", false),
+            ("-ic claude", false),
+        ] {
+            let args = Vec::from_iter(args.split_whitespace().map(str::to_owned));
+            assert_eq!(bash_reads_the_terminal(&args), reads, "{args:?}");
         }
     }
 

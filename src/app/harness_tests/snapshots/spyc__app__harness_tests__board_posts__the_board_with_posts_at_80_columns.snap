@@ -10,5 +10,5 @@ expression: drawn(80)
     │ ● claude  api:1   1m  working                                        │
     │Nothing new (1)                                                       │
     │   claude  api:2   1m  idle              says: all 41 tests pass      │
-    │[EOF]                                                                 │
-    │~                                                                     │
+    │The board of web (2 threads)                                          │
+    │ #2  <1m  claude web:2  question  keep the old name?         no answer│

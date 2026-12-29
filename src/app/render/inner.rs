@@ -272,6 +272,7 @@ impl App {
         let arming = self.state.resolver.pending_display();
         arming
             .or_else(|| self.folder_notice())
+            .or_else(|| self.image_notice())
             .or_else(|| self.replacing_notice())
             .map(PromptRow::Waiting)
     }
@@ -451,6 +452,7 @@ impl App {
             || self.state.flash.is_some()
             || self.state.resolver.pending_display().is_some()
             || self.folder_notice().is_some()
+            || self.image_notice().is_some()
             || self.start_wait_notice().is_some();
         if self.state.active_project().pane.zoom == state::ZoomTarget::BottomPane
             && prompt_row_occupied
