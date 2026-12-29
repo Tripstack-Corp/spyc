@@ -159,6 +159,28 @@ fn lines_wait_on_as_a_remote_shell_is_taken_back() {
     });
 }
 
+/// Lines pasted as the connection has just gone, before spyc says so, go in
+/// marked once the tab is back by itself.
+#[test]
+fn lines_pasted_as_the_link_goes_reach_a_remote_shell_that_asked() {
+    let Some(scene) = Scene::new("rt-paste-gone") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let shell = Shell(scene);
+        shell.open(&mut app, "printf '\\033[?2004h'");
+        shows(&mut app, "ready");
+        crate::remote::ssh::hosts().end("rt-paste-gone");
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        let got = shell.got_up_to(&mut app, 'k');
+        assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
+        app.close_active_tab_now();
+        app.see_closes_out("test");
+    });
+}
+
 /// A shell there that asked for marks gets its lines at once, marked.
 #[test]
 fn a_remote_shell_that_asks_for_marks_gets_its_lines_at_once() {
