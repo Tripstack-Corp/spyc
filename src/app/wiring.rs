@@ -257,9 +257,9 @@ impl App {
     /// Report what wiring workers did, and flag the tabs that must restart to
     /// load hooks they read only at startup. Returns whether anything landed.
     pub(super) fn apply_wiring_outcomes(&mut self) -> bool {
-        let asks = self.apply_wiring_looks();
+        let looked = self.apply_wiring_looks();
         let landed = self.runtime.wiring.results.drain();
-        let any = asks || !landed.is_empty();
+        let any = looked || !landed.is_empty();
         for outcome in landed {
             self.apply_wiring_outcome(outcome);
         }

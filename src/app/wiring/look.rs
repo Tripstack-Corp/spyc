@@ -78,13 +78,14 @@ impl App {
         spawn_worker(looks, read, move |_| stopped);
     }
 
-    /// Take in the looks that landed. Whether one asks.
+    /// Take in the looks that landed. Whether there is anything to draw: a
+    /// question, or hooks found in place, which the agent strip says.
     pub(super) fn apply_wiring_looks(&mut self) -> bool {
-        let mut asks = false;
+        let mut draws = false;
         for seen in self.runtime.wiring.looks.drain() {
-            asks |= self.take_look(seen);
+            draws |= self.take_look(seen);
         }
-        asks
+        draws
     }
 
     fn take_look(&mut self, seen: Seen) -> bool {
@@ -93,6 +94,7 @@ impl App {
             found,
             answers,
         } = seen.look;
+        let mut draws = false;
         if let Some((id, pid)) = found {
             let mut entries =
                 (self.runtime.every_tab_set_mut()).flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut());
@@ -102,17 +104,18 @@ impl App {
                     .running
                     .is_some_and(|now| now.pid == pid && now.kind == kind)
             {
+                draws = info.status_hooks_at_spawn != seen.hooks;
                 info.status_hooks_at_spawn = seen.hooks;
             }
         }
         // The user has answered since: maybe for this agent.
         if answers != self.runtime.wiring.answers {
             self.offer_wiring(kind);
-            return false;
+            return draws;
         }
         if seen.answered {
-            return false;
+            return draws;
         }
-        self.ask_to_wire(kind)
+        self.ask_to_wire(kind) || draws
     }
 }
