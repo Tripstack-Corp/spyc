@@ -168,7 +168,7 @@ fn small_file() -> Vec<(String, String)> {
 /// `Enter` on a file of 200 lines, up to the first frame that shows it, and `q`.
 fn enter_to_frame(dir: &Path) -> Box<dyn FnMut()> {
     let mut app = App::perf_app(dir);
-    app.state.refresh_listing();
+    app.state.chdir(dir).expect("the folder is read");
     app.state.focus_on_path(&dir.join("small.rs"));
     let (wake, woken) = std::sync::mpsc::channel();
     app.runtime.pane_wake_tx = Some(wake);
