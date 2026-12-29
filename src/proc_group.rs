@@ -680,9 +680,20 @@ pub fn own_start_secs() -> Option<u64> {
 pub fn became_a_program(pid: u32) -> bool {
     /// `PROC_FLAG_EXEC` of `sys/proc_info.h`.
     const EXEC: u32 = 0x4000;
-    (i32::try_from(pid).ok())
-        .and_then(|pid| libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0).ok())
-        .is_some_and(|info| info.pbi_flags & EXEC != 0)
+    bsd_info(pid).is_some_and(|info| info.pbi_flags & EXEC != 0)
+}
+
+/// Whether the group that process `leader` leads is in front in its own terminal, as
+/// the system says now.
+#[cfg(target_os = "macos")]
+pub fn is_in_front(leader: u32) -> bool {
+    bsd_info(leader).is_some_and(|info| info.e_tpgid == leader)
+}
+
+#[cfg(target_os = "macos")]
+fn bsd_info(pid: u32) -> Option<libproc::bsd_info::BSDInfo> {
+    let pid = i32::try_from(pid).ok()?;
+    libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0).ok()
 }
 
 /// The processes in group `pgid`, by pid alone.

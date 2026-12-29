@@ -190,15 +190,15 @@ fn start_of_group(group: u32) -> Read {
 }
 
 #[cfg(not(test))]
-use super::silent_shell::never_asks;
+use super::silent_shell::reads_in_front;
 
 /// A test's groups are silent as it says; any other is a process, read as one.
 #[cfg(test)]
-fn never_asks(group: u32, marks_on: bool) -> bool {
+fn reads_in_front(group: u32, marks_on: bool) -> bool {
     if STARTS.with(|starts| starts.borrow().contains_key(&group)) {
         SILENT.with(|silent| silent.borrow().contains(&group))
     } else {
-        super::silent_shell::never_asks(group, marks_on)
+        super::silent_shell::reads_in_front(group, marks_on)
     }
 }
 
@@ -288,7 +288,7 @@ impl Pane {
         let front =
             (self.foreground_pgrp()).filter(|_| self.pastes.guarded && !self.host.runs_far());
         let on = self.bracketed_paste_enabled();
-        self.pastes.silent = front.map(|group| (group, never_asks(group, on)));
+        self.pastes.silent = front.map(|group| (group, reads_in_front(group, on)));
     }
 
     /// The same for a paste held, once for each group in front and each asking.

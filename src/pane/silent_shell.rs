@@ -18,7 +18,20 @@
 //! whose jar says neither its file nor who is in its group, nor any elsewhere
 //! than on macOS.
 
-/// Whether group `group`, in front with the marks on or off, is that bash.
+/// Whether group `group`, said to be in front with the marks on or off, is that bash
+/// and is there still: a jar looks again only once something is printed or sent, so
+/// a `cat` that the bash runs is in front unsaid.
+#[cfg(target_os = "macos")]
+pub(super) fn reads_in_front(group: u32, marks_on: bool) -> bool {
+    never_asks(group, marks_on) && crate::proc_group::is_in_front(group)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) const fn reads_in_front(_group: u32, _marks_on: bool) -> bool {
+    false
+}
+
+/// Whether group `group`, with the marks on or off, is that bash at a prompt.
 #[cfg(target_os = "macos")]
 pub(super) fn never_asks(group: u32, marks_on: bool) -> bool {
     let bash = std::path::Path::new("/bin/bash");
@@ -32,9 +45,4 @@ pub(super) fn never_asks(group: u32, marks_on: bool) -> bool {
     (members.iter().find(|member| member.pid == group))
         .and_then(|leader| leader.argv.split_first())
         .is_some_and(|(_, args)| super::runs_input::bash_reads_the_terminal(args))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) const fn never_asks(_group: u32, _marks_on: bool) -> bool {
-    false
 }
