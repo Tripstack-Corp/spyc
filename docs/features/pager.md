@@ -260,8 +260,9 @@ you come back to it:
   are gone.
 - The title says if the file has changed since, or can't be read any more. spyc tries it
   again the next time you come back.
-- Keys you press before that place is there wait for it. `Esc`, `q` and `[b` don't wait, so
-  a disk that doesn't answer holds nothing up.
+- Keys you press before that place is there wait for it. One that needs more of the file, such
+  as `G`, waits for all of it, and so do those you press after it. `Esc`, `q` and `[b` don't
+  wait, so a disk that doesn't answer holds nothing up.
 
 A file on a host isn't read again by itself: spyc says which keys do it. Output and other
 pagers without a file go last, and say that their text is gone.
