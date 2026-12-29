@@ -575,3 +575,30 @@ fn ticks_queued_behind_a_history_just_opened_scroll_it() {
         );
     });
 }
+
+/// The wheel sends many events a second: the context is written once they rest, as it
+/// is for keys, not over and over meanwhile.
+#[test]
+fn the_context_is_written_once_the_wheel_rests() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut ctx = RunCtx::for_test();
+        let start = ctx.last_context_write;
+        let at = |ms| start + Duration::from_millis(ms);
+        let wheel = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 1,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        });
+        for ms in (200..1200).step_by(50) {
+            app.take_input(wheel.clone(), at(ms), &mut ctx, &mut |_, _| {})
+                .unwrap();
+            app.maybe_write_context(at(ms), &mut ctx);
+            assert!(app.view.project().context_dirty, "written at {ms} ms");
+        }
+        app.maybe_write_context(at(1500), &mut ctx);
+        assert!(!app.view.project().context_dirty, "never written");
+    });
+}

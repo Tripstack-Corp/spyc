@@ -33,7 +33,7 @@ fn is_raw(term: &Attached) -> bool {
 }
 
 /// `term`'s program has gone, and its terminal is as it was.
-fn is_given_back(term: &Attached, how: &str) {
+pub fn is_given_back(term: &Attached, how: &str) {
     let text = term.text();
     for (set, undone) in MODES {
         assert!(text.contains(set), "premise: {set:?} is set");
