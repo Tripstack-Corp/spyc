@@ -137,12 +137,7 @@ fn copy_restored_after(restarts: usize) {
         let mut app = app_marking(dir.path());
         let (_, socket) = marked_tab(&mut app, dir.path());
         lands(&mut app);
-        let saved = save_as(&mut app, 8, None).projects[0].tabs[0].clone();
-        let kept = SavedTab {
-            unopened: true,
-            ..saved.clone()
-        };
-        save_as(&mut app, 7, Some(&kept));
+        let saved = saved_in_two(&mut app);
         crash_away(&mut app, &socket);
 
         // Another spyc takes the tab, restarts it, saves and crashes.
@@ -179,5 +174,87 @@ fn copy_restored_after(restarts: usize) {
         );
         let runs_now = tabs(&mut app).active().process_id();
         assert_eq!(runs_now, u32::try_from(last).ok(), "{shown}");
+    });
+}
+
+/// A tab saved as session 8, and kept in session 7, the copy, its jar silent.
+fn saved_in_two(app: &mut App) -> SavedTab {
+    let saved = save_as(app, 8, None).projects[0].tabs[0].clone();
+    let kept = SavedTab {
+        unopened: true,
+        ..saved.clone()
+    };
+    save_as(app, 7, Some(&kept));
+    saved
+}
+
+/// The copy, session 7, restored once the last of `count` starts was saved in
+/// session 8 and its spyc crashed: that program comes back, and no other starts.
+fn copy_takes_back_the_last(app: &mut App, dir: &Path, count: usize) {
+    save_as(app, 8, None);
+    let last = starts(dir)[count - 1];
+    let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
+    crash_away(app, &socket);
+    let shown = restored(app, dir, &tab_of(7), count);
+    lands(app);
+    let all = starts(dir);
+    let _all = Ends(all.clone());
+    assert!(runs(last), "premise: it runs on");
+    assert_eq!(all.len(), count, "a copy started beside {last}: {shown}");
+    let runs_now = tabs(app).active().process_id();
+    assert_eq!(runs_now, u32::try_from(last).ok(), "{shown}");
+}
+
+/// #2540: the restarted tab's spyc crashes with its jar, and the next one's
+/// restore leaves the tab `[detached]` beside its program. Restarted there once
+/// that has ended, it is still known by the id the copy has.
+#[test]
+fn a_copy_finds_a_tab_restarted_from_a_stand_in() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let program = hup_ignoring(dir.path());
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        eventually("it started", || !starts(dir.path()).is_empty());
+        lands(&mut app);
+        saved_in_two(&mut app);
+        end_it(starts(dir.path())[0]);
+        let shown = restart_shows(&mut app, dir.path(), 1);
+        let _second = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 2, "premise: restarted: {shown}");
+        lands(&mut app);
+        save_as(&mut app, 8, None);
+        let second = starts(dir.path())[1];
+        crashed_with_its_jar(&mut app, second);
+
+        let shown = restored(&mut app, dir.path(), &tab_of(8), 2);
+        assert!(tabs(&mut app).active().detached(), "premise: {shown}");
+        save_as(&mut app, 8, None);
+        end_it(second);
+        let shown = restart_shows(&mut app, dir.path(), 2);
+        let _third = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 3, "premise: restarted: {shown}");
+        lands(&mut app);
+        copy_takes_back_the_last(&mut app, dir.path(), 3);
+    });
+}
+
+/// #2540: a restart that fails leaves no mark, and a save is made before the
+/// next one starts the tab: it is still known by the id the copy has.
+#[test]
+fn a_copy_finds_a_tab_whose_first_restart_failed() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        marked_tab(&mut app, dir.path());
+        lands(&mut app);
+        saved_in_two(&mut app);
+        super::unsaved::restart_fails(&mut app, dir.path());
+        save_as(&mut app, 8, None);
+        let shown = restart_shows(&mut app, dir.path(), 1);
+        let _second = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 2, "premise: restarted: {shown}");
+        lands(&mut app);
+        copy_takes_back_the_last(&mut app, dir.path(), 2);
     });
 }
