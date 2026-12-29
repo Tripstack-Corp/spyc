@@ -122,7 +122,16 @@ fn random_folds_and_layouts_lose_no_row() {
             app.recompute_focus();
             let mut done = String::new();
             let mut kept = false;
-            for _ in 0..dice.next(30) {
+            // Half of them fold before the first colours land, and half of those
+            // stop soon, as a new layout has every colour from the start.
+            if seed % 2 == 0 {
+                done.push_str("zM");
+                for c in done.chars() {
+                    app.handle_key(key(c)).unwrap();
+                }
+            }
+            let steps = if seed % 4 == 0 { 3 } else { 30 };
+            for _ in 0..dice.next(steps) {
                 let pick = dice.next(keys.len() + 3);
                 if let Some(keys) = keys.get(pick) {
                     done.push_str(keys);
@@ -139,7 +148,7 @@ fn random_folds_and_layouts_lose_no_row() {
                     }
                 } else {
                     let width = [100, 130, 160, 220][dice.next(4)];
-                    done.push_str(&format!("({width})"));
+                    done = format!("{done}({width})");
                     app.handle_resize(width, 24);
                 }
                 drawn(app);
@@ -328,7 +337,7 @@ fn odd_files_and_messages_are_gone_to_once() {
 #[test]
 fn the_hunk_keys_do_nothing_elsewhere() {
     with_repo(WIDE, |app, root| {
-        let text: String = (0..80).map(|i| format!("a,b{i},c\n")).collect();
+        let text = "a,b,c\n".repeat(80);
         for name in ["t.csv", "t.txt", "t.md"] {
             let path = root.join(name);
             std::fs::write(&path, &text).unwrap();
