@@ -453,6 +453,24 @@ fn lines_that_wait_arent_sent_unmarked_as_a_shell_first_asks() {
     });
 }
 
+/// #2785: `spyc shutdown` loses the lines as `:q` does, so it is told of them in
+/// the words `:q` asks in.
+#[test]
+fn a_shutdown_is_told_of_the_lines_held() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("bash", "ready");
+        tabs(&mut app).active_info_mut().label = "bash".to_string().into();
+        paste(&mut app, "one\ntwo\n");
+        let told = super::file_work::told_unfinished(&mut app);
+        let asked = app.what_quitting_ends().unwrap_or_default();
+        end(&mut app);
+        let what = "bash hasn't read 2 lines held for it, which would be lost";
+        assert!(asked.contains(what), "premise: {asked}");
+        assert!(told.to_string().contains(what), "it says less: {told}");
+    });
+}
+
 /// Marks turned on and off again in one write, for a command typed ahead, were
 /// asked for: the command, a job of the shell's as a real one makes it, gets
 /// its paste at once.

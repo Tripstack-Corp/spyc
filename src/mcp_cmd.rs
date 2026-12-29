@@ -59,6 +59,15 @@ pub struct UnwrittenArchive {
     pub state: String,
 }
 
+/// What a session's spyc says a shutdown would end (`spyc/unwritten`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WouldEnd {
+    pub archives: Vec<UnwrittenArchive>,
+    /// What isn't finished, each in the words `:q` asks in: file work or a Lua
+    /// script under way, an open editor. `None` from a spyc that doesn't say.
+    pub unfinished: Option<Vec<String>>,
+}
+
 /// A request sent from an MCP server thread to the main event loop.
 #[derive(Debug)]
 pub struct McpRequest {
@@ -432,9 +441,9 @@ pub enum McpCommand {
         drop: Vec<UnwrittenArchive>,
         unanswered: Option<String>,
     },
-    /// `spyc shutdown` asks which archives have unwritten changes, for its
-    /// question to name (`spyc/unwritten`):
-    /// `{"archives": [{"path": …, "state": …}, …]}` ([`UnwrittenArchive`]).
+    /// `spyc shutdown` asks which archives have unwritten changes and what isn't
+    /// finished, for its question to name (`spyc/unwritten`): `{"archives":
+    /// [{"path": …, "state": …}, …], "unfinished": ["…", …]}` ([`WouldEnd`]).
     UnwrittenArchives,
     /// `spyc attach -d` asks this spyc, in no session jar, to hand its session
     /// to one (`spyc/detach`), as `^d` does: answered once the handover is
