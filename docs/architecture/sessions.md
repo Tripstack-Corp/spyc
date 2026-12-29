@@ -286,7 +286,11 @@ go ahead, and one with jars off that is refused, as its look comes after its
 mark, puts back the mark it replaced, which may be the last word of a program
 that runs. A restart's mark is
 passed over while the program the save names runs too: a restart ends that one
-first, so the save is the later of the two. One whose jar was asked, the
+first, so the save is the later of the two. Where that program has ended and the
+restart began nothing, the tab is read as one whose start ran nothing, and
+`spyc -r` starts a command too (#2788, `started_since::restart_began_nothing`):
+`^a R` ended the program, to start it again. Only the mark of the spyc that made
+the save says so, since another's may be older than the save. One whose jar was asked, the
 mark's later writes having failed, names no program, and the tab stays refused. A mark is no saved-session field: a spyc that
 knows only the pid and start in it reads those. A restart with
 `[pane] jars = false` is marked the same way, by its tab's id; closed before a

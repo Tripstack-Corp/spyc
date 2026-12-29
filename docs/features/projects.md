@@ -579,7 +579,8 @@ start:
 - a tab held [for its prompt](#tabs-that-were-given-a-prompt)
 - a tab held in [a copy of another machine's
   session](#a-session-saved-on-another-machine)
-- a tab that came back ended, such as `[exit unknown]`
+- a tab that came back ended, such as `[exit unknown]`. After a crash or a restart of the
+  machine, that is each command that was running, your dev servers too
 
 It names each command and asks first, since each may do again what it did. `y` starts
 them, and any other key starts none. A tab whose program may still run is left out, and
@@ -1036,7 +1037,8 @@ terminal open while you are away, or set `instanceIdleTimeout = -1` under `[gene
 `%UserProfile%\.wslconfig`.
 
 After either, `spyc -r` brings the session back from its last save. It starts the shells
-and agents afresh. A tab that ran a command comes back ended, and `^a R` runs it again.
+and agents afresh. A tab that ran a command comes back ended. `^a R` runs it again, and
+[`:start-held`](#start-the-tabs-that-a-restore-left) runs all such tabs of the project.
 
 **macOS.** Access to devices on your local network belongs to the app that a program was
 started from. A session you started from a terminal app has that app's permission. Once

@@ -401,12 +401,13 @@ impl App {
             );
         }
         if back == Why::TakenOver && tab.program_state == SavedProgramState::Ended {
-            return self.open_far_ended(
-                info,
-                "spyc: this tab's program wasn't running when this spyc took the tab\n\
-                 over, so it wasn't started again.\n\n^a R starts it again.\n",
-                Lost::Unstarted,
-            );
+            let why = "spyc: this tab's program wasn't running when this spyc took the tab\n\
+                       over, so it wasn't started again.\n\n^a R starts it again.\n";
+            if !tab.says_it_ran() {
+                return self.open_far_ended(info, why, Lost::Unstarted);
+            }
+            let size = self.far_stand_in_size();
+            return self.open_far_on(info, crate::pane::jar::ended_unknown(why, size), size);
         }
         let prompted = crate::agent::behind_a_shell::command_gives_a_prompt(&tab.command);
         if prompted && nothing_there {
@@ -496,6 +497,11 @@ impl App {
         let Some(mut manifest) = self.runtime.autosave.at_quit.take() else {
             return;
         };
+        let seen: Vec<_> = (self.runtime.every_tab_set())
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .filter(|e| e.pane.host.saw_program_end())
+            .map(|e| e.info.id.clone())
+            .collect();
         let mut changed = false;
         for tab in manifest.projects.iter_mut().flat_map(|p| &mut p.tabs) {
             let far = ended.iter().find(|(id, _)| *id == tab.pane_id);
@@ -503,11 +509,15 @@ impl App {
                 && far.jar().gone
                 && tab.remote.is_some()
             {
-                tab.remote = Some(far.saved());
-                // One this quit told to end is saved so already.
-                if tab.program_state != SavedProgramState::ToldToEnd {
-                    tab.program_state = SavedProgramState::Ended;
-                }
+                // One this quit told to end is saved so already. One that ended
+                // by itself says that it ran; one the quit ended with no word of
+                // it here names nothing, so that it starts again (#2788).
+                let (state, remote) = match tab.program_state {
+                    told @ SavedProgramState::ToldToEnd => (told, far.saved()),
+                    _ if seen.contains(&tab.pane_id) => far.saved_ended(),
+                    _ => (SavedProgramState::Ended, far.saved()),
+                };
+                (tab.program_state, tab.remote) = (state, Some(remote));
                 changed = true;
             }
         }

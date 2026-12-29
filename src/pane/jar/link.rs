@@ -642,6 +642,16 @@ fn show_record(socket: &std::path::Path, bytes: &mpsc::SyncSender<Vec<u8>>) {
     }
 }
 
+/// The note of [`record_note`], for a tab to open on: [`note_was_shown`] once it has.
+pub fn note_of_record(socket: &std::path::Path) -> Option<String> {
+    Some(record_note(socket)?.0)
+}
+
+/// The record the jar at `socket` left, if any, has been shown.
+pub fn note_was_shown(socket: &std::path::Path) {
+    super::place::record_shown_at(&spyc_jar::record::path(socket));
+}
+
 /// What a tab whose jar is gone says of the record the jar left (#1427):
 /// where it is and its last failure, or, with none, that the jar went
 /// after its program ended and how, or, with neither, its last line, which

@@ -76,6 +76,21 @@ fn told_to_end(tab: &mut SavedTab) -> bool {
     ran
 }
 
+/// The program `start` was to take back or to end first, still in its own jar,
+/// where the caller ends it (`jar::LeftJar`): told to. One that has ended there
+/// ended by itself, and the jar has only its exit.
+fn left_running(start: &PaneStart) -> Option<Began> {
+    let (_, left) = start.left.as_ref()?;
+    jar::held(Some(&left.socket), left.process)?;
+    let program = left.program.filter(|p| jar::runs(*p))?;
+    Some(Began {
+        socket: Some(left.socket.clone()),
+        process: left.process,
+        program: Some(program),
+        told: true,
+    })
+}
+
 /// The start of a tab whose project closed meanwhile.
 pub(in crate::app) struct ClosedStart {
     forget: Forget,
@@ -143,6 +158,11 @@ impl App {
     /// ran nothing in the place of a tab that had nothing before it either.
     /// `None` where nothing says.
     fn what_began(&self, start: &mut PaneStart) -> Option<Began> {
+        if start.pane.as_ref().is_ok_and(Pane::detached)
+            && let Some(left) = left_running(start)
+        {
+            return Some(left);
+        }
         if let Ok(pane) = &mut start.pane {
             let told = pane.has_one_to_end();
             let facts = pane.host.jar_facts();
@@ -164,6 +184,9 @@ impl App {
                 program: left.program,
                 told: true,
             });
+        }
+        if let Some(left) = left_running(start) {
+            return Some(left);
         }
         let had = forget.still_goes_by();
         let nothing = forget.ran_nothing() || matches!(had, Some(Earlier::None | Earlier::Ended));

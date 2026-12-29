@@ -283,7 +283,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     // that never looked (#2494) or that failed once its jar's welcome had named
     // its program, or where a restored tab's own jar can't be
     // reached (#2553) or has no token here, or for a tab a copy holds, whose
-    // record names the original's (#2476), and nowhere else; `PtyHost`'s own
+    // record names the original's (#2476), or, `had_run`, for one left ended, whose
+    // next save names what ran (#2788), and nowhere else; `PtyHost`'s own
     // hand it to its facts.
     let looks: BTreeSet<(String, String)> = [
         ("app/pane_starts/held.rs", "left_detached"),
@@ -292,6 +293,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         ("app/pane_starts/unseen.rs", "restored_beside_survivors"),
         ("app/session_restore/unsent.rs", "open_unstarted_tab"),
         ("pane/jar/facts.rs", "keep_earlier"),
+        ("pane/pty_host/jarred.rs", "had_run"),
         ("pane/pty_host/jarred.rs", "keep_earlier"),
         ("pane/pty_host/jarred.rs", "keep_looking_for"),
     ]
@@ -301,8 +303,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     assert_eq!(
         looked_for, looks,
         "what has a tab look on for a program: a refusal that found it running, a start that \
-         failed before it looked or once it had run one, its own jar out of reach, or a copy's \
-         original"
+         failed before it looked or once it had run one, its own jar out of reach, a copy's \
+         original, or a command left ended"
     );
     // "Nothing ran": at the spawn's own error, and where the jar ended with no
     // owner having asked it (#2532), or refused its first one, its program's

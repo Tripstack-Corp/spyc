@@ -38,7 +38,6 @@ use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
 use crate::remote::given_up::Wanting;
 use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
-use crate::state::sessions::{SavedProgramState, SavedRemote};
 
 mod back;
 mod doubt;
@@ -48,6 +47,7 @@ mod forwards;
 pub mod kept;
 mod mark;
 mod pace;
+mod saved;
 mod tools;
 
 use back::passing;
@@ -176,40 +176,6 @@ impl FarTab {
             made: Arc::default(),
             login: None,
             tools: tools::Tools::default(),
-        }
-    }
-
-    /// The tab `id` a saved session records as `saved`, in the far directory
-    /// `cwd`, its program `ran` so.
-    pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path, ran: SavedProgramState) -> Self {
-        use SavedProgramState::{Running, StartingTold, ToldToEnd};
-        let tab = Self::new(id, &saved.host, cwd.to_str());
-        *tab.lock() = FarJar {
-            socket: saved.socket.clone(),
-            instance: saved.instance.clone(),
-            gone: ran == SavedProgramState::Ended,
-            asked: true,
-            heard: matches!(ran, Running | ToldToEnd) || !saved.instance.is_empty(),
-            told: matches!(ran, ToldToEnd | StartingTold),
-            ..FarJar::default()
-        };
-        tab
-    }
-
-    /// What a saved session records of it: no jar once that has gone.
-    pub fn saved(&self) -> SavedRemote {
-        let jar = self.jar();
-        let host = self.host.clone();
-        if !jar.may_run() {
-            return SavedRemote {
-                host,
-                ..SavedRemote::default()
-            };
-        }
-        SavedRemote {
-            host,
-            instance: jar.instance,
-            socket: jar.socket,
         }
     }
 

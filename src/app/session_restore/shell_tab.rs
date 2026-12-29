@@ -220,10 +220,9 @@ pub(super) fn is_the_users_shell(command: &str, shell: Option<&str>) -> bool {
 /// Whether `tab` runs a command (#2788), which may be one to run once, as a
 /// deploy is: neither an agent, which goes back to its conversation, nor a bare
 /// shell, which does nothing by itself. What spyc can't tell is a command.
-/// The save of a tab on another host names no agent, so its command says.
 pub(in crate::app) fn runs_a_command(tab: &SavedTab) -> bool {
     !tab.is_an_agents()
-        && crate::agent::detect(&tab.command).kind() == AgentKind::Other
+        && tab.launches() == AgentKind::Other
         && !crate::shell::is_a_bare_shell(&tab.command)
         && !is_the_users_shell(&tab.command, login_shell().as_deref())
 }

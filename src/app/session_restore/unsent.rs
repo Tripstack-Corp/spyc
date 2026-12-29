@@ -23,6 +23,7 @@ use super::super::{App, Pane, PaneTabs, TabEntry, TabInfo};
 use super::shell_tab::{CopyOf, runs_a_command};
 use crate::agent::{RestorePlan, ResumeAction};
 use crate::pane::earlier::Earlier;
+use crate::pane::jar;
 use crate::pane::jar::remote::Why;
 use crate::proc_group::table::Whereabouts;
 use crate::state::sessions::{Manifest, SavedProgramState as State, SavedTab};
@@ -113,7 +114,10 @@ impl<'a> BackFrom<'a> {
             Self::Save => "",
             Self::SaveOfEarlierBoot => RESTARTED_SINCE,
         };
-        format!("{ENDED_AWAY}{restarted}{RUNS_AGAIN}")
+        // A jar that went after its program ended may have left how.
+        let record = tab.jar_socket.as_deref().and_then(jar::note_of_record);
+        let (kept, record) = record.map_or((NOT_KEPT, String::new()), |r| (NOT_SHOWN, r));
+        format!("{ENDED_AWAY}{kept}{restarted}{record}{RUNS_AGAIN}")
     }
 }
 
@@ -188,16 +192,21 @@ const ENDED: &str = "spyc: this tab's program wasn't running when this spyc took
                      ended weren't kept.\n\n\
                      ^a R starts it again.\n";
 
-/// What a tab says whose command ended with no spyc there, with nothing left
-/// to say how: [`RESTARTED_SINCE`] too where that is known, then [`RUNS_AGAIN`].
+/// What a tab says whose command ended with no spyc there: what of it wasn't
+/// kept, [`RESTARTED_SINCE`] too where that is known, the record its jar left if
+/// any, then [`RUNS_AGAIN`].
 const ENDED_AWAY: &str = "spyc: this tab's program ended while no spyc was here, so it wasn't\n\
-                          run again. What it last showed and how it ended weren't kept.\n";
+                          run again. ";
+const NOT_KEPT: &str = "What it last showed and how it ended weren't kept.\n";
+/// [`NOT_KEPT`], where the jar's record says how it ended.
+const NOT_SHOWN: &str = "What it last showed wasn't kept.\n";
 /// What a tab says whose save has its command ended, here or on another host.
 pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended, or never started, when spyc last\n\
      saved the session, so it wasn't run again. What it last showed and how\n\
      it ended weren't kept.\n";
 const RESTARTED_SINCE: &str = "The machine has restarted since: it may not have finished.\n";
-pub(in crate::app) const RUNS_AGAIN: &str = "\n^a R runs it again.\n";
+pub(in crate::app) const RUNS_AGAIN: &str =
+    "\n^a R runs it again, and :start-held every tab left so.\n";
 
 impl App {
     /// How `tab` comes back, `plan` its agent's, from what `from` says.
@@ -387,10 +396,23 @@ impl App {
         from: BackFrom<'_>,
     ) -> bool {
         let size = self.stand_in_size();
-        let stand_in = crate::pane::jar::ended_unknown(&from.says_it_ended(tab), size);
+        let says = from.says_it_ended(tab);
+        let stand_in = crate::pane::jar::ended_unknown(&says, size);
         let opened = self.open_on_stand_in(tab, (&tab.command, cwd), None, (stand_in, size));
         if opened && let Some(info) = self.keeps_its_record(tab) {
             info.came_back_ended = true;
+        }
+        if opened
+            && says.contains(NOT_SHOWN)
+            && let Some(socket) = &tab.jar_socket
+        {
+            jar::note_was_shown(socket);
+        }
+        if opened
+            && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
+            && let Some(entry) = tabs.tabs_mut().last_mut()
+        {
+            entry.pane.host.had_run(tab.jar_process, tab.jar_program);
         }
         opened
     }

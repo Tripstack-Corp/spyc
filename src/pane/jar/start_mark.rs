@@ -165,6 +165,10 @@ pub struct Start {
     /// older spyc reads past it, and takes the jar for any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told: bool,
+    /// The spyc that made the mark, its pid and exact start, as [`left_in`]
+    /// reads them beside this.
+    #[serde(skip)]
+    pub by: Option<(u32, Exact)>,
 }
 
 impl Start {
@@ -532,7 +536,12 @@ pub(in crate::pane) fn mark_native(forget: &Forget) -> anyhow::Result<Option<Mar
     );
     // So may one of a tab this one replaces, which a save may still name.
     let marked = |id: &String| path_of_tab(&dir, id).symlink_metadata().is_ok();
-    let replacing = before.is_some() || replaces.iter().any(marked);
+    // And that of a restart of this one: a restore gives a tab the id it had.
+    let replaced = || {
+        let mut marks = marks_in(&dir).into_iter().filter_map(|path| read(&path));
+        marks.any(|said| said.start.replaces.iter().any(|id| id == tab))
+    };
+    let replacing = before.is_some() || replaces.iter().any(marked) || replaced();
     if replaces.is_empty() && !replacing {
         return Ok(None);
     }
@@ -602,7 +611,10 @@ pub fn left_in(dir: &Path) -> Vec<Start> {
         .filter(|(path, said)| {
             said.start.began() || (said.start.got_no_further() && said.starter_gone(path))
         })
-        .map(|(_, said)| said.start)
+        .map(|(_, said)| Start {
+            by: Some((said.pid, said.exact)),
+            ..said.start
+        })
         .collect()
 }
 
@@ -1162,6 +1174,10 @@ mod tests {
         assert!(marked.got_no_further() && !marked.began(), "{marked:?}");
         assert_eq!(super::left_in(&place.tokens), [], "its spyc runs");
         super::written().remove(&path);
+        let marked = super::Start {
+            by: Some((std::process::id(), crate::proc_group::own_exact())),
+            ..marked
+        };
         assert_eq!(super::left_in(&place.tokens), [marked], "upgraded since");
         let another = serde_json::json!({"pane_id": "another"});
         let starting = serde_json::json!({"pane_id": "tab", "program_state": "starting"});
@@ -1251,6 +1267,30 @@ mod tests {
             let e = beside_a_mark.expect_err("a start nothing says");
             assert!(format!("{e:#}").contains("can't note that it is"), "{e:#}");
             assert!(beside_none.is_ok(), "one nothing on disk speaks for");
+        });
+    }
+
+    /// #2788: a restore gives a tab the id its save has. The mark of a restart
+    /// of it that began nothing speaks for it by that id, so its start with
+    /// jars off is marked too.
+    #[test]
+    fn a_restore_with_jars_off_is_marked_beside_a_restart_that_began_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let of_tab = |tab: &str| {
+                let forget = crate::pane::earlier::Forget::default();
+                forget.of_tab(tab);
+                forget
+            };
+            let restores = || super::mark_native(&of_tab("old")).expect("nothing in its way");
+            assert!(restores().is_none(), "a save names it already");
+            let restart = of_tab("new");
+            restart.replacing(["old".to_string()]);
+            let _waiting = super::mark_waiting(None, &restart, None).expect("a mark");
+            assert!(
+                restores().is_some(),
+                "that restart's mark goes on speaking for it"
+            );
         });
     }
 
