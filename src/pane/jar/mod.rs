@@ -117,6 +117,8 @@ mod owner_tests;
 #[cfg(test)]
 mod place_end_tests;
 #[cfg(test)]
+mod quiet_tests;
+#[cfg(test)]
 mod record_tests;
 #[cfg(test)]
 mod refusal_tests;
