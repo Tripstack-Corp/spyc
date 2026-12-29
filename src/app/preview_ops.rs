@@ -119,11 +119,12 @@ impl App {
 
     /// Pre-recv drain: install a landed off-thread reload result, preserving the
     /// current scroll position (clamped to the new length, so a shrunk file
-    /// doesn't blank the viewport). A late result for a since-swapped/closed
-    /// preview is discarded; a failed reload (deleted file, etc.) flashes in the
-    /// preview's footer and KEEPS the last-good render rather than blanking it.
-    /// Re-kicks once if `preview_dirty` was set while the worker ran. Returns
-    /// whether a redraw is needed.
+    /// doesn't blank the viewport), the folds, the search and the look. A late
+    /// result for a since-swapped/closed preview is discarded; a failed reload
+    /// (deleted file, etc.) flashes in the preview's footer and KEEPS the
+    /// last-good render rather than blanking it. Re-kicks once if
+    /// `preview_dirty` was set while the worker ran. Returns whether a redraw is
+    /// needed.
     pub(crate) fn apply_preview_reloads(&mut self) -> bool {
         let Some(outcome) = self.runtime.preview.landed.latest() else {
             return false;

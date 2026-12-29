@@ -212,8 +212,10 @@ go straight to `b`, and `^a a` or `^a h` then takes you back to the pane.
 ### Preview a file
 
 The preview opens at half the width, with Markdown rendered. When the file is saved, in
-any editor or by an agent, the preview shows the new text and keeps your place. A Markdown, JSON
-or CSV file that you turned to its source with `m` stays that way. After you change its width, rendered Markdown wraps to the new width at the next save.
+any editor or by an agent, the preview shows the new text and keeps your place,
+your search and your folds. A Markdown, JSON or CSV file that you turned to its source with `m`
+stays that way. After you change its width, rendered Markdown wraps to the new width at the
+next save.
 
 A directory has no preview. On one, `^s |` warns you, or closes an open preview.
 

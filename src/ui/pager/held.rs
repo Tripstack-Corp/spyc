@@ -16,6 +16,14 @@ pub struct LetGo {
     pub other_side: bool,
 }
 
+/// A search, to be taken up in the same text read again.
+pub(super) struct Searched {
+    pub query: String,
+    pub backward: bool,
+    /// The hit it was on, and of how many.
+    pub hit: Option<(usize, usize)>,
+}
+
 /// The bytes the heap gives for an allocation of `bytes`: macOS and glibc both
 /// deal in sixteens.
 pub(super) const fn heap(bytes: usize) -> usize {

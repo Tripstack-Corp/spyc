@@ -6,7 +6,7 @@
 //! fold set changes, and keep the reading position anchored across the rebuild.
 
 use std::cell::{Ref, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use ratatui::text::Line;
@@ -93,6 +93,24 @@ impl MarkdownFold {
             rows.as_ref().expect("the rows were just laid out")
         })
     }
+}
+
+/// Which of the headings `now` are the `folded` ones of those there were: as
+/// deep, with the same text, and the same one of several alike.
+fn same_sections(was: &[Heading], folded: &BTreeSet<usize>, now: &[Heading]) -> BTreeSet<usize> {
+    if folded.is_empty() {
+        return BTreeSet::new();
+    }
+    let name = |heading: &Heading| (heading.level, heading.text.clone());
+    let mut alike: HashMap<_, VecDeque<usize>> = HashMap::new();
+    for (h, heading) in now.iter().enumerate() {
+        alike.entry(name(heading)).or_default().push_back(h);
+    }
+    let mut same = |heading: &Heading| alike.get_mut(&name(heading))?.pop_front();
+    let same = was.iter().enumerate().map(|(h, old)| (h, same(old)));
+    same.filter(|(h, _)| folded.contains(h))
+        .filter_map(|(_, now)| now)
+        .collect()
 }
 
 impl PagerView {
@@ -229,7 +247,7 @@ impl PagerView {
 
     /// The folded row that shows unfolded line `line`: its own, or that of the
     /// fold that hides it.
-    fn row_showing(&self, line: usize) -> usize {
+    pub(super) fn row_showing(&self, line: usize) -> usize {
         if self.md_kept.is_empty() {
             return line;
         }
@@ -359,8 +377,46 @@ impl PagerView {
     }
 
     /// Whether a section is folded away.
-    fn is_folded(&self) -> bool {
+    pub(super) fn is_folded(&self) -> bool {
         (self.md_fold.as_ref()).is_some_and(|fold| !fold.folded.is_empty())
+    }
+
+    /// Fold the sections that are folded in `old`, the same page as it was, as
+    /// far as this one has them.
+    pub(super) fn fold_as(&mut self, old: &Self) {
+        let (Some(fold), Some(was)) = (self.md_fold.as_mut(), old.md_fold.as_ref()) else {
+            return;
+        };
+        fold.folded = same_sections(&was.headings, &was.folded, &fold.headings);
+        if fold.folded.is_empty() {
+            return;
+        }
+        // The folds are in the page's rendered side.
+        let source = !self.markdown_rendered;
+        if source {
+            self.toggle_markdown();
+        }
+        self.reapply_folds(None, self.height_or_a_guess());
+        if source {
+            self.toggle_markdown();
+        }
+    }
+
+    /// The row that shows what the top row of `old` did, the same file as it
+    /// was: the same line of it, or in a page laid out for another width the one
+    /// that holds the same text.
+    pub(super) fn row_read_in(&self, old: &Self) -> usize {
+        let line = old.reading_line();
+        let rendered = self.markdown_rendered && old.markdown_rendered;
+        let folds = self.md_fold.as_ref().zip(old.md_fold.as_ref());
+        let Some((fold, was)) = folds.filter(|_| rendered) else {
+            return line;
+        };
+        self.row_showing(if fold.laid_for == was.laid_for {
+            old.unfolded_index(line)
+        } else {
+            self.line_at(old.place_in_section())
+        })
     }
 
     /// The markdown and the columns to lay it out for, when the view as last

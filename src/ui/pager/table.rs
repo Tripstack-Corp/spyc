@@ -66,6 +66,17 @@ pub struct Table {
     ends: Option<String>,
 }
 
+/// How a table is shown, but for its rows.
+pub(super) struct Seen {
+    /// The rows on the screen above the reader's.
+    above: usize,
+    left: usize,
+    on_its_side: bool,
+    first_field: usize,
+    inside: usize,
+    find: Option<Arc<Find>>,
+}
+
 impl Table {
     pub const fn new(separator: u8) -> Self {
         Self {
@@ -285,12 +296,29 @@ impl Table {
             .find(is_it);
         let row = row.unwrap_or(old.row);
         self.go_to(row, old.col);
-        let above = old.row.saturating_sub(old.top.get());
-        self.top.set(self.row.saturating_sub(above));
-        self.left.set(old.left.get());
-        self.on_its_side = old.on_its_side;
-        self.first_field.set(old.first_field.get());
-        self.inside.set(old.inside.get());
+        self.show_as(old.seen());
+    }
+
+    /// How the table is shown, for the same one read again.
+    pub(super) fn seen(&self) -> Seen {
+        Seen {
+            above: self.row.saturating_sub(self.top.get()),
+            left: self.left.get(),
+            on_its_side: self.on_its_side,
+            first_field: self.first_field.get(),
+            inside: self.inside.get(),
+            find: self.find.clone(),
+        }
+    }
+
+    /// Be shown as `seen`, about the reader's row.
+    fn show_as(&mut self, seen: Seen) {
+        self.top.set(self.row.saturating_sub(seen.above));
+        self.left.set(seen.left);
+        self.on_its_side = seen.on_its_side;
+        self.first_field.set(seen.first_field);
+        self.inside.set(seen.inside);
+        self.find = seen.find;
     }
 
     /// Where the reader is, for the pager's bottom edge, in `room` columns.
