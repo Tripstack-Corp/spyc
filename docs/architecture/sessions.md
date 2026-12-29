@@ -292,7 +292,9 @@ knows only the pid and start in it reads those. A restart with
 `[pane] jars = false` is marked the same way, by its tab's id; closed before a
 save lists it, its mark goes with the first save made once its program has
 ended. The sweep of gone jars spares
-the jars both the save and the marks name.
+the jars both the save and the marks name. The mark of another spyc that runs is
+never a save's to take, whatever tab the save lists: only that spyc's own save
+says what its start began (#2743).
 
 <!-- SPYC-TRAP: waiting-start-marked -->
 The first jar of a session waits for the store to run `spyc-jar` once, however
@@ -699,9 +701,18 @@ time and spyc it was saved by, so it still reads as the session that spyc left,
 and a restore that read it before finds other tabs in it once it has claimed
 it, and restores it as it is now. A record changed meanwhile isn't written: it
 is compared with the file as it was once claimed, not as the marks say, which
-this restore's own starts change. A
-tab with no jar stays in it, as nothing says that another spyc has it.
-A save made since the record was read is told from it by its closed
+this restore's own starts change.
+
+A tab saved as its first start waited for `spyc-jar` names no jar, and the start
+a restore makes of it says nothing on disk until it has looked. Left in the
+record, a second `spyc -r` made just then started its program too, or, once the
+first one's mark was there, opened a tab it could only close (#2743). So a tab
+with no jar goes by its id, where this spyc runs its tabs in jars. With jars off
+it stays in the record, and a later restore starts it again beside the first, as
+does one with no id. Where the record can't be written, or was saved
+again meanwhile, it may still name what this restore took, so the claim stays:
+while this spyc runs, a restore of that session is a copy, which starts no tab's
+program. A save made since the record was read is told from it by its closed
 projects too: two saves in one second carry the same time, and the first one's
 closed project was written over the second one's (#2744).
 

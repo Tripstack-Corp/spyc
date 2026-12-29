@@ -161,10 +161,10 @@ impl App {
         }
         // A test holds a restore here, its claim still held (#1882).
         crate::pause::at("restore.saved");
-        if let Some(record) = record {
-            self.leave_the_rest_of(read, record, held);
+        let says_so = record.is_some_and(|record| self.leave_the_rest_of(read, record, held));
+        if !says_so {
+            claim.keep();
         }
-        drop(claim);
     }
 
     /// `record`, the file `read` was read from, saved again with each start
@@ -210,30 +210,64 @@ impl App {
     /// left in the record, its program would start a second time (#2481).
     /// Called only once this spyc's own session, which lists those tabs, is
     /// saved, so a crash between the two saves loses none.
-    fn leave_the_rest_of(&mut self, read: &Manifest, record: Record, held: &HashSet<PathBuf>) {
+    ///
+    /// Whether the record names none of them now. One that still does would
+    /// have the next restore start their programs again, so this one keeps its
+    /// claim, and the next is a copy while this spyc runs (#2743).
+    fn leave_the_rest_of(
+        &mut self,
+        read: &Manifest,
+        record: Record,
+        held: &HashSet<PathBuf>,
+    ) -> bool {
         let mut taken = self.jars_taken_of(read);
         taken.extend(held.iter().cloned());
+        let ids = self.ids_taken();
         let Record { named, on_disk } = record;
-        if taken.is_empty() && on_disk.is_none() {
-            return;
+        // The record may have a tab in the jar it had before, or in none, and
+        // by the id it had before.
+        let ours = |tab: &SavedTab| match &tab.jar_socket {
+            Some(jar) => taken.contains(jar),
+            None => ids.contains(&tab.pane_id),
+        };
+        let (mut jars, mut jarless) = (taken.clone(), HashSet::new());
+        for (tab, _) in (tabs(&named).zip(tabs(read))).filter(|(_, read)| ours(read)) {
+            match &tab.jar_socket {
+                Some(jar) => _ = jars.insert(jar.clone()),
+                None => _ = jarless.insert(tab.pane_id.clone()),
+            }
+        }
+        jarless.remove("");
+        if jars.is_empty() && jarless.is_empty() && on_disk.is_none() {
+            return true;
         }
         // One saved since, by a spyc that knows no claims, isn't this one's.
         let now = crate::state::sessions::saved(read.id);
         if !now.is_some_and(|now| same_save(&now, on_disk.as_ref().unwrap_or(&named))) {
-            return;
+            return false;
         }
-        // The record may have a tab in the jar it had before.
-        let before: Vec<PathBuf> = (tabs(&named).zip(tabs(read)))
-            .filter(|(_, read)| (read.jar_socket.as_ref()).is_some_and(|s| taken.contains(s)))
-            .filter_map(|(tab, _)| tab.jar_socket.clone())
-            .collect();
-        taken.extend(before);
-        if let Err(e) = crate::state::sessions::save_session(&named.without_jars(&taken)) {
+        let written = crate::state::sessions::save_session(&named.without(&jars, &jarless));
+        if let Err(e) = &written {
             self.state.note_error(&format!(
                 "{} still lists the tabs restored here: {e:#}",
                 shown_name(read)
             ));
         }
+        written.is_ok()
+    }
+
+    /// The ids of the tabs this spyc has now, for those the record names with
+    /// no jar: a start that waited for `spyc-jar` as it was saved names none
+    /// (#2743). None with jars off, where a later restore starts such a tab
+    /// again beside the first, as it always did.
+    fn ids_taken(&self) -> HashSet<String> {
+        if !self.jars_wanted() {
+            return HashSet::new();
+        }
+        (self.runtime.every_tab_set())
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .map(|entry| entry.info.id.clone())
+            .collect()
     }
 
     /// The jars `read` names of the tabs and tasks this spyc has now: a tab

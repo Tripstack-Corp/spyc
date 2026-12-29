@@ -649,7 +649,9 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
         }
     }
     for task in &manifest.tasks {
-        forget_in(dir, &task.jar_socket);
+        if starter_running_in(dir, &task.jar_socket).is_none() {
+            forget_in(dir, &task.jar_socket);
+        }
     }
     // A failed start's whose tab no save lists, closed since, or one's with no
     // jar, once the program it names has ended. A save made before the start
@@ -680,8 +682,14 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
 
 /// A save has taken what the mark at `path` says, `said`, [`CHANGING`] held:
 /// the mark goes, but a failed start's only once it may ([`Starter::may_go`]),
-/// its jar's token before it, so the last to go is what names the program.
+/// its jar's token before it, so the last to go is what names the program. The
+/// mark of another spyc that runs stays: that spyc is starting the tab, and
+/// only its own save says as much (#2743).
 fn take_mark(dir: &Path, path: &Path, said: Option<Starter>) {
+    let another = said.as_ref().and_then(Starter::names_another_running);
+    if another.is_some() {
+        return;
+    }
     if let Some(said) = said.filter(|s| s.start.told) {
         if !said.may_go() {
             return;
