@@ -392,6 +392,31 @@ impl App {
         self.record_replacements(put)
     }
 
+    /// Drop each copy an editor has of a member of an archive just closed to make
+    /// room, and say so: spyc can't tell whether that editor is still open, and one
+    /// that is has nowhere left to save to. A copy whose archive went in another way
+    /// had gone before ([`Self::put_back_edits`]).
+    pub(super) fn say_what_editors_lost(&mut self) {
+        let mounts = &self.state.mounts;
+        let (kept, lost): (Vec<_>, Vec<_>) = std::mem::take(&mut self.runtime.editor_copies)
+            .into_iter()
+            .partition(|c| c.rereading || mounts.get(&c.archive).is_some());
+        self.runtime.editor_copies = kept;
+        let Some(first) = lost.first() else {
+            return;
+        };
+        let more = match lost.len() - 1 {
+            0 => String::new(),
+            n => format!(" (+{n} more)"),
+        };
+        self.state.flash_info(format!(
+            "closed {} to make room, and with it the copy an editor had of {}{more}: \
+             if that is still open, save it elsewhere",
+            super::display_name(&first.archive),
+            first.name.to_string_lossy(),
+        ));
+    }
+
     /// `archive` was written and its mount goes for the re-read: each copy an
     /// editor has of its members waits for the new mount.
     pub(super) fn part_editor_copies(&mut self, archive: &Path) {
