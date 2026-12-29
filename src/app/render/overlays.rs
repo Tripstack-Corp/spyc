@@ -255,7 +255,7 @@ impl App {
             layout::Rect,
             style::{Modifier, Style},
             text::Span,
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Some(menu) = self.view.harpoon_menu.as_ref() else {
             return;
@@ -279,7 +279,7 @@ impl App {
             width,
             height,
         };
-        frame.render_widget(Clear, rect);
+        clear_box(frame, rect);
 
         let title = format!(
             " harpoon — {} ",
@@ -341,7 +341,7 @@ impl App {
             layout::Rect,
             style::{Color, Modifier, Style},
             text::{Line, Span},
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Some(g) = self.view.image_gallery.as_ref() else {
             return;
@@ -371,7 +371,7 @@ impl App {
             width,
             height,
         };
-        frame.render_widget(Clear, rect);
+        clear_box(frame, rect);
 
         let title = if pending.is_empty() {
             format!(" agent images — {} received ", g.received.len())
@@ -498,7 +498,7 @@ impl App {
             layout::Rect,
             style::{Modifier, Style},
             text::{Line, Span},
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Mode::Prompting(prompt) = &self.state.mode else {
             return;
@@ -549,7 +549,7 @@ impl App {
             width,
             height,
         };
-        frame.render_widget(Clear, rect);
+        clear_box(frame, rect);
 
         let block = Block::default()
             .borders(Borders::ALL)
@@ -611,7 +611,7 @@ impl App {
 
     /// Render the which-key chord-hint popup: a centred box listing the armed
     /// chord's continuations (`keys → label`), under the lines of its head, if
-    /// it has any. Long labels **wrap** onto indented
+    /// it has any, or with those in its border. Long labels **wrap** onto indented
     /// continuation lines (never truncated); entries flow into as many columns as
     /// the terminal height needs. Drawn from `view.chord_hint` (built in
     /// `settle_chord_hint`); a pure `&self` read. No-op when no popup is active.
@@ -631,20 +631,14 @@ impl App {
         use ratatui::{
             style::{Modifier, Style},
             text::{Line, Span},
-            widgets::{Block, Borders, Clear, Paragraph},
+            widgets::{Block, Borders, Paragraph},
         };
         let Some(hint) = self.view.chord_hint.as_ref() else {
             return;
         };
         // The mouse hit-tests this same layout, so a click on the box lands on
         // the box drawn here.
-        let Some(layout) = crate::app::mouse::chord_hit::chord_hint_layout(
-            &hint.head,
-            &hint.row_refs(),
-            area,
-            h_divider_row,
-            v_divider_col,
-        ) else {
+        let Some(layout) = hint.laid_out(area, h_divider_row, v_divider_col) else {
             return;
         };
         let (key_w, label_w) = (layout.key_w, layout.label_w);
@@ -653,10 +647,14 @@ impl App {
             .add_modifier(Modifier::BOLD);
         let label_style = Style::default().fg(self.view.theme.status_path);
 
-        frame.render_widget(Clear, layout.rect);
+        clear_box(frame, layout.rect);
+        let title = layout.border.parts.iter().map(|it| match it.part {
+            Part::Key => Span::styled(it.text.as_str(), key_style),
+            Part::Plain | Part::Dim => Span::raw(it.text.as_str()),
+        });
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(format!(" {} ", hint.title))
+            .title(Line::from_iter(title))
             .border_style(Style::default().fg(self.view.theme.popup_border));
         let inner = block.inner(layout.rect);
         frame.render_widget(block, layout.rect);
@@ -710,6 +708,22 @@ impl App {
             lines.push(Line::from(spans));
         }
         frame.render_widget(Paragraph::new(lines), inner);
+    }
+}
+
+/// Clear the cells of a box about to be drawn at `rect`. A wide character that
+/// reaches into them from the left goes too, as a terminal would draw it over
+/// the box's edge.
+fn clear_box(frame: &mut Frame, rect: ratatui::layout::Rect) {
+    frame.render_widget(ratatui::widgets::Clear, rect);
+    let Some(x) = rect.x.checked_sub(1) else {
+        return;
+    };
+    for y in rect.top()..rect.bottom() {
+        let cell = frame.buffer_mut().cell_mut((x, y));
+        if let Some(cell) = cell.filter(|cell| crate::ui::display_width(cell.symbol()) > 1) {
+            cell.set_symbol(" ");
+        }
     }
 }
 

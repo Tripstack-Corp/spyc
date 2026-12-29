@@ -5,7 +5,8 @@
 //! nothing.
 //!
 //! On a short screen the lines give way to the menu's rows, in the steps
-//! [`forms`] has.
+//! [`forms`] has, and where none has room the box's border says it
+//! ([`super::border`]).
 //!
 //! No line wraps. In a narrow box the agents' names are cut first, down to
 //! [`NAME_LEAST`] columns, then the times go, then what each agent does.
@@ -91,6 +92,10 @@ impl HeadLine {
     }
 }
 
+/// The headings: of claims on the entry itself, and on something in it.
+pub const ON_IT: &str = "Claimed by:";
+pub const INSIDE: &str = "Claimed inside by:";
+
 /// How a part of a line is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
@@ -107,8 +112,8 @@ pub struct HeadPart {
     pub text: String,
 }
 
-/// A line as it is drawn, as wide as the box is inside.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A line as it is drawn, as wide as the box is inside, or the box's border.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeadRow {
     pub parts: Vec<HeadPart>,
 }
@@ -271,7 +276,7 @@ fn some_paths(paths: &[String], n: usize) -> String {
 const CUT: &str = "…";
 
 /// `text` in `room` columns, its end cut.
-fn cut_end(text: &str, room: usize) -> String {
+pub(super) fn cut_end(text: &str, room: usize) -> String {
     if display_width(text) <= room || room == 0 {
         return display_truncate(text, room).to_owned();
     }

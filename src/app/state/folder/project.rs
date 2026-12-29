@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, bail};
 
 use super::{KnownRepo, KnownStatus, RepoPlace, RepoRead};
+use crate::app::config::Look;
 use crate::app::session_restore::{landings, opens_at};
 use crate::app::state::{AppState, Project, ProjectId, Side};
 use crate::config::{Config, ConfigPlaces};
@@ -73,6 +74,8 @@ pub struct NewProject {
     pub config: Config,
     /// What was wrong with its config.
     pub problem: Option<String>,
+    /// Its files, as they were before they were read.
+    pub(in crate::app) files: Look,
     pub repo: RepoRead,
 }
 
@@ -81,6 +84,7 @@ impl NewProject {
     /// a launch there reads it, with the user's own file for `anchor`. One that
     /// can't load leaves the defaults. Blocks for as long as the disk takes.
     pub fn read(dir: &Path, anchor: &Path, places: &ConfigPlaces) -> Self {
+        let files = Look::at_opening(dir, anchor, places);
         let (config, problem) = match places.load_for_project(dir, anchor) {
             Ok(config) => {
                 let warned = (!config.warnings.is_empty())
@@ -107,6 +111,7 @@ impl NewProject {
             anchor: anchor.to_path_buf(),
             config,
             problem,
+            files,
             repo: unknown.read_repo(dir, false),
         }
     }

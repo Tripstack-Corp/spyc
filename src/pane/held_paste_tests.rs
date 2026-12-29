@@ -304,6 +304,38 @@ fn what_follows_a_program_that_blinked_the_marks_waits() {
     assert!(tab.holds());
 }
 
+/// The same with that program over, too, before its output was read, the next of
+/// the line in front by then. macOS's bash ran the lines
+/// (`$BIN/blink; /bin/bash --norc`).
+#[test]
+fn what_follows_a_program_read_late_waits() {
+    let gives_way = "zsh -c 'exec /bin/bash --norc'";
+    let comes_first = "/bin/bash --norc; zsh";
+    for shell in ["bash", "sh", "sudo -i", gives_way, comes_first] {
+        let mut tab = Tab::new(shell);
+        tab.prints("$ ");
+        tab.enter();
+        tab.fronts(LATER);
+        tab.printed(&format!("{ON}{OFF}"));
+        tab.prints("sh-3.2$ ");
+        assert!(tab.holds(), "{shell}");
+    }
+}
+
+/// The same with the shell back in front as the output was read: a program that
+/// asks more than once doesn't make up for the lines the shell has read.
+#[test]
+fn what_a_shell_runs_after_a_program_that_asked_twice_waits() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.prints(&format!("{ON}{OFF}{ON}{OFF}bash-3.2$ "));
+    assert!(tab.holds(), "the shell");
+    tab.enter();
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds(), "what it runs next");
+}
+
 /// What a jar replays asks nothing now: a key typed meanwhile doesn't make
 /// marks an editor had on then the shell's.
 #[test]

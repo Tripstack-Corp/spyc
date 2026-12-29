@@ -709,8 +709,10 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   it these lines give way, never the menu's own: first the paths go, then the
   agents after the first are counted, then one line is left, `Claimed by: ^a 1
   jar_campaign and 2 more`, whose count opens `:agent registry`. A menu that
-  fills the screen by itself has none of them, and a click on the mark still
-  shows them.
+  fills the screen by itself has them in its top border, `a.rs · claimed: ^a 1
+  claude +2`, or `claimed inside:` on a directory, whose name is cut for it as a
+  file's is. A click there does what one on the line would, and no arrow goes
+  there. A click on the mark still shows the lines.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.
