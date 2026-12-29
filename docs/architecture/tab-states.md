@@ -108,18 +108,24 @@ only then. Else the tab shows that signal (9).
 there (`BackFrom::leaves_ended`). A bare shell and an agent start
 (`shell_tab::runs_a_command`).
 
+**"Nothing says it ran" isn't "it ended"** (#2788). `ended` is also what a tab is
+saved as whose start ran nothing. A save names the jar or the program of an ended
+tab only where one ran (`SavedTab::says_it_ran`), and a command saved `ended` with
+neither is started by the next `spyc -r`. So is one so quick that spyc never read
+which process it was, above all with jars off.
+
 | # | Saved as | `spyc -r` after a quit or a crash | After a handover |
 |---|---|---|---|
 | 1 | `unopened` | tried again | tried again |
-| 2 | `ended`; a copy's with `copy_of` | held again; one that ran nothing, as 9 | held again; one that ran nothing comes back ended (10) |
-| 3 | `starting`. A quit then saves what the start began: `told_to_end` with its program, or `ended` | after a quit, starts. After a crash, [as its mark says](#a-tab-saved-as-it-started) | as its mark says |
+| 2 | `ended`; a copy's with `copy_of` | held again; one that ran nothing starts | held again; one that ran nothing comes back ended (10) |
+| 3 | `starting`. A quit then saves what the start began: `told_to_end` with its program, or `ended`, naming nothing | after a quit, starts. After a crash, [as its mark says](#a-tab-saved-as-it-started) | as its mark says |
 | 4 | `running`, with its jar and program; `told_to_end` once a quit has told it | taken back while the jar is there. It starts again when the jar and the program have gone or, saved `told_to_end`, when a signal such as a quit sends ended the program | taken back while the jar is there, else ended (10) |
 | 5 | as 4 | as 4, once the jar answers | as 4 |
 | 6 | as 4; the save doesn't say that it is stopped | as 4, and shown stopped: its jar knows | as 4, and shown stopped |
-| 7 | as 4, or `told_to_end` once told. A `spyc -r` that starts it once its program has ended saves `starting` | as 4 | as 4; one saved `starting` starts once its program has ended |
+| 7 | as 4, or `told_to_end` once told, by a quit or a closing too. A `spyc -r` that starts it once its program has ended saves `starting` | as 4 | as 4; one saved `starting` starts once its program has ended |
 | 8 | `starting`, or `starting_told` once told, with the old program until the new start begins | the old program is taken back while its jar is there, and the tab starts once it has ended. From the new start's mark on, as 3 | the same: the user asked for this start |
-| 9 | `ended` | **a shell or an agent starts again; a command stays ended** (10), one whose start ran nothing too | **stays ended** (10) |
-| 10 | `ended` | as 9 | stays ended |
+| 9 | `ended`, naming the jar or the program that ran | **a shell or an agent starts again; a command stays ended** (10) | **stays ended** (10) |
+| 10 | as 9 | as 9 | stays ended |
 | 11 | `running`, or `told_to_end` once told, with the program | `[detached]` while the program runs, else starts | refused while it runs, else ended (10) |
 | 12 | `running`, `told_to_end` or `starting`, naming no program | refused again | refused again |
 | 13 | `running` with its jar | taken back if the jar lets it be, else as it was | the same, and never started |
@@ -146,8 +152,10 @@ The save names no program, so the mark that the start wrote decides:
 With no mark and no jar the tab is refused too: a start that still waited for
 a slow `spyc-jar` had written none. An upgrade in place keeps its process, so
 the spyc that wrote a mark hasn't gone, and a start that got no further is
-refused. A start that began nothing is read as `ended`, so a command's tab then
-comes back as 9 says.
+refused. A start that began nothing is read as `ended` and naming nothing, so the
+tab starts, a command's too. So is a `^a R` cut short by a crash between the end
+of the old program and the start of the new one, where one spyc made both the
+save and the mark: that restart ended the program, and was to start it again.
 
 ## The moves
 

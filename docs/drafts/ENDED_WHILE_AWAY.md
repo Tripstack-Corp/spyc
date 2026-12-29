@@ -1,6 +1,6 @@
 # A command that ended with no spyc there
 
-A design for [#2788](https://github.com/Tripstack-Corp/spyc/issues/2788). Part C is built on a branch and waits for the owner's answers to questions 1 and 2. Part B and question 3 aren't built. What follows describes spyc before it. The rule: spyc never starts a program twice, and never drops its last record of a program that may still run. Red tests: `tests/jar_adopt/ended_away.rs`. "Read" marks what no run has shown.
+A design for [#2788](https://github.com/Tripstack-Corp/spyc/issues/2788). Part C is built on a branch, with the owner's yes to questions 1 and 2. Part B and question 3 aren't built. What follows describes spyc before it. The rule: spyc never starts a program twice, and never drops its last record of a program that may still run. Red tests: `tests/jar_adopt/ended_away.rs`. "Read" marks what no run has shown.
 
 **In short.** The 60 seconds aren't the fault. `spyc -r` starts a command whenever its program has ended, whoever ended it. It should start again only what a quit ended. That needs no new file, jar byte or saved field. A longer wait in the jar then keeps the exit code and the last screen.
 
@@ -47,7 +47,7 @@ In every row a **shell** starts again, which repeats no work. An **agent** goes 
 - The jar can go between the look and the start, so such a tab is only *taken back* (`ComesBack::FromItsJar`).
 - `quit_ended` may take signal 15 or 9 for a quit's only where the save says `told_to_end`.
 - A take-back that finds the program running drops `told`, or its next end reads as a quit's.
-- `ended` also covers a start that ran nothing: that tab waits for `^a R` too.
+- `ended` also covers a start that ran nothing. "Nothing says it ran" isn't "it ended": such a save names no jar and no program, and `spyc -r` starts that tab.
 - A tab on another host (`restore_far_tab`) and one with jars off need the same rule, and red tests of their own.
 
 **B.** A tab's jar keeps an unread end for 7 days. The clock decides nothing: past it, only the code and the screen are lost. It must not be `UNTIL_READ`, which also blocks a running program once it has printed 4 MiB. The pop-up for jars that no spyc owns already lists and discards ended ones.
@@ -73,7 +73,7 @@ spyc: this tab's program ended while no spyc was here, so it wasn't
 run again. What it last showed and how it ended weren't kept.
 The machine has restarted since: it may not have finished.
 
-^a R runs it again.
+^a R runs it again, and :start-held every tab left so.
 ```
 
 **A shell or an agent** whose end nothing has starts again, the agent in its conversation: no work is repeated. Where the jar has the end, the tab shows it, as within the 60 s today.
@@ -93,6 +93,8 @@ The machine has restarted since: it may not have finished.
 `docs/features/pane.md` ("After that minute…"), `docs/architecture/tab-states.md` (rows 4, 9, 10 and 14, and "What is so by choice"), and the tests that hold today's rule: `restore_prompts/handed_over.rs`, `an_ended_tab_handed_over_is_not_started_fresh` and `never_twice/random_orders/`.
 
 ## Questions for the owner
+
+Answered on 29 December 2026: yes to 1 and 2, on by default and with no setting. 3 is open.
 
 1. **May `spyc -r` leave a command that a crash or a reboot ended for you to start, a dev server too?** Recommended: yes. spyc can't tell `npm run dev` from a deploy, and one `:start-held` starts them all.
 2. **A tab that read `[exited 0]` before you quit or spyc crashed: does it stay ended?** Today it runs again, by choice after a quit. A save says `ended` for both, so they go together. Recommended: yes.

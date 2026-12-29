@@ -80,7 +80,8 @@ impl<'a> BackFrom<'a> {
         matches!(self, Self::Save | Self::SaveOfEarlierBoot)
             && match tab.program_state {
                 State::Running => LEAVES_WHAT_RAN,
-                State::Ended => LEAVES_WHAT_HAD_ENDED,
+                // One whose start ran nothing is saved so too, and starts.
+                State::Ended => LEAVES_WHAT_HAD_ENDED && tab.says_it_ran(),
                 _ => false,
             }
             && runs_a_command(tab)
@@ -125,8 +126,8 @@ impl<'a> BackFrom<'a> {
 /// ended whatever ended it since: a crash or a restart of the machine too.
 const LEAVES_WHAT_RAN: bool = true;
 
-/// Whether a command saved as ended is left so, after a quit as after a crash:
-/// spyc saw it end, or its start ran nothing.
+/// Whether a command saved as ended, its save naming what ran, is left so, after
+/// a quit as after a crash.
 const LEAVES_WHAT_HAD_ENDED: bool = true;
 
 /// Whether `tab` was saved with a program and no start of it under way: one
@@ -201,9 +202,8 @@ const NOT_KEPT: &str = "What it last showed and how it ended weren't kept.\n";
 /// [`NOT_KEPT`], where the jar's record says how it ended.
 const NOT_SHOWN: &str = "What it last showed wasn't kept.\n";
 /// What a tab says whose save has its command ended, here or on another host.
-pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended, or never started, when spyc last\n\
-     saved the session, so it wasn't run again. What it last showed and how\n\
-     it ended weren't kept.\n";
+pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended when spyc last saved the session, so\n\
+     it wasn't run again. What it last showed and how it ended weren't kept.\n";
 const RESTARTED_SINCE: &str = "The machine has restarted since: it may not have finished.\n";
 pub(in crate::app) const RUNS_AGAIN: &str =
     "\n^a R runs it again, and :start-held every tab left so.\n";

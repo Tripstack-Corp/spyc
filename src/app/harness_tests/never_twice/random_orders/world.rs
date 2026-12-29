@@ -816,8 +816,9 @@ impl World {
                         slot.over = Some(slot.may);
                     }
                 }
-                // So is one that had ended, and says so in its save.
-                let had_ended = tab.program_state == SavedProgramState::Ended;
+                // So is one that had ended, its save naming what ran.
+                let ended = tab.program_state == SavedProgramState::Ended;
+                let had_ended = ended && tab.says_it_ran();
                 if had_ended && slot.runs().is_none() && slot.kind != Kind::Claude {
                     slot.may = slot.starts().len();
                     slot.over = Some(slot.may);
