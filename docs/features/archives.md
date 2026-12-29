@@ -51,7 +51,9 @@ reading it again, and your pending changes are still there.
 spyc keeps eight archives mounted. When you open another, it unmounts the one you
 used longest ago. It never unmounts one that has pending changes, that a column is
 in or that holds another mounted archive, so there can be more than eight for a
-while.
+while. If you had opened one of its members in an editor, the editor's copy goes too
+and spyc says so: an editor that is still open then has to save the file elsewhere.
+A save you made before that is a pending change, so it keeps the archive mounted.
 
 You can also come back to a place inside an archive by a mark (`ma`), by a
 harpoon slot (`Ha`) or by restoring the session you quit from. spyc mounts the

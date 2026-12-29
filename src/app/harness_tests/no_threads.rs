@@ -254,3 +254,20 @@ fn a_task_stays_a_task() {
         assert!(app.runtime.project().pane_tabs.is_some());
     });
 }
+
+/// It removes nothing, so what it was of is picked again.
+#[test]
+fn a_removal_that_gets_no_thread_leaves_its_picks() {
+    with_app(|app, dir| {
+        let file = dir.join("a.txt");
+        app.state.cur_mut().picks.insert(&file);
+        let side = app.state.focused_side();
+        app.state.will_remove(side, std::slice::from_ref(&file));
+        assert!(app.state.cur().picks.is_empty(), "premise");
+        let paths = vec![file.clone()];
+        with_no_threads(|| app.spawn_graveyard_op(GraveyardOp::Archive { paths }));
+        app.apply_graveyard_outcomes();
+        assert!(error(app).is_some_and(|said| said.contains(NONE)));
+        assert_eq!(app.state.cur().picks.sorted(), [file]);
+    });
+}

@@ -10,6 +10,7 @@ use super::{archive_ancestor_of, display_name, set_aside};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen, Unread};
 use crate::app::archive_route::{PendingChange, rewrite_paths, taken_away, told_of_unread};
 use crate::app::file_ops::{FileOp, with_yes, without_yes};
+use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
@@ -31,27 +32,23 @@ impl App {
             return screened;
         };
         match &screened {
-            // Its picks go as it starts (`App::spawn_file_op`).
-            Some(Effect::FileOp(op)) => {
-                if let Some(reads) = op.reads() {
-                    self.state.folders.work.expect(&reads, on);
+            // Its picks go as it starts (`App::spawn_file_op`), or have gone for a removal,
+            // and come back if it fails.
+            Some(effect) => match works_on(effect) {
+                Some(files) => self.state.folders.work.expect(&files, on),
+                None => {
+                    self.state.unpick_worked_on(on);
                 }
-            }
-            Some(_) => {
-                self.state.unpick_worked_on(on);
-            }
+            },
             // Refused.
             None => self.pick_again(&on),
         }
         screened
     }
 
-    /// What `effect` works on, if it is a copy or a move of picks.
+    /// What `effect` works on, if it is a copy, a move or a removal of picks.
     fn take_work_of(&mut self, effect: &Effect) -> Option<WorkedOn> {
-        let Effect::FileOp(op) = effect else {
-            return None;
-        };
-        self.state.folders.work.take(&op.reads()?)
+        self.state.folders.work.take(&works_on(effect)?)
     }
 
     /// `effect` won't run: what it was of is picked as before.
@@ -455,5 +452,16 @@ impl App {
         } else {
             what
         });
+    }
+}
+
+/// The files `effect` copies, moves or removes; `None` for any other.
+fn works_on(effect: &Effect) -> Option<Vec<&Path>> {
+    match effect {
+        Effect::FileOp(op) => op.reads(),
+        Effect::Graveyard(GraveyardOp::Archive { paths }) => {
+            Some(paths.iter().map(PathBuf::as_path).collect())
+        }
+        _ => None,
     }
 }
