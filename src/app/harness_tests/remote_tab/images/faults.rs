@@ -74,10 +74,15 @@ fn a_path_never_answers_a_question_on_the_screen() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let asks = include_str!("../../../../../tests/fixtures/codex-approval-exec.txt")
-            .replace('\'', "’")
-            .replace('\n', "\\r\\n");
-        let drawn = format!("\\033[?2004hready\\r\\n{asks}");
+        // The lines of it that the rule needs, as the pane is low.
+        let fixture = include_str!("../../../../../tests/fixtures/codex-approval-exec.txt");
+        let needed = |line: &&str| {
+            let parts = ["Would you like", "1. Yes", "3. No", "Press enter"];
+            parts.iter().any(|part| line.contains(part))
+        };
+        let asks: Vec<_> = fixture.lines().filter(needed).collect();
+        assert_eq!(asks.len(), 4, "premise: {asks:?}");
+        let drawn = format!("\\033[?2004hready{}", asks.join("\\r\\n"));
         let got = agent_drawing(scene, &mut app, 1, ("codex", &drawn));
         shows(&mut app, "esc to cancel");
         with_image(small(), || {
@@ -268,9 +273,10 @@ fn a_project_switched_to_meanwhile_isnt_given_the_path() {
         there_unseen(scene, &mut app);
         let two = scene.dir.path().join("two");
         std::fs::create_dir_all(&two).unwrap();
-        app.add_test_project(&two);
-        assert_ne!(app.state.active, one, "premise: the other is in front");
+        let two = app.add_test_project(&two);
+        app.switch_project(two);
         given(&mut app, &got);
+        assert_eq!(app.state.active, two, "premise: the other is in front");
         app.switch_project(one);
         scene.close(&mut app);
     });
