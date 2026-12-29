@@ -113,10 +113,20 @@ fn a_client_that_came_back_leaves_the_shell_its_own() {
             ends(&term, Signal::STOP);
             let_go(&dirs, &jar);
             ends(&term, Signal::CONT);
-            eventually("spyc to set the terminal up again", || {
-                term.text().matches(BRACKETED_PASTE).count() == times
-                    && term.text().matches("\x1b[?1000h").count() == times
-            });
+            let set = |what: &str| term.text().matches(what).count();
+            let modes = [BRACKETED_PASTE, "\x1b[?1000h"];
+            patience::until_seen(
+                "spyc to set the terminal up again",
+                Duration::from_millis(50),
+                || modes.iter().all(|mode| set(mode) == times),
+                || {
+                    let counts = modes.map(set);
+                    let text = term.text();
+                    let last: Vec<char> = text.chars().rev().take(600).collect();
+                    let last: String = last.into_iter().rev().collect();
+                    format!("{how}, wanted {times}, set {counts:?} times; last:\n{last:?}")
+                },
+            );
         }
         leave(&dirs, &jar, &term);
         let _ = term.exit();
