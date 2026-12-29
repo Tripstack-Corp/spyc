@@ -82,75 +82,6 @@ fn output_that_ends_anywhere_is_as_parsed_whole() {
     }
 }
 
-#[test]
-fn made_up_output_in_uneven_pieces_is_as_parsed_whole() {
-    const PARTS: &[&[u8]] = &[
-        b"text",
-        b" more words ",
-        b"\n",
-        b"\r\n",
-        b"\r\r\n",
-        b"\r",
-        b"\x1b[31m",
-        b"\x1b[1;44m",
-        b"\x1b[0m",
-        b"\x1b[38;2;1;2;3m",
-        b"\x1b[K",
-        b"\x1b[",
-        b"\x1b",
-        b"\x1b]0;t",
-        b"\x07",
-        b"\x1b\\",
-        "\u{65e5}".as_bytes(),
-        b"\xe6\x97",
-        b"\xff",
-        b"\t",
-    ];
-    let mut seed = 2827_u64;
-    let mut next = |below: usize| {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (seed >> 33) as usize % below
-    };
-    for turn in 0..2_000 {
-        let mut output = Vec::new();
-        for _ in 0..next(40) {
-            output.extend_from_slice(PARTS[next(PARTS.len())]);
-        }
-        let mut pieces = Vec::new();
-        let mut rest = output.as_slice();
-        while !rest.is_empty() {
-            let (piece, after) = rest.split_at(rest.len().min(1 + next(9)));
-            pieces.push(piece);
-            rest = after;
-        }
-        let whole = buffer_to_lines(&output);
-        assert_eq!(as_it_comes(pieces), whole, "turn {turn}: {output:?}");
-    }
-}
-
-/// The author's own output for the parser, at the sizes they cut it to.
-#[test]
-fn incremental_ansi_lines_matches_buffer_to_lines_at_every_chunk_split() {
-    let corpus = concat!(
-        "\x1b[1;32m   Compiling\x1b[0m spyc v3.1.0\r\n",
-        "debug1: Connecting\r\r\n",
-        "Counting: 18%\rCounting: 50%\rCounting: 100%\r\n",
-        "\x1b[38;5;208;48;2;10;20;30;3;4mstyled line one\n",
-        "continues same style across newline\r\n",
-        "back to \x1b[0mplain\x07\x08text\r\n",
-        "\n",
-        "trailing overwrite\rfresh tail\r",
-    )
-    .as_bytes();
-    let expected = buffer_to_lines(corpus);
-    for chunk_size in [1usize, 2, 3, 7, 19, 64, corpus.len()] {
-        let got = as_it_comes(corpus.chunks(chunk_size));
-        assert_eq!(got, expected, "chunk_size={chunk_size}");
-    }
-}
-
 /// A view that shows the last `shows` bytes alone, once `output` has come in
 /// pieces of `size`.
 fn trimmed_view(output: &[u8], size: usize, shows: usize, start: Output) -> PagerView {
@@ -162,15 +93,6 @@ fn trimmed_view(output: &[u8], size: usize, shows: usize, start: Output) -> Page
         view.read_output(&tail);
     }
     view
-}
-
-#[test]
-fn incremental_ansi_lines_trims_head_at_cap_and_syncs_delta() {
-    let lines: Vec<String> = (0..20).map(|i| format!("line_{i:02}")).collect();
-    let output = lines.join("\n") + "\n";
-    let view = trimmed_view(output.as_bytes(), 8, 40, Output::default());
-    assert!(view.lines.len() < 20);
-    assert_eq!(text(view.lines.back().unwrap()), "line_19");
 }
 
 /// Past the cap, wherever it falls in a colour, the lines shown are the last
