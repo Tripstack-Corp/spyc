@@ -159,13 +159,10 @@ fn control_params(token: &[u8]) -> serde_json::Value {
     serde_json::json!({ "token": String::from_utf8_lossy(token) })
 }
 
-/// The archives with unwritten changes in the spyc of `pid`, for
+/// The archives with unwritten changes in the spyc of `pid` and its unfinished work, for
 /// `spyc shutdown`'s question, with the session's `token`. `Ok(None)` from a
 /// spyc that predates the question; an error says why it didn't answer.
-pub fn ask_unwritten(
-    pid: i32,
-    token: &[u8],
-) -> anyhow::Result<Option<crate::mcp_cmd::WouldEnd>> {
+pub fn ask_unwritten(pid: i32, token: &[u8]) -> anyhow::Result<Option<crate::mcp_cmd::WouldEnd>> {
     use anyhow::Context as _;
     let pid = u32::try_from(pid).context("a spyc's pid is positive")?;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;

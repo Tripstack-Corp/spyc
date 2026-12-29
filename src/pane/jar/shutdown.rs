@@ -259,9 +259,9 @@ fn listed(archives: &[UnwrittenArchive]) -> String {
 
 /// Each of `texts` on a line of its own, indented, as a terminal can be sent it.
 fn lines<'a>(texts: impl Iterator<Item = &'a str>) -> String {
-    texts
-        .map(|text| format!("  {}\n", spyc_jar::clean::seen(text)))
-        .collect()
+    texts.fold(String::new(), |out, text| {
+        out + "  " + &spyc_jar::clean::seen(text) + "\n"
+    })
 }
 
 /// The session a shutdown asked to end: its spyc, and the pid of the jar that
