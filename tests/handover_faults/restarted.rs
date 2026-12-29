@@ -915,8 +915,9 @@ fn jar_of_program(world: &World, program: i32) -> i32 {
 /// The session still names the program that ended, and the next `spyc -r` starts
 /// none beside the new one. Once that has ended too, the tab is left ended, and
 /// `^a R` starts it. With `log_stays`, that next spyc is killed with its event
-/// log still under the name it drew.
-fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: bool) {
+/// log still under the name it drew. With `told`, the save says that a quit told
+/// the first program to end: the restore starts the tab itself, by the id it had.
+fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: bool, told: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at(point);
     let home = home_running(&world, STUBBORN, true);
@@ -930,20 +931,32 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     crash(&mut a);
     kill_now(jar);
     kill_now(first);
-    let mut r = restored_pausing(&world, &name, point);
-    left_ended(&world, 1, &r);
-    // That save made, the next is the start's.
-    saved_as(&world, "ended", &r);
     let named = || saved_tabs(&world)[0]["jar_program"]["pid"].clone();
-    assert_eq!(named(), first, "{}", r.tail());
-    let go = fifo(&world, point);
-    start_ended(&r);
+    let (mut r, go) = if told {
+        let file = super::two_restores::session_file(&world, &name);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+        saved["projects"][0]["tabs"][0]["program_state"] = "told_to_end".into();
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let go = fifo(&world, point);
+        (restored_pausing(&world, &name, point), go)
+    } else {
+        let r = restored_pausing(&world, &name, point);
+        left_ended(&world, 1, &r);
+        // That save made, the next is the start's.
+        saved_as(&world, "ended", &r);
+        assert_eq!(named(), first, "{}", r.tail());
+        let go = fifo(&world, point);
+        start_ended(&r);
+        (r, go)
+    };
     let held = hold(&go, "the restoring spyc stands before its save");
     started(&world, 2, &r);
     let second = world.starts()[1].0;
     let jar = jar_of_program(&world, second);
     marked_as_running(&world, second, &r);
-    assert_eq!(named(), first, "premise: no save names the second");
+    // One may be made as the start stands: it names no program.
+    assert_ne!(named(), second, "premise: no save names the second");
     crash(&mut r);
     drop(held);
     kill_now(jar);
@@ -1000,17 +1013,27 @@ fn hold_drawn_log(world: &World, r: &Spyc) -> (PathBuf, std::fs::File) {
 
 #[test]
 fn a_restore_crashed_with_its_jar_before_its_save_starts_no_second_copy() {
-    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", false);
+    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", false, false);
 }
 
 #[test]
 fn a_restore_crashed_with_its_jar_before_it_lands_starts_no_second_copy() {
-    a_restore_crashed_with_its_jar_starts_no_second_copy("tab.jar-started", false);
+    a_restore_crashed_with_its_jar_starts_no_second_copy("tab.jar-started", false, false);
+}
+
+#[test]
+fn a_told_tabs_restore_crashed_with_its_jar_before_its_save_starts_no_second_copy() {
+    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", false, true);
+}
+
+#[test]
+fn a_told_tabs_restore_crashed_with_its_jar_before_it_lands_starts_no_second_copy() {
+    a_restore_crashed_with_its_jar_starts_no_second_copy("tab.jar-started", false, true);
 }
 
 /// The last spyc but one is killed before its log goes by the session's name:
 /// `spyc -r` lists the session by that name all the same.
 #[test]
 fn a_restore_crashed_before_its_log_moves_leaves_its_session_to_restore() {
-    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", true);
+    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", true, false);
 }

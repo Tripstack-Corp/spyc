@@ -593,8 +593,13 @@ fn a_restore_after_a_quit_leaves_an_ended_tab_ended() {
     );
     let ran = || every_run(&world).into_values().sum::<usize>();
     assert_eq!(ran(), 2, "{:?}; {}", every_run(&world), r.tail());
+    let seen = ends_seen(&world, r.pid());
     r.type_keys(b"\x01R");
-    eventually("^a R starts the tab in view", || ran() > 2, || r.tail());
+    eventually(
+        "^a R starts the tab in view, which ends",
+        || ran() > 2 && ends_seen(&world, r.pid()) > seen,
+        || format!("{:?}\n{}", noted_by(&world, r.pid()), r.tail()),
+    );
     came_back(&world, r.pid(), 2);
     assert_eq!(ran(), 3, "{:?}; {}", every_run(&world), r.tail());
 }

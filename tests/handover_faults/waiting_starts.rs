@@ -375,5 +375,12 @@ fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() 
     marked_as_running(&world, world.starts()[1].0, &k);
     std::thread::sleep(Duration::from_secs(4));
     shown(&world, &name, "restored but for the project away");
+    let id = saved["projects"][0]["tabs"][0]["pane_id"].as_str().unwrap();
+    let left = std::fs::read_to_string(&file).unwrap();
+    assert!(!id.is_empty() && !left.contains(id), "still there: {left}");
+    assert!(
+        left.contains("01a2b32c-0000-7000-8000-000000000002"),
+        "{left}"
+    );
     starts_no_more(&world, &name, (2, 1), &mut k);
 }
