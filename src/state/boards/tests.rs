@@ -1417,3 +1417,103 @@ fn a_thread_without_its_first_post_can_go_on() {
     board.go_on(1, NOW).1.unwrap();
     assert_eq!(answer(&mut board, "yes", 2), Ok(8));
 }
+
+/// Two spycs that post, answer, let threads go on and look, in any order, both
+/// show the file: no thread has more than six answers after its last `+`, and each
+/// shows as stopped what the file refuses. So it is on a disk with no lock.
+#[test]
+fn two_spycs_agree_on_which_threads_have_stopped() {
+    struct Spyc {
+        file: File,
+        posts: Posts,
+        whose: Whose,
+    }
+    impl Spyc {
+        fn hears(&mut self, read: Read) {
+            match read {
+                Read::Same => {}
+                Read::More(said) => self.posts.add(&self.whose, said),
+                Read::Whole(said) => self.posts.replace(&self.whose, said),
+            }
+        }
+        fn posts(&mut self, n: u64, answers: Option<u64>) {
+            let mut post = Post {
+                answers,
+                ..a_post(&n.to_string())
+            };
+            let (others, written) = self.file.post(&mut post);
+            self.hears(others);
+            if let Ok(trimmed) = written {
+                self.posts.add(&self.whose, vec![Said::Post(post)]);
+                self.hears(trimmed);
+            }
+        }
+        fn goes_on(&mut self, root: u64) -> bool {
+            let (others, went) = self.file.go_on(root, NOW);
+            self.hears(others);
+            if went.is_ok() {
+                self.posts
+                    .add(&self.whose, vec![Said::GoOn { number: root }]);
+            }
+            went.is_ok()
+        }
+    }
+    let round = |seed: u64| {
+        let mut dice = seed;
+        let mut below = |most: u64| {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (dice >> 33) % most
+        };
+        let place = Place::new();
+        let spyc = || Spyc {
+            file: place.board(),
+            posts: Posts::default(),
+            whose: Whose::Home(place.home.clone()),
+        };
+        let mut both = [spyc(), spyc()];
+        both[0].posts(1_000, None);
+        both[1].posts(1_001, None);
+        let mut went = 0;
+        for n in 0..60 {
+            let own = &mut both[usize::from(below(2) == 0)];
+            match below(8) {
+                0 => {
+                    let read = own.file.look().unwrap();
+                    own.hears(read);
+                }
+                1 | 2 => went += usize::from(own.goes_on(1 + below(2))),
+                _ => own.posts(n, Some(1 + below(2))),
+            }
+            let text = place.text();
+            let (_, rest) = text.split_once('\n').unwrap();
+            for own in &mut both {
+                let read = own.file.look().unwrap();
+                own.hears(read);
+                for thread in own.posts.threads(&own.whose) {
+                    let stands = super::lines::stands(rest, thread.root);
+                    let stopped = stands == super::lines::Stands::Stopped;
+                    assert_eq!(thread.stopped, stopped, "seed {seed}: {n}:\n{text}");
+                }
+                if below(3) == 0 {
+                    break;
+                }
+            }
+            let mut answers = std::collections::HashMap::<u64, usize>::new();
+            for line in rest
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            {
+                if let Some(root) = line["go_on"].as_u64() {
+                    answers.insert(root, 0);
+                } else if let Some(root) = line["answers"].as_u64() {
+                    *answers.entry(root).or_default() += 1;
+                }
+            }
+            assert!(answers.values().all(|n| *n <= 6), "seed {seed}:\n{text}");
+        }
+        went
+    };
+    let locked: usize = (1..20).map(round).sum();
+    let unlocked: usize = disk::with(Fault::NoLock, || (20..40).map(round).sum());
+    assert!(locked > 10 && unlocked > 10, "premise: {locked} {unlocked}");
+}
