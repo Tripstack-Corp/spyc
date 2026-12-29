@@ -7,7 +7,41 @@
 //! `imara-diff` with no `git` subprocess.
 
 use crate::git::model::{CommitMeta, DiffKind, DiffLine, FileDiff, Hunk, LineOrigin};
+use anyhow::Context;
 use std::path::Path;
+
+/// The two sides of the file being compared, and why one of them couldn't be
+/// set.
+pub struct Sides {
+    cache: gix::diff::blob::Platform,
+    unset: Option<String>,
+}
+
+impl From<gix::diff::blob::Platform> for Sides {
+    fn from(cache: gix::diff::blob::Platform) -> Self {
+        Self { cache, unset: None }
+    }
+}
+
+impl Sides {
+    /// Set both sides to those of `change`.
+    pub fn set_change(
+        &mut self,
+        repo: &gix::Repository,
+        change: &gix::object::tree::diff::ChangeDetached,
+    ) {
+        let set = (self.cache).set_resource_by_change(change.to_ref(), &repo.objects);
+        let set = set.map(|_| ()).map_err(gix::Exn::into_error);
+        self.note(set);
+    }
+
+    /// Keep why a side couldn't be set, the first where neither could.
+    fn note(&mut self, set: gix::error::Result<()>) {
+        if let Err(e) = set {
+            (self.unset).get_or_insert_with(|| crate::git::error_chain(&e));
+        }
+    }
+}
 
 /// The number of unchanged lines kept on each side of a changed region, the
 /// same default `git diff` uses (`-U3`). Adjacent changed regions closer than
@@ -22,22 +56,22 @@ pub const MAX_DIFF_LINES: usize = 50_000;
 
 /// Build the [`CommitMeta`] for a commit: full/short id, author name+email, a
 /// human author date, and the subject / body split of the message.
-pub fn commit_meta(commit: &gix::Commit<'_>) -> Option<CommitMeta> {
+pub fn commit_meta(commit: &gix::Commit<'_>) -> anyhow::Result<CommitMeta> {
     use gix::bstr::ByteSlice;
 
     let id = commit.id().to_hex().to_string();
     let short_id = commit.id().to_hex_with_len(7).to_string();
-    let author = commit.author().ok()?;
+    let author = (commit.author()).with_context(|| format!("reading the author of {id}"))?;
     let name = author.name.to_str_lossy().into_owned();
     let email = author.email.to_str_lossy().into_owned();
     let time = author.time().ok().map_or_default(format_git_time);
-    let message = commit.message().ok()?;
+    let message = (commit.message()).with_context(|| format!("reading the message of {id}"))?;
     let subject = message.summary().to_str_lossy().trim_end().to_owned();
     let body = message
         .body()
         .map_or_default(|b| b.to_str_lossy().trim().to_owned());
 
-    Some(CommitMeta {
+    Ok(CommitMeta {
         id,
         short_id,
         author: name,
@@ -64,12 +98,11 @@ pub fn format_git_time(time: gix::date::Time) -> String {
 }
 
 /// Set one side (`OldOrSource` if `is_new` is false, else `NewOrDestination`)
-/// of the resource cache from a blob id + entry kind + relative path. Errors
-/// are swallowed — a failed `set_resource` leaves that side unset, which makes
-/// the later [`diff_kind_from_cache`] `prepare_diff()` fail; that surfaces as a
-/// [`DiffKind::Error`] rather than a crash *or* a misleading empty diff.
+/// of the resource cache from a blob id + entry kind + relative path. Where
+/// that fails, the later [`diff_kind_from_cache`] gives why as a
+/// [`DiffKind::Error`], so the other files are still shown.
 pub fn set_blob(
-    rc: &mut gix::diff::blob::Platform,
+    rc: &mut Sides,
     repo: &gix::Repository,
     id: gix::ObjectId,
     kind: gix::object::tree::EntryKind,
@@ -81,23 +114,29 @@ pub fn set_blob(
     } else {
         gix::diff::blob::ResourceKind::OldOrSource
     };
-    let _ = rc.set_resource(Some(id), kind, rela_path, resource_kind, &repo.objects);
+    let set = (rc.cache).set_resource(Some(id), kind, rela_path, resource_kind, &repo.objects);
+    rc.note(set.map_err(gix::Exn::into_error));
 }
 
 /// Read the [`DiffKind`] (binary marker, text hunks, or an error) from a
 /// resource cache whose old + new resources have already been set. Detects
 /// binary via gix's own classification and otherwise builds context-bearing
-/// hunks from the `imara-diff` token ranges. A failed `prepare_diff()` (e.g. a
-/// resource that couldn't be loaded — see [`set_blob`]) becomes
-/// [`DiffKind::Error`] rather than an empty text diff, so a diff that *failed*
-/// is never silently shown as an unchanged file.
-pub fn diff_kind_from_cache(rc: &mut gix::diff::blob::Platform) -> DiffKind {
+/// hunks from the `imara-diff` token ranges. A side that couldn't be set (see
+/// [`set_blob`]) or a failed `prepare_diff()` becomes [`DiffKind::Error`]
+/// rather than an empty text diff, so a diff that *failed* is never silently
+/// shown as an unchanged file.
+pub fn diff_kind_from_cache(rc: &mut Sides) -> DiffKind {
     use gix::diff::blob::platform::prepare_diff::Operation;
 
-    rc.options.skip_internal_diff_if_external_is_configured = false;
-    let prep = match rc.prepare_diff() {
+    if let Some(why) = rc.unset.take() {
+        return DiffKind::Error(why);
+    }
+    rc.cache
+        .options
+        .skip_internal_diff_if_external_is_configured = false;
+    let prep = match rc.cache.prepare_diff() {
         Ok(prep) => prep,
-        Err(e) => return DiffKind::Error(e.to_string()),
+        Err(e) => return DiffKind::Error(crate::git::error_chain(&e.into_error())),
     };
     match prep.operation {
         // A binary side, or an external-diff driver we don't run, yields no
@@ -318,14 +357,16 @@ pub fn beyond_a_link(workdir: &Path, path: &str) -> bool {
 }
 
 /// Look up a blob's `(ObjectId, EntryKind)` at a repo-relative path in a tree,
-/// or `None` if the path is absent or not a blob.
+/// or `None` if the path is absent, as each is where there is no tree.
 pub fn tree_blob_at(
-    tree: &gix::Tree<'_>,
+    tree: Option<&gix::Tree<'_>>,
     path: &str,
-) -> Option<(gix::ObjectId, gix::object::tree::EntryKind)> {
-    let entry = tree.lookup_entry_by_path(Path::new(path)).ok()??;
-    let kind = entry.mode().kind();
-    Some((entry.object_id(), kind))
+) -> anyhow::Result<Option<(gix::ObjectId, gix::object::tree::EntryKind)>> {
+    let Some(tree) = tree else { return Ok(None) };
+    let entry = tree
+        .lookup_entry_by_path(Path::new(path))
+        .with_context(|| format!("looking for {path} in the tree {}", tree.id))?;
+    Ok(entry.map(|entry| (entry.object_id(), entry.mode().kind())))
 }
 
 /// Whether a repo-relative `path` is selected by the (possibly empty) filter
