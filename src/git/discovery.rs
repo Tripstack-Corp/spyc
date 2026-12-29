@@ -51,9 +51,11 @@ pub fn top_of(dir: &Path) -> Result<Option<PathBuf>, String> {
 /// Whether the index or `HEAD` of the repository at `top` has a file at `path`
 /// (by `top`, forward-slash) or under it. One that can't be read may.
 pub fn is_tracked(top: &Path, path: &str) -> bool {
-    let Ok(repo) = gix::open(top) else {
-        return true;
-    };
+    gix::open(top).map_or(true, |repo| tracks(&repo, path))
+}
+
+/// [`is_tracked`], of an open repository.
+pub fn tracks(repo: &gix::Repository, path: &str) -> bool {
     let in_index = repo
         .index_or_load_from_head_or_empty()
         .map_or(true, |index| {
