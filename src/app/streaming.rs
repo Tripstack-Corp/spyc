@@ -61,6 +61,7 @@ pub(super) fn finish_with_its_start(view: &mut PagerView) {
         view.lines.push_back(eof_marker_line(&format!(
             "capture exceeded {limit} — tail omitted"
         )));
+        view.eof_in_content = true;
         view.scroll_to_bottom_auto();
     }
 }
