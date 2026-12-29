@@ -35,6 +35,7 @@
 mod boot;
 pub mod exact;
 mod left_running;
+mod looks;
 pub mod table;
 #[cfg(not(all(test, target_os = "linux")))]
 use crate::running::signalable;
@@ -749,71 +750,6 @@ const fn parent_of(_pid: u32) -> Option<u32> {
     None
 }
 
-/// The processes a look lists for a program that led its own session and
-/// group.
-#[derive(Default)]
-struct Listed {
-    /// Those in either.
-    members: Vec<u32>,
-    /// Those that had gone, or didn't read, once their session was asked for:
-    /// one may have been a member, and have forked first (#2659).
-    unread: Vec<u32>,
-}
-
-/// List the processes in the group and the session `leader` led. A session read
-/// as 0 (a kernel thread's, or one outside this pid namespace) is none that it
-/// names.
-#[cfg(target_os = "macos")]
-fn listed_under(leader: u32) -> Listed {
-    use libproc::processes::{ProcFilter, pids_by_type};
-    let mut listed = Listed {
-        members: group_pids(leader),
-        unread: Vec::new(),
-    };
-    let Ok(sid) = i32::try_from(leader) else {
-        return listed;
-    };
-    for pid in pids_by_type(ProcFilter::All).unwrap_or_default() {
-        let session = i32::try_from(pid)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-            .and_then(spyc_jar::process::session_of);
-        match session {
-            Some(s) if s != 0 && s == sid => listed.members.push(pid),
-            Some(_) => {}
-            None => listed.unread.push(pid),
-        }
-    }
-    listed
-}
-
-#[cfg(target_os = "linux")]
-fn listed_under(leader: u32) -> Listed {
-    let mut listed = Listed::default();
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return listed;
-    };
-    let pids = dir
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
-    for pid in pids {
-        // The session is the field after the group ([`stat_group`]).
-        match (stat_field(pid, 2), stat_field(pid, 3)) {
-            (group, session) if group == Some(leader) || session == Some(leader) => {
-                listed.members.push(pid);
-            }
-            (Some(_), Some(_)) => {}
-            _ => listed.unread.push(pid),
-        }
-    }
-    listed
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn listed_under(_leader: u32) -> Listed {
-    Listed::default()
-}
-
 /// What runs under a program's session and group ids, as
 /// [`left_of_exactly`] finds it: every process counted, and whether they
 /// are tied to the program's own group by start time, which alone lets them
@@ -884,7 +820,7 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     } else {
         boot_time()
     };
-    let mut left = running_under(pid, |p| left_by_exactly(boot, started, exact, read_of(p)));
+    let mut left = looks::running_under(pid, |p| left_by_exactly(boot, started, exact, read_of(p)));
     // Alive and this user's, its start unread just now: the program, as far
     // as can be told, and never a reason to start beside it.
     if judged == Some(Saved::Unconfirmed) {
@@ -895,49 +831,6 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     Left {
         pids: left,
         tied: judged == Some(Saved::Ours),
-    }
-}
-
-/// The processes in the session and the group `leader` led that `counts`, each
-/// read once listed.
-///
-/// SPYC-TRAP(nothing-left-takes-two-looks): one that forks as it is looked at,
-/// and exits before it is read, leaves a child in no list made before the
-/// fork. So a look that finds nothing is followed by another, until one lists
-/// no process that the look before it hadn't: each of those had ended by then,
-/// and one that has ended forks no more. No wait and no count of looks says
-/// that nothing runs: past [`LOOKS`] of them the leader is counted, as what
-/// may run on under its ids.
-fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Vec<u32> {
-    let mut before: Option<Vec<u32>> = None;
-    for _ in 0..LOOKS {
-        let Listed { members, unread } = listed_under(leader);
-        #[cfg(test)]
-        as_listed();
-        let left: Vec<u32> = (members.iter().copied())
-            .filter(|p| *p != std::process::id())
-            .filter(|p| counts(*p))
-            .collect();
-        let listed = [members, unread].concat();
-        let known = |before: Vec<u32>| listed.iter().all(|p| before.contains(p));
-        if !left.is_empty() || before.is_some_and(known) {
-            return left;
-        }
-        before = Some(listed);
-    }
-    vec![leader]
-}
-
-/// How many looks in a row may each list a process the one before hadn't,
-/// before [`running_under`] gives up on finding that nothing runs.
-const LOOKS: usize = 64;
-
-/// The next step of [`AS_LISTED`], if a test left one.
-#[cfg(test)]
-fn as_listed() {
-    let step = AS_LISTED.with_borrow_mut(std::collections::VecDeque::pop_front);
-    if let Some(step) = step {
-        step();
     }
 }
 
