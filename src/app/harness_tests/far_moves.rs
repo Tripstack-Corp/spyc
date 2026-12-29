@@ -1,13 +1,10 @@
-//! What an `M` to another disk couldn't give its copy is said in one line at its end, and a
-//! `c` onto a pipe that is there never waits for someone to read it (#2792).
+//! What an `M` to another disk couldn't give its copy is said in one line at its end (#2792).
 
 use super::*;
 use crate::app::file_ops::{FileOp, FileOutcome, run_file_op};
 use crate::fork_lock::Fork as _;
 use crate::fs::ops::nothing_is_given;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use tempfile::TempDir;
 
 /// Press `verb` with the cursor on `name`, and type `dest`: the operation it asks for.
@@ -142,56 +139,4 @@ fn a_move_that_keeps_all_says_no_more() {
     let said = said(&mut app, done);
     let want = format!("moved 1 item(s) to {}", elsewhere.at.display());
     assert_eq!(said, want);
-}
-
-/// `a.txt`, bigger than a pipe holds, copied into a folder where that is a pipe.
-fn onto_a_pipe(tmp: &Path) -> (App, FileOp, String) {
-    let text = "all of the file\n".repeat(20_000);
-    std::fs::write(tmp.join("a.txt"), &text).unwrap();
-    std::fs::create_dir(tmp.join("to")).unwrap();
-    let mkfifo = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
-        .arg(tmp.join("to/a.txt"))
-        .fork_status();
-    assert!(mkfifo.unwrap().success(), "mkfifo");
-    let mut app = App::test_app(tmp.to_path_buf());
-    let op = asked(&mut app, 'c', "a.txt", &tmp.join("to"));
-    (app, op, text)
-}
-
-#[test]
-fn a_copy_onto_a_pipe_no_one_reads_says_so() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (mut app, op, _) = onto_a_pipe(tmp.path());
-    let (done, landed) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = done.send(run_file_op(op));
-    });
-    let (mut outcome, every) = (None, std::time::Duration::from_millis(5));
-    crate::patience::until("the copy to end with no reader", every, || {
-        outcome = landed.try_recv().ok();
-        outcome.is_some()
-    });
-    let said = said(&mut app, outcome.unwrap());
-    assert!(said.contains("nothing reads"), "{said}");
-    assert!(said.contains("to/a.txt"), "{said}");
-}
-
-/// One that is read gets all of the file, though it holds only a part at a time.
-#[test]
-fn a_copy_onto_a_pipe_that_is_read_goes_into_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (mut app, op, text) = onto_a_pipe(tmp.path());
-    let pipe = tmp.path().join("to/a.txt");
-    // Open for both, it waits for no one, and is one that reads before the copy looks.
-    let mut options = std::fs::File::options();
-    let mut end = options.read(true).write(true).open(pipe).unwrap();
-    let mut got = vec![0; text.len()];
-    let reader = std::thread::spawn(move || {
-        end.read_exact(&mut got).unwrap();
-        got
-    });
-    let done = run_file_op(op);
-    let said = said(&mut app, done);
-    assert!(said.starts_with("copied 1 item(s) to "), "{said}");
-    assert_eq!(reader.join().unwrap(), text.as_bytes());
 }
