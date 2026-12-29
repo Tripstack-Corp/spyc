@@ -261,8 +261,11 @@ impl App {
             _ => None,
         };
         let origin = self.state.active;
-        let wake = self.loop_waker(Wake::Graveyard);
-        let results = self.runtime.graveyard.results.sender_awaited(wake);
+        let results = self
+            .runtime
+            .graveyard
+            .results
+            .sender_awaited(self.loop_waker(Wake::Graveyard));
         let what = match &op {
             GraveyardOp::Archive { paths } => {
                 Some(format!("the removal of {}", items(paths.len())))

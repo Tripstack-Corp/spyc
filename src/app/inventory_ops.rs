@@ -235,8 +235,10 @@ impl App {
     /// `apply_inventory_outcomes` takes what it lands.
     pub(crate) fn spawn_inventory_op(&self, op: InventoryOp) {
         let origin = self.state.active;
-        let wake = self.loop_waker(Wake::Inventory);
-        let results = self.runtime.inventory_results.sender_awaited(wake);
+        let results = self
+            .runtime
+            .inventory_results
+            .sender_awaited(self.loop_waker(Wake::Inventory));
         let cooking = self.start_file_work(self.named_inventory_op(&op));
         let what = match &op {
             InventoryOp::Yank { .. } => "yank",
