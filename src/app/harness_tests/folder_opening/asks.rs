@@ -1041,6 +1041,11 @@ fn a_y_for_the_pane_the_user_went_to_is_no_answer() {
     });
 }
 
+/// What the screen says, wherever its rows wrapped.
+fn in_one_line(screen: &str) -> String {
+    screen.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A paste is no answer, and what it held isn't drawn as one: the question says that it was
 /// dropped, which doesn't hide the word that a `y` after it was left out.
 #[test]
@@ -1056,9 +1061,9 @@ fn a_paste_leaves_the_question_up_and_is_said_to_be_dropped() {
         let left_out = drawn(&mut on.app);
         assert!(
             question(on).is_some()
-                && pasted.contains("dropped: one key answers this")
+                && in_one_line(&pasted).contains("dropped: one key answers this")
                 && !pasted.contains("yolk")
-                && left_out.contains("pause,"),
+                && in_one_line(&left_out).contains("pause,"),
             "pasted:\n{pasted}\nthen a `y` too soon:\n{left_out}"
         );
     });
