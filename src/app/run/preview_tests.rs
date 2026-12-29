@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
-use ratatui::{Terminal, TerminalOptions, Viewport};
 use ratatui_image::picker::{Picker, ProtocolType};
 
 use super::{App, ForegroundExec, RunCtx};
@@ -75,6 +75,47 @@ fn codex_screen(rows: u16, prompt: &[&str]) -> String {
     format!("\x1b[2J\x1b[H{}", lines.join("\r\n"))
 }
 
+/// Set in the copy of this test binary that has a terminal of its own.
+const CHILD: &str = "SPYC_TEST_PREVIEW_TERMINAL";
+
+/// Run `test` in a copy of this binary on a terminal of its own, or, in that
+/// copy, say `false`: a repaint asks the terminal for its size, and a test
+/// binary may have none.
+fn ran_on_its_own_terminal(test: &str) -> bool {
+    use std::io::Read as _;
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let pair = crate::fork_lock::openpty_unforked(portable_pty::PtySize::default()).unwrap();
+    let mut command = crate::fork_lock::pty_command(std::env::current_exe().unwrap());
+    let path = format!("app::run::preview_tests::{test}");
+    command.args(["--exact", &path, "--nocapture", "--test-threads=1"]);
+    command.env(CHILD, "1");
+    command.cwd(env!("CARGO_MANIFEST_DIR"));
+    let mut copy = crate::fork_lock::spawn_on(&*pair.slave, command).unwrap();
+    drop(pair.slave);
+    let mut said = Vec::new();
+    // On Linux a terminal whose last program has ended is read as an error.
+    let _ = (pair.master.try_clone_reader().unwrap()).read_to_end(&mut said);
+    let ended = copy.wait().unwrap();
+    let said = String::from_utf8_lossy(&said).replace('\r', "");
+    assert!(ended.success() && said.contains("1 passed"), "{said}");
+    println!("{said}");
+    true
+}
+
+/// Give this copy's terminal its size.
+fn size_terminal((cols, rows): (u16, u16)) {
+    let size = rustix::termios::Winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let tty = std::fs::File::open("/dev/tty").expect("a terminal of its own");
+    rustix::termios::tcsetwinsize(&tty, size).unwrap();
+}
+
 /// Run `body` over an app in a state root of its own, its mouse on.
 fn with_spyc(protocol: ProtocolType, size: (u16, u16), body: impl FnOnce(&mut Spyc)) {
     let _lock = crate::mouse_test_lock();
@@ -89,19 +130,14 @@ fn with_spyc(protocol: ProtocolType, size: (u16, u16), body: impl FnOnce(&mut Sp
 
 impl Spyc {
     fn new(cwd: &Path, protocol: ProtocolType, size: (u16, u16)) -> Self {
+        size_terminal(size);
         let mut app = App::test_app(cwd.to_path_buf());
         app.view.term_size = size;
         app.state.active_project_mut().pane.pane_height_pct = 60;
         let mut picker = Picker::halfblocks();
         picker.set_protocol_type(protocol);
         app.runtime.picker = Some(picker);
-        let terminal = Terminal::with_options(
-            CrosstermBackend::new(TermOut::default()),
-            TerminalOptions {
-                viewport: Viewport::Fixed(Rect::new(0, 0, size.0, size.1)),
-            },
-        )
-        .unwrap();
+        let terminal = Terminal::new(CrosstermBackend::new(TermOut::default())).unwrap();
         let foreground = ForegroundExec {
             park: std::sync::Arc::default(),
             acked: std::sync::Arc::default(),
@@ -136,6 +172,12 @@ impl Spyc {
             None => project.pane_tabs = Some(PaneTabs::new(entry)),
         }
         self.until_pane_shows("ready");
+    }
+
+    /// Codex is the agent, its screen drawn before anything is pasted.
+    fn becomes_codex(&mut self) {
+        self.tabs().active_info_mut().command = "codex".into();
+        self.says(&[""]);
     }
 
     fn tabs(&mut self) -> &mut PaneTabs {
@@ -280,7 +322,7 @@ impl Spyc {
     fn draw(&mut self) -> String {
         let clear = self.app.step_pager_repaint().1;
         let handed = handed_over(|| {
-            let now = std::time::Instant::now();
+            let now = self.ctx.last_refresh;
             self.app
                 .render_frame(
                     &mut self.terminal,
@@ -300,6 +342,7 @@ impl Spyc {
     /// The terminal at another size, as its resize event leaves it.
     fn resize(&mut self, size: (u16, u16)) {
         self.size = size;
+        size_terminal(size);
         self.app.view.term_size = size;
         let area = Rect::new(0, 0, size.0, size.1);
         self.terminal.resize(area).unwrap();
@@ -372,6 +415,9 @@ const WIDE: (u16, u16) = (120, 40);
 
 #[test]
 fn a_pasted_image_shows_above_the_prompt_in_the_panes_corner() {
+    if ran_on_its_own_terminal("a_pasted_image_shows_above_the_prompt_in_the_panes_corner") {
+        return;
+    }
     for size in [(80, 24), WIDE, (200, 50)] {
         with_spyc(ProtocolType::Kitty, size, |spyc| {
             spyc.paste(png(800, 400));
@@ -386,21 +432,26 @@ fn a_pasted_image_shows_above_the_prompt_in_the_panes_corner() {
             assert_eq!(shown.bottom(), pane.bottom() - 5, "{seen}");
             assert!((16..=40).contains(&shown.width), "{shown:?}");
             assert!((5..=12).contains(&shown.height), "{shown:?}");
-            // Two to one in pixels is four to one in cells of 10 by 20.
-            let cells = spyc.count(KITTY_CELL);
-            assert!(cells > 0, "{seen}");
-            let wide = usize::from(shown.width) - 2;
-            assert!(cells.is_multiple_of(wide), "{cells} of {shown:?}");
-            assert!(
-                (wide / 4..=wide / 4 + 1).contains(&(cells / wide)),
-                "{cells}"
-            );
+            let of_image = |row: &Vec<char>| row.iter().filter(|&&c| c == KITTY_CELL).count();
+            let rows: Vec<usize> = (spyc.rows().iter().map(of_image))
+                .filter(|&n| n > 0)
+                .collect();
+            let wide = *rows.first().unwrap_or_else(|| panic!("no image:\n{seen}"));
+            assert!(rows.iter().all(|&n| n == wide), "{rows:?}");
+            // Two to one in pixels is four to one in cells of 10 by 20, and it
+            // fills the box one way.
+            assert!((4 * rows.len()).abs_diff(wide) < 4, "{rows:?}");
+            let inside = (usize::from(shown.width) - 2, usize::from(shown.height) - 2);
+            assert!(wide == inside.0 || rows.len() == inside.1, "{rows:?}");
         });
     }
 }
 
 #[test]
 fn several_unsent_images_show_the_newest_and_how_many() {
+    if ran_on_its_own_terminal("several_unsent_images_show_the_newest_and_how_many") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         assert!(!spyc.screen().contains("of 1"), "{}", spyc.screen());
@@ -412,6 +463,9 @@ fn several_unsent_images_show_the_newest_and_how_many() {
 
 #[test]
 fn the_preview_goes_with_the_message_and_leaves_no_cell() {
+    if ran_on_its_own_terminal("the_preview_goes_with_the_message_and_leaves_no_cell") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.says(&["look [Image #1]"]);
         let before = spyc.screen();
@@ -432,6 +486,9 @@ fn the_preview_goes_with_the_message_and_leaves_no_cell() {
 /// of them must be written.
 #[test]
 fn iterm2s_image_is_written_over_when_the_preview_goes() {
+    if ran_on_its_own_terminal("iterm2s_image_is_written_over_when_the_preview_goes") {
+        return;
+    }
     with_spyc(ProtocolType::Iterm2, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         let shown = spyc
@@ -453,6 +510,9 @@ fn iterm2s_image_is_written_over_when_the_preview_goes() {
 /// iTerm2 drops an image sent inside a synchronized update.
 #[test]
 fn only_the_frame_that_sends_iterm2_the_image_has_no_sync_wrap() {
+    if ran_on_its_own_terminal("only_the_frame_that_sends_iterm2_the_image_has_no_sync_wrap") {
+        return;
+    }
     with_spyc(ProtocolType::Iterm2, WIDE, |spyc| {
         let tab_id = spyc.tabs().active_info().id.clone();
         spyc.app.file_image_outcome(ImageOutcome::Captured {
@@ -473,6 +533,10 @@ fn only_the_frame_that_sends_iterm2_the_image_has_no_sync_wrap() {
 
 #[test]
 fn ten_keys_typed_send_no_image_again_and_an_idle_pane_draws_nothing() {
+    if ran_on_its_own_terminal("ten_keys_typed_send_no_image_again_and_an_idle_pane_draws_nothing")
+    {
+        return;
+    }
     for protocol in [
         ProtocolType::Kitty,
         ProtocolType::Iterm2,
@@ -514,9 +578,15 @@ fn ten_keys_typed_send_no_image_again_and_an_idle_pane_draws_nothing() {
 
 #[test]
 fn the_preview_is_its_tabs_own_and_gives_way_to_what_is_over_the_pane() {
+    if ran_on_its_own_terminal("the_preview_is_its_tabs_own_and_gives_way_to_what_is_over_the_pane")
+    {
+        return;
+    }
     for protocol in [ProtocolType::Kitty, ProtocolType::Halfblocks] {
         with_spyc(protocol, WIDE, |spyc| {
             let cwd = spyc.app.state.active_project().left.listing.dir.clone();
+            spyc.print("an old line\r\n".repeat(90).as_bytes());
+            spyc.says(&[""]);
             spyc.paste(png(800, 400));
             assert!(spyc.preview().is_some(), "{}", spyc.screen());
             spyc.open_tab(&cwd, "claude");
@@ -533,7 +603,9 @@ fn the_preview_is_its_tabs_own_and_gives_way_to_what_is_over_the_pane() {
             gone(spyc, "another tab in front");
             spyc.chord('1');
             back(spyc, "its tab in front again");
-            spyc.chord('v');
+            // What `^a v` does once its wait for late output is over.
+            spyc.app.mount_terminal_scrollback();
+            assert!(spyc.app.view.project().scroll_pager.is_some(), "premise");
             gone(spyc, "scrolled back");
             spyc.press(KeyCode::Esc, KeyModifiers::NONE);
             back(spyc, "the scrollback closed");
@@ -552,6 +624,9 @@ fn the_preview_is_its_tabs_own_and_gives_way_to_what_is_over_the_pane() {
 
 #[test]
 fn the_preview_follows_a_resize_and_leaves_a_pane_too_small() {
+    if ran_on_its_own_terminal("the_preview_follows_a_resize_and_leaves_a_pane_too_small") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         let was = spyc.preview().expect("a preview");
@@ -573,6 +648,9 @@ fn the_preview_follows_a_resize_and_leaves_a_pane_too_small() {
 /// it sends the preview's again.
 #[test]
 fn a_cleared_screen_gets_the_image_again() {
+    if ran_on_its_own_terminal("a_cleared_screen_gets_the_image_again") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         spyc.app.view.needs_full_repaint = true;
@@ -595,6 +673,9 @@ fn a_cleared_screen_gets_the_image_again() {
 /// With the capture off there is no image, and turned off later, none shown.
 #[test]
 fn the_setting_that_turns_the_capture_off_hides_the_preview() {
+    if ran_on_its_own_terminal("the_setting_that_turns_the_capture_off_hides_the_preview") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         assert!(spyc.preview().is_some(), "{}", spyc.screen());
@@ -611,6 +692,10 @@ fn the_setting_that_turns_the_capture_off_hides_the_preview() {
 /// reaches nothing under it. One beside it goes to the pane, as ever.
 #[test]
 fn a_click_on_the_preview_opens_the_image_and_one_beside_it_does_not() {
+    if ran_on_its_own_terminal("a_click_on_the_preview_opens_the_image_and_one_beside_it_does_not")
+    {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         spyc.paste(png(300, 600));
@@ -649,6 +734,9 @@ fn a_click_on_the_preview_opens_the_image_and_one_beside_it_does_not() {
 /// An `Enter` with a modifier key is a new line in the message, not its end.
 #[test]
 fn a_new_line_in_the_message_keeps_the_preview() {
+    if ran_on_its_own_terminal("a_new_line_in_the_message_keeps_the_preview") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         for modifier in [
@@ -670,6 +758,9 @@ fn a_new_line_in_the_message_keeps_the_preview() {
 /// when the image is taken out of it, and put back.
 #[test]
 fn an_image_taken_out_of_the_message_takes_its_preview_along() {
+    if ran_on_its_own_terminal("an_image_taken_out_of_the_message_takes_its_preview_along") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         spyc.says(&["look [Image #1]"]);
@@ -694,8 +785,11 @@ fn an_image_taken_out_of_the_message_takes_its_preview_along() {
 /// nothing of which it was. A message with none left has no image.
 #[test]
 fn codexs_images_are_out_of_the_message_once_it_names_none() {
+    if ran_on_its_own_terminal("codexs_images_are_out_of_the_message_once_it_names_none") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
-        spyc.tabs().active_info_mut().command = "codex".into();
+        spyc.becomes_codex();
         spyc.paste(png(800, 400));
         spyc.says(&["[Image #1]"]);
         spyc.paste(png(300, 600));
@@ -717,8 +811,11 @@ fn codexs_images_are_out_of_the_message_once_it_names_none() {
 /// Codex shows an empty line of a message as it does the one under it.
 #[test]
 fn an_empty_line_in_codexs_message_does_not_end_the_preview() {
+    if ran_on_its_own_terminal("an_empty_line_in_codexs_message_does_not_end_the_preview") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
-        spyc.tabs().active_info_mut().command = "codex".into();
+        spyc.becomes_codex();
         spyc.paste(png(800, 400));
         spyc.says(&["[Image #1]"]);
         spyc.says(&["a", "", "[Image #1]"]);
@@ -730,6 +827,9 @@ fn an_empty_line_in_codexs_message_does_not_end_the_preview() {
 /// next paste come meanwhile.
 #[test]
 fn two_quick_pastes_get_their_own_labels() {
+    if ran_on_its_own_terminal("two_quick_pastes_get_their_own_labels") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         let first = spyc.press_paste();
         spyc.says(&["[Image #1]"]);
@@ -748,6 +848,9 @@ fn two_quick_pastes_get_their_own_labels() {
 /// small pane still has a small preview.
 #[test]
 fn a_small_pane_with_no_prompt_to_find_has_a_small_preview() {
+    if ran_on_its_own_terminal("a_small_pane_with_no_prompt_to_find_has_a_small_preview") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, (80, 24), |spyc| {
         spyc.print(b"\x1b[2J\x1b[Hno prompt here");
         spyc.until_pane_shows("no prompt here");
@@ -762,6 +865,9 @@ fn a_small_pane_with_no_prompt_to_find_has_a_small_preview() {
 /// A restart puts a new tab in the old one's place, whose images go with it.
 #[test]
 fn a_restarted_tab_leaves_no_image_behind() {
+    if ran_on_its_own_terminal("a_restarted_tab_leaves_no_image_behind") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         let cwd = spyc.app.state.active_project().left.listing.dir.clone();
@@ -777,6 +883,9 @@ fn a_restarted_tab_leaves_no_image_behind() {
 /// part, a label never seen, or one of an image spyc has no copy of.
 #[test]
 fn a_label_that_may_only_be_out_of_sight_keeps_the_preview() {
+    if ran_on_its_own_terminal("a_label_that_may_only_be_out_of_sight_keeps_the_preview") {
+        return;
+    }
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         spyc.paste(png(800, 400));
         spyc.says(&["no label yet"]);

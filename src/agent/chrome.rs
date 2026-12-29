@@ -234,9 +234,9 @@ mod tests {
             let prompt = read(rows).expect("a whole one");
             image_labels(&prompt).into_iter().collect::<Vec<_>>()
         };
-        assert!(labels(&["❯\u{a0}"]).is_empty());
+        assert_eq!(labels(&["❯\u{a0}"]), [] as [u32; 0]);
         assert_eq!(labels(&["❯ see [Image #12] and [Image", "  #3]"]), [3, 12]);
-        assert!(labels(&["❯ [Image #x] [Image #"]).is_empty());
+        assert_eq!(labels(&["❯ [Image #x] [Image #"]), [] as [u32; 0]);
         assert_eq!(read(&["❯ one", "  two", "  three"]), None);
         assert_eq!(read(&["  the end of a long one"]), None);
         assert_eq!(whole_prompt(&lines(&["said", "so"]), 2), None);
