@@ -10,6 +10,8 @@ use crate::ui::pager::panel::Spot;
 use crossterm::event::{MouseButton, MouseEventKind};
 use std::path::Path;
 
+mod check;
+
 const LONG: &str = "deep/down/where/no/one/looks/for/a_file_that_has_a_long_name.txt";
 
 /// Lines of `name`, those in `changed` as version `v` has them.
