@@ -209,7 +209,7 @@ pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended w
      it wasn't run again. What it last showed and how it ended weren't kept.\n";
 const RESTARTED_SINCE: &str = "The machine has restarted since: it may not have finished.\n";
 pub(in crate::app) const RUNS_AGAIN: &str =
-    "\n^a R runs it again, and :start-held every tab left so.\n";
+    "\n^a R runs it again, and :start-held all such tabs of this project.\n";
 
 impl App {
     /// How `tab` comes back, `plan` its agent's, from what `from` says.

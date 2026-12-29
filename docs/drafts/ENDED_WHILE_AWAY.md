@@ -73,7 +73,7 @@ spyc: this tab's program ended while no spyc was here, so it wasn't
 run again. What it last showed and how it ended weren't kept.
 The machine has restarted since: it may not have finished.
 
-^a R runs it again, and :start-held every tab left so.
+^a R runs it again, and :start-held all such tabs of this project.
 ```
 
 **A shell or an agent** whose end nothing has starts again, the agent in its conversation: no work is repeated. Where the jar has the end, the tab shows it, as within the 60 s today.
