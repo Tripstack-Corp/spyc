@@ -207,11 +207,14 @@ fn dirs_with_a_stand_in(name: &str) -> Dirs {
     let no = r#"{"claude": false, "codex": false, "agy": false, "zot": false}"#;
     std::fs::write(state.join("wiring.json"), no).unwrap();
     let program = dirs.root.path().join(name);
-    let script = format!(
-        "#!/bin/sh\necho $$ >> {}\nexec cat\n",
-        dirs.pidfile.display()
-    );
-    write_program(&program, script).unwrap();
+    write_program(
+        &program,
+        format!(
+            "#!/bin/sh\necho $$ >> {}\nexec cat\n",
+            dirs.pidfile.display()
+        ),
+    )
+    .unwrap();
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
         format!("[pane]\ntabs = [\"{}\"]\n", program.display()),
