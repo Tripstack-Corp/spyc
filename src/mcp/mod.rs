@@ -165,7 +165,7 @@ fn control_params(token: &[u8]) -> serde_json::Value {
 pub fn ask_unwritten(
     pid: i32,
     token: &[u8],
-) -> anyhow::Result<Option<Vec<crate::mcp_cmd::UnwrittenArchive>>> {
+) -> anyhow::Result<Option<crate::mcp_cmd::WouldEnd>> {
     use anyhow::Context as _;
     let pid = u32::try_from(pid).context("a spyc's pid is positive")?;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
@@ -176,15 +176,7 @@ pub fn ask_unwritten(
         &params,
         UPGRADE_ANSWER_WAIT,
     )?;
-    if reply["error"]["code"] == -32601 {
-        return Ok(None);
-    }
-    if let Some(why) = reply["error"]["message"].as_str() {
-        anyhow::bail!("{why}");
-    }
-    let archives = &reply["result"]["archives"];
-    anyhow::ensure!(archives.is_array(), "its answer names no archives: {reply}");
-    Ok(Some(protocol::archives(archives)))
+    protocol::would_end(&reply)
 }
 
 /// Have the spyc of `pid` save its session and quit, ending its tabs, as

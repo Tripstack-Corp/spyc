@@ -28,7 +28,7 @@ use anyhow::Context;
 use spyc_jar::proto::Msg;
 
 use super::attach::{Running, ask, choose, ended, running_in};
-use crate::mcp_cmd::UnwrittenArchive;
+use crate::mcp_cmd::{UnwrittenArchive, WouldEnd};
 
 use super::place::{SocketState, socket_dirs, socket_state, this_users_sessions};
 
@@ -190,17 +190,17 @@ fn restarting(session: &Running) -> anyhow::Error {
 #[derive(Debug)]
 enum Unwritten {
     /// The archives that have some, which the shutdown drops.
-    Named(Vec<UnwrittenArchive>),
+    Named(WouldEnd),
     /// It predates the question, and drops any there are.
     CantSay,
     /// It didn't say, and why: told of none to drop, it keeps any there are.
     DidntSay(String),
 }
 
-impl From<anyhow::Result<Option<Vec<UnwrittenArchive>>>> for Unwritten {
-    fn from(answer: anyhow::Result<Option<Vec<UnwrittenArchive>>>) -> Self {
+impl From<anyhow::Result<Option<WouldEnd>>> for Unwritten {
+    fn from(answer: anyhow::Result<Option<WouldEnd>>) -> Self {
         match answer {
-            Ok(Some(archives)) => Self::Named(archives),
+            Ok(Some(ends)) => Self::Named(ends),
             Ok(None) => Self::CantSay,
             Err(e) => Self::DidntSay(format!("{e:#}")),
         }
@@ -210,7 +210,7 @@ impl From<anyhow::Result<Option<Vec<UnwrittenArchive>>>> for Unwritten {
 impl Unwritten {
     fn named(&self) -> &[UnwrittenArchive] {
         match self {
-            Self::Named(archives) => archives,
+            Self::Named(ends) => &ends.archives,
             Self::CantSay | Self::DidntSay(_) => &[],
         }
     }
@@ -576,12 +576,20 @@ mod tests {
         assert!(asked.spyc_gone(), "a later process at its pid was awaited");
     }
 
+    /// A spyc's word that nothing is unwritten or unfinished.
+    fn nothing() -> Unwritten {
+        Unwritten::Named(WouldEnd {
+            archives: Vec::new(),
+            unfinished: Some(Vec::new()),
+        })
+    }
+
     fn answer(text: &str) -> bool {
         let mut out = Vec::new();
         confirmed(
             &session(None),
             &[],
-            &Unwritten::Named(Vec::new()),
+            &nothing(),
             &mut std::io::Cursor::new(text),
             &mut out,
         )
@@ -600,7 +608,7 @@ mod tests {
     #[test]
     fn it_names_each_tab_and_a_terminal_still_attached() {
         let tabs = ["claude  in spyc".to_string(), "zsh".to_string()];
-        let nothing = Unwritten::Named(Vec::new());
+        let nothing = nothing();
         let said = what_ends(&session(Some(42)), &tabs, &nothing);
         assert_eq!(
             said,
@@ -622,10 +630,10 @@ mod tests {
             path: path.to_string(),
             state: String::new(),
         };
-        let named = Unwritten::from(Ok(Some(vec![
-            archive("/w/pkg.zip"),
-            archive("/w/\u{1b}[2Jlogs.tar"),
-        ])));
+        let named = Unwritten::from(Ok(Some(WouldEnd {
+            archives: vec![archive("/w/pkg.zip"), archive("/w/\u{1b}[2Jlogs.tar")],
+            unfinished: Some(Vec::new()),
+        })));
         let said = what_ends(&session(None), &[], &named);
         assert!(
             said.contains("It drops the unwritten changes to:\n  /w/pkg.zip\n"),

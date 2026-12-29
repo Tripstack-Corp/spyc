@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 
 use super::super::framing::{send_as_is, send_error, send_result};
 use super::tell;
-use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer, UnwrittenArchive};
+use crate::mcp_cmd::{
+    McpCommand, McpRequest, McpResponse, ReleaseAnswer, UnwrittenArchive, WouldEnd,
+};
 
 /// The request `spyc attach` sends a spyc older than the one installed, once
 /// the user says yes, to have it `:upgrade`: answered `{"upgrading": true}`
@@ -235,11 +237,32 @@ fn written_then(
 }
 
 /// The archives of the list `value`; none when it isn't one.
-pub(in crate::mcp) fn archives(value: &Value) -> Vec<UnwrittenArchive> {
+fn archives(value: &Value) -> Vec<UnwrittenArchive> {
     let list = value.as_array().map_or(&[][..], Vec::as_slice);
     list.iter()
         .filter_map(|v| serde::Deserialize::deserialize(v).ok())
         .collect()
+}
+
+/// What `reply`, the whole answer to [`UNWRITTEN_METHOD`], says; `None` from a
+/// spyc that predates the question. It must name the archives. A spyc that
+/// names no unfinished work, or in a shape this one can't read, doesn't say.
+pub(in crate::mcp) fn would_end(reply: &Value) -> anyhow::Result<Option<WouldEnd>> {
+    if reply["error"]["code"] == -32601 {
+        return Ok(None);
+    }
+    if let Some(why) = reply["error"]["message"].as_str() {
+        anyhow::bail!("{why}");
+    }
+    let result = &reply["result"];
+    anyhow::ensure!(
+        result["archives"].is_array(),
+        "its answer names no archives: {reply}"
+    );
+    Ok(Some(WouldEnd {
+        archives: archives(&result["archives"]),
+        unfinished: serde::Deserialize::deserialize(&result["unfinished"]).ok(),
+    }))
 }
 
 /// How long the socket thread waits for the loop to take up `spyc/release`:
