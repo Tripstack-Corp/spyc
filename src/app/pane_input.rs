@@ -128,17 +128,17 @@ impl App {
             return Vec::new();
         }
         // The last key of a chord that just focused the pane is spyc's.
-        if self
-            .view
-            .focus_chord_completed
-            .is_some_and(|(_, code)| code == key.code)
-        {
+        let chords = (self.view.focus_chord_completed).is_some_and(|(_, code)| code == key.code);
+        if chords {
             self.view.focus_chord_completed = None;
-            return Vec::new();
         }
-        // A key whose press spyc took: a pane chord's keys, a binding's.
-        if let Some(at) = self.view.keys_spyc_took.iter().position(|c| *c == key.code) {
+        // A key whose press spyc took: a pane chord's keys, a binding's. The chord's
+        // is noted here too, and this release is the only one it has.
+        let took = self.view.keys_spyc_took.iter().position(|c| *c == key.code);
+        if let Some(at) = took {
             self.view.keys_spyc_took.remove(at);
+        }
+        if chords || took.is_some() {
             return Vec::new();
         }
         let target = match route::route_input(self.route_snapshot(), route::InputKind::Key(key)) {
