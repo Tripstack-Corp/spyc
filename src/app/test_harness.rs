@@ -28,10 +28,7 @@ impl App {
         // receivers, so both `mcp.arriving` and `git_worker.results` are `None`
         // (`run()` is the only `.take()` site).
         let context_path = crate::context::context_path(&cwd);
-        let mut state = state::AppState::test_default(cwd);
-        // No jar of a test's has the user's own runtime directory for its
-        // place ([`Self::take_stand_in_jars`] gives it one of the test's).
-        state.active_project_mut().config.pane.jars = false;
+        let state = state::AppState::test_default(cwd);
         let active = state.active;
         let mut app = Self {
             state,
@@ -74,15 +71,7 @@ impl App {
     /// Start what this app starts from now on in stand-in jars in `jars`, as
     /// [`Self::test_app_in_jars`]'s does.
     pub(crate) fn take_stand_in_jars(&mut self, jars: &crate::pane::jar::test_dir::TestDir) {
-        self.jars_in_every_project();
         self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
-    }
-
-    /// Have every open project start its tabs in jars.
-    pub(crate) fn jars_in_every_project(&mut self) {
-        for project in &mut self.state.projects {
-            project.config.pane.jars = true;
-        }
     }
 
     /// A tab running `cmd` in `cwd` on a PTY of this app's own, as a spyc
@@ -103,7 +92,6 @@ impl App {
     pub(crate) fn capture_outside_a_jar(&mut self) {
         // With no place for a jar, the capture's own start starts nothing.
         let place = self.runtime.jar_place.take();
-        self.state.active_project_mut().config.pane.jars = true;
         self.start_capture("exec cat", "cat", "cat");
         self.runtime.jar_place = place;
         let capture = self.runtime.pending_capture.as_mut().expect("a capture");
@@ -129,8 +117,7 @@ impl App {
         self.land_opened(opened)
     }
 
-    /// [`Self::open_pane_tab_in`], its pane landed: one in a jar starts off the
-    /// loop, and one outside a jar is there at once.
+    /// [`Self::open_pane_tab_in`], its pane landed.
     pub(crate) fn open_landed_tab_in(&mut self, cmd: &str, cwd: &std::path::Path) -> bool {
         let opened = self.open_pane_tab_in(cmd, cwd);
         self.land_opened(opened)
@@ -138,12 +125,12 @@ impl App {
 
     /// Whether the tab opened, landed: one whose start its jar refused didn't.
     fn land_opened(&mut self, opened: bool) -> bool {
-        if opened && self.state.active_project().config.pane.jars {
-            self.land_started_pane();
-            let tabs = self.runtime.project().pane_tabs.as_ref();
-            return tabs.is_some_and(|tabs| tabs.active().host.jarred());
+        if !opened {
+            return false;
         }
-        opened
+        self.land_started_pane();
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        tabs.is_some_and(|tabs| tabs.active().host.jarred())
     }
 
     /// Land a tab's pane as the loop's drain does, once its start is done.
@@ -171,12 +158,10 @@ impl App {
         }
     }
 
-    /// [`Self::start_capture`], its host landed when it is in a jar.
+    /// [`Self::start_capture`], its host landed.
     pub(crate) fn start_landed_capture(&mut self, expanded: &str, title: &str, display: &str) {
         self.start_capture(expanded, title, display);
-        if self.state.active_project().config.pane.jars {
-            self.land_started_capture();
-        }
+        self.land_started_capture();
     }
 
     /// Land a `!` capture's host as the loop's drain does, once its start is
@@ -461,11 +446,9 @@ impl App {
     /// [`Self::ready_test_project`], with its context file where production
     /// keeps one (`process_context_path`). The active project stays active.
     pub(crate) fn add_test_project(&mut self, home: &std::path::Path) -> state::ProjectId {
-        let mut project = state::AppState::test_default(home.to_path_buf())
+        let project = state::AppState::test_default(home.to_path_buf())
             .projects
             .remove(0);
-        // Its tabs in jars where the active project's are.
-        project.config.pane.jars = self.state.active_project().config.pane.jars;
         let id = project.id;
         self.state.projects.push(project);
         self.runtime

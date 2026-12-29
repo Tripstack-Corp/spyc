@@ -768,8 +768,6 @@ impl Runtime {
     /// `pane` is a tab's, whose earlier ids are `ids` (#2541): a stand-in too,
     /// even one that refused the start. What changed is saved without delay.
     pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
-        #[cfg(test)]
-        super::harness_tests::jarless_guard::check_tab(pane);
         pane.host.forget.replacing(ids);
         self.autosave.start_landed = true;
     }

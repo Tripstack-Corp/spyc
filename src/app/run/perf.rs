@@ -11,7 +11,11 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::find_picker::FindPicker;
+use crate::app::pane_tabs::TabSlot;
+use crate::app::state::Focus;
 use crate::app::{App, Effect, PaneInput, PaneTarget, RunCtx};
+use crate::pane::Pane;
+use crate::pane::tabs::{TabEntry, TabInfo};
 use crate::perf::{COLS, ROWS, Scenario, scenario, test_terminal};
 
 impl App {
@@ -35,7 +39,7 @@ impl App {
         ]
     }
 
-    /// An `App` on `dir`, its screen [`COLS`] by [`ROWS`], its tabs in no jar.
+    /// An `App` on `dir`, its screen [`COLS`] by [`ROWS`], with no tab.
     fn perf_app(dir: &Path) -> Self {
         std::env::set_current_dir(dir).expect("the scenario's directory exists");
         let mut app = Self::new(
@@ -44,15 +48,33 @@ impl App {
             crate::config::ColorMode::TrueColor,
             &crate::ui::color_depth::Hints::default(),
         );
-        app.state.active_project_mut().config.pane.jars = false;
         app.view.term_size = (COLS, ROWS);
         app
     }
 
+    /// [`Self::perf_app`] with `tabs` tabs of `cmd`, each on a PTY of its own:
+    /// the example has no `spyc-jar` to run them in.
     fn perf_tabs(dir: &Path, tabs: usize, cmd: &str) -> Self {
         let mut app = Self::perf_app(dir);
         for _ in 0..tabs {
-            assert!(app.open_pane_tab_in(cmd, dir), "the tab opens");
+            let wake = app.make_pane_wake();
+            let launch = crate::pane::Launch {
+                command: cmd,
+                rows: ROWS / 2,
+                cols: COLS,
+                cwd: dir,
+                context_path: &app.view.project().context_path,
+                extra_env: &[],
+                project_env: &[],
+                shell: None,
+                ssh_agent: None,
+                jar: None,
+                earlier: crate::pane::earlier::Earlier::None,
+                forget: crate::pane::earlier::Forget::default(),
+            };
+            let pane = Pane::launch(launch, wake).expect("the tab opens");
+            app.state.active_project_mut().focus = Focus::Pane;
+            app.put_in_slot(TabEntry::new(pane, TabInfo::new(cmd, dir)), TabSlot::Append);
         }
         app
     }

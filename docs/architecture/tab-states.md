@@ -10,7 +10,7 @@ reasons are on [Jarred tabs](jarred-tabs.md), [Sessions](sessions.md) and
 
 Find the state in the first table and its number in the next two. All three
 are about a tab in a jar on this machine.
-[The two other kinds](#a-tab-with-no-jar-and-a-tab-on-another-host) come last.
+[The two other kinds](#a-tab-outside-a-jar-and-a-tab-on-another-host) come last.
 
 ## The states
 
@@ -199,18 +199,19 @@ refused.
 | `:q` in the middle of a handover | `quit_now` refuses while `HandoverState::held` |
 | `written_before` or `fresh` in a new save | `Pane::program_state` gives neither: they are for reading a save |
 
-## A tab with no jar, and a tab on another host
+## A tab outside a jar, and a tab on another host
 
-**With `[pane] jars = false`** the program is spyc's own child, and a quit ends
-it.
+**A tab outside a jar** is one only a spyc before 3.1 ran, with
+`[pane] jars = false`: its program was that spyc's own child, and a quit ended
+it. This spyc has none (#1612), and meets what one left in a saved session.
 
-- 5, 7 and 16 don't exist. 13 is what a tab becomes whose jar still runs.
-- `^d` and `:upgrade` are refused while such a tab runs. A program that
-  outlives spyc is looked for by its pid before the tab starts again.
-- `[exited ?]` is a state of its own: the terminal closed and the program's
-  end wasn't seen. It may run on, so `^a x`, `:pane-to-task`, `Space x` and
-  `:q` ask before they end it, and `^d` and `:upgrade` refuse for it
-  (`Pane::outlived_its_terminal`).
+- A program that outlived that spyc is looked for by its pid before the tab
+  starts again, in a jar.
+- The code still tells such a tab from one in a jar, and refuses for it rather
+  than guess: `^d` and `:upgrade` while it runs, or while its terminal has
+  closed and its program's end wasn't seen (`[exited ?]`,
+  `Pane::outlived_its_terminal`), when `^a x`, `:pane-to-task`, `Space x` and
+  `:q` ask first.
 
 **A tab on another host** (`TabInfo::far`) has its jar there, and is a remote
 tab whatever its pane shows (SPYC-TRAP `remote-never-local`).

@@ -73,9 +73,7 @@ or is ended at once.
 
 When the command ends, the title says how: `✓` for `exit 0`, `✗` for another exit code or a
 signal, and `?` when nobody knows. The last line says it too, such as `[EOF — exit 0]` or
-`signal 9`, unless you killed the command: then the title says `interrupted`. On Linux, a
-command run without a jar shows the system's word for the signal, such as `Killed` or
-`Segmentation fault`.
+`signal 9`, unless you killed the command: then the title says `interrupted`.
 
 These endings have no exit code to show. They come with `?`, never as a success:
 

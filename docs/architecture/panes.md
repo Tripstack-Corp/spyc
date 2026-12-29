@@ -149,8 +149,7 @@ it would not even remove the `unsafe`, because the main thread still calls
 `begin_update` on the terminal, so the handle still crosses threads either way.
 
 <!-- SPYC-TRAP: pty-open-cloexec -->
-A PTY spyc opens for a program of its own (an overlay, or a tab or capture
-without a jar) is close-on-exec from its open: `pty_host::native::open` opens
+A PTY spyc opens for a program of its own (an overlay's) is close-on-exec from its open: `pty_host::native::open` opens
 the master with `O_CLOEXEC` (macOS's `posix_openpt` passes it to its
 `open("/dev/ptmx")`) and the slave by name with `O_CLOEXEC`. spyc starts
 processes from many threads; a PTY marked close-on-exec only after it was

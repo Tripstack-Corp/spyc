@@ -149,14 +149,9 @@ pub struct PtySpec<'a> {
     pub exec_replace: bool,
     /// Record home variables after shell rc loading, before the command execs.
     pub capture_launch_env: bool,
-    /// Run the program in a jar, when one can be started.
+    /// The jar to run the program in, which it runs in or not at all; `None`
+    /// for an overlay's, on a PTY of spyc's.
     pub jar: Option<super::jar::Spec>,
-    /// The jar this start's record names (a restored tab's, or the one a
-    /// restart replaces): a program it may still hold is never started on a
-    /// PTY of spyc's beside it.
-    pub record: Option<&'a Path>,
-    /// That jar as a process, when the record names it.
-    pub record_process: Option<super::jar::JarProcess>,
     /// The program the tab had before (`super::earlier`).
     pub earlier: super::earlier::Earlier,
     /// What the tab knows of what this start starts.
@@ -297,8 +292,7 @@ impl PtyHost {
         let mut argv = vec![shell];
         argv.extend(shell_args);
         // SPYC-TRAP(jar-or-nothing): a program asked for in a jar runs in one
-        // or not at all; only an overlay, or a tab or capture with jars off, runs
-        // on a PTY of spyc's.
+        // or not at all; only an overlay runs on a PTY of spyc's.
         // #2050: from the moment it has started a jar, a start that fails or
         // panics drops `unfinished`, which tells that jar to end.
         let mut unfinished = super::jar::start_mark::Unfinished::NONE;
@@ -323,7 +317,7 @@ impl PtyHost {
                 );
                 jarred::jar_parts(j)?
             }
-            None => (None, spawn_unless_held(&spec, &argv, &env)?),
+            None => (None, spawn_native(&spec, &argv, &env)?),
         };
         let adopted = jar.as_ref().and_then(|j| j.adoption.as_ref());
         let size = adopted.map_or((spec.rows, spec.cols), |a| a.size);
@@ -909,22 +903,7 @@ type Reads = (
     Arc<Mutex<Option<Wake>>>,
 );
 
-/// `argv` on a PTY of spyc's own, unless the jar the start's record names
-/// may still hold the program.
-fn spawn_unless_held(
-    spec: &PtySpec,
-    argv: &[String],
-    env: &[(String, String)],
-) -> anyhow::Result<Spawned> {
-    // SPYC-TRAP(jar-never-twice): a start whose record names a jar asks that
-    // jar first, and never runs the program here beside it.
-    if let Some(socket) = super::jar::held(spec.record, spec.record_process) {
-        return Err(super::jar::StillRuns(socket.to_path_buf()).into());
-    }
-    spawn_native(spec, argv, env)
-}
-
-/// `argv` on a PTY of spyc's own.
+/// `argv` on a PTY of spyc's own: an overlay's program.
 fn spawn_native(
     spec: &PtySpec,
     argv: &[String],
@@ -942,7 +921,6 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
-    let marked = super::jar::start_mark::mark_native(&spec.forget)?;
     let super::earlier::Started::Pty(child) = super::earlier::start_program(
         spec.earlier,
         &spec.forget,
@@ -956,10 +934,6 @@ fn spawn_native(
     else {
         anyhow::bail!("a start on a PTY started no program there");
     };
-    if let Some(mut marked) = marked {
-        marked.runs(child.process_id().and_then(super::jar::process_of));
-        marked.keep();
-    }
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(slave);
@@ -976,9 +950,8 @@ fn spawn_native(
 /// doesn't have, aborts ("os_once_t is corrupt", "crashed on child side of
 /// fork pre-exec") and dies of `SIGKILL` before it runs anything.
 /// `notify_is_valid_token` passes the same gate here and waits out a first
-/// pass in progress, so the fork copies it finished. It goes with the
-/// jarless path that forks (#1612), and with a foreground child's start,
-/// which forks for its step before `exec` (#2136).
+/// pass in progress, so the fork copies it finished. A foreground
+/// child's start forks too, for its step before `exec` (#2136).
 #[cfg(target_os = "macos")]
 pub fn settle_libnotify_before_fork() {
     unsafe extern "C" {
@@ -1012,8 +985,6 @@ mod tests {
             exec_replace: false,
             capture_launch_env: false,
             jar: None,
-            record: None,
-            record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
             keep_unfinished: false,

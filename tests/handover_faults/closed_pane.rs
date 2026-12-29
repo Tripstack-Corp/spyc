@@ -215,7 +215,7 @@ fn a_closed_tab_ends_a_stopped_program() {
 }
 
 /// The tab's menu (`^a .`), its close row picked with the arrows: the fourth
-/// of a shell tab that reads as exited, after restart, fork and rename.
+/// of a shell tab, after restart, fork and rename.
 #[test]
 fn a_tab_closed_from_its_menu_ends_a_program_that_let_go_of_its_terminal() {
     closes_one_by(Runs::LetsGo, |a| {

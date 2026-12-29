@@ -392,7 +392,6 @@ fn a_mode_named_holds_in_every_project_open_and_opened_after() {
             assert!(said.contains("every project"), "{said}");
 
             app.open_project_now(&made(dir, "new"));
-            app.jars_in_every_project();
             open_claude(app, dir);
             assert_eq!(app.active_strip(), crate::ui::agent_hud::Strip::Asked(mode));
             let at = made(dir, "reopened");

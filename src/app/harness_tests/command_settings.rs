@@ -72,8 +72,11 @@ fn a_capture_that_holds_up_a_handover_is_named_by_its_program() {
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
         app.start_capture(COMMAND, COMMAND, COMMAND);
-        let refused = app.unjarred().expect("a capture outside a jar");
-        assert_eq!(refused.said("", ""), "the capture ! cat runs outside a jar");
+        let refused = app.unjarred().expect("a capture still starting");
+        assert_eq!(
+            refused.said("", ""),
+            "the capture ! cat's jar is still starting"
+        );
     });
 }
 

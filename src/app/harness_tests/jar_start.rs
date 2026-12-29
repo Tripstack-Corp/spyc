@@ -58,7 +58,6 @@ pub(super) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
 
 /// Have `app` run its tabs in jars under `dir`.
 pub(super) fn jars_in(app: &mut App, dir: &Path, binary: PathBuf, hold: Duration) {
-    app.state.active_project_mut().config.pane.jars = true;
     app.runtime.jar_place = Some(Place {
         binary,
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],

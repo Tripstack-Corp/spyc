@@ -120,10 +120,11 @@ decides what a build does by its version (`src/version_guard.rs`).
   fails the tab, which says which and ends `[not started]`. Running the program another way made a tab that looked
   like any other and died with spyc, and kept two ways of hosting a pane
   alive. `jar::spawn` returns a jar or an error, and
-  `with_jars_on_no_path_launches_the_program_outside_its_jar` holds
+  `no_start_that_asks_for_a_jar_launches_the_program_outside_it` holds
   `PtyHost::spawn` to one launch on a PTY of spyc's own, a start with no jar
   asked for, and `no_start_with_a_record_reaches_a_pty_around_its_jar` holds
-  `src/app` to those starts: an overlay, and a tab or capture with jars off.
+  `src/app` to one such start, an overlay's, beside `crate::perf`'s scenarios,
+  which no user runs.
 - **A tab with no jar to run in says why and what to do** (#1612). A
   `spyc-jar` missing from beside spyc, one that can't run, one of another
   build, or one that doesn't speak spyc's wire version fails the tab with
@@ -133,6 +134,11 @@ decides what a build does by its version (`src/version_guard.rs`).
   it once that is mended: a store that found no usable `spyc-jar` looks again
   for the next start (`store::start`). No unit test starts a jar in the user's
   own runtime directory (`pane_starts::this_users`).
+- **What a spyc before 3.1 left outside a jar is still looked for.** A session
+  it saved with jars off names such a tab's program and no jar, and a restart it
+  made there left a mark with no token. A restore looks for that program as for
+  any other, never starts a second one beside it, and starts the tab in a jar
+  once it has ended. Tests make such a tab with `App::open_tab_outside_a_jar`.
 - **A jar knows what it holds** (R18, `src/app/jar_info.rs`). spyc tells
   each tab's jar `is`, `pane_id`, `label`, `agent`, `project` and
   `project_home` on the loop's pass before it waits, only what changed since
@@ -202,23 +208,21 @@ decides what a build does by its version (`src/version_guard.rs`).
 <!-- SPYC-TRAP: jar-never-twice -->
 - **Every start whose record names a jar asks that jar first** (review 3.0,
   C1 and C2). The invariant above was once kept call site by call site, and
-  the sites without the check (a restore with jars off, `^a R` on a detached
-  tab, a restored tab whose id a live tab held) each ran a program twice. Now
-  a tab's start carries the jar its record names (a restored tab's saved one,
-  the one a restart replaces) to `jar::held`, which asks the jar's lock, and
-  `PtyHost::spawn` asks it again before any program reaches a PTY of spyc's.
+  the sites without the check (`^a R` on a detached tab, a restored tab whose
+  id a live tab held) each ran a program twice. Now a tab's start carries the
+  jar its record names (a restored tab's saved one, the one a restart replaces)
+  to `jar::held`, which asks the jar's lock.
   The lock is asked before the socket file: a cleaner can delete a live
   jar's socket, which the jar binds again, and a held lock still says it runs.
   A held jar is taken back, or, for a restart, has its program ended through
-  it and is seen to go before anything starts; with jars off, a restored tab
-  whose jar runs is left `[detached]`, its screen saying why and what to do.
+  it and is seen to go before anything starts.
   A retake waits on the jar, never on one welcome's clock: it closes the
   tab's old connection first, asks again while the jar is silent, and waits
   for the jar to say a connection of this spyc's has gone (P1). Only a jar
   another spyc owns, or one this spyc has no token for, leaves the tab
   detached, and `^a R` there is refused, naming the owner, whom it asks the
   jar for at that moment. Guarded by
-  `with_jars_on_no_path_launches_the_program_outside_its_jar` and
+  `no_start_that_asks_for_a_jar_launches_the_program_outside_it` and
   `no_start_with_a_record_reaches_a_pty_around_its_jar`.
   The jar's files aren't the only evidence (refuter round 4, R4-1): a logout
   and a login between two of a jar's checks take its socket and lock file

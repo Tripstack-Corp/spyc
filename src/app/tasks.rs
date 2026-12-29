@@ -218,7 +218,7 @@ impl App {
                     finished: false,
                     original_id: None,
                     full_log,
-                    jar_start,
+                    jar_start: Some(jar_start),
                 });
             }
             Err(e) => self.state.flash_error(format!("exec: {e:#}")),

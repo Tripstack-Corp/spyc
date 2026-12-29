@@ -414,8 +414,6 @@ mod tests {
             exec_replace: false,
             capture_launch_env: false,
             jar: Some(spec),
-            record: None,
-            record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
             keep_unfinished: false,

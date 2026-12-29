@@ -298,10 +298,6 @@ pub struct PaneConfig {
     /// a pane has the keyboard. False makes it an ordinary key there, which
     /// reaches the pane's program; from the file view it still arms the prefix.
     pub ctrl_w_prefix: bool,
-    /// Whether a pane tab's program runs in a `spyc-jar`, which holds its PTY
-    /// and outlives spyc (#1099): always (#1612). No file says otherwise, only
-    /// a test of a program outside a jar.
-    pub jars: bool,
     /// The strip under an agent tab, as your own files name it. `None`, no file
     /// saying: [`AgentHudMode::default`], where the agent keeps room enough.
     pub agent_hud: Option<AgentHudMode>,
@@ -366,7 +362,6 @@ impl Default for PaneConfig {
             preview_pasted_images: true,
             claude_esc_guard: true,
             ctrl_w_prefix: true,
-            jars: true,
             agent_hud: None,
             agent_hud_home: None,
             agent_hud_doubt: agent_hud::Doubt::default(),
@@ -2122,24 +2117,6 @@ dir = "#222222"
         let cfg = Config::load_from(&[Some(&user), Some(&proj)]).unwrap();
         assert_eq!(cfg.colors.dir.as_deref(), Some("#222222"));
         assert_eq!(cfg.bindings.len(), 2);
-    }
-
-    /// #1612: every tab runs in a jar, whatever a file says.
-    #[test]
-    fn no_file_decides_whether_tabs_run_in_jars() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home.toml");
-        let project = dir.path().join("project.toml");
-        let untouched = Config::default().pane.jars;
-        for (yours, repos) in [("false", "true"), ("true", "false"), ("false", "false")] {
-            std::fs::write(&home, format!("[pane]\njars = {yours}\n")).unwrap();
-            std::fs::write(&project, format!("[pane]\njars = {repos}\n")).unwrap();
-            let config = Config::load_layered(Some(&home), &project).unwrap();
-            assert_eq!(
-                config.pane.jars, untouched,
-                "yours says {yours}, the repo's {repos}"
-            );
-        }
     }
 
     /// `jars = false` in a file of yours is said, once, with what to do, on a

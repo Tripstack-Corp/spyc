@@ -59,28 +59,20 @@ const A_CLOSED_CAPTURE: &str = "a closed capture";
 impl App {
     /// The host a capture of `cmd` in `dir` starts on, its jar `told` what it
     /// holds ([`super::jar_info::capture_info`]), and the id of its
-    /// jar's start when one is under way: with jars on, a stand-in while a
-    /// worker starts its jar; otherwise its program on a PTY of spyc's.
+    /// jar's start: a stand-in while a worker starts its jar.
     pub(super) fn capture_host(
         &mut self,
         cmd: &str,
         dir: &Path,
         told: [(&str, &str); 3],
-    ) -> anyhow::Result<(PtyHost, Option<u64>)> {
-        let jars = self.state.active_project().config.pane.jars;
+    ) -> anyhow::Result<(PtyHost, u64)> {
         let env = self.state.active_project().env.pairs();
-        if !jars {
-            #[cfg(test)]
-            super::harness_tests::jarless_guard::check();
-            return Ok((spawn_capture(cmd, dir, None, &env, false)?, None));
-        }
         let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
         let told = told.map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
         let place = self.runtime.jar_place.clone();
-        let (host, id) = self.start_on_worker(None, move |watch| {
+        self.start_on_worker(None, move |watch| {
             start_in_jar(&cmd, &dir, place, (&env, told), watch)
-        })?;
-        Ok((host, Some(id)))
+        })
     }
 
     /// A restored task's host, and the id of its jar's start: a stand-in
@@ -359,7 +351,7 @@ fn start_in_jar(
     spec.info = told;
     // #2137: as a tab's (`Pane::launch`), a start that fails or panics before
     // it returns drops this guard, which ends and forgets the jar it started.
-    let mut host = spawn_capture(cmd, dir, Some(spec), env, true)?;
+    let mut host = spawn_capture(cmd, dir, spec, env, true)?;
     let unfinished = host.take_unfinished();
     spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiCaptureStart);
     // A test holds the start here, its jar owned and its program running,
@@ -379,13 +371,12 @@ fn retake_jar(
 ) -> anyhow::Result<PtyHost> {
     // SPYC-TRAP(jar-off-the-loop): only on this worker.
     let name = uuid::Uuid::now_v7().to_string();
-    // Taken back whatever `[pane] jars` says of new ones.
     let place = place_while(place.as_ref(), &watch)?;
     let spec = jar::spec_for(Some(place), &name, None)?
         .watched(Some(watch))
         .retaking(socket, None)
         .replaying_from(from);
-    spawn_capture("", Path::new("/"), Some(spec), &[], false)
+    spawn_capture("", Path::new("/"), spec, &[], false)
 }
 
 /// Spawn a capture's PTY, in `jar` when one is given. TERM=dumb and
@@ -394,7 +385,7 @@ fn retake_jar(
 fn spawn_capture(
     cmd: &str,
     cwd: &Path,
-    jar: Option<jar::Spec>,
+    jar: jar::Spec,
     project_env: &[(String, String)],
     keep_unfinished: bool,
 ) -> anyhow::Result<PtyHost> {
@@ -433,13 +424,9 @@ fn spawn_capture(
         // drop the tail. Captures are one-shot, not suspendable panes anyway.
         exec_replace: false,
         capture_launch_env: false,
-        // A capture started afresh has no record; a restored task's jar is
-        // taken back, never started.
-        record: None,
-        record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
-        jar,
+        jar: Some(jar),
         keep_unfinished,
     })
 }
@@ -462,8 +449,6 @@ pub(super) fn outside_a_jar(cmd: &str) -> PtyHost {
         debug_dump: false,
         exec_replace: false,
         capture_launch_env: false,
-        record: None,
-        record_process: None,
         jar: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),

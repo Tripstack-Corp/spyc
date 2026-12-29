@@ -167,7 +167,7 @@ pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
-pub use not_started::{NoUsableJar, StillRuns};
+pub use not_started::NoUsableJar;
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
@@ -176,8 +176,8 @@ pub use spec::{Spec, caught_starting, jar_of, spec_for};
 pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
-    OwnedElsewhere, a_giver_runs, held_says, instance_to_hand, may_answer_later, owned,
-    owned_elsewhere_now, shown_ended, take_back_found_ended, took_over_from,
+    OwnedElsewhere, a_giver_runs, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
+    shown_ended, take_back_found_ended, took_over_from,
 };
 #[cfg(test)]
 pub use take::{in_own_jar, own_spyc};

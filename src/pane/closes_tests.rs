@@ -24,8 +24,6 @@ fn deaf(dir: &std::path::Path) -> PtyHost {
         exec_replace: true,
         capture_launch_env: false,
         jar: None,
-        record: None,
-        record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
         keep_unfinished: false,
