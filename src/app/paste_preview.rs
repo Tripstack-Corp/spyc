@@ -259,12 +259,12 @@ impl App {
         })
     }
 
-    /// The layout of the terminal as it is, or `None` while it is too small to
-    /// lay a frame out in.
+    /// The layout of the terminal as it is, or `None` while it is too small for
+    /// any preview, and maybe to lay a frame out in.
     fn preview_layout(&self) -> Option<FrameLayout> {
         let (cols, rows) = self.view.term_size;
-        let area = Rect::new(0, 0, cols, rows);
-        super::render::frame_fits(area).then(|| self.frame_layout(area))
+        (cols >= MIN_PANE_COLS && rows >= ROWS.0)
+            .then(|| self.frame_layout(Rect::new(0, 0, cols, rows)))
     }
 
     /// Have the worker build the preview the active tab should have, if it

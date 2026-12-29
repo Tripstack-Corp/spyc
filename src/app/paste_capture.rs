@@ -45,8 +45,9 @@ pub fn should_capture(snap: PasteSnapshot, key: KeyEvent) -> bool {
 impl App {
     /// The capture effect for `key`, if it's the focused agent's paste key.
     /// Empty otherwise — the common case, and cheap: no clipboard access
-    /// happens here, only on the worker the effect spawns.
-    pub(crate) fn plan_clipboard_capture(&self, key: KeyEvent) -> Vec<Effect> {
+    /// happens here, only on the worker the effect spawns. The images before
+    /// this one are settled first, while the message is still without it.
+    pub(crate) fn plan_clipboard_capture(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return Vec::new();
         };
@@ -63,20 +64,14 @@ impl App {
         if !should_capture(snap, key) {
             return Vec::new();
         }
-        vec![Effect::CaptureClipboardImage(
-            image_ops::ClipboardCaptureOp {
-                tab_id: info.id.clone(),
-                epoch: self
-                    .state
-                    .active_project()
-                    .pane
-                    .image_capture_epochs
-                    .get(&info.id)
-                    .copied()
-                    .unwrap_or(0),
-                others: self.typed_image_labels(),
-            },
-        )]
+        let epochs = &self.state.active_project().pane.image_capture_epochs;
+        let op = image_ops::ClipboardCaptureOp {
+            tab_id: info.id.clone(),
+            epoch: epochs.get(&info.id).copied().unwrap_or(0),
+            others: self.typed_image_labels(),
+        };
+        self.settle_images_before_paste();
+        vec![Effect::CaptureClipboardImage(op)]
     }
 
     /// Forget the unsent images of the tab `id`, which is gone.
