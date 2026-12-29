@@ -270,14 +270,14 @@ impl App {
             0 => String::new(),
             n => format!(" and its {}", counted(n, "answer")),
         };
-        let question = format!(
-            "Take #{}{answers} off the board of {label}, for good? [Y/n] ",
-            thread.posts[0].number
-        );
+        let number = thread.posts[0].number;
+        let question =
+            format!("Take #{number}{answers} off the board of {label}, for good? [Y/n] ");
         let newest = thread.posts.last().map_or(root, |post| post.number);
         let thread = TakeOff {
             whose,
             root,
+            number,
             newest,
         };
         self.state.mode = Mode::Prompting(Prompt::simple(

@@ -122,10 +122,10 @@ pub enum Said {
         was: String,
         tab: String,
     },
-    /// A post that this spyc can't show, which answers `answers`.
+    /// A post that this spyc can't show.
     Passed {
         number: u64,
-        answers: u64,
+        answers: Option<u64>,
     },
 }
 
@@ -264,9 +264,9 @@ struct Board {
     posts: BTreeMap<(u64, usize), Post>,
     /// The place in `posts` of each tab's latest.
     newest: HashMap<String, (u64, usize)>,
-    /// What each post that this spyc can't show answers: its own answers are in
-    /// that thread.
-    passed: HashMap<u64, u64>,
+    /// What each post answers, by its number, those that this spyc can't show
+    /// too. Of two with one number it is the one read first, as in the file.
+    answers: HashMap<u64, Option<u64>>,
 }
 
 impl Board {
@@ -277,13 +277,12 @@ impl Board {
             place.1 += 1;
         }
         *newest = place.max(*newest);
+        self.answers.entry(post.number).or_insert(post.answers);
         self.posts.insert(place, post);
     }
 
     fn roots(&self) -> Roots {
-        let shown = self.posts.iter().map(|((n, _), post)| (*n, post.answers));
-        let passed = self.passed.iter().map(|(n, to)| (*n, Some(*to)));
-        Roots::of(shown.chain(passed))
+        Roots::of(self.answers.iter().map(|(n, to)| (*n, *to)))
     }
 
     /// Take the thread of `root` off. Returns how many posts went.
@@ -292,8 +291,7 @@ impl Board {
         let before = self.posts.len();
         self.posts
             .retain(|(n, _), post| roots.root(*n, post.answers) != root);
-        self.passed
-            .retain(|n, to| roots.root(*n, Some(*to)) != root);
+        self.answers.retain(|n, to| roots.root(*n, *to) != root);
         self.newest.clear();
         for (place, post) in &self.posts {
             self.newest.insert(post.tab.clone(), *place);
@@ -396,7 +394,7 @@ impl Posts {
                 }
                 Said::Renamed { was, tab } => board.renamed(&was, &tab),
                 Said::Passed { number, answers } => {
-                    board.passed.insert(number, answers);
+                    board.answers.entry(number).or_insert(answers);
                 }
             }
         }

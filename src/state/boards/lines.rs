@@ -241,7 +241,7 @@ pub(super) fn read(text: &str) -> Lines {
         let passed = || {
             Some(Said::Passed {
                 number: number(&line, "post")?,
-                answers: number(&line, "answers")?,
+                answers: number(&line, "answers"),
             })
         };
         lines.said.extend(said(&line).or_else(passed));

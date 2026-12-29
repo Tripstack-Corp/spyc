@@ -132,6 +132,8 @@ pub enum Write {
 pub struct TakeOff {
     pub whose: Whose,
     pub root: u64,
+    /// The number it was shown by: its first post's that this spyc can show.
+    pub number: u64,
     /// The number of its last post, as it was shown: with a later one it stays.
     pub newest: u64,
 }

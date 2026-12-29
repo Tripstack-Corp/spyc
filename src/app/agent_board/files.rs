@@ -148,7 +148,7 @@ impl App {
     /// Say that `thread` went, `gone` posts of its file, or why it didn't.
     fn note_taken_off(&mut self, thread: &TakeOff, gone: Result<usize, String>) {
         let posts = &mut self.state.board_posts;
-        let root = thread.root;
+        let (root, number) = (thread.root, thread.number);
         let gone = match &thread.whose {
             // One not in the file under this number is still shown if it was.
             Whose::Home(_) => gone.inspect(|gone| {
@@ -162,13 +162,13 @@ impl App {
             },
         };
         let (said, failed) = match gone {
-            Ok(0) => (format!("#{root} had gone already"), false),
-            Ok(1) => (format!("#{root} taken off"), false),
+            Ok(0) => (format!("#{number} had gone already"), false),
+            Ok(1) => (format!("#{number} taken off"), false),
             Ok(n) => {
                 let answers = counted(n - 1, "answer");
-                (format!("#{root} taken off with {answers}"), false)
+                (format!("#{number} taken off with {answers}"), false)
             }
-            Err(why) => (format!("#{root} wasn't taken off: {why}"), true),
+            Err(why) => (format!("#{number} wasn't taken off: {why}"), true),
         };
         self.say_on_the_board(&said, failed);
     }
