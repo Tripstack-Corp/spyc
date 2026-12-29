@@ -131,6 +131,87 @@ fn no_command_changes_a_file_there_or_here() {
     });
 }
 
+/// An effect of a file there that no key or command refused, as one from a
+/// prompt or a script may be, isn't run here, and says so.
+#[test]
+fn an_effect_of_a_far_file_is_refused_where_effects_run() {
+    use crate::app::file_ops::FileOp;
+    with_column("fk-effect", |on| {
+        on.far();
+        let far = on.app.state.cur().listing.dir.join("a.rs");
+        assert!(far_path::is_far(&far), "premise: {}", far.display());
+        let was = (tree(&on.srv), tree(&on.here));
+        for effect in [
+            Effect::FileOp(FileOp::Copy {
+                paths: vec![far.clone()],
+                dest: on.here.clone(),
+            }),
+            Effect::OpenDiskTree { root: far.clone() },
+        ] {
+            on.app.state.flash = None;
+            on.run(vec![effect]);
+            assert!(on.said().starts_with("not done:"), "{}", on.said());
+        }
+        assert!((tree(&on.srv), tree(&on.here)) == was, "a file changed");
+    });
+}
+
+/// What was heard of a change here has no far column read again, with the keys
+/// in it or not: such a path has nothing here, and the list would go.
+#[test]
+fn a_change_heard_here_leaves_a_far_column_as_it_is() {
+    with_column("fk-heard", |on| {
+        on.far();
+        on.app.spawn_listing_refresh();
+        assert!(!on.app.runtime.listing_refresh.inflight, "it was read here");
+        let effects = on.app.apply(&Action::OpenSecondCommander).unwrap();
+        on.run(effects);
+        on.app.land_open_folders();
+        on.go(&format!(":cd {}\n", on.here.display()));
+        let far = crate::app::state::Side::Left;
+        assert!(on.app.state.col(far).is_far(), "premise");
+        on.app.state.col_mut(far).heard = true;
+        on.app.reread_heard();
+        assert!(
+            on.app.runtime.project().relists.is_empty(),
+            "it was read here"
+        );
+        assert_eq!(on.app.state.col(far).rows.len(), 4);
+    });
+}
+
+/// An agent, and a script by the same way, picks nothing there.
+#[test]
+fn an_agent_picks_no_file_there() {
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    with_column("fk-picks", |on| {
+        on.far();
+        let patterns = vec!["*".to_string()];
+        let answer = on
+            .app
+            .execute_mcp_command(McpCommand::PickFiles { patterns });
+        let McpResponse::Error { message } = answer else {
+            panic!("files were picked: {}", on.said());
+        };
+        assert!(
+            message.contains("can't pick files on fk-picks"),
+            "{message}"
+        );
+        assert!(on.app.state.cur().picks.is_empty());
+    });
+}
+
+/// Nothing is above the host's `/`: the key that climbs stays there.
+#[test]
+fn a_climb_stops_at_the_hosts_top() {
+    with_column("fk-top", |on| {
+        on.go(":cd fk-top:/\n");
+        assert_eq!(on.title(), "fk-top:/", "{}", on.said());
+        on.go("u");
+        assert_eq!((on.title(), on.said()), ("fk-top:/".into(), String::new()));
+    });
+}
+
 /// A line that names no command is said to be that, as it is here.
 #[test]
 fn a_line_that_is_no_command_isnt_refused_as_one() {

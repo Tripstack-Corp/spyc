@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn a_host_that_never_ends_its_answer_is_given_up() {
         let dir = tempfile::tempdir().unwrap();
-        let ask = |body: &str, wait| {
+        let ask_for = |wanted: &Weak<()>, body: &str, wait| {
             let program = dir.path().join("ssh");
             crate::fork_lock::write_program(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
             let link = Link {
@@ -538,15 +538,15 @@ mod tests {
                 here: String::new(),
                 pushed: false,
             };
-            let wanted = Arc::new(());
             let limits = Limits {
                 wait: Some(wait),
                 most: 4096,
             };
-            let watched = Arc::downgrade(&wanted);
-            let said = ask_within(&link, &at, "box", Path::new("/srv"), limits, &watched);
+            let said = ask_within(&link, &at, "box", Path::new("/srv"), limits, wanted);
             said.unwrap_err().to_string()
         };
+        let column = Arc::new(());
+        let ask = |body: &str, wait| ask_for(&Arc::downgrade(&column), body, wait);
         let long = Duration::from_secs(600);
         let said = ask("exec sleep 600", Duration::from_secs(1));
         assert!(said.contains("box hasn't answered within 1 s"), "{said}");
@@ -556,5 +556,8 @@ mod tests {
         assert!(said.contains("it is not there"), "{said}");
         let said = ask("echo spyc-answers; printf spyc-lists", long);
         assert!(said.contains("no whole answer"), "{said}");
+        // Its column gone, before its time is up.
+        let said = ask_for(&Weak::new(), "exec sleep 600", Duration::from_secs(5));
+        assert_eq!(said, "given up");
     }
 }
