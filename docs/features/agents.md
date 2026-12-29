@@ -565,7 +565,8 @@ the tab's pane, above the agent's prompt:
  ❯ what is wrong in this one? [Image #1]
 ```
 
-With several unsent images it is the newest, and its border says `2 of 2`. It goes when you
+A click on it opens the image full-screen. With several unsent images it is the newest, and
+its border says `2 of 2`. It goes when you
 send the message. It hides while another tab, a menu, a pager or the tab's scrollback is in
 front, and where the pane has no room for it: under 45 columns, or with fewer than five
 rows above the prompt. On a terminal that can't show images it is drawn in blocks of colour,

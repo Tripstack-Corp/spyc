@@ -27,7 +27,7 @@ use ratatui::layout::{Rect, Size};
 use ratatui_image::picker::{Picker, ProtocolType};
 
 use super::state::PendingImage;
-use super::{App, FrameLayout, Mode, image_ops};
+use super::{App, Effect, FrameLayout, Mode, image_ops};
 
 /// The box's least and most columns and rows, its border counted.
 const COLS: (u16, u16) = (16, 40);
@@ -281,6 +281,25 @@ impl App {
         let of = self.active_unsent_images().len();
         let covered = rect.intersects(layout.prompt) || self.activity_hud_covers(rect);
         (!covered).then_some(ShownPreview { key, rect, of })
+    }
+
+    /// Whether the last frame's preview is at this cell.
+    pub(super) fn paste_preview_at(&self, column: u16, row: u16) -> bool {
+        let shown = self.view.paste_previews.shown();
+        shown.is_some_and(|s| s.rect.contains(ratatui::layout::Position::new(column, row)))
+    }
+
+    /// A click on the preview: its image full-screen, unless it was sent since.
+    pub(super) fn open_shown_preview(&self) -> Vec<Effect> {
+        let shown = self.view.paste_previews.shown();
+        let image = shown.and_then(|shown| {
+            let images = self.active_unsent_images().iter();
+            images.rev().find(|image| image.seq == shown.key.seq)
+        });
+        image
+            .map(|image| self.show_unsent_image(image))
+            .into_iter()
+            .collect()
     }
 
     /// Whether a pager, a menu or a question is over the pane, or its

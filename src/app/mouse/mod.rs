@@ -535,6 +535,7 @@ impl super::App {
             }
             MouseSink::NameSession => self.open_command_line_holding(self.session_name_line()),
             MouseSink::PaneTab(index) => self.switch_to_clicked_tab(index),
+            MouseSink::PastedImage => self.open_shown_preview(),
             MouseSink::Paste => vec![Effect::PasteFromClipboard],
             MouseSink::ChordRow(index) => self.fire_chord_row(index),
             MouseSink::DismissChord => {
@@ -634,6 +635,7 @@ impl super::App {
             over_stderr_notice: self.stderr_notice_under(ev),
             held_chord: self.held_chord_at(ev.column, ev.row),
             over_tasks: self.tasks_indicator_under(ev),
+            over_paste_preview: self.paste_preview_at(ev.column, ev.row),
             status_segment: self.status_segment_under(ev),
             // The renderer records every selectable chrome row each frame, so
             // this is a lookup rather than a second hit-test — one source for
