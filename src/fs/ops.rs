@@ -35,6 +35,8 @@ pub use arrive::move_or_copy_new;
 #[cfg(not(target_os = "macos"))]
 pub use arrive::unpack_for;
 pub use arrive::{new_file, unpack_new};
+#[cfg(target_os = "macos")]
+pub use flushed::kept_by_the_trash;
 pub use in_the_way::{InTheWay, as_listed};
 #[cfg(test)]
 pub use moved::nothing_is_given;

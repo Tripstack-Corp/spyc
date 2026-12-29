@@ -73,8 +73,9 @@ fn unpack(from: impl io::Read, name: &str, tree: &Path) -> io::Result<()> {
 }
 
 /// Unpack the tarball `from`, of a file or a folder `name`, in a copy's folder in
-/// `within`, and hand `take` the paths of what it holds, to move from there. The
-/// folder goes after, with what is still in it.
+/// `within`, and hand `take` the paths of what it holds, to move from there to the system
+/// trash ([`super::flushed::kept_by_the_trash`]). The folder goes after, with what is still
+/// in it.
 #[cfg(not(target_os = "macos"))]
 pub fn unpack_for(
     from: impl io::Read,
@@ -88,7 +89,7 @@ pub fn unpack_for(
     let tree = apart.for_a_tree(within, &elsewhere)?;
     unpack(from, name, &tree)?;
     let held = fs::read_dir(&tree)?.map(|entry| entry.map(|entry| entry.path()));
-    take(&held.collect::<io::Result<Vec<_>>>()?)
+    super::flushed::kept_by_the_trash(&held.collect::<io::Result<Vec<_>>>()?, &tree, take)
 }
 
 /// Move `from` to `to`, where nothing is. To another disk it goes as a copy.

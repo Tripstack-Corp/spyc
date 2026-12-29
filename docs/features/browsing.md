@@ -631,6 +631,10 @@ When spyc starts and the graveyard is over 500 MB, the oldest entries go to the 
 trash until it is under that. spyc says how many. They are uncompressed there, so you can
 look through them in Finder or your file manager.
 
+An entry leaves the graveyard only once what the trash has is written to its disk, so a
+power cut doesn't lose it. If the disk can't write it, the entry stays and spyc says why. The
+trash may have it too then.
+
 On macOS, spyc asks Finder to move them. If Finder refuses, as when your terminal has no
 permission to control it, spyc moves them itself. Finder may then have no "Put Back" for
 them. If neither works, the entry stays in the graveyard and spyc shows Finder's reason.

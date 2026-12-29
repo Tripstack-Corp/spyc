@@ -80,6 +80,22 @@ impl ToDisk {
         self.folder(folder.unwrap_or(Path::new(".")))
     }
 
+    /// Hand over all that is at `at`, which spyc has just unpacked. A link and a pipe are
+    /// only names in their folder, and to open one may lead elsewhere or wait.
+    fn tree(&mut self, at: &Path) -> io::Result<()> {
+        let there = fs::symlink_metadata(at).at(at)?;
+        if there.is_file() {
+            return self.file(at, &there);
+        }
+        if !there.is_dir() {
+            return Ok(());
+        }
+        for entry in unless_closed(fs::read_dir(at)).at(at)?.into_iter().flatten() {
+            self.tree(&entry.at(at)?.path())?;
+        }
+        self.folder(at)
+    }
+
     fn has_disk_of(&self, there: &Metadata) -> bool {
         self.disks.contains_key(&id(there).0)
     }
@@ -118,8 +134,29 @@ pub(super) fn first_of(failed: Vec<io::Error>) -> io::Result<()> {
     }
 }
 
+/// Have `take` move `paths`, all that spyc has unpacked in the folder `within`, to the
+/// system trash. After an `Ok` they are kept there through a power cut, so that the
+/// graveyard's copy may go (#2749).
+///
+/// They are handed to their disk before, as macOS may not let spyc read in its trash. The
+/// disk is told to keep them after, with the names that changed: what is renamed leaves
+/// `within` and arrives in one step of the disk, so `within` stands for both folders.
+pub fn kept_by_the_trash(
+    paths: &[PathBuf],
+    within: &Path,
+    take: impl FnOnce(&[PathBuf]) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut disk = ToDisk::default();
+    let but = |said: &str, e: &io::Error| io::Error::new(e.kind(), format!("{said}: {e}"));
+    let given = paths.iter().try_for_each(|at| disk.tree(at));
+    given.map_err(|e| but("it can't be flushed to its disk", &e))?;
+    take(paths)?;
+    let kept = disk.folder(within).and_then(|()| disk.flush());
+    kept.map_err(|e| but("it is in the system trash, but can't be flushed there", &e))
+}
+
 /// `opened`, or nothing where this user may not.
-fn unless_closed(opened: io::Result<File>) -> io::Result<Option<File>> {
+fn unless_closed<T>(opened: io::Result<T>) -> io::Result<Option<T>> {
     match opened {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(None),
         opened => opened.map(Some),

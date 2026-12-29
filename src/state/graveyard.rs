@@ -323,7 +323,8 @@ impl Graveyard {
     /// [`crate::fs::trash`]. This is what the cascade calls per entry,
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
-    /// On success, the spyc artifacts are removed. On failure, the
+    /// On success, the spyc artifacts are removed: what the trash has is
+    /// on its disk by then. On failure, the
     /// entry stays put so the user can retry. One that is on its way
     /// is not sent beside itself.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<Purge> {
@@ -361,7 +362,8 @@ impl Graveyard {
         // Usually one, by the name we tarred. One that can't be listed is an error, since
         // the entry and the temporary directory go next.
         let held = std::fs::read_dir(temp.path())?.map(|held| held.map(|held| held.path()));
-        to_trash(&held.collect::<std::io::Result<Vec<_>>>()?).inspect_err(|_| {
+        let held = held.collect::<std::io::Result<Vec<_>>>()?;
+        crate::fs::ops::kept_by_the_trash(&held, temp.path(), to_trash).inspect_err(|_| {
             // Its drop can't empty a folder that is closed to writing.
             let _ = crate::fs::ops::remove_unpacked(temp.path());
         })
