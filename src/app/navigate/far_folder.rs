@@ -102,6 +102,16 @@ impl FarOpen {
         if self.typed.as_ref().is_some_and(on_disk) {
             return Ok(FarOpened::Here);
         }
+        let led = self.look_there();
+        // An answer lost by the user's own disconnect isn't one the link lost.
+        if led.is_err() && self.is_cut_off() {
+            return self.disconnected();
+        }
+        led
+    }
+
+    /// [`Self::follow`], on the host.
+    fn look_there(&self) -> Result<FarOpened> {
         let (link, ready) = self.reach()?;
         let path = whole(&self.path, &ready.home);
         // A file is the likelier, and an answer to that names a folder too.
@@ -133,6 +143,10 @@ impl FarOpen {
     fn reach(&self) -> Result<(Link, Ready)> {
         let (hosts, host) = (ssh::hosts(), &self.host);
         let Some(typed) = &self.typed else {
+            // Its connection may be there for a while yet, and isn't used.
+            if self.is_cut_off() {
+                return self.disconnected();
+            }
             let Some(standing) = hosts.connected(host) else {
                 bail!(
                     "spyc has no link to {host} now: :remote connect {host} makes one, and the \
@@ -163,6 +177,16 @@ impl FarOpen {
             ),
             Err(why) => bail!("{host}: {why}"),
         }
+    }
+
+    /// Whether the user has disconnected the host.
+    fn is_cut_off(&self) -> bool {
+        ssh::hosts().is_cut_off(&self.host)
+    }
+
+    fn disconnected<T>(&self) -> Result<T> {
+        let host = &self.host;
+        bail!("you disconnected {host}: :remote connect {host} first, to look at its files")
     }
 
     fn list(&self, link: &Link, ready: &Ready, path: &Path) -> Result<FarOpened> {
