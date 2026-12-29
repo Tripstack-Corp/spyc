@@ -51,9 +51,27 @@ impl From<String> for NoPatch {
     }
 }
 
-/// What git couldn't read isn't said: it may name a path here.
-fn unread() -> String {
-    "spyc's machine couldn't read that repository".into()
+/// What `tool` couldn't read, and why unless that names a path of this machine.
+fn unread(tool: &str, why: &anyhow::Error) -> String {
+    let why = format!("{why:#}");
+    if names_a_place(&why) {
+        format!("{tool}: spyc's machine couldn't read that repository")
+    } else {
+        format!("{tool}: {}", cleaned_text(&why))
+    }
+}
+
+/// Whether `why` has a path that isn't by the repository's top: a `/` with no
+/// name before it, or a way up.
+fn names_a_place(why: &str) -> bool {
+    let in_a_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
+    let mut before = None;
+    why.contains("../")
+        || why.chars().any(|c| {
+            let starts = c == '/' && !before.is_some_and(in_a_name);
+            before = Some(c);
+            starts
+        })
 }
 
 impl Repository {
@@ -65,7 +83,7 @@ impl Repository {
     /// filter was left out of the comparison.
     pub(super) fn status(&self) -> Result<String, String> {
         let repo = self.open()?;
-        let entries = crate::git::status::status_of(&repo).map_err(|_| unread())?;
+        let entries = crate::git::status::status_of(&repo).map_err(|e| unread("git_status", &e))?;
         let mut rows = status_rows(&entries);
         let left_out = repo.filters_left_out(entries.iter().map(|e| e.rela_path.as_str()));
         for (path, filter) in left_out {
@@ -79,7 +97,8 @@ impl Repository {
 
     /// `git_log`.
     pub(super) fn log(&self, limit: usize) -> Result<String, String> {
-        let commits = crate::git::log::recent_of(&*self.open()?, limit);
+        let commits =
+            crate::git::log::recent_of(&*self.open()?, limit).map_err(|e| unread("git_log", &e))?;
         Ok(commits_json(&commits))
     }
 
@@ -98,11 +117,10 @@ impl Repository {
                 diff_model::head_to_worktree(&mut repo, &paths)
             }
             DiffScope::SinceBase(base) => {
-                let diff = diff_model::since_base(&mut repo, base.as_deref(), &paths);
-                Some(diff.map_err(|e| format!("git_diff: {e:#}"))?.model)
+                diff_model::since_base(&mut repo, base.as_deref(), &paths).map(|diff| diff.model)
             }
         };
-        let mut model = model.ok_or_else(unread)?;
+        let mut model = model.map_err(|e| unread("git_diff", &e))?;
         for file in &mut model.files {
             if matches!(&file.kind, DiffKind::Error(why) if why.contains('/')) {
                 file.kind = DiffKind::Error("it couldn't be read".into());
@@ -186,4 +204,29 @@ fn here(model: &DiffModel) -> impl Iterator<Item = &str> {
     (model.files.iter())
         .filter(move |file| !submodule(&file.kind))
         .filter_map(|file| file.new_path.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names_a_place;
+
+    /// A reason goes to another machine unless it says where something is here.
+    #[test]
+    fn a_reason_with_a_path_of_this_machine_is_kept_back() {
+        for kept in [
+            "opening /Users/ada/app/.git/index",
+            "/srv",
+            "at \"/srv/app\"",
+            "in ../elsewhere",
+        ] {
+            assert!(names_a_place(kept), "{kept}");
+        }
+        for said in [
+            "base `origin/gone` names no commit",
+            "reading src/a.rs: Permission denied",
+            "reading the tree 0badc0de",
+        ] {
+            assert!(!names_a_place(said), "{said}");
+        }
+    }
 }

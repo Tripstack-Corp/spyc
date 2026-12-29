@@ -53,10 +53,12 @@ use super::place::Place;
 use crate::pane::earlier::{Forget, LeftToEnd};
 use crate::proc_group::Exact;
 use crate::proc_group::table::{self, Table, Whereabouts};
-use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
+use crate::state::sessions::{Manifest, OtherSaves, SavedProgramState, SavedTab};
 
 mod asked;
 pub use asked::{AskedMarks, mark_asked};
+mod waiting;
+pub use waiting::mark_waiting;
 
 /// What a mark says of the spyc starting a jar: its pid, its start in
 /// seconds where read, and its exact start (#1708).
@@ -433,70 +435,6 @@ pub(super) fn mark_start(
     Ok(marked)
 }
 
-/// The mark of a start that hasn't gone to its jar ([`mark_waiting`]).
-#[must_use = "dropping it removes the mark, unless the start went on to begin something"]
-pub struct Waiting(PathBuf, Option<super::Watch>);
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        // spyc goes, and the tab is still open: the mark stays, as a crash
-        // leaves it, for the spyc that has the tab next.
-        if super::store::given_up() && self.1.as_ref().is_some_and(super::Watch::tab_stands) {
-            return;
-        }
-        if read(&self.0).is_some_and(|said| said.start.unasked) {
-            unmark(&self.0);
-        }
-    }
-}
-
-/// Mark the start of the tab `forget` is of before it waits for `spyc-jar`,
-/// the program its tab had found ended, as [`mark_start`] marks it again once it
-/// goes to its jar in `place` (this user's when `None`). What a crash leaves
-/// meanwhile is a start that got no further, which `spyc -r` makes again.
-///
-/// SPYC-TRAP(waiting-start-marked): it is said here and never in the save. A
-/// mark goes with the first save that lists its start, in any spyc of 3.0 or
-/// since, and the tab is then refused; a word in the save would outlive it, and
-/// have the next restore start the tab a second time.
-///
-/// A mark already there is an earlier start's last word, and stays, but for two.
-/// One that says nothing of a start, as that of a jar asked or taken back, would
-/// have this one's tab refused. One whose spyc has gone, its start no further
-/// than this one, would have another `spyc -r` start the tab as this waits.
-/// Where this one can't be written the start goes on, having begun nothing:
-/// after a crash its tab is refused.
-pub fn mark_waiting(
-    place: Option<&Place>,
-    forget: &Forget,
-    watch: Option<&super::Watch>,
-) -> Option<Waiting> {
-    let tab = forget.tab()?;
-    let (dir, socket) = match place {
-        Some(place) => (place.tokens.clone(), place.socket(tab)),
-        None => (
-            super::place::tokens_dir().ok()?,
-            super::place::this_users_socket(tab),
-        ),
-    };
-    let path = path_in(&dir, &socket)?;
-    if path.symlink_metadata().is_ok() {
-        let said = read(&path)?;
-        let nothing = said.start == Start::default();
-        let gone = said.starter_gone(&path);
-        if !(nothing && said.is_this() || gone && (nothing || said.start.got_no_further())) {
-            return None;
-        }
-        forget.replacing(said.start.replaces);
-    }
-    let start = Start::unasked_at(&socket, tab, forget.replaced());
-    // Its socket is what says later whether the jar was asked.
-    start.socket.as_ref()?;
-    let said = serde_json::to_vec(&Starter::this(start)).ok()?;
-    mark(&path, &said).ok()?;
-    Some(Waiting(path, watch.cloned()))
-}
-
 /// Mark the jar at `socket` as this spyc's to take back, keeping what a mark
 /// there says of its start.
 pub(super) fn mark_taken(place: &Place, socket: &Path) -> Marked {
@@ -572,6 +510,18 @@ pub(super) fn note_replaced(forget: &Forget, place: &Place, adopt: Option<&Path>
     }
 }
 
+/// The ids the tab `tab` had before, as the mark of its last start in `place`
+/// (this user's when `None`) says: a stand-in for a tab restored started
+/// nothing that read them (#2540).
+pub fn replaced_before(place: Option<&Place>, tab: &str) -> Vec<String> {
+    let dir = match place {
+        Some(place) => Some(place.tokens.clone()),
+        None => super::place::tokens_dir().ok(),
+    };
+    let said = dir.and_then(|dir| read(&path_of_tab(&dir, tab)));
+    said.map_or_else(Vec::new, |said| said.start.replaces)
+}
+
 /// Add to `ids` each of `more` it lacks.
 pub fn also(ids: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
     for id in more {
@@ -636,7 +586,12 @@ fn is_mark(name: &str) -> bool {
 /// mark need say this spyc is starting it (#1793). A save made as a tab's
 /// start was still going says nothing of what that start began, so the mark
 /// that does stays for a later one (#2539, #2585).
-fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
+///
+/// SPYC-TRAP(restarts-mark-outlives-its-save): so does a restart's while
+/// another session's file names the tab by an id it had before (#2540): the
+/// mark alone says which program that file's tab is now. Those files.
+fn taken_by_a_save(dir: &Path, manifest: &Manifest) -> OtherSaves {
+    let others = OtherSaves::beside(dir, Some(manifest.id));
     let tabs = || {
         let closed = manifest.closed_projects.iter().map(|c| &c.project);
         (manifest.projects.iter().chain(closed)).flat_map(|p| &p.tabs)
@@ -646,10 +601,12 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
         let own = (!tab.pane_id.is_empty()).then(|| path_of_tab(dir, &tab.pane_id));
         let own = own.filter(|own| Some(own) != jar.as_ref());
         for path in jar.into_iter().chain(own) {
+            // Before the marks are held, which starts write to.
+            let _ = read(&path).is_some_and(|said| others.name(&said.start.replaces));
             let _changing = changing();
             let said = read(&path);
             let replaces = (said.as_ref()).map_or_else(Vec::new, |s| s.start.replaces.clone());
-            if !mid_start(tab) {
+            if !mid_start(tab) && !others.name(&replaces) {
                 take_mark(dir, &path, said);
             }
             // The tab's starts between that save and this one, all over.
@@ -661,14 +618,23 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
         }
     }
     for task in &manifest.tasks {
-        forget_in(dir, &task.jar_socket);
+        let Some(path) = path_in(dir, &task.jar_socket) else {
+            continue;
+        };
+        // One that was a tab may be named so in another session's file.
+        let said = read(&path);
+        let named = |said: &Starter| others.name(&said.start.replaces);
+        if !(said.iter()).any(|said| said.names_another_running().is_some() || named(said)) {
+            unmark(&path);
+        }
     }
     // A failed start's whose tab no save lists, closed since, or one's with no
     // jar, once the program it names has ended. A save made before the start
     // failed says nothing of it.
     let before = |start: &Start| {
         tabs().any(|t| {
-            start.replaces.contains(&t.pane_id) || (t.pane_id == start.tab && mid_start(t))
+            start.replaces.contains(&t.pane_id)
+                || (t.pane_id == start.tab && (mid_start(t) || others.name(&start.replaces)))
         })
     };
     for path in marks_in(dir) {
@@ -688,32 +654,41 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
             take_mark(dir, &path, said);
         }
     }
+    others
 }
 
 /// A save has taken what the mark at `path` says, `said`, [`CHANGING`] held:
 /// the mark goes, but a failed start's only once it may ([`Starter::may_go`]),
-/// its jar's token before it, so the last to go is what names the program.
+/// its jar's token before it, so the last to go is what names the program. The
+/// mark of another spyc that runs stays: that spyc is starting the tab, and
+/// only its own save says as much (#2743).
 fn take_mark(dir: &Path, path: &Path, said: Option<Starter>) {
+    let another = said.as_ref().and_then(Starter::names_another_running);
+    if another.is_some() {
+        return;
+    }
     if let Some(said) = said.filter(|s| s.start.told) {
         if !said.may_go() {
             return;
         }
         if let Some(socket) = said.start.socket.as_deref() {
-            return forget_told(dir, socket, path);
+            return forget_told(dir, socket, path, false);
         }
     }
     remove(path);
 }
 
 /// The jar at `socket`, told to end by its failed start, has gone: its token
-/// goes, then its mark at `path`, [`CHANGING`] held.
-fn forget_told(dir: &Path, socket: &Path, path: &Path) {
+/// goes, then its mark at `path`, unless that one [`links`], [`CHANGING`] held.
+fn forget_told(dir: &Path, socket: &Path, path: &Path, links: bool) {
     let _step = crate::handover_fault::step();
     if !super::tokens::forget_token_in(dir, socket) {
         return;
     }
     crate::handover_fault::reached(crate::handover_fault::Point::StartForgotten);
-    remove(path);
+    if !links {
+        remove(path);
+    }
 }
 
 /// The end of the jar at `socket` was seen: one its failed start told to end
@@ -722,9 +697,10 @@ pub(super) fn end_seen(place: &Place, socket: &Path) {
     let Some(path) = path_in(&place.tokens, socket) else {
         return;
     };
+    let links = links(&place.tokens, &path);
     let _changing = changing();
     if read(&path).is_some_and(|said| said.start.told) {
-        forget_told(&place.tokens, socket, &path);
+        forget_told(&place.tokens, socket, &path, links);
     }
 }
 
@@ -902,19 +878,21 @@ pub(super) fn names_what_runs(place: &Place, socket: &Path) -> bool {
 }
 
 /// [`taken_by_a_save`] `place`'s tokens directory, else this user's: what
-/// `App::listed_in_a_save` does after a save of this spyc's session.
-pub fn listed_in_a_save(place: Option<&Place>, manifest: &Manifest) {
+/// `App::listed_in_a_save` does after a save of this spyc's session. The other
+/// sessions' files, which may name a tab by an id it had before; `None` where
+/// this user's directory can't be told.
+pub fn listed_in_a_save(place: Option<&Place>, manifest: &Manifest) -> Option<OtherSaves> {
     let dir = match place {
         Some(place) => place.tokens.clone(),
         None => match super::place::tokens_dir() {
             Ok(dir) => dir,
             Err(e) => {
                 crate::spyc_debug!("jar start marks: none looked for: {e:#}");
-                return;
+                return None;
             }
         },
     };
-    taken_by_a_save(&dir, manifest);
+    Some(taken_by_a_save(&dir, manifest))
 }
 
 /// The marks this spyc has written since its process began it.
@@ -952,11 +930,23 @@ fn remove(path: &Path) {
 }
 
 /// No spyc is starting the jar at `socket` now, whose mark is in the tokens
-/// directory `dir`: its token is forgotten, or a save lists it.
+/// directory `dir`: its token is forgotten. A mark that [`links`] stays.
 pub(super) fn forget_in(dir: &Path, socket: &Path) {
-    if let Some(path) = path_in(dir, socket) {
+    if let Some(path) = path_in(dir, socket).filter(|path| !links(dir, path)) {
         unmark(&path);
     }
+}
+
+/// Whether the mark at `path`, in the tokens directory `dir`, is of a tab whose
+/// program has ended and that a session's file names by an id it had before.
+///
+/// SPYC-TRAP(restarts-mark-outlives-its-save): without it that session and the
+/// tab's own would each start the tab.
+fn links(dir: &Path, path: &Path) -> bool {
+    read(path).is_some_and(|said| {
+        said.start.program.is_some_and(ended)
+            && OtherSaves::beside(dir, None).name(&said.start.replaces)
+    })
 }
 
 /// The pid of the spyc starting the jar at `socket`, when its mark names one
@@ -1147,6 +1137,79 @@ mod tests {
             &session(serde_json::json!({"pane_id": "tab"})),
         );
         assert!(!path.exists(), "a save that lists the tab left its mark");
+    }
+
+    /// #2743: a save that lists a tab or a task another running spyc is
+    /// starting leaves that spyc's mark, of the tab as it is and as it was
+    /// before a restart: only that spyc's own save says as much. Once that spyc
+    /// has gone, the save takes the mark.
+    #[test]
+    fn a_save_leaves_the_mark_of_another_spyc_that_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .fork_spawn()
+            .unwrap();
+        let spyc = crate::pane::jar::process_of(other.id()).expect("premise: its start reads");
+        let mark = |tab: &str, replaces: &[&str]| {
+            let starter = super::Starter {
+                pid: spyc.pid,
+                started: Some(spyc.started),
+                exact: spyc.exact,
+                start: super::Start {
+                    replaces: replaces.iter().map(ToString::to_string).collect(),
+                    ..super::Start::unasked_at(&place.socket(tab), tab, Vec::new())
+                },
+                table: super::table::here(),
+            };
+            let path = super::path_of_tab(&place.tokens, tab);
+            crate::state::private::make_dir(&place.tokens).unwrap();
+            crate::state::private::write(&path, &serde_json::to_vec(&starter).unwrap()).unwrap();
+            path
+        };
+        let marks = [mark("tab", &["old"]), mark("old", &[]), mark("task", &[])];
+        let mut saved = session(serde_json::json!({
+            "pane_id": "tab", "jar_socket": place.socket("tab"), "program_state": "ended",
+        }));
+        saved.tasks.push(crate::state::sessions::SavedTask {
+            title: "task".into(),
+            cmd_display: "task".into(),
+            jar_socket: place.socket("task"),
+        });
+        let left = || marks.each_ref().map(|path| path.exists());
+        super::taken_by_a_save(&place.tokens, &saved);
+        assert_eq!(left(), [true; 3], "(tab, before its restart, task)");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        super::taken_by_a_save(&place.tokens, &saved);
+        assert_eq!(left(), [false; 3], "its spyc gone");
+    }
+
+    /// #2540: a restarted tab's program ends, as at a quit, and its jar's token is
+    /// forgotten. The mark stays while a session's file names the tab by the id
+    /// before, or that session and the tab's own would each start it.
+    #[test]
+    fn an_ended_restarts_mark_stays_while_a_session_names_the_id_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let sessions = place.tokens.with_file_name("sessions");
+        crate::state::private::make_dir(&sessions).unwrap();
+        crate::state::private::make_dir(&place.tokens).unwrap();
+        let named = sessions.join("7.json");
+        let path = super::path_of_tab(&place.tokens, "new");
+        let start = super::Start {
+            program: Some(crate::pane::jar::test_dir::gone_jar()),
+            ..super::Start::unasked_at(&place.socket("new"), "new", vec!["old".into()])
+        };
+        let said = serde_json::to_vec(&super::Starter::this(start)).unwrap();
+        super::mark(&path, &said).unwrap();
+        std::fs::write(&named, r#"{"pane_id":"old"}"#).unwrap();
+        super::forget_in(&place.tokens, &place.socket("new"));
+        assert!(path.exists(), "nothing links the two sessions' tab");
+        std::fs::remove_file(&named).unwrap();
+        super::forget_in(&place.tokens, &place.socket("new"));
+        assert!(!path.exists(), "no session names it so");
     }
 
     /// #2563: a start that waits for `spyc-jar` is marked as one that got no

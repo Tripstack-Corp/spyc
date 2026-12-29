@@ -486,6 +486,40 @@ fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
     });
 }
 
+/// #2540, item 5: the record of a session restored in part keeps the task whose
+/// jar didn't answer, and none that the restore took back or a running spyc has.
+#[test]
+fn a_part_restore_takes_its_tasks_out_of_the_record() {
+    in_a_home_with_jars(|tmp, dir| {
+        let jars = ["free", "silent", "theirs"].map(|name| silent_jar(dir, name));
+        tasks_a_running_spyc_names(&jars);
+        let [free, silent, theirs] = jars;
+        let judged = crate::state::sessions::Judged {
+            answered: std::iter::once(free).collect(),
+            unanswered: std::iter::once(silent.clone()).collect(),
+            held: std::iter::once(theirs).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), tmp);
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session_judged(
+            &record(1),
+            &judged,
+            &std::collections::HashSet::new(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
+        );
+        app.land_starting_tabs();
+        assert!(restored(&app), "premise: the session was restored");
+        assert_eq!(
+            record(COPY).tasks.len(),
+            2,
+            "premise: its own, and the kept"
+        );
+        let left = record(1).tasks.into_iter().map(|t| t.jar_socket);
+        assert_eq!(left.collect::<Vec<_>>(), [silent], "the tasks left");
+    });
+}
+
 /// A picker's answer that a task's jar has no owner may be older than a
 /// running spyc's take of it, as from the offer of jars no spyc owns: a pick
 /// asks the jar again, whether a running spyc's session names it or not

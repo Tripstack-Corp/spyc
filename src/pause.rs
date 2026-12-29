@@ -42,7 +42,8 @@
 //! it acts on it, `restore.started`, one whose tabs have started and not yet
 //! been saved, and `restore.saved`, one that left some of its session
 //! with its copy saved, before it takes what it has out of that session's
-//! record (#2481) and gives its claim up (#1882);
+//! record (#2481) and gives its claim up (#1882), and `restore.cuts`, about to
+//! write that record;
 //! `archive.written`, an archive's write run and its outcome not yet landed,
 //! `archive.held`, the changed copies held aside for its re-read and the
 //! staging tree not yet emptied, `archive.read-back`, that archive about to be

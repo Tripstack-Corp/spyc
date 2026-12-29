@@ -10,10 +10,13 @@
 //! A save takes the marks it says as much as, so an older save of the same tab
 //! has only that later one to go by: one whose program has ended is read with
 //! the program that runs now ([`follow_each_other`], #2571). A tab `^a R` gave
-//! a new id since is linked to its old one by the mark alone, so once a save
-//! has taken that, nothing tells an older save in another file of it.
+//! a new id since is linked to its old one by the mark alone, so a save leaves
+//! that while another session's file names the old one ([`OtherSaves`],
+//! #2540).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar::start_mark::{Start, mid_start};
@@ -96,6 +99,61 @@ pub(super) fn follow_each_other(sessions: &mut [Manifest]) {
             tab.program_state = runs.program_state;
             tab.unopened = false;
         }
+    }
+}
+
+/// The files of the sessions but one, read once, when first asked.
+pub struct OtherSaves {
+    sessions: PathBuf,
+    own: Option<String>,
+    texts: OnceCell<Option<Vec<String>>>,
+}
+
+impl OtherSaves {
+    /// Those beside the tokens directory `tokens`, but session `own`'s, where it
+    /// is known.
+    pub fn beside(tokens: &Path, own: Option<u64>) -> Self {
+        Self {
+            sessions: tokens.with_file_name("sessions"),
+            own: own.map(super::session_file_name),
+            texts: OnceCell::new(),
+        }
+    }
+
+    /// Whether one names a tab by one of `ids`, looked for as text: a file
+    /// this spyc can't parse counts. So may one that is there and can't be
+    /// read, or a directory that can't be listed.
+    pub fn name(&self, ids: &[String]) -> bool {
+        let mut ids = ids.iter().filter(|id| !id.is_empty()).peekable();
+        if ids.peek().is_none() {
+            return false;
+        }
+        match self.texts.get_or_init(|| self.read().ok()) {
+            Some(texts) => ids.any(|id| {
+                let id = format!("\"{id}\"");
+                texts.iter().any(|text| text.contains(&id))
+            }),
+            None => true,
+        }
+    }
+
+    fn read(&self) -> std::io::Result<Vec<String>> {
+        let found = |e: &std::io::Error| e.kind() != std::io::ErrorKind::NotFound;
+        let files = match crate::state::private::list(&self.sessions) {
+            Err(e) if !found(&e) => return Ok(Vec::new()),
+            files => files?,
+        };
+        let others = (files.into_iter())
+            .filter(|f| self.own.as_ref().is_none_or(|own| f.name != own.as_str()))
+            .filter(|f| f.path.extension().is_some_and(|x| x == "json"));
+        let mut texts = Vec::new();
+        for file in others {
+            match crate::state::private::read_to_string(&file.path) {
+                Err(e) if !found(&e) => {}
+                text => texts.push(text?),
+            }
+        }
+        Ok(texts)
     }
 }
 

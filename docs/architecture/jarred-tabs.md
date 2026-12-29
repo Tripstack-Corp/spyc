@@ -291,8 +291,9 @@ setting alike: nothing decides what a build does by its version
   later session started again, whose own program has ended, is read with the
   program the later save names while that runs and the later spyc doesn't, since
   that save took the start's mark (`started_since::follow_each_other`, #2571).
-  A tab `^a R` gave a new id has no such link once a save has taken its mark: an
-  older save of it in another file starts a second copy. Only a
+  A tab `^a R` gave a new id is linked to its old one by its mark alone, which a
+  save leaves while another session's file names that one
+  (`restarts-mark-outlives-its-save`, #2540). Only a
   file written before the field, which leaves it out, restores a tab naming
   nothing as one that had no program.
   A start names only what it starts (#1792, the owner's option 1, after
@@ -499,6 +500,20 @@ setting alike: nothing decides what a build does by its version
   `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
   `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
   `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
+  <!-- SPYC-TRAP: nothing-left-takes-two-looks -->
+  One list of the processes under a program's ids can't say that none runs: one
+  that forks as it is looked at, and exits before it is read, reads as ended, and
+  its child is in no list made before the fork (#2659). So a look that finds
+  nothing is followed by another, until one lists no process the look before it
+  hadn't (`proc_group/looks.rs`): each of those had ended by then, and what
+  has ended forks no more. A process that went before its session could be read
+  counts as listed too. No wait and no number of looks concludes it: after 64 that
+  each list another, the start is refused, as it is when the processes can't be
+  listed or read at all, with no file left to open: what a look didn't see isn't
+  known to have gone. A signal 0 to the group wouldn't do
+  alone, as it answers for a zombie and says nothing of the session's other
+  groups; on Linux, whose `/proc` is listed a part at a time, one that finds the
+  group while the look listed none of it asks for another look.
   A refusal names less than it counts (#2048). It counts every process
   under the program's session and group ids that started no earlier than
   the program, but names one, with the `kill` that ends it, only while the

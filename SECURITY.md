@@ -314,7 +314,8 @@ Three requests on spyc's MCP socket act on the whole session:
 it), `spyc/release` lets the session go to another spyc (`:attach project`),
 and `spyc/upgrade` moves it to a newer install (`spyc attach` offers it).
 A fourth, `spyc/unwritten`, only asks: which archives have unwritten
-changes, for `spyc shutdown`'s question to name.
+changes, and which copy, script or editor would be cut short, for
+`spyc shutdown`'s question to name.
 A spyc that runs straight in its terminal takes another request,
 `spyc/detach`: `spyc attach -d` has it hand its session to a jar, as `^d`
 does. It takes that only with a token it made as it started, kept in a file
