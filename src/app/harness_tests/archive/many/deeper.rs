@@ -262,6 +262,45 @@ fn the_outer_one_stays_while_an_archive_in_it_is_read_again() {
     });
 }
 
+/// An `:archive` typed in an archive while it is read again after its write is about
+/// that one: it says so and does nothing, and least of all to the one outside, which
+/// holds what was just written.
+#[test]
+fn a_command_in_an_archive_read_again_is_not_the_outer_ones() {
+    for command in ["discard", "unmount", "write", "info"] {
+        many(|t| {
+            build_nested_zip(&t.dir.join("outer.zip"));
+            t.app.state.refresh_listing();
+            let inner = t.walk(&["outer.zip", "bundle.zip"]);
+            t.remove(&inner.join("inner.txt"));
+            let writing = t.app.cmd_archive("write");
+            let reading = t.hop(writing);
+            assert!(!t.mounted(&inner), "premise: it is read again");
+
+            let did = t.app.cmd_archive(command);
+            assert!(did.is_empty(), "{command}: {did:?}");
+            assert!(
+                matches!(t.app.state.mode, Mode::Normal),
+                "{command} asks about the outer one"
+            );
+            let said = t.app.flash_text().unwrap_or_default();
+            assert!(
+                said.contains("bundle.zip is being read"),
+                "{command}: {said}"
+            );
+
+            settle(&mut t.app, reading);
+            assert_eq!(t.app.state.cur().listing.dir, inner, "{command}");
+            let outer = t.dir.join("outer.zip");
+            assert!(t.app.mount_is_dirty(&outer), "{command} dropped the write");
+            t.unmount(&inner);
+            t.walk(&["outer.zip"]);
+            t.write_here();
+            assert_eq!(names_on_disk(&outer, &["bundle.zip"]), ["deep/note.txt"]);
+        });
+    }
+}
+
 /// An outer one of more members than the loop looks at each turn, with no watch on
 /// its tree: the archive written into it is still a change of its own.
 #[test]
