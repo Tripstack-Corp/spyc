@@ -480,6 +480,10 @@ impl PagerView {
     /// opening lays it out like that, so that is the one to go back to.
     pub fn reading_line_as_opened(&self) -> usize {
         let line = self.reading_line();
+        if let Some(page) = &self.diff {
+            // An editor gets a diff with every file open.
+            return page.line_of(line);
+        }
         let Some(fold) = self.md_fold.as_ref().filter(|_| self.has_headings()) else {
             return line;
         };
