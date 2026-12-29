@@ -223,6 +223,67 @@ fn a_quit_saves_over_an_autosave_the_disk_still_holds() {
     });
 }
 
+/// The pass that an autosave's landing wakes, `secs` into the test. Whether it
+/// starts another.
+fn lands(app: &mut App, ctx: &mut RunCtx, secs: u64) -> bool {
+    app.finish_autosave();
+    app.settle_autosave(app.view.started_at + Duration::from_secs(secs), ctx);
+    app.runtime.autosaves.awaited() == 1
+}
+
+/// #2704: what changes while an autosave waits on a slow disk is saved as that
+/// one lands, whatever is left of its debounce: a crash in those two seconds
+/// would lose it, late as it is.
+#[test]
+fn what_changes_while_an_autosave_reads_is_saved_as_that_one_lands() {
+    with_a_slow_disk(|app, disk, answer| {
+        let mut ctx = RunCtx::for_test();
+        settle(app, &mut ctx);
+        assert!(app.runtime.autosaves.is_empty(), "premise: it still reads");
+        let picks = ["x", "y", "z"].map(|name| app.state.cur().listing.dir.join(name));
+        for pick in &picks {
+            app.state.cur_mut().picks.insert(pick);
+        }
+        set(app, "two");
+        app.settle_autosave(app.view.started_at + Duration::from_secs(9), &mut ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "two saves at once");
+        answer.send(()).unwrap();
+        assert!(lands(app, &mut ctx, 10), "it waits for a debounce");
+        assert!(!lands(app, &mut ctx, 10), "nothing changed since");
+        disk.join().unwrap();
+        assert_eq!(saved(), "two");
+        let session = crate::state::sessions::load_manifests().remove(0);
+        let column = session.projects[0].left_column.as_ref().unwrap();
+        assert_eq!(column.picks, picks);
+    });
+}
+
+/// A session that changes during every save isn't saved over and over: the save
+/// made right after another is followed by a debounce, though the change waited
+/// longer than that for it to land.
+#[test]
+fn a_session_that_keeps_changing_is_not_saved_in_a_row_without_end() {
+    with_something_to_save(|app| {
+        let mut ctx = RunCtx::for_test();
+        settle(app, &mut ctx);
+        set(app, "two");
+        assert!(lands(app, &mut ctx, 10), "the first is followed at once");
+        set(app, "three");
+        app.settle_autosave(app.view.started_at + Duration::from_secs(11), &mut ctx);
+        assert!(!lands(app, &mut ctx, 20), "a third save in a row");
+        assert!(ctx.scheduler.next().is_some(), "the change was dropped");
+        assert!(!lands(app, &mut ctx, 21), "sooner than the debounce");
+        assert!(lands(app, &mut ctx, 22), "it is never saved");
+        set(app, "four");
+        assert!(
+            lands(app, &mut ctx, 23),
+            "that one is followed as the first"
+        );
+        app.finish_autosave();
+        assert_eq!(saved(), "four");
+    });
+}
+
 /// A tab closed while an autosave reads is in what that one writes, as it was
 /// there when it was due, and the next one leaves it out.
 #[test]
