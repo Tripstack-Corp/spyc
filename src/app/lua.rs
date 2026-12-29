@@ -555,7 +555,7 @@ impl App {
         }
         match done {
             McpResponse::Error { message } => Err(message),
-            _ => Ok(()),
+            McpResponse::Ok { .. } => Ok(()),
         }
     }
 

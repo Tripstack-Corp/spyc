@@ -66,7 +66,7 @@ impl ToDisk {
             return Ok(());
         }
         let done = match unless_closed(File::open(at)).at(at)? {
-            Some(folder) => self.hand_over(folder, &there, |folder| atomic::sync_dir(folder)),
+            Some(folder) => self.hand_over(folder, &there, atomic::sync_dir),
             None => Ok(()),
         };
         let failed = done.as_ref().err().map(io::Error::to_string);

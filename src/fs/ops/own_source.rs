@@ -288,7 +288,7 @@ impl Sources {
         if !there.is_empty()
             && let Err(e) = disk.flush()
         {
-            let stays = there.drain(..);
+            let stays = std::mem::take(&mut there).into_iter();
             failed.extend(stays.map(|one| not_flushed(&one.src, &one.dst, &e)));
         }
         if !there.is_empty() {
