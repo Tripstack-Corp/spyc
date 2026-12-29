@@ -32,6 +32,10 @@ pub(super) mod disk {
         DiedAt(usize),
         /// A file can be added to, not made.
         NoNewFile,
+        /// It has no `flock`.
+        NoLock,
+        /// The same, and it fills up after so many bytes of a write.
+        NoLockCutAt(usize),
     }
 
     thread_local! {
@@ -53,8 +57,8 @@ pub(super) mod disk {
     pub fn put(file: &mut File, bytes: &[u8]) -> Option<Result<()>> {
         let most = match FAULT.get()? {
             Fault::Full => 0,
-            Fault::CutAt(most) | Fault::DiedAt(most) => most,
-            Fault::NoNewFile => return None,
+            Fault::CutAt(most) | Fault::DiedAt(most) | Fault::NoLockCutAt(most) => most,
+            Fault::NoNewFile | Fault::NoLock => return None,
         };
         file.write_all(&bytes[..most.min(bytes.len())]).unwrap();
         Some(Err(full()))
@@ -65,7 +69,11 @@ pub(super) mod disk {
     }
 
     pub fn replace() -> Option<Result<()>> {
-        FAULT.get().map(|_| Err(full()))
+        (FAULT.get()? != Fault::NoLock).then(|| Err(full()))
+    }
+
+    pub fn has_no_lock() -> bool {
+        matches!(FAULT.get(), Some(Fault::NoLock | Fault::NoLockCutAt(_)))
     }
 }
 
@@ -480,6 +488,54 @@ fn a_full_board_loses_the_threads_silent_the_longest() {
     assert_eq!(ino(), was, "rewritten for each post");
 }
 
+/// A clock that was set back a year for one post: the post stays as long as
+/// those before it, once the clock is right again too.
+#[test]
+fn a_post_from_a_clock_set_back_stays() {
+    let place = Place::new();
+    let mut board = place.board();
+    post_at(&mut board, "before", NOW).unwrap();
+    post_at(&mut board, "set back", NOW - 365 * DAY).unwrap();
+    assert_eq!(found(&place, NOW), [1, 2]);
+    assert_eq!(found(&place, NOW + 30 * DAY), [1, 2]);
+    assert_eq!(found(&place, NOW + 30 * DAY + 1), [0; 0]);
+}
+
+/// A clock a year ahead for one post keeps that one alone for longer.
+#[test]
+fn a_post_from_a_clock_ahead_keeps_no_other() {
+    let place = Place::new();
+    let ahead = line(1, NOW + 365 * DAY);
+    place.holds(1, &[ahead, line(2, NOW), line(3, NOW + 40 * DAY)]);
+    assert_eq!(found(&place, NOW + 41 * DAY), [1, 3]);
+}
+
+/// The post that fills a board is the last to go, whatever its time: a clock
+/// set back, or an old thread answered in the second another began.
+#[test]
+fn the_post_that_fills_a_board_stays() {
+    for at in [NOW, NOW - 365 * DAY] {
+        let place = Place::new();
+        let lines: Vec<Value> = (1..=11)
+            .map(|n| {
+                let mut line = line(n, NOW);
+                line["body"] = json!("x".repeat(400 << 10));
+                line
+            })
+            .collect();
+        place.holds(1, &lines);
+        let mut answer = line(12, at);
+        answer["answers"] = json!(1);
+        let text = place.text() + &answer.to_string() + "\n";
+        fs::write(place.path(), text).unwrap();
+        let left = found(&place, NOW);
+        assert!(left.contains(&1) && left.contains(&12), "{left:?}");
+        assert_eq!(post_at(&mut place.board(), "one more", at), Ok(13));
+        let left = found(&place, NOW);
+        assert!(left.contains(&12) && left.contains(&13), "{left:?}");
+    }
+}
+
 /// The latest thread stays, however big.
 #[test]
 fn a_board_of_one_huge_thread_keeps_it() {
@@ -606,6 +662,170 @@ fn a_board_nobody_writes_goes_after_thirty_days() {
     sweep(&place.dir, NOW);
     assert!(gone.iter().all(|path| !path.exists()));
     assert!(stay.iter().all(|path| path.exists()));
+}
+
+/// The time of a file is the clock's as it was written. What it says is looked
+/// at before it goes, and a later spyc's file, which may be kept for longer, is
+/// not this one's to remove.
+#[test]
+fn a_board_with_a_post_to_keep_stays_whatever_its_files_time() {
+    let old = std::time::UNIX_EPOCH + Duration::from_secs((NOW - 365 * DAY) as u64);
+    let place = Place::new();
+    let left = |text: &str| {
+        fs::write(place.path(), text).unwrap();
+        let file = fs::File::options().write(true).open(place.path()).unwrap();
+        file.set_modified(old).unwrap();
+        sweep(&place.dir, NOW);
+        place.path().exists()
+    };
+    let board = |at| format!("{}\n{}\n", place.head(1), line(1, at));
+    assert!(left(&board(NOW - DAY)), "written yesterday");
+    assert!(!left(&board(NOW - 31 * DAY)), "too old");
+    assert!(!left(&format!("{}\n", place.head(9))), "cleared");
+    assert!(left("{\"board\":2}\n"), "a later spyc's");
+}
+
+/// A file system may give a new file the number of one that has gone, so a
+/// board rewritten twice between two looks can pass for the one there was.
+#[test]
+fn a_board_rewritten_under_the_same_inode_is_read_anew() {
+    let place = Place::new();
+    place.holds(1, &[line(1, NOW), line(2, NOW), line(3, NOW)]);
+    let mut board = place.board();
+    board.open(NOW).unwrap();
+    // Written over in place: the same inode, and longer than what was read.
+    let lines: Vec<Value> = (3..=9).map(|n| line(n, NOW)).collect();
+    place.holds(3, &lines);
+    let Ok(Read::Whole(said)) = board.look() else {
+        panic!("another file");
+    };
+    assert_eq!(numbers(&said), [3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// The longest post there can be comes back whole: each of its characters is
+/// one that a cleaning writes out at the greatest length.
+#[test]
+fn the_longest_post_comes_back_whole() {
+    for unseen in ["\u{1b}", "\u{202e}", "\u{e0041}", "\u{1d173}"] {
+        let place = Place::new();
+        let text = crate::agent::board_posts::line(&format!("a{}b", unseen.repeat(298)));
+        let text = text.unwrap();
+        post(&mut place.board(), &text).unwrap();
+        let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+            panic!("a board to read");
+        };
+        let [Said::Post(post)] = &said[..] else {
+            panic!("{said:?}");
+        };
+        assert_eq!(post.text, text);
+    }
+}
+
+/// A number that no reader takes for a post's isn't given to one.
+#[test]
+fn a_board_out_of_numbers_takes_no_post() {
+    let place = Place::new();
+    place.holds(1, &[line(1 << 50, NOW)]);
+    let was = place.text();
+    let why = post(&mut place.board(), "lost").unwrap_err();
+    assert!(why.contains("number"), "{why}");
+    assert_eq!(place.text(), was);
+}
+
+/// A file that others could write is moved aside unread: who posts next is
+/// told so, and the post after that starts a new one.
+#[test]
+fn a_board_left_open_to_others_goes_not_unsaid() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let place = Place::new();
+    post(&mut place.board(), "one").unwrap();
+    let was = place.text();
+    fs::set_permissions(place.path(), fs::Permissions::from_mode(0o666)).unwrap();
+    let mut board = place.board();
+    let why = post(&mut board, "two").unwrap_err();
+    assert!(why.contains("other users"), "{why}");
+    assert!(why.contains("aside"), "{why}");
+    let mut aside = place.path().into_os_string();
+    aside.push(".open-to-others");
+    assert_eq!(fs::read_to_string(aside).unwrap(), was);
+    assert_eq!(post(&mut board, "two"), Ok(1));
+    assert_eq!(found(&place, NOW), [1]);
+}
+
+/// A link in the place of the file, or of the lock, is neither followed nor
+/// replaced.
+#[test]
+fn a_link_in_a_boards_place_is_left_alone() {
+    let place = Place::new();
+    let own = place.dir.with_file_name("own.txt");
+    for name in [place.path(), place.dir.join("changing.lock")] {
+        fs::write(&own, "the user's own").unwrap();
+        let _ = fs::remove_file(&name);
+        std::os::unix::fs::symlink(&own, &name).unwrap();
+        let mut board = place.board();
+        post(&mut board, "lost").unwrap_err();
+        board.clear().unwrap_err();
+        assert_eq!(fs::read_to_string(&own).unwrap(), "the user's own");
+        assert!(name.is_symlink());
+        fs::remove_file(&name).unwrap();
+    }
+}
+
+/// Where the file system has no lock another spyc may write at any moment, so
+/// nothing is taken out of the file: no old thread, and no half line.
+#[test]
+fn with_no_lock_a_post_takes_nothing_out() {
+    let place = Place::new();
+    place.holds(1, &[line(1, NOW - 40 * DAY)]);
+    let mut board = place.board();
+    disk::with(Fault::NoLock, || post(&mut board, "one")).unwrap();
+    assert_eq!(place.lines().len(), 3);
+    let was = place.text();
+    disk::with(Fault::NoLockCutAt(9), || post(&mut board, "lost")).unwrap_err();
+    assert_eq!(place.text().len(), was.len() + 9);
+    disk::with(Fault::NoLock, || post(&mut board, "two")).unwrap();
+    assert_eq!(found(&place, NOW), [2, 3]);
+}
+
+/// Two spycs of one project, 200 posts each, on a board so full that it is
+/// trimmed under them again and again, with a third that clears it: whoever was
+/// answered has a number of its own, and no number is missing between the
+/// oldest post left and the last.
+#[test]
+fn two_spycs_post_through_trims_and_a_clear() {
+    const EACH: usize = 200;
+    let place = Place::new();
+    let long = "x".repeat(40 << 10);
+    /// What `what` gives, asked again while another has the lock.
+    fn again<T>(mut what: impl FnMut() -> Result<T, String>) -> T {
+        loop {
+            match what() {
+                Ok(got) => return got,
+                Err(why) => assert!(why.contains("locked"), "{why}"),
+            }
+        }
+    }
+    let mut given: Vec<u64> = std::thread::scope(|threads| {
+        let (place, long) = (&place, &long);
+        let spycs = [0, 1].map(|_| {
+            threads.spawn(move || {
+                let mut board = place.board();
+                let mut one = || again(|| post(&mut board, long));
+                (0..EACH).map(|_| one()).collect::<Vec<u64>>()
+            })
+        });
+        let mut board = place.board();
+        again(|| board.clear());
+        let given = spycs.into_iter().flat_map(|t| t.join().unwrap());
+        given.collect()
+    });
+    given.sort_unstable();
+    let last = 2 * EACH as u64;
+    assert_eq!(given, (1..=last).collect::<Vec<u64>>());
+    assert_eq!(post(&mut place.board(), "the last"), Ok(last + 1));
+    let left = found(&place, NOW);
+    assert_eq!(left, (left[0]..=last + 1).collect::<Vec<u64>>());
+    assert!(fs::metadata(place.path()).unwrap().len() <= CAP);
 }
 
 /// The thread, told of `writes` in order. Returns all it said.

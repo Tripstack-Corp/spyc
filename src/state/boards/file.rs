@@ -307,6 +307,10 @@ fn name(path: &Path) -> String {
 fn lock(dir: &Path) -> io::Result<Option<std::fs::File>> {
     let file = private::open_file(&dir.join("changing.lock"), OFlags::empty())?;
     crate::state::harpoon::locked(file, |file| {
+        #[cfg(test)]
+        if super::tests::disk::has_no_lock() {
+            return Err(rustix::io::Errno::NOTSUP);
+        }
         rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
     })
 }

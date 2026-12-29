@@ -295,6 +295,21 @@ mod tests {
         assert_eq!(posts.on(&home("/api")).count(), 0, "another's board");
     }
 
+    /// Two spycs may give one number twice where the disk has no locks: neither
+    /// post hides the other.
+    #[test]
+    fn two_posts_of_one_number_are_both_there() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        posts.add(&web, vec![post(1, "a"), post(1, "b"), post(2, "a")]);
+        // One read a second time is the same post.
+        posts.add(&web, vec![post(1, "b")]);
+        let all: Vec<u64> = posts.on(&web).map(|p| p.number).collect();
+        assert_eq!(all, [2, 1, 1]);
+        assert_eq!(numbers(&posts, "a"), [2, 1]);
+        assert_eq!(numbers(&posts, "b"), [1]);
+        assert_eq!(posts.newest("b").map(|p| p.tab.as_str()), Some("b"));
+    }
+
     /// A board with no file to trim keeps no more than its bound, and one with
     /// a file is as long as the file.
     #[test]

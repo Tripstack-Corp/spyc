@@ -262,6 +262,42 @@ fn board_clear_takes_the_words_out_of_the_file() {
     });
 }
 
+/// A board that is there and can't be read isn't said to be empty: `:board`
+/// says why, and goes on once it can be read.
+#[test]
+fn board_says_why_a_file_cant_be_read() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        number(t, 0, 0, "before");
+        let path = files()[0].clone();
+        let was = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, "{\"board\":2}\n").unwrap();
+        let (mut next, _jars) = t.beside();
+        next.agent(0);
+        crate::patience::until("why", Duration::from_millis(5), || {
+            settle(&mut next, 1, &mut RunCtx::for_test());
+            next.app.dispatch_command("board");
+            let said = next.app.flash_text().unwrap_or_default();
+            said.contains("later spyc")
+        });
+        std::fs::write(&path, was).unwrap();
+        assert_eq!(shown(&mut next, "before").len(), 1);
+    });
+}
+
+/// A project's folder may have any name: what `:board` shows of it is cleaned
+/// for the spyc that wrote the post, as for the one that reads it.
+#[test]
+fn a_writers_place_is_cleaned() {
+    with_projects(&["a\u{202e}b"], 0, |t| {
+        t.agent(0);
+        number(t, 0, 0, "hello");
+        let page = shown(t, "hello").concat();
+        assert!(!page.contains('\u{202e}'), "{page:?}");
+        assert!(page.contains("\\u{202e}b:1"), "{page:?}");
+    });
+}
+
 #[test]
 fn board_takes_no_other_word() {
     with_projects(THREE, 0, |t| {
