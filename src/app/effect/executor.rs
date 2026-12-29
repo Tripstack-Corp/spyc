@@ -156,7 +156,13 @@ impl App {
                     args,
                     pause_after,
                     subshell,
-                } => self.run_foreground(terminal, fg, &program, &args, pause_after, subshell),
+                    cwd,
+                } => self.run_foreground(
+                    (terminal, fg),
+                    (&program, &args),
+                    (pause_after, subshell),
+                    cwd.as_deref(),
+                ),
                 // The tar+zstd / trash IO runs on a detached worker, never the
                 // event loop.
                 Effect::Graveyard(op) => self.spawn_graveyard_op(op),
@@ -260,17 +266,15 @@ impl App {
     }
 
     /// Hand the terminal to `program` (`$`, `$EDITOR`, a `unix` binding), then
-    /// put the TUI back. The child runs in the focused column's directory, or
-    /// inside an archive the one holding it: a navigation earlier in this tick
-    /// has moved the column but not the process.
+    /// put the TUI back. The child runs in `cwd`, or with none in the focused
+    /// column's directory, or inside an archive the one holding it: a navigation
+    /// earlier in this tick has moved the column but not the process.
     fn run_foreground(
         &mut self,
-        terminal: &mut Tui,
-        fg: &ForegroundExec,
-        program: &str,
-        args: &[String],
-        pause_after: bool,
-        subshell: bool,
+        (terminal, fg): (&mut Tui, &ForegroundExec),
+        (program, args): (&str, &[String]),
+        (pause_after, subshell): (bool, bool),
+        cwd: Option<&std::path::Path>,
     ) {
         // Capture the result instead of `?`-propagating it: a failed spawn
         // (missing/misspelled $EDITOR/$SHELL) used to bubble out of
@@ -286,7 +290,7 @@ impl App {
             pause_after,
             subshell,
             crate::app::proc::ChildPlace {
-                cwd: Some(self.desired_process_cwd()),
+                cwd: Some(cwd.unwrap_or_else(|| self.desired_process_cwd())),
                 env: &env,
             },
             || {
