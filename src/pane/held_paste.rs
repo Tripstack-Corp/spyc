@@ -91,8 +91,8 @@ pub(super) struct Pastes {
     knew: Knew,
     /// What was parsed before the next look is a jar's replay.
     replayed: bool,
-    /// The group in front as a paste last looked, and whether it is a shell
-    /// that never asks. Nothing once marks are asked for again: that shell may
+    /// The group said to be in front as a paste last looked, and whether a shell
+    /// that never asks was there. Nothing once marks are asked for again: that shell may
     /// have given way to another.
     silent: Option<(u32, bool)>,
     /// What the user is to be told ([`Pane::take_input_notes`]).

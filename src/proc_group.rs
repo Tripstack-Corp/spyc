@@ -683,11 +683,10 @@ pub fn became_a_program(pid: u32) -> bool {
     bsd_info(pid).is_some_and(|info| info.pbi_flags & EXEC != 0)
 }
 
-/// Whether the group that process `leader` leads is in front in its own terminal, as
-/// the system says now.
+/// The group in front in the terminal of process `pid`, as the system says now.
 #[cfg(target_os = "macos")]
-pub fn is_in_front(leader: u32) -> bool {
-    bsd_info(leader).is_some_and(|info| info.e_tpgid == leader)
+pub fn in_front_of(pid: u32) -> Option<u32> {
+    Some(bsd_info(pid)?.e_tpgid)
 }
 
 #[cfg(target_os = "macos")]

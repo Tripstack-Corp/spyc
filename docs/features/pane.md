@@ -169,7 +169,8 @@ in marked.
 - On macOS, lines you paste in the system's own bash or `sh` wait as well when you run it
   from a zsh, or put it in the zsh's place with `exec bash`. The tab goes on naming the
   zsh. The lines go on its prompt once you leave the bash, and `^a >` sends them to the
-  bash now.
+  bash now. spyc can't tell lines for a here-document, a `read` or `$(cat)` typed there
+  from lines for the prompt, so those wait too.
 
 **Some pasted lines still run:**
 
