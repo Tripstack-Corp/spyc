@@ -230,17 +230,16 @@ fn a_batch_that_fills_within_a_folder_goes_with_all_of_it() {
     fs::set_permissions(two.at("from/b"), fs::Permissions::from_mode(0)).unwrap();
     let picks = ["a", "d", "b"].map(|name| two.at("from").join(name));
     let mut copies = Copies::of(&picks.each_ref().map(|at| &**at), Apart::default(), "move");
-    let mut left = Vec::new();
-    for at in &picks {
-        let to = two.at("to").join(at.file_name().unwrap());
-        left.push((copy_to_move(at, &to, &mut copies).is_ok(), names(&two.at("from"))));
-    }
-    let named = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
     let want = [
-        (true, named(&["a", "b", "d"])),
-        (true, named(&["b"])),
-        (false, named(&["b"])),
+        (true, vec!["a", "b", "d"]),
+        (true, vec!["b"]),
+        (false, vec!["b"]),
     ];
-    assert_eq!(left, want);
+    for (at, (went, stay)) in picks.iter().zip(want) {
+        let to = two.at("to").join(at.file_name().unwrap());
+        let done = copy_to_move(at, &to, &mut copies);
+        assert_eq!(done.is_ok(), went, "{done:?}");
+        assert_eq!(names(&two.at("from")), stay, "{at:?}");
+    }
     assert_eq!(names(&two.at("to/d")), ["big", "c", "sub"]);
 }

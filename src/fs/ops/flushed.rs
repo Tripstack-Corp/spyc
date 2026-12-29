@@ -10,7 +10,7 @@
 use super::own_source::{Copies, Id, id};
 use super::{led_to, named::Named as _};
 use crate::fs::atomic;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,9 @@ pub(super) struct Arrived {
 pub(super) struct ToDisk {
     /// Something on each disk, by its device number.
     disks: HashMap<u64, File>,
-    folders: HashSet<Id>,
+    /// Those handed over, each with why it couldn't be: a system may tell of that once, and
+    /// say that the next flush went well.
+    folders: HashMap<Id, Option<String>>,
 }
 
 impl ToDisk {
@@ -57,14 +59,19 @@ impl ToDisk {
     /// Hand over the names in the folder at `at`.
     pub(super) fn folder(&mut self, at: &Path) -> io::Result<()> {
         let there = fs::metadata(at).at(at)?;
-        let known = !self.folders.insert(id(&there));
-        if known || cfg!(target_os = "linux") && self.has_disk_of(&there) {
+        if let Some(failed) = self.folders.get(&id(&there)) {
+            return (failed.clone()).map_or(Ok(()), |why| Err(io::Error::other(why)));
+        }
+        if cfg!(target_os = "linux") && self.has_disk_of(&there) {
             return Ok(());
         }
-        match unless_closed(File::open(at)).at(at)? {
+        let done = match unless_closed(File::open(at)).at(at)? {
             Some(folder) => self.hand_over(folder, &there, |folder| atomic::sync_dir(folder)),
             None => Ok(()),
-        }
+        };
+        let failed = done.as_ref().err().map(io::Error::to_string);
+        self.folders.insert(id(&there), failed);
+        done
     }
 
     /// [`Self::folder`], of the one that `at` is in.
@@ -98,6 +105,19 @@ impl ToDisk {
     }
 }
 
+/// The first of `failed`, one for each source that stays, and how many others there are.
+pub(super) fn first_of(failed: Vec<io::Error>) -> io::Result<()> {
+    let more = failed.len().saturating_sub(1);
+    match failed.into_iter().next() {
+        None => Ok(()),
+        Some(first) if more == 0 => Err(first),
+        Some(first) => Err(io::Error::new(
+            first.kind(),
+            format!("{first} (and {more} more)"),
+        )),
+    }
+}
+
 /// `opened`, or nothing where this user may not.
 fn unless_closed(opened: io::Result<File>) -> io::Result<Option<File>> {
     match opened {
@@ -122,13 +142,13 @@ impl Copies {
     }
 
     /// Remove the source of each that has arrived, once all of them are on their disk. One
-    /// that isn't there whole stays, and so do all when the disk can't keep them: the first
-    /// error is given back. One that stays is copied again by the next move, into the same
+    /// that isn't there whole stays, and so do all when the disk can't keep them: the error
+    /// names the first and counts the others. One that stays is copied again by the next move, into the same
     /// folders, so they aren't closed.
     pub(super) fn finish_moves(&mut self) -> io::Result<()> {
         self.sources.unflushed = 0;
         let arrived = std::mem::take(&mut self.arrived);
-        let (there, mut done) = self.sources.on_disk(arrived);
+        let (there, mut failed) = self.sources.on_disk(arrived);
         for one in there {
             let skipped = self.skipped.len();
             let gone = (self.sources).remove_as_copied(&one.src, &one.dst, &mut self.skipped);
@@ -136,8 +156,8 @@ impl Copies {
                 self.closes = one.closes;
                 self.close();
             }
-            done = done.and(gone);
+            failed.extend(gone.err());
         }
-        done
+        first_of(failed)
     }
 }

@@ -9,7 +9,7 @@
 //! still as it was when it was copied ([`Sources::remove_as_copied`]).
 
 use super::apart::{self, Apart};
-use super::flushed::{Arrived, ToDisk};
+use super::flushed::{self, Arrived, ToDisk};
 use super::moved::Closes;
 use super::named::Named as _;
 use super::one_name::{Empty, Listed, Skipped, Why, is_new_form};
@@ -270,11 +270,11 @@ impl Known {
 
 impl Sources {
     /// Those of `arrived` that are there whole, each file in one of its own, and on their
-    /// disk, and the first error of the others. All of a source stays unless it is given
+    /// disk, and an error for each of the others. All of a source stays unless it is given
     /// back here.
-    pub(super) fn on_disk(&self, arrived: Vec<Arrived>) -> (Vec<Arrived>, io::Result<()>) {
+    pub(super) fn on_disk(&self, arrived: Vec<Arrived>) -> (Vec<Arrived>, Vec<io::Error>) {
         let mut disk = ToDisk::default();
-        let mut done = Ok(());
+        let mut failed = Vec::new();
         let mut there = Vec::new();
         for one in arrived {
             let (src, dst) = (&one.src, &one.dst);
@@ -282,19 +282,19 @@ impl Sources {
                 .and_then(|()| disk.folder_of(dst).map_err(|e| not_flushed(src, dst, &e)));
             match whole {
                 Ok(()) => there.push(one),
-                Err(e) => done = done.and(Err(e)),
+                Err(e) => failed.push(e),
             }
         }
-        if let Some(first) = there.first()
+        if !there.is_empty()
             && let Err(e) = disk.flush()
         {
-            done = done.and(Err(not_flushed(&first.src, &first.dst, &e)));
-            there.clear();
+            let stays = there.drain(..);
+            failed.extend(stays.map(|one| not_flushed(&one.src, &one.dst, &e)));
         }
         if !there.is_empty() {
             apart::reached("move.arrived");
         }
-        (there, done)
+        (there, failed)
     }
 
     /// Remove `src`, copied to `dst` on another disk, once it is on that one.
@@ -310,7 +310,7 @@ impl Sources {
             dst: dst.to_path_buf(),
             closes: Vec::new(),
         };
-        self.on_disk(vec![one]).1?;
+        flushed::first_of(self.on_disk(vec![one]).1)?;
         self.remove_as_copied(src, dst, skipped)
     }
 
@@ -381,7 +381,7 @@ impl Sources {
         };
         if !there.is_dir() {
             self.unchanged(src, dst, &there)?;
-            return removed(fs::remove_file(src), src, skipped).at(src);
+            return removed(fs::remove_file(src), src, skipped).map_err(|e| stays(src, dst, &e));
         }
         if !dst.is_dir() {
             return Err(kept(src, dst, "it came since the copy"));
@@ -397,7 +397,7 @@ impl Sources {
         if skipped.len() > before {
             return Ok(());
         }
-        removed(fs::remove_dir(src), src, skipped).map_err(|e| kept(src, dst, &e.to_string()))
+        removed(fs::remove_dir(src), src, skipped).map_err(|e| stays(src, dst, &e))
     }
 }
 
@@ -421,6 +421,13 @@ fn removed(done: io::Result<()>, src: &Path, skipped: &mut Vec<Skipped>) -> io::
 
 fn not_flushed(src: &Path, dst: &Path, e: &io::Error) -> io::Error {
     kept(src, dst, &format!("it can't be flushed to its disk: {e}"))
+}
+
+/// Why `src`, which is whole at `dst`, wasn't removed.
+fn stays(src: &Path, dst: &Path, e: &io::Error) -> io::Error {
+    let (src, dst) = (src.display(), dst.display());
+    let why = format!("'{src}' is copied to '{dst}', but it is kept: {e}");
+    io::Error::new(e.kind(), why)
 }
 
 fn kept(src: &Path, dst: &Path, why: &str) -> io::Error {
