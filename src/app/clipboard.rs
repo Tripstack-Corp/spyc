@@ -11,6 +11,9 @@ use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Wake};
 use crate::clipboard::helper::{Copied, Copies, Copying};
 use crate::keymap::PanePrefix;
 
+/// What a `p` says that waits for what a yank still copies.
+pub(super) const PUT_WAITS: &str = "p waits for the inventory";
+
 /// Where the user hears how a copy went.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum SaidIn {
@@ -108,7 +111,7 @@ impl App {
         let dest = self.state.cur().listing.dir.clone();
         if self.state.inventory.picks.is_empty() && self.runtime.inventory_results.awaited() > 0 {
             self.state.put_waits = Some((self.state.active, dest));
-            self.state.flash_info("p waits for the inventory");
+            self.state.flash_info(PUT_WAITS);
             return Vec::new();
         }
         self.put_inventory_in(dest)
