@@ -136,8 +136,8 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "a menu's title, which each caller has cleaned: a tab's label by `TabLabel::shown()` (`tab_target`), a file's name by `clean::shown_path_joined` and a project's by `clean::shown_name_joined`",
     ),
     (
-        "src/app/render/overlays.rs",
-        "hint.title",
+        "src/app/mouse/chord_hit/border.rs",
+        " {title} ",
         "a which-key popup's title: the prefix spyc armed, or a menu's, which menus.rs's entry above accounts for",
     ),
     (

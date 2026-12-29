@@ -236,7 +236,7 @@ tab whatever its pane shows (SPYC-TRAP `remote-never-local`).
   `may_run_unseen_on`).
 - Its connection's end, whatever ended it, takes it from 4, 5 or 6 to 7, and it stays
   there until its host answers, `[host away]` on its label while the host can't be
-  reached (`retake_lost_tabs`, `Why::Back`). From 7 it goes to 4, to 13 when
+  reached and `[disconnected]` once the user cut it off (`retake_lost_tabs`, `Why::Back`). From 7 it goes to 4, to 13 when
   another has its program, or to 10 when it has ended. Nothing is started.
 - A tab that waits for its host holds up no handover (`waits_for_its_host`), and no
   quit (`close_far_tabs`): the next spyc asks the host for it.

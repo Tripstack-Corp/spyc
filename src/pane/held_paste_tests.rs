@@ -10,7 +10,7 @@ use spyc_jar::proto::Msg;
 
 use super::engine::Engine as _;
 use super::held_paste::{GONE, STARTS};
-use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at};
+use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at, host_in_far_jar};
 use super::{Pane, PaneEngine};
 
 /// The tab's shell, and two groups it runs.
@@ -43,6 +43,22 @@ impl Tab {
     fn taken_back(command: &str, replayed: usize) -> Self {
         started();
         let (jar, host) = host_in_fake_jar_at(SHELL, replayed as u64);
+        Self::around(jar, host, command, replayed)
+    }
+
+    /// One on another host, none of whose groups is one here.
+    fn far(command: &str) -> Self {
+        GONE.with(|gone| gone.borrow_mut().extend([SHELL, JOB, LATER]));
+        let (jar, host) = host_in_far_jar(SHELL);
+        Self::around(jar, host, command, 0)
+    }
+
+    fn around(
+        jar: FakeJar,
+        host: super::pty_host::PtyHost,
+        command: &str,
+        replayed: usize,
+    ) -> Self {
         let mut pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
         pane.guard_pastes(command);
         if replayed == 0 {
@@ -286,6 +302,38 @@ fn what_follows_a_program_that_blinked_the_marks_waits() {
     GONE.with(|gone| gone.borrow_mut().push(JOB));
     tab.runs(LATER, "sh-3.2$ ");
     assert!(tab.holds());
+}
+
+/// The same with that program over, too, before its output was read, the next of
+/// the line in front by then. macOS's bash ran the lines
+/// (`$BIN/blink; /bin/bash --norc`).
+#[test]
+fn what_follows_a_program_read_late_waits() {
+    let gives_way = "zsh -c 'exec /bin/bash --norc'";
+    let comes_first = "/bin/bash --norc; zsh";
+    for shell in ["bash", "sh", "sudo -i", gives_way, comes_first] {
+        let mut tab = Tab::new(shell);
+        tab.prints("$ ");
+        tab.enter();
+        tab.fronts(LATER);
+        tab.printed(&format!("{ON}{OFF}"));
+        tab.prints("sh-3.2$ ");
+        assert!(tab.holds(), "{shell}");
+    }
+}
+
+/// The same with the shell back in front as the output was read: a program that
+/// asks more than once doesn't make up for the lines the shell has read.
+#[test]
+fn what_a_shell_runs_after_a_program_that_asked_twice_waits() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.prints(&format!("{ON}{OFF}{ON}{OFF}bash-3.2$ "));
+    assert!(tab.holds(), "the shell");
+    tab.enter();
+    tab.runs(LATER, "sh-3.2$ ");
+    assert!(tab.holds(), "what it runs next");
 }
 
 /// What a jar replays asks nothing now: a key typed meanwhile doesn't make
@@ -685,4 +733,92 @@ fn early_lines_behind_a_command_wait_for_the_prompt_after_it() {
     assert!(tab.pane.lines_held().is_some(), "sent to the command");
     tab.runs(SHELL, &format!("{ON}zsh% "));
     assert_eq!(tab.sent(), format!("cat\r{MARKED}z"));
+}
+
+/// On another host a group goes by its number there, and nothing is asked of
+/// this machine's process of that number: lines wait for the shell, and go to it
+/// marked once it asks.
+#[test]
+fn a_shell_on_another_host_gets_its_lines_once_it_asks() {
+    let mut tab = Tab::far("bash");
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.lines_held().is_some(), "sent at once");
+    tab.prints(&format!("{ON}bash$ "));
+    assert!(tab.pane.lines_held().is_none(), "not sent at its prompt");
+    assert_eq!(tab.sent(), format!("{MARKED}z"));
+    // Its own marks are off for what it runs, which gets its lines as they are.
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    assert!(!tab.holds());
+}
+
+/// Lines pasted at a shell run there from the tab's own are for that one, known by
+/// its number: they go in once it asks.
+#[test]
+fn a_shell_run_from_another_on_its_host_gets_the_lines_pasted_at_it() {
+    let mut tab = Tab::far("bash");
+    tab.runs(JOB, "starting");
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.lines_held().is_some(), "sent at once");
+    tab.prints(&format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_none(), "not sent at its prompt");
+    assert_eq!(tab.sent(), format!("{MARKED}z"));
+}
+
+/// Marks that an editor there asked for, on or left on, let nothing into the
+/// shell it was run from, nor into what that runs next.
+#[test]
+fn an_editors_marks_on_another_host_arent_its_shells() {
+    for left_on in [true, false] {
+        let mut tab = Tab::far("bash");
+        tab.runs(JOB, &format!("{ON}editing"));
+        assert!(!tab.holds(), "the editor asked");
+        if !left_on {
+            tab.prints(OFF);
+        }
+        tab.runs(SHELL, "bash$ ");
+        assert!(tab.holds(), "to the shell, left on: {left_on}");
+        tab.runs(LATER, "reading");
+        assert!(tab.holds(), "to what it runs, left on: {left_on}");
+    }
+}
+
+/// Lines pasted at the shell there stay for it while an editor is in front.
+#[test]
+fn lines_for_a_shell_on_another_host_never_go_to_what_it_runs() {
+    let mut tab = Tab::far("bash");
+    tab.pane.send_paste(LINES).unwrap();
+    tab.runs(JOB, &format!("{ON}editing"));
+    assert!(tab.pane.lines_held().is_some(), "sent to the editor");
+}
+
+/// An editor there that has gone before its shell is seen again let nothing into
+/// what that runs next.
+#[test]
+fn an_editor_out_of_sight_on_another_host_lets_nothing_in() {
+    let mut tab = Tab::far("bash");
+    tab.runs(JOB, &format!("{ON}editing"));
+    assert!(!tab.holds(), "the editor asked");
+    tab.runs(LATER, "reading");
+    assert!(tab.holds(), "to what came after it");
+}
+
+/// A long line for the shell there waits while what that runs is in front, which
+/// has its own at once.
+#[test]
+fn a_long_line_on_another_host_waits_for_the_shell_it_was_pasted_at() {
+    use super::send::Held;
+    let mut tab = Tab::far("bash");
+    tab.prints(&format!("{ON}bash$ "));
+    let long = "x".repeat(5000);
+    let for_the_shell = Held::Paste(long.clone(), tab.pane.pasted_at());
+    tab.runs(JOB, "reading");
+    let for_the_job = Held::Paste(long, tab.pane.pasted_at());
+    for (front, waits) in [(JOB, true), (SHELL, false)] {
+        tab.fronts(front);
+        tab.pane.look_at_the_line(Some(&for_the_shell));
+        let line = |held| tab.pane.waits_for_the_line(held);
+        assert_eq!(line(&for_the_shell), waits, "{front} in front");
+        assert!(!line(&for_the_job), "{front} in front");
+    }
 }

@@ -42,7 +42,11 @@ pub use undelivered::bytes_of;
 /// What every half of one jarred pane shares.
 pub(super) struct Link {
     pub out: Outbox,
+    /// The program's process here; 0 for one on another host.
     pub pid: u32,
+    /// The process group the program leads, by its own host's number: only to be
+    /// compared with `fg`.
+    pub leads: u32,
     /// The jar's process, learned as the connection was made; `None` when
     /// the socket or the process table couldn't say.
     pub jar: Option<super::JarProcess>,

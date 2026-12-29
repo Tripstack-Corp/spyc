@@ -90,7 +90,7 @@ impl Pane {
         if !held.is_some_and(long) && !self.held_input.held.iter().any(long) {
             return;
         }
-        let other = |front| Some(front) != self.process_id();
+        let other = |front| Some(front) != self.host.program_group();
         self.line.at = if self.foreground_pgrp().is_some_and(other) {
             At::Another
         } else if self.host.reads_by_the_line() {

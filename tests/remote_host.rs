@@ -32,13 +32,16 @@ use fork_lock::Fork;
 
 #[path = "common/ssh_host.rs"]
 mod ssh_host;
-use ssh_host::SshHost;
+use ssh_host::{Setup, SshHost};
 
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 
 #[path = "common/screen.rs"]
 mod screen;
+
+#[path = "remote_host/compression.rs"]
+mod compression;
 
 #[path = "remote_host/quit.rs"]
 mod quit;
@@ -82,7 +85,15 @@ impl Far {
 
     /// [`Self::start`], the far side's environment also holding `vars`.
     fn start_far_env(vars: &[(&str, &str)]) -> Option<Self> {
-        let host = SshHost::start_far_env(vars)?;
+        Self::start_set_up(&Setup {
+            far_env: vars,
+            ..Setup::default()
+        })
+    }
+
+    /// [`Self::start`], the host as `setup` asks.
+    fn start_set_up(setup: &Setup) -> Option<Self> {
+        let host = SshHost::start_set_up(setup)?;
         let control = host.local_dir().join("ctl");
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
             .create(&control)
@@ -94,6 +105,7 @@ impl Far {
             env: client.env,
             control_dir: control,
             alive: Alive::default(),
+            compression: true,
         };
         Some(Self {
             host,

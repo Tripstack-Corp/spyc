@@ -327,6 +327,15 @@ impl PtyHost {
             .is_some_and(crate::pane::jar::Signals::runs_far)
     }
 
+    /// The process group the program leads, as [`Self::foreground_pgrp`] numbers
+    /// groups: on another host, that host's own number, never looked up here.
+    pub(crate) fn program_group(&self) -> Option<u32> {
+        match self.jar.as_ref().filter(|jar| jar.runs_far()) {
+            Some(jar) => jar.leads(),
+            None => self.process_id(),
+        }
+    }
+
     /// A look at its program's terminal and at its jar.
     pub(crate) fn input_look(&self) -> crate::pane::unread::Look {
         crate::pane::unread::Look::at(self.jar_facts)

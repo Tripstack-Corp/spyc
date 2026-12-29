@@ -59,6 +59,13 @@ struct AboutEntry {
     selection: Vec<PathBuf>,
 }
 
+impl About {
+    /// The entry's name as the menu's title starts with it.
+    pub(super) fn entry_name(&self) -> Option<&str> {
+        self.entry.as_ref().map(|entry| entry.name.as_str())
+    }
+}
+
 impl App {
     /// The focused column's cursor entry as a menu target, with its name for
     /// the title, cleaned and cut to its end. `None` on an empty listing, and

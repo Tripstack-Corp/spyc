@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 pub mod agy_transcript;
+pub mod boards;
 pub mod claude_transcript;
 pub mod codex_history;
 pub mod codex_images;
@@ -27,6 +28,7 @@ pub mod picks;
 pub mod private;
 #[cfg(test)]
 mod private_tests;
+pub mod remote_hosts;
 pub mod scope_registry;
 pub mod session_names;
 pub mod sessions;

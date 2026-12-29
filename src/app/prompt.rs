@@ -130,6 +130,8 @@ pub enum PromptKind {
     /// destination are different. Holds the entries there were as it asked:
     /// one buried since is kept.
     GraveyardPurgeAllConfirm(Vec<crate::state::graveyard::Entry>),
+    /// Confirm taking every post off this board, `:board clear`.
+    BoardClearConfirm(crate::agent::board_posts::Whose),
     SetEnv,
     /// `!` — capture command output with ANSI colours, show in in-app pager.
     ShellCmdCaptured,
@@ -246,6 +248,9 @@ pub enum PromptKind {
     /// (`project_move::take_ask`): take it? Only `y` does; any other key leaves
     /// it there.
     TakeSession,
+    /// `D` in `Space h`, or `:remote disconnect`, on a host with tabs: only `y`
+    /// ends the connection to the host named.
+    DisconnectHost(String),
     /// `:start-held`: start the held tabs of `project`, each named? Only `y`
     /// does; any other key starts none.
     StartHeld {
@@ -297,6 +302,7 @@ impl PromptKind {
                 | Self::JarlessFallback
                 | Self::OlderUpgrade
                 | Self::TakeSession
+                | Self::DisconnectHost(_)
                 | Self::StartHeld { .. }
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }

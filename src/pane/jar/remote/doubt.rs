@@ -77,6 +77,7 @@ impl super::FarStart<'_> {
         let host = &self.tab.host;
         let why = match self.reason {
             Why::TakenOver if ran => ended_before(host),
+            Why::Found => ended_before(host),
             Why::LeftEnded if ran => ended_away(host),
             Why::Back => ended_meanwhile(host),
             Why::OnlyBack => return Some(held(held_for_its_prompt(self.command), self.size)),

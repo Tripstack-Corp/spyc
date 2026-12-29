@@ -9,7 +9,7 @@
 
 use super::Claimer;
 use super::inside::Item;
-use crate::app::mouse::chord_hit::head::{Facts, HeadLine};
+use crate::app::mouse::chord_hit::head::{Facts, HeadLine, INSIDE, ON_IT};
 use crate::app::view_state::CommandRow;
 use crate::app::{App, HintEntry};
 use crate::keymap::Action;
@@ -133,12 +133,8 @@ impl App {
         let inside = self.inside(&on_it, None);
         let now = crate::sysinfo::epoch_secs();
         let mut head = ClaimHead::default();
-        head.add("Claimed by:", self.claimers_of(&on_it), now);
-        head.add(
-            "Claimed inside by:",
-            self.claimers_inside(inside.as_ref()),
-            now,
-        );
+        head.add(ON_IT, self.claimers_of(&on_it), now);
+        head.add(INSIDE, self.claimers_inside(inside.as_ref()), now);
         for (key, _, entry) in &mut head.rows {
             *key = self.claimers_key(entry);
         }

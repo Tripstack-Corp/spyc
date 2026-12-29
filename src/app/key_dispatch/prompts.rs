@@ -81,7 +81,7 @@ impl App {
                 &self.state.mode,
                 Mode::Prompting(p) if p.kind.wants_path_completion()
             ) {
-                self.tab_complete_path();
+                return self.tab_completes();
             }
             return Vec::new();
         }
@@ -127,7 +127,7 @@ impl App {
     /// For an active search, re-run the match incrementally against the original
     /// cursor position, so typing narrows towards a result but backspace widens
     /// again.
-    fn follow_search(&mut self) {
+    pub(super) fn follow_search(&mut self) {
         let search_info = if let Mode::Prompting(Prompt {
             kind: PromptKind::Search { saved_cursor },
             buffer,
@@ -200,7 +200,7 @@ impl App {
                 Mode::Prompting(p) if p.kind.wants_path_completion()
             );
             if wants_path {
-                self.tab_complete_path();
+                return self.tab_completes();
             }
             return Vec::new();
         }

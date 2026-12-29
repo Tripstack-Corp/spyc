@@ -789,6 +789,7 @@ impl App {
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
         restored.home = project.home.clone().filter(|p| p.is_dir());
+        restored.remote_hosts.clone_from(&project.remote_hosts);
         restored.pane.pane_height_pct = project.pane_height_pct;
         // Before its tabs start, so they get them. A copy of a session saved
         // elsewhere has this machine's environment, which no `:setenv` here

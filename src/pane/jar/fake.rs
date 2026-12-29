@@ -431,6 +431,11 @@ pub fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
     host_in_fake_jar_at(pid, 0)
 }
 
+/// [`host_in_fake_jar`], the jar one on another host.
+pub fn host_in_far_jar(pid: u32) -> (FakeJar, PtyHost) {
+    fake_jar_with(pid, 0, |socket| host_from(socket, 0, 0, Some("box")))
+}
+
 /// [`host_in_fake_jar`], taken back from a jar whose head is `head`: the
 /// bytes the test sends before it are the replay.
 pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
@@ -590,11 +595,12 @@ pub fn welcomed_at(socket: &Path) -> (Client, Msg) {
 /// takes a new one: its log asked for from the start. A jar whose head is
 /// `head` replays the bytes before it.
 pub fn host_at(socket: &Path, head: u64) -> PtyHost {
-    host_from(socket, 0, head)
+    host_from(socket, 0, head, None)
 }
 
-/// [`host_at`], its log asked for from `from`, where a snapshot was taken.
-pub fn host_from(socket: &Path, from: u64, head: u64) -> PtyHost {
+/// [`host_at`], its log asked for from `from`, where a snapshot was taken,
+/// the jar on the host `far`, if any.
+pub fn host_from(socket: &Path, from: u64, head: u64, far: Option<&str>) -> PtyHost {
     let (client, welcome) = welcomed_at(socket);
     let Msg::Welcome { child_pid, .. } = welcome else {
         panic!("no welcome: {welcome:?}");
@@ -608,7 +614,7 @@ pub fn host_from(socket: &Path, from: u64, head: u64) -> PtyHost {
         } else {
             ReplayGate::until(head)
         },
-        far: None,
+        far: far.map(str::to_string),
         ended_away: false,
     };
     let jarred = connect(

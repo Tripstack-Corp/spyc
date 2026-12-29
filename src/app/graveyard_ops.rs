@@ -16,12 +16,13 @@
 
 mod counts;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use self::counts::{Begun, Counts};
 use super::landing::{Landing, spawn_worker};
 use super::state::removal::Removal;
+use super::state::worked_on::WorkedOn;
 use super::state::{ProjectId, Side};
 use super::{App, View, Wake};
 use crate::state::graveyard::{Entry, Graveyard, Purge};
@@ -96,8 +97,54 @@ pub enum GraveyardOutcome {
     /// Result of the startup cap cascade. `(0, 0)` — under cap, nothing to do —
     /// is the overwhelmingly common case and is applied silently.
     Cascaded { trashed: usize, errors: usize },
+    /// A removal that left something, and the picks among that.
+    OfPicks { failed: Box<Self>, picks: WorkedOn },
     /// The worker stopped, or none could be started: why.
     Failed(String),
+}
+
+impl GraveyardOutcome {
+    /// What came of a removal, with those of its `picks` that are to be picked again.
+    fn of(self, picks: Option<WorkedOn>) -> Self {
+        match picks {
+            Some(picks) => Self::OfPicks {
+                failed: Box::new(self),
+                picks,
+            },
+            None => self,
+        }
+    }
+}
+
+/// Remove `paths` for [`GraveyardOp::Archive`]: what came of it, and those that aren't
+/// removed, or not whole.
+fn remove_each(paths: &[PathBuf]) -> (GraveyardOutcome, Vec<PathBuf>) {
+    let mut left = Vec::new();
+    let mut failures = Vec::new();
+    for p in paths {
+        let done = match left_alone(p) {
+            Some(why) => Err(format!("{}: {why} — NOT removed", p.display())),
+            None => bury(p),
+        };
+        if let Err(said) = done {
+            // On one row, whatever the names in it hold.
+            failures.push(spyc_jar::clean::shown(&said, usize::MAX));
+            left.push(p.clone());
+        }
+    }
+    let archived = paths.len() - left.len();
+    (GraveyardOutcome::Archived { archived, failures }, left)
+}
+
+/// [`run_graveyard_op`], of `picks` when it is a removal: those it leaves are picked again.
+fn run_for(op: GraveyardOp, picks: Option<WorkedOn>) -> GraveyardOutcome {
+    match (op, picks) {
+        (GraveyardOp::Archive { paths }, Some(picks)) => {
+            let (outcome, left) = remove_each(&paths);
+            outcome.of(picks.left_by_removal(&left))
+        }
+        (op, _) => run_graveyard_op(op),
+    }
 }
 
 /// Run a graveyard op to completion (BLOCKING tar / trash IO). Called only on
@@ -108,22 +155,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             ask,
             removal: Some(Removal::count(&paths)),
         },
-        GraveyardOp::Archive { paths } => {
-            let mut archived = 0usize;
-            let mut failures = Vec::new();
-            for p in &paths {
-                let done = match left_alone(p) {
-                    Some(why) => Err(format!("{}: {why} — NOT removed", p.display())),
-                    None => bury(p),
-                };
-                match done {
-                    Ok(()) => archived += 1,
-                    // On one row, whatever the names in it hold.
-                    Err(said) => failures.push(spyc_jar::clean::shown(&said, usize::MAX)),
-                }
-            }
-            GraveyardOutcome::Archived { archived, failures }
-        }
+        GraveyardOp::Archive { paths } => remove_each(&paths).0,
         GraveyardOp::Restore { entry, dest } => {
             let result = Graveyard::restore(&entry, &dest).map_err(|e| e.to_string());
             if result.is_ok() {
@@ -257,9 +289,17 @@ impl App {
             GraveyardOp::Restore { .. } => "undo",
             _ => "graveyard",
         };
+        let (picks, removes) = match &op {
+            GraveyardOp::Archive { paths } => {
+                let removes: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+                (self.state.folders.work.take(&removes), paths.clone())
+            }
+            _ => (None, Vec::new()),
+        };
+        let at_a_stop = picks.clone();
         let work = move || {
             let _cooking = cooking;
-            (origin, run_graveyard_op(op))
+            (origin, run_for(op, picks))
         };
         if let Some(ask) = counts {
             // One that panics, or gets no thread, lands too, or it would keep its place.
@@ -267,7 +307,9 @@ impl App {
             spawn_worker(results, work, move |_| (origin, stopped));
         } else {
             spawn_worker(results, work, move |why| {
-                (origin, GraveyardOutcome::Failed(format!("{asked}: {why}")))
+                let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
+                let failed = GraveyardOutcome::Failed(format!("{asked}: {why}"));
+                (origin, failed.of(picks))
             });
         }
     }
@@ -397,6 +439,10 @@ impl App {
                     ));
                 }
                 self.reload_graveyard_rows();
+            }
+            GraveyardOutcome::OfPicks { failed, picks } => {
+                self.apply_one_graveyard_outcome(*failed);
+                self.pick_again(&picks);
             }
             GraveyardOutcome::Failed(why) => {
                 self.state.flash_error(why);
@@ -731,6 +777,38 @@ mod tests {
         };
         assert!(said.contains("closed/p3"), "{said}");
         assert!(said.contains("NOT removed"), "{said}");
+    }
+
+    /// The folder that has the graveyard in it can't go, and is picked again by itself.
+    #[test]
+    fn what_a_removal_leaves_is_picked_again_and_what_went_isnt() {
+        let tmp = tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let paths = ["a", "state", "z"].map(|name| root.join(name)).to_vec();
+        std::fs::create_dir(&paths[1]).unwrap();
+        for file in [&paths[0], &paths[2]] {
+            std::fs::write(file, "f").unwrap();
+        }
+        crate::state::with_state_root(&root.join("state/spyc"), || {
+            let mut app = App::test_app(root.clone());
+            app.state.refresh_listing();
+            for path in &paths {
+                app.state.cur_mut().picks.insert(path);
+            }
+            let side = app.state.focused_side();
+            app.state.will_remove(side, &paths);
+            assert!(app.state.cur().picks.is_empty(), "they go as it starts");
+            let removes: Vec<_> = paths.iter().map(std::path::PathBuf::as_path).collect();
+            let picks = app.state.folders.work.take(&removes);
+            let op = GraveyardOp::Archive {
+                paths: paths.clone(),
+            };
+            app.file_graveyard_outcome(super::run_for(op, picks));
+            app.apply_graveyard_outcomes();
+            let there: Vec<_> = paths.iter().map(|path| path.exists()).collect();
+            assert_eq!(there, [false, true, false], "{:?}", app.flash_text());
+            assert_eq!(app.state.cur().picks.sorted(), [paths[1].clone()]);
+        });
     }
 
     /// What is removed goes to the graveyard first, and would go with a folder that

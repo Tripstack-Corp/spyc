@@ -63,6 +63,7 @@ fn answers_by_its_name(scene: &Scene, other: &SshHost) {
                     interval_secs: 1,
                     count: 2,
                 },
+                compression: true,
             },
             alias: client.host.to_string(),
             sources: Arc::new(this_build),

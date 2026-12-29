@@ -117,15 +117,41 @@ pub(super) fn runs_its_input(command: &str) -> bool {
 /// typed first is that shell's to read: not at the far end of `ssh`, nor behind
 /// `sudo`, which may ask for a password.
 pub(super) fn runs_a_shell_here(command: &str) -> bool {
-    if command.trim().is_empty() {
-        return true;
-    }
+    command.trim().is_empty() || names_a_shell_here(command)
+}
+
+/// Whether each shell that `command` has read its tab asks for paste marks at
+/// each prompt. bash isn't known to: macOS's own never does. Nor is one that
+/// `command` doesn't name, a zsh or fish given a command, which may be a bash,
+/// or one with an option off (`zsh +Z` has no line editor).
+pub(super) fn asks_at_each_prompt(command: &str) -> bool {
+    let asks = |words: &Vec<String>| {
+        let words = past_its_own(words);
+        let known = (words.first()).is_some_and(|w| matches!(program(w), "zsh" | "fish"));
+        let odd = |w: &String| {
+            let short = w.starts_with('-') && !w.starts_with("--") && w.contains('c');
+            short || w.starts_with('+') || w.starts_with("--command")
+        };
+        known && !words.iter().any(odd)
+    };
+    names_a_shell_here(command)
+        && simple_commands(command)
+            .is_some_and(|all| all.iter().filter(|words| runs(words)).all(asks))
+}
+
+/// Whether `command` names the shell it leaves its tab to.
+fn names_a_shell_here(command: &str) -> bool {
     let last = simple_commands(command).and_then(|all| all.into_iter().rfind(|w| !w.is_empty()));
     last.is_some_and(|words| {
-        let own = |w: &&String| is_assignment(w) || w.as_str() == "exec";
-        let words = &words[words.iter().take_while(own).count()..];
+        let words = past_its_own(&words);
         (words.first()).is_some_and(|first| SHELLS.contains(&program(first))) && runs(words)
     })
+}
+
+/// `words` from its program on, past the assignments and `exec` before it.
+fn past_its_own(words: &[String]) -> &[String] {
+    let own = |w: &&String| is_assignment(w) || w.as_str() == "exec";
+    &words[words.iter().take_while(own).count()..]
 }
 
 /// The simple commands of `line` that read the terminal, each as its words
@@ -372,7 +398,7 @@ fn agent_runs(words: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{runs_a_shell_here, runs_its_input};
+    use super::{asks_at_each_prompt, runs_a_shell_here, runs_its_input};
 
     #[test]
     fn a_line_typed_first_is_read_by_a_shell_that_runs_here() {
@@ -388,6 +414,28 @@ mod tests {
             ("zsh; ssh far", false),
         ] {
             assert_eq!(runs_a_shell_here(command), here, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn a_shell_asks_at_each_prompt_only_if_it_is_known_to() {
+        for (command, asks) in [
+            ("zsh", true),
+            ("cd /tmp && exec /opt/homebrew/bin/fish", true),
+            ("/bin/bash --norc", false),
+            ("", false),
+            ("$SHELL", false),
+            ("zsh -c cat", false),
+            ("ssh far", false),
+            ("zsh -c 'exec /bin/bash --norc'", false),
+            ("zsh -ic 'x; exec bash'", false),
+            ("fish -c bash", false),
+            ("/bin/bash --norc; zsh", false),
+            ("sudo -i; zsh", false),
+            ("zsh +Z", false),
+            ("zsh -o vi; fish -C 'set x 1'", true),
+        ] {
+            assert_eq!(asks_at_each_prompt(command), asks, "{command:?}");
         }
     }
 

@@ -20,6 +20,8 @@ pub enum ProjectAction {
     Attention,
     /// `Space b` — list every agent in every open project, to go to one.
     Board,
+    /// `Space h` — list the remote hosts, this project's first.
+    Hosts,
     /// `Space Space` — go to the project the user was in last.
     Last,
     /// `Space ]` — go to the next open project, wrapping.
@@ -40,6 +42,7 @@ impl ProjectAction {
             Self::List => "list the open projects",
             Self::Attention => "go to the agent that needs you",
             Self::Board => "list every agent and what it needs",
+            Self::Hosts => "list the remote hosts",
             Self::Last => "go to the last project",
             Self::Next => "go to the next project",
             Self::Prev => "go to the previous project",
@@ -56,6 +59,7 @@ impl ProjectAction {
             Self::List => "project_list",
             Self::Attention => "project_attention",
             Self::Board => "agent_board",
+            Self::Hosts => "remote_hosts",
             Self::Last => "project_last",
             Self::Next => "project_next",
             Self::Prev => "project_prev",
@@ -74,6 +78,7 @@ impl ProjectAction {
             "project_list" => Self::List,
             "project_attention" => Self::Attention,
             "agent_board" => Self::Board,
+            "remote_hosts" => Self::Hosts,
             "project_last" => Self::Last,
             "project_next" => Self::Next,
             "project_prev" => Self::Prev,

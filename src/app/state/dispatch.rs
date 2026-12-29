@@ -369,11 +369,13 @@ impl AppState {
             | PromptKind::JarlessFallback
             | PromptKind::OlderUpgrade
             | PromptKind::TakeSession
+            | PromptKind::DisconnectHost(_)
             | PromptKind::StartHeld { .. }
             | PromptKind::OrphanJars
             | PromptKind::OrphanJarsDiscard { .. }
             | PromptKind::ArchiveMountConfirm { .. }
             | PromptKind::ArchiveWriteConfirm { .. }
+            | PromptKind::BoardClearConfirm(_)
             | PromptKind::GraveyardPurgeAllConfirm(_) => PromptResult::Handled,
             // These need terminal/overlay/pager — caller handles them.
             // Terminal-touching — handled by `App::dispatch_prompt`.

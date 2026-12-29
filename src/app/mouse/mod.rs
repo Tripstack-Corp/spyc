@@ -329,7 +329,7 @@ impl super::App {
             .pane_tabs
             .as_ref()
             .map_or_default(|t| {
-                tab_hit::tab_layout(t, t.active().is_scrolling(), bar_width)
+                self.tab_cells(t, t.active().is_scrolling(), bar_width)
                     .into_iter()
                     .map(|c| c.width)
                     .collect()

@@ -461,6 +461,7 @@ fn a_closed_file_of_a_host_says_how_to_read_it_again() {
     use crate::app::pager_handler::{FarLook, build_far_view};
     with_file("here.log", b"here\n", |app, _| {
         let look = FarLook {
+            production: false,
             theme: crate::ui::theme::Theme::default(),
             rendered: false,
             wrap: 80,
@@ -542,8 +543,9 @@ fn a_file_that_outgrows_the_limit_once_closed_is_let_go_of() {
 /// and one that is a single long line at the row it was on.
 #[test]
 fn a_file_is_read_again_on_the_side_and_the_row_it_was_left_on() {
-    let md = "# A title\n\nSome *text*.\n".repeat(20_000);
-    let one = "let a=1;".repeat(100_000);
+    // Just over what is read behind: each is laid out twice.
+    let md = "# A title\n\nSome *text*.\n".repeat(12_000);
+    let one = "let a=1;".repeat(40_000);
     for (name, text, keys) in [
         ("a.md", &md, "jjj"),
         ("a.md", &md, "mjjj"),

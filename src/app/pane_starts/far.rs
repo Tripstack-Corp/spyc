@@ -27,10 +27,13 @@ pub(super) fn not_sent(stand_in: &Pane, pane: &Pane) -> Option<String> {
 fn note(why: Why, host: &str) -> String {
     match why {
         Why::New => format!("Starting this tab on {host}…"),
-        Why::Restored | Why::TakenOver | Why::LeftEnded | Why::OnlyBack | Why::Back => {
-            format!("Taking this tab's program back from its jar on {host}…")
-        }
         Why::Again => format!("Ending this tab's program on {host}, then starting it there again…"),
+        Why::Restored
+        | Why::TakenOver
+        | Why::LeftEnded
+        | Why::Found
+        | Why::OnlyBack
+        | Why::Back => format!("Taking this tab's program back from its jar on {host}…"),
     }
 }
 
@@ -231,8 +234,10 @@ impl App {
             results,
             move || {
                 let _login = login;
-                let pane = run_far_tab(&far, why, &command, size, &watch)
-                    .and_then(|(thread, jar)| Pane::on_its_host(thread, jar, size, marked, wake));
+                let pane =
+                    run_far_tab(&far, why, &command, size, &watch).and_then(|(thread, jar)| {
+                        Pane::on_its_host(thread, jar, &command, size, marked, wake)
+                    });
                 if pane.is_ok() {
                     crate::pause::at("tab.jar-started");
                 }

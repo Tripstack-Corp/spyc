@@ -687,6 +687,7 @@ impl App {
         } else {
             Point::DetachReleased
         };
+        self.flush_boards();
         let leaving = if *in_place {
             self.flush_events();
             "upgrade"

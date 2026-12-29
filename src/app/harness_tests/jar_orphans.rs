@@ -552,7 +552,7 @@ fn a_discarded_jar_no_spyc_owns_ends_with_its_program() {
 }
 
 /// Run `fx` as the loop's executor does.
-fn run(app: &mut App, fx: Vec<Effect>) {
+pub(super) fn run(app: &mut App, fx: Vec<Effect>) {
     use ratatui::backend::CrosstermBackend;
     use ratatui::layout::Rect;
     use ratatui::{Terminal, TerminalOptions, Viewport};

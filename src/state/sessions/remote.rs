@@ -49,6 +49,20 @@ fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     })
 }
 
+/// The names of hosts, any that isn't one left out; none for a value that is no
+/// list.
+pub(super) fn hosts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let serde_json::Value::Array(names) = serde_json::Value::deserialize(d)? else {
+        return Ok(Vec::new());
+    };
+    let names = names.into_iter().filter_map(|name| match name {
+        serde_json::Value::String(name) => Some(name),
+        _ => None,
+    });
+    let named = |name: &String| crate::config::remote::usable(name, "x").is_ok();
+    Ok(names.filter(named).collect())
+}
+
 /// A tab's `remote` record: `null` is none, as absent is; anything else is a
 /// remote tab's, whole or not.
 pub(super) fn record<'de, D: Deserializer<'de>>(d: D) -> Result<Option<SavedRemote>, D::Error> {

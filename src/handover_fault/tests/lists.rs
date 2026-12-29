@@ -273,6 +273,13 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/remote/address.rs",
+        "looked_up",
+        false,
+        "looks up a remote host's name for `Space h` and sends its addresses over a channel: \
+         no file",
+    ),
+    (
         "src/mcp/far.rs",
         "open",
         true,
@@ -661,6 +668,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "reads a program's working directory",
     ),
     (
+        "src/state/boards.rs",
+        "spawn",
+        false,
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
         "src/state/event_log.rs",
         "spawn",
         false,
@@ -682,6 +695,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reaches; what it runs for a caller is this table's claim, read by a
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/remote/address.rs",
+        "looked_up",
+        "look_up",
+        "asks the system's resolver for a remote host's addresses",
+    ),
     (
         "src/git/dating.rs",
         "start",
@@ -825,6 +844,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "program",
         "a dropped host's program of spyc's own (a `Child`): the thread only \
          calls its `wait`, which reaps it",
+    ),
+    (
+        "src/state/boards.rs",
+        "spawn",
+        "clock",
+        "reads the machine's clock",
     ),
     (
         "src/state/event_log.rs",
@@ -1727,6 +1752,36 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
     ("src/skill/mod.rs", "remove_in", "the agent skill's files"),
     (
+        "src/state/boards.rs",
+        "run",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "clear",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "append",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "lock",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "sweep",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
+        "src/state/boards/file.rs",
+        "replace",
+        "a project's board of agents' posts, which says where no program runs",
+    ),
+    (
         "src/state/event_log.rs",
         "append",
         "the session's event log, which says where no program runs",
@@ -1861,6 +1916,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/state/private.rs",
         "temp_dir",
         "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/state/remote_hosts.rs",
+        "lock",
+        "the empty file two spycs that change the hosts at once take turns by: it says nothing",
+    ),
+    (
+        "src/state/remote_hosts.rs",
+        "write",
+        "the hosts added in spyc: how ssh reaches each, and nothing of what runs there",
     ),
     (
         "src/state/sessions/mod.rs",

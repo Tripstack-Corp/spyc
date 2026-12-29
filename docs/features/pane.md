@@ -145,9 +145,9 @@ A click on either in the message does the same. Nothing else answers for you:
 
 **What spyc holds** for such a shell is any paste with a line end in it, even one line,
 since the shell would run it at once. A paste with no line end goes at once. spyc does the same in an
-`ssh` tab and an agent's, and behind `sudo`, `env`, `docker exec` and the like. A program
-that isn't a shell, such as `cat`, gets its paste at once. So does one that spyc doesn't
-know as a shell.
+`ssh` tab and an agent's, in a [tab on a remote host](#tabs-on-a-remote-host), and behind
+`sudo`, `env`, `docker exec` and the like. A program that isn't a shell, such as `cat`,
+gets its paste at once. So does one that spyc doesn't know as a shell.
 
 **A long line** (1,000 bytes on macOS, 4,000 on Linux) is held as well while the shell
 reads its startup files, though it has no line end. The terminal would cut it there and
@@ -1118,8 +1118,9 @@ Otherwise it says one of these:
 
 ### What spyc does with ssh and the host
 
-- spyc reads none of your ssh configuration or keys. It gives the alias to `ssh` as you
-  wrote it, so `~/.ssh/config` decides the user, the port and the jump hosts.
+- spyc gives the alias to `ssh` as you wrote it, so `~/.ssh/config` decides the user, the
+  port and the jump hosts. spyc reads that file itself only when you add a host, for the names in
+  it ([details](#names-from-your-ssh-configuration)), and never your keys.
 - `RequestTTY` and `RemoteCommand` there apply to your own logins. spyc's commands take
   no terminal and run as spyc gives them.
 - spyc's connection uses none of your port forwards (`LocalForward`, `RemoteForward` and
@@ -1127,12 +1128,130 @@ Otherwise it says one of these:
   them free.
 - It never forwards your ssh agent or X11, even with `ForwardAgent yes` or
   `ForwardX11 yes`.
-- Only your own config files can name a host. spyc ignores one in a repository's
-  `.spycrc.toml` and warns you.
+- Only you can name a host, in your own config files or with `:remote add`. spyc ignores
+  one in a repository's `.spycrc.toml` and warns you.
 - From its directory on the host spyc runs only this build's two files, and only when
   they are yours alone. It replaces a file that another build left, that is a link or
   that someone else could have written. If others can write in one of spyc's directories
   there, spyc first makes it yours alone.
+
+### Your hosts: `Space h`
+
+**`Space h`**, or **`^a Space h`** in the pane, lists the hosts of this project, then the
+others spyc knows. Opening it connects to nothing.
+
+```
+This project's hosts
+  buildbox   192.0.2.14      connected                   linux-x86_64   2 tabs         1 more running
+  gpu        192.0.2.31      not connected
+Other hosts
+  staging    2001:db8::1:7   lost, trying again in 8 s                  1 tab in web
+```
+
+| Key | What it does |
+|---|---|
+| `j` and `k` | Move from host to host |
+| `Enter` | Lists what runs there |
+| `t` | Opens a tab there with your shell |
+| `c` | Connects to it |
+| `D` | Disconnects it |
+| `a` | Adds a host: type its name, then what `ssh` is given for it. `Tab` completes that from [your ssh configuration](#names-from-your-ssh-configuration) |
+| `P` | Marks it as a [production host](#production-hosts), or clears the mark |
+| `x` | Takes it off this project's list |
+| `/` | Searches |
+| `q` | Closes the list |
+
+**The second column is the host's address.** For a connected host it is the address your
+connection goes to. For any other it is the one `ssh` would connect to, and it may come in a
+moment after the list opens: spyc asks `ssh -G`, then looks a name up. You see the name
+instead when it isn't found within 5 seconds, or when `ssh` goes through a proxy or a jump
+host, as such a name is looked up over there. The place is empty when there is no more to say
+than the host's name. In a narrow window the system is left out, and `…` shows where other
+words are cut. The state gets shorter, then a long address loses its middle. spyc asks only
+while the list is open, and doesn't save an address. In the reason a connection failed it reads
+`(address)`.
+
+**Each project has its own list**, saved with the session. A host gets on it when you open
+a tab there from the project, or add it. `x` on a host that isn't on the list forgets it, if
+you added it in spyc. It doesn't change your `.spycrc.toml`, and a host with a tab in this
+project stays in view.
+
+**When you disconnect a host**, its tabs stay and their programs run on. spyc asks first,
+and says how many tabs that cuts off. Each then says that you disconnected the host, and its
+label says `[disconnected]`. Nothing connects the host again until you do, with `c`,
+`:remote connect`, `^a R` on one of its tabs or a new tab there. Then each tab has its
+program back. If you close such a tab meanwhile, spyc can't end its program and says so.
+A disconnect lasts as long as this spyc: after `:upgrade`, or `spyc -r`, the tabs connect
+to their hosts again.
+
+**`Enter` on a connected host lists the programs spyc started there**, each with who has it.
+`q` goes back to the hosts. spyc asks each connected host once when you open the list. A
+host that doesn't answer in time says so on its own row, and holds up nothing else.
+
+| It says | What `Enter` does |
+|---|---|
+| `in a tab here` or `in a tab in web` | Goes to that tab |
+| `no tab has it` | Opens it in a tab: the same program, never a second one |
+| `open in another spyc` | It is another session's, even while that one has its host disconnected. Brings that session's tabs here, as `:attach tab` does. spyc asks first if a terminal has the session open |
+| `open on another machine` or `open in another terminal` | Nothing: leave it there first |
+| `started from elsewhere` | Nothing: only the machine that started it can open it |
+| `has ended` | Nothing |
+
+`:remote list`, `:remote connect`, `:remote disconnect`, `:remote add`, `:remote remove` and
+`:remote production` do the same without the list.
+
+### Names from your ssh configuration
+
+When you add a host, `Tab` completes what `ssh` is given for it: the names of the `Host`
+lines in `~/.ssh/config` and in the files it includes. Lines for several hosts, with `*`,
+`?` or `!`, are left out. Several matches show in the status line, and `Tab` steps through
+them.
+
+spyc reads those files when you press `a`, or at your first `Tab` when you type
+`:remote add` yourself. It keeps nothing but the names, and forgets them when the prompt
+closes. It writes nothing there. If a file can't be read there are no names from it, and you
+type the alias yourself.
+
+### Production hosts
+
+Mark a host as a production host, so that you don't end something there by habit. In your
+own `.spycrc.toml`:
+
+```toml
+[remote.hosts.shop]
+alias = "shop-prod-1"
+production = true
+```
+
+For a host you added in spyc, press `P` on it in `Space h`, or type
+`:remote production shop`. `P` again, or `:remote production shop off`, clears the mark. For
+a host that your configuration names, set the mark there. One you set in spyc stays until you
+clear it, even if your configuration names the host later. A repository's `.spycrc.toml` can
+neither set nor clear a mark. If you rename a marked host in your configuration or take it out,
+a tab you have open there keeps its mark.
+
+```
+─[1]  web ─PROD[2]  sh@shop  PRODUCTION host shop ── shop:~/ ─────────────
+```
+
+**You see it** in red, and as a word when there is no colour. Each tab on the host has `PROD`
+before its number. With too many tabs for the width, only the tab in front keeps it. While such
+a tab is in front the pane's divider is red and, where there is room, names the host. Lines that
+wait in the tab are said in place of that name. The host's row in `Space h` says `production`,
+an agent there has `PROD` on [the agent board](projects.md#the-agent-board), and a file you open
+from the host has `PRODUCTION` before its title.
+
+**spyc asks once, naming the host,** before it:
+
+- closes a tab there (`^a x`) or restarts one (`^a R`), even one whose program has ended;
+- disconnects the host (`D`), even with no tab on it;
+- closes a project with a program there (`Space x`), or quits (`:q`, and `Q` in its message).
+
+`:remote remove` doesn't forget a production host while it is connected.
+
+The mark does nothing else. `^d` leaves the programs running as always, and what you type goes
+straight to them. An agent on the host can do what one on any other host can, no more and no
+less ([its tools](#spycs-tools-for-an-agent-on-a-host)).
 
 ## Tabs on a remote host
 
@@ -1264,7 +1383,8 @@ there:
   they pass by a newer relative path whose folder can't be told, or one with characters that
   don't show, such as a name that isn't UTF-8.
 - **`J`** offers the tab's newest path as `buildbox:/srv/app/src/a.rs:12`. You can type one too,
-  for any host in `[remote.hosts]` that spyc is connected to: `buildbox:/etc/hosts`,
+  for [any of your hosts](#your-hosts-space-h) that spyc is connected to, even one with no tab:
+  `buildbox:/etc/hosts`,
   `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home
   there when the tab isn't on that host). A path with no host is this machine's.
 - **With a [`map`](../config/remote.md#files-you-open-from-a-host-map)** that names a file here
@@ -1282,7 +1402,8 @@ come, and gets its colours or its laid-out view behind, as
 that and not opened, and so is a path that isn't there. If a start-up file of your login
 shell there (`.zshenv`, `.bashrc`) reads all of its input, it takes what spyc asks too: spyc
 then says so and opens nothing. A path with characters that don't show isn't asked for.
-While the tab has no link to its host these keys say so, and work again once it is back.
+While spyc has no connection to the host these keys say so, and work again once it is back. After
+`D` in `Space h` that is when you connect the host again.
 
 Other keys at a remote tab:
 

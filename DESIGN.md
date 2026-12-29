@@ -215,7 +215,10 @@ rather than create a new modal type.
   parts them from the rows. The heading and the rule can't be chosen, and no
   line wraps: a name is cut first, with `…`, then the ages go, then the
   intents. The head never takes a row off a short screen: its lines shrink to
-  one, `Claimed by: ^a 1 claude and 2 more`, and go where that has no room.
+  one, `Claimed by: ^a 1 claude and 2 more`, and where that has no room the
+  box's top border has it, `a.rs · claimed: ^a 1 claude +2`: `? all keys` gives
+  way to it, then the agent's name, its key and last the file's name, never the
+  count.
   The pop-up of a click on a claim mark is a menu of these lines alone, so it
   has `j` and `k` for `↓` and `↑`.
 - **Menu hint** — once a row fires by a click or `Enter`, the prompt row

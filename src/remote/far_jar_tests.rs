@@ -12,6 +12,7 @@ fn at() -> Ready {
         entry: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab".into(),
         jar: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab/spyc-jar".into(),
         jar_sha256: "0123456789ab".repeat(5) + "0123",
+        spyc_sha256: "0123456789ab".repeat(5) + "0123",
         sockets: "/run/user/1000/spyc/jars".into(),
         home: "/home/me".into(),
         here: "9e107d".into(),

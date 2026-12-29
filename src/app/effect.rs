@@ -64,6 +64,8 @@ pub enum Effect {
         /// `$`'s own handoff (#686): paints the `subshell_banner` marker
         /// and exports `SPYC_SUBSHELL=1` for the child's prompt to show.
         subshell: bool,
+        /// Where the child runs; `None` for the focused column's directory.
+        cwd: Option<std::path::PathBuf>,
     },
 
     /// A-class. Copy `text` to the system clipboard, then flash the
@@ -312,10 +314,10 @@ pub enum Effect {
     /// `runtime.makefile_reads` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
-    /// Connect to a remote host and ready it (`:remote connect`) on a
-    /// worker; it lands on the project's `remote_results` and wakes with
+    /// Connect to a remote host and ready it, or end its connection, on a
+    /// worker; it lands on the project's `remote_results` or `pickers.hosts.ended`, with
     /// `Message::Wake(Wake::Remote)`.
-    RemoteConnect(super::remote_host::RemoteConnect),
+    Remote(super::remote_host::Work),
 
     /// Read what `:pane-info` asks of a tab on a detached worker: its jar's
     /// describe, or a jarless tab's foreground process. It lands on its
@@ -738,6 +740,7 @@ impl From<PostAction> for Vec<Effect> {
                 args,
                 pause_after,
                 subshell,
+                cwd: None,
             }],
         }
     }
@@ -859,7 +862,7 @@ pub mod matchers {
             | Effect::Inventory(_)
             | Effect::ReadMakefile(_)
             | Effect::ReadPaneInfo(_)
-            | Effect::RemoteConnect(_)
+            | Effect::Remote(_)
             | Effect::Worktree(_) => false,
         }
     }
@@ -1220,8 +1223,10 @@ mod tests {
                     args,
                     pause_after,
                     subshell,
+                    cwd,
                 },
             ] => {
+                assert_eq!(*cwd, None);
                 assert_eq!(program, "sh");
                 assert_eq!(args, &["-c".to_string(), "echo hi".to_string()]);
                 assert!(pause_after, "pause_after must flow through byte-identical");
