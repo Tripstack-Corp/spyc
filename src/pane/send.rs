@@ -130,7 +130,7 @@ impl Pane {
 
     /// Typing stops here, `behind` so many bytes that wait: the error that says
     /// so.
-    fn stop_typing(&mut self, behind: usize) -> anyhow::Error {
+    pub(super) fn stop_typing(&mut self, behind: usize) -> anyhow::Error {
         self.held_input.stopped = Some(behind);
         self.typing_stopped(behind)
     }
