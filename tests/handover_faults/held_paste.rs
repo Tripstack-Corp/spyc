@@ -109,6 +109,17 @@ impl Shell {
         self.shows(&format!("back-{}", at + 1));
     }
 
+    /// Wait for macOS's bash to be at an empty prompt. What is typed right
+    /// behind the key that ends a vim is read by that vim, and lost.
+    fn prompts(&self) {
+        let empty = |screen: &str| screen.lines().any(|line| line.trim() == "bash-3.2$");
+        eventually(
+            "bash is at its prompt again",
+            || empty(&self.screen()),
+            || self.screen(),
+        );
+    }
+
     /// Two lines pasted now wait, and go when they are dropped.
     fn holds(&self, when: &str) {
         self.a.type_keys(LINES);
@@ -178,6 +189,7 @@ fn what_macoss_bash_runs_lets_no_later_lines_in() {
         sh.a.type_keys(format!("{runs}\r").as_bytes());
         sh.shows(up);
         sh.a.type_keys(format!("{leaves}\r").as_bytes());
+        sh.prompts();
         sh.is_back(at);
         sh.holds(runs);
     }
@@ -206,6 +218,7 @@ fn marks_a_gone_program_left_on_let_nothing_into_macoss_bash() {
         sh.a.type_keys(format!("{runs}\r").as_bytes());
         sh.shows(up);
         sh.a.type_keys(leaves.as_bytes());
+        sh.prompts();
         for at in 1..=2 {
             sh.is_back(at);
             sh.holds(runs);
