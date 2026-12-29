@@ -1137,6 +1137,53 @@ mod tests {
         assert!(!path.exists(), "a save that lists the tab left its mark");
     }
 
+    /// #2743: a save that lists a tab or a task another running spyc is
+    /// starting leaves that spyc's mark, of the tab as it is and as it was
+    /// before a restart: only that spyc's own save says as much. Once that spyc
+    /// has gone, the save takes the mark.
+    #[test]
+    fn a_save_leaves_the_mark_of_another_spyc_that_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .fork_spawn()
+            .unwrap();
+        let spyc = crate::pane::jar::process_of(other.id()).expect("premise: its start reads");
+        let mark = |tab: &str, replaces: &[&str]| {
+            let starter = super::Starter {
+                pid: spyc.pid,
+                started: Some(spyc.started),
+                exact: spyc.exact,
+                start: super::Start {
+                    replaces: replaces.iter().map(ToString::to_string).collect(),
+                    ..super::Start::unasked_at(&place.socket(tab), tab, Vec::new())
+                },
+                table: super::table::here(),
+            };
+            let path = super::path_of_tab(&place.tokens, tab);
+            crate::state::private::make_dir(&place.tokens).unwrap();
+            crate::state::private::write(&path, &serde_json::to_vec(&starter).unwrap()).unwrap();
+            path
+        };
+        let marks = [mark("tab", &["old"]), mark("old", &[]), mark("task", &[])];
+        let mut saved = session(serde_json::json!({
+            "pane_id": "tab", "jar_socket": place.socket("tab"), "program_state": "ended",
+        }));
+        saved.tasks.push(crate::state::sessions::SavedTask {
+            title: "task".into(),
+            cmd_display: "task".into(),
+            jar_socket: place.socket("task"),
+        });
+        let left = || marks.each_ref().map(|path| path.exists());
+        super::taken_by_a_save(&place.tokens, &saved);
+        assert_eq!(left(), [true; 3], "(tab, before its restart, task)");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        super::taken_by_a_save(&place.tokens, &saved);
+        assert_eq!(left(), [false; 3], "its spyc gone");
+    }
+
     /// #2563: a start that waits for `spyc-jar` is marked as one that got no
     /// further. The mark stays over a save older than the tab and one made as it
     /// waits, goes if the start does, and says so no longer, and stays, once the
