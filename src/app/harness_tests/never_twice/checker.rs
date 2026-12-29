@@ -44,7 +44,6 @@ fn reopen(app: &mut App) -> String {
 /// Project `y` in view, a claude in conversation [`SID`] in its one tab, its
 /// jar one that stops with its files gone once its program has ended.
 fn claude_in_y(t: &mut Three, dir: &Path) -> i32 {
-    std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
     let home = dir.join("claude-home");
     super::super::claude_home::conversation(&home, &t.y_home, SID, "hello", false);
     let app = &mut t.app;
@@ -184,7 +183,6 @@ fn a_close_after_a_lapse_leaves_the_next_owners_program_alone() {
     for project in [false, true] {
         with_three(|t| {
             let dir = short_dir();
-            std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
             let app = &mut t.app;
             app.runtime.jar_place.as_mut().unwrap().binary = built_jar();
             leader(app, '2');

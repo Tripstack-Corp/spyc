@@ -122,10 +122,12 @@ struct Told;
 
 impl StartNotes for Told {
     fn waiting(&mut self) {
-        eprintln!("spyc: waiting for another session's jar to start");
+        crate::stderr_capture::say("spyc: waiting for another session's jar to start");
     }
     fn slow(&mut self, secs: u64) {
-        eprintln!("spyc: its jar hasn't answered after {secs} s: waiting on");
+        crate::stderr_capture::say(format_args!(
+            "spyc: its jar hasn't answered after {secs} s: waiting on"
+        ));
     }
 }
 
@@ -134,9 +136,9 @@ impl StartNotes for Told {
 fn in_its_own_jar(session: &Manifest) -> anyhow::Result<Running> {
     let name = &session.name;
     let shown = spyc_jar::clean::shown_name(name);
-    eprintln!(
+    crate::stderr_capture::say(format_args!(
         "spyc: {shown}'s spyc has ended, as when its terminal closes: taking the session over"
-    );
+    ));
     super::super::shutdown::free_ended(&this_users_sessions(), name);
     let exe = crate::paths::installed_spyc()?;
     let cwd = (session.active().map(|p| p.anchor().to_path_buf()))
@@ -180,7 +182,9 @@ fn handed_over(session: &Manifest) -> anyhow::Result<Running> {
          a terminal outside it"
     );
     let asked = crate::mcp::ask_detach(pid, session.id, &this_terminal(), || {
-        eprintln!("spyc: {shown} is moving here from the terminal it was open in");
+        crate::stderr_capture::say(format_args!(
+            "spyc: {shown} is moving here from the terminal it was open in"
+        ));
     });
     let sessions = this_users_sessions();
     match asked {

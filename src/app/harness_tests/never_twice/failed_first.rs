@@ -26,10 +26,9 @@ fn with_no_place<T>(app: &mut App, dir: &Path, f: impl FnOnce(&mut App) -> T) ->
 }
 
 /// A program of a tab that ran without a jar, outliving its spyc: its pid and
-/// the tab's save. What this spyc starts from here on, it starts in jars.
+/// the tab's save.
 fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
-    app.state.active_project_mut().config.pane.jars = false;
-    assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
+    app.open_tab_outside_a_jar(&hup_ignoring(dir), dir);
     eventually("its program started", || !starts(dir).is_empty());
     let first = starts(dir)[0];
     let saved = saved_and_crashed(app);
@@ -37,7 +36,6 @@ fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
         saved.jar_socket.is_none() && saved.jar_program.is_some(),
         "premise: the save names the program, and no jar"
     );
-    app.state.active_project_mut().config.pane.jars = true;
     (first, saved)
 }
 
@@ -207,32 +205,6 @@ fn a_restart_after_a_restore_whose_worker_panicked_first_looks_for_the_program()
         let named = saved_now(&mut app).jar_program;
         looks_first(&mut app, dir.path(), first);
         assert_eq!(named, saved.jar_program, "the failed tab's save");
-    });
-}
-
-/// `y` to running tabs without jars starts the failed tab again on a PTY of
-/// spyc's: it looks first too.
-#[test]
-fn the_offer_to_run_without_jars_looks_for_a_failed_tabs_program() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, saved) = outlived_its_spyc(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        restore_stops(&mut app, dir.path(), &saved, first);
-        let tab = tabs(&mut app).active_info().id.clone();
-        app.tab_has_no_usable_jar(app.state.active, tab, (None, None), "none here");
-        app.handle_key(key('y')).unwrap();
-        app.run_tabs_without_jars();
-        eventually("the tab to start or refuse", || {
-            starts(dir.path()).len() > 1
-                || held_text(&mut app)
-                    .replace('\n', "")
-                    .contains("nothing was started")
-        });
-        let shown = held_text(&mut app).replace('\n', "");
-        still_one_copy(dir.path(), first, &shown);
-        looks_first(&mut app, dir.path(), first);
     });
 }
 

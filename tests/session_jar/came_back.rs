@@ -83,7 +83,7 @@ fn a_session_attached_again_leaves_a_shared_names_log() {
 fn a_session_restored_leaves_a_shared_names_log() {
     let dirs = Dirs::new();
     // A tab, so that the quit saves the session and the restore has one.
-    let config = "[pane]\njars = false\ntabs = [\"cat\"]\n";
+    let config = "[pane]\ntabs = [\"cat\"]\n";
     let (stays, mut goes) = two_of_one_name(&dirs, config);
     goes.quit_spyc();
     let back = Attached::start(&dirs, &["-r"]);

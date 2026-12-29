@@ -141,9 +141,8 @@ const CASES: &[Case] = &[
         },
     ),
     (
-        "a tab outside a jar",
+        "a tab",
         |app, dir| {
-            app.state.active_project_mut().config.pane.jars = false;
             assert!(!app.open_pane_tab_in("cat", dir), "a tab opens");
         },
         |_| {},

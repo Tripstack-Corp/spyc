@@ -35,6 +35,7 @@
 mod boot;
 pub mod exact;
 mod left_running;
+mod looks;
 pub mod table;
 #[cfg(not(all(test, target_os = "linux")))]
 use crate::running::signalable;
@@ -43,6 +44,8 @@ pub use exact::{Exact, same as exact_same};
 pub use left_running::left_running;
 #[cfg(test)]
 pub mod exact_tests;
+#[cfg(test)]
+mod look_again_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod unseen_tests;
 #[cfg(test)]
@@ -517,6 +520,14 @@ thread_local! {
     /// boot time a read on it sees: Linux's boot time is the wall clock less
     /// the time since boot, so a step moves it by as much (#1697).
     pub static CLOCK_STEP: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    /// What happens as the next looks on this thread for what a program left
+    /// have listed its processes and not yet read them, a step for each look
+    /// (#2659).
+    pub static AS_LISTED: std::cell::RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    /// Whether this thread can't list the processes that run, as when no file
+    /// can be opened for it.
+    pub static NONE_LISTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A process as a test shows it to this thread: its pid, which a signal
     /// still reaches, and its `/proc/<pid>/stat`. It stands for one the
     /// kernel is reaping, a moment no test can hold.
@@ -764,53 +775,6 @@ const fn parent_of(_pid: u32) -> Option<u32> {
     None
 }
 
-/// Every process in session `sid`, as its leader's pid. A session read as 0
-/// (a kernel thread's, or one outside this pid namespace) is no session
-/// `sid` names.
-#[cfg(target_os = "macos")]
-fn session_pids(sid: u32) -> Vec<u32> {
-    use libproc::processes::{ProcFilter, pids_by_type};
-    let Ok(sid) = i32::try_from(sid) else {
-        return Vec::new();
-    };
-    pids_by_type(ProcFilter::All)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|pid| {
-            i32::try_from(*pid)
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-                .and_then(spyc_jar::process::session_of)
-                .is_some_and(|s| s != 0 && s == sid)
-        })
-        .collect()
-}
-
-#[cfg(target_os = "linux")]
-fn session_pids(sid: u32) -> Vec<u32> {
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    dir.flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| stat_session(*pid) == Some(sid))
-        .collect()
-}
-
-/// The session in `/proc/<pid>/stat`, counted as [`stat_group`] counts: the
-/// field after the group.
-#[cfg(target_os = "linux")]
-fn stat_session(pid: u32) -> Option<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = &stat[stat.rfind(')')? + 1..];
-    rest.split_whitespace().nth(3)?.parse().ok()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn session_pids(_sid: u32) -> Vec<u32> {
-    Vec::new()
-}
-
 /// What runs under a program's session and group ids, as
 /// [`left_of_exactly`] finds it: every process counted, and whether they
 /// are tied to the program's own group by start time, which alone lets them
@@ -881,12 +845,7 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     } else {
         boot_time()
     };
-    let mut left: Vec<u32> = group_pids(pid)
-        .into_iter()
-        .chain(session_pids(pid))
-        .filter(|p| *p != std::process::id())
-        .filter(|p| left_by_exactly(boot, started, exact, read_of(*p)))
-        .collect();
+    let mut left = looks::running_under(pid, |p| left_by_exactly(boot, started, exact, read_of(p)));
     // Alive and this user's, its start unread just now: the program, as far
     // as can be told, and never a reason to start beside it.
     if judged == Some(Saved::Unconfirmed) {

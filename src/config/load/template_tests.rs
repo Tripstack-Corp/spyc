@@ -128,10 +128,6 @@ fn wrong(dir: &Path, these: &[usize]) -> Option<String> {
         let is_builtin = format!("{masks:?}") == format!("{builtin:?}");
         return (same || !is_builtin).then(|| "it isn't spyc's own mask".into());
     }
-    if key == "pane.jars" {
-        // On by default, but not in a unit test.
-        return (!config.pane.jars).then(|| "it isn't in force".into());
-    }
     match (EXAMPLES.contains(&key.as_str()), same) {
         (true, true) => Some("nothing changed".into()),
         (false, false) => Some("it isn't the default".into()),
@@ -215,6 +211,8 @@ fn the_template_shows_every_setting() {
     assert!(all.len() > 60, "found only {all:?}");
     // For a file under `projects/` alone, which `:project config` makes with it.
     all.remove("home");
+    // Read only to say that it does nothing.
+    assert!(all.remove("pane.jars"), "{all:?}");
     let missing: Vec<_> = all.difference(&shown).collect();
     assert!(missing.is_empty(), "{missing:?}");
 }

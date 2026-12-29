@@ -1,8 +1,8 @@
 //! A tab refused beside what its lost program left starts once that has
 //! gone (#1910), judged by pid and exact start: after a refused restart,
-//! after a restore beside a survivor, and after one more save and restore,
-//! with jars and without. While anything of it runs a restart refuses, and
-//! a tab whose save names nobody refuses for good.
+//! after a restore beside a survivor, and after one more save and restore.
+//! While anything of it runs a restart refuses, and a tab whose save names
+//! nobody refuses for good.
 
 use super::saved::{restored, saved_now};
 use super::*;
@@ -173,14 +173,13 @@ fn a_refused_tabs_save_names_what_it_was_refused_beside() {
 
 /// A tab restored `[detached]` beside its program, which outlived its jar,
 /// refuses `^a R` while that runs and starts once it has gone.
-fn restored_beside_a_survivor(jars: bool, saves: usize) {
+fn restored_beside_a_survivor(saves: usize) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let program = hup_ignoring(dir.path());
         let (first, mut saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
         let _ends = Ends(vec![first]);
-        app.state.active_project_mut().config.pane.jars = jars;
         for _ in 0..saves {
             restored(&mut app, dir.path(), &saved, 1);
             saved = saved_and_crashed(&mut app);
@@ -203,36 +202,29 @@ fn restored_beside_a_survivor(jars: bool, saves: usize) {
 
 #[test]
 fn a_tab_restored_beside_a_survivor_starts_once_it_has_gone() {
-    restored_beside_a_survivor(true, 0);
-}
-
-/// With jars off, the jar having died before the restore.
-#[test]
-fn a_tab_restored_beside_a_survivor_with_jars_off_starts_once_it_has_gone() {
-    restored_beside_a_survivor(false, 0);
+    restored_beside_a_survivor(0);
 }
 
 /// Saved from its `[detached]` stand-in and restored once more.
 #[test]
 fn a_tab_restored_twice_beside_a_survivor_starts_once_it_has_gone() {
-    restored_beside_a_survivor(true, 1);
+    restored_beside_a_survivor(1);
 }
 
 /// A tab that ran without a jar, its program outliving its spyc: the
 /// restore's own start refuses beside it, `^a R` refuses while it runs, and
 /// starts the tab once it has gone.
-fn restored_beside_what_a_jarless_tab_left(jars_at_restore: bool) {
+#[test]
+fn a_jarless_tab_restored_into_a_jar_beside_what_it_left_starts_once_that_has_gone() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        app.state.active_project_mut().config.pane.jars = false;
-        assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
+        app.open_tab_outside_a_jar(&hup_ignoring(dir.path()), dir.path());
         eventually("its program started", || !starts(dir.path()).is_empty());
         let first = starts(dir.path())[0];
         let _ends = Ends(vec![first]);
         let saved = saved_and_crashed(&mut app);
         assert!(saved.jar_socket.is_none(), "premise: the tab has no jar");
-        app.state.active_project_mut().config.pane.jars = jars_at_restore;
         let shown = restored(&mut app, dir.path(), &saved, 1);
         assert_eq!(starts(dir.path()), vec![first], "{shown}");
         assert!(shown.contains("nothing was started"), "premise: {shown}");
@@ -245,17 +237,6 @@ fn restored_beside_what_a_jarless_tab_left(jars_at_restore: bool) {
             "a refusal names a jar the tab never had: {flash}"
         );
     });
-}
-
-#[test]
-fn a_jarless_tab_restored_beside_what_it_left_starts_once_that_has_gone() {
-    restored_beside_what_a_jarless_tab_left(false);
-}
-
-/// The same, the restoring spyc running tabs in jars.
-#[test]
-fn a_jarless_tab_restored_into_a_jar_beside_what_it_left_starts_once_that_has_gone() {
-    restored_beside_what_a_jarless_tab_left(true);
 }
 
 /// A tab restored beside its gone program's child, which runs on in the
@@ -441,31 +422,6 @@ fn a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts() {
         saved.program_state = SavedProgramState::Starting;
         saved.jar_program = None;
         restored(&mut app, dir.path(), &saved, 1);
-        names_nobody(&mut app, dir.path(), first);
-    });
-}
-
-/// A tab left to its running jar by a spyc without jars: that jar may run a
-/// program started since the save, so once it has gone the program the save
-/// names vouches for nothing.
-#[test]
-fn a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, socket, jar) = hup_tab(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        let saved = saved_now(&mut app);
-        assert!(saved.jar_program.is_some(), "premise: it names the program");
-        crash_away(&mut app, &socket);
-        app.state.active_project_mut().config.pane.jars = false;
-        restored(&mut app, dir.path(), &saved, 1);
-        assert!(tabs(&mut app).active().detached(), "premise: [detached]");
-        panics_away(&socket, jar);
-        eventually("the jar to have gone", || {
-            crate::pane::jar::held(Some(&socket), None).is_none()
-                && !runs(jar.as_raw_nonzero().get())
-        });
         names_nobody(&mut app, dir.path(), first);
     });
 }

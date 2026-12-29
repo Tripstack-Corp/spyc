@@ -44,13 +44,11 @@ struct Shell {
 }
 
 impl Shell {
-    /// With its tab in a jar or not: without one, spyc itself asks the terminal
-    /// who is in front.
-    fn open(jars: bool, shell: &str, zshrc: &str) -> Self {
+    fn open(shell: &str, zshrc: &str) -> Self {
         let world = World::new();
         CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
         let home = world.home("ha", 0);
-        let tabs = format!("[pane]\njars = {jars}\ntabs = [{shell:?}]\n");
+        let tabs = format!("[pane]\ntabs = [{shell:?}]\n");
         std::fs::write(home.join(".spycrc.toml"), tabs).unwrap();
         std::fs::write(home.join(".zshrc"), zshrc).unwrap();
         for fifo in ["go", "on"] {
@@ -148,17 +146,8 @@ impl Shell {
 /// the lines wait for its next prompt, which they are put on.
 #[test]
 fn lines_pasted_behind_a_command_typed_ahead_dont_run() {
-    pasted_behind_a_command_typed_ahead(true);
-}
-
-#[test]
-fn lines_pasted_behind_a_command_typed_ahead_dont_run_without_a_jar() {
-    pasted_behind_a_command_typed_ahead(false);
-}
-
-fn pasted_behind_a_command_typed_ahead(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "echo x > $BEGAN\n: < $GO\nPROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "echo x > $BEGAN\n: < $GO\nPROMPT='P1%# '\n");
     sh.wrote("began", "x\n");
     sh.a.type_keys(b"echo y > $BEGAN; cat $ON\r");
     sh.a.type_keys(LINES);
@@ -180,17 +169,8 @@ fn pasted_behind_a_command_typed_ahead(jars: bool) {
 /// a zsh. That bash itself still never did.
 #[test]
 fn what_macoss_bash_runs_lets_no_later_lines_in() {
-    back_in_macoss_bash(true);
-}
-
-#[test]
-fn what_macoss_bash_runs_lets_no_later_lines_in_without_a_jar() {
-    back_in_macoss_bash(false);
-}
-
-fn back_in_macoss_bash(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "/bin/bash --norc", "PROMPT='P1%# '\n");
+    let sh = Shell::open("/bin/bash --norc", "PROMPT='P1%# '\n");
     sh.shows("bash-3.2$");
     let commit = "git init -q g; git -C g -c user.name=a -c user.email=a@b commit --allow-empty";
     for (at, (runs, up, leaves)) in [
@@ -214,15 +194,6 @@ fn back_in_macoss_bash(jars: bool) {
 /// nobody's: macOS's bash, and what it runs next, would run a marked paste.
 #[test]
 fn marks_a_gone_program_left_on_let_nothing_into_macoss_bash() {
-    marks_left_on(true);
-}
-
-#[test]
-fn marks_a_gone_program_left_on_let_nothing_into_macoss_bash_without_a_jar() {
-    marks_left_on(false);
-}
-
-fn marks_left_on(jars: bool) {
     let _turn = Turn::take();
     let inner = "/bin/bash --norc";
     for (runs, up, leaves, inside) in [
@@ -236,7 +207,7 @@ fn marks_left_on(jars: bool) {
         ),
         ("$BIN/blink; /bin/bash --norc", "bash-3.2$", "", true),
     ] {
-        let sh = Shell::open(jars, inner, "");
+        let sh = Shell::open(inner, "");
         sh.shows("bash-3.2$");
         sh.a.type_keys(format!("{runs}\r").as_bytes());
         sh.shows(up);
@@ -266,17 +237,8 @@ fn marks_left_on(jars: bool) {
 /// new ones go in.
 #[test]
 fn marks_a_job_behind_macoss_bash_asks_for_let_nothing_in() {
-    asked_behind(true);
-}
-
-#[test]
-fn marks_a_job_behind_macoss_bash_asks_for_let_nothing_in_without_a_jar() {
-    asked_behind(false);
-}
-
-fn asked_behind(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "/bin/bash --norc", "");
+    let sh = Shell::open("/bin/bash --norc", "");
     sh.shows("bash-3.2$");
     sh.a.type_keys(b"$BIN/late &\r");
     sh.is_back(1);
@@ -297,17 +259,8 @@ fn asked_behind(jars: bool) {
 /// and not only as something is sent: a paste after them waits.
 #[test]
 fn marks_on_for_a_start_alone_let_nothing_in() {
-    on_for_a_start(true);
-}
-
-#[test]
-fn marks_on_for_a_start_alone_let_nothing_in_without_a_jar() {
-    on_for_a_start(false);
-}
-
-fn on_for_a_start(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "/bin/bash --norc", "");
+    let sh = Shell::open("/bin/bash --norc", "");
     sh.shows("bash-3.2$");
     sh.a.type_keys(b"$BIN/early\r");
     sh.shows("starting");
@@ -322,17 +275,8 @@ fn on_for_a_start(jars: bool) {
 /// runs, before an editor and after.
 #[test]
 fn a_zsh_that_is_up_never_holds_a_paste() {
-    pasted_in_a_zsh_that_is_up(true);
-}
-
-#[test]
-fn a_zsh_that_is_up_never_holds_a_paste_without_a_jar() {
-    pasted_in_a_zsh_that_is_up(false);
-}
-
-fn pasted_in_a_zsh_that_is_up(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     for (at, name) in ["got", "ran"].into_iter().enumerate() {
         let cat = format!("echo {at} > $BEGAN; cat > ${}\r", name.to_uppercase());
@@ -360,17 +304,8 @@ fn pasted_in_a_zsh_that_is_up(jars: bool) {
 /// though the zsh had asked: it waits, and the zsh's own goes in once it is back.
 #[test]
 fn macoss_bash_run_from_a_zsh_holds_a_paste() {
-    run_from_a_zsh(true);
-}
-
-#[test]
-fn macoss_bash_run_from_a_zsh_holds_a_paste_without_a_jar() {
-    run_from_a_zsh(false);
-}
-
-fn run_from_a_zsh(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     for (at, (runs, up)) in [("/bin/bash --norc", "bash-3.2$"), ("sh", "sh-3.2$")]
         .into_iter()
@@ -405,17 +340,8 @@ fn run_from_a_zsh(jars: bool) {
 /// editor behind one that asked.
 #[test]
 fn what_a_macos_bash_was_given_to_run_has_its_paste() {
-    given_to_run(true);
-}
-
-#[test]
-fn what_a_macos_bash_was_given_to_run_has_its_paste_without_a_jar() {
-    given_to_run(false);
-}
-
-fn given_to_run(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     sh.a.type_keys(b"/bin/bash $BIN/reads\r");
     sh.shows("reading");
@@ -442,7 +368,7 @@ fn lines_pasted_into_macoss_bash_wait_for_the_chord_alone() {
     let home = world.home("ha", 0);
     std::fs::write(
         home.join(".spycrc.toml"),
-        "[pane]\njars = true\ntabs = [\"/bin/bash --norc\"]\n",
+        "[pane]\ntabs = [\"/bin/bash --norc\"]\n",
     )
     .unwrap();
     let ran = world.root.join("ran");
@@ -490,17 +416,8 @@ fn lines_pasted_into_macoss_bash_wait_for_the_chord_alone() {
 /// group for a moment. Lines pasted just then are for the bash, which would run them.
 #[test]
 fn macoss_bash_holds_a_paste_while_its_prompt_is_made() {
-    pasted_as_a_prompt_is_made(true);
-}
-
-#[test]
-fn macoss_bash_holds_a_paste_while_its_prompt_is_made_without_a_jar() {
-    pasted_as_a_prompt_is_made(false);
-}
-
-fn pasted_as_a_prompt_is_made(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     let made = "PROMPT_COMMAND='x=$(echo made-$((1+1)) >&2; cat $GO)' /bin/bash --norc\r";
     sh.a.type_keys(made.as_bytes());
@@ -516,17 +433,8 @@ fn pasted_as_a_prompt_is_made(jars: bool) {
 /// program started, looks like that bash in all but this. It reads its paste.
 #[test]
 fn what_reads_in_a_part_of_macoss_bash_has_its_paste() {
-    read_in_a_part(true);
-}
-
-#[test]
-fn what_reads_in_a_part_of_macoss_bash_has_its_paste_without_a_jar() {
-    read_in_a_part(false);
-}
-
-fn read_in_a_part(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     sh.a.type_keys(b"/bin/bash --norc\r");
     sh.shows("bash-3.2$");
@@ -550,17 +458,8 @@ fn read_in_a_part(jars: bool) {
 /// `cat` prints nothing as it starts, so its jar hasn't said that it is in front.
 #[test]
 fn a_silent_program_run_from_macoss_bash_has_its_paste() {
-    pasted_at_a_silent_program(true);
-}
-
-#[test]
-fn a_silent_program_run_from_macoss_bash_has_its_paste_without_a_jar() {
-    pasted_at_a_silent_program(false);
-}
-
-fn pasted_at_a_silent_program(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     sh.shows("P1%");
     sh.a.type_keys(b"/bin/bash --norc\r");
     sh.shows("bash-3.2$");
@@ -580,17 +479,8 @@ fn pasted_at_a_silent_program(jars: bool) {
 /// said that it is in front of the zsh.
 #[test]
 fn macoss_bash_holds_a_paste_before_it_has_printed() {
-    pasted_before_it_has_printed(true);
-}
-
-#[test]
-fn macoss_bash_holds_a_paste_before_it_has_printed_without_a_jar() {
-    pasted_before_it_has_printed(false);
-}
-
-fn pasted_before_it_has_printed(jars: bool) {
     let _turn = Turn::take();
-    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
     let starts = sh.world.root.join("bin/starts");
     std::fs::write(starts, "echo x > $BEGAN\n: < $GO\n").unwrap();
     sh.shows("P1%");

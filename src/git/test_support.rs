@@ -117,7 +117,7 @@ fn write_files(repo: &Path, files: &[(&str, &str)]) {
 }
 
 /// A fresh repo at `root/repo` on `main`, canonical so gix's paths line up.
-fn fresh_repo(root: &Path) -> std::path::PathBuf {
+pub fn fresh_repo(root: &Path) -> std::path::PathBuf {
     let repo = std::fs::canonicalize(root)
         .expect("root exists")
         .join("repo");
@@ -201,6 +201,71 @@ pub fn stale_main_repo(root: &Path) -> std::path::PathBuf {
     write_files(&repo, &[("proj/alpha.txt", "alpha\nfrom the branch\n")]);
     run_git(&repo, &["commit", "-q", "-am", "branch work"]);
     repo
+}
+
+/// A repository at `root/repo`: `main` commits `f.txt`, a change of it is
+/// staged and another isn't. Then `harm` is done, and what it gives is the
+/// second half of the answer.
+pub fn harmed_repo(root: &Path, harm: fn(&Path) -> String) -> (std::path::PathBuf, String) {
+    let repo = fresh_repo(root);
+    write_files(&repo, &[("f.txt", "one\n")]);
+    run_git(&repo, &["add", "-A"]);
+    run_git(&repo, &["commit", "-q", "-m", "base"]);
+    write_files(&repo, &[("f.txt", "two\n")]);
+    run_git(&repo, &["add", "-A"]);
+    write_files(&repo, &[("f.txt", "six\n")]);
+    let named = harm(&repo);
+    (repo, named)
+}
+
+/// Where the object `rev` names is, and its id.
+fn object_of(repo: &Path, rev: &str) -> (std::path::PathBuf, String) {
+    let id = run_git(repo, &["rev-parse", rev]).trim().to_owned();
+    let (dir, file) = id.split_at(2);
+    (repo.join(".git/objects").join(dir).join(file), id)
+}
+
+/// Something that keeps git from reading a repository: its name, and what does
+/// it and gives what a reason must name.
+pub type Harm = (&'static str, fn(&Path) -> String);
+
+pub const TREE_GONE: Harm = ("HEAD's tree is gone", |repo| {
+    let (at, id) = object_of(repo, "HEAD^{tree}");
+    std::fs::remove_file(at).expect("the tree is there");
+    id
+});
+
+pub const TREE_CUT: Harm = ("HEAD's tree is cut short", |repo| {
+    let (at, id) = object_of(repo, "HEAD^{tree}");
+    let whole = std::fs::read(&at).expect("the tree is there");
+    // git leaves an object read-only.
+    std::fs::remove_file(&at).expect("the tree goes");
+    std::fs::write(&at, &whole[..whole.len() / 2]).expect("half of it is back");
+    id
+});
+
+pub const COMMIT_GONE: Harm = ("HEAD's commit is gone", |repo| {
+    let (at, id) = object_of(repo, "HEAD");
+    std::fs::remove_file(at).expect("the commit is there");
+    id
+});
+
+pub const INDEX_DAMAGED: Harm = ("the index is damaged", |repo| {
+    std::fs::write(repo.join(".git/index"), "DIRC, and no more of one").expect("write");
+    "index".to_owned()
+});
+
+/// Its size is as staged, so that git has to read it to tell.
+pub const FILE_CLOSED: Harm = ("a changed file can't be opened", |repo| {
+    use std::os::unix::fs::PermissionsExt;
+    let closed = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(repo.join("f.txt"), closed).expect("chmod");
+    "f.txt".to_owned()
+});
+
+/// Whether this process opens a file closed to it, as root does.
+pub fn opens_anything(repo: &Path) -> bool {
+    std::fs::File::open(repo.join("f.txt")).is_ok()
 }
 
 #[cfg(test)]

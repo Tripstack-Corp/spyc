@@ -89,7 +89,11 @@ impl Patience {
         );
         if self.said.elapsed() >= SAY_EVERY {
             self.said = Instant::now();
-            eprintln!("still waiting for {}, {} s in", self.what, waited.as_secs());
+            crate::said::say(format_args!(
+                "still waiting for {}, {} s in",
+                self.what,
+                waited.as_secs()
+            ));
         }
     }
 }

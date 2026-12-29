@@ -23,7 +23,6 @@ mod widget;
 pub use closes::Closes;
 pub use early::Landed;
 pub use launch::Launch;
-pub use send::HeldInput;
 pub use tabs::{
     AgentActivity, PaneTabs, ReportedStatus, RetiredReason, RunningAgent, TabEntry, TabInfo,
 };

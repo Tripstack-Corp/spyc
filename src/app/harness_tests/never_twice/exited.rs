@@ -12,8 +12,6 @@ use super::*;
 enum By {
     /// `^a R`.
     Key,
-    /// `^a R` once `[pane] jars = false` has been read.
-    KeyJarsOff,
     /// `:hooks on!`'s restart of a claude tab.
     Hooks,
 }
@@ -26,7 +24,6 @@ fn started_again(app: &mut App, by: By) -> String {
         let id = tabs(app).active_info().id.clone();
         app.restart_claude_tab(&id);
     } else {
-        app.state.active_project_mut().config.pane.jars = by == By::Key;
         app.restart_active_tab();
     }
     match &app.state.mode {
@@ -123,18 +120,6 @@ fn a_restart_right_after_its_programs_exit_is_not_refused_as_its_jar_ends() {
 #[test]
 fn a_restart_right_after_its_programs_exit_asks_nothing_as_its_jar_ends() {
     a_tab_starts_again_while_its_jar_ends("socket-gone", By::Key);
-}
-
-/// With jars off since the tab started, as with them on: not refused.
-#[test]
-fn a_restart_without_jars_right_after_its_programs_exit_is_not_refused() {
-    a_tab_starts_again_while_its_jar_ends("files-gone", By::KeyJarsOff);
-}
-
-/// With jars off since the tab started, as with them on: nothing is asked.
-#[test]
-fn a_restart_without_jars_right_after_its_programs_exit_asks_nothing() {
-    a_tab_starts_again_while_its_jar_ends("socket-gone", By::KeyJarsOff);
 }
 
 /// `:hooks on!` starts the tab too, its jar's files gone, and doesn't leave it
