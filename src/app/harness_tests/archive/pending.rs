@@ -575,6 +575,7 @@ fn a_put_member_can_be_opened_yanked_and_deleted() {
             ),
         );
         assert!(fx.is_empty(), "nothing to extract: {fx:?}");
+        app.land_paged_files();
         assert_eq!(
             app.state.flash.as_ref().map(|f| f.text.clone()),
             None,

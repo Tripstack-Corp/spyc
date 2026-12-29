@@ -527,6 +527,12 @@ impl App {
         if landed.is_empty() {
             return (false, Vec::new());
         }
+        #[cfg(test)]
+        {
+            let paged = |landed: &&Landed| matches!(landed.1, FileOutcome::FilePaged { .. });
+            let paged = landed.iter().filter(paged).count();
+            self.runtime.paging = self.runtime.paging.saturating_sub(paged);
+        }
         let changed = !(landed.iter()).all(|(_, outcome)| outcome.changes_nothing());
         self.settle_copies_in();
         let shown = self.notice_shown();

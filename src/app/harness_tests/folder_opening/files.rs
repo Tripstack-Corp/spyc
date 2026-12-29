@@ -107,15 +107,16 @@ fn no_way_to_a_file_holds_the_loop() {
     for (name, open) in OPENERS {
         with_loop(|on| {
             let (here, go) = (on.here.clone(), on.here.join("go"));
-            let says = "sh -c 'until [ -e go ]; do sleep 0.02; done; echo it goes on; cat'";
-            assert!(on.app.open_landed_tab_in(says, &here), "premise: a tab");
+            let says = crate::test_programs::runs_once_written(&go);
+            assert!(on.app.open_landed_tab_in(&says, &here), "premise: a tab");
             on.app.set_pane_focus(false);
             on.app.snapshot_pane_routing();
             let slow = ReadWatch::holding(&z(on));
             open(on);
             until_read(on, &slow);
             assert!(pager(on).is_none(), "{name}: an empty view");
-            std::fs::write(&go, "").unwrap();
+            std::fs::write(here.join("ready"), "echo it goes on\n").unwrap();
+            std::fs::rename(here.join("ready"), &go).unwrap();
             crate::patience::until("the program's line", Duration::from_millis(5), || {
                 on.app.drain_pane_output();
                 drawn(&mut on.app).contains("it goes on")
@@ -152,7 +153,7 @@ fn esc_gives_a_file_up_and_its_late_read_opens_nothing() {
             slow.let_go();
             on.land();
             assert!(pager(on).is_none(), "{name}");
-            assert_eq!(on.said(), gave_up, "{name}");
+            assert_eq!(on.said(), "", "{name}: nothing is said of it");
         });
     }
 }

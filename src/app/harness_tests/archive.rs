@@ -151,6 +151,7 @@ fn settle(app: &mut App, effects: Vec<Effect>) {
         }
         let (_, fx) = app.apply_archive_outcomes();
         next.extend(fx);
+        next.extend(app.land_paged_files());
         app.apply_graveyard_outcomes();
         app.apply_inventory_outcomes();
         let (_, file_fx) = app.apply_file_outcomes();

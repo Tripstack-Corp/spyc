@@ -568,7 +568,7 @@ fn a_link_is_followed_off_the_loop() {
         on.on(&to_file);
         on.keys("\n");
         assert!(on.app.view.project().pager.is_none(), "not on the loop");
-        on.land();
+        jumps::land_all(on);
         let pager = on.app.view.project_mut().pager.take().expect("a pager");
         assert_eq!(pager.source_path.as_deref(), Some(to_file.as_path()));
         on.app.snapshot_pane_routing();
@@ -601,7 +601,7 @@ fn an_inventory_item_opens_once_its_folder_has() {
         on.keys("\n");
         assert!(on.app.view.project().pager.is_none());
         slow.let_go();
-        on.land();
+        jumps::land_all(on);
         assert_eq!(on.dir(), on.sub);
         let col = on.app.state.cur();
         assert_eq!(col.rows[col.cursor.index].path, item);

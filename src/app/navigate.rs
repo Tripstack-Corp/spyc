@@ -459,7 +459,9 @@ mod tests {
     fn gf_diverts_non_regular_file_off_the_input_thread() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
-            let dir = tmp.path().to_path_buf();
+            // A file under the state root is opened as a member, and refused so.
+            let work = tempfile::tempdir().unwrap();
+            let dir = work.path().to_path_buf();
             let sock = dir.join("s.sock");
             let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
             let mut app = App::test_app(dir);

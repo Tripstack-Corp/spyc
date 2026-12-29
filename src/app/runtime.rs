@@ -489,6 +489,9 @@ pub(super) struct Runtime {
     /// Where off-thread file operations land, each tagged with the project
     /// that started it (`App::spawn_file_op`).
     pub(super) file_results: Landing<(super::state::ProjectId, file_ops::FileOutcome)>,
+    /// How many `FileOp::PageFile`s are out, for a test that waits for them.
+    #[cfg(test)]
+    pub(super) paging: usize,
     /// Where the off-thread middle-click clipboard read lands
     /// (`Effect::PasteFromClipboard`). The worker lands the read's result here
     /// and wakes with `Message::Wake(Wake::ClipboardPaste)`; `apply_clipboard_pastes`
@@ -699,6 +702,8 @@ impl Runtime {
             staging_watches: std::collections::HashMap::new(),
             editor_copies: Vec::new(),
             file_results: Landing::default(),
+            #[cfg(test)]
+            paging: 0,
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),

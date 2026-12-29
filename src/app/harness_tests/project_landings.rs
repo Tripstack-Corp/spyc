@@ -237,6 +237,7 @@ fn settle_archive(app: &mut App) -> Vec<Effect> {
             .partition(|e| matches!(e, Effect::Archive(_)));
         rest.extend(others);
         run_archive_ops(app, ops);
+        rest.extend(app.land_paged_files());
         if app.runtime.archive_results.is_empty() {
             // A worker the drain started itself may still be running.
             std::thread::sleep(Duration::from_millis(50));

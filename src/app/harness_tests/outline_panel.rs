@@ -43,7 +43,9 @@ fn with_page(test: impl FnOnce(&mut App, &Path)) {
 
 fn open(app: &mut App, path: &Path) {
     let dest = PagerDest::Overlay { scroll: None };
-    app.open_file_now(path, None, dest);
+    // Laid out for a window of 80 columns, so that this one lays it out again.
+    let width = crate::ui::pager::centered_body_width(80);
+    app.open_file_now(path, Some(width), dest);
     app.recompute_focus();
     settle(app);
 }

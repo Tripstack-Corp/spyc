@@ -290,8 +290,28 @@ impl App {
                 std::time::Duration::from_millis(1),
                 || !results.is_empty(),
             );
+            for effect in self.apply_file_outcomes().1 {
+                // A path that led to a file: what reads it is next.
+                match effect {
+                    Effect::FileOp(op @ file_ops::FileOp::OpenFolder(_)) => self.spawn_file_op(op),
+                    effect => follows.push(effect),
+                }
+            }
+        }
+    }
+
+    /// Wait for the members a landed extraction pages to be read and shown, as
+    /// the loop's drain lands them. Returns what is to follow.
+    pub(crate) fn land_paged_files(&mut self) -> Vec<Effect> {
+        let mut follows = Vec::new();
+        while self.runtime.paging > 0 {
+            let results = &mut self.runtime.file_results;
+            crate::patience::until("a page", std::time::Duration::from_millis(1), || {
+                !results.is_empty()
+            });
             follows.extend(self.apply_file_outcomes().1);
         }
+        follows
     }
 
     /// `^s n` with home at `dir`, once column `b` has opened.

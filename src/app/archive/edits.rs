@@ -510,6 +510,10 @@ impl App {
     /// root (`FileSeek::read`).
     pub(super) fn open_staged_in_pager(&mut self, real: &Path, dest: PagerDest) {
         let op = self.page_file(real, dest);
+        #[cfg(test)]
+        {
+            self.runtime.paging += 1;
+        }
         self.spawn_file_op(op);
     }
 
