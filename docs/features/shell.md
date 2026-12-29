@@ -406,8 +406,7 @@ and close. Each row shows the key or command that does the same
 A `!` command runs in a jar, as a tab does. While no spyc runs, the jar keeps what it prints.
 Once that is over 4 MB, the command waits until a spyc comes back. What you get back after a
 crash, an `:upgrade` or the first `^d` after a start is the latest 1 MB, and the output before that
-isn't kept. With jars turned off, spyc refuses `^d` while a `!` command or a task runs, as it
-does for a tab.
+isn't kept.
 
 ### A task that spyc lost touch with
 
