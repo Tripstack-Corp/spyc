@@ -43,7 +43,13 @@ pub fn blame(repo_root: &Path, path: &str) -> anyhow::Result<BlameModel> {
             head.id,
             gix::repository::blame_file::Options::default(),
         )
-        .with_context(|| format!("following the history of {path}"))?;
+        .with_context(|| {
+            let cut = match repo.is_shallow() {
+                Ok(true) => ", which this shallow clone doesn't have in full",
+                _ => "",
+            };
+            format!("following the history of {path}{cut}")
+        })?;
 
     // Cache commit metadata per commit (decoded once, then Arc-cloned per
     // line). Arc<str> makes per-line clones O(1): a large file whose lines

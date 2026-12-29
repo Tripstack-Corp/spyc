@@ -19,7 +19,8 @@ pub fn whole<T>(repo: &Opened, walk: impl FnMut() -> anyhow::Result<T>) -> anyho
             .flatten();
         match closed {
             Some(path) => e.context(format!("{path} can't be opened")),
-            None => e,
+            // The walk reads the index too, and says less of what is wrong.
+            None => index(repo).err().unwrap_or(e),
         }
     })
 }
@@ -58,10 +59,16 @@ fn closed_file(repo: &Opened) -> Option<String> {
         })
 }
 
-/// The index of `repo`, or `HEAD`'s files where it has none.
+/// The index of `repo`, or `HEAD`'s files where it has none. A sparse one, with
+/// a folder in place of the files in it, is an error, as gix compares none.
 pub fn index(repo: &Opened) -> anyhow::Result<gix::worktree::IndexPersistedOrInMemory> {
-    repo.index_or_load_from_head_or_empty()
-        .context("reading the index")
+    let index = (repo.index_or_load_from_head_or_empty()).context("reading the index")?;
+    anyhow::ensure!(
+        !index.is_sparse(),
+        "spyc can't compare a sparse index: \
+         `git sparse-checkout reapply --no-sparse-index` makes it whole"
+    );
+    Ok(index)
 }
 
 #[cfg(test)]
