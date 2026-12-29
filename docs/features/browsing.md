@@ -155,9 +155,10 @@ The status bar and the row's menu (`.`) say who:
 Of more than five agents it names four, and the last line opens the list of every claim
 (`:agent registry`). On a short screen the menu keeps its own rows and says less of the
 claims, down to one line: `Claimed by: ^a 1 jar_campaign and 2 more`. When its rows fill
-the screen it says nothing of them, so click the mark. The column comes and goes only when you
-change directory, page, filter, sort order or size, so a claim never moves the names. [Which
-claims mark a row](../AGENT_ORCHESTRATION.md#inspecting-it) has the details.
+the screen, its top border says it, `claimed: ^a 1 claude +2`, and you can click the agent or
+the count there. The column comes and goes only when you change directory, page, filter, sort
+order or size, so a claim never moves the names. [Which claims mark a
+row](../AGENT_ORCHESTRATION.md#inspecting-it) has the details.
 
 ### When a marker is late
 

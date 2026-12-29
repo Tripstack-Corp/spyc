@@ -124,7 +124,7 @@ pub struct ChordHint {
 }
 
 impl ChordHint {
-    /// The rows as `chord_hit::chord_hint_layout` lays them out.
+    /// The rows as `chord_hit` lays them out.
     pub(super) fn row_refs(&self) -> Vec<(&str, &str)> {
         self.rows
             .iter()
