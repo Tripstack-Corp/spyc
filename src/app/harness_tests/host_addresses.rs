@@ -53,6 +53,15 @@ fn row(t: &mut Many, host: &str, width: u16) -> String {
         .to_string()
 }
 
+/// Go round until `host` reads as not connected. It says "connecting" while its state
+/// can't be seen, as another test of this process may be at the hosts just then.
+fn stands(t: &mut Many, host: &str) {
+    eventually("the host says how it stands", || {
+        round(t);
+        says(&row(t, host, 120), &[host, "not connected"])
+    });
+}
+
 /// Whether `row` says `words` in this order.
 fn says(row: &str, words: &[&str]) -> bool {
     let mut rest = row;
@@ -87,7 +96,8 @@ fn an_address_comes_in_after_the_picker_has_opened() {
             Some("192.0.2.14".into())
         });
         open(t);
-        assert!(says(&row(t, "gpu", 120), &["gpu", "not connected"]));
+        stands(t, "build");
+        stands(t, "gpu");
         go.send(()).unwrap();
         all_in(t);
         for width in [120, 80, 60] {
@@ -138,8 +148,8 @@ fn a_name_that_never_resolves_holds_up_nothing() {
             row(t, "build", 120).contains("192.0.2.14")
         });
         assert!(t.app.addresses_awaited(), "premise: one is still out");
-        let gpu = row(t, "gpu", 120);
-        assert!(says(&gpu, &["gpu", "not connected"]), "{gpu:?}");
+        stands(t, "gpu");
+        assert!(t.app.addresses_awaited(), "its address came after all");
         press(t, KeyCode::Char('q'));
         assert!(lines(&t.app).is_none(), "q didn't close it");
         drop(never);
