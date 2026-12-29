@@ -82,8 +82,14 @@ fn only_kitty_tells(key: crossterm::event::KeyEvent) -> bool {
 /// may never ask for kitty keys, would hold up what follows it for nothing.
 fn near_its_plain_form(key: crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
-    key.modifiers - KeyModifiers::ALT == KeyModifiers::SHIFT
-        && matches!(key.code, KeyCode::Enter | KeyCode::Backspace | KeyCode::Esc)
+    match key.modifiers - KeyModifiers::ALT {
+        KeyModifiers::SHIFT => {
+            matches!(key.code, KeyCode::Enter | KeyCode::Backspace | KeyCode::Esc)
+        }
+        // It erases, a letter or a word of them.
+        KeyModifiers::CONTROL => key.code == KeyCode::Backspace,
+        _ => false,
+    }
 }
 
 /// Whether a program in `modes` has asked for something of its input, and for
