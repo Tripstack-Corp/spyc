@@ -510,11 +510,15 @@ impl App {
                 && tab.remote.is_some()
             {
                 // One this quit told to end is saved so already. One that ended
-                // by itself says that it ran; one the quit ended with no word of
-                // it here names nothing, so that it starts again (#2788).
+                // by itself says that it ran, seen here or found gone by its host.
+                // One the quit ended with no word of it here names nothing, so
+                // that it starts again (#2788).
                 let (state, remote) = match tab.program_state {
                     told @ SavedProgramState::ToldToEnd => (told, far.saved()),
                     _ if seen.contains(&tab.pane_id) => far.saved_ended(),
+                    ran @ SavedProgramState::Running if !far.jar().ended_from_here => {
+                        (ran, far.saved())
+                    }
                     _ => (SavedProgramState::Ended, far.saved()),
                 };
                 (tab.program_state, tab.remote) = (state, Some(remote));

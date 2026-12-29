@@ -101,6 +101,8 @@ pub struct FarJar {
     /// Its jar was heard, or a save says its program ran: a host with no
     /// record of it has lost it, not never had it.
     heard: bool,
+    /// This spyc told its program to end over a connection of its own.
+    pub ended_from_here: bool,
     /// A quit told its program to end, says the save it comes from.
     told: bool,
     /// Why its host couldn't say that it has gone.
@@ -899,6 +901,7 @@ impl Reached<'_> {
             return Ok(Next::Ask);
         }
         let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
+        self.start.tab.lock().ended_from_here = true;
         host.end_unless_restarted(END_GRACE);
         host.close_jar_and_wait(Instant::now() + WRITE_STALL);
         Ok(Next::Ask)
