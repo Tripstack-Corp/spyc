@@ -68,6 +68,7 @@ pub struct Table {
 
 /// How a table is shown, but for its rows.
 pub(super) struct Seen {
+    cell: (usize, usize),
     /// The rows on the screen above the reader's.
     above: usize,
     left: usize,
@@ -302,6 +303,7 @@ impl Table {
     /// How the table is shown, for the same one read again.
     pub(super) fn seen(&self) -> Seen {
         Seen {
+            cell: self.cell(),
             above: self.row.saturating_sub(self.top.get()),
             left: self.left.get(),
             on_its_side: self.on_its_side,
@@ -319,6 +321,19 @@ impl Table {
         self.first_field.set(seen.first_field);
         self.inside.set(seen.inside);
         self.find = seen.find;
+    }
+
+    /// Be shown as `seen` once all rows are in again, but for a reader who has
+    /// moved or begun a search meanwhile.
+    pub(super) fn take_up(&mut self, seen: Seen) {
+        if self.find.is_some() {
+            return;
+        }
+        if self.cell() == seen.cell {
+            self.show_as(seen);
+        } else {
+            self.find = seen.find;
+        }
     }
 
     /// Where the reader is, for the pager's bottom edge, in `room` columns.

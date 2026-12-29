@@ -314,6 +314,8 @@ pub struct PagerView {
     pub file: Option<crate::fs::file_parts::Stamp>,
     /// Set on the row left of a closed view whose text was let go of.
     pub let_go: Option<held::LetGo>,
+    /// The rest of how that view was, till its text is in again.
+    pub kept: Option<Box<held::Kept>>,
     /// The file on disk isn't all UTF-8: `lines` has U+FFFD where it has other
     /// bytes, so a copy of them isn't the file's text ([`Self::copied`]).
     pub not_utf8: bool,

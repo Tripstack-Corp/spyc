@@ -173,17 +173,24 @@ impl App {
 
     /// `b` has opened, or is being closed. A preview an agent's `b` covers is
     /// set aside, not discarded: the user was reading it and never asked for
-    /// the commander, so closing `b` puts it back. A `b` the user asked for
-    /// owes them none. Whether there was one to open or close.
+    /// the commander, so closing `b` puts it back. One that a `b` the user asked
+    /// for covers is closed, for `^s r`. Whether there was one to open or close.
     pub(in crate::app) fn b_is_theirs(&mut self) -> bool {
         let view = self.view.project_mut();
         let Some(before) = view.before_b.take() else {
             return false;
         };
-        if !before.agents {
-            view.displaced_preview = None;
-        } else if let (Some(shape), Some(preview)) = (before.shape, before.preview) {
-            view.displaced_preview = Some((shape, preview));
+        let covered = before.shape.zip(before.preview);
+        if before.agents {
+            if covered.is_some() {
+                view.displaced_preview = covered;
+            }
+            return true;
+        }
+        // An agent's `b` may have covered it first.
+        let displaced = view.displaced_preview.take();
+        if let Some((shape, preview)) = covered.or(displaced) {
+            self.keep_closed_preview(shape, preview);
         }
         true
     }

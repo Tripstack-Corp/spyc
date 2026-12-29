@@ -62,6 +62,7 @@ mod pickers;
 mod pointer;
 mod table;
 
+pub(super) use closed::look_again;
 pub(super) use file_view::{
     FarLook, build_far_view, build_pager_view, build_pager_view_on, side_to_read_again,
 };

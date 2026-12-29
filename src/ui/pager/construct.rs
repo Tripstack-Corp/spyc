@@ -44,6 +44,7 @@ impl PagerView {
             position_key: None,
             file: None,
             let_go: None,
+            kept: None,
             not_utf8: false,
             picker_cursor: None,
             picker: None,

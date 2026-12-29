@@ -165,6 +165,7 @@ pub enum Action {
 
     // Vertical (left/right) split — columns a and b.
     VsplitToggle,       // ^s | / ^a | — open (a preview) or close the split
+    VsplitReopen,       // ^s r — open the preview closed last as it was
     VsplitToggleHeight, // ^s f / ^a f — flip an open split full-height ⇄ top-only
     VsplitFocusLeft,    // ^a a / ^a h — focus the left region (a)
     VsplitFocusRight,   // ^a b / ^a l — focus the right region (b)
@@ -354,6 +355,7 @@ impl Action {
             | Self::PaneSendHeld
             | Self::PaneDropHeld
             | Self::VsplitToggle
+            | Self::VsplitReopen
             | Self::VsplitToggleHeight
             | Self::VsplitFocusLeft
             | Self::VsplitFocusRight
@@ -461,7 +463,7 @@ impl Action {
             Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.describe_aside(),
             Self::PanePipeContent | Self::PanePipeInventory => self.describe_pipe(),
             Self::PaneSendHeld | Self::PaneDropHeld => self.describe_held(),
-            Self::VsplitToggle => "vertical split: open / close",
+            Self::VsplitToggle | Self::VsplitReopen => self.describe_split(),
             Self::VsplitToggleHeight => "vertical split: full-height / top-only",
             Self::VsplitFocusLeft => "focus column a (left)",
             Self::VsplitFocusRight => "focus column b (right)",
@@ -628,7 +630,7 @@ impl Action {
             Self::PanePipeContent | Self::PanePipeInventory => self.pipe_name(),
             Self::PaneSendHeld | Self::PaneDropHeld => self.held_name(),
             // Vertical split.
-            Self::VsplitToggle => "vsplit_toggle",
+            Self::VsplitToggle | Self::VsplitReopen => self.split_name(),
             Self::VsplitToggleHeight => "vsplit_toggle_height",
             Self::VsplitFocusLeft => "vsplit_focus_left",
             Self::VsplitFocusRight => "vsplit_focus_right",
@@ -774,6 +776,23 @@ impl Action {
                 | Self::GitDiffBranch
                 | Self::GitDiffWholeBranch
         )
+    }
+
+    /// The arm of [`Self::describe`], which is at its length pin, for a preview
+    /// shown, closed and shown again.
+    const fn describe_split(&self) -> &'static str {
+        match self {
+            Self::VsplitReopen => "vertical split: open the closed preview again",
+            _ => "vertical split: open / close",
+        }
+    }
+
+    /// [`Self::describe_split`], for [`Self::canonical_name`].
+    const fn split_name(&self) -> &'static str {
+        match self {
+            Self::VsplitReopen => "vsplit_reopen",
+            _ => "vsplit_toggle",
+        }
     }
 
     /// The git diffs' arm of [`Self::describe`], which is at its length pin.
