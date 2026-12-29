@@ -39,6 +39,7 @@ By the owner, unless marked.
 | SSH agent forwarding to a host is off by default and set per host | 2026-12-20 |
 | Agents share a board, one for each project: they post whole results, read and answer by themselves, and the user reads along and can write. Nothing is delivered to an agent | 2026-12-28 |
 | The board is kept on disk, per project | 2026-12-28 |
+| spyc compresses its connection to a host ([#2833](https://github.com/Tripstack-Corp/spyc/issues/2833)). A design weighs how a busy tab out of view uses less of the link ([#2834](https://github.com/Tripstack-Corp/spyc/issues/2834)) | 2026-12-28 |
 | Agents of different makers read each other's posts from the start, with a setting to turn it off. Watching the board comes in a later slice | 2026-12-28 |
 | The full Git review workspace ([draft](GIT_REVIEW_WORKSPACE_PLAN.md)) is looked at later | 2026-12-24 |
 
