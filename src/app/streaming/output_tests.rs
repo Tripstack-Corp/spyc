@@ -6,6 +6,7 @@ use std::time::Duration;
 use ratatui::text::Line;
 
 use crate::app::pager_handler::PagerAction;
+use crate::app::pager_history::{Room, with_room};
 use crate::app::util::buffer_to_lines;
 use crate::app::{App, TaskStatus};
 use crate::pane::jar::test_dir::TestDir;
@@ -549,5 +550,242 @@ fn an_interrupted_large_capture_has_its_start() {
         assert_eq!(view.title, "\u{2717} ! cat — interrupted");
         assert_eq!(view.lines.len(), LINES);
         assert!(view.save_content().starts_with("1\n2\n3\n"));
+    });
+}
+
+/// Numbers for made-up output, the same on every run (xorshift64*).
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
+    }
+
+    fn one_of<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len())]
+    }
+
+    /// A colour code of any codes, some of them wrong.
+    fn sgr(&mut self) -> Vec<u8> {
+        let mut code = String::from("\x1b[");
+        for i in 0..self.below(5) {
+            if i > 0 {
+                code.push(self.one_of(&[';', ';', ';', ';', ':']));
+            }
+            match self.below(8) {
+                0 => code += &format!("38;2;{};{};7", self.below(300), self.below(9)),
+                1 => code += &format!("48;5;{}", self.below(300)),
+                2 => {}
+                _ => code += &self.below(110).to_string(),
+            }
+        }
+        code.push('m');
+        code.into_bytes()
+    }
+
+    /// One thing a program prints.
+    fn thing(&mut self) -> Vec<u8> {
+        const THINGS: &[&[u8]] = &[
+            b"\n",
+            b"\r\n",
+            b"\r\r\n",
+            b"\r",
+            b"\t",
+            b"\0",
+            b"\x08",
+            b"\x7f",
+            b"\x0c",
+            b" 42%\r 43%\r",
+            b"\x1b]8;id=1;https://example.com/a?b=c\x07link\x1b]8;;\x07",
+            b"\x1b]8;;file:///x\x1b\\link\x1b]8;;\x1b\\",
+            b"\x1b]0;title with no end",
+            b"\x1bP1$r0m\x1b\\",
+            b"\x1b_Gi=1;AAAA\x1b\\",
+            b"\x1b(B",
+            b"\x1b)0",
+            b"\x1b(0lqqk\x1b(B",
+            b"\x1b*",
+            b"\x1b%G",
+            b"\x1b[2K",
+            b"\x1b[1;1H",
+            b"\x1b[10C",
+            b"\x1b[?25l",
+            b"\x1b[>4;2m",
+            b"\x1b[3 q",
+            b"\x1b[",
+            b"\x1b",
+            b"\x1b\x1b",
+            b"\x1bM",
+            b"\x1b\xe6\x97\xa5",
+            "\u{65e5}\u{672c}\u{8a9e}".as_bytes(),
+            "e\u{301}".as_bytes(),
+            "\u{1f469}\u{200d}\u{1f680}\u{fe0f}".as_bytes(),
+            b"\xf0\x9f\0\xa6\x80",
+            b"\xe6",
+            b"\xa5",
+            b"\xff",
+            b"\xc0\x80",
+            b"\xed\xa0\x80",
+            b"\x9b31m",
+        ];
+        match self.below(4) {
+            0 => self.sgr(),
+            1 => vec![self.one_of(b"abcm[]; "); 1 + self.below(4)],
+            _ => self.one_of(THINGS).to_vec(),
+        }
+    }
+
+    /// `output` in pieces of up to `most` bytes.
+    fn cut<'a>(&mut self, mut output: &'a [u8], most: usize) -> Vec<&'a [u8]> {
+        let mut pieces = Vec::new();
+        while !output.is_empty() {
+            let (piece, rest) = output.split_at(output.len().min(1 + self.below(most)));
+            pieces.push(piece);
+            output = rest;
+        }
+        pieces
+    }
+}
+
+/// What a capture's view has at the end, of `pieces`, with only the lines of
+/// the last `shows` bytes in it while it ran.
+fn captured(pieces: &[&[u8]], shows: usize) -> Vec<Line<'static>> {
+    let mut view = PagerView::new_plain("", Vec::new());
+    view.output = Some(Output::kept_up_to(MIB, MIB).showing(shows));
+    let mut tail = OutputTail::default();
+    for piece in pieces {
+        tail.extend_from_slice(piece);
+        view.read_output(&tail);
+    }
+    view.finish_output();
+    view.lines.into()
+}
+
+/// Output of the things programs print, right and wrong, and bytes in any
+/// order of those that mean something: a capture shows what the whole parsed at
+/// once does, wherever it was cut and however little was shown as it ran.
+#[test]
+fn anything_a_program_prints_is_shown_as_parsed_whole() {
+    let mut dice = Dice(0x5b1c_2827);
+    for turn in 0..60_000 {
+        let output: Vec<u8> = if turn % 3 == 0 {
+            let bytes = b"\x1b\x1b\x1b[[](;m31\r\r\n\n\0\t \\A\x07\xe6\x97\xa5\xff";
+            (0..dice.below(16)).map(|_| dice.one_of(bytes)).collect()
+        } else {
+            (0..dice.below(24)).flat_map(|_| dice.thing()).collect()
+        };
+        let whole = buffer_to_lines(&output);
+        let most = dice.one_of(&[1, 3, 12, 80]);
+        let pieces = dice.cut(&output, most);
+        let shows = dice.one_of(&[1, 7, 40, MIB]);
+        let shown = captured(&pieces, shows);
+        assert_eq!(shown, whole, "turn {turn}, {shows}: {pieces:?}");
+    }
+}
+
+/// Another pager opens over the capture's, as a search that lands does.
+fn put_in_history(app: &mut App) {
+    let own = app.view.project_mut().pager.take().expect("its pager");
+    app.view.project_mut().pager_history.push(own);
+    app.set_pager(PagerView::new_plain("other", Vec::new()));
+}
+
+/// The capture's own pager gets its output and its end under a help page, and
+/// in the history once another has taken its place.
+#[test]
+fn a_capture_ends_in_its_pager_under_a_help_and_in_the_history() {
+    with_app(|app| {
+        large(app);
+        let covered = app.view.project_mut().pager.take().map(Box::new);
+        app.set_pager(PagerView::new_plain("help", Vec::new()).over(covered));
+        finish(app);
+        assert_eq!(pager(app).title, "help");
+        assert!(pager(app).lines.is_empty(), "the help is left alone");
+        let own = pager(app).covered.as_deref_mut().expect("still there");
+        assert_eq!(own.title, "\u{2713} ! cat \u{2014} exit 0");
+        is_whole(own, "[EOF \u{2014} exit 0]");
+    });
+    with_app(|app| {
+        large(app);
+        put_in_history(app);
+        finish(app);
+        assert_eq!(pager(app).title, "other");
+        assert!(pager(app).lines.is_empty(), "the other is left alone");
+        let own = app.view.project_mut().pager_history.pop_back();
+        is_whole(&own.expect("still there"), "[EOF \u{2014} exit 0]");
+    });
+}
+
+/// A capture that goes on in the history is held to the limit on closed views
+/// by what it has come to hold, not by what it had when it went there.
+#[test]
+fn a_capture_that_grows_in_the_history_is_counted_again() {
+    let room = Room {
+        all: MIB,
+        small: 1024,
+    };
+    with_room(room, || {
+        with_app(|app| {
+            let dir = app.state.cur().listing.dir.clone();
+            std::fs::write(dir.join("many"), b"y\n".repeat(50_000)).unwrap();
+            app.start_landed_capture("stty -echo; echo one; read -r go; cat many", "cat", "cat");
+            until(app, "one", |app| {
+                pager(app).lines.iter().any(|l| text(l) == "one")
+            });
+            put_in_history(app);
+            app.settle_closed_views();
+            finish(app);
+            app.settle_closed_views();
+            let history = &mut app.view.project_mut().pager_history;
+            let own = history.pop_back().expect("its row stays");
+            assert!(own.held() <= MIB, "{} bytes are held", own.held());
+        });
+    });
+}
+
+/// A task's viewer has what its buffer parsed whole gives, opened before any
+/// output, while it runs and after it, and when more came at once than the
+/// buffer holds.
+#[test]
+fn a_task_viewer_has_its_output_whenever_it_is_opened() {
+    with_app(|app| {
+        let dir = app.state.cur().listing.dir.clone();
+        let many = (0..200_000).map(|n| format!("\x1b[3{}m{n}\n", n % 8));
+        std::fs::write(dir.join("many"), many.collect::<String>()).unwrap();
+        let script = "stty -echo; read -r a; echo one; read -r b; cat many";
+        app.start_landed_capture(script, "x", "x");
+        app.background_capture();
+        app.open_task_viewer(None);
+        assert_eq!(pager(app).lines.len(), 0, "nothing has come");
+        let go = |app: &mut App, ends: &str| {
+            let host = &mut app.runtime.background_tasks.tasks[0].host;
+            host.write_all(b"\n").unwrap();
+            until(app, ends, |app| {
+                let said = &app.runtime.background_tasks.tasks[0].buffer;
+                said.trim_ascii_end().ends_with(ends.as_bytes())
+            });
+        };
+        let whole = |app: &App| buffer_to_lines(&app.runtime.background_tasks.tasks[0].buffer);
+        go(app, "one");
+        app.refresh_task_viewer();
+        let first = Vec::from(pager(app).lines.clone());
+        assert_eq!(first, whole(app));
+        app.open_task_viewer(None);
+        assert_eq!(Vec::from(pager(app).lines.clone()), first, "opened again");
+        go(app, "199999");
+        until(app, "the task to end", |app| {
+            let status = &app.runtime.background_tasks.tasks[0].status;
+            !matches!(status, TaskStatus::Running)
+        });
+        app.refresh_task_viewer();
+        let seen = Vec::from(pager(app).lines.clone());
+        app.open_task_viewer(None);
+        let after = Vec::from(pager(app).lines.clone());
+        assert_eq!(seen, after, "watched, and opened after it");
+        assert_eq!(after[..after.len() - 1], whole(app));
+        assert!(text(after.last().unwrap()).starts_with("[EOF \u{2014} exit 0"));
     });
 }
