@@ -147,7 +147,7 @@ fn the_event_log_has_no_path_and_no_host() {
                     "echo \"head: /srv/me/i.png: No space left on device\" >&2; exit 1",
                     "No space left on device",
                 ),
-                // Between the two, as the log has a line said twice running once.
+                // Not beside one that reads the same: the log has the two as one.
                 ("exec yes /etc/passwd >&2", "no answer spyc can use"),
                 (
                     "printf '/etc/passwd \\033]0;owned\\007\\033[2J' >&2; exit 1",
@@ -164,7 +164,13 @@ fn the_event_log_has_no_path_and_no_host() {
             }
             let images = images_there(scene);
             assert_eq!(images.len(), 1, "a part of one stayed: {images:?}");
-
+        });
+        with_image(Some((vec![0; (20 << 20) + 1], (9000, 9000))), || {
+            ctrl_v(&mut app);
+            says(&mut app, "20M");
+        });
+        with_image(Some(small()), || {
+            let images = images_there(scene);
             // The tab's directory there, a link to another.
             let dir = images[0].parent().unwrap();
             let other = scene.dir.path().join("other");
@@ -191,10 +197,6 @@ fn the_event_log_has_no_path_and_no_host() {
             }
             held.go();
             held.remove();
-        });
-        with_image(Some((vec![0; (20 << 20) + 1], (9000, 9000))), || {
-            ctrl_v(&mut app);
-            says(&mut app, "20M");
         });
         let noted = noted(&mut app);
         assert!(noted.len() >= 10, "{noted:#?}");
