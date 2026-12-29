@@ -234,7 +234,7 @@ fn remove_clean(tree: std::path::PathBuf) -> WorktreeJobResult {
         String::new()
     } else {
         let left = crate::git::worktree::show_paths(&removal.leftovers);
-        format!(" (a process was still writing, so {left} is left to delete)")
+        format!(" (not all of it could be deleted: {left} is left)")
     };
     let message = format!("removed worktree: {}{left}", tree.display());
     WorktreeJobResult {
@@ -280,7 +280,7 @@ fn safe_remove_message(
     }];
     if !report.leftovers.is_empty() {
         parts.push(format!(
-            "a process was still writing into it, so {} is left to delete once it stops",
+            "not all of it could be deleted, as when a program still writes there: {} is left",
             crate::git::worktree::show_paths(&report.leftovers)
         ));
     }

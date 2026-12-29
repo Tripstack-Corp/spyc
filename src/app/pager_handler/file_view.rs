@@ -584,7 +584,7 @@ mod tests {
                 "{name}: blame"
             );
 
-            let diff = crate::git::diff_model::diff_head_to_worktree(&root, &[]).unwrap();
+            let diff = crate::git::diff_model::diff_head_to_worktree(&root, &[]).expect("a diff");
             let DiffKind::Text(hunks) = &diff.files[0].kind else {
                 panic!("{name}: a text diff: {:?}", diff.files[0].kind);
             };

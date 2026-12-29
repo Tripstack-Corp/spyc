@@ -658,10 +658,10 @@ pub fn remove_force(path: &Path) -> std::io::Result<Removal> {
 /// What a removal left on disk.
 #[derive(Debug, Default)]
 pub struct Removal {
-    /// Directories a process still writing into the worktree kept from being
-    /// deleted: its renamed-aside copy, or the path itself when the writer
-    /// recreated it. Git's view is already consistent by then; these are
-    /// orphaned bytes, safe to delete once the writer stops.
+    /// Directories that couldn't be deleted whole, as a process still writes
+    /// there or a folder in them is closed to the user: the worktree's
+    /// renamed-aside copy, or the path itself when the writer recreated it.
+    /// Git's view is already consistent by then.
     pub leftovers: Vec<PathBuf>,
 }
 
@@ -692,22 +692,50 @@ fn remove_inner_with(
 
     // SAFETY: refuse a dirty worktree (uncommitted or untracked changes),
     // matching `git worktree remove` — unless the caller forces (safe-remove,
-    // which archived the dirt first). An empty status Vec is clean.
+    // which archived the dirt first).
     if !force_dirty {
-        match crate::git::status::repo_status(path) {
-            Some(entries) if !entries.is_empty() => {
-                return Err(std::io::Error::other(
-                    "worktree contains modified or untracked files, use --force to delete it",
-                ));
-            }
-            // `None` = couldn't open it as a repo; fall through to removal (the
-            // gitfile resolved an admin dir, so it is a worktree — a status
-            // failure shouldn't strand the user with an un-removable worktree).
-            _ => {}
-        }
+        refuse_unless_clean(path, &admin_dir)?;
     }
 
     tear_down(path, &admin_dir, delete, retry_ms)
+}
+
+/// Refuse the worktree at `path` for any change in it, and for what can't be
+/// looked at, a repository that can't be opened included: the user can still
+/// delete the folder as any other, which keeps it in the graveyard.
+fn refuse_unless_clean(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
+    let unsure = |e: anyhow::Error, way_on: &str| {
+        std::io::Error::other(format!(
+            "can't tell whether the worktree is clean{way_on}: {e:#}"
+        ))
+    };
+    let repo = crate::git::reach::Opened::own(path)
+        .map_err(|e| unsure(e, " (`R` on its folder moves it to the graveyard)"))?;
+    let changed = crate::git::removal_look::changes(&repo).map_err(|e| unsure(e, ""))?;
+    if !changed.is_empty() {
+        return Err(std::io::Error::other(
+            "worktree contains modified or untracked files, use --force to delete it",
+        ));
+    }
+    // A submodule's repository is in the admin dir, with any commit made there
+    // and not pushed. git refuses it too.
+    let modules = std::fs::read_dir(admin_dir.join("modules"));
+    if modules.is_ok_and(|mut each| each.next().is_some()) {
+        return Err(std::io::Error::other(
+            "worktree has a submodule, and commits made in it would go too: push them, \
+             then `git worktree remove --force`",
+        ));
+    }
+    Ok(())
+}
+
+/// Give the worktree at `path` back the `.git` file that names `admin_dir`, so
+/// that it can be looked at.
+pub fn restore_git_file(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
+    std::fs::write(
+        path.join(".git"),
+        format!("gitdir: {}\n", admin_dir.display()),
+    )
 }
 
 /// SAFETY (always, even under force): refuse a locked worktree, as git does.
@@ -942,9 +970,8 @@ mod tests {
     /// at startup (`getcwd`), and under the suite's parallel global-CWD thrash
     /// (a sibling test's `set_current_dir` + tempdir-drop) that CWD can be
     /// *deleted*, breaking git ~1/9 of the time regardless of
-    /// `current_dir`/`-C`/`GIT_DIR`. gix tolerates a deleted CWD (it's how
-    /// `add()` itself opens the repo every run), so gix-based checks are
-    /// reliable. Real-`git` acceptance is still cross-checked via
+    /// `current_dir`/`-C`/`GIT_DIR`. `gix::open` asks for the CWD too, but
+    /// once and not at each start of a program. Real-`git` acceptance is still cross-checked via
     /// `git worktree list` against the MAIN repo (a real `.git` directory,
     /// which never raced).
     fn gix_head_sha(dir: &Path) -> String {
@@ -1534,6 +1561,26 @@ mod tests {
         );
         // The worktree dir is still there.
         assert!(target.is_dir(), "dirty worktree was deleted!");
+    }
+
+    /// A look that stops at a file it can't open has told nothing of the rest.
+    #[test]
+    fn remove_refuses_a_worktree_it_cant_look_all_through() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, main) = init_repo();
+        let target = add(&main, "feature", None).expect("add");
+        let file = target.join("f.txt");
+        // As long as it was, so that git has to read it to tell.
+        let len = std::fs::read(&file).unwrap().len();
+        std::fs::write(&file, "x".repeat(len)).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if crate::git::test_support::opens_anything(&target) {
+            return;
+        }
+
+        let why = remove(&target).expect_err("it can't be read").to_string();
+        assert!(why.contains("f.txt"), "{why}");
+        assert!(file.exists(), "the worktree was deleted");
     }
 
     #[test]

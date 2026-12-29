@@ -1499,6 +1499,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/git/worktree.rs",
+        "restore_git_file",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
         "lock",
         "a git worktree's files and its admin files",
     ),

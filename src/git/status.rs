@@ -22,6 +22,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use anyhow::Context;
+
 use crate::git::reach::Opened;
 use crate::ui::list_view::{GitChange, GitFileStatus};
 
@@ -191,25 +193,11 @@ pub fn map_to_listing(entries: &[StatusEntry], prefix: &str) -> HashMap<String, 
 pub fn make_status_platform(
     repo: &Opened,
     untracked: gix::status::UntrackedFiles,
-) -> Option<gix::status::Platform<'_, gix::progress::Discard>> {
-    make_status_platform_result(repo, untracked).ok()
-}
-
-/// [`make_status_platform`] keeping the failure cause.
-///
-/// Callers that only paint git markers want the `Option` — a failure just means
-/// "no markers this tick". A caller about to REFUSE a destructive operation
-/// needs to say why, which is what this is for.
-pub fn make_status_platform_result(
-    repo: &Opened,
-    untracked: gix::status::UntrackedFiles,
-) -> std::io::Result<gix::status::Platform<'_, gix::progress::Discard>> {
+) -> anyhow::Result<gix::status::Platform<'_, gix::progress::Discard>> {
     use gix::status::tree_index::TrackRenames;
     let platform = repo
         .status(gix::progress::Discard)
-        .map_err(|e| {
-            std::io::Error::other(format!("build status: {}", crate::git::error_chain(&e)))
-        })?
+        .context("setting up the walk of the working tree")?
         .untracked_files(untracked)
         .tree_index_track_renames(TrackRenames::Given(gix::diff::Rewrites::default()));
     Ok(if repo.looks_into_submodules() {
@@ -225,7 +213,9 @@ pub fn make_status_platform_result(
 /// index/worktree/tree diffs via gix directly.
 ///
 /// Returns `None` if `repo_root` can't be opened as a repository or the status
-/// walk errors. The `#[cfg(test)]` parity tests below cross-check it against
+/// walk can't start. One that stops on its way gives what it found, as some
+/// markers beat none; [`repo_status_result`] is for whoever acts on the
+/// answer. The `#[cfg(test)]` parity tests below cross-check it against
 /// `git status --porcelain -unormal`.
 ///
 /// ## Platform config (matching `git status --porcelain -unormal`)
@@ -243,10 +233,10 @@ pub fn make_status_platform_result(
 ///   column.
 #[must_use]
 pub fn repo_status(repo_root: &Path) -> Option<Vec<StatusEntry>> {
-    repo_status_result(repo_root).ok()
+    Some(walk(&Opened::own(repo_root).ok()?).ok()?.entries)
 }
 
-/// [`repo_status`] keeping the failure cause.
+/// [`repo_status`], whole or with the cause of the failure.
 ///
 /// The `Option` above is right for the marker hot path — a failed tick just
 /// paints nothing and the next poll retries. It is wrong for a caller that
@@ -255,21 +245,56 @@ pub fn repo_status(repo_root: &Path) -> Option<Vec<StatusEntry>> {
 /// target path as the suspect no matter what actually went wrong. A transient
 /// failure then reads as a structural one, and the operator has nothing to go
 /// on. (That is not hypothetical — it sent one investigation down a wrong path
-/// entirely.)
-pub fn repo_status_result(repo_root: &Path) -> std::io::Result<Vec<StatusEntry>> {
-    let repo = Opened::own(repo_root).map_err(|e| {
-        std::io::Error::other(format!(
-            "open {}: {}",
-            repo_root.display(),
-            crate::git::error_chain(&e)
-        ))
-    })?;
-    status_of(&repo)
+/// entirely.) A folder that can't be listed is left out, as git leaves it out
+/// with a warning; [`super::removal_look`] is for whoever deletes the tree.
+pub fn repo_status_result(repo_root: &Path) -> anyhow::Result<Vec<StatusEntry>> {
+    status_of(&Opened::own(repo_root)?)
 }
 
 /// [`repo_status_result`] of a repository already open, less what its reader
 /// isn't shown.
-pub fn status_of(repo: &Opened) -> std::io::Result<Vec<StatusEntry>> {
+pub fn status_of(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {
+    status_and_unlisted(repo).map(|(entries, _)| entries)
+}
+
+/// [`status_of`], and whether a folder it would look in couldn't be listed.
+pub fn status_and_unlisted(repo: &Opened) -> anyhow::Result<(Vec<StatusEntry>, bool)> {
+    // The walk doesn't name what of `HEAD` it can't read.
+    super::discovery::head_tree(repo)?;
+    super::walk::whole(repo, || {
+        let walked = walk(repo)?;
+        match walked.cut_short {
+            None => Ok((walked.entries, walked.unlisted)),
+            Some(cut_short) => Err(cut_short).context(WALKING),
+        }
+    })
+}
+
+/// What failed when a walk did.
+pub const WALKING: &str = "walking the working tree";
+
+/// Fetch-or-create the entry for `path`.
+fn entry(by_path: &mut HashMap<String, StatusEntry>, path: String) -> &mut StatusEntry {
+    by_path.entry(path.clone()).or_insert(StatusEntry {
+        rela_path: path,
+        staged: None,
+        unstaged: None,
+        untracked: false,
+    })
+}
+
+/// What a walk found.
+struct Walked {
+    entries: Vec<StatusEntry>,
+    /// What stopped it before its end.
+    cut_short: Option<gix::Error>,
+    /// Whether it passed over a folder that can't be listed. gix gives no error
+    /// for one.
+    unlisted: bool,
+}
+
+/// The walk of [`status_of`].
+fn walk(repo: &Opened) -> anyhow::Result<Walked> {
     use gix::bstr::ByteSlice;
     use gix::diff::index::ChangeRef;
     use gix::status::index_worktree::Item as IwItem;
@@ -280,33 +305,24 @@ pub fn status_of(repo: &Opened) -> std::io::Result<Vec<StatusEntry>> {
     // an untracked file inside a tracked dir individually. See the doc comment
     // above for why this is `Collapsed`, not `Files`. Rename-detection config
     // is shared with `collect_worktree_plan` via `make_status_platform`.
-    let platform = make_status_platform_result(repo, UntrackedFiles::Collapsed)?;
+    let platform = make_status_platform(repo, UntrackedFiles::Collapsed)?;
 
     // Accumulate per repo-relative path: the staged column (TreeIndex) and the
     // unstaged/untracked column (IndexWorktree) for the same path merge into
     // one StatusEntry, mirroring how porcelain packs both into one `XY` line.
     let mut by_path: HashMap<String, StatusEntry> = HashMap::new();
-    // Fetch-or-create the entry for `path`. A free fn (not a closure) because a
-    // closure returning a `&mut` into a captured map can't satisfy `FnMut`.
-    fn entry(by_path: &mut HashMap<String, StatusEntry>, path: String) -> &mut StatusEntry {
-        by_path.entry(path.clone()).or_insert(StatusEntry {
-            rela_path: path,
-            staged: None,
-            unstaged: None,
-            untracked: false,
-        })
-    }
+    let mut cut_short = None;
 
-    let iter = platform.into_iter(None).map_err(|e| {
-        std::io::Error::other(format!("walk status: {}", crate::git::error_chain(&e)))
-    })?;
-    for item in iter {
-        // Tolerate a single bad item: one path that fails to decode (e.g. an
-        // unreadable worktree entry) must not blank the *entire* repo's git
-        // markers. Skip it and keep surfacing status for every other path —
-        // partial status beats none. (A failure to even start the walk above
-        // still returns None: there's nothing to show.)
-        let Ok(item) = item else { continue };
+    let mut items = platform.into_iter(None).context(WALKING)?;
+    for item in items.by_ref() {
+        // gix gives an error once, last: the entries before it stand.
+        let item = match item {
+            Ok(item) => item,
+            Err(e) => {
+                cut_short = Some(e);
+                break;
+            }
+        };
         match item {
             // STAGED column: HEAD-tree vs index.
             Item::TreeIndex(change) => match change {
@@ -404,7 +420,14 @@ pub fn status_of(repo: &Opened) -> std::io::Result<Vec<StatusEntry>> {
         entry(&mut by_path, path).unstaged = Some(GitChange::Modified);
     }
     by_path.retain(|path, _| !repo.keeps_back(path));
-    Ok(by_path.into_values().collect())
+    let unlisted = (items.into_outcome())
+        .and_then(|outcome| outcome.index_worktree.dirwalk)
+        .is_some_and(|dirwalk| dirwalk.read_dir_errors > 0);
+    Ok(Walked {
+        entries: by_path.into_values().collect(),
+        cut_short,
+        unlisted,
+    })
 }
 
 /// [`repo_status`] for the markers of a list, which has the names of the disk: where that
