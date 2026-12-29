@@ -310,29 +310,29 @@ fn autosaves_in_any_order_keep_theirs_and_come_to_rest() {
             app.finish_autosave();
             for _ in 0..60 {
                 rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                let step = (rng >> 33) % 9;
+                let step = (rng >> 33) % 14;
                 did.push(step);
                 match step {
-                    0..=2 => {
+                    0..=3 => {
                         value += 1;
                         set(app, &value.to_string());
                     }
-                    3 => app.runtime.autosave.start_landed = true,
-                    4 => {
+                    4..=5 => app.runtime.autosave.start_landed = true,
+                    6..=9 => {
                         secs += 1;
                         in_a_row = 0;
                     }
-                    5 if !fails => {
+                    10 if !fails => {
                         app.finish_autosave();
                         std::fs::rename(&sessions, &aside).unwrap();
                         std::fs::write(&sessions, "in the way").unwrap();
                         fails = true;
                     }
-                    5 => {
+                    10 => {
                         app.finish_autosave();
                         mend(&mut fails);
                     }
-                    6 => {
+                    11 => {
                         app.finish_autosave();
                         assert_eq!(app.autosave_now(), !fails, "{seed}: {did:?}");
                     }
