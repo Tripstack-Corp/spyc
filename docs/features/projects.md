@@ -630,6 +630,11 @@ It names each command and asks first, since each may do again what it did. `y` s
 them, and any other key starts none. A tab whose program may still run is left out, and
 the message counts it.
 
+**After you update from 3.0,** the first `spyc -r` of a session that you had quit brings
+its commands back ended, your dev servers too. 3.0 didn't save that your quit ended them,
+so spyc can't tell them from ones that had finished. This happens once for each such
+session. `:start-held` starts them. Run it in each project that has some.
+
 ### Projects and tabs that don't come back
 
 **A project stays shut** when its directory has gone, such as a worktree you removed, or

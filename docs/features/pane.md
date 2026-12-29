@@ -721,8 +721,10 @@ offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
   `[exited 0]`. After that minute the tab reads `[exit unknown]`, and says when the
   machine has restarted since.
 - **`spyc -r` runs a command again only when you had quit,** or closed its project, while
-  it ran. A session that 3.0 saved as you quit doesn't say so: its commands come back
-  ended, once.
+  it ran. A session that 3.0 saved as you quit doesn't say so. The first `spyc -r` after
+  you update brings its commands back ended, once, and
+  [`:start-held`](projects.md#start-the-tabs-that-a-restore-left) starts them, in each
+  project.
 - **A shell or an agent starts again,** and the agent goes back to its conversation. That
   is so when it was killed or terminated too. If it ended by itself less than a minute
   before you were back, the tab shows how, such as `[exited 0]`, and `^a R` starts it. One
