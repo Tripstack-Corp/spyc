@@ -59,7 +59,7 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
     // Reading it would bring it back, and nobody asked for that: only the file's
     // place on this Mac was given up.
     let md = std::fs::metadata(&path);
-    if md.is_ok_and(|md| crate::fs::not_here::size_to_download(&md).is_some()) {
+    if md.is_ok_and(|md| crate::fs::not_here::size_to_download(&path, &md).is_some()) {
         let error = "not on this Mac any more: shown as it was read".to_owned();
         return PreviewOutcome::Failed { path, error };
     }

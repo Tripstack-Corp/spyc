@@ -32,7 +32,7 @@ pub(super) fn index_without_them(repo: &Opened) -> Option<gix::index::File> {
     }
     let is_away = |path: &Path| {
         let md = std::fs::symlink_metadata(path);
-        md.is_ok_and(|md| crate::fs::not_here::size_to_download(&md).is_some())
+        md.is_ok_and(|md| crate::fs::not_here::size_to_download(path, &md).is_some())
     };
     index_without(repo, &root, is_away)
 }

@@ -809,7 +809,7 @@ pub fn file_type_label(path: &Path) -> String {
         return "special file".to_string();
     }
 
-    if let Some(size) = super::not_here::size_to_download(&md) {
+    if let Some(size) = super::not_here::size_to_download(path, &md) {
         return format!("not on this Mac, {}", format_size(size));
     }
 

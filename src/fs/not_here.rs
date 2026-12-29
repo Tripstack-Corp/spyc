@@ -1,29 +1,104 @@
 //! A file whose contents aren't on this Mac: iCloud, or another such service,
 //! keeps a name, a size and a time for it, and brings the rest when it is read.
-//! Asking which costs a `stat` and starts no download.
+//! A folder can be here in name only too: its names come when it is listed, or
+//! when a path leads through it (`EDEADLK` in `open(2)`). Asking which costs a
+//! `stat` and starts no download.
 
 use std::fs::Metadata;
+use std::path::Path;
 
 /// `SF_DATALESS` of `<sys/stat.h>`.
 const DATALESS: u32 = 0x4000_0000;
 
-/// Whether a file with these `st_flags` has no contents here.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// Whether what has these `st_flags` has no contents here.
 pub const fn not_here(flags: u32) -> bool {
     flags & DATALESS != 0
 }
 
-/// The size of the file `md` is of, if a read would have to download it.
 #[cfg(target_os = "macos")]
-pub fn size_to_download(md: &Metadata) -> Option<u64> {
-    use std::os::macos::fs::MetadataExt as _;
-    (md.is_file() && not_here(md.st_flags())).then_some(md.len())
+fn flags_of(md: &Metadata) -> u32 {
+    std::os::macos::fs::MetadataExt::st_flags(md)
 }
 
-/// The size of the file `md` is of, if a read would have to download it.
 #[cfg(not(target_os = "macos"))]
-pub const fn size_to_download(_md: &Metadata) -> Option<u64> {
-    None
+const fn flags_of(_: &Metadata) -> u32 {
+    0
+}
+
+/// Whether the file or folder at `path`, which `md` is of, is here in name only.
+pub fn is_away(path: &Path, md: &Metadata) -> bool {
+    #[cfg(test)]
+    if stand_in::is_said(path) {
+        return true;
+    }
+    let _ = path;
+    (md.is_file() || md.is_dir()) && not_here(flags_of(md))
+}
+
+/// The size of the file at `path`, which `md` is of, if a read would have to
+/// download it.
+pub fn size_to_download(path: &Path, md: &Metadata) -> Option<u64> {
+    let size = (md.is_file() && is_away(path, md)).then(|| md.len());
+    #[cfg(test)]
+    stand_in::read_now(path);
+    size
+}
+
+/// A test's word that a file or a folder isn't here. The flag is the system's
+/// alone to set, so no test can make a real one.
+#[cfg(test)]
+pub mod stand_in {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// What is said now, over every test in the process: each in a temporary
+    /// folder of its own. `true` for one that comes at its first read.
+    static SAID: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+
+    fn said() -> MutexGuard<'static, Vec<(PathBuf, bool)>> {
+        SAID.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Said of `0` until it is dropped.
+    pub struct NotHere(PathBuf);
+
+    impl NotHere {
+        pub fn of(path: &Path) -> Self {
+            Self::say(path, false)
+        }
+
+        /// It has come once it is read, as a download brings it.
+        pub fn until_read(path: &Path) -> Self {
+            Self::say(path, true)
+        }
+
+        fn say(path: &Path, comes: bool) -> Self {
+            let path = std::fs::canonicalize(path).unwrap();
+            said().push((path.clone(), comes));
+            Self(path)
+        }
+    }
+
+    impl Drop for NotHere {
+        fn drop(&mut self) {
+            said().retain(|(path, _)| *path != self.0);
+        }
+    }
+
+    pub(super) fn is_said(path: &Path) -> bool {
+        let said = said();
+        if said.is_empty() {
+            return false;
+        }
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        said.iter().any(|(at, _)| *at == path)
+    }
+
+    /// `path` is about to be read.
+    pub(super) fn read_now(path: &Path) {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        said().retain(|(at, comes)| !comes || *at != path);
+    }
 }
 
 /// Tells whether a file's contents were read, by its access time, for a test of
@@ -115,7 +190,9 @@ mod tests {
         let file = tmp.path().join("a");
         std::fs::write(&file, "text").unwrap();
         for path in [file.as_path(), tmp.path()] {
-            assert_eq!(size_to_download(&std::fs::metadata(path).unwrap()), None);
+            let md = std::fs::metadata(path).unwrap();
+            assert_eq!(size_to_download(path, &md), None);
+            assert!(!is_away(path, &md));
         }
     }
 }

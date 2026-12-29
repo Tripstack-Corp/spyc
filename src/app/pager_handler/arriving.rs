@@ -103,7 +103,8 @@ impl FileSeek {
             let why = || format!("{} is a folder", name_of(path));
             return Err(self.a_folder.map_or_else(why, str::to_owned));
         }
-        if let (Some(size), Some(tell)) = (crate::fs::not_here::size_to_download(&md), &self.tell) {
+        let to_download = crate::fs::not_here::size_to_download(&read, &md);
+        if let (Some(size), Some(tell)) = (to_download, &self.tell) {
             tell(size);
         }
         let asked = self.asked;
