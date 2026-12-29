@@ -32,6 +32,12 @@ impl TabInfo {
         if self.far.is_some() {
             return crate::agent::profile_for(crate::state::sessions::AgentKind::Other);
         }
+        self.named_agent()
+    }
+
+    /// The agent the tab's command names, on whichever host it runs. Of one on
+    /// another that says only which keys it takes, nothing of its files.
+    pub fn named_agent(&self) -> &'static dyn crate::agent::AgentProfile {
         self.agent_hint.map_or_else(
             || crate::agent::detect(&self.command),
             crate::agent::profile_for,

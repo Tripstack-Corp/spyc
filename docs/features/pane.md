@@ -1418,6 +1418,43 @@ Other keys at a remote tab:
 - **`^a F`** opens another tab on the same host, in the folder the first was started in.
 - **`!`** runs in the list's folder on this machine, and the previews and `e` are of the list's
   files, whichever tab is active. To run something on the host, use a tab there.
+- **`^a g`** lists no images there: the record they are read from is on the host.
+
+### Paste an image to an agent on a host
+
+An agent on a host can't read the clipboard of this machine. So when you press its paste key
+(`^v`, and for Codex `Ctrl+Alt+V` or for Antigravity `Alt+V`) with an image on your clipboard,
+spyc sends the image to the host and pastes its path there into the agent, such as
+`/run/user/1000/m…/i…/….png`. The agent doesn't get the key then. With no image on the
+clipboard it gets the key as ever, and nothing is sent.
+
+- **The tab must be one you opened with the agent**, such as `:tab @buildbox claude`. When you
+  type `claude` into a shell on the host, spyc can't tell that it runs, and the key goes to it.
+- **While it is on its way** the prompt row gives its size and its host. **`Esc`** gives it up.
+  So does `Enter`: your message goes without the image, as the path would come too late for it.
+  One image goes at a time for each tab, and a second paste key does nothing until then.
+  What else you type goes to the agent at once, so the path comes after it.
+- **If the agent asks you something** when you press the key or as the image arrives, the path
+  isn't pasted, as it could answer the question. The image is removed there and spyc says so.
+  Answer, then press the key again.
+- **You can go to another tab.** The path goes to the tab you pasted in, unless you closed it or
+  started its program again.
+- **20 MB is the most it sends**, counted as a PNG. A slow link takes as long as it takes.
+- **If the link drops**, the agent gets nothing and spyc says so. Press the key again once the
+  tab is back. The host removes what had come once it sees that the link has gone. That is
+  most often at once, but can take it hours when this machine slept or changed networks. While
+  there is no connection spyc says that too, and doesn't make one for this.
+- **Press `Enter` or `Esc` before spyc has read the clipboard**, and the agent gets no paste key
+  either, even with no image there.
+
+The images are in a folder of the tab's own that only your user on the host can open, under
+names nobody can guess. They go when you close the tab, start its program again with `^a R` or
+leave spyc, and **when the link drops**. So an agent that opens the file only later may not find
+it: paste the image again. Until then they take up room on the host, often in its memory
+(`/run/user`). So a tab keeps its last 20 images there, or fewer if they pass 100 MB. The oldest
+go first.
+
+The setting `preview_pasted_images` has no say in this: it is about the copies that `^a g` shows.
 
 ### spyc's tools for an agent on a host
 

@@ -292,6 +292,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "answers one connection of a remote tab's agent, from the loop or by reading: no file",
     ),
     (
+        "src/pane/jar/remote/images.rs",
+        "drop",
+        false,
+        "has a host remove a closed tab's pasted images: no file here",
+    ),
+    (
         "src/pane/jar/remote/tools.rs",
         "drop",
         false,
