@@ -142,6 +142,19 @@ impl Spyc {
         self.app.runtime.project_mut().pane_tabs.as_mut().unwrap()
     }
 
+    /// Have the pane's program print `bytes`, once its input queue has the room:
+    /// a refused write has had none of them taken.
+    fn print(&mut self, bytes: &[u8]) {
+        let mut patience = crate::patience::Patience::new("room in the pane's input queue");
+        while let Err(e) = self.tabs().active_mut().send_bytes(bytes) {
+            let io = e.downcast_ref::<std::io::Error>().map(std::io::Error::kind);
+            assert_eq!(io, Some(std::io::ErrorKind::WouldBlock), "{e:#}");
+            self.tabs().active_mut().drain_output();
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
     fn until_pane_shows(&mut self, text: &str) {
         let mut patience = crate::patience::Patience::new("the pane's program to print");
         loop {
@@ -175,10 +188,7 @@ impl Spyc {
             agent_screen(pane.height, pane.width, prompt)
         };
         let screen = format!("{screen}\x1b7\x1b[H{mark}\x1b8");
-        self.tabs()
-            .active_mut()
-            .send_bytes(screen.as_bytes())
-            .unwrap();
+        self.print(screen.as_bytes());
         self.until_pane_shows(&mark);
         self.frame();
     }
@@ -444,7 +454,7 @@ fn ten_keys_typed_send_no_image_again_and_an_idle_pane_draws_nothing() {
         ProtocolType::Halfblocks,
     ] {
         with_spyc(protocol, WIDE, |spyc| {
-            let mut typed = |spyc: &mut Spyc| {
+            let typed = |spyc: &mut Spyc| {
                 spyc.frame();
                 let mut sent = String::new();
                 for c in "abcdefghij".chars() {
