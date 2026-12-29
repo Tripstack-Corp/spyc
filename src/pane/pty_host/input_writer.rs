@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::pane::jar::JarFacts;
 use crate::pane::unread;
@@ -33,8 +33,9 @@ pub const MAX_BYTES: usize = 8 * 1_048_576;
 /// the jar takes whole or not at all.
 const MAX_TOGETHER: usize = 64 << 10;
 
-/// How long [`InputWriter::take_unsent`] waits for the worker, whose jar's
-/// connection has ended, so that no write waits for an answer.
+/// How long [`InputWriter::take_unsent`] waits for the worker to get any
+/// further. Its jar's connection has ended, so no write waits for an answer, but
+/// up to [`MAX_BATCHES`] of them are still to be tried.
 const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) struct InputWriter {
@@ -385,15 +386,19 @@ impl InputWriter {
         let Some(queue) = &self.queue else {
             return Vec::new();
         };
-        let until = Instant::now() + UNSENT_WAIT;
         let (done, tried) = mpsc::channel();
         let last = Batch::new(Vec::new(), &self.outstanding, Some(done));
         // It ends the tab's input, so no limit is asked of it.
         let _ = queue.tx.send(last);
-        let left = until.saturating_duration_since(Instant::now());
-        if tried.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Timeout) {
-            crate::spyc_debug!("input typed as the jar's connection ended was dropped");
-            return Vec::new();
+        let batches = || self.outstanding.batches.load(Ordering::Acquire);
+        let mut left = batches();
+        while tried.recv_timeout(UNSENT_WAIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let now = batches();
+            if now >= left {
+                crate::spyc_debug!("input typed as the jar's connection ended was dropped");
+                return Vec::new();
+            }
+            left = now;
         }
         std::mem::take(&mut self.unsent.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -494,7 +499,7 @@ fn queue_full() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     struct HeldWriter {
         entered: Option<mpsc::Sender<()>>,
