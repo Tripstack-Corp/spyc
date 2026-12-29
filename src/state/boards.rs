@@ -234,12 +234,9 @@ struct Boards<'a> {
 }
 
 fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSender<Note>) {
+    let mut untold = dir;
+    tell_folder(&mut untold, notes);
     if let Some(dir) = dir {
-        // A folder that can't be made is said to the first who posts.
-        if crate::state::private::make_dir(dir).is_ok() {
-            let heard = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            let _ = notes.send(Note::Folder(heard));
-        }
         file::sweep(dir, clock());
     }
     let mut boards = Boards {
@@ -267,6 +264,19 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
             }
         }
         boards.say_unread();
+        tell_folder(&mut untold, notes);
+    }
+}
+
+/// Tell of the folder that is `untold`, once it is there. That it can't be made is
+/// said to the first who posts.
+fn tell_folder(untold: &mut Option<&Path>, notes: &WakingSender<Note>) {
+    if let Some(dir) = *untold
+        && crate::state::private::make_dir(dir).is_ok()
+    {
+        let heard = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let _ = notes.send(Note::Folder(heard));
+        *untold = None;
     }
 }
 

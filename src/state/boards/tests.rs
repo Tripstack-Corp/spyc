@@ -1102,6 +1102,31 @@ fn the_thread_notes_a_post_and_then_answers() {
     );
 }
 
+/// A folder that can't be made as the thread starts is told of once it can, so that
+/// the watcher hears what other spycs post there.
+#[test]
+fn a_folder_made_later_is_told_of() {
+    let place = Place::new();
+    let whose = Whose::Home(place.home.clone());
+    fs::remove_dir(&place.dir).unwrap();
+    fs::write(&place.dir, "in its place").unwrap();
+    let (tx, notes) = channel();
+    let waking = WakingSender::new(tx, std::sync::Arc::new(|| {}));
+    let writer = spawn(Some(place.dir.clone()), Box::new(|| NOW), waking).unwrap();
+    let post = || {
+        let (write, answer) = posting(&whose, Duration::ZERO);
+        writer.send(write).unwrap();
+        answer.recv().unwrap()
+    };
+    assert!(post().is_err());
+    fs::remove_file(&place.dir).unwrap();
+    assert_eq!(post(), Ok(1));
+    drop(writer);
+    let folders = notes.iter().filter(|note| matches!(note, Note::Folder(_)));
+    let folders: Vec<Note> = folders.collect();
+    assert_eq!(folders, [Note::Folder(place.dir)]);
+}
+
 /// An agent whose connection has all but given up is told so, and its post
 /// isn't written after that.
 #[test]

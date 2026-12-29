@@ -1777,7 +1777,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ("src/skill/mod.rs", "remove_in", "the agent skill's files"),
     (
         "src/state/boards.rs",
-        "run",
+        "tell_folder",
         "a project's board of agents' posts, which says where no program runs",
     ),
     (
