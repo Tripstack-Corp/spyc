@@ -81,11 +81,11 @@ impl Hosts {
     }
 
     /// End the connection of host `name`, unless the user has asked for it again
-    /// since [`Self::cut_off`]. It may wait for `ssh` to end.
-    pub fn end_cut_off(&self, name: &str) {
+    /// since [`Self::cut_off`]: whether not. It may wait for `ssh` to end.
+    pub fn end_cut_off(&self, name: &str) -> bool {
         let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.is_cut_off(name) {
-            return;
+            return false;
         }
         let master = masters.get(name).cloned();
         if let Some(master) = &master {
@@ -97,6 +97,7 @@ impl Hosts {
         if let Some(master) = master {
             self.forget_master(name, &master);
         }
+        true
     }
 
     /// How many times the user has disconnected host `name`.
