@@ -375,8 +375,14 @@ impl ForegroundExec {
     }
 }
 
-/// What to say when `program` didn't start in `folder`, for `e`.
-pub(super) fn not_started(program: &str, _folder: &std::path::Path, e: &anyhow::Error) -> String {
+/// What to say when `program` didn't start in `folder`, for `e`: that is the same for a
+/// folder that isn't there as for a program that isn't.
+pub(super) fn not_started(program: &str, folder: &std::path::Path, e: &anyhow::Error) -> String {
+    let there = std::fs::metadata(folder);
+    if there.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        let folder = spyc_jar::clean::shown_path(&folder.to_string_lossy(), 60);
+        return format!("{program} can't start in {folder}: that folder has gone");
+    }
     format!("{program}: {e:#}")
 }
 
