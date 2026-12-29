@@ -75,8 +75,9 @@ spyc asks ssh to compress its connection to a host, so a tab's output takes less
 link. It asks even where your ssh configuration has `Compression no`. A host or an `ssh`
 that can't compress is connected all the same, without it.
 
-Compressing takes some processor time at both ends. On a fast local network that gains
-little, and large files that are already compressed gain nothing. To turn it off for a host:
+Compressing takes processor time at both ends. Typing feels the same, but on a fast local
+network a large file that is already compressed, such as an archive or a video, can take
+several times as long to come across. To turn it off for a host:
 
 ```toml
 [remote.hosts.buildbox]
