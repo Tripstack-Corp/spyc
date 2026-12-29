@@ -763,7 +763,7 @@ meanwhile.
 - If the program doesn't start, or you close or restart the tab first, none of it is sent
   and spyc says how much it was.
 - A tab holds up to 1 MiB, and says so when that is reached. If you were typing, `^c`
-  starts again from nothing.
+  starts again from nothing. If the tab holds lines for a shell, `^a Del` does.
 
 When one spyc hands its tabs to another, by `^d`, `:upgrade`, `:detach` or `:attach`,
 only `^a R` starts a tab whose program has ended.

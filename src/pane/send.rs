@@ -147,7 +147,15 @@ impl Pane {
         } else {
             "input was not sent"
         };
-        anyhow::anyhow!("{why}: typing stopped behind {behind} not read yet; ^c starts it again")
+        // Behind lines that are held, a `^c` waits as well.
+        let again = if self.lines_held().is_some() {
+            "^a Del drops that and"
+        } else {
+            "^c"
+        };
+        anyhow::anyhow!(
+            "{why}: typing stopped behind {behind} not read yet; {again} starts it again"
+        )
     }
 
     /// Fail once typing has stopped, for all that comes after.
