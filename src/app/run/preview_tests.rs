@@ -62,6 +62,19 @@ fn agent_screen(rows: u16, cols: u16, prompt: &[&str]) -> String {
     format!("\x1b[2J\x1b[H{}\x1b[{row};{col}H", lines.join("\r\n"))
 }
 
+/// Codex's screen: its prompt has no box, and a blank row on either side.
+fn codex_screen(rows: u16, prompt: &[&str]) -> String {
+    let mut bottom = vec![String::new()];
+    for (n, line) in prompt.iter().enumerate() {
+        bottom.push(format!("{} {line}", if n == 0 { '\u{203a}' } else { ' ' }));
+    }
+    bottom.extend([String::new(), "  ? for shortcuts".into()]);
+    let top = usize::from(rows) - bottom.len();
+    let mut lines: Vec<String> = (0..top).map(|n| format!("said {n}")).collect();
+    lines.extend(bottom);
+    format!("\x1b[2J\x1b[H{}", lines.join("\r\n"))
+}
+
 /// Run `body` over an app in a state root of its own, its mouse on.
 fn with_spyc(protocol: ProtocolType, size: (u16, u16), body: impl FnOnce(&mut Spyc)) {
     let _lock = crate::mouse_test_lock();
@@ -155,7 +168,12 @@ impl Spyc {
         let pane = self.pane();
         // Its first line numbers the screen, which tells it from the last.
         let mark = format!("screen {n}.");
-        let screen = agent_screen(pane.height, pane.width, prompt);
+        let codex = self.tabs().active_info().agent().name() == "codex";
+        let screen = if codex {
+            codex_screen(pane.height, prompt)
+        } else {
+            agent_screen(pane.height, pane.width, prompt)
+        };
         let screen = format!("{screen}\x1b7\x1b[H{mark}\x1b8");
         self.tabs()
             .active_mut()
@@ -601,5 +619,55 @@ fn a_new_line_in_the_message_keeps_the_preview() {
         spyc.press(KeyCode::Enter, KeyModifiers::NONE);
         spyc.frame();
         assert!(spyc.preview().is_none(), "{}", spyc.screen());
+    });
+}
+
+/// An agent's label for an image, once seen in a message shown whole, says
+/// when the image is taken out of it, and put back.
+#[test]
+fn an_image_taken_out_of_the_message_takes_its_preview_along() {
+    for agent in ["claude", "codex"] {
+        with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+            spyc.tabs().active_info_mut().command = agent.into();
+            spyc.paste(png(800, 400));
+            spyc.says(&["look [Image #1]"]);
+            assert!(spyc.preview().is_some(), "{}", spyc.screen());
+            spyc.paste(png(300, 600));
+            spyc.says(&["look [Image #1] [Image #2]"]);
+            assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+            let both = spyc.preview();
+            spyc.says(&["look [Image #1]"]);
+            assert!(!spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+            assert!(spyc.preview().is_some(), "{agent}:\n{}", spyc.screen());
+            spyc.says(&["look"]);
+            assert!(spyc.preview().is_none(), "{agent}:\n{}", spyc.screen());
+            assert_eq!(spyc.count(KITTY_CELL), 0);
+            spyc.says(&["look [Image #1] [Image", "#2]"]);
+            assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+            assert_eq!(spyc.preview(), both.map(|b| Rect { y: b.y - 1, ..b }));
+        });
+    }
+}
+
+/// What isn't sure ends nothing: a long message, which an agent may show in
+/// part, a label never seen, or one of an image spyc has no copy of.
+#[test]
+fn a_label_that_may_only_be_out_of_sight_keeps_the_preview() {
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        spyc.says(&["no label yet"]);
+        assert!(spyc.preview().is_some(), "never seen:\n{}", spyc.screen());
+        spyc.says(&["[Image #1]"]);
+        spyc.says(&["one", "two", "three"]);
+        assert!(spyc.preview().is_some(), "a long one:\n{}", spyc.screen());
+    });
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.says(&["[Image #4]"]);
+        spyc.paste(png(800, 400));
+        spyc.says(&["[Image #4] [Image #5]"]);
+        spyc.says(&["[Image #5]"]);
+        assert!(spyc.preview().is_some(), "another's:\n{}", spyc.screen());
+        spyc.says(&["[Image #4]"]);
+        assert!(spyc.preview().is_none(), "its own:\n{}", spyc.screen());
     });
 }
