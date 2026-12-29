@@ -528,6 +528,41 @@ mod tests {
         }
     }
 
+    /// What is typed on an older line stays there while the prompt is open: the
+    /// arrows that leave the line bring it back (#2809). The history keeps the
+    /// line as it was run, and the next prompt shows that.
+    #[test]
+    fn what_is_typed_on_an_older_line_is_kept_while_the_prompt_is_open() {
+        for kind in [|| PromptKind::ShellCmd, || PromptKind::Command] {
+            let mut app = shell_prompt_app(kind());
+            for line in ["one", "two"] {
+                app.history_for_prompt().unwrap().push(line);
+            }
+            app.handle_vi_prompt_key(key('a'));
+            arrow(&mut app, KeyCode::Up);
+            app.handle_vi_prompt_key(key('2'));
+            arrow(&mut app, KeyCode::Up);
+            app.handle_vi_prompt_key(key('1'));
+            // Nothing is older: the line stays as typed.
+            arrow(&mut app, KeyCode::Up);
+            assert_eq!(typed(&app), "one1");
+            for line in ["two2", "a", "a"] {
+                arrow(&mut app, KeyCode::Down);
+                assert_eq!(typed(&app), line);
+            }
+            for line in ["two2", "one1"] {
+                arrow(&mut app, KeyCode::Up);
+                assert_eq!(typed(&app), line);
+            }
+            app.cancel_prompt();
+            app.state.mode = Mode::Prompting(Prompt::shell(kind(), "!"));
+            for line in ["two", "one"] {
+                arrow(&mut app, KeyCode::Up);
+                assert_eq!(typed(&app), line, "the next prompt");
+            }
+        }
+    }
+
     /// A prompt left for its history's list while it showed an older line: the next
     /// prompt starts at its own text.
     #[test]
