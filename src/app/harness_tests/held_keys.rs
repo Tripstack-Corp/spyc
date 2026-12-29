@@ -426,29 +426,25 @@ fn a_closed_or_replaced_start_drops_what_was_typed_and_says_so() {
 }
 
 /// `^a R` on a live tab: what is typed while the old program is ended goes to
-/// the new one, and to it alone. With jars off since, the new program runs
-/// outside a jar, and has it all the same.
+/// the new one, and to it alone.
 #[test]
 fn what_is_typed_as_a_tab_restarts_goes_to_the_new_program() {
-    for jars in [true, false] {
-        let dir = short_dir();
-        crate::state::with_state_root(dir.path(), || {
-            let mut app = jar_app(dir.path(), built_jar(), HOLD);
-            go(dir.path(), "a");
-            let program = reader(dir.path(), "a", "\\033[?2004h");
-            assert!(app.open_pane_tab_in(&program, dir.path()));
-            all_land(&mut app);
-            types(&mut app, "old.");
-            read_to(&mut app, dir.path(), "a", b"old.");
-            app.state.active_project_mut().config.pane.jars = jars;
-            app.restart_active_tab_now();
-            assert!(tabs(&mut app).active().starting(), "premise: it starts");
-            types(&mut app, "new!");
-            let read = read_to(&mut app, dir.path(), "a", b"!");
-            end(&mut app);
-            assert_eq!(read, "new!", "jars {jars}");
-        });
-    }
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), HOLD);
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        all_land(&mut app);
+        types(&mut app, "old.");
+        read_to(&mut app, dir.path(), "a", b"old.");
+        app.restart_active_tab_now();
+        assert!(tabs(&mut app).active().starting(), "premise: it starts");
+        types(&mut app, "new!");
+        let read = read_to(&mut app, dir.path(), "a", b"!");
+        end(&mut app);
+        assert_eq!(read, "new!");
+    });
 }
 
 /// What a landed tab holds wakes the loop at the end of its wait, `cat` never
@@ -621,27 +617,6 @@ fn what_a_tab_out_of_view_never_had_is_said_of_that_tab() {
         let ids = never_sent_by(&mut app);
         assert!(ids.contains(&id), "said of another tab: {ids:?}");
         assert!(draws, "no frame shows it");
-    });
-}
-
-/// A tab started again without a jar, the user having chosen that, is still
-/// the start that was typed into: its program has it all.
-#[test]
-fn a_tab_started_again_without_a_jar_gets_what_was_typed() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), dir.path().join("no-such-jar"), HOLD);
-        go(dir.path(), "a");
-        let program = reader(dir.path(), "a", "\\033[?2004h");
-        assert!(app.open_pane_tab_in(&program, dir.path()));
-        assert!(tabs(&mut app).active().starting(), "premise: it starts");
-        types(&mut app, "typed.");
-        // The answer to another tab's offer, this start under way.
-        app.runtime.jarless.chosen = true;
-        let read = read_to(&mut app, dir.path(), "a", b".");
-        end(&mut app);
-        assert_eq!(read, "typed.");
-        assert!(!said(&app).contains("wasn't sent"), "{}", said(&app));
     });
 }
 

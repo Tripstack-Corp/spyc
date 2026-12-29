@@ -42,6 +42,7 @@
 //! - [`fork_gate`]: the lock no process forks under while one of those tests
 //!   writes a program; nothing outside a test's process.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
+//! - [`said`]: what goes on standard error, a write that fails ending nothing.
 //! - [`child_end`]: whether a child has ended, a stop never taken for it.
 //! - [`process`]: what the jar asks about another process, a 0 the kernel
 //!   answers kept a number; [`spawn`]: a child started with only the
@@ -53,6 +54,8 @@
 //! every parser a jar has, and the encoders back to the same bytes.
 
 #![forbid(unsafe_code)]
+// Standard error is written through `said`.
+#![warn(clippy::print_stderr)]
 
 /// This crate's version, as `describe` gives it and spyc names a store entry.
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -85,6 +88,7 @@ pub mod proto;
 pub mod pty;
 pub mod record;
 mod resume;
+pub mod said;
 pub mod spawn;
 pub mod started_by;
 pub mod state;

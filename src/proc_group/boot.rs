@@ -53,9 +53,9 @@ pub(super) fn epoch() -> Option<u64> {
         Err(why) => {
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| {
-                eprintln!(
+                crate::stderr_capture::say(format_args!(
                     "spyc: can't keep this boot's start{why}; jar and session checks hold rather than guess"
-                );
+                ));
             });
             None
         }

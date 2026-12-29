@@ -73,9 +73,7 @@ or is ended at once.
 
 When the command ends, the title says how: `✓` for `exit 0`, `✗` for another exit code or a
 signal, and `?` when nobody knows. The last line says it too, such as `[EOF — exit 0]` or
-`signal 9`, unless you killed the command: then the title says `interrupted`. On Linux, a
-command run without a jar shows the system's word for the signal, such as `Killed` or
-`Segmentation fault`.
+`signal 9`, unless you killed the command: then the title says `interrupted`.
 
 These endings have no exit code to show. They come with `?`, never as a success:
 
@@ -410,8 +408,7 @@ and close. Each row shows the key or command that does the same
 A `!` command runs in a jar, as a tab does. While no spyc runs, the jar keeps what it prints.
 Once that is over 4 MB, the command waits until a spyc comes back. What you get back after a
 crash, an `:upgrade` or the first `^d` after a start is the latest 1 MB, and the output before that
-isn't kept. With jars turned off, spyc refuses `^d` while a `!` command or a task runs, as it
-does for a tab.
+isn't kept.
 
 ### A task that spyc lost touch with
 

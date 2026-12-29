@@ -604,58 +604,6 @@ fn a_lapsed_tab_whose_program_was_killed_shows_its_end() {
     });
 }
 
-/// A restore with jars off and a live jar brings the tab back `[detached]`,
-/// never started again, its screen saying why and what to do, and its record
-/// of the jar kept for the next save.
-#[test]
-fn a_restore_with_jars_off_leaves_the_tab_detached_saying_why() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, socket) = left_in_its_jar_with_jars_off(&mut app, dir.path());
-        assert_eq!(starts(dir.path()), vec![first], "its program ran twice");
-        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
-        assert_eq!(
-            tabs(&mut app).active().jar_socket(),
-            Some(socket.as_path()),
-            "the tab keeps its record of the jar"
-        );
-        eventually("the screen says why and what to do", || {
-            let shown = screen(&mut app);
-            shown.contains("jars = false") && shown.contains("^a R")
-        });
-    });
-}
-
-/// With jars off, `^a R` on a tab restored `[detached]` asks, ends the
-/// program in its jar and sees it gone, then starts it on a PTY of spyc's.
-#[test]
-fn restarting_with_jars_off_ends_the_program_in_its_jar_first() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, _socket) = left_in_its_jar_with_jars_off(&mut app, dir.path());
-        assert!(
-            tabs(&mut app).active().detached(),
-            "premise: the tab is [detached]"
-        );
-        app.restart_active_tab();
-        assert!(restart_asked(&app), "^a R asks first");
-        app.handle_key(key('y')).unwrap();
-        eventually("its program started again", || {
-            app.apply_pane_starts();
-            starts(dir.path()).len() == 2
-        });
-        assert!(
-            !alive(first),
-            "its program ran twice: {first} still ran when {:?} started",
-            starts(dir.path())
-        );
-        assert!(!tabs(&mut app).active().jarred(), "started here, jars off");
-        end(&mut app);
-    });
-}
-
 /// A restore that finds its jar's socket gone while the jar runs (a cleaner
 /// removed it; the jar binds it again a moment later) asks the jar's lock,
 /// and never starts the program beside it. The jar is held stopped so it
@@ -774,32 +722,6 @@ fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
         );
         end(&mut app);
     });
-}
-
-/// A jarred tab left running in its jar, as a crash leaves it, then restored
-/// by a spyc that runs tabs without jars: its program's pid and the jar's
-/// socket, once the restore has landed one way or the other.
-fn left_in_its_jar_with_jars_off(app: &mut App, dir: &Path) -> (i32, PathBuf) {
-    let (first, socket) = marked_tab(app, dir);
-    let saved = saved_tab(app, dir, &socket);
-    crash_away(app, &socket);
-    app.state.active_project_mut().config.pane.jars = false;
-    assert!(app.spawn_pane_tab(
-        &saved.command,
-        dir,
-        super::super::pane_tabs::TabSlot::Append,
-        None,
-        Some(&saved),
-        None,
-    ));
-    eventually(
-        "the restored tab started its program or was left to its jar",
-        || {
-            app.drain_pane_output();
-            tabs(app).active().detached() || starts(dir).len() > 1
-        },
-    );
-    (first, socket)
 }
 
 /// A tab whose jar this spyc has no token for says so, and `^a R` refuses

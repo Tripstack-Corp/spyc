@@ -5,7 +5,7 @@
 //! is said with how much it was.
 
 use crate::pane::jar::bytes_of;
-use crate::pane::{HeldInput, Landed, Pane, TabEntry};
+use crate::pane::{Landed, Pane, TabEntry};
 use crate::state::sessions::AgentKind;
 
 use super::{App, far};
@@ -80,30 +80,5 @@ impl App {
             said = true;
         }
         said
-    }
-
-    /// Have `starts` start `tab` again, its first start having found no usable
-    /// jar, and give it `held`; said to be lost when nobody takes it. Without a
-    /// jar its program mostly runs by then, with no stand-in before it.
-    pub(super) fn hand_to_the_next_start(
-        &mut self,
-        tab: &str,
-        held: HeldInput,
-        starts: impl FnOnce(&mut Self),
-    ) {
-        let tabs = self.runtime.project().pane_tabs.as_ref();
-        let at = tabs.and_then(|tabs| tabs.tabs().iter().position(|e| e.info.id == tab));
-        starts(self);
-        // By its place: started again, the tab has another id.
-        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
-        let entry = tabs.and_then(|tabs| tabs.tabs_mut().get_mut(at?));
-        match entry {
-            Some(entry) if entry.pane.starting() => entry.pane.carry_held_input(held),
-            Some(entry) if !entry.pane.is_closed() => {
-                let of = landed(entry);
-                entry.pane.take_early(held, of);
-            }
-            _ => self.say_never_sent(held.bytes()),
-        }
     }
 }

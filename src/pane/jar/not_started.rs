@@ -1,12 +1,11 @@
-//! Why a program wasn't started in a jar, or beside one: no `spyc-jar` to
-//! run it ([`NoUsableJar`]), or a jar that may still hold it ([`StillRuns`]).
-//! Callers tell them apart by type.
+//! Why a program wasn't started, and what to do: no `spyc-jar` to run it
+//! ([`NoUsableJar`]), which callers know by its type, a machine out of the
+//! means to ([`short`]), or a state directory that keeps nothing ([`unkept`]).
 
-use std::path::PathBuf;
+use super::place::{INSTEAD, Place, private_dir};
 
 /// No `spyc-jar` this session can start: none beside spyc, one that can't
-/// run, or another build's. Jars on, a tab fails with it, and spyc offers to
-/// run tabs without jars (`app::jarless`).
+/// run, or another build's. A tab or capture fails with it, saying what to do.
 #[derive(Debug)]
 pub struct NoUsableJar(pub String);
 
@@ -19,24 +18,71 @@ impl std::fmt::Display for NoUsableJar {
 
 impl std::error::Error for NoUsableJar {}
 
-/// A start refused because the jar its record names may still hold its
-/// program.
-#[derive(Debug)]
-pub struct StillRuns(pub PathBuf);
-
-impl std::fmt::Display for StillRuns {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "its program may still run in its jar at {}; it wasn't started twice",
-            self.0.display()
-        )
+/// Refused where `place`'s socket directories are there and aren't this user's
+/// alone, or can't be written, so no jar could start: asked before a restart
+/// ends the program it replaces. Whatever else is wrong the start itself says.
+pub fn takes_a_socket(place: &Place) -> anyhow::Result<()> {
+    use rustix::fs::{Access, access};
+    use rustix::io::Errno;
+    for dir in (place.dirs.iter()).filter(|d| d.symlink_metadata().is_ok()) {
+        private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
+    }
+    let dir = place.sockets();
+    match access(dir, Access::WRITE_OK | Access::EXEC_OK) {
+        Err(e @ (Errno::ACCESS | Errno::PERM | Errno::ROFS)) => anyhow::bail!(
+            "no jar can start in {}: {}. {INSTEAD}",
+            dir.display(),
+            std::io::Error::from(e)
+        ),
+        _ => Ok(()),
     }
 }
 
-impl std::error::Error for StillRuns {}
+/// The error of the OS under `e`, when one is.
+fn os_error(e: &anyhow::Error) -> Option<i32> {
+    e.chain().find_map(|cause| {
+        let io = cause.downcast_ref::<std::io::Error>();
+        let errno = cause.downcast_ref::<rustix::io::Errno>();
+        io.and_then(std::io::Error::raw_os_error)
+            .or_else(|| errno.map(|e| e.raw_os_error()))
+    })
+}
 
-/// Why a tab's start failed for no usable jar, when it did.
-pub fn no_usable_jar(e: &anyhow::Error) -> Option<&str> {
-    e.downcast_ref::<NoUsableJar>().map(|n| n.0.as_str())
+/// Whether `e` says that this machine is out of processes, memory, open files or
+/// room on disk.
+pub(super) fn out_of_means(e: &anyhow::Error) -> bool {
+    use rustix::io::Errno;
+    os_error(e).is_some_and(|os| {
+        [
+            Errno::AGAIN,
+            Errno::NOMEM,
+            Errno::MFILE,
+            Errno::NFILE,
+            Errno::NOSPC,
+            Errno::DQUOT,
+            Errno::FBIG,
+        ]
+        .iter()
+        .any(|errno| errno.raw_os_error() == os)
+    })
+}
+
+/// No jar can start for `why`, with no means left on this machine.
+pub(super) fn short(why: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "no jar can start: {why}. This machine is short of processes, memory, open files or room \
+         on disk. Free some"
+    )
+}
+
+/// `e`, why the start's token or mark couldn't be kept, with what to do where
+/// the OS refused it.
+pub(super) fn unkept(e: anyhow::Error) -> anyhow::Error {
+    if os_error(&e).is_none() {
+        return e;
+    }
+    anyhow::anyhow!(
+        "{e:#}. spyc notes a tab's start in its state directory: mend that, or set \
+         $XDG_STATE_HOME to a directory of yours, and start spyc again"
+    )
 }

@@ -14,8 +14,7 @@ use crate::state::sessions::{SavedProgramState, SavedTab};
 /// A tab without a jar, its program ignoring the hangup, its spyc crashed:
 /// the program, which runs on, and the tab's save.
 fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
-    app.state.active_project_mut().config.pane.jars = false;
-    assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
+    app.open_tab_outside_a_jar(&hup_ignoring(dir), dir);
     eventually("its program started", || !starts(dir).is_empty());
     let first = starts(dir)[0];
     let saved = saved_and_crashed(app);
@@ -23,7 +22,6 @@ fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
         saved.jar_socket.is_none() && saved.jar_program.is_some(),
         "premise: the save names the program and no jar"
     );
-    app.state.active_project_mut().config.pane.jars = true;
     (first, saved)
 }
 
@@ -225,8 +223,7 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             said.contains("`^a R` to restart,"),
             "it never had a program: {said:?}"
         );
-        app.state.active_project_mut().config.pane.jars = false;
-        assert!(app.open_pane_tab_in("true", dir.path()));
+        app.open_tab_outside_a_jar("true", dir.path());
         let said = said_at_a_key(&mut app);
         assert!(
             said.contains("`^a R` to restart,"),

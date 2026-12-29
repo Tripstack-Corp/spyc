@@ -58,7 +58,6 @@ pub(super) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
 
 /// Have `app` run its tabs in jars under `dir`.
 pub(super) fn jars_in(app: &mut App, dir: &Path, binary: PathBuf, hold: Duration) {
-    app.state.active_project_mut().config.pane.jars = true;
     app.runtime.jar_place = Some(Place {
         binary,
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
@@ -74,9 +73,8 @@ pub(super) fn jars_in(app: &mut App, dir: &Path, binary: PathBuf, hold: Duration
 ///
 /// The read waits on every jar under `dir` ending ([`every_jar_ended`]), so a
 /// second start whose jar had bound its socket by then is noted too, though
-/// it came after the tab's. One whose jar hadn't bound it, or a second
-/// jarless start, which has no jar to settle on, is past what a test sees
-/// without a clock deciding that none will come.
+/// it came after the tab's. One whose jar hadn't bound it is past what
+/// a test sees without a clock deciding that none will come.
 fn assert_started_once(app: &mut App, dir: &Path, noted: &Path) {
     let own = tabs(app)
         .active()
@@ -794,17 +792,10 @@ fn jar_gone(process: crate::pane::jar::JarProcess) -> bool {
     !crate::pane::jar::runs(process)
 }
 
-/// Whether spyc is offering to run tabs without jars.
-pub(super) fn offering(app: &App) -> bool {
-    matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::JarlessFallback))
-}
-
-/// No usable jar, with jars on: the tab doesn't start, says to check spyc's
-/// installation, and spyc offers to run tabs without jars. Taken, the tab's
-/// program runs once, outside any jar, and so does a tab opened after: its
-/// jar's spawn failed, so nothing ran in its place (#1792).
+/// No usable jar: the tab doesn't start, says so and asks nothing, and its
+/// program never runs. Once there is one `^a R` starts it there.
 #[test]
-fn with_no_usable_jar_a_tab_opened_once_the_user_says_so_runs_without_one() {
+fn with_no_usable_jar_a_tab_says_so_and_starts_once_there_is_one() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let missing = dir.path().join("missing").join("spyc-jar");
@@ -813,112 +804,15 @@ fn with_no_usable_jar_a_tab_opened_once_the_user_says_so_runs_without_one() {
         assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
         land(&mut app);
         shows(&mut app, "installation");
-        assert!(offering(&app), "spyc offers to run tabs without jars");
-        assert!(!ran.exists(), "nothing ran before the user said so");
+        shows(&mut app, "^a R starts it again");
+        assert!(matches!(app.state.mode, Mode::Normal), "spyc asks nothing");
+        assert!(!ran.exists(), "its program ran outside a jar");
 
-        let fx = app.handle_key(key('y')).unwrap();
-        // What the answer asks for, run as the loop's executor runs it.
-        assert!(matches!(fx.as_slice(), [Effect::RunTabsWithoutJars]));
-        app.run_tabs_without_jars();
-        assert!(!offering(&app));
-        eventually("the tab to run its program or refuse", || {
-            app.drain_pane_output();
-            ran.exists() || screen(&mut app).contains("nothing was started")
-        });
-        assert!(
-            ran.exists(),
-            "the tab refused to start: {}",
-            screen(&mut app)
-        );
-        assert!(!tabs(&mut app).active().starting(), "started without a jar");
-        assert!(tabs(&mut app).active().jar_socket().is_none(), "no jar");
-        type_into(&mut app, b"typed\r");
-        shows(&mut app, "typed");
+        app.runtime.jar_place.as_mut().unwrap().binary = built_jar();
+        app.restart_active_tab();
+        land(&mut app);
+        assert!(tabs(&mut app).active().jar_socket().is_some(), "no jar");
         assert_started_once(&mut app, dir.path(), &ran);
-
-        assert!(app.open_pane_tab_in("cat", dir.path()));
-        assert!(!tabs(&mut app).active().starting(), "a later tab, unasked");
-        assert!(!offering(&app));
-        end(&mut app);
-    });
-}
-
-/// #1611: the offer says running without jars is deprecated, and goes in 3.1.
-#[test]
-fn the_offer_to_run_without_jars_says_it_is_deprecated() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let missing = dir.path().join("missing").join("spyc-jar");
-        let mut app = jar_app(dir.path(), missing, crate::pane::jar::place::HOLD);
-        assert!(app.open_pane_tab_in("cat", dir.path()));
-        land(&mut app);
-        let Mode::Prompting(p) = &app.state.mode else {
-            panic!("spyc offers to run tabs without jars");
-        };
-        assert!(matches!(p.kind, PromptKind::JarlessFallback));
-        assert!(
-            p.prefix.contains("deprecated") && p.prefix.contains("3.1"),
-            "{}",
-            p.prefix
-        );
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()))
-            .unwrap();
-    });
-}
-
-/// Declined, a tab with no usable jar stays `[not started]`, its program
-/// never run, and spyc doesn't ask again this session.
-#[test]
-fn with_no_usable_jar_declined_tabs_stay_not_started_and_it_asks_once() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let missing = dir.path().join("missing").join("spyc-jar");
-        let mut app = jar_app(dir.path(), missing, crate::pane::jar::place::HOLD);
-        let ran = dir.path().join("ran");
-        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
-        land(&mut app);
-        assert!(offering(&app), "spyc offers to run tabs without jars");
-        app.handle_key(key('x')).unwrap();
-        assert!(offering(&app), "a stray key doesn't answer");
-        app.handle_key(key('n')).unwrap();
-        assert!(!offering(&app));
-        assert!(
-            app.flash_text().is_some_and(|f| f.contains("jars = false")),
-            "{:?}",
-            app.flash_text()
-        );
-        eventually("the tab ended", || {
-            app.drain_pane_output();
-            tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[not started]")
-        });
-
-        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
-        land(&mut app);
-        assert!(!offering(&app), "asked once a session");
-        assert!(!ran.exists(), "no program ran");
-    });
-}
-
-/// A tab with no usable jar while another prompt is open waits for it to
-/// close: the offer comes once nothing else is asked, never over it.
-#[test]
-fn with_no_usable_jar_the_offer_waits_for_an_open_prompt() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let missing = dir.path().join("missing").join("spyc-jar");
-        let mut app = jar_app(dir.path(), missing, crate::pane::jar::place::HOLD);
-        assert!(app.open_pane_tab_in("cat", dir.path()));
-        app.state.mode = Mode::Prompting(Prompt::shell(PromptKind::Command, ":"));
-        land(&mut app);
-        assert!(!offering(&app), "the open prompt keeps its keys");
-        app.state.mode = Mode::Normal;
-        assert!(app.offer_jarless(), "the loop's next pass offers");
-        assert!(offering(&app));
     });
 }
 
@@ -1103,88 +997,6 @@ fn a_demoted_tab_keeps_its_jar_and_the_jar_hears_it_holds_a_task() {
             jar_says(&socket, "is").as_deref() == Some("pane")
         });
         end(&mut app);
-    });
-}
-
-/// A restored tab whose jar still runs is never started a second time,
-/// whatever `[pane] jars` says now. With jars off (`[pane] jars = false`, or
-/// a build that doesn't honour the setting) `launch_tab_pane` doesn't start
-/// the saved command on a PTY of spyc's while the jar's program runs on
-/// (#1344).
-#[test]
-fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let pid = dir.path().join("pid");
-        let program = noting_pid(&pid);
-        assert!(app.open_pane_tab_in(&program, dir.path()));
-        land(&mut app);
-        eventually("its program noted its pid", || {
-            std::fs::read_to_string(&pid).is_ok_and(|p| p.ends_with('\n'))
-        });
-        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
-        let id = tabs(&mut app).active_info().id.clone();
-        // As a crash of spyc leaves it: the jar and its program run on.
-        let first = app.runtime.project_mut().pane_tabs.take().unwrap();
-        first.active().host.sever_jar();
-        drop(first);
-        assert_eq!(
-            crate::pane::jar::place::socket_state(&socket),
-            crate::pane::jar::place::SocketState::Live
-        );
-        // The restoring spyc runs with jars off.
-        app.state.active_project_mut().config.pane.jars = false;
-        let saved = crate::state::sessions::SavedTab {
-            command: program.clone(),
-            label: program.clone(),
-            cwd: dir.path().to_path_buf(),
-            agent_kind: crate::state::sessions::AgentKind::Other,
-            agent_session_id: None,
-            agent_session_name: None,
-            codex_home: None,
-            codex_home_unresolved: false,
-            claude_home: None,
-            claim_owner: String::new(),
-            pane_id: id,
-            agent_hint: None,
-            unopened: false,
-            jar_socket: Some(socket),
-            live: None,
-            jar_process: None,
-            jar_program: None,
-            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
-            copy_of: None,
-            built_by_spyc: false,
-            remote: None,
-            vim: None,
-        };
-        app.spawn_pane_tab(
-            &program,
-            dir.path(),
-            super::super::pane_tabs::TabSlot::Append,
-            None,
-            Some(&saved),
-            None,
-        );
-        // Until the tab has started its program again, or been left to its jar.
-        eventually(
-            "the restored tab started its program or was left to its jar",
-            || {
-                app.drain_pane_output();
-                std::fs::read_to_string(&pid).is_ok_and(|p| p.lines().count() > 1)
-                    || tabs(&mut app).active().detached()
-            },
-        );
-        let started = std::fs::read_to_string(&pid).unwrap();
-        if let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() {
-            tabs.active_mut().shutdown_reporting(END, || {});
-        }
-        assert_eq!(
-            started.lines().count(),
-            1,
-            "its program ran twice: {started}"
-        );
     });
 }
 

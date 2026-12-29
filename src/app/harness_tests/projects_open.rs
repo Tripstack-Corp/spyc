@@ -51,16 +51,6 @@ pub(super) fn with_three(test: impl FnOnce(&mut Three)) {
     });
 }
 
-/// [`with_three`], the tabs outside a jar.
-pub(super) fn with_three_outside_jars(test: impl FnOnce(&mut Three)) {
-    with_three(|t| {
-        for project in &mut t.app.state.projects {
-            project.config.pane.jars = false;
-        }
-        test(t);
-    });
-}
-
 pub(super) fn leader(app: &mut App, c: char) {
     app.handle_key(key(' ')).unwrap();
     app.handle_key(key(c)).unwrap();
@@ -270,11 +260,7 @@ fn space_n_records_the_new_projects_root_for_discovery() {
 #[test]
 fn space_n_starts_the_new_projects_startup_tabs() {
     with_three(|t| {
-        std::fs::write(
-            t.home.join(".spycrc.toml"),
-            "[pane]\njars = true\ntabs = [\"cat\"]\n",
-        )
-        .unwrap();
+        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\ntabs = [\"cat\"]\n").unwrap();
         let app = &mut t.app;
         open(app, &t.z_home);
         app.land_started_pane();

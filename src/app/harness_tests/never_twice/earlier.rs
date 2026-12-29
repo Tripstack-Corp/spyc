@@ -95,42 +95,10 @@ fn a_hooks_restart_whose_jar_dies_after_its_read_starts_no_second_copy() {
     });
 }
 
-/// A tab restored with jars off whose jar runs a program that ignores the
-/// hangup: left `[detached]`. Its program's pid, socket and jar. The save
-/// names the program, as a session's does.
-fn jars_off_detached(app: &mut App, dir: &Path) -> (i32, PathBuf, rustix::process::Pid) {
-    let (first, socket, jar) = hup_tab(app, dir);
-    let mut saved = saved_tab(app, dir, &socket);
-    saved.jar_program = tabs(app).active().host.jar_facts().program();
-    assert!(
-        saved.jar_program.is_some(),
-        "premise: the save names the program"
-    );
-    crash_away(app, &socket);
-    app.state.active_project_mut().config.pane.jars = false;
-    assert!(app.spawn_pane_tab(
-        &saved.command,
-        dir,
-        crate::app::pane_tabs::TabSlot::Append,
-        None,
-        Some(&saved),
-        None,
-    ));
-    eventually("the restored tab is left to its jar", || {
-        app.drain_pane_output();
-        tabs(app).active().detached() || starts(dir).len() > 1
-    });
-    assert!(
-        tabs(app).active().detached(),
-        "premise: [detached], jars off"
-    );
-    (first, socket, jar)
-}
-
-/// What the active tab and the flash show once a jars-off start has
-/// started a second copy or settled.
-fn jars_off_settled(app: &mut App, dir: &Path) -> String {
-    eventually("the restart to start or refuse", || {
+/// What the active tab and the flash show once a restore has started a
+/// second copy or settled.
+fn restore_settled(app: &mut App, dir: &Path) -> String {
+    eventually("the restore to start or refuse", || {
         super::saved::started_or_settled(app, dir, 1)
     });
     format!(
@@ -138,98 +106,6 @@ fn jars_off_settled(app: &mut App, dir: &Path) -> String {
         held_text(app).replace('\n', ""),
         app.flash_text().unwrap_or_default()
     )
-}
-
-/// Jars off, the start on spyc's own PTY: `^a R` and `y` on a
-/// `[detached]` tab whose jar dies in the same window start no second copy.
-#[test]
-fn a_jars_off_restart_whose_jar_dies_after_its_read_starts_no_second_copy() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, socket, jar) = jars_off_detached(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        let process = tabs(&mut app).active().host.jar_facts().process;
-        app.restart_active_tab();
-        assert!(restart_asked(&app), "premise: ^a R asks");
-        between(&socket, goes(socket.clone(), jar, process));
-        app.handle_key(key('y')).unwrap();
-        assert!(ran_between(&socket), "premise: the jar died in the window");
-        let shown = jars_off_settled(&mut app, dir.path());
-        let all = starts(dir.path());
-        let _started = Ends(all.clone());
-        assert!(alive(first), "premise: the program outlived its jar");
-        assert_eq!(all, vec![first], "a second copy started: {shown}");
-    });
-}
-
-/// Jars off: the jar dies between `^a R`'s question and `y`.
-#[test]
-fn a_jars_off_restart_whose_jar_died_before_y_starts_no_second_copy() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, socket, jar) = jars_off_detached(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        app.restart_active_tab();
-        assert!(restart_asked(&app), "premise: ^a R asks");
-        panics_away(&socket, jar);
-        eventually("the jar to have gone", || {
-            crate::pane::jar::held(Some(&socket), None).is_none()
-        });
-        app.handle_key(key('y')).unwrap();
-        let shown = jars_off_settled(&mut app, dir.path());
-        let all = starts(dir.path());
-        let _started = Ends(all.clone());
-        assert_eq!(all, vec![first], "a second copy started: {shown}");
-        assert!(!shown.contains("still run"), "{shown}");
-    });
-}
-
-/// A jars-off restored tab left `[detached]` names no program, none having
-/// welcomed this spyc: once its jar has gone, `^a R` refuses, naming the jar
-/// and `^a x`, and starts no copy, and still refuses once the program has
-/// ended.
-#[test]
-fn a_jars_off_restored_tab_names_no_program_and_a_restart_refuses_naming_its_jar() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, socket, jar) = jars_off_detached(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        panics_away(&socket, jar);
-        eventually("the jar to have gone", || {
-            crate::pane::jar::held(Some(&socket), None).is_none()
-        });
-        app.restart_active_tab();
-        if restart_asked(&app) {
-            app.handle_key(key('y')).unwrap();
-        }
-        let shown = jars_off_settled(&mut app, dir.path());
-        assert_eq!(
-            starts(dir.path()),
-            vec![first],
-            "a second copy started: {shown}"
-        );
-        assert!(names_its_jar(&shown, &socket), "{shown}");
-        let pid = rustix::process::Pid::from_raw(first).unwrap();
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-        eventually("the program to end", || !runs(first));
-        app.state.flash = None;
-        app.restart_active_tab();
-        if restart_asked(&app) {
-            app.handle_key(key('y')).unwrap();
-        }
-        let shown = jars_off_settled(&mut app, dir.path());
-        let all = starts(dir.path());
-        let _started = Ends(all.clone());
-        assert_eq!(
-            all,
-            vec![first],
-            "a restart started a program nothing named: {shown}"
-        );
-        assert!(names_its_jar(&shown, &socket), "{shown}");
-    });
 }
 
 /// A new tab's jar that started the program, which ignores the hangup, then
@@ -307,8 +183,8 @@ fn a_restart_after_a_jar_that_ended_unwelcomed_starts_no_second_copy() {
     });
 }
 
-/// A jars-off tab's program, which ignores the hangup, outlives its spyc,
-/// as a crash leaves it: the tab's restore starts no second copy, and says
+/// A program of a tab outside a jar, which ignores the hangup, outlives its
+/// spyc, as a crash leaves it: the tab's restore starts no second copy, and says
 /// spyc's `kill` on a line of its own, naming no jar, since the tab never
 /// had one.
 #[test]
@@ -316,8 +192,7 @@ fn a_restore_beside_what_a_jarless_tab_left_names_no_jar() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        app.state.active_project_mut().config.pane.jars = false;
-        assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
+        app.open_tab_outside_a_jar(&hup_ignoring(dir.path()), dir.path());
         eventually("its program started", || !starts(dir.path()).is_empty());
         let first = starts(dir.path())[0];
         let _ends = Ends(vec![first]);
@@ -339,7 +214,7 @@ fn a_restore_beside_what_a_jarless_tab_left_names_no_jar() {
             Some(&saved),
             None,
         ));
-        let shown = jars_off_settled(&mut app, dir.path());
+        let shown = restore_settled(&mut app, dir.path());
         let all = starts(dir.path());
         let _started = Ends(all.clone());
         assert_eq!(all, vec![first], "a second copy started: {shown}");

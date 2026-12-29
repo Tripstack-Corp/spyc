@@ -34,7 +34,9 @@ answered, for the same reason. `spyc/detach`, below, waits for no write: an
 asker whose connection ends first looks at the session itself. What runs outside a jar would end: an upgrade in place `exec`s the new
 binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
 in spyc's own jar as in a plain spyc, before anything is saved or let go
-(`App::ends_in_place`).
+(`App::ends_in_place`). Only a spyc before 3.1 has a tab there, with
+`[pane] jars = false` (#1612), and it is that spyc that refuses, whichever is
+installed: `tests/jar_compat/jars_off_before.rs` holds a 3.0 one to it.
 
 ## A session another terminal has stays there, or is asked for
 

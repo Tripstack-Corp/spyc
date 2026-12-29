@@ -131,7 +131,7 @@ fn an_exited_tab_whose_restart_failed_beside_its_jar_starts_again() {
     });
 }
 
-/// #2563: `^a R` with no `spyc-jar` to run, and `n` to running without jars:
+/// #2563: `^a R` with no `spyc-jar` to run:
 /// the restart ended the program, so once `spyc-jar` is back `^a R` starts the
 /// tab.
 #[test]
@@ -148,42 +148,41 @@ fn a_restart_with_no_spyc_jar_starts_again_once_it_is_back() {
         assert!(restart_asked(&app), "premise: ^a R asks");
         app.handle_key(key('y')).unwrap();
         lands(&mut app);
-        assert!(
-            matches!(&app.state.mode, Mode::Prompting(p)
-                if matches!(p.kind, PromptKind::JarlessFallback)),
-            "premise: it offers to run without jars"
-        );
-        app.handle_key(key('n')).unwrap();
+        assert!(matches!(app.state.mode, Mode::Normal), "it asks nothing");
         app.runtime.jar_place.as_mut().unwrap().binary = binary;
         starts_one_copy(&mut app, dir.path(), first);
     });
 }
 
-/// The starts marked where a program on a PTY of spyc's marks its own.
+/// The starts marked where a spyc before 3.1 marked one outside a jar.
 fn marked() -> Vec<Start> {
     let sessions = crate::state::sessions::sessions_dir().unwrap();
     left_in(&sessions.with_file_name("jar-tokens"))
 }
 
-/// With jars off, a saved tab restarted since: the program that restart
-/// started, which its mark names and no save does.
-fn restarted_without_jars(app: &mut App, dir: &Path) -> i32 {
-    app.state.active_project_mut().config.pane.jars = false;
-    // Its marks go beside this user's sessions, as such a program's do.
-    app.runtime.jar_place = None;
+/// A saved tab outside a jar that a spyc before 3.1 restarted since: the
+/// program that restart started, which its mark names and no save does.
+fn restarted_outside_a_jar(app: &mut App, dir: &Path) -> i32 {
+    // Such a mark goes beside this user's sessions.
+    let tokens = crate::state::sessions::sessions_dir().unwrap();
+    app.runtime.jar_place.as_mut().unwrap().tokens = tokens.with_file_name("jar-tokens");
     // As one a spyc runs has, so a save with no tab left is still made.
     app.state.session_id = Some(1);
-    assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
+    app.open_tab_outside_a_jar(&hup_ignoring(dir), dir);
     eventually("its program started", || !starts(dir).is_empty());
     assert!(app.autosave_now());
-    let shown = restart_shows(app, dir, 1);
-    let all = starts(dir);
-    assert_eq!(all.len(), 2, "premise: restarted: {shown}");
-    let named: Vec<Option<u32>> = (marked().iter())
-        .map(|s| s.program.map(|p| p.pid))
-        .collect();
-    assert_eq!(named, [u32::try_from(all[1]).ok()], "premise: marked");
-    all[1]
+    let saved = tabs(app).active_info().id.clone();
+    end_it(starts(dir)[0]);
+    std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+    app.open_tab_outside_a_jar(&hup_ignoring(dir), dir);
+    eventually("its program started again", || starts(dir).len() == 2);
+    let second = starts(dir)[1];
+    let program = crate::pane::jar::process_of(second.cast_unsigned());
+    let now = tabs(app).active_info().id.clone();
+    crate::pane::jar::start_mark::before_3_1::mark_outside_a_jar(&now, vec![saved], program);
+    let named: Vec<_> = marked().iter().map(|s| s.program).collect();
+    assert_eq!(named, [program], "premise: marked");
+    second
 }
 
 /// The mark is the last word of a program no save names: a restore refused
@@ -194,7 +193,7 @@ fn a_restore_refused_beside_a_marked_program_leaves_its_mark() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let second = restarted_without_jars(&mut app, dir.path());
+        let second = restarted_outside_a_jar(&mut app, dir.path());
         let _ends = Ends(starts(dir.path()));
         std::mem::forget(app.runtime.project_mut().pane_tabs.take());
         for time in ["first", "second"] {
@@ -211,14 +210,14 @@ fn a_restore_refused_beside_a_marked_program_leaves_its_mark() {
     });
 }
 
-/// #2563: the mark of a restart with jars off goes with its tab: closed before
-/// a save listed it, its program ended, the next save takes it.
+/// #2563: such a mark goes with its tab: closed before a save listed it, its
+/// program ended, the next save takes it.
 #[test]
-fn a_closed_tabs_mark_with_jars_off_goes_once_its_program_has_ended() {
+fn a_closed_tabs_mark_outside_a_jar_goes_once_its_program_has_ended() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let second = restarted_without_jars(&mut app, dir.path());
+        let second = restarted_outside_a_jar(&mut app, dir.path());
         let _ends = Ends(starts(dir.path()));
         // The tab goes, its program running on: the mark is all that names it.
         let closed = app.runtime.project_mut().pane_tabs.take();

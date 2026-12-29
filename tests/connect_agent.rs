@@ -64,7 +64,7 @@ impl Spyc {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         std::fs::write(home.join("p/notes.txt"), "notes\n").unwrap();
-        std::fs::write(home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
+        std::fs::write(home.join(".spycrc.toml"), "").unwrap();
         // It notes each start, then each byte it is sent, which it echoes.
         write_program(
             root.join("bin/agy"),
