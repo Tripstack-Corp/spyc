@@ -125,6 +125,22 @@ fn a_folder_entered_last_is_written_before_a_project_moves() {
     });
 }
 
+/// As before a project moves, so before a tab does.
+#[test]
+fn a_folder_entered_last_is_written_before_a_tab_moves() {
+    with_two(|app, _, homes, state| {
+        let deep = homes[0].join("0deep");
+        std::fs::create_dir(&deep).unwrap();
+        app.state.chdir(&deep).unwrap();
+        assert!(app.open_landed_tab_in("cat", &homes[0]));
+        std::fs::write(state.join("sessions"), "in the way").unwrap();
+        app.detach_tab("");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(flash.contains("wasn't saved, so it stays"), "{flash}");
+        assert_eq!(crate::state::Frecency::load().search("0deep"), [deep]);
+    });
+}
+
 /// Issue #1567: a detach checks its new session's socket in the sessions
 /// directory spyc runs with (`Runtime::sessions_dir`, which `:name` uses),
 /// never one the environment names: here one too long for a socket, so the

@@ -113,20 +113,24 @@ fn a_count_stops_when_its_question_closes() {
         let deep = dir.join("deep");
         std::fs::create_dir(&deep).unwrap();
         app.state.refresh_listing();
-        for closes in ['n', 'y'] {
+        for closes in ['n', 'y', '\u{1b}'] {
             let held = crate::app::state::removal::held::hold(&deep);
             let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
             let Some(Effect::Graveyard(count)) = asked.pop() else {
                 panic!("nothing counts it");
             };
             app.spawn_graveyard_op(count);
-            app.handle_key(key(closes)).unwrap();
+            app.handle_key(match closes {
+                '\u{1b}' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                answer => key(answer),
+            })
+            .unwrap();
             app.apply_graveyard_outcomes();
             drop(held);
             let results = &mut app.runtime.graveyard.results;
             results.wait_for_one();
             let whole = |(_, outcome): &(_, GraveyardOutcome)| matches!(outcome, GraveyardOutcome::Counted { removal, .. } if removal.is_some());
-            assert!(!results.any(whole), "it went on after `{closes}`");
+            assert!(!results.any(whole), "it went on after {closes:?}");
             app.apply_graveyard_outcomes();
         }
     });

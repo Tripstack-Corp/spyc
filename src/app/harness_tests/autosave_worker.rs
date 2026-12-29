@@ -341,7 +341,10 @@ fn autosaves_in_any_order_keep_theirs_and_come_to_rest() {
                 let before = app.runtime.autosaves.awaited();
                 // A start that landed is saved with no rest, each once.
                 let for_a_start = app.runtime.autosave.start_landed;
-                app.settle_autosave(app.view.started_at + Duration::from_secs(10 + secs), &mut ctx);
+                app.settle_autosave(
+                    app.view.started_at + Duration::from_secs(10 + secs),
+                    &mut ctx,
+                );
                 let out = app.runtime.autosaves.awaited();
                 assert!(out <= 1, "two at once, {seed}: {did:?}");
                 if !for_a_start {
