@@ -70,7 +70,7 @@ pub(super) fn refusal(app: &mut App, pane: Option<&str>, args: Value) -> String 
 }
 
 /// The agent in `tab` of project `i` posts `args`, and spyc takes it.
-fn posts(t: &mut Many, i: usize, tab: usize, args: Value) -> String {
+pub(super) fn posts(t: &mut Many, i: usize, tab: usize, args: Value) -> String {
     let pane = pane_id(t, i, tab);
     let reply = reply_to(&mut t.app, Some(&pane), args);
     assert_ne!(reply["result"]["isError"], json!(true), "refused: {reply}");

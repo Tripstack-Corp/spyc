@@ -34,7 +34,7 @@ fn boards() -> PathBuf {
 }
 
 /// The boards' files, by name.
-fn files() -> Vec<PathBuf> {
+pub(super) fn files() -> Vec<PathBuf> {
     let entries = std::fs::read_dir(boards()).into_iter().flatten();
     let mut files: Vec<PathBuf> = entries
         .map(|entry| entry.unwrap().path())
