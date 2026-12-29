@@ -241,6 +241,11 @@ struct Cli {
     #[arg(long, hide = true)]
     jars_json: bool,
 
+    /// What the spyc of another machine runs here to list a folder
+    /// (`remote::far_list`).
+    #[arg(long, hide = true, value_name = "HEX")]
+    far_list: Option<String>,
+
     /// Disable the embedded Lua engine for this session — no worker thread, and
     /// `map KEY lua` / init.lua won't run. The startup equivalent of `:lua off`.
     #[arg(long)]
@@ -366,6 +371,9 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     }
     if cli.jars_json {
         return Some(pane::jar::listed::print());
+    }
+    if let Some(path) = cli.far_list.as_deref() {
+        return Some(remote::far_list::print(path));
     }
     if let Some(list) = cli.install_agents.as_deref() {
         return Some(wiring::run_cli(true, list));

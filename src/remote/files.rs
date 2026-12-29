@@ -186,9 +186,13 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
             unreadable: None,
         });
     }
+    let limits = Limits {
+        wait: ask.wait(),
+        most: ask.most(),
+    };
     let mark = new_mark();
     let asked = question(paths, &mark)?;
-    let ran = run(link, host, &script(ask, &mark), &asked, ask, wanted)?;
+    let ran = run(link, host, &script(ask, &mark), &asked, limits, wanted)?;
     match read_reply(&ran.out, paths.len(), ask, &mark) {
         Ok(Reply {
             answer: Answer::File { at, .. },
@@ -213,10 +217,17 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
 }
 
 /// What an `ssh` left.
-struct Ran {
+pub(super) struct Ran {
     code: Option<i32>,
-    out: Vec<u8>,
+    pub out: Vec<u8>,
     err: Vec<u8>,
+}
+
+/// How long a host may take over an answer, and the most bytes it may send.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Limits {
+    pub wait: Duration,
+    pub most: u64,
 }
 
 /// Why a wait was ended before its `ssh` ended by itself.
@@ -226,12 +237,14 @@ enum Stop {
     TooLong,
 }
 
-fn run(
+/// What `script` leaves there, `input` its standard input: its `ssh` is ended at
+/// one of `limits`, or once `wanted` has nobody holding it.
+pub(super) fn run(
     link: &Link,
     host: &str,
     script: &str,
     input: &str,
-    ask: Ask,
+    limits: Limits,
     wanted: &Weak<()>,
 ) -> Result<Ran> {
     let mut command = link.script_command(script).map_err(|why| anyhow!(why))?;
@@ -244,8 +257,8 @@ fn run(
     let mut child = crate::fork_lock::forking(|| command.spawn())
         .map_err(|e| anyhow!("run {}: {e}", link.program.display()))?;
     drop(command);
-    let most = ask.most() + 1 + NOISE;
-    let until = Instant::now() + ask.wait();
+    let most = limits.most + 1 + NOISE;
+    let until = Instant::now() + limits.wait;
     let ended = loop {
         if let Some(status) = child.try_wait()? {
             break Ok(status);
@@ -268,14 +281,14 @@ fn run(
                 }
                 Stop::TooLong => bail!(
                     "{host} hasn't answered within {} s, so spyc stopped waiting",
-                    ask.wait().as_secs()
+                    limits.wait.as_secs()
                 ),
             }
         }
     };
     // `ssh`'s own exit for a connection that went.
     if matches!(status.code(), None | Some(255)) {
-        bail!("the link to {host} was lost while it answered: try again once the tab is back");
+        bail!("the link to {host} was lost while it answered: try again once it is back");
     }
     if out.metadata()?.len() > most {
         bail!("{host} sent more than was asked for, so its answer was dropped");
@@ -307,11 +320,17 @@ fn next_line<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(line)
 }
 
+/// What of `out` follows the line [`ANSWER`], before which a login may greet.
+pub(super) fn after_the_mark(out: &[u8]) -> Option<&[u8]> {
+    let mut rest = out;
+    while next_line(&mut rest)? != ANSWER.as_bytes() {}
+    Some(rest)
+}
+
 /// `out` read as the script's answer to the question of `mark` about `count`
 /// paths.
 fn read_reply(out: &[u8], count: usize, ask: Ask, mark: &str) -> Result<Reply, NoReply> {
-    let mut rest = out;
-    while next_line(&mut rest).ok_or(NoReply::Unusable)? != ANSWER.as_bytes() {}
+    let mut rest = after_the_mark(out).ok_or(NoReply::Unusable)?;
     match next_line(&mut rest) {
         Some(line) if line == mark.as_bytes() => {}
         Some(line) if line == UNASKED.as_bytes() => return Err(NoReply::Unasked),
