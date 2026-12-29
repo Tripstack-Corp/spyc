@@ -147,6 +147,7 @@
 # new_tab_cwd = "project_home"
 # claude_transcript_scrollback = false
 # agy_transcript_scrollback = true
+# Keep a copy of an image you paste to an agent till you send it: a small preview, and ^a g.
 # preview_pasted_images = true
 # Strip under Codex, Claude Code and Antigravity tabs: "full" is four rows, "compact" two and
 # "off" none. Read from your own config files only, not a repo's; no agent setting is changed.

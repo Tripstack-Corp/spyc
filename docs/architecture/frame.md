@@ -98,7 +98,11 @@ Graphics gotchas, each of which cost real debugging time:
   (the cursor-read SSH rule).
 - **DEC 2026 synchronized update swallows inline-image escapes** —
   iTerm2 drops OSC 1337 emitted inside `\x1b[?2026h…l`. The per-frame
-  sync wrap (above) is therefore skipped while `image_view.is_some()`.
+  sync wrap (above) is therefore skipped while `image_view.is_some()`, and
+  for the one frame that sends a pasted image's preview.
+- **A clear drops the images a terminal holds** (Ghostty's `ESC[2J`), and
+  `ratatui-image` sends Kitty's once only. The preview, which stays up across
+  repaints, keeps the image in its cells so that the next diff sends it.
 - **`ratatui-image` renders nothing if the protocol is larger than the
   draw area** (silent), and **`Resize::Fit` only downscales** — so the
   vector SVG is rasterized at the terminal's pixel size and centred,

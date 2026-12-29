@@ -207,6 +207,7 @@ impl App {
                     rect,
                 );
                 self.view.part_ground(frame.buffer_mut(), rect);
+                self.render_paste_preview(frame);
                 // Keep the host terminal cursor hidden on this reading surface.
                 // PaneWidget still paints a main-screen block from the held grid;
                 // live cursor placement resumes on release.
@@ -230,6 +231,7 @@ impl App {
             // Quick Select labels paint *over* the live pane widget so the user
             // keeps the output as context, whatever is drawn above the pane.
             self.render_quick_select_overlay(frame, rect);
+            self.render_paste_preview(frame);
         }
     }
 

@@ -1,0 +1,461 @@
+//! The small preview of an image pasted into an agent's tab and not sent yet,
+//! in the pane's bottom right corner.
+//!
+//! `paste_capture` keeps the image; this decides whether, where and how big
+//! its preview shows. Three steps, none of them in the draw pass:
+//!
+//! - **Built** once for each image and size, on the image worker
+//!   ([`App::kick_paste_preview`]). What it makes is the *cells* the image
+//!   takes, not a `Protocol`: `ratatui-image` gives Kitty's image out with the
+//!   first draw only, and a terminal cleared since (Ghostty drops every image
+//!   on `ESC[2J`) would then show nothing. The cells always hold it, and
+//!   ratatui's diff sends them when they differ from the last frame's: once,
+//!   and again after a clear.
+//! - **Settled** before each frame ([`App::settle_paste_preview`]): the box's
+//!   place, or none while something covers the pane.
+//! - **Drawn** by `render/overlays.rs`, a copy of cells.
+//!
+//! An image taken out of the message takes its preview along where the agent's
+//! screen says so for sure: its label was seen in the message, and the message,
+//! shown whole, no longer has it, or for an agent that renumbers its images no
+//! longer has any (`settle_labels`). Otherwise the preview stays
+//! till the message is sent. The image stays in `^a g` either way.
+//!
+//! A preview that goes needs no full repaint. The cells iTerm2 and Sixel paint
+//! over are marked `Skip`, which ratatui's diff counts as a difference, so the
+//! next frame writes each of them.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Rect, Size};
+use ratatui_image::picker::{Picker, ProtocolType};
+
+use super::state::PendingImage;
+use super::{App, Effect, FrameLayout, Mode, image_ops};
+
+/// The box's least and most columns and rows, its border counted.
+const COLS: (u16, u16) = (16, 40);
+const ROWS: (u16, u16) = (5, 12);
+
+/// The least columns of a pane with a preview: in fewer, the narrowest box
+/// would hide more than a third of what the agent says.
+const MIN_PANE_COLS: u16 = 45;
+
+/// Rows left free at the pane's bottom where the agent's prompt can't be found.
+const PROMPT_ROWS: u16 = 8;
+
+/// Which image a preview is of, for what room and what terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewKey {
+    tab_id: String,
+    /// The draft it was pasted into (`PaneLayout::image_capture_epochs`), as
+    /// `seq` counts from 1 in each.
+    epoch: u64,
+    seq: usize,
+    /// The most cells the image may take.
+    room: Size,
+    protocol: ProtocolType,
+    /// The terminal's cell in pixels.
+    cell: (u16, u16),
+}
+
+impl PreviewKey {
+    /// Whether the terminal takes the whole image in one escape, over cells
+    /// that nothing else may write.
+    const fn is_one_escape(&self) -> bool {
+        matches!(self.protocol, ProtocolType::Iterm2 | ProtocolType::Sixel)
+    }
+}
+
+/// What the worker made for a key; no cells for an image it can't show.
+pub struct BuiltPreview {
+    key: PreviewKey,
+    cells: Option<Buffer>,
+}
+
+/// The preview as the next frame has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownPreview {
+    key: PreviewKey,
+    /// The box, border and all.
+    pub rect: Rect,
+    /// How many unsent images the message has.
+    pub of: usize,
+}
+
+/// `ViewState`'s part of the previews.
+#[derive(Default)]
+pub struct PastePreviews {
+    /// Each tab's newest, by tab id.
+    built: HashMap<String, BuiltPreview>,
+    /// A worker is at one. One at a time, so a window dragged through many
+    /// sizes builds the first and the last.
+    building: bool,
+    shown: Option<ShownPreview>,
+    /// What the last frame showed, and in a terminal of what size.
+    drawn: Option<(ShownPreview, (u16, u16))>,
+}
+
+impl PastePreviews {
+    pub const fn shown(&self) -> Option<&ShownPreview> {
+        self.shown.as_ref()
+    }
+
+    /// The image's cells for what is shown.
+    pub fn cells(&self, shown: &ShownPreview) -> Option<&Buffer> {
+        self.built
+            .get(&shown.key.tab_id)
+            .filter(|built| built.key == shown.key)?
+            .cells
+            .as_ref()
+    }
+}
+
+/// The most cells an image may take in a pane of this size: an eighth of its
+/// width, half its height at most, and what [`PROMPT_ROWS`] leaves of it. `None` in a pane too small for a preview.
+fn room_in(pane: Rect) -> Option<Size> {
+    if pane.width < MIN_PANE_COLS {
+        return None;
+    }
+    let cols = (pane.width / 8).clamp(COLS.0, COLS.1);
+    let free = pane.height.saturating_sub(PROMPT_ROWS);
+    let rows = (pane.height / 2).min(free).clamp(ROWS.0, ROWS.1);
+    Some(Size::new(cols - 2, rows - 2))
+}
+
+/// The box around an image of `image` cells, at the right of `pane` and over
+/// its first `free` rows only. `None` where it doesn't fit.
+fn place(pane: Rect, free: u16, image: Size) -> Option<Rect> {
+    let width = (image.width + 2).max(COLS.0);
+    let height = (image.height + 2).max(ROWS.0);
+    if width > pane.width || height > free.min(pane.height) {
+        return None;
+    }
+    Some(Rect {
+        x: pane.right() - width,
+        y: pane.y + free.min(pane.height) - height,
+        width,
+        height,
+    })
+}
+
+/// `encoded` as the cells it takes in `room`. On the image worker.
+fn build(encoded: &[u8], picker: &Picker, room: Size) -> Option<Buffer> {
+    let (image, _) = crate::fs::picture::decode(encoded).ok()?;
+    let font = picker.font_size();
+    let wide = u32::from(room.width) * u32::from(font.width);
+    let tall = u32::from(room.height) * u32::from(font.height);
+    // `raster_to_protocol` takes the nearest pixel of each, which makes specks
+    // of a screenshot's text; an average of them reads as text.
+    let image = if image.width() > wide || image.height() > tall {
+        image.thumbnail(wide, tall)
+    } else {
+        image
+    };
+    let protocol = image_ops::raster_to_protocol(image, picker, room.width, room.height).ok()?;
+    let size = protocol.size();
+    let area = Rect::new(0, 0, size.width, size.height);
+    let mut cells = Buffer::empty(area);
+    ratatui::widgets::Widget::render(ratatui_image::Image::new(&protocol), area, &mut cells);
+    (!area.is_empty()).then_some(cells)
+}
+
+impl App {
+    /// The active tab's unsent images, oldest first.
+    fn active_unsent_images(&self) -> &[PendingImage] {
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return &[];
+        };
+        let pending = &self.state.active_project().pane.pending_images;
+        pending
+            .get(&tabs.active_info().id)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The active tab's unsent images that are still in the message, as far as
+    /// is known, oldest first.
+    fn previewed_images(&self) -> impl DoubleEndedIterator<Item = &PendingImage> {
+        self.active_unsent_images()
+            .iter()
+            .filter(|image| !image.taken_out)
+    }
+
+    /// The numbers of the images named in the active tab's message, if all of
+    /// it is on the screen.
+    pub(super) fn typed_image_labels(&self) -> Option<BTreeSet<u32>> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        let tab = tabs.active();
+        if tab.is_scrolling() || tab.is_closed() {
+            return None;
+        }
+        tabs.active_info()
+            .agent()
+            .typed_image_labels(&tab.visible_lines())
+    }
+
+    /// An image is being pasted: settle the ones before it while the message
+    /// is still without it.
+    pub(super) fn settle_images_before_paste(&mut self) {
+        self.settle_taken_out_images();
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let info = tabs.active_info();
+        let pane = &mut self.state.active_project_mut().pane;
+        if info.agent().renumbers_images()
+            && let Some(images) = pane.pending_images.get_mut(&info.id)
+        {
+            super::state::forget_labels_of_taken_out(images);
+        }
+    }
+
+    /// Settle which unsent images the active tab's message still names. A
+    /// message that can't be read whole changes nothing.
+    fn settle_taken_out_images(&mut self) {
+        if self.active_unsent_images().is_empty() {
+            return;
+        }
+        let Some(seen) = self.typed_image_labels() else {
+            return;
+        };
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let info = tabs.active_info();
+        let pane = &mut self.state.active_project_mut().pane;
+        if let Some(images) = pane.pending_images.get_mut(&info.id) {
+            super::state::settle_labels(images, &seen, info.agent().renumbers_images());
+        }
+    }
+
+    /// The preview the active tab should have, whatever covers it: its newest
+    /// unsent image, for the pane as `layout` has it.
+    fn paste_preview_wanted(&self, layout: &FrameLayout) -> Option<PreviewKey> {
+        let project = self.state.active_project();
+        if !project.config.pane.preview_pasted_images {
+            return None;
+        }
+        let picker = self.runtime.picker.as_ref()?;
+        let protocol = picker.protocol_type();
+        // Kitty is told which image by a cell's 24-bit colour, and half blocks
+        // are colour alone.
+        if !self.view.shows_image_colours(protocol) {
+            return None;
+        }
+        let newest = self.previewed_images().next_back()?;
+        let tab_id = &self.runtime.project().pane_tabs.as_ref()?.active_info().id;
+        let font = picker.font_size();
+        Some(PreviewKey {
+            tab_id: tab_id.clone(),
+            epoch: (project.pane.image_capture_epochs.get(tab_id))
+                .copied()
+                .unwrap_or(0),
+            seq: newest.seq,
+            room: room_in(layout.pane?)?,
+            protocol,
+            cell: (font.width, font.height),
+        })
+    }
+
+    /// The layout of the terminal as it is, or `None` while it is too small for
+    /// any preview, and maybe to lay a frame out in.
+    fn preview_layout(&self) -> Option<FrameLayout> {
+        let (cols, rows) = self.view.term_size;
+        (cols >= MIN_PANE_COLS && rows >= ROWS.0)
+            .then(|| self.frame_layout(Rect::new(0, 0, cols, rows)))
+    }
+
+    /// Have the worker build the preview the active tab should have, if it
+    /// isn't built, and let go of each whose image was sent.
+    pub(super) fn kick_paste_preview(&mut self) {
+        self.settle_taken_out_images();
+        let projects = &self.state;
+        self.view.paste_previews.built.retain(|tab_id, _| {
+            projects
+                .open_projects()
+                .any(|p| p.pane.pending_images.contains_key(tab_id))
+        });
+        if self.view.paste_previews.building || self.active_unsent_images().is_empty() {
+            return;
+        }
+        let Some(key) = self
+            .preview_layout()
+            .and_then(|layout| self.paste_preview_wanted(&layout))
+        else {
+            return;
+        };
+        let built = self.view.paste_previews.built.get(&key.tab_id);
+        if built.is_some_and(|built| built.key == key) {
+            return;
+        }
+        let Some(newest) = self.previewed_images().next_back() else {
+            return;
+        };
+        let encoded = Arc::clone(&newest.encoded);
+        self.view.paste_previews.building = true;
+        let (room, failed) = (key.room, key.clone());
+        self.spawn_image_work_or(
+            move |picker| {
+                let cells = picker.and_then(|picker| build(&encoded, &picker, room));
+                image_ops::ImageOutcome::Previewed(BuiltPreview { key, cells })
+            },
+            // The image can still be opened from `^a g`, which says why not.
+            move |_why| {
+                image_ops::ImageOutcome::Previewed(BuiltPreview {
+                    key: failed,
+                    cells: None,
+                })
+            },
+        );
+    }
+
+    /// A preview the worker built. One whose image was sent meanwhile is let
+    /// go by the next [`Self::kick_paste_preview`].
+    pub(super) fn apply_built_preview(&mut self, built: BuiltPreview) {
+        let previews = &mut self.view.paste_previews;
+        previews.building = false;
+        previews.built.insert(built.key.tab_id.clone(), built);
+    }
+
+    /// Decide the next frame's preview, `cleared` if the screen is cleared
+    /// first. Whether the frame must go without its synchronized update: it
+    /// sends an image iTerm2 would drop inside one.
+    pub(super) fn settle_paste_preview(&mut self, cleared: bool) -> bool {
+        let shown = self.preview_to_show();
+        let now = shown.clone().map(|s| (s, self.view.term_size));
+        let previews = &mut self.view.paste_previews;
+        let sends = cleared || previews.drawn != now;
+        previews.drawn = now;
+        previews.shown = shown;
+        sends && (previews.shown.as_ref()).is_some_and(|s| s.key.is_one_escape())
+    }
+
+    fn preview_to_show(&self) -> Option<ShownPreview> {
+        if self.active_unsent_images().is_empty() || self.something_covers_the_pane() {
+            return None;
+        }
+        let layout = self.preview_layout()?;
+        let key = self.paste_preview_wanted(&layout)?;
+        let built = self.view.paste_previews.built.get(&key.tab_id)?;
+        let image = built.cells.as_ref().filter(|_| built.key == key)?.area;
+        let pane = layout.pane?;
+        let rect = place(pane, self.rows_above_the_prompt(pane)?, image.as_size())?;
+        let of = self.previewed_images().count();
+        let covered = rect.intersects(layout.prompt) || self.activity_hud_covers(rect);
+        (!covered).then_some(ShownPreview { key, rect, of })
+    }
+
+    /// Whether the last frame's preview is at this cell.
+    pub(super) fn paste_preview_at(&self, column: u16, row: u16) -> bool {
+        let shown = self.view.paste_previews.shown();
+        shown.is_some_and(|s| s.rect.contains(ratatui::layout::Position::new(column, row)))
+    }
+
+    /// A click on the preview: its image full-screen, unless it was sent since.
+    pub(super) fn open_shown_preview(&self) -> Vec<Effect> {
+        let shown = self.view.paste_previews.shown();
+        let image = shown.and_then(|shown| {
+            let images = self.active_unsent_images().iter();
+            images.rev().find(|image| image.seq == shown.key.seq)
+        });
+        image
+            .map(|image| self.show_unsent_image(image))
+            .into_iter()
+            .collect()
+    }
+
+    /// Whether a pager, a menu or a question is over the pane, or its
+    /// scrollback in its place.
+    fn something_covers_the_pane(&self) -> bool {
+        let view = self.view.project();
+        self.modal_now().is_some()
+            || self.modal_pager_open()
+            || view.scroll_pager.is_some()
+            || self.view.chord_hint.is_some()
+            || matches!(&self.state.mode, Mode::Prompting(p) if p.kind.draws_as_popup())
+    }
+
+    /// The rows of `pane` above the agent's prompt and status lines, or above
+    /// its lowest [`PROMPT_ROWS`] where they can't be found. `None` for a tab
+    /// that is scrolled back or has ended.
+    fn rows_above_the_prompt(&self, pane: Rect) -> Option<u16> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        let tab = tabs.active();
+        if tab.is_scrolling() || tab.is_closed() {
+            return None;
+        }
+        let lines = tab.visible_lines();
+        let said = tabs.active_info().agent().output_len(&lines);
+        Some(if said < lines.len() {
+            u16::try_from(said).unwrap_or(u16::MAX)
+        } else {
+            pane.height.saturating_sub(PROMPT_ROWS)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_room_is_an_eighth_of_the_pane_within_its_bounds() {
+        let room = |w, h| room_in(Rect::new(0, 0, w, h)).map(|s| (s.width + 2, s.height + 2));
+        assert_eq!(room(80, 14), Some((16, 6)));
+        assert_eq!(room(200, 30), Some((25, 12)));
+        assert_eq!(room(400, 60), Some((40, 12)));
+        assert_eq!(room(120, 8), Some((16, 5)));
+        assert_eq!(room(44, 30), None);
+    }
+
+    #[test]
+    fn the_box_is_at_the_right_above_the_prompt_or_nowhere() {
+        let pane = Rect::new(3, 10, 80, 14);
+        let image = Size::new(14, 4);
+        assert_eq!(place(pane, 9, image), Some(Rect::new(67, 13, 16, 6)));
+        assert_eq!(place(pane, 6, image), Some(Rect::new(67, 10, 16, 6)));
+        assert_eq!(place(pane, 5, image), None);
+        // A small image has the least box, not a smaller one.
+        let least = place(pane, 9, Size::new(2, 1)).unwrap();
+        assert_eq!((least.width, least.height), (16, 5));
+    }
+
+    /// Whatever the shape of the image, it is whole and within its room.
+    #[test]
+    fn an_images_cells_keep_its_shape() {
+        let picker = Picker::halfblocks();
+        let room = Size::new(14, 5);
+        for ((w, h), cells) in [
+            ((1400, 1000), (14, 5)),
+            ((2800, 200), (14, 1)),
+            ((100, 1000), (1, 5)),
+            ((20, 20), (2, 1)),
+        ] {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(w, h)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            let built = build(png.get_ref(), &picker, room).expect("cells");
+            assert_eq!((built.area.width, built.area.height), cells, "{w}x{h}");
+        }
+        assert!(build(b"no image", &picker, room).is_none());
+    }
+
+    #[test]
+    fn only_an_image_sent_as_one_escape_asks_for_no_sync_wrap() {
+        let key = |protocol| PreviewKey {
+            tab_id: "t".into(),
+            epoch: 0,
+            seq: 1,
+            room: Size::new(14, 5),
+            protocol,
+            cell: (10, 20),
+        };
+        assert!(key(ProtocolType::Iterm2).is_one_escape());
+        assert!(key(ProtocolType::Sixel).is_one_escape());
+        assert!(!key(ProtocolType::Kitty).is_one_escape());
+        assert!(!key(ProtocolType::Halfblocks).is_one_escape());
+    }
+}

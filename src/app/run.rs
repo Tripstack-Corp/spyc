@@ -11,6 +11,8 @@ mod frame_tests;
 mod input;
 mod pace;
 mod perf;
+#[cfg(test)]
+mod preview_tests;
 
 use crate::spyc_debug;
 
@@ -418,9 +420,11 @@ impl App {
         // mermaid image overlay is up: iTerm2 drops inline-image (OSC 1337)
         // escapes emitted inside a synchronized update, so the diagram never
         // paints. The overlay is a single static frame, so skipping the sync
-        // wrap there costs nothing.
+        // wrap there costs nothing. A pasted image's preview goes without it
+        // for the one frame that sends the image.
         use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
-        let sync_update = self.view.image_view.is_none();
+        let sends_preview = self.settle_paste_preview(pending_clear);
+        let sync_update = self.view.image_view.is_none() && !sends_preview;
         let drawing = crate::term_out::frame();
         if sync_update {
             crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;

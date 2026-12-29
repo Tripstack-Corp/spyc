@@ -331,6 +331,19 @@ pub trait AgentProfile: Sync {
         lines.len()
     }
 
+    /// The numbers of the images named in the message being typed, `[Image #N]`,
+    /// on a screen of `lines`. `None` unless the whole message is on it.
+    fn typed_image_labels(&self, lines: &[String]) -> Option<std::collections::BTreeSet<u32>> {
+        let prompt = chrome::whole_prompt(lines, self.output_len(lines))?;
+        Some(chrome::image_labels(&prompt))
+    }
+
+    /// Whether the images left in a message get new numbers when one is taken
+    /// out, as Codex's do, or may.
+    fn renumbers_images(&self) -> bool {
+        true
+    }
+
     /// Which keypresses scroll this agent's own view, for an agent that does
     /// **not** speak mouse.
     ///
