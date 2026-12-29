@@ -114,7 +114,7 @@ impl App {
     /// noted for whatever reaches it, and tabs that wait for the host have it
     /// tried at once. One the user disconnected is connected again only when
     /// they have `asked` for it.
-    fn knows_host(&self, host: &str, asked: bool) -> bool {
+    pub(super) fn knows_host(&self, host: &str, asked: bool) -> bool {
         let Some(alias) = self.alias_of(host) else {
             return false;
         };

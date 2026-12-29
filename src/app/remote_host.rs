@@ -221,7 +221,7 @@ mod tests {
             let connect = app.dispatch_command(&format!("remote connect {name}"));
             let asks = connect_of(&connect).map(|op| op.compression);
             assert_eq!(asks, Some(false), "a connect");
-            assert!(app.knows_host(name));
+            assert!(app.knows_host(name, true));
             assert_eq!(hosts.way_compresses(name), Some(false), "a tab");
             app.adopt_config(config(true, "box"));
             assert_eq!(hosts.way_compresses(name), Some(true), "after a reload");
