@@ -346,6 +346,35 @@ fn the_tab_in_front_has_its_word_among_many() {
     });
 }
 
+/// With no room for its word beside every other tab's number, those furthest from
+/// it go. What is drawn is what a click lands on.
+#[test]
+fn the_tab_in_front_stays_in_a_bar_too_narrow_for_all() {
+    with_marked(|t| {
+        for _ in 0..8 {
+            on_host(t, 0, "box");
+        }
+        for (front, gone) in [(7, 1), (0, 8), (4, 1)] {
+            let tabs = t.app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.switch_to(front);
+            let (line, ..) = divider(t, 40);
+            let at = line.find(&format!("PROD[{}]", front + 1));
+            let at = at.unwrap_or_else(|| panic!("{front}: {line:?}"));
+            for tab in 1..=8 {
+                let shown = line.contains(&format!("[{tab}]"));
+                assert_eq!(shown, tab != gone, "{front}: {line:?}");
+            }
+            let tabs = t.app.runtime.project().pane_tabs.as_ref().unwrap();
+            let cells = t.app.tab_cells(tabs, false, 40);
+            let widths: Vec<u16> = cells.iter().map(|cell| cell.width).collect();
+            let spans = crate::app::mouse::tab_hit::tab_spans(0, 40, &widths);
+            let x = u16::try_from(line[..at].chars().count()).unwrap();
+            let hit = crate::app::mouse::tab_hit::tab_at(x, &spans);
+            assert_eq!(hit, Some(front), "{line:?}");
+        }
+    });
+}
+
 /// The mark of a host added in spyc holds in a project whose own file names that
 /// host and says nothing of it, and can be cleared there; one that another
 /// project's file sets can't.
