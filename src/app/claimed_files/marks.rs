@@ -27,7 +27,7 @@ use std::sync::Arc;
 use super::who::{Claims, Held, Who, both};
 use super::{ClaimedFiles, Cover, Looked, Place, real};
 use crate::app::landing::spawn_worker;
-use crate::app::state::{ProjectId, Side};
+use crate::app::state::{Commander, ProjectId, Side};
 use crate::app::{App, EntryKind, RowData, View, Wake};
 use crate::ui::list_view::ClaimMark;
 
@@ -41,9 +41,12 @@ pub(super) struct Elsewhere {
     /// Which look that was, so an older one that lands late is dropped.
     look: u64,
     landed: bool,
+    /// No look at this folder has landed since the column showed another. The
+    /// marks may be of what was found here before that.
+    is_new: bool,
     /// Those that lead elsewhere. Until a look at the same folder lands, what
     /// the last one found.
-    places: HashMap<PathBuf, Place>,
+    pub(super) places: HashMap<PathBuf, Place>,
 }
 
 impl Elsewhere {
@@ -132,14 +135,15 @@ impl<'a> InFolder<'a> {
     }
 }
 
-/// The mark of each of `rows`, in the folder at `dir`; none at all, rather than
-/// a blank for each, when no row has one.
-fn marks(
-    held: &[Held<'_>],
+/// Everyone on each of `rows`, in the folder at `dir`; none at all, rather than
+/// a blank for each, when nobody is on any. A row is marked by it, and `inside`
+/// names the agents by it.
+pub(super) fn who_on<'a>(
+    held: &[Held<'a>],
     dir: &Place,
     elsewhere: &HashMap<PathBuf, Place>,
     rows: &[RowData],
-) -> Vec<Option<ClaimMark>> {
+) -> Vec<Option<Who<'a>>> {
     let mut claims = Claims::new(held);
     let folder = InFolder::new(&mut claims, dir);
     if folder.names.is_empty() && folder.whole.is_none() && elsewhere.is_empty() {
@@ -160,12 +164,24 @@ fn marks(
         let here = both(Some(named), claims.on(&dir.join(Path::new(name))));
         both(here, claims.on(at))
     };
-    let marks: Vec<Option<ClaimMark>> = rows.iter().map(|row| who(row).map(Who::mark)).collect();
-    if marks.iter().any(Option::is_some) {
-        marks
+    let on: Vec<Option<Who<'_>>> = rows.iter().map(&mut who).collect();
+    if on.iter().any(Option::is_some) {
+        on
     } else {
         Vec::new()
     }
+}
+
+/// The mark of each of `rows`, as [`who_on`] has who is on them.
+#[cfg(test)]
+fn marks(
+    held: &[Held<'_>],
+    dir: &Place,
+    elsewhere: &HashMap<PathBuf, Place>,
+    rows: &[RowData],
+) -> Vec<Option<ClaimMark>> {
+    let on = who_on(held, dir, elsewhere, rows).into_iter();
+    on.map(|who| who.map(Who::mark)).collect()
 }
 
 /// The marks of a column's rows, and what they were worked out from.
@@ -174,28 +190,56 @@ pub(in crate::app) struct ClaimMarks {
     key: Option<Key>,
     /// One for each row, or none when no row has a mark.
     rows: Vec<Option<ClaimMark>>,
+    /// By a row's place, a claim of the one agent it is marked for.
+    one: HashMap<usize, usize>,
 }
 
 #[derive(PartialEq, Eq)]
-struct Key {
-    dir: PathBuf,
+pub(super) struct Key {
+    pub(super) dir: PathBuf,
+    /// Where the folder is, once its look has landed.
+    at: Option<Place>,
     generation: u64,
     /// [`ClaimedFiles::changes`].
     changes: u64,
     /// Which claims' agents are still there: one ends without a change to the
     /// registry.
-    live: Vec<bool>,
+    pub(super) live: Vec<bool>,
 }
 
 impl ClaimMarks {
     pub(in crate::app) fn rows(&self) -> &[Option<ClaimMark>] {
         &self.rows
     }
+
+    /// Whether they are of the list and the claims that `key` is of.
+    pub(super) fn are_of(&self, key: &Key) -> bool {
+        self.key.as_ref() == Some(key)
+    }
+
+    /// Who the row at `row` is marked for, by the claims `files` has.
+    pub(super) fn who<'a>(&self, files: &'a ClaimedFiles, row: usize) -> Option<Who<'a>> {
+        match self.rows.get(row).copied().flatten()? {
+            ClaimMark::Several => Some(Who::Several),
+            ClaimMark::One => {
+                let claimed = files.claims.get(*self.one.get(&row)?)?;
+                Some(Who::One(claimed.claim.owner.as_str()))
+            }
+        }
+    }
 }
 
 impl ClaimedFiles {
+    /// The claims that are `live`, each its agent and what it covers.
+    pub(super) fn held<'a>(&'a self, live: &[bool]) -> Vec<Held<'a>> {
+        let claims = self.claims.iter().zip(live).filter(|(_, live)| **live);
+        claims
+            .map(|(known, _)| (known.claim.owner.as_str(), &known.covers))
+            .collect()
+    }
+
     /// Take the look `look` at the rows of `side`. An older one is dropped.
-    /// Returns whether it found anything new.
+    /// Returns whether the marks may change.
     pub(super) fn found_elsewhere(
         &mut self,
         side: Side,
@@ -207,7 +251,7 @@ impl ClaimedFiles {
             return false;
         }
         known.landed = true;
-        let changed = known.places != places;
+        let changed = std::mem::take(&mut known.is_new) || known.places != places;
         known.places = places;
         changed
     }
@@ -240,6 +284,7 @@ impl App {
             known.rows = Some((project, dir.clone(), c.list_generation));
             if !was_here {
                 known.places.clear();
+                known.is_new = true;
             }
             if !same_rows {
                 known.asked = Arc::new(paths().cloned().collect());
@@ -278,6 +323,20 @@ impl App {
             && rows.rows.as_ref().is_some_and(of_folder)
     }
 
+    /// What says who is on the rows `c` lists.
+    pub(super) fn claims_key(&self, c: &Commander) -> Key {
+        let files = &self.view.claimed_files;
+        let live = files.claims.iter();
+        let live = live.map(|known| self.claimers_tab(&known.claim).is_some());
+        Key {
+            dir: c.listing.dir.clone(),
+            at: files.places.get(&c.listing.dir).cloned().flatten(),
+            generation: c.list_generation,
+            changes: files.changes,
+            live: live.collect(),
+        }
+    }
+
     /// Settle the marks of `side`'s rows, for the frame about to be drawn.
     pub(in crate::app) fn settle_claim_marks(&mut self, side: Side) {
         let files = &self.view.claimed_files;
@@ -287,35 +346,29 @@ impl App {
             self.view.project_mut().claim_marks[side as usize] = ClaimMarks::default();
             return;
         };
-        let live = files
-            .claims
-            .iter()
-            .map(|known| self.claimers_tab(&known.claim).is_some());
-        let key = Key {
-            dir: c.listing.dir.clone(),
-            generation: c.list_generation,
-            changes: files.changes,
-            live: live.collect(),
-        };
+        let key = self.claims_key(c);
         if self.view.project().claim_marks[side as usize].key.as_ref() == Some(&key) {
             return;
         }
-        let held = files
-            .claims
-            .iter()
-            .zip(&key.live)
-            .filter(|(_, live)| **live);
-        let held: Vec<Held<'_>> = held
-            .map(|(known, _)| (known.claim.owner.as_str(), &known.covers))
-            .collect();
-        let rows = match files.places.get(&key.dir) {
+        let held = files.held(&key.live);
+        let who = match files.places.get(&key.dir) {
             Some(Some(dir)) if !held.is_empty() => {
-                marks(&held, dir, &files.elsewhere[side as usize].places, &c.rows)
+                who_on(&held, dir, &files.elsewhere[side as usize].places, &c.rows)
             }
             _ => Vec::new(),
         };
-        let key = Some(key);
-        self.view.project_mut().claim_marks[side as usize] = ClaimMarks { key, rows };
+        let claims = files.claims.iter().map(|known| known.claim.owner.as_str());
+        let claim_of: HashMap<&str, usize> = claims.zip(0..).collect();
+        let one = who.iter().enumerate().filter_map(|(row, who)| match who {
+            Some(Who::One(owner)) => Some((row, *claim_of.get(owner)?)),
+            _ => None,
+        });
+        let marks = ClaimMarks {
+            one: one.collect(),
+            rows: who.iter().map(|who| who.map(Who::mark)).collect(),
+            key: Some(key),
+        };
+        self.view.project_mut().claim_marks[side as usize] = marks;
     }
 }
 
@@ -382,10 +435,12 @@ mod tests {
         let name = |at: &str| Covers {
             all: vec![Cover::Under(place(at))],
             named: vec![Cover::Under(place(at))],
+            ..Covers::default()
         };
         let wide = |cover: Cover| Covers {
             all: vec![cover],
             named: Vec::new(),
+            ..Covers::default()
         };
         let (one, two) = (Some(ClaimMark::One), Some(ClaimMark::Several));
         let file = name("src/file-00001.rs");
@@ -411,5 +466,82 @@ mod tests {
             let alone = marks(&[("a", &file), ("a", &other)], &dir, &HashMap::new(), &rows);
             assert_eq!(alone[1], one, "one agent's: {other:?}");
         }
+    }
+
+    /// A name that isn't UTF-8 has no glob on it, as [`Cover::has`] has it.
+    #[test]
+    fn no_glob_is_on_a_name_with_odd_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let all = Covers {
+            all: vec![glob("src/*")],
+            ..Covers::default()
+        };
+        let held = [("a", &all)];
+        let mut claims = Claims::new(&held);
+        assert_eq!(claims.on(&place("src/a")), Some(Who::One("a")));
+        let odd = place("src").join(Path::new(OsStr::from_bytes(b"\xff")));
+        assert!(!all.all[0].has(&odd));
+        assert_eq!(claims.on(&odd), None);
+    }
+
+    /// `src` of a second worktree, at `/w`.
+    fn src_of_another() -> Place {
+        Place {
+            real: "/w/src".into(),
+            root: Some("/w".into()),
+            repo: Some(("/r/.git".into(), "src".into())),
+        }
+    }
+
+    /// The mark of the row at `path`, in `dir`, with `src` claimed by one agent
+    /// in the first worktree and all in the second's by another, who works in
+    /// the checkout `root`.
+    fn mark_beside_a_glob(
+        root: Option<&str>,
+        dir: &Place,
+        elsewhere: &HashMap<PathBuf, Place>,
+        path: PathBuf,
+    ) -> Vec<Option<ClaimMark>> {
+        let src = Covers {
+            all: vec![Cover::Under(place("src"))],
+            named: vec![Cover::Under(place("src"))],
+            ..Covers::default()
+        };
+        let all_in_it = Covers {
+            all: vec![Cover::Glob {
+                root: root.map(PathBuf::from),
+                real: glob::Pattern::new("/w/src/*").unwrap(),
+                repo: None,
+            }],
+            ..Covers::default()
+        };
+        let row = RowData {
+            path,
+            display: String::new(),
+            kind: EntryKind::Symlink,
+            deleted: false,
+            entry_id: None,
+        };
+        marks(&[("a", &src), ("b", &all_in_it)], dir, elsewhere, &[row])
+    }
+
+    /// In a folder claimed in another worktree, a glob on what is in it doesn't
+    /// count for a name that isn't UTF-8, which it isn't on.
+    #[test]
+    fn a_glob_in_a_folder_is_not_on_its_odd_names() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = src_of_another();
+        let odd = dir.real.join(OsStr::from_bytes(b"\xff"));
+        let got = mark_beside_a_glob(Some("/w"), &dir, &HashMap::new(), odd);
+        assert_eq!(got, [Some(ClaimMark::One)]);
+    }
+
+    /// Nor is a glob claimed outside any checkout on a link to the folder.
+    #[test]
+    fn a_glob_in_a_folder_is_not_on_a_link_to_it() {
+        let link = PathBuf::from("/r/link");
+        let led = HashMap::from([(link.clone(), src_of_another())]);
+        let got = mark_beside_a_glob(None, &place(""), &led, link);
+        assert_eq!(got, [Some(ClaimMark::One)]);
     }
 }

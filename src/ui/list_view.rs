@@ -361,6 +361,16 @@ impl ListView<'_> {
         (idx < self.rows.len()).then_some(idx)
     }
 
+    /// The row whose claim mark is drawn at (`col`, `row`): the one cell of the
+    /// mark, where the row has one.
+    pub fn mark_at(&self, area: Rect, col: u16, row: u16) -> Option<usize> {
+        let index = self.row_at(area, col, row)?;
+        self.claims?.get(index).copied().flatten()?;
+        let starts = self.grid(area).col_x_offsets(COL_GAP);
+        let is_mark = gutter(true, area.width) > MARKER_W && starts.contains(&(col - area.x));
+        is_mark.then_some(index)
+    }
+
     /// Compute the grid for the page that starts at `self.view_top`.
     pub fn grid(&self, area: Rect) -> Grid {
         let marker_w = gutter(self.claims.is_some(), area.width);

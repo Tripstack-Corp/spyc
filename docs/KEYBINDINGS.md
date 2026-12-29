@@ -58,7 +58,7 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `n` / `N` | Next / previous match |
 | `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it |
 | `:grep <pat>` | Search the text of the same files. Outside a repo, this and `F` search the project home |
-| `.` | Menu for the entry under the cursor, each row with its key. The arrows move, `Enter` chooses and `Esc` closes. Any other key closes the menu and does its own work |
+| `.` | Menu for the entry under the cursor, each row with its key. The arrows move, `Enter` chooses and `Esc` closes. Any other key closes the menu and does its own work. It starts with the agents that claimed the entry, or something in it |
 
 Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches](#detach).
 
@@ -604,6 +604,7 @@ For more, see [Mouse](features/mouse.md).
 | Left click on the background tasks' tags (divider), or `bg:` (status bar) | Open the task viewer, as `gB` does |
 | Left click on a question's `y` or `n` (`[y/N]`, or `[y]` and `[n]`) | Answer it, as the key does |
 | Left click beside a centred pager | Close it, as `q` does |
+| Left click on a row's `=` or `#` | List the agents that claimed it, or something in it. `j` / `k` or the arrows move, `Enter` or a click goes to the agent's tab and `Esc` closes |
 | Left click on a menu row | Do what its key does. A row for several keys (`1-9`) names them |
 | Any click outside an open menu | Close the menu, and nothing else |
 | Double click on a file row | Open it, as `Enter` does |

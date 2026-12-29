@@ -666,8 +666,7 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   and its tab, `claimed:claude@2`, or `c:claude@2` where the words would cut the
   path. An agent of another project is `claude@web:2`. Every agent with a claim
   on the file is named; the short form of several lists their tabs, `c:@2,@web:1`.
-  A bar with no room for that leaves it out. The file's menu (`.`, or a
-  right-click) starts with a row for each that goes to its tab. A claim on a directory or a glob covers the files
+  A bar with no room for that leaves it out. A claim on a directory or a glob covers the files
   in it. A file claimed in one worktree is claimed in every other of the same
   repository, but a claim on a whole checkout is on that one alone, and neither
   it nor a claim on a folder is on a worktree or submodule kept inside. A name an
@@ -695,6 +694,23 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   at your next such change, or at a later one where a page turned would pass names
   by with the column, and the status bar names it meanwhile. A list under 11
   columns has none.
+- **A marked directory**: the status bar says `claims inside: claude@2`, or
+  `ci:claude@2` in short, for who claimed something in it, and `claimed:` for a
+  claim on the directory itself. Those named are those the mark is for, so an
+  agent whose glob is on a file that another's claim names is named too.
+- **The entry's menu** (`.`, or a right-click), and a click on its mark, which
+  opens these lines alone: under `Claimed by:` and `Claimed inside by:`, a line
+  for each agent, this project's first, with the key that goes to its tab, what
+  the claim is for (`merging` before `editing`, then the latest) and its age. An
+  agent of another project is `web › claude`, and it and a tab past the ninth
+  have no key. Under a directory's agent are up to three of the paths it
+  claimed there, and how many more; one in another worktree is shown whole,
+  and one behind a link as the link shows it. On a screen too short for all of
+  it these lines give way, never the menu's own: first the paths go, then the
+  agents after the first are counted, then one line is left, `Claimed by: ^a 1
+  jar_campaign and 2 more`, whose count opens `:agent registry`. A menu that
+  fills the screen by itself has none of them, and a click on the mark still
+  shows them.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

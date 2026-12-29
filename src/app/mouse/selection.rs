@@ -20,8 +20,16 @@ use crate::ui::pager::below::Copied;
 
 impl super::super::App {
     /// An owned drag keeps its press, motion and release on the same surface.
-    pub(super) fn handle_selection_gesture(&mut self, ev: MouseEvent) -> Option<Vec<Effect>> {
+    pub(super) fn handle_selection_gesture(
+        &mut self,
+        ev: MouseEvent,
+        now: Instant,
+    ) -> Option<Vec<Effect>> {
         use crossterm::event::{MouseButton, MouseEventKind};
+        if let Some(side) = self.mark_pressed_again(ev, now) {
+            self.clear_chord_hint();
+            return Some(self.begin_row_selection(ev, side, now));
+        }
         if self.view.mouse_selection.is_none()
             && matches!(
                 ev.kind,
@@ -557,13 +565,27 @@ impl super::super::App {
             .then_some(&held.screen)
     }
 
-    /// The rect a column's list is drawn into, and a `ListView` over its cached
-    /// rows — the same pair the renderer builds, so a hit-test can't disagree with
-    /// what's on screen.
+    /// The row of `side`'s list under the pointer.
     pub(super) fn list_row_at(
         &self,
         side: crate::app::state::Side,
         ev: MouseEvent,
+    ) -> Option<usize> {
+        self.in_list(side, |list, area| list.row_at(area, ev.column, ev.row))
+    }
+
+    /// The row of `side`'s list whose claim mark is under the pointer.
+    fn claim_mark_at(&self, side: crate::app::state::Side, ev: MouseEvent) -> Option<usize> {
+        self.in_list(side, |list, area| list.mark_at(area, ev.column, ev.row))
+    }
+
+    /// Ask a `ListView` over a column's cached rows, and the rect the list is
+    /// drawn into — the same pair the renderer builds, so a hit-test can't
+    /// disagree with what's on screen.
+    fn in_list(
+        &self,
+        side: crate::app::state::Side,
+        ask: impl FnOnce(&crate::ui::list_view::ListView<'_>, Rect) -> Option<usize>,
     ) -> Option<usize> {
         use crate::app::state::Side;
         let (cols, rows) = self.view.term_size;
@@ -580,7 +602,7 @@ impl super::super::App {
                 self.state.get_col(side)?,
             ),
         };
-        crate::ui::list_view::ListView {
+        let list = crate::ui::list_view::ListView {
             rows: cached,
             claims: self.view.project().claims_of(side),
             cursor: commander.cursor.index,
@@ -589,8 +611,23 @@ impl super::super::App {
             focused: true,
             theme: &self.view.theme,
             selection: None,
+        };
+        ask(&list, area)
+    }
+
+    /// The column whose claim mark this press is on for the second time, as
+    /// quick as a double-click, while what the first click opened may lie over
+    /// it.
+    fn mark_pressed_again(&self, ev: MouseEvent, now: Instant) -> Option<crate::app::state::Side> {
+        let press = crossterm::event::MouseEventKind::Down(MouseButton::Left);
+        let menu = self.view.chord_hint.as_ref()?.menu.as_ref()?;
+        let (side, path, at) = self.view.last_list_click.as_ref()?;
+        if ev.kind != press || !menu.is_claims {
+            return None;
         }
-        .row_at(area, ev.column, ev.row)
+        let row = self.claim_mark_at(*side, ev)?;
+        let row = self.state.get_col(*side)?.rows.get(row)?;
+        super::is_double_click(Some((path, *at)), &row.path, now).then_some(*side)
     }
 
     /// Anchor a row selection where the pointer pressed, and move the cursor there.
@@ -599,6 +636,10 @@ impl super::super::App {
     /// which is what makes the click useful on its own rather than only as the start
     /// of a drag. Claims the drag only if the press landed on a row, so a press in
     /// the gutter between columns leaves forwarding and focus untouched.
+    ///
+    /// A press on the row's claim mark is a row's press too, so a drag from there
+    /// selects; let go on the same row, it opens who claimed it
+    /// ([`Self::finish_row_selection`]).
     ///
     /// The second press of a double-click on one row does what `Enter` does there
     /// instead: see [`Self::open_double_clicked_row`].
@@ -632,6 +673,7 @@ impl super::super::App {
             anchor: idx,
             focus: idx,
             full_path,
+            on_mark: !full_path && self.claim_mark_at(side, ev).is_some(),
         });
         self.view.mouse_selection = Some(MouseDragTarget::List(side));
         Vec::new()
@@ -689,6 +731,7 @@ impl super::super::App {
         if let Some(idx) = self.list_row_at(side, ev) {
             if let Some(sel) = self.view.list_selection.as_mut() {
                 sel.focus = idx;
+                sel.on_mark &= idx == sel.anchor;
             }
             self.state.col_mut(side).cursor.index = idx;
         }
@@ -713,6 +756,10 @@ impl super::super::App {
             s.focus = idx;
         }
         let sel = self.view.list_selection.expect("checked above");
+        if sel.on_mark && sel.anchor == sel.focus {
+            self.view.list_selection = None;
+            return self.open_claims_menu();
+        }
         let (lo, hi) = sel.range();
         let commander = self.state.col(sel.side);
         let picked: Vec<String> = commander
@@ -1142,6 +1189,7 @@ mod tests {
                 anchor: 1,
                 focus: 3,
                 full_path: false,
+                on_mark: false,
             });
             app.view.pane_selection = Some(((0, 0), (2, 4)));
             app.view.chrome_selection = Some(super::ChromeSelection {

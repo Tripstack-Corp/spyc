@@ -42,6 +42,10 @@ copy with no mouse, use `^a u` in the pane or `y` in the pager.
   worktree, needs the keyboard.
 - **Beside a pager** that is a box in the middle of the screen: closes it, as
   `q` does, and nothing else. The box's border and title don't close it.
+- **The `=` or `#` left of a file or a directory:** opens a list of [the agents that
+  claimed it](browsing.md#files-an-agent-has-claimed), or something in it. Click one to go to
+  its tab. A drag from the mark selects rows, and a double-click opens the row, as from its
+  name.
 - **A file row, twice:** see [Select and copy](#select-and-copy).
 
 To move a project, drag its label along the status bar, as `:order` does. The
@@ -118,8 +122,9 @@ right-click them.
   - A Makefile (`GNUmakefile`, `makefile` or `Makefile`) has `make target …`,
     which opens the [make menu](shell.md#make-targets). Click a target to run
     it.
-  - A file [an agent has claimed](../AGENT_ORCHESTRATION.md#inspecting-it) has a
-    row that goes to that agent's tab.
+  - The menu of a file or a directory with [an agent's
+    claim](browsing.md#files-an-agent-has-claimed) starts with a line for each agent, which
+    goes to its tab.
   - Inside an [archive](archives.md), the menu ends with `:archive unmount`, and
     with `:archive write` and `:archive discard` while there are changes.
 - **The pane,** while its program runs: the active tab's menu, as `^a .` opens

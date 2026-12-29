@@ -568,6 +568,7 @@ mod check_view_3;
 mod claim_marks;
 mod claimed_files;
 mod claims_paged;
+mod claims_popup;
 mod claims_pressed;
 mod claims_shown;
 mod claims_still;

@@ -425,7 +425,7 @@ fn all_drawn(rows: &[(String, String, HintEntry)], area: Rect) -> bool {
         .iter()
         .map(|(keys, label, _)| (keys.as_str(), label.as_str()))
         .collect();
-    let Some(layout) = chord_hint_layout(&refs, area, None, None) else {
+    let Some(layout) = chord_hint_layout(&[], &refs, area, None, None) else {
         return true;
     };
     let body_h = usize::from(layout.rect.height.saturating_sub(2));

@@ -132,7 +132,30 @@ a column for that to the left of Git's marks:
 - `=` means that an agent claimed the file, or a file in that directory.
 - `#` means that several agents did.
 
-The status bar and the file's menu (`.`) say who. The column comes and goes only when you
+The status bar and the row's menu (`.`) say who:
+
+- **On a file,** the status bar says `claimed:claude@2`: the agent in tab 2.
+- **On a directory,** it says `claims inside: claude@2` for a claim on something in it, and
+  `claimed:` for one on the directory itself.
+- **The menu** starts with a line for each agent: the key that goes to its tab, its name, what
+  it does with the file and how long ago it said so. An old claim may be one it forgot. For a
+  directory it also names the files. An agent of another project has that project's name before
+  its own, and no key: choose its line with the arrows and `Enter`, or click it.
+- **Click the mark** for those lines alone. `j` and `k` move there too.
+
+```
+┌ earlier.rs · ? all keys ─────────────────────────┐
+│ Claimed by:                                      │
+│    ^a 1  jar_campaign   editing · 2 weeks ago    │
+│    ^a 2  claude         merging · 3 min ago      │
+│          web › claude   editing · 1 h ago        │
+└──────────────────────────────────────────────────┘
+```
+
+Of more than five agents it names four, and the last line opens the list of every claim
+(`:agent registry`). On a short screen the menu keeps its own rows and says less of the
+claims, down to one line: `Claimed by: ^a 1 jar_campaign and 2 more`. When its rows fill
+the screen it says nothing of them, so click the mark. The column comes and goes only when you
 change directory, page, filter, sort order or size, so a claim never moves the names. [Which
 claims mark a row](../AGENT_ORCHESTRATION.md#inspecting-it) has the details.
 
