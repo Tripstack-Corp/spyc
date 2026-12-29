@@ -269,14 +269,7 @@ fn the_outer_one_stays_while_an_archive_in_it_is_read_again() {
 fn a_command_in_an_archive_read_again_is_not_the_outer_ones() {
     for command in ["discard", "unmount", "write", "info"] {
         many(|t| {
-            build_nested_zip(&t.dir.join("outer.zip"));
-            t.app.state.refresh_listing();
-            let inner = t.walk(&["outer.zip", "bundle.zip"]);
-            t.remove(&inner.join("inner.txt"));
-            let writing = t.app.cmd_archive("write");
-            let reading = t.hop(writing);
-            assert!(!t.mounted(&inner), "premise: it is read again");
-
+            let (inner, reading) = t.writes_inner();
             let did = t.app.cmd_archive(command);
             assert!(did.is_empty(), "{command}: {did:?}");
             assert!(
@@ -299,6 +292,116 @@ fn a_command_in_an_archive_read_again_is_not_the_outer_ones() {
             assert_eq!(names_on_disk(&outer, &["bundle.zip"]), ["deep/note.txt"]);
         });
     }
+}
+
+impl Many {
+    /// Remove a member of `bundle.zip` in `outer.zip` and write it: its path, and the
+    /// read of it that follows, not begun.
+    fn writes_inner(&mut self) -> (PathBuf, Vec<Effect>) {
+        build_nested_zip(&self.dir.join("outer.zip"));
+        self.app.state.refresh_listing();
+        let inner = self.walk(&["outer.zip", "bundle.zip"]);
+        self.remove(&inner.join("inner.txt"));
+        let writing = self.app.cmd_archive("write");
+        let reading = self.hop(writing);
+        assert!(!self.mounted(&inner), "premise: it is read again");
+        (inner, reading)
+    }
+
+    /// What spyc says as it refuses `effect`.
+    fn refusal(&mut self, effect: Effect) -> String {
+        self.app.state.note_flash_drawn();
+        let went = self.app.screen_archive_effect(effect);
+        assert!(went.is_none(), "{went:?}");
+        self.app.flash_text().unwrap_or_default().to_string()
+    }
+}
+
+/// What is put in or renamed in an archive while it is read again after its write
+/// goes to no other: it is refused, and done once the read is over.
+#[test]
+fn a_file_put_in_an_archive_read_again_is_not_put_in_the_outer_one() {
+    use crate::app::file_ops::FileOp;
+    use crate::app::inventory_ops::{InventoryOp, YankSource};
+    many(|t| {
+        let loose = t.dir.join("loose.txt");
+        std::fs::write(&loose, b"loose").unwrap();
+        let sources = vec![YankSource::plain(loose)];
+        settle(
+            &mut t.app,
+            vec![Effect::Inventory(InventoryOp::Yank { sources })],
+        );
+        let (inner, reading) = t.writes_inner();
+        let ids: Vec<String> = t
+            .app
+            .state
+            .inventory
+            .items()
+            .map(|i| i.id.clone())
+            .collect();
+        assert_eq!(ids.len(), 1, "premise");
+        let put = |ids: &[String]| Effect::Inventory(InventoryOp::put(inner.clone(), ids.to_vec()));
+        let rename = || {
+            Effect::FileOp(FileOp::Move {
+                paths: vec![inner.join("deep")],
+                dest: inner.join("deeper"),
+            })
+        };
+        for effect in [put(&ids), rename()] {
+            let said = t.refusal(effect);
+            assert!(said.contains("bundle.zip is being read"), "{said}");
+        }
+        settle(&mut t.app, reading);
+        assert_eq!(
+            t.app.state.inventory.items().count(),
+            1,
+            "it left the inventory"
+        );
+        settle(&mut t.app, vec![put(&ids)]);
+        t.write_here();
+        t.unmount(&inner);
+        t.walk(&["outer.zip"]);
+        t.write_here();
+        let outer = t.dir.join("outer.zip");
+        assert_eq!(
+            names_on_disk(&outer, &["bundle.zip"]),
+            ["deep/note.txt", "loose.txt"]
+        );
+        assert_eq!(names_on_disk(&outer, &[]), ["bundle.zip"]);
+    });
+}
+
+/// A read after a write that fails leaves the column in an archive that isn't open.
+/// What is asked for there isn't done to the outer one, which holds what was written.
+#[test]
+fn a_command_in_an_archive_that_could_not_be_read_again_is_not_the_outer_ones() {
+    use crate::app::archive_ops::ArchiveOp;
+    many(|t| {
+        let (inner, reading) = t.writes_inner();
+        let Some(Effect::Archive(ArchiveOp::Mount { path, .. })) = reading.first() else {
+            panic!("premise: {reading:?}");
+        };
+        let (path, away) = (path.clone(), path.with_extension("away"));
+        std::fs::rename(&path, &away).unwrap();
+        let after = t.hop(reading);
+        std::fs::rename(&away, &path).unwrap();
+        settle(&mut t.app, after);
+        assert!(!t.mounted(&inner), "premise: the read failed");
+        assert_eq!(t.app.state.cur().listing.dir, inner, "premise");
+
+        for command in ["discard", "unmount", "write"] {
+            t.app.state.note_flash_drawn();
+            let did = t.app.cmd_archive(command);
+            assert!(did.is_empty(), "{command}: {did:?}");
+            assert!(matches!(t.app.state.mode, Mode::Normal), "{command} asks");
+            let said = t.app.flash_text().unwrap_or_default();
+            assert!(said.contains("bundle.zip isn't open"), "{command}: {said}");
+        }
+        t.walk(&["outer.zip"]);
+        t.write_here();
+        let outer = t.dir.join("outer.zip");
+        assert_eq!(names_on_disk(&outer, &["bundle.zip"]), ["deep/note.txt"]);
+    });
 }
 
 /// An outer one of more members than the loop looks at each turn, with no watch on
