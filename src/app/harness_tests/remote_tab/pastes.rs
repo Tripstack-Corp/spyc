@@ -28,12 +28,23 @@ impl Shell<'_> {
         String::from_utf8(got).expect("text")
     }
 
-    /// What it was sent, once that ends with `last`.
+    /// What it was sent, once that ends with `last`. The loop goes round
+    /// meanwhile, so a tab whose connection ends is taken back.
     fn got_up_to(&self, app: &mut App, last: char) -> String {
-        eventually("the shell to read what was sent", || {
-            app.drain_pane_output();
-            self.got().ends_with(last)
-        });
+        let mut patience = crate::patience::Patience::new("the shell to read what was sent");
+        while !self.got().ends_with(last) {
+            super::stall::turn(app);
+            patience.tick(|| {
+                let pane = tabs(app).active();
+                let (up, held) = (pane.jarred() && !pane.is_closed(), pane.lines_held());
+                let (said, shows) = (flash(app), shown(app));
+                format!(
+                    "it got {:?}; connected {up}, held {held:?}, spyc says {said:?}, the tab {shows:?}",
+                    self.got()
+                )
+            });
+            std::thread::sleep(Duration::from_millis(20));
+        }
         self.got()
     }
 }
@@ -156,6 +167,28 @@ fn lines_wait_on_as_a_remote_shell_is_taken_back() {
         paste(app, "three\n");
         assert_eq!(held(app), Some(3), "sent: {:?}", shell.got());
         assert_eq!(shell.got(), "");
+    });
+}
+
+/// Lines pasted as the connection has just gone, before spyc says so, go in
+/// marked once the tab is back by itself.
+#[test]
+fn lines_pasted_as_the_link_goes_reach_a_remote_shell_that_asked() {
+    let Some(scene) = Scene::new("rt-paste-gone") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let shell = Shell(scene);
+        shell.open(&mut app, "printf '\\033[?2004h'");
+        shows(&mut app, "ready");
+        crate::remote::ssh::hosts().end("rt-paste-gone");
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        let got = shell.got_up_to(&mut app, 'k');
+        assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
+        app.close_active_tab_now();
+        app.see_closes_out("test");
     });
 }
 

@@ -84,8 +84,9 @@ Drag to select, and let go to copy.
   press. See [Selecting text](../config/mouse.md#selecting-text) for what your
   terminal must allow.
 - **In the file list,** you copy the names of the rows. Hold **Ctrl** when you
-  press to copy absolute paths. A click on one row copies its name. A drag never
-  changes your picks.
+  press to copy absolute paths. A click only moves the cursor: if you let go on
+  the row where you pressed, spyc copies nothing. To copy the path of one file,
+  press `yf`. A drag never changes your picks.
 - **On a line of spyc's own,** you copy the part you drag over, such as a branch
   name. This works on the status bar, the divider, the prompt row, the activity
   monitor and the agent strip. Start on text that a click does nothing with. A

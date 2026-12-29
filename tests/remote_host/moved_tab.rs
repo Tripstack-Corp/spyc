@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::super::ssh_host::SshHost;
-use super::super::{fork_lock, patience, running};
+use super::super::{fork_lock, patience, running, test_programs};
 use super::refuter::EndsSshs;
 use super::{ENDED, Spyc, end_by_pid, scratch};
 
@@ -182,6 +182,49 @@ fn a_remote_tab_whose_link_drops_comes_back_by_itself() {
     }
     assert_eq!(noted(&root), [first], "started again");
     assert!(running::runs(first));
+}
+
+/// The link drops as the program prints 2 MB, five times over: each time the
+/// tab comes back to the end of it, and the program still reads what is typed.
+#[test]
+fn a_remote_tab_whose_link_drops_as_its_program_prints_shows_it_to_the_end() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let _noted = EndsNoted(&root);
+    let (file, began) = (root.join("lines"), root.join("began"));
+    std::fs::write(&file, "a line of 20 bytes.\n".repeat(100_000)).expect("write the lines");
+    let program = root.join("prints");
+    let script = test_programs::prints_a_file_for_each_line(&file, &began);
+    let noted_in = root.join("noted");
+    fork_lock::write_program(
+        &program,
+        format!("#!/bin/sh\necho $$ >> '{}'\n{script}\n", noted_in.display()),
+    )
+    .expect("write the program");
+    let spyc = Spyc::start(&root, &host);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(format!(":tab @far {}\r", program.display()).as_bytes());
+    spyc.wait_shown("ready");
+    let taken_back = || logged(&root).matches("taken back from its jar").count();
+    for time in 1..=5 {
+        let line = format!("r{time}");
+        spyc.type_keys(format!("{line}\r").as_bytes());
+        wait_for("the program to print", &spyc, || {
+            let text = std::fs::read_to_string(&began).unwrap_or_default();
+            text.lines().any(|l| l == line).then_some(())
+        });
+        host.drop_link();
+        wait_for("the tab to be back", &spyc, || {
+            (taken_back() == time).then_some(())
+        });
+        spyc.wait_shown(&format!("end-{line}"));
+    }
+    let asked = std::fs::read_to_string(&began).expect("what was asked");
+    assert_eq!(asked, "r1\nr2\nr3\nr4\nr5\n", "asked once each");
+    assert_eq!(noted(&root).len(), 1, "started again");
 }
 
 /// `:q` while the link stands still: the first line that says what it waits

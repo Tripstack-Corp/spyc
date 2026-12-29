@@ -114,6 +114,24 @@ pub fn echoes_lines_quietly() -> String {
     capped(&format!("stty -echo; {ECHO_LOOP}"))
 }
 
+/// Says `ready`, then prints as many `x` as each line it reads says and
+/// nothing else, the terminal not echoing what's typed.
+pub fn prints_as_many_as_asked() -> String {
+    capped(
+        "stty -echo; echo ready || exit 1; while read n; do head -c $n /dev/zero | tr '\\0' x || exit 1; done",
+    )
+}
+
+/// Says `ready`, then prints `file` for each line it reads and `end-LINE`
+/// after it, the line first added to `began`; the terminal echoes nothing.
+pub fn prints_a_file_for_each_line(file: &Path, began: &Path) -> String {
+    capped(&format!(
+        "stty -echo; echo ready || exit 1; while read n; do echo $n >> {} || exit 1; cat {} || exit 1; echo end-$n || exit 1; done",
+        began.display(),
+        file.display()
+    ))
+}
+
 /// [`echoes_lines`], a line `flood` printing 2 MB of `y` lines first.
 pub fn echoes_lines_flooding_on_request() -> String {
     capped(
@@ -743,6 +761,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
     let mut all = vec![
         term("echoes_lines", echoes_lines()),
         term("echoes_lines_quietly", echoes_lines_quietly()),
+        term("prints_as_many_as_asked", prints_as_many_as_asked()),
+        term(
+            "prints_a_file_for_each_line",
+            prints_a_file_for_each_line(&file, &dir.join("began")),
+        ),
         term(
             "echoes_lines_flooding_on_request",
             echoes_lines_flooding_on_request(),
