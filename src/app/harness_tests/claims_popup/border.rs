@@ -299,14 +299,16 @@ fn odd_names_keep_the_border_whole() {
             for w in 24..=130 {
                 t.app.view.term_size.0 = w;
                 open_menu(t);
+                let buf = drawn(&mut t.app);
+                let hits = hits(t);
                 // Two columns of rows leave the claims their lines.
-                if popup(t)[1].starts_with("│ Claimed by:") {
-                    assert!(w > 90, "{w}");
+                let cells = buf.content.iter();
+                let screen: String = cells.map(ratatui::buffer::Cell::symbol).collect();
+                if screen.contains("│ Claimed by:") {
+                    assert!(w > 90 && hits.iter().all(Option::is_none), "{w}");
                     continue;
                 }
                 seen += 1;
-                let buf = drawn(&mut t.app);
-                let hits = hits(t);
                 let (x, y) = drawn_at(&mut t.app, "┌ ");
                 let cell = |n: usize| buf[(x + u16::try_from(n).unwrap(), y)].symbol();
                 let cells: Vec<&str> = (0..hits.len()).map(cell).collect();
