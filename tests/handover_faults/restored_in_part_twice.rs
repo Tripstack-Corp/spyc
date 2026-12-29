@@ -96,16 +96,20 @@ fn a_tab_one_restore_is_about_to_start_isnt_started_by_the_next() {
     let (y, said) = second_restore(&world, &name);
     let by_second = world.starts().len();
     let seconds = has(&saved_by(&world, &y), &tab);
+    if by_second > 0 {
+        end_all(&world);
+    }
+    assert_eq!(by_second, 0, "the second restore started it: {said}");
     drop(looks);
     eventually(
         "the first restore's start goes on",
-        || world.starts().len() > by_second,
+        || !world.starts().is_empty(),
         || x.tail(),
     );
     std::thread::sleep(Duration::from_secs(2));
-    let all = (by_second, world.starts().len());
+    let all = world.starts().len();
     end_all(&world);
-    assert_eq!(all, (0, 1), "(by the second, in all): {said}");
+    assert_eq!(all, 1, "{said}");
     assert!(!seconds, "the second has the tab too: {said}");
 }
 
@@ -166,15 +170,19 @@ fn a_restore_that_cant_say_what_it_took_keeps_its_claim() {
     );
     let (_y, said) = second_restore(&world, &name);
     let by_second = world.starts().len();
+    if by_second > 0 {
+        end_all(&world);
+    }
+    assert_eq!(by_second, 0, "the second restore started it: {said}");
     drop(looks);
     eventually(
         "the first restore's start goes on",
-        || world.starts().len() > by_second,
+        || !world.starts().is_empty(),
         || x.tail(),
     );
     std::thread::sleep(Duration::from_secs(2));
-    let all = (by_second, world.starts().len());
+    let all = world.starts().len();
     end_all(&world);
-    assert_eq!(all, (0, 1), "(by the second, in all): {said}");
+    assert_eq!(all, 1, "{said}");
     assert!(said.contains("a copy"), "{said}");
 }
