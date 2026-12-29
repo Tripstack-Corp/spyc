@@ -229,10 +229,13 @@ too, or from the start directory.
   `<worktree>-<timestamp>`, so you can get it back.
 - The branch goes only if it is merged. It also stays if you are browsing in that
   worktree at the time.
-- A claimed worktree is refused.
+- A claimed worktree is refused. So is one with something in it that spyc can't look at, such
+  as a folder that is closed to you and that Git doesn't ignore. The answer names it.
+- **Commits made in a submodule of the worktree and not pushed are gone for good.**
 - A column that shows it goes to `PROJECT_HOME`.
-- If a program still writes there, such as a build into `target/`, some files can be left,
-  and the answer names them. If a removal was cut short, calling it again finishes it.
+- If a program still writes there, such as a build into `target/`, or an ignored folder is
+  closed to you, some files can be left, and the answer says where. If a removal was cut
+  short, calling it again finishes it.
 
 **When an agent opens column `b`:**
 

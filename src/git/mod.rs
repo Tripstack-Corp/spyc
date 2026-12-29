@@ -24,6 +24,7 @@ pub mod log;
 pub mod model;
 pub mod names;
 pub mod reach;
+pub mod removal_look;
 pub mod restore;
 pub mod status;
 pub mod walk;

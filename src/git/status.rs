@@ -233,8 +233,7 @@ pub fn make_status_platform(
 ///   column.
 #[must_use]
 pub fn repo_status(repo_root: &Path) -> Option<Vec<StatusEntry>> {
-    let (entries, _cut_short) = walk(&Opened::own(repo_root).ok()?).ok()?;
-    Some(entries)
+    Some(walk(&Opened::own(repo_root).ok()?).ok()?.entries)
 }
 
 /// [`repo_status`], whole or with the cause of the failure.
@@ -246,8 +245,8 @@ pub fn repo_status(repo_root: &Path) -> Option<Vec<StatusEntry>> {
 /// target path as the suspect no matter what actually went wrong. A transient
 /// failure then reads as a structural one, and the operator has nothing to go
 /// on. (That is not hypothetical — it sent one investigation down a wrong path
-/// entirely.) A list with less in it than there is would have it archive that
-/// much and delete the rest.
+/// entirely.) A folder that can't be listed is left out, as git leaves it out
+/// with a warning; [`super::removal_look`] is for whoever deletes the tree.
 pub fn repo_status_result(repo_root: &Path) -> anyhow::Result<Vec<StatusEntry>> {
     status_of(&Opened::own(repo_root)?)
 }
@@ -255,11 +254,19 @@ pub fn repo_status_result(repo_root: &Path) -> anyhow::Result<Vec<StatusEntry>> 
 /// [`repo_status_result`] of a repository already open, less what its reader
 /// isn't shown.
 pub fn status_of(repo: &Opened) -> anyhow::Result<Vec<StatusEntry>> {
+    status_and_unlisted(repo).map(|(entries, _)| entries)
+}
+
+/// [`status_of`], and whether a folder it would look in couldn't be listed.
+pub fn status_and_unlisted(repo: &Opened) -> anyhow::Result<(Vec<StatusEntry>, bool)> {
     // The walk doesn't name what of `HEAD` it can't read.
     super::discovery::head_tree(repo)?;
-    super::walk::whole(repo, || match walk(repo)? {
-        (entries, None) => Ok(entries),
-        (_, Some(cut_short)) => Err(cut_short).context(WALKING),
+    super::walk::whole(repo, || {
+        let walked = walk(repo)?;
+        match walked.cut_short {
+            None => Ok((walked.entries, walked.unlisted)),
+            Some(cut_short) => Err(cut_short).context(WALKING),
+        }
     })
 }
 
@@ -276,8 +283,18 @@ fn entry(by_path: &mut HashMap<String, StatusEntry>, path: String) -> &mut Statu
     })
 }
 
-/// The entries of [`status_of`], and what stopped the walk before its end.
-fn walk(repo: &Opened) -> anyhow::Result<(Vec<StatusEntry>, Option<gix::Error>)> {
+/// What a walk found.
+struct Walked {
+    entries: Vec<StatusEntry>,
+    /// What stopped it before its end.
+    cut_short: Option<gix::Error>,
+    /// Whether it passed over a folder that can't be listed. gix gives no error
+    /// for one.
+    unlisted: bool,
+}
+
+/// The walk of [`status_of`].
+fn walk(repo: &Opened) -> anyhow::Result<Walked> {
     use gix::bstr::ByteSlice;
     use gix::diff::index::ChangeRef;
     use gix::status::index_worktree::Item as IwItem;
@@ -296,7 +313,8 @@ fn walk(repo: &Opened) -> anyhow::Result<(Vec<StatusEntry>, Option<gix::Error>)>
     let mut by_path: HashMap<String, StatusEntry> = HashMap::new();
     let mut cut_short = None;
 
-    for item in platform.into_iter(None).context(WALKING)? {
+    let mut items = platform.into_iter(None).context(WALKING)?;
+    for item in items.by_ref() {
         // gix gives an error once, last: the entries before it stand.
         let item = match item {
             Ok(item) => item,
@@ -402,7 +420,14 @@ fn walk(repo: &Opened) -> anyhow::Result<(Vec<StatusEntry>, Option<gix::Error>)>
         entry(&mut by_path, path).unstaged = Some(GitChange::Modified);
     }
     by_path.retain(|path, _| !repo.keeps_back(path));
-    Ok((by_path.into_values().collect(), cut_short))
+    let unlisted = (items.into_outcome())
+        .and_then(|outcome| outcome.index_worktree.dirwalk)
+        .is_some_and(|dirwalk| dirwalk.read_dir_errors > 0);
+    Ok(Walked {
+        entries: by_path.into_values().collect(),
+        cut_short,
+        unlisted,
+    })
 }
 
 /// [`repo_status`] for the markers of a list, which has the names of the disk: where that
