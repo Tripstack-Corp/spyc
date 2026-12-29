@@ -505,6 +505,9 @@ pub(super) struct Runtime {
     /// Drained by `apply_jump_defaults`, which keeps only the answer to
     /// `latest.jump_default`.
     pub(super) jump_default_results: Landing<super::jump_default::JumpDefaultAnswer>,
+    /// What came of each image pasted at an agent on another host
+    /// (`app::far_images`); `apply_far_images` drains it.
+    pub(super) far_images: Landing<super::far_images::ImageLanded>,
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
     pub(super) pane_starts: Landing<super::pane_starts::PaneStart>,
@@ -712,6 +715,7 @@ impl Runtime {
             file_results: Landing::default(),
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
+            far_images: Landing::default(),
             pane_starts: Landing::default(),
             left_running: Landing::default(),
             capture_starts: Landing::default(),

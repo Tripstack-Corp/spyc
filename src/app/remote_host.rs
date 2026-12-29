@@ -30,6 +30,8 @@ pub enum Work {
     /// Read the names in the ssh configuration of the user with this home
     /// directory.
     SshNames(std::path::PathBuf),
+    /// A step of an image pasted at an agent there (`app::far_images`).
+    Image(super::far_images::ImageWork),
 }
 
 /// What a connect's worker lands: the host's name and how it went.
@@ -72,6 +74,7 @@ impl App {
             Work::Connect(op) => self.spawn_remote_connect(op),
             Work::Disconnect(name) => self.spawn_remote_disconnect(name),
             Work::SshNames(home) => self.spawn_ssh_names(home),
+            Work::Image(work) => self.spawn_image_there(work),
         }
     }
 

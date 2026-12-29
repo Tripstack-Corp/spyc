@@ -45,6 +45,7 @@ mod doubt;
 mod end;
 pub mod folder;
 mod forwards;
+mod images;
 pub mod kept;
 mod mark;
 mod pace;

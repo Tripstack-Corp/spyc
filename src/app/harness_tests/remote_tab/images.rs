@@ -67,6 +67,8 @@ fn run(app: &mut App, effects: Vec<Effect>) {
 /// Once round the loop.
 fn round(app: &mut App) {
     turn(app);
+    let (_, effects) = app.apply_far_images();
+    run(app, effects);
 }
 
 fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
@@ -278,7 +280,7 @@ fn esc_gives_an_image_up() {
         let image = bytes(3 << 20);
         with_image(Some((image.clone(), (2000, 1000))), || {
             half_way(scene, &mut app, &held);
-            let notice = "sending an image, 3.0M, to ri-esc (Esc gives up)";
+            let notice = "sending (Esc gives up): an image, 3.0M, to ri-esc";
             assert!(on_screen(&mut app, notice), "it isn't said");
             ctrl_v(&mut app);
             says(&mut app, "still on its way");

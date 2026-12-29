@@ -234,6 +234,7 @@ of the pane's height.
 | `^a i` | The text in the inventory's tagged files, or in all of them |
 | `^a >` | Send the lines spyc holds. It holds what you paste into a shell that [would run each line at once](features/pane.md#paste-lines-into-a-shell). Later pastes then go straight in |
 | `^a Del` | Throw those lines away, with what you typed after them (Delete or Backspace) |
+| `^v` | (in an agent's tab) The agent's own key to paste an image. In a tab on another host, spyc [sends the image there](features/pane.md#paste-an-image-to-an-agent-on-a-host), and `Esc` gives that up |
 | `Ctrl+J` | A new line, for a message of several lines |
 | `^a ↓` | A plain `^a` |
 | `^w ^w` / `^w ↓` | A plain `^w`, which deletes a word in a shell or an agent |
