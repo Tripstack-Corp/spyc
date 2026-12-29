@@ -1,6 +1,6 @@
-//! The outline beside a markdown page in the app: its keys, what the user set by
-//! hand for every pager, and the page laid out again behind the user's back when
-//! the outline or the window leaves its text other room.
+//! The outline beside a markdown page or a diff in the app: its keys, what the
+//! user set by hand for every pager, and the page laid out again behind the
+//! user's back when the outline or the window leaves its text other room.
 //!
 //! The last is a worker's work, since a long page takes a while. Till it lands
 //! the pager wraps the lines there are, so the page is whole at every moment.
@@ -11,6 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::PagerView;
 use super::file_view::markdown_laid_out;
+use crate::app::pager_stream::PagerStreamCmd;
 use crate::app::{App, Effect, Wake};
 use crate::ui::pager::below::OtherSide;
 use crate::ui::pager::panel::{Look, NARROWEST, TEXT_KEEPS};
@@ -18,6 +19,9 @@ use crate::ui::room::Room;
 
 /// How many columns `<` and `>` move the edge.
 const STEP: u16 = 4;
+
+/// Why the outline of a diff from the history stays as it is.
+const KEPT: &str = "a diff from the history stays as it was laid out: open it again";
 
 /// What the user set with a key or the mouse, for every pager until spyc quits.
 #[derive(Debug, Clone, Copy, Default)]
@@ -119,6 +123,10 @@ impl App {
         let Some(view) = active_pager_mut!(self) else {
             return;
         };
+        if view.diff_kept {
+            view.flash = Some(KEPT.into());
+            return;
+        }
         if !view.outline_shows()
             && let Some(why) = no_outline(view).filter(|_| open || !view.has_outline())
         {
@@ -142,6 +150,10 @@ impl App {
             view.flash = no_outline(view);
             return;
         };
+        if view.diff_kept {
+            view.flash = Some(KEPT.into());
+            return;
+        }
         let to = if wider {
             now + STEP
         } else {
@@ -175,6 +187,10 @@ impl App {
         // An edge still held may move again.
         if self.view.mouse_selection.is_some() {
             return changed;
+        }
+        let pager = self.view.project().pager.as_ref();
+        if pager.is_some_and(PagerView::diff_has_other_room) {
+            self.dispatch_pager_command(PagerStreamCmd::Rerender);
         }
         let first = self.runtime.next_stream_id;
         let asked: Vec<_> = (0..)
@@ -213,8 +229,10 @@ impl App {
 fn no_outline(view: &PagerView) -> Option<String> {
     if view.outline_shows() {
         None
+    } else if view.has_diff() && !view.has_outline() {
+        Some("no outline: this is one file with one hunk at most".into())
     } else if !view.has_outline() {
-        Some("no outline: this has no headings (rendered Markdown only)".into())
+        Some("no outline: this has no headings (only rendered Markdown and diffs have one)".into())
     } else if !view.has_room_for_the_outline() {
         Some(no_room(view))
     } else {

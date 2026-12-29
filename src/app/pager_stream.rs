@@ -59,6 +59,10 @@ pub struct RenderCtx {
     pub theme: Theme,
     /// Whether the backing pager is full-width — affects diff body width.
     pub full_width: bool,
+    /// The terminal's columns.
+    pub cols: u16,
+    /// How the outline beside a diff is to look, which takes some of them.
+    pub outline: crate::ui::pager::panel::Look,
     /// Columns a `\t` occupies once the pager expands it (`[pager] tab_width`).
     /// The side-by-side diff builds fixed-width cells, so it has to measure tabs
     /// the way the pager will finally *render* them — see
@@ -362,6 +366,8 @@ impl App {
         RenderCtx {
             theme: self.view.theme.clone(),
             full_width,
+            cols: self.view.term_size.0,
+            outline: self.outline_look(),
             tab_width: config.pager.tab_width,
             intraline: config.diff.intraline,
             dragging: matches!(

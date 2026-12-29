@@ -320,6 +320,21 @@ A `.csv` or `.tsv` file opens as a table:
 | `y` / `Y` | Copy the cell / the row as the file has it |
 | `m` | The file as written, and back |
 
+### Diff
+
+In a diff or a commit:
+
+| Key | Action |
+| --- | --- |
+| `[[` / `]]` | Previous / next file |
+| `[c` / `]c` | Previous / next hunk |
+| `za` | Fold the file you are reading to its first line, or open it again |
+| `zM` / `zR` | Fold every file / open them all |
+| `\|` | Old and new side by side, or in one column |
+
+`O`, `Tab`, `<` and `>` are for the list of files and hunks beside it, with the keys of
+[the outline](#markdown-outline) below.
+
 ### Markdown outline
 
 In a formatted Markdown file (`m` changes to it from the source):

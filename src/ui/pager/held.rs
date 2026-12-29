@@ -62,7 +62,11 @@ impl PagerView {
             of_lines(lines.len(), lines.iter()) + heap(output.escape_held())
         });
         let table = self.table.as_ref().map_or(0, |table| table.held());
-        let text = shown + start + other + folds;
+        let folded = self.diff.iter().flat_map(|page| page.folded_rows());
+        let folded: usize = folded
+            .map(|rows| of_lines(rows.capacity(), rows.iter()))
+            .sum();
+        let text = shown + start + other + folds + folded;
         text + table + hits + kept + of_blocks(&self.mermaid_blocks)
     }
 
