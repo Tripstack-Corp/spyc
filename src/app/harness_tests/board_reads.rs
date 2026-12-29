@@ -872,6 +872,55 @@ fn a_tab_posts_thirty_times_an_hour() {
     assert_eq!(posts.may_post("a", at(3_600)), Ok(()));
 }
 
+/// A tab that is restarted goes on under another id, and its reads of this minute
+/// count for it still.
+#[test]
+fn a_restart_gives_a_tab_no_more_reads() {
+    let now = crate::pane::TabInfo::new("claude", "/tmp").spawn_at;
+    let mut posts = crate::agent::board_posts::Posts::default();
+    for _ in 0..10 {
+        posts.may_read("a", now).unwrap();
+    }
+    posts.renamed("a", "a2");
+    assert!(posts.may_read("a2", now).is_err(), "its reads");
+    assert_eq!(posts.may_read("a", now), Ok(()), "another tab's");
+}
+
+/// What an agent said that it knows of one board says nothing of another, whose
+/// numbers begin at 1 too, as where its project gets a home.
+#[test]
+fn what_is_known_of_one_board_isnt_of_another() {
+    use crate::agent::board_posts::{Post, Posts, Said, Whose};
+    use crate::agent::board_reads::{Asked, Reader};
+    let now = crate::pane::TabInfo::new("claude", "/tmp").spawn_at;
+    let mut posts = Posts::default();
+    let reader = |home: &str| Reader {
+        whose: Whose::Home(home.into()),
+        tab: "a".to_owned(),
+        conn: Some(1),
+    };
+    let (web, api) = (reader("/web"), reader("/api"));
+    for of in [&web, &api] {
+        let post = |number| {
+            Said::Post(Post {
+                number,
+                tab: "b".to_owned(),
+                answers: (number > 1).then_some(1),
+                ..Post::default()
+            })
+        };
+        posts.add(&of.whose, (1..=3).map(post).collect());
+    }
+    let asked = Asked {
+        since: Some(3),
+        ..Asked::default()
+    };
+    let when = |_| String::new();
+    posts.read(&web, asked, now, &when).unwrap();
+    assert_eq!(posts.unread_in(&web, 1), [0; 0]);
+    assert_eq!(posts.unread_in(&api, 1), [1, 2, 3]);
+}
+
 /// A read whose call gave up while spyc was away gave nothing: the next one gives
 /// all of it.
 #[test]

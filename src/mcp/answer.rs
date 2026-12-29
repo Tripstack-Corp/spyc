@@ -242,6 +242,16 @@ mod tests {
         assert!(back["none"].is_null());
     }
 
+    /// What a post holds is cleaned as it comes and as its file is read, and here
+    /// all the same: its lines, its tabs and a `\u{` of its own stay.
+    #[test]
+    fn a_posts_whole_text_is_cleaned_and_keeps_its_lines() {
+        let post = json!({"post": {"body": "one\n\ttwo\u{202e}\u{1b}[2J \\u{41}"}});
+        let back: Value = serde_json::from_str(&cleaned(&post.to_string())).expect("still JSON");
+        let out = "one\n\ttwo\\u{202e}\\u{1b}[2J \\u{41}";
+        assert_eq!(back["post"]["body"], out, "{back}");
+    }
+
     #[test]
     fn a_text_answer_is_cleaned_whole_and_never_cut() {
         let long = format!("claimed worktree /tmp/{HOSTILE} {}", "x".repeat(500));
