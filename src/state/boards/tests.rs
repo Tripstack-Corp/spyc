@@ -686,6 +686,27 @@ fn a_post_from_a_clock_set_back_stays() {
     assert_eq!(found(&place, NOW + 30 * DAY + 1), [0; 0]);
 }
 
+/// It is as young as those before it once they have gone too: with a full board, or
+/// taken off.
+#[test]
+fn a_post_from_a_clock_set_back_outlives_the_ones_before_it() {
+    let mut big = line(1, NOW);
+    big["body"] = json!("x".repeat(CAP as usize));
+    let last = line(3, NOW - 40 * DAY);
+    let full = Place::new();
+    full.holds(1, &[big, last.clone()]);
+    let taken_off = Place::new();
+    taken_off.holds(1, &[line(1, NOW), last]);
+    assert_eq!(taken_off.board().take_off(1, 1, NOW).1, Ok(1));
+    for place in [full, taken_off] {
+        assert_eq!(found(&place, NOW), [3]);
+        let size = place.text().len();
+        assert_eq!(found(&place, NOW + 30 * DAY), [3]);
+        assert_eq!(place.text().len(), size, "written once");
+        assert_eq!(found(&place, NOW + 30 * DAY + 1), [0; 0]);
+    }
+}
+
 /// A clock a year ahead for one post keeps that one alone for longer.
 #[test]
 fn a_post_from_a_clock_ahead_keeps_no_other() {

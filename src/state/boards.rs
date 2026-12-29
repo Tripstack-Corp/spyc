@@ -34,7 +34,8 @@
 //! one string, and one that answers another `answers`, that one's number. The
 //! second line is a tab that goes on under another id, as `^a R` gives it one.
 //! The third says that the thread of #38 was taken off, its own lines gone by a
-//! rewrite.
+//! rewrite. A line with `at` alone gives the time of lines that have gone, for a
+//! later one that a clock set back wrote.
 //!
 //! These names are taken, so a later spyc can write them in a file that this
 //! one reads, with no new version:
