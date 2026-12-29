@@ -295,9 +295,16 @@ fn odd_names_keep_the_border_whole() {
             for tab in 0..3 {
                 claims(t, 0, tab, &["src"]);
             }
+            let mut seen = 0;
             for w in 24..=130 {
                 t.app.view.term_size.0 = w;
                 open_menu(t);
+                // Two columns of rows leave the claims their lines.
+                if popup(t)[1].starts_with("│ Claimed by:") {
+                    assert!(w > 90, "{w}");
+                    continue;
+                }
+                seen += 1;
                 let buf = drawn(&mut t.app);
                 let hits = hits(t);
                 let (x, y) = drawn_at(&mut t.app, "┌ ");
@@ -317,6 +324,7 @@ fn odd_names_keep_the_border_whole() {
                 let is_said = agent == "claimed" || agent.starts_with("^a 1 ");
                 assert!(is_said, "{w}: {agent:?} in {row}");
             }
+            assert!(seen > 60, "premise: {seen}");
         });
     }
 }
