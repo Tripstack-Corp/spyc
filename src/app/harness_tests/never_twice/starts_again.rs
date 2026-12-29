@@ -352,6 +352,40 @@ fn a_restore_after_a_restart_with_no_place_for_a_token_starts_the_tab() {
     restarted_with_no_place_for_a_token(true);
 }
 
+/// `^a R` while the directory for jars' sockets can't be written ends nothing:
+/// the program runs on and the tab says why. Once it can be, `^a R` ends it and
+/// starts one copy.
+#[test]
+fn a_restart_with_no_place_for_a_socket_leaves_its_program_running() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // Root writes in any directory.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _, _) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let sockets = app.runtime.jar_place.as_ref().unwrap().sockets().to_owned();
+        let mode = |m| std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(m));
+        mode(0o500).unwrap();
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        app.handle_key(key('y')).unwrap();
+        lands(&mut app);
+        eventually("the tab to say why", || has_its_text(&mut app));
+        let shown = held_text(&mut app).replace('\n', "");
+        mode(0o700).unwrap();
+        assert!(runs(first), "the restart ended the program: {shown}");
+        assert_eq!(starts(dir.path()), vec![first], "a second copy: {shown}");
+        assert!(shown.contains("Permission denied"), "{shown}");
+        assert!(shown.contains("XDG_RUNTIME_DIR"), "{shown}");
+        starts_one_copy(&mut app, dir.path(), first);
+        assert!(!runs(first), "two copies run");
+    });
+}
+
 /// The same save, the program it names running on: refused beside it, with
 /// its `kill`.
 #[test]

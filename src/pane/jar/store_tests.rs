@@ -305,4 +305,27 @@ mod checks {
         assert!(crate::threads::with_no_threads(look).is_err(), "premise");
         assert!(none(LOOK.ready()), "who waits on it would wait for good");
     }
+
+    /// #1612: a tab may ask for a new look as soon as the last one has landed,
+    /// before that one's worker has gone. The worker's end says nothing of the
+    /// new look, whose tabs would hear that no `spyc-jar` was found.
+    #[test]
+    fn a_look_that_has_landed_never_ends_the_next() {
+        static LOOK: store::Look = store::Look::new();
+        let mut first = store::Lands(&LOOK);
+        first.land(store::Binary::None("the first's".to_string()));
+        // As `start_unless` begins another.
+        LOOK.land(None);
+        drop(first);
+        assert_eq!(LOOK.ready(), None, "the new look, still at work, was ended");
+    }
+
+    /// A worker that ends before it lands still ends its look.
+    #[test]
+    fn a_look_whose_worker_ends_early_lands() {
+        static LOOK: store::Look = store::Look::new();
+        drop(store::Lands(&LOOK));
+        let got = LOOK.ready();
+        assert!(matches!(got, Some(store::Binary::None(_))), "{got:?}");
+    }
 }

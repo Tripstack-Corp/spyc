@@ -478,7 +478,13 @@ static SESSION: Look = Look::new();
 
 /// The worker of a look, which lands an outcome however it ends: tabs wait on
 /// it with no other end but their own close.
-struct Lands(&'static Look);
+pub(super) struct Lands(pub(super) &'static Look);
+
+impl Lands {
+    pub(super) fn land(&mut self, found: Binary) {
+        self.0.land(Some(found));
+    }
+}
 
 impl Drop for Lands {
     fn drop(&mut self) {
@@ -507,7 +513,7 @@ impl Look {
             .clone()
     }
 
-    fn land(&self, found: Option<Binary>) {
+    pub(super) fn land(&self, found: Option<Binary>) {
         *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = found;
         self.landed.notify_all();
     }
@@ -568,7 +574,7 @@ pub(super) fn start_unless(
     look.land(None);
     let spawned = crate::threads::refusable(std::thread::Builder::new())
         .spawn(move || {
-            let lands = Lands(look);
+            let mut lands = Lands(look);
             let wanted = || !look.given_up();
             let binary = install_while(&root, &source, OURS, &wanted);
             let ours = match &binary {
@@ -578,7 +584,7 @@ pub(super) fn start_unless(
             if let Some(dir) = ours.parent().filter(|d| !d.as_os_str().is_empty()) {
                 *HOLDING.lock().unwrap_or_else(PoisonError::into_inner) = hold(dir);
             }
-            look.land(Some(binary.clone()));
+            lands.land(binary.clone());
             drop(lands);
             match &binary {
                 Binary::Entry(_) => {}

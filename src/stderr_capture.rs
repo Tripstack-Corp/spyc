@@ -232,6 +232,8 @@ pub fn prune() {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use super::*;
     use crate::fork_lock::Fork;
 
@@ -469,5 +471,70 @@ mod tests {
             picked,
             vec![PathBuf::from("/s/10.log"), PathBuf::from("/s/12.log")]
         );
+    }
+
+    /// Set in the copy of the test binary [`what_cant_be_said_ends_nothing`]
+    /// runs, naming a directory of its own.
+    const UNSAID_CHILD: &str = "SPYC_STDERR_UNSAID_CHILD";
+
+    /// #1612: spyc's log on a full disk, here a pipe nothing reads, fails each
+    /// write, and what says something there goes on: it may owe a tab or the
+    /// loop an answer.
+    #[test]
+    fn what_cant_be_said_ends_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let me = "stderr_capture::tests::what_cant_be_said_ends_nothing";
+        if let Some(dir) = std::env::var_os(UNSAID_CHILD) {
+            let dir = PathBuf::from(dir);
+            let open = |name: &str| {
+                let at = dir.join(name);
+                std::fs::create_dir(&at).unwrap();
+                std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+                at
+            };
+            let (closed, refused) = (open("closed"), open("refused"));
+            let (reader, writer) = io::pipe().unwrap();
+            drop(reader);
+            rustix::stdio::dup2_stderr(&writer).unwrap();
+            assert!(
+                writeln!(io::stderr(), "a line").is_err(),
+                "premise: a write to standard error fails"
+            );
+            let sayers: [(&str, &dyn Fn()); 3] = [
+                ("a directory closed to others", &|| {
+                    crate::state::private::make_dir(&closed).unwrap();
+                }),
+                ("a socket refused", &|| {
+                    assert!(crate::mcp::reach(&refused.join("sock")).is_err());
+                }),
+                ("a saved start misread", &|| {
+                    let read = |text| serde_json::from_str::<crate::proc_group::Exact>(text);
+                    assert!(read(r#"{"boot_id":5}"#).unwrap().is_unread());
+                }),
+            ];
+            let ended: Vec<_> = sayers
+                .iter()
+                .filter(|(_, say)| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(say)).is_err()
+                })
+                .map(|(what, _)| *what)
+                .collect();
+            std::fs::write(dir.join("ended"), ended.join(", ")).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                me,
+                "--nocapture",
+                "--test-threads=1",
+                "--include-ignored",
+            ])
+            .env(UNSAID_CHILD, dir.path())
+            .fork_output()
+            .unwrap();
+        let ended = std::fs::read_to_string(dir.path().join("ended"));
+        assert_eq!(ended.expect("the copy ran"), "", "ended by what it said");
     }
 }
