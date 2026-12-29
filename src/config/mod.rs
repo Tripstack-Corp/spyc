@@ -409,9 +409,9 @@ struct FilePane {
     claude_esc_guard: Option<bool>,
     #[serde(default)]
     ctrl_w_prefix: Option<bool>,
-    #[serde(default)]
     /// Read so that `false` can be told that it does nothing
     /// ([`JARS_OFF_DOES_NOTHING`]).
+    #[serde(default)]
     jars: Option<bool>,
     #[serde(default, deserialize_with = "agent_hud::in_file")]
     agent_hud: Option<AgentHudMode>,

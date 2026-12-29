@@ -1,7 +1,7 @@
 #![cfg(unix)]
 //! `kill -9` of spyc, then `spyc -r`: a tab's program, running in its jar,
-//! is taken back by the new spyc rather than started again (`[pane] jars`).
-//! And a spyc with no usable jar offers to run its tabs without one.
+//! is taken back by the new spyc rather than started again. And a tab that no
+//! jar can start for says why, and starts once that is mended.
 //! Driven through the binary on a PTY of the test's own, with a stand-in
 //! agent, and every directory the test's own.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
