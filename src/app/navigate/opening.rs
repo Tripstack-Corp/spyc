@@ -32,6 +32,7 @@ use crate::app::state::{Focus, Side};
 use crate::app::{ActivateIntent, App, Effect, ForegroundExec, RunCtx};
 use crate::mcp_cmd::McpResponse;
 use crate::pane::pathref::PathRef;
+use crate::state::sessions::SavedColumn;
 
 /// How long a folder may take before the prompt row says it is opening
 /// (DESIGN.md → "No spinners on the hot path").
@@ -398,16 +399,9 @@ impl App {
             }
             After::Shows(dest) => {
                 let file = file.filter(|_| here && self.may_show(dest, from_lua));
-                if let Some(file) = file {
-                    let said = want.on_ok.take();
-                    let shown = self.file_landed(&want.path, *file, dest, said, &mut typed);
-                    to = shown.1;
-                    shown.0.into_iter().collect()
-                } else {
-                    typed.clear();
-                    self.say_not_opened(&want.path);
-                    Vec::new()
-                }
+                let shown = self.file_landed(&want.path, file, dest, want.on_ok, &mut typed);
+                to = shown.1;
+                shown.0.into_iter().collect()
             }
             After::Remember(typed) => {
                 self.state.jump_history.push(&typed);
@@ -418,15 +412,7 @@ impl App {
                 Vec::new()
             }
             After::Restored(saved) => {
-                match row {
-                    None => self.state.restore_column(side, &saved),
-                    Some(archive) => {
-                        let name = archive.file_name().unwrap_or(archive.as_os_str());
-                        let name = name.to_string_lossy();
-                        self.state
-                            .flash_info(format!("b was inside {name} — reopened beside it"));
-                    }
-                }
+                self.b_restored(side, &saved, row.as_deref());
                 Vec::new()
             }
             After::SentHome => {
@@ -455,17 +441,36 @@ impl App {
         then.extend(effects);
         // What the script asked for after the folder is for the folder.
         then.extend(self.answering(None, |app| app.apply_lua_requests(requests)));
-        if !typed.is_empty() {
-            self.state.folders.typed_ahead = Some(TypedAhead {
-                project: self.state.active,
-                side,
-                dir: self.state.col(side).listing.dir.clone(),
-                events: typed,
-                to,
-                after_a_chord: false,
-            });
-        }
+        self.type_ahead(side, typed, to);
         then
+    }
+
+    /// A session's `b` is open, beside the `archive` it was in if that is so.
+    fn b_restored(&mut self, side: Side, saved: &SavedColumn, archive: Option<&Path>) {
+        let Some(archive) = archive else {
+            self.state.restore_column(side, saved);
+            return;
+        };
+        let name = archive.file_name().unwrap_or(archive.as_os_str());
+        let name = name.to_string_lossy();
+        self.state
+            .flash_info(format!("b was inside {name} — reopened beside it"));
+    }
+
+    /// Hold what was `typed` until the list, or the view that has opened over
+    /// it, is ready for it.
+    fn type_ahead(&mut self, side: Side, typed: Vec<Event>, to: InputSink) {
+        if typed.is_empty() {
+            return;
+        }
+        self.state.folders.typed_ahead = Some(TypedAhead {
+            project: self.state.active,
+            side,
+            dir: self.state.col(side).listing.dir.clone(),
+            events: typed,
+            to,
+            after_a_chord: false,
+        });
     }
 
     /// What takes a key typed now.
@@ -498,18 +503,24 @@ impl App {
         !self.is_leaving() && (from_anywhere || self.keys_go_to() == InputSink::Resolver)
     }
 
-    /// Show the file that landed, and `said` of it: what is to follow, and what
+    /// Show the `file` that landed, and `said` of it, or say that it isn't opened
+    /// if there is none to show: what is to follow, and what
     /// takes the keys `typed` meanwhile. An image takes none, since it shows
     /// later, and the list isn't what they were for.
     fn file_landed(
         &mut self,
         path: &Path,
-        file: FoundFile,
+        file: Option<Box<FoundFile>>,
         dest: PagerDest,
         said: Option<String>,
         typed: &mut Vec<Event>,
     ) -> (Option<Effect>, InputSink) {
-        let shown = self.show_file(path, file, dest);
+        let Some(file) = file else {
+            typed.clear();
+            self.say_not_opened(path);
+            return (None, InputSink::PagerKey);
+        };
+        let shown = self.show_file(path, *file, dest);
         if let Some(said) = said
             && let Some(pager) = self.view.project_mut().pager.as_mut()
         {

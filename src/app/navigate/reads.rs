@@ -108,7 +108,7 @@ impl App {
 
     /// Whether opening `number` of `project`, or a file beside, still waits.
     fn is_awaited(&self, project: ProjectId, number: u64) -> bool {
-        let views = self.view.projects.get(&project);
+        let views = self.view.project_by_id(project);
         let mut beside = views
             .into_iter()
             .flat_map(|v| v.beside.iter().chain(&v.turning));

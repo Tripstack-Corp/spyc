@@ -33,7 +33,7 @@ const FUNCTION: Rule = Rule {
         ("src/app/actions.rs::App::apply_inner", 260),
         ("src/app/bootstrap.rs::App::new", 131),
         ("src/app/effect/executor.rs::App::run_effects", 118),
-        ("src/app/file_ops.rs::run_file_op", 130),
+        ("src/app/file_ops.rs::run_file_op", 115),
         (
             "src/app/key_dispatch/prompts.rs::App::handle_vi_prompt_key",
             133,

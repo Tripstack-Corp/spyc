@@ -898,6 +898,11 @@ impl ViewState {
     }
 
     /// The view of project `id`, in view or not, while it's open.
+    pub(super) fn project_by_id(&self, id: super::state::ProjectId) -> Option<&ProjectView> {
+        self.projects.get(&id)
+    }
+
+    /// Mutable twin of [`Self::project_by_id`].
     pub(super) fn project_by_id_mut(
         &mut self,
         id: super::state::ProjectId,
