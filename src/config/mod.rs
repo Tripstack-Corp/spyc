@@ -2116,50 +2116,50 @@ dir = "#222222"
         assert_eq!(cfg.bindings.len(), 2);
     }
 
+    /// #1612: every tab runs in a jar, whatever a file says.
     #[test]
-    fn only_your_own_file_decides_whether_tabs_run_in_jars() {
-        assert_eq!(Config::default().pane.jars, crate::pane::jar::BY_DEFAULT);
+    fn no_file_decides_whether_tabs_run_in_jars() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home.toml");
         let project = dir.path().join("project.toml");
-        let jars = |home: Option<&std::path::Path>| {
-            Config::load_layered(home, &project).unwrap().pane.jars
-        };
-        std::fs::write(&project, "[pane]\njars = true\n").unwrap();
-        assert_eq!(
-            jars(None),
-            crate::pane::jar::BY_DEFAULT,
-            "a project's file can't"
-        );
-        std::fs::write(&home, "[pane]\njars = false\n").unwrap();
-        assert!(!jars(Some(&home)), "yours turns them off");
-        std::fs::write(&home, "[pane]\njars = true\n").unwrap();
-        std::fs::write(&project, "[pane]\njars = false\n").unwrap();
-        assert!(jars(Some(&home)), "and on");
+        let untouched = Config::default().pane.jars;
+        for (yours, repos) in [("false", "true"), ("true", "false"), ("false", "false")] {
+            std::fs::write(&home, format!("[pane]\njars = {yours}\n")).unwrap();
+            std::fs::write(&project, format!("[pane]\njars = {repos}\n")).unwrap();
+            let config = Config::load_layered(Some(&home), &project).unwrap();
+            assert_eq!(
+                config.pane.jars, untouched,
+                "yours says {yours}, the repo's {repos}"
+            );
+        }
     }
 
-    /// #1611: running tabs without jars is deprecated in 3.0 and goes in 3.1,
-    /// so a file that turns jars off is told, and one that turns them on isn't.
+    /// `jars = false` in a file of yours is said, once, with what to do, on a
+    /// line that fits 80 columns with its "config: " before it. `true`, and a
+    /// repo's file, are not.
     #[test]
-    fn turning_jars_off_is_said_to_be_deprecated() {
+    fn turning_jars_off_is_said_to_do_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home.toml");
         let project = dir.path().join("project.toml");
-        let deprecated = |text: &str| {
+        let said = |text: &str| {
             std::fs::write(&home, text).unwrap();
             Config::load_layered(Some(&home), &project)
                 .unwrap()
                 .warnings
-                .iter()
-                .any(|w| w.contains("deprecated") && w.contains("3.1"))
         };
-        assert!(deprecated("[pane]\njars = false\n"), "jars = false is told");
-        assert!(!deprecated("[pane]\njars = true\n"), "jars = true isn't");
-        assert!(!deprecated("[pane]\n"), "nor a file that doesn't say");
-        std::fs::write(&project, "[pane]\njars = false\n").unwrap();
+        let told = said("[pane]\njars = false\n");
+        let [told] = &told[..] else {
+            panic!("not said once: {told:?}");
+        };
         assert!(
-            !deprecated("[pane]\n"),
-            "nor a repo's file, which can't turn jars off"
+            told.contains("jars = false does nothing") && told.contains("remove the line"),
+            "{told}"
         );
+        assert!("config: ".len() + told.len() <= 80, "{told}");
+        assert!(said("[pane]\njars = true\n").is_empty(), "true does no harm");
+        assert!(said("[pane]\n").is_empty(), "nor a file that doesn't say");
+        std::fs::write(&project, "[pane]\njars = false\n").unwrap();
+        assert!(said("[pane]\n").is_empty(), "nor a repo's file");
     }
 }

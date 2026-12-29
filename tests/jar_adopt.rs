@@ -2627,6 +2627,8 @@ mod codex_entry;
 mod codex_moved;
 #[path = "jar_adopt/held_calls.rs"]
 mod held_calls;
+#[path = "jar_adopt/jars_setting.rs"]
+mod jars_setting;
 #[path = "jar_adopt/knobs.rs"]
 mod knobs;
 #[path = "jar_adopt/moved_held.rs"]
