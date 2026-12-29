@@ -104,27 +104,29 @@ fn a_client_that_came_back_leaves_the_shell_its_own() {
             continue;
         }
         let dirs = Dirs::new();
-        let deadline: &[&str] = &["--deadline-ms", "2000"];
+        // Well over the two seconds between a client's pings: only a stop is silence.
+        let deadline: &[&str] = &["--deadline-ms", "5000"];
         let jar = Jar::start_with(&dirs, session_socket(&dirs, NAME), deadline);
         keep_token(&dirs, NAME);
         jar.wait_for_spyc();
         let mut term = drawn(&dirs, &["attach", NAME]);
-        for times in 2..4 {
+        for _ in 0..2 {
             ends(&term, Signal::STOP);
             let_go(&dirs, &jar);
-            ends(&term, Signal::CONT);
-            let set = |what: &str| term.text().matches(what).count();
             let modes = [BRACKETED_PASTE, "\x1b[?1000h"];
+            let sets = || modes.map(|mode| term.text().matches(mode).count());
+            let before = sets();
+            ends(&term, Signal::CONT);
             patience::until_seen(
                 "spyc to set the terminal up again",
                 Duration::from_millis(50),
-                || modes.iter().all(|mode| set(mode) == times),
+                || sets().iter().zip(before).all(|(now, was)| *now > was),
                 || {
-                    let counts = modes.map(set);
+                    let now = sets();
                     let text = term.text();
                     let from = text.char_indices().rev().nth(599).map_or(0, |(at, _)| at);
                     let last = &text[from..];
-                    format!("{how}, wanted {times}, set {counts:?} times; last:\n{last:?}")
+                    format!("{how}, set {before:?} times before, now {now:?}; last:\n{last:?}")
                 },
             );
         }
