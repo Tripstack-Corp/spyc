@@ -122,8 +122,8 @@ fn a_client_that_came_back_leaves_the_shell_its_own() {
                 || {
                     let counts = modes.map(set);
                     let text = term.text();
-                    let last: Vec<char> = text.chars().rev().take(600).collect();
-                    let last: String = last.into_iter().rev().collect();
+                    let from = text.char_indices().rev().nth(599).map_or(0, |(at, _)| at);
+                    let last = &text[from..];
                     format!("{how}, wanted {times}, set {counts:?} times; last:\n{last:?}")
                 },
             );
