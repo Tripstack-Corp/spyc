@@ -561,6 +561,7 @@ mod board_later;
 mod board_news;
 mod board_places;
 mod board_posts;
+mod board_reads;
 mod board_threads;
 mod branch_diff;
 mod broken_config;
