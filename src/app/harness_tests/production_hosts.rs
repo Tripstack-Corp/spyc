@@ -418,6 +418,28 @@ fn a_host_another_spyc_forgot_keeps_its_open_tabs_marked() {
     });
 }
 
+/// The host another spyc forgot is added again on a disk that fails: the tab keeps its
+/// mark, whichever write failed.
+#[test]
+fn a_host_added_again_on_a_failing_disk_keeps_its_mark() {
+    use crate::state::remote_hosts::tests::with_writes_left;
+    for writes in [0, 1] {
+        with_marked(|t| {
+            says(t, "remote add gpu gpu.example");
+            says(t, "remote production gpu");
+            on_host(t, 0, "gpu");
+            assert!(
+                crate::state::remote_hosts::forget("gpu").unwrap(),
+                "premise"
+            );
+            t.app.read_added_hosts();
+            with_writes_left(writes, || says(t, "remote add gpu gpu.example"));
+            t.app.read_added_hosts();
+            assert!(divider(t, 160).0.contains("PROD["), "{writes} written");
+        });
+    }
+}
+
 /// `Space b` has the mark on each agent there, at any width and whatever the user
 /// named its tab, and on no other.
 #[test]

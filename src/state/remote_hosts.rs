@@ -77,6 +77,8 @@ fn read() -> anyhow::Result<Added> {
 }
 
 fn write(added: &Added) -> anyhow::Result<()> {
+    #[cfg(test)]
+    tests::takes_a_write()?;
     let path = disk_path().context("spyc has no state directory")?;
     let text = serde_json::to_string(added)?;
     crate::state::private::write(&path, text.as_bytes())
@@ -140,11 +142,12 @@ pub fn reload(added: &mut Added) {
 }
 
 /// Keep `name`, which `ssh` is to reach as `alias`, in place of one of that name,
-/// whose production mark stays.
-pub fn add(name: &str, alias: &str) -> anyhow::Result<()> {
+/// whose production mark stays; `marked` as one where it has none. In one write, or
+/// a reader would find the host with no mark.
+pub fn add(name: &str, alias: &str, marked: bool) -> anyhow::Result<()> {
     usable(name, alias).map_err(anyhow::Error::msg)?;
     changing(|added| {
-        let production = added.get(name).is_some_and(|host| host.production);
+        let production = marked || added.get(name).is_some_and(|host| host.production);
         let alias = alias.to_string();
         added.insert(name.to_string(), Host { alias, production });
         true
@@ -166,8 +169,32 @@ pub fn forget(name: &str) -> anyhow::Result<bool> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    thread_local! {
+        static WRITES_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Do `work` on a disk that takes `writes` more of the file, and then none.
+    pub fn with_writes_left<T>(writes: usize, work: impl FnOnce() -> T) -> T {
+        WRITES_LEFT.set(Some(writes));
+        let done = work();
+        WRITES_LEFT.set(None);
+        done
+    }
+
+    fn add(name: &str, alias: &str) -> anyhow::Result<()> {
+        super::add(name, alias, false)
+    }
+
+    pub(super) fn takes_a_write() -> anyhow::Result<()> {
+        if let Some(left) = WRITES_LEFT.get() {
+            let left = left.checked_sub(1).context("the disk is full")?;
+            WRITES_LEFT.set(Some(left));
+        }
+        Ok(())
+    }
 
     /// Two spycs share the file: each adds to what is there now.
     #[test]
