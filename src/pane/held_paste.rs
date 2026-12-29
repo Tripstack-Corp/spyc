@@ -452,6 +452,8 @@ impl Pane {
         let held = self.lines_held()?;
         let from = self.first_waiting()?;
         self.held_input.held.truncate(from);
+        // The text that typing stopped in went with them.
+        self.held_input.stopped = None;
         Some(held)
     }
 

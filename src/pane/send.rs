@@ -66,7 +66,7 @@ pub struct HeldInput {
     /// either, or it would go without what came before it.
     refused: bool,
     /// Typing stopped at a key past the most that waits, behind so many bytes.
-    stopped: Option<usize>,
+    pub(super) stopped: Option<usize>,
 }
 
 impl Held {
@@ -93,12 +93,13 @@ impl Pane {
     /// yet to say how it wants its keys. That program had no key's press yet, so
     /// a release is dropped.
     pub fn send_key(&mut self, key: crossterm::event::KeyEvent) -> anyhow::Result<()> {
-        if interrupts(key) {
-            self.held_input.stopped = None;
-        } else if key.kind == crossterm::event::KeyEventKind::Release
-            && self.held_input.stopped.is_some()
-        {
-            return Ok(());
+        if self.held_input.stopped.is_some() {
+            if key.kind == crossterm::event::KeyEventKind::Release {
+                return Ok(());
+            }
+            if interrupts(key) {
+                self.held_input.stopped = None;
+            }
         }
         self.goes_on()?;
         let held = Held::Key(key);
@@ -164,7 +165,14 @@ impl Pane {
         if self.holding(&held) {
             return self.hold(held);
         }
-        self.send_bytes_now(bytes)
+        self.send_bytes_now(bytes).map_err(|e| {
+            // One byte is a key: a chord's own, or an `Esc`.
+            if bytes.len() == 1 && queue_full(&e) {
+                self.stop_typing(self.host.input_queued())
+            } else {
+                e
+            }
+        })
     }
 
     /// Paste `text`, in bracketed-paste markers when the child has the mode on;
@@ -530,7 +538,7 @@ impl Pane {
                 Ok(()) => {
                     self.stuck = None;
                     if self.early.is_some() {
-                        self.pastes.sent_lines_ahead(line_ends(&next), earlier);
+                        self.pastes.sent_lines_ahead(prompts_for(&next), earlier);
                     }
                 }
             }
@@ -574,12 +582,18 @@ fn interrupts(key: crossterm::event::KeyEvent) -> bool {
     key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL
 }
 
-/// How often `held` has a shell run what stands on its line.
-fn line_ends(held: &Held) -> u32 {
-    use crossterm::event::{KeyCode, KeyEventKind};
+/// How often `held` has a shell come to a new prompt: for each line it ends and
+/// for a `^c`.
+fn prompts_for(held: &Held) -> u32 {
+    use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
     match held {
         Held::Key(key) => {
-            u32::from(key.code == KeyCode::Enter && key.kind != KeyEventKind::Release)
+            let ends = match key.code {
+                KeyCode::Enter => true,
+                KeyCode::Char('c' | 'j' | 'm') => key.modifiers == KeyModifiers::CONTROL,
+                _ => false,
+            };
+            u32::from(ends && key.kind != KeyEventKind::Release)
         }
         Held::Bytes(bytes) | Held::Pipe(bytes) => {
             let ends = bytes.iter().filter(|b| matches!(b, b'\r' | b'\n'));

@@ -26,9 +26,11 @@ impl App {
         // through `unchorded` itself. A key that is a no to replacing files
         // goes on too (`file_ops::still`).
         let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
+        let replaces = matches!(prompt.kind, PromptKind::ReplaceConfirm(..));
         // A repeat is of a key pressed before it, the last question's answer too.
-        let repeats = key.kind == KeyEventKind::Repeat;
-        let as_typed = passes_on || matches!(prompt.kind, PromptKind::ReplaceConfirm(..));
+        // The question about replacing files takes one that is a no.
+        let repeats = key.kind == KeyEventKind::Repeat && !replaces;
+        let as_typed = passes_on || replaces;
         let (handled, before) = (self.runtime.inputs_handled, self.view.last_keys.before);
         let keymap = &self.state.active_project().user_keymap;
         if repeats || !prompt.answered_by.takes(&key, handled, before, keymap) {

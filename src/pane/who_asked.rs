@@ -211,8 +211,8 @@ impl WhoAsked {
         self.pile.first().map_or(0, |own| own.lines)
     }
 
-    /// `lines` line ends typed as the tab started were sent just now to its own
-    /// shell, which has asked: it asks once more for each. Before them it had
+    /// `lines` line ends or `^c` typed as the tab started were sent just now to its
+    /// own shell, which has asked: it asks once more for each. Before them it had
     /// `earlier` ([`Self::own_lines`]) to read. One that a job read instead has
     /// no asking of its own, and what waits then waits for the user.
     pub(super) fn sent_lines_ahead(&mut self, lines: u32, earlier: u32) {
