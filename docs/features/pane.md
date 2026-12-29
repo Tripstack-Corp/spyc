@@ -171,7 +171,7 @@ in marked.
   zsh. The lines go on its prompt once you leave the bash, and `^a >` sends them to the
   bash now. spyc can't tell lines for a here-document, a `read` or `$(cat)` typed there
   from lines for the prompt, so those wait too, as do lines for a question that its startup
-  files ask.
+  files, or a script you `source` there, ask.
 
 **Some pasted lines still run:**
 
