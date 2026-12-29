@@ -87,8 +87,9 @@ impl ConfigPlaces {
         Config::load_for_project_of(self.home.as_deref(), start_dir, anchor, &files)
     }
 
-    /// The files the project started at `start_dir` has of its own, whether they
-    /// exist or not, and every file of the user's for a project.
+    /// The files the project started at `start_dir` is read from, its own and the
+    /// user's `~/.spycrc.toml`, whether they exist or not, and every file of the
+    /// user's for a project.
     pub fn files_for(
         &self,
         start_dir: &Path,
@@ -101,8 +102,9 @@ impl ConfigPlaces {
             .projects
             .iter()
             .map(|d| d.join(format!("{label}.toml")));
-        let own = std::iter::once(start_dir.join(".spycrc.toml")).chain(named);
-        (own.collect(), files)
+        let rc = |dir: &Path| dir.join(".spycrc.toml");
+        let own = std::iter::once(rc(start_dir)).chain(named);
+        (own.chain(self.home.as_deref().map(rc)).collect(), files)
     }
 
     /// [`Config::stand_in`], with the project files listed first.

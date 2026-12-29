@@ -70,8 +70,7 @@ impl Look {
         Self(paths.into_iter().map(look).collect())
     }
 
-    /// The files of its own that the project started at `dir` is about to be
-    /// opened with.
+    /// The files that the project started at `dir` is about to be opened with.
     pub(in crate::app) fn at_opening(dir: &Path, anchor: &Path, places: &ConfigPlaces) -> Self {
         let (own, files) = places.files_for(dir, anchor);
         Self::at(own, files)
@@ -94,7 +93,9 @@ impl ConfigReads {
 
     /// A project that starts at `dir` was read with the files `opened` found.
     /// Its own rc was read just now, whatever an earlier project there read; any
-    /// other file read before stays as it was, as the other projects have it.
+    /// other file read before stays as it was, as the other projects have it. One
+    /// that the new project found changed is forgotten: the projects differ in it,
+    /// so the next look reads it for all.
     pub(in crate::app) fn note_opened(&mut self, dir: &Path, opened: Look) {
         let Some(Look(read)) = &mut self.read else {
             return;
@@ -105,6 +106,9 @@ impl ConfigReads {
             match read.binary_search_by(|(p, _)| p.cmp(&path)) {
                 Err(at) => read.insert(at, (path, found)),
                 Ok(at) if path == own && home.as_deref() != Some(dir) => read[at].1 = found,
+                Ok(at) if read[at].1 != found => {
+                    read.remove(at);
+                }
                 Ok(_) => {}
             }
         }
