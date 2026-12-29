@@ -56,3 +56,41 @@ fn an_archive_an_editor_has_just_saved_to_isnt_closed_to_make_room() {
         assert_eq!(t.app.dirty_mounts(), [t.at(0)]);
     });
 }
+
+/// What waited for the archive has a word of its own as that opens.
+#[test]
+fn what_an_editor_lost_is_still_said_once_the_folder_has_opened() {
+    many(|t| {
+        in_an_editor(t);
+        t.leave();
+        t.app.state.note_flash_drawn();
+        let there = Effect::ChangeDir {
+            path: t.at(NINTH).join("src"),
+            focus: None,
+            on_ok: Some("there".into()),
+            err_prefix: "",
+        };
+        settle(&mut t.app, vec![there]);
+        assert!(!t.open().contains(&0), "premise: it went");
+        assert_eq!(t.app.state.cur().listing.dir, t.at(NINTH).join("src"));
+        let said = t.app.flash_text().unwrap_or_default();
+        assert!(said.contains("save it elsewhere"), "{said:?}");
+    });
+}
+
+/// spyc says where the save is as it can't take it back, so it has to stay there.
+#[test]
+fn an_archive_whose_editors_save_cant_be_put_back_isnt_closed_to_make_room() {
+    many(|t| {
+        let copy = in_an_editor(t);
+        let saved = std::fs::File::options().write(true).open(&copy).unwrap();
+        let past = crate::state::private::MAX_READ_BACK + 1;
+        saved.set_len(past).unwrap();
+        for n in [NINTH, NINTH + 1] {
+            t.enter(n);
+            let said = t.app.flash_text().unwrap_or_default();
+            assert!(copy.exists(), "z{n}: the only copy of the save went: {said:?}");
+            assert!(t.open().contains(&0), "z{n}: {said:?}");
+        }
+    });
+}
