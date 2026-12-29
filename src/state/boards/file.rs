@@ -252,7 +252,7 @@ impl File {
             Err(why) => return (Read::Same, Err(why)),
         };
         let done = match self.text() {
-            Ok((_, rest)) if lines::stands(&rest, root) == Stands::Stopped => {
+            Ok((_, rest)) if lines::can_go_on(&rest, root) => {
                 self.append(&lines::of_go_on(root, at), held.is_some())
             }
             // Another spyc's user was first, or took it off.

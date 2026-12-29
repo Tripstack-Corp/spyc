@@ -282,9 +282,9 @@ struct Board {
     /// What each post answers, by its number, those that this spyc can't show
     /// too. Of two with one number it is the one read first, as in the file.
     answers: HashMap<u64, Option<u64>>,
-    /// The highest number there was as the user let a thread go on, by the post
-    /// that the file names for it: only later answers count towards a stop.
-    went_on: HashMap<u64, u64>,
+    /// The places of the posts that were in a thread as the user let it go on:
+    /// only answers that came later count towards a stop.
+    went_on: HashSet<(u64, usize)>,
 }
 
 impl Board {
@@ -305,20 +305,26 @@ impl Board {
 
     /// The threads that take no more answers, by their roots.
     fn stopped(&self, roots: &Roots) -> HashSet<u64> {
-        let mut since: HashMap<u64, u64> = HashMap::new();
-        for (number, highest) in &self.went_on {
-            let last = since.entry(roots.of_number(*number)).or_default();
-            *last = (*highest).max(*last);
-        }
         let mut answers: HashMap<u64, usize> = HashMap::new();
-        for ((number, _), post) in &self.posts {
-            let root = roots.root(*number, post.answers);
-            if post.answers.is_some() && since.get(&root).is_none_or(|since| number > since) {
+        for (place, post) in &self.posts {
+            if post.answers.is_some() && !self.went_on.contains(place) {
+                let root = roots.root(place.0, post.answers);
                 *answers.entry(root).or_default() += 1;
             }
         }
         answers.retain(|_, n| *n >= ANSWERS);
         answers.into_keys().collect()
+    }
+
+    /// The thread of post `number` takes [`ANSWERS`] more, whatever came so far.
+    fn go_on(&mut self, number: u64) {
+        let roots = self.roots();
+        let root = roots.of_number(number);
+        let in_thread = self
+            .posts
+            .iter()
+            .filter(|((n, _), post)| roots.root(*n, post.answers) == root);
+        self.went_on.extend(in_thread.map(|(place, _)| *place));
     }
 
     /// Take the thread of `root` off. Returns how many posts went.
@@ -328,7 +334,8 @@ impl Board {
         self.posts
             .retain(|(n, _), post| roots.root(*n, post.answers) != root);
         self.answers.retain(|n, to| roots.root(*n, *to) != root);
-        self.went_on.retain(|n, _| roots.of_number(*n) != root);
+        let posts = &self.posts;
+        self.went_on.retain(|place| posts.contains_key(place));
         self.newest.clear();
         for (place, post) in &self.posts {
             self.newest.insert(post.tab.clone(), *place);
@@ -473,10 +480,7 @@ impl Posts {
                 Said::Passed { number, answers } => {
                     board.answers.entry(number).or_insert(answers);
                 }
-                Said::GoOn { number } => {
-                    let highest = board.answers.keys().max().copied();
-                    board.went_on.insert(number, highest.unwrap_or(number));
-                }
+                Said::GoOn { number } => board.go_on(number),
             }
         }
         if matches!(whose, Whose::Project(_)) {

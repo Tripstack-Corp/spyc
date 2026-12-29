@@ -166,7 +166,21 @@ pub(super) fn stands(text: &str, to: u64) -> Stands {
     if !lines.iter().any(of_post) {
         return Stands::Gone;
     }
-    let threads = Threads::of(&lines);
+    if has_stopped(&lines, to) {
+        Stands::Stopped
+    } else {
+        Stands::Open
+    }
+}
+
+/// Whether the user can let the thread of post `root` on `text` go on, though its
+/// own line may have gone.
+pub(super) fn can_go_on(text: &str, root: u64) -> bool {
+    has_stopped(&objects(text), root)
+}
+
+fn has_stopped(lines: &[(&str, Map<String, Value>)], to: u64) -> bool {
+    let threads = Threads::of(lines);
     let root = threads.0.of_number(to);
     let mut answers = 0;
     for (_, line) in lines.iter().filter(|(_, l)| threads.root(l) == Some(root)) {
@@ -176,11 +190,7 @@ pub(super) fn stands(text: &str, to: u64) -> Stands {
             _ => {}
         }
     }
-    if answers < ANSWERS {
-        Stands::Open
-    } else {
-        Stands::Stopped
-    }
+    answers >= ANSWERS
 }
 
 /// What taking a thread off leaves.
