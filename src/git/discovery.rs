@@ -20,6 +20,46 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
+
+/// The repository at `root` for something the user asked of it, or why it can't
+/// be opened, with its name. gix asks for the process's own directory at each
+/// open and fails without one, wherever `root` is, so that is told apart.
+pub fn open(root: &Path) -> anyhow::Result<gix::Repository> {
+    gix::open(root).with_context(|| {
+        let lost = match std::env::current_dir() {
+            Ok(_) => "",
+            Err(_) => " with spyc's own working directory gone",
+        };
+        format!("opening the git repository at {}{lost}", root.display())
+    })
+}
+
+/// The commit `HEAD` is at; `None` before the first one. A `HEAD` that is there
+/// and can't be read is an error.
+pub fn head_commit(repo: &gix::Repository) -> anyhow::Result<Option<gix::Commit<'_>>> {
+    let head = repo.head().context("reading HEAD")?;
+    if head.is_unborn() {
+        return Ok(None);
+    }
+    let at = head.id().map_or_default(|id| format!(" {id}"));
+    let commit = (repo.head_commit()).with_context(|| format!("reading HEAD's commit{at}"))?;
+    Ok(Some(commit))
+}
+
+/// The tree of [`head_commit`]; `None` before the first one.
+pub fn head_tree(repo: &gix::Repository) -> anyhow::Result<Option<gix::Tree<'_>>> {
+    head_commit(repo)?
+        .map(|commit| tree_of(&commit).context("reading HEAD"))
+        .transpose()
+}
+
+/// The tree of `commit`, both named where it can't be read.
+pub fn tree_of<'repo>(commit: &gix::Commit<'repo>) -> anyhow::Result<gix::Tree<'repo>> {
+    let id = (commit.tree_id()).with_context(|| format!("reading commit {}", commit.id))?;
+    (commit.tree()).with_context(|| format!("reading the tree {id} of commit {}", commit.id))
+}
+
 /// Resolve the git directory for the repository whose working tree is
 /// rooted at `repo_root` — for a normal repo `<root>/.git`, for a linked
 /// worktree the per-worktree gitdir (`<main>/.git/worktrees/<name>`) where

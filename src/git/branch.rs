@@ -13,6 +13,8 @@
 
 use std::path::Path;
 
+use anyhow::Context;
+
 /// The repo's default / integration branch, resolved in order:
 /// `origin/HEAD`'s symref target → `main` → `master` → first local branch.
 /// `None` if `repo_root` isn't a repository or has no branches.
@@ -100,20 +102,15 @@ fn branch_status_in(repo: &gix::Repository, tip: &str, base: &str) -> Option<Bra
 }
 
 /// Count commits reachable from `tip` but not from `hidden` (`git rev-list
-/// --count hidden..tip`).
+/// --count hidden..tip`). `None` where one can't be read: a count without it
+/// can make a branch pass for merged.
 fn count_reachable(
     repo: &gix::Repository,
     tip: gix::ObjectId,
     hidden: gix::ObjectId,
 ) -> Option<usize> {
-    Some(
-        repo.rev_walk([tip])
-            .with_hidden([hidden])
-            .all()
-            .ok()?
-            .filter_map(Result::ok)
-            .count(),
-    )
+    let mut walk = repo.rev_walk([tip]).with_hidden([hidden]).all().ok()?;
+    walk.try_fold(0, |count, commit| commit.ok().map(|_| count + 1))
 }
 
 /// Where `HEAD` left a base: the commit a branch's own changes are counted
@@ -135,10 +132,9 @@ pub struct ForkPoint {
 /// commit, histories with nothing in common.
 pub fn fork_point(repo: &gix::Repository, base: Option<&str>) -> anyhow::Result<ForkPoint> {
     use anyhow::anyhow;
-    let head = repo
-        .head_id()
-        .map_err(|e| anyhow!("HEAD has no commit yet: {}", super::error_chain(&e)))?
-        .detach();
+    let head = super::discovery::head_commit(repo)?
+        .ok_or_else(|| anyhow!("HEAD has no commit yet"))?
+        .id;
     let base = match base {
         Some(base) => base.to_string(),
         None => default_base_in(repo).ok_or_else(|| anyhow!("the repository has no branch"))?,
@@ -167,12 +163,13 @@ pub fn fork_point(repo: &gix::Repository, base: Option<&str>) -> anyhow::Result<
 /// counterpart when it has one, else the rev as written. A name only `origin`
 /// has, as `default_base` can read from `origin/HEAD`, is that remote branch.
 fn base_tips(repo: &gix::Repository, base: &str) -> anyhow::Result<Vec<gix::ObjectId>> {
-    let branch = |prefix: &str| {
-        let mut reference = repo.find_reference(&format!("{prefix}{base}")).ok()?;
-        Some(reference.peel_to_commit().ok()?.id)
-    };
-    let remote = branch("refs/remotes/origin/");
-    if let Some(local) = branch("refs/heads/") {
+    let branch = |prefix: &str| repo.find_reference(&format!("{prefix}{base}")).ok();
+    let remote = branch("refs/remotes/origin/")
+        .and_then(|mut reference| Some(reference.peel_to_commit().ok()?.id));
+    if let Some(mut local) = branch("refs/heads/") {
+        let local = (local.peel_to_commit())
+            .with_context(|| format!("reading the commit of `{base}`"))?
+            .id;
         return Ok(std::iter::once(local).chain(remote).collect());
     }
     let named = repo

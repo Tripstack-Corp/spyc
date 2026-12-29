@@ -38,7 +38,7 @@ pub(super) fn answer(
     let limit = args["limit"].as_u64().map_or(20, |n| n.min(500) as usize);
     let found = if tool == "git_log" {
         read_at_root(READ_TOOL_TIMEOUT, tool, args, ctx_path, move |root| {
-            Ok(log_json(&top_of("git_log", &root)?, limit))
+            log_json(&top_of("git_log", &root)?, limit).map_err(|e| format!("git_log: {e}"))
         })
     } else {
         read_at_root(READ_TOOL_TIMEOUT, tool, args, ctx_path, |root| {
@@ -59,8 +59,7 @@ pub fn lua_git_status(dir: &Path) -> Result<String, String> {
 
 /// `spyc.git_log()`, as [`lua_git_status`].
 pub fn lua_git_log(dir: &Path, limit: usize) -> Result<String, String> {
-    let top = crate::git::discovery::top_of(dir)?;
-    Ok(top.map_or_else(|| "[]".into(), |top| log_json(&top, limit)))
+    crate::git::discovery::top_of(dir)?.map_or_else(|| Ok("[]".into()), |top| log_json(&top, limit))
 }
 
 /// `git_diff`'s reply to `args` in the repository `dir` is in: the unified diff
@@ -77,16 +76,11 @@ pub(super) fn git_diff(dir: &Path, args: &Value) -> Result<String, String> {
     let model = match scope {
         DiffScope::SinceBase(base) => {
             crate::git::diff_model::diff_since_base(&top, base.as_deref(), &by_top)
-                .map_err(|e| format!("git_diff: {e:#}"))?
-                .model
+                .map(|diff| diff.model)
         }
-        DiffScope::Between(mode) => diff_at(&top, mode, &by_top).ok_or_else(|| {
-            format!(
-                "git_diff: the repository at {} can't be read, or has no working tree",
-                top.display()
-            )
-        })?,
+        DiffScope::Between(mode) => diff_at(&top, mode, &by_top),
     };
+    let model = model.map_err(|e| format!("git_diff: {e:#}"))?;
     if let Some(why) = (paths.iter()).find_map(|path| path.refusal(&from, &top, &model)) {
         return Err(why);
     }

@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 
 use crate::archive::given::fold;
 use crate::fs::ops::copy_tree;
-use crate::git::{status, worktree};
+use crate::git::reach::Opened;
+use crate::git::{only_here, removal_look, worktree};
 use crate::state::graveyard::Graveyard;
 
 /// What a successful safe-remove preserved / did.
@@ -39,15 +40,15 @@ pub struct SafeRemoveReport {
     pub kept_unmerged_ahead: Option<usize>,
     /// `true` when this finished an earlier removal that failed partway.
     pub resumed: bool,
-    /// What a process still writing into the worktree kept from being
-    /// deleted (`worktree::Removal::leftovers`). The removal itself succeeded.
+    /// What couldn't be deleted (`worktree::Removal::leftovers`). The removal
+    /// itself succeeded.
     pub leftovers: Vec<PathBuf>,
 }
 
 /// Archive the worktree's untracked + uncommitted-tracked content to the
 /// graveyard, force-remove it, then delete its branch iff merged. Errors —
 /// changing nothing — when `path` isn't a readable git worktree, is claimed
-/// (locked), or archiving fails.
+/// (locked), has the only name of a commit, or archiving fails.
 ///
 /// `repo_hint` is any dir inside the worktree's repo. It finds a worktree
 /// whose `.git` is already gone (an earlier removal that failed partway), so
@@ -57,12 +58,15 @@ pub fn safe_remove_worktree(
     repo_hint: Option<&Path>,
 ) -> std::io::Result<SafeRemoveReport> {
     // No `.git` but an admin dir that names this path: an earlier removal
-    // failed partway (#327). Finish it rather than refuse it.
-    if !path.join(".git").exists()
-        && let Some(hint) = repo_hint
-        && let Some(admin_dir) = worktree::stranded_admin_dir(path, hint)
-    {
-        return finish_stranded(path, &admin_dir, hint);
+    // failed partway (#327). Finish it rather than refuse it. What is left of
+    // the tree is looked at as any other, as the user may have lost the file.
+    let hint = repo_hint.filter(|_| !path.join(".git").exists());
+    let stranded = hint.and_then(|hint| Some((worktree::stranded_admin_dir(path, hint)?, hint)));
+    if let Some((admin_dir, hint)) = &stranded {
+        if !is_there(path)? {
+            return finish_stranded(path, admin_dir, hint);
+        }
+        worktree::restore_git_file(path, admin_dir)?;
     }
 
     // Distinguish the three ways this can fail, because they need different
@@ -82,8 +86,12 @@ pub fn safe_remove_worktree(
             path.display()
         )));
     } else {
-        status::repo_status_result(path)
-            .map_err(|e| std::io::Error::other(format!("reading worktree status: {e:#}")))?
+        worktree::refuse_unless_its_own(path)?;
+        let reading = |e| std::io::Error::other(format!("reading worktree status: {e:#}"));
+        let repo = Opened::own(path).map_err(reading)?;
+        let statuses = removal_look::changes(&repo).map_err(reading)?;
+        only_here::refuse(&repo).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+        statuses
     };
 
     // Honour a lease BEFORE archiving — don't archive then refuse. A claim is
@@ -104,25 +112,37 @@ pub fn safe_remove_worktree(
     // Archive every dirty entry that still exists on disk. A deletion (tracked
     // file removed) leaves nothing to copy — it's recoverable from the commit /
     // kept ref, so skip it.
-    let dirty: Vec<&str> = statuses
-        .iter()
-        .filter(|e| e.untracked || e.staged.is_some() || e.unstaged.is_some())
-        .map(|e| e.rela_path.as_str())
-        .filter(|rel| path.join(rel).exists())
-        .collect();
+    let mut dirty: Vec<&str> = Vec::new();
+    for entry in &statuses {
+        let changed = entry.untracked || entry.staged.is_some() || entry.unstaged.is_some();
+        if changed && is_there(&path.join(&entry.rela_path))? {
+            dirty.push(&entry.rela_path);
+        }
+    }
     let dirty = each_once(path, dirty);
     let (archived, label) = archive_dirty(path, &dirty)?;
 
     // Tree is preserved → force past the dirty refusal. (A lease was ruled out
     // above; `remove_force` still re-checks it, harmlessly.)
     let removal = worktree::remove_force(path)?;
-    Ok(context.finish(archived, label, removal, false))
+    Ok(context.finish(archived, label, removal, stranded.is_some()))
 }
 
-/// Finish a removal that failed partway: the `.git` gitfile is gone, so there
-/// is no status to read, and nothing is archived — the attempt that stranded
-/// it archived the work before it deleted anything, and what its delete left
-/// is a partial tree. The branch comes from the admin dir's `HEAD`.
+/// Whether anything is at `path`, a link that leads nowhere included.
+fn is_there(path: &Path) -> std::io::Result<bool> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(false),
+        Err(e) => Err(std::io::Error::new(
+            e.kind(),
+            format!("looking at {}: {e}", path.display()),
+        )),
+    }
+}
+
+/// Finish a removal of which only the admin dir is left. The branch comes from
+/// its `HEAD`.
 fn finish_stranded(
     path: &Path,
     admin_dir: &Path,
@@ -187,7 +207,11 @@ impl BranchContext {
             self.branch.as_deref(),
             self.base.as_deref(),
         ) {
-            (Some(root), Some(br), Some(base)) => crate::git::branch::branch_status(root, br, base),
+            // By their whole names, as a tag may have the same short one.
+            (Some(root), Some(br), Some(base)) => {
+                let whole = |name: &str| format!("refs/heads/{name}");
+                crate::git::branch::branch_status(root, &whole(br), &whole(base))
+            }
             _ => None,
         };
     }
@@ -369,6 +393,30 @@ mod tests {
             let label = report.label.expect("label");
             let g = Graveyard::load();
             assert!(g.entries.iter().any(|e| e.filename == label));
+        });
+    }
+
+    /// A worktree git can't look all through may hold changes nobody would hear
+    /// of, so it stays, and the file at fault is named.
+    #[test]
+    fn a_worktree_that_cant_be_read_whole_isnt_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+            make_repo(&repo);
+            let wt = worktree::add(&repo, "wt-closed", None).unwrap();
+            // As long as it was, so that git has to read it to tell.
+            std::fs::write(wt.join("f.txt"), "v2\n").unwrap();
+            let closed = std::fs::Permissions::from_mode(0o000);
+            std::fs::set_permissions(wt.join("f.txt"), closed).unwrap();
+            if crate::git::test_support::opens_anything(&wt) {
+                return;
+            }
+
+            let why = safe_remove_worktree(&wt, None).expect_err("it can't be read");
+            assert!(wt.join("f.txt").exists(), "the worktree is gone: {why}");
+            assert!(why.to_string().contains("f.txt"), "{why}");
         });
     }
 
