@@ -1,18 +1,20 @@
-//! The commits that go with a worktree: those that only its own `HEAD` leads
-//! to, and those of its submodules, whose repositories are in its part of the
-//! main one.
+//! What goes with a worktree and isn't in its files: the commits that only its
+//! own `HEAD` leads to, changes set aside for a rebase, and the commits of its
+//! submodules, whose repositories are in its part of the main one.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use gix::bstr::ByteSlice;
 
 /// The names that belong to one worktree and go with it.
 const OWN_NAMES: [&str; 3] = ["refs/bisect/", "refs/worktree/", "refs/rewritten/"];
 
 /// Refuse to delete the worktree `repo` is of while it has the only name of a
-/// commit.
+/// commit or holds changes that were set aside.
 pub fn refuse(repo: &gix::Repository) -> anyhow::Result<()> {
+    refuse_set_aside(repo.git_dir(), "it")?;
     if let Some(commit) = on_no_name(repo).context("looking for what else has HEAD's commit")? {
         anyhow::bail!(
             "HEAD is at {}, which no branch or tag has: `git branch <name>` in it keeps it",
@@ -27,11 +29,35 @@ pub fn refuse(repo: &gix::Repository) -> anyhow::Result<()> {
         let look = || format!("looking for unpushed commits in the submodule {name}");
         let submodule = gix::open(&dir).with_context(look)?;
         if let Some(commit) = unpushed(&submodule).with_context(look)? {
+            let commit = commit.to_hex_with_len(7);
             anyhow::bail!(
-                "commit {} of the submodule {name} isn't pushed, and would go with the worktree",
-                commit.to_hex_with_len(7)
+                "commit {commit} of the submodule {name} is on no branch fetched from its remote, \
+                 and would go with the worktree: `git push origin {commit}:refs/heads/<name>` in \
+                 the submodule keeps it. A stash counts too"
             );
         }
+        refuse_set_aside(&dir, &format!("the submodule {name}"))?;
+    }
+    Ok(())
+}
+
+/// Refuse while the git folder `dir`, of what `place` says, has changes that
+/// `--autostash` took out of the working tree, which looks clean without them.
+fn refuse_set_aside(dir: &Path, place: &str) -> anyhow::Result<()> {
+    let kept = [
+        ("rebase-merge/autostash", "rebase"),
+        ("rebase-apply/autostash", "rebase"),
+        ("MERGE_AUTOSTASH", "merge"),
+    ];
+    for (file, command) in kept {
+        let file = dir.join(file);
+        let there =
+            (file.try_exists()).with_context(|| format!("looking at {}", file.display()))?;
+        anyhow::ensure!(
+            !there,
+            "a {command} under way in {place} has set changes aside: finish it, or \
+             `git {command} --abort` there, and they come back"
+        );
     }
     Ok(())
 }
@@ -46,17 +72,54 @@ fn on_no_name(repo: &gix::Repository) -> anyhow::Result<Option<gix::ObjectId>> {
     beyond(repo, vec![head], commits_of(repo, stays)?)
 }
 
-/// A commit that a branch, the stash or `HEAD` of `repo` leads to and no branch
-/// of a remote does.
+/// A commit made in `repo` that a branch, the stash or `HEAD` leads to and no
+/// branch of a remote does.
+///
+/// git checks a submodule out at a tag, or at a commit fetched by its id alone,
+/// so there one that no branch has can still be the remote's. Where nothing was
+/// made here, all but a stash is.
 pub fn unpushed(repo: &gix::Repository) -> anyhow::Result<Option<gix::ObjectId>> {
     let remote = |name: &str| name.starts_with("refs/remotes/");
+    let only_fetched = only_fetched(repo.git_dir());
     let mut tips = commits_of(repo, |name| {
-        name.starts_with("refs/heads/") || name == "refs/stash"
+        name == "refs/stash" || !only_fetched && name.starts_with("refs/heads/")
     })?;
-    if !repo.head()?.is_unborn() {
+    if !only_fetched && !repo.head()?.is_unborn() {
         tips.push(repo.head_id()?.detach());
     }
     beyond(repo, tips, commits_of(repo, remote)?)
+}
+
+/// Whether the repository at `git_dir` was cloned and its `HEAD` only moved
+/// since, by `HEAD`'s log: a commit, a merge or a rebase writes a line of its
+/// own there. A log that is gone or lost a line tells nothing, nor does it of
+/// another worktree, which has its own.
+fn only_fetched(git_dir: &Path) -> bool {
+    let Ok(log) = std::fs::read(git_dir.join("logs/HEAD")) else {
+        return false;
+    };
+    let mut at = None;
+    for line in log.lines() {
+        // The commit before, the one after and who; then a tab and what was done.
+        let Some((ids, done)) = line.split_once_str("\t") else {
+            return false;
+        };
+        let mut ids = ids.split_str(" ");
+        let (from, to) = (ids.next(), ids.next());
+        let fetched = match at {
+            None => done.starts_with(b"clone: from "),
+            Some(at) => {
+                from == Some(at)
+                    && (done.starts_with(b"checkout: moving from ")
+                        || done.starts_with(b"reset: moving to "))
+            }
+        };
+        let Some(to) = to.filter(|_| fetched) else {
+            return false;
+        };
+        at = Some(to);
+    }
+    at.is_some() && matches!(git_dir.join("worktrees").try_exists(), Ok(false))
 }
 
 /// The commits that the names `wanted` picks lead to. One that leads to

@@ -720,7 +720,8 @@ fn refuse_unless_clean(path: &Path) -> std::io::Result<()> {
             more => format!(" and {more} more"),
         };
         return Err(std::io::Error::other(format!(
-            "worktree contains modified or untracked files: {first}{more}"
+            "worktree contains modified or untracked files: {first}{more}. Commit them, or delete \
+             what you don't want"
         )));
     }
     crate::git::only_here::refuse(&repo).map_err(|e| std::io::Error::other(format!("{e:#}")))
@@ -748,7 +749,8 @@ fn refuse_if_anothers(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
     let holds_it = admin_dir_of(first).is_ok_and(|theirs| same(&theirs, admin_dir));
     if holds_it && !same(first, path) {
         return Err(std::io::Error::other(format!(
-            "'{}' is a copy of the worktree {}, which would lose its place in the repository",
+            "'{}' is a copy of the worktree {}, which would lose its place in the repository: \
+             delete the copy as any other folder",
             path.display(),
             first.display()
         )));
