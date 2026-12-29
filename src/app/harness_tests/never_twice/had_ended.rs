@@ -1,9 +1,10 @@
 //! #2788: a command that its save says had ended stays ended, before a quit as
 //! before a crash. [`super::ended_away`] has the ones saved as they ran.
 
-use super::ended_away::{label, restore, saved_running, settles, the_quits_save};
+use super::ended_away::{command_tab, label, restore, saved_running, settles, the_quits_save};
 use super::survivors::end_it;
 use super::*;
+use crate::app::harness_tests::restore_prompts::session_of;
 use crate::state::sessions::SavedProgramState;
 
 /// `spyc attach` found the command ended and saved it so, then that spyc
@@ -34,10 +35,81 @@ fn a_command_an_attach_found_ended_isnt_run_again() {
     });
 }
 
-/// `ended` is also what a tab is saved whose start ran nothing: its command
-/// waits for `^a R`, which runs it once.
+/// Left ended by one restore, it is by the next too: the save between them
+/// goes on saying that it ran.
 #[test]
-fn a_command_whose_start_ran_nothing_waits_too() {
+fn a_command_left_ended_stays_so_over_two_restores() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let mut saved = saved_running(&mut app);
+        crash_away(&mut app, &socket);
+        end_it(first);
+        end_it(jar_says(&socket, "pid").unwrap().parse().unwrap());
+        for nth in 1..=3 {
+            restore(&mut app, &saved);
+            let said = held_text(&mut app);
+            assert_eq!(starts(dir.path()), [first], "restore {nth} ran it: {said}");
+            saved = app.build_manifest();
+            left_by_a_gone_spyc(&mut saved);
+            let tab = &saved.projects[0].tabs[0];
+            assert_eq!(tab.program_state, SavedProgramState::Ended, "{nth}");
+            assert!(tab.jar_program.is_some(), "save {nth} names nothing");
+            app.runtime.project_mut().pane_tabs = None;
+        }
+    });
+}
+
+/// `^a R` ended the command, and spyc crashed before the start in its place
+/// began anything. The user asked for that start, so `spyc -r` makes it. A mark
+/// that another spyc left may be older than the save, and says nothing.
+#[test]
+fn a_command_whose_restart_began_nothing_is_run_again() {
+    for own in [true, false] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let here = crate::proc_group::table::here();
+            let mut saved = session_of(&[command_tab(dir.path())]);
+            saved.process_table = here.clone();
+            saved.process_exact.start_us = Some(7);
+            crate::state::sessions::save_session(&saved).unwrap();
+            let mut mark = serde_json::to_value(here).unwrap();
+            let said = serde_json::json!({
+                "pid": saved.pid, "started": 1, "start_us": if own { 7 } else { 8 },
+                "start": {
+                    "tab": "q", "replaces": ["p"], "unasked": true,
+                    "socket": dir.path().join("none.sock"),
+                },
+            });
+            let fields = mark.as_object_mut().unwrap();
+            fields.extend(said.as_object().unwrap().clone());
+            let sessions = crate::state::sessions::sessions_dir().unwrap();
+            let tokens = sessions.with_file_name("jar-tokens");
+            crate::state::private::make_dir(&tokens).unwrap();
+            let path = tokens.join(".0123456789abcdef.starting");
+            crate::state::private::write(&path, mark.to_string().as_bytes()).unwrap();
+
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let read = crate::state::sessions::load_manifests().remove(0);
+            restore(&mut app, &read);
+            if own {
+                eventually("the command to run again", || {
+                    starts(dir.path()).len() == 1
+                });
+                end(&mut app);
+            } else {
+                let said = held_text(&mut app);
+                assert!(starts(dir.path()).is_empty(), "it was run: {said}");
+            }
+        });
+    }
+}
+
+/// `ended` is also what a tab is saved whose start ran nothing: nothing says
+/// that its command ran, so the next restore starts it, as it does any tab.
+#[test]
+fn a_command_whose_start_ran_nothing_is_started_by_a_restore() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let none = dir.path().join("no-such-jar");
@@ -49,15 +121,13 @@ fn a_command_whose_start_ran_nothing_waits_too() {
         left_by_a_gone_spyc(&mut saved);
         let state = saved.projects[0].tabs[0].program_state;
         assert_eq!(state, SavedProgramState::Ended, "premise");
+        assert!(starts(dir.path()).is_empty(), "premise: nothing ran");
 
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         restore(&mut app, &saved);
         let said = held_text(&mut app);
-        assert!(starts(dir.path()).is_empty(), "it was run: {said}");
-        assert!(said.contains("had ended, or never started"), "{said}");
-        app.restart_tab_now(0);
-        land(&mut app);
-        eventually("^a R to run it", || starts(dir.path()).len() == 1);
+        assert!(!tabs(&mut app).active().is_closed(), "left ended: {said}");
+        eventually("the command to run", || starts(dir.path()).len() == 1);
         end(&mut app);
     });
 }

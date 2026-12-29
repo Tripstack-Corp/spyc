@@ -7,6 +7,7 @@ use super::survivors::end_it;
 use super::*;
 use crate::app::harness_tests::restore_prompts::session_of;
 use crate::pane::tabs::AsGiven;
+use crate::proc_group::table::{INITIAL_PID_NS, Whereabouts};
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
 pub(super) fn label(app: &mut App) -> String {
@@ -332,6 +333,13 @@ fn a_command_saved_before_a_restart_says_the_machine_restarted() {
             saved.process_table = crate::proc_group::table::here();
             if restarted {
                 saved.process_table.boot = Some(uuid::Uuid::from_u128(1));
+                // A machine with no id, or a container, can't tell a boot of its
+                // own from another machine: such a session comes back as a copy.
+                let table = &mut saved.process_table;
+                if table.place.is_none() || table.pid_ns.is_some_and(|ns| ns != INITIAL_PID_NS) {
+                    assert_ne!(saved.whereabouts(), Some(Whereabouts::EarlierBoot));
+                    return;
+                }
             }
             restore(&mut app, &saved);
             let said = held_text(&mut app);
@@ -347,7 +355,7 @@ fn a_command_saved_before_a_restart_says_the_machine_restarted() {
 }
 
 /// A tab running [`marking`], saved as it ran, its program and its jar gone.
-fn command_tab(dir: &Path) -> SavedTab {
+pub(super) fn command_tab(dir: &Path) -> SavedTab {
     let (mut child, tab) = running_command_tab(dir);
     child.kill().unwrap();
     child.wait().unwrap();
