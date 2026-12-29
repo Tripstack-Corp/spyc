@@ -27,8 +27,10 @@ fn said_in_the_pager(on: &Loop) -> &str {
 
 /// Have the table say that its file is slow to be read.
 fn have_it_said(on: &mut Loop) {
-    let later = std::time::Instant::now() + Duration::from_secs(1);
-    assert!(on.app.settle_folder_notice(later, &mut on.ctx));
+    let now = on.ctx.last_refresh;
+    assert!(!on.app.settle_folder_notice(now, &mut on.ctx));
+    let due = on.ctx.scheduler.next().expect("a wake for the notice");
+    assert!(on.app.settle_folder_notice(due, &mut on.ctx));
     assert!(said_in_the_pager(on).starts_with("reading (Esc gives up)"));
 }
 
@@ -114,37 +116,45 @@ fn a_table_that_turns_leaves_the_split_its_file() {
     });
 }
 
-/// A `b` that didn't open over a restored split whose file never came leaves no
-/// blank column.
+/// A `b` that didn't open gives the column back to the restored split under it:
+/// with its file if that came meanwhile, else closed, not blank.
 #[test]
-fn a_blank_split_ends_with_the_b_opened_over_it() {
-    with_loop(|on| {
-        let slow = ReadWatch::holding(&z(on));
-        split(on);
-        slow.let_go();
-        on.land();
-        drop(slow);
-        let shape = on.app.state.active_project().vsplit.expect("a split");
-        on.app.view.project_mut().right_pager = None;
-        let file = z(on);
-        let slow = ReadWatch::holding(&file);
-        on.app.restore_preview(&file, shape);
-        slow.until_held();
-        let sub = on.sub.clone();
-        let folder = ReadWatch::holding(&sub);
-        open_b(on, &sub);
-        folder.until_held();
-        slow.let_go();
-        crate::patience::until("the split's file", Duration::from_millis(5), || {
-            on.pass();
-            on.app.view.project().beside.is_none()
+fn a_restored_split_under_a_b_given_up_has_its_file_or_closes() {
+    for comes in [true, false] {
+        with_loop(|on| {
+            let slow = ReadWatch::holding(&z(on));
+            split(on);
+            slow.let_go();
+            on.land();
+            drop(slow);
+            let shape = on.app.state.active_project().vsplit.expect("a split");
+            on.app.view.project_mut().right_pager = None;
+            let file = z(on);
+            let slow = ReadWatch::holding(&file);
+            on.app.restore_preview(&file, shape);
+            slow.until_held();
+            let sub = on.sub.clone();
+            let folder = ReadWatch::holding(&sub);
+            open_b(on, &sub);
+            folder.until_held();
+            if comes {
+                slow.let_go();
+            } else {
+                slow.fail();
+            }
+            crate::patience::until("the split's file", Duration::from_millis(5), || {
+                on.pass();
+                on.app.view.project().beside.is_none()
+            });
+            on.press(KeyCode::Esc);
+            folder.let_go();
+            on.land();
+            let project = on.app.view.project();
+            let shown = project.right_pager.as_ref().map(|view| &*view.title);
+            assert_eq!(shown, comes.then_some("z.txt"));
+            assert_eq!(on.app.state.active_project().vsplit.is_some(), comes);
         });
-        on.press(KeyCode::Esc);
-        folder.let_go();
-        on.land();
-        assert!(on.app.view.project().right_pager.is_none(), "premise");
-        assert!(on.app.state.active_project().vsplit.is_none());
-    });
+    }
 }
 
 /// What was typed as an image came was for the image: `q` doesn't quit spyc.

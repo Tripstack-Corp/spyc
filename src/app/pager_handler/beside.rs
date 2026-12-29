@@ -218,14 +218,19 @@ impl App {
     }
 
     fn show_preview(&mut self, mut view: PagerView, opens: Option<VSplit>, restored: bool) {
+        view.mount = Mount::RightPane;
+        view.no_history = true;
+        // It is put back if `b` doesn't open.
+        if let Some(before) = self.view.project_mut().before_b.as_mut() {
+            before.keep_preview(view, opens);
+            return;
+        }
         // Another commander took the column, or the split was closed.
         if self.split_is_taken()
             || (opens.is_none() && self.state.active_project().vsplit.is_none())
         {
             return;
         }
-        view.mount = Mount::RightPane;
-        view.no_history = true;
         let name = view.source_path.as_deref().map(super::file_view::name_of);
         self.view.project_mut().right_pager = Some(view);
         let said = match opens {
