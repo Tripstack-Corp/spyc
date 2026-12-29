@@ -197,10 +197,10 @@ impl App {
         let Some(hist) = self.history_for_prompt() else {
             return;
         };
+        hist.keep(&current_text);
         let line = if older {
             hist.prev(&current_text).map(str::to_owned)
         } else if hist.is_browsing() {
-            hist.keep(&current_text);
             let newer = hist.next().map(str::to_owned);
             Some(newer.unwrap_or_else(|| hist.stashed().to_owned()))
         } else {

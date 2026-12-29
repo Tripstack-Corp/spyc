@@ -77,24 +77,25 @@ impl History {
         let _ = self.save();
     }
 
-    /// Start (or continue) browsing from `current_text`, the line as it stands,
-    /// which is kept ([`Self::keep`]). `None` with nothing older.
+    /// Start (or continue) browsing. `current_text` is the live buffer, stashed on
+    /// the first browse; what the user made of an entry is kept before
+    /// ([`Self::keep`]). `None` with nothing older.
     pub fn prev(&mut self, current_text: &str) -> Option<&str> {
         let idx = self.nav.unwrap_or(self.entries.len()).checked_sub(1)?;
-        self.keep(current_text);
+        if self.nav.is_none() {
+            self.stashed = current_text.to_string();
+        }
         self.nav = Some(idx);
         self.shown(idx)
     }
 
-    /// Keep `current_text`, the line as it stands, for when the user comes back
-    /// to it: what they typed, or what they made of the entry shown.
+    /// Keep `current_text`, what the user made of the entry shown, for when they
+    /// come back to it.
     pub fn keep(&mut self, current_text: &str) {
-        match self.nav {
-            None => self.stashed = current_text.to_string(),
-            Some(i) if self.shown(i) != Some(current_text) => {
-                self.edits.insert(i, current_text.to_string());
-            }
-            Some(_) => {}
+        if let Some(i) = self.nav
+            && self.shown(i) != Some(current_text)
+        {
+            self.edits.insert(i, current_text.to_string());
         }
     }
 
