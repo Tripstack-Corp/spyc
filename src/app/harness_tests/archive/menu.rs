@@ -185,6 +185,32 @@ fn click(app: &mut App, button: MouseButton, at: (u16, u16)) -> Vec<Effect> {
     effects
 }
 
+/// A click on a member copies nothing, as on a file's row, and a drag over
+/// members copies their names.
+#[test]
+fn a_click_on_a_member_copies_nothing_and_a_drag_does() {
+    let _lock = crate::mouse_test_lock();
+    writable(|mut fx| {
+        crate::set_mouse_capture_for_test(true);
+        let src = drawn_at(&mut fx.app, "src/");
+        let readme = drawn_at(&mut fx.app, "README.md");
+        let clicked = click(&mut fx.app, MouseButton::Left, src);
+        let left = MouseButton::Left;
+        let mut dragged = mouse(&mut fx.app, MouseEventKind::Down(left), readme);
+        dragged.extend(mouse(&mut fx.app, MouseEventKind::Drag(left), src));
+        dragged.extend(mouse(&mut fx.app, MouseEventKind::Up(left), src));
+        crate::set_mouse_capture_for_test(false);
+
+        assert!(clicked.is_empty(), "{clicked:?}");
+        let [Effect::CopyToClipboard { text, .. }] = &dragged[..] else {
+            panic!("a drag copies: {dragged:?}");
+        };
+        let mut names: Vec<&str> = text.lines().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["README.md", "src/"]);
+    });
+}
+
 /// Deleting a member leaves the mount with a change it can write: its menu
 /// ends with all three rows, after the entry's own, and `:archive write`
 /// there writes the delete into the archive on disk as typing it does.

@@ -474,7 +474,7 @@ fn the_heading_and_the_rule_are_no_rows() {
 }
 
 /// A click on the mark opens who claimed the row, and that alone; one on the
-/// cells beside it, on a blank cell or on the name does what it did.
+/// cells beside it, on a blank cell or on the name only goes to the row.
 #[test]
 fn a_click_on_the_mark_says_who_claimed_it() {
     pointed(|t| {
@@ -484,17 +484,16 @@ fn a_click_on_the_mark_says_who_claimed_it() {
         made(t, "editing", 2 * HOUR);
         let (x, y) = mark_of(t, "b.rs");
         for dx in 1..5 {
+            t.app.state.cur_mut().cursor.index = 0;
             let effects = click(&mut t.app, (x + dx, y));
-            assert_eq!(copied(&effects), Some("b.rs"), "{dx}");
+            assert_eq!(copied(&effects), None, "{dx}");
+            assert_eq!(t.app.state.cur().cursor.index, 1, "{dx}");
             assert_eq!(popup(t), CLOSED, "{dx}");
             // The next is no double-click.
             t.app.view.last_list_click = None;
         }
-        assert_eq!(
-            copied(&click(&mut t.app, (x, y - 1))),
-            Some("a.rs"),
-            "no mark"
-        );
+        assert_eq!(copied(&click(&mut t.app, (x, y - 1))), None);
+        assert_eq!(t.app.state.cur().cursor.index, 0, "no mark");
         assert_eq!(popup(t), CLOSED);
 
         assert!(copied(&click(&mut t.app, (x, y))).is_none());
@@ -593,7 +592,8 @@ fn a_drag_and_a_double_click_work_from_the_mark() {
         mouse(&mut t.app, MouseEventKind::Drag(left), (x, y + 1));
         mouse(&mut t.app, MouseEventKind::Drag(left), (x, y));
         let effects = mouse(&mut t.app, MouseEventKind::Up(left), (x, y));
-        assert_eq!(copied(&effects), Some("a.rs"), "a drag that came back");
+        assert_eq!(copied(&effects), None, "a drag that came back");
+        assert_eq!(popup(t), CLOSED);
 
         go(t, &t.home(0));
         // A pop-up is centred, so this row is under it.
