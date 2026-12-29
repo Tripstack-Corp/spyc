@@ -506,6 +506,29 @@ fn a_new_files_path_is_the_same_however_it_is_written() {
     });
 }
 
+/// So is one that stopped being a checkout while another project was in view:
+/// it has the mark of the folder around it once the look at it lands, though
+/// the list isn't read again yet.
+#[test]
+fn a_folder_made_no_checkout_while_away_has_its_mark_back() {
+    files(|t| {
+        t.agent(0);
+        let deep = t.home(0).join("src/deep");
+        std::fs::create_dir(&deep).unwrap();
+        run_git(&deep, &["init", "-q"]);
+        claims(t, 0, 0, &["src"]);
+        go(t, &t.home(0).join("src"));
+        let rows = list(t);
+        assert!(!rows[0].starts_with('='), "premise: a checkout: {rows:?}");
+        t.app.switch_project(t.ids[1]);
+        list(t);
+        std::fs::remove_dir_all(deep.join(".git")).unwrap();
+        t.app.switch_project(t.ids[0]);
+        let rows = list(t);
+        assert!(rows[0].starts_with('='), "{rows:?}");
+    });
+}
+
 /// Column b closed and opened again on the same folder is looked at again: a
 /// checkout made in it since has no mark, and a link to a claimed file has one.
 #[test]
