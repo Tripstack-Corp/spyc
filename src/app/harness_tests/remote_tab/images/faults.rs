@@ -7,13 +7,13 @@ use super::*;
 use crate::pane::{AgentActivity, ReportedStatus};
 
 /// An image small enough to go at once.
-fn small() -> Option<crate::clipboard::ClipboardImage> {
-    Some((bytes(9_000), (30, 100)))
+fn small() -> crate::clipboard::ClipboardImage {
+    (bytes(9_000), (30, 100))
 }
 
 /// Send an image till it is there, spyc not having seen that yet.
 fn there_unseen(scene: &Scene, app: &mut App) {
-    with_image(small(), || {
+    with_image(Some(small()), || {
         ctrl_v(app);
         landed(app);
         round(app);
@@ -42,14 +42,14 @@ fn a_path_never_answers_what_the_agent_asks() {
         let mut app = scene.app();
         let got = agent(scene, &mut app, 1);
         there_unseen(scene, &mut app);
-        let now = std::time::Instant::now();
+        let now = app.view.started_at;
         tabs(&mut app).active_info_mut().reported =
             Some(ReportedStatus::new(AgentActivity::Blocked, now, now));
         says(&mut app, "asks something");
         none_stays(scene, &mut app);
 
         app.state.flash = None;
-        with_image(small(), || {
+        with_image(Some(small()), || {
             ctrl_v(&mut app);
             says(&mut app, "asks something");
         });
@@ -57,7 +57,7 @@ fn a_path_never_answers_what_the_agent_asks() {
         assert_eq!(read(&got), "", "the question was answered");
 
         tabs(&mut app).active_info_mut().reported = None;
-        with_image(small(), || {
+        with_image(Some(small()), || {
             ctrl_v(&mut app);
             given(&mut app, &got);
         });
@@ -85,7 +85,7 @@ fn a_path_never_answers_a_question_on_the_screen() {
         let drawn = format!("\\033[?2004hready{}", asks.join("\\r\\n"));
         let got = agent_drawing(scene, &mut app, 1, ("codex", &drawn));
         shows(&mut app, "esc to cancel");
-        with_image(small(), || {
+        with_image(Some(small()), || {
             ctrl_v(&mut app);
             says(&mut app, "asks something");
         });
@@ -104,7 +104,7 @@ fn a_path_is_never_typed_as_keys() {
     scene.run(|scene| {
         let mut app = scene.app();
         let got = agent_drawing(scene, &mut app, 1, ("claude", "ready"));
-        with_image(small(), || {
+        with_image(Some(small()), || {
             ctrl_v(&mut app);
             says(&mut app, "takes no paste");
         });
@@ -139,7 +139,7 @@ fn the_event_log_has_no_path_and_no_host() {
     scene.run(|scene| {
         let mut app = scene.app();
         let got = agent(scene, &mut app, 1);
-        with_image(small(), || {
+        with_image(Some(small()), || {
             ctrl_v(&mut app);
             given(&mut app, &got);
             for (does, told) in [
@@ -147,11 +147,12 @@ fn the_event_log_has_no_path_and_no_host() {
                     "echo \"head: /srv/me/i.png: No space left on device\" >&2; exit 1",
                     "No space left on device",
                 ),
+                // Between the two, as the log has a line said twice running once.
+                ("exec yes /etc/passwd >&2", "no answer spyc can use"),
                 (
                     "printf '/etc/passwd \\033]0;owned\\007\\033[2J' >&2; exit 1",
                     "/etc/passwd",
                 ),
-                ("exec yes /etc/passwd >&2", "no answer spyc can use"),
             ] {
                 let head = put_far(scene, "head", does);
                 ctrl_v(&mut app);
@@ -215,7 +216,7 @@ fn the_oldest_images_make_room() {
         let mut app = scene.app();
         let got = agent(scene, &mut app, 1);
         let mut paths: Vec<PathBuf> = Vec::new();
-        with_image(small(), || {
+        with_image(Some(small()), || {
             for nth in 1..=22 {
                 ctrl_v(&mut app);
                 eventually("the agent to have the next path", || {
@@ -314,7 +315,7 @@ fn keys_typed_meanwhile_come_first_and_whole() {
     scene.run(|scene| {
         let mut app = scene.app();
         let got = agent(scene, &mut app, 1);
-        with_image(small(), || {
+        with_image(Some(small()), || {
             ctrl_v(&mut app);
             press(&mut app, KeyCode::Char('a'), KeyModifiers::NONE);
             landed(&mut app);
