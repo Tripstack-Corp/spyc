@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use rustix::fs::OFlags;
 use sha2::{Digest as _, Sha256};
 
-use super::lines::{self, Without};
+use super::lines::{self, Stands, Without};
 use super::{CAP, KEPT_FOR, ROOM};
 use crate::agent::board_posts::{Post, Said};
 use crate::state::private;
@@ -149,11 +149,15 @@ impl File {
         if let Some(to) = post.answers {
             // The lock is held, so it can't be taken off before the answer is in.
             match self.text() {
-                Ok((_, rest)) if lines::has(&rest, to) => {}
+                Ok((_, rest)) => match lines::stands(&rest, to) {
+                    Stands::Open => {}
+                    Stands::Stopped => return (others, Err(super::stopped(to))),
+                    Stands::Gone => return (others, Err(super::not_there(to))),
+                },
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {
                     return (others, Err(cant("read", &e)));
                 }
-                _ => return (others, Err(super::not_there(to))),
+                Err(_) => return (others, Err(super::not_there(to))),
             }
         }
         post.number = self.next;
@@ -234,6 +238,28 @@ impl File {
                 (self.read().unwrap_or(Read::Same), Ok(gone))
             }
         }
+    }
+
+    /// Write that the thread of `root` may take more answers, if it has stopped.
+    /// Returns what others wrote before it.
+    pub(super) fn go_on(&mut self, root: u64, at: i64) -> (Read, Result<(), String>) {
+        let held = match lock(&self.dir) {
+            Ok(held) => held,
+            Err(e) => return (Read::Same, Err(not_locked(&e))),
+        };
+        let others = match self.read() {
+            Ok(others) => others,
+            Err(why) => return (Read::Same, Err(why)),
+        };
+        let done = match self.text() {
+            Ok((_, rest)) if lines::stands(&rest, root) == Stands::Stopped => {
+                self.append(&lines::of_go_on(root, at), held.is_some())
+            }
+            // Another spyc's user was first, or took it off.
+            Ok(_) => Err("it has changed: look again".to_owned()),
+            Err(e) => Err(cant("read", &e)),
+        };
+        (others, done)
     }
 
     /// Remove what a rewrite of this board that was cut off left: it holds posts

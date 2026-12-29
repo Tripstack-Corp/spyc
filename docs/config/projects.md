@@ -123,6 +123,10 @@ which project the file is for:
 If a second file is for this project and has no such mistake, spyc uses that one.
 The repo still can't turn off the question until you mend the broken file.
 
+As long as a broken file of yours is or may be for this project, no agent can
+[read the project's board](../features/projects.md#agents-read-each-others-posts), as the
+file may be where you turned that off.
+
 When a file of yours breaks while spyc is running, spyc asks before a delete again if:
 
 - the repo's file had turned the question off; or

@@ -63,7 +63,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "Space b",
-                "list every agent, what it needs and what it says, to go to one, and the threads on the project's board, to read one or take it off (x)",
+                "list every agent, what it needs and what it says, to go to one, and the threads on the project's board, to read one, take it off (x) or let more answers come (+)",
             ),
             (
                 "Space h",

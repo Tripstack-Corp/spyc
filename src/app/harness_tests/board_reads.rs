@@ -5,6 +5,7 @@
 //! An agent here is a stand-in: one connection to spyc's own server, kept from
 //! call to call as a real one's is.
 
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -295,6 +296,39 @@ fn a_repos_file_can_only_turn_reading_off() {
         assert!(reader.read(t, json!({})).is_err(), "a file that isn't TOML");
         let told = posts(t, 0, two, json!({"text": "again"}));
         assert!(told.contains("other agents can't"), "{told}");
+    });
+}
+
+/// The user's own file for the project is the last word, and one that is broken
+/// at a launch leaves reading off.
+#[test]
+fn the_users_file_for_the_project_has_the_last_word() {
+    use super::project_config::{project_file, with_config};
+    let reads = |x: &Path| crate::app::bootstrap::launch_config(x).0.board.agents_read;
+    super::projects_open::with_three(|t| {
+        with_config(t, |t, config| {
+            let x = t.x_home.clone();
+            assert!(reads(&x), "with no file");
+            std::fs::write(x.join(".spycrc.toml"), "[board]\nagents_read = false\n").unwrap();
+            assert!(!reads(&x), "the repo's");
+            project_file(config, "work", &x, "[board]\nagents_read = true\n");
+            assert!(reads(&x), "the user's own over the repo's");
+            std::fs::write(x.join(".spycrc.toml"), "[board]\nagents_read = true\n").unwrap();
+            project_file(config, "work", &x, "[board]\nagents_read = false\n");
+            assert!(!reads(&x), "the user's own");
+            for broken in [
+                "[board]\nagents_read = False\n",
+                "[board]\nagents_read = 0\n",
+            ] {
+                project_file(config, "work", &x, broken);
+                assert!(!reads(&x), "{broken:?}");
+            }
+            // One that may be this project's.
+            std::fs::remove_file(config.join("projects/work.toml")).unwrap();
+            assert!(reads(&x), "premise");
+            std::fs::write(config.join("projects/other.toml"), "[board\n").unwrap();
+            assert!(!reads(&x), "one that can't be told");
+        });
     });
 }
 
@@ -753,6 +787,38 @@ fn the_next_spyc_gives_an_agent_the_board_again() {
     });
 }
 
+/// A read is answered at once: with nothing there, and on the way out of spyc.
+/// Why the board can't be read is said, and isn't "nothing".
+#[test]
+fn a_read_never_waits_for_a_post() {
+    use crate::agent::board_reads::Asked;
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    with_projects(THREE, 0, |t| {
+        let (one, two) = (t.agent(0), t.agent(0));
+        posts(t, 0, two, json!({"text": "hello"}));
+        let own = pane_id(t, 0, one);
+        let (reply, answer) = std::sync::mpsc::channel();
+        t.app.route_mcp_request(McpRequest {
+            command: McpCommand::ReadBoard {
+                pane_id: own.clone(),
+                asked: Asked::default(),
+            },
+            reply,
+            project: None,
+            pane_id: Some(own),
+            conn: Some(1),
+        });
+        t.app.flush_boards();
+        assert!(
+            matches!(answer.try_recv(), Ok(McpResponse::Ok { message }) if message.contains("hello"))
+        );
+        let path = files().remove(0);
+        std::fs::write(path, "{\"board\":2}\n").unwrap();
+        let why = Agent::new(t, 0, one).read(t, json!({})).unwrap_err();
+        assert!(why.contains("later spyc"), "{why}");
+    });
+}
+
 /// No post reaches an agent that didn't ask: nothing is typed in its tab, and
 /// no read gives it a turn. What a post is answered says who can read it, that
 /// it is no permission, and which answers its writer hasn't read.
@@ -804,6 +870,40 @@ fn a_tab_posts_thirty_times_an_hour() {
     assert_eq!(posts.may_post("a", at(1_800)), Err(1_800));
     assert_eq!(posts.may_post("b", at(1_800)), Ok(()));
     assert_eq!(posts.may_post("a", at(3_600)), Ok(()));
+}
+
+/// A read whose call gave up while spyc was away gave nothing: the next one gives
+/// all of it.
+#[test]
+fn what_no_call_took_is_still_new() {
+    use crate::agent::board_reads::Asked;
+    use crate::mcp_cmd::McpCommand;
+    with_projects(THREE, 0, |t| {
+        let (one, two) = (t.agent(0), t.agent(0));
+        posts(t, 0, two, json!({"text": "hello"}));
+        let own = pane_id(t, 0, one);
+        let read = |t: &mut Many| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            let asked = Asked::default();
+            t.app.route_mcp_request(McpRequest {
+                command: McpCommand::ReadBoard {
+                    pane_id: own.clone(),
+                    asked,
+                },
+                reply,
+                project: None,
+                pane_id: Some(own.clone()),
+                conn: Some(1),
+            });
+            answer
+        };
+        drop(read(t));
+        t.app.flush_boards();
+        let answer = read(t);
+        t.app.flush_boards();
+        let given = format!("{:?}", answer.try_recv());
+        assert!(given.contains("hello"), "{given}");
+    });
 }
 
 /// A text that comes with its title is new to one that had the title alone, so it

@@ -309,11 +309,12 @@ impl App {
             // `wait_for_scope_clear` is intercepted + parked in
             // `drain_mcp_pending` (it can't reply inline), so it never reaches
             // here — answer defensively rather than panic if that ever changes.
-            // `get_pane_info` and `post_to_board` are answered by
+            // `get_pane_info` and the board's two are answered by
             // `route_mcp_request`.
             McpCommand::WaitForScopeClear { .. }
             | McpCommand::GetPaneInfo { .. }
-            | McpCommand::PostToBoard { .. } => McpResponse::Error {
+            | McpCommand::PostToBoard { .. }
+            | McpCommand::ReadBoard { .. } => McpResponse::Error {
                 message: "this call is answered before execute_mcp_command".into(),
             },
             c @ (McpCommand::Bind { .. } | McpCommand::CallerContext { .. }) => {

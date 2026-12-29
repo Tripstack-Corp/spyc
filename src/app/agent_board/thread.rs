@@ -1,6 +1,7 @@
 //! The threads of the project's board (#817): the rows under the agents, the
 //! page a thread opens on, over the board, the one a body opens on, over that,
-//! and `x`, which takes a thread off after a question.
+//! `x`, which takes a thread off after a question, and `+`, which lets one go on
+//! that stopped at its bound of answers.
 //!
 //! What an agent wrote is drawn as text and nothing more. A body's page is
 //! plain lines with no file behind them: not read as Markdown, so it has no
@@ -73,6 +74,7 @@ impl App {
             root,
             number: root,
             answers: 0,
+            stopped: false,
             made_for: (0, 0),
             of: Vec::new(),
         });
@@ -109,6 +111,7 @@ impl App {
         let laid_out = thread.map(|thread| {
             shown.number = thread.posts[0].number;
             shown.answers = thread.posts.len() - 1;
+            shown.stopped = thread.stopped;
             page(&thread, made_for.1, when)
         });
         let Some(view) = self.view.project_mut().pager.as_mut() else {
@@ -120,9 +123,12 @@ impl App {
             view.board_thread = Some(shown);
             return true;
         };
-        let title = format!(
-            "#{number} on the board of {label} \u{2014} Enter opens a body, x takes it off, q back"
-        );
+        let keys = if shown.stopped {
+            "+ lets it go on, Enter opens a body, x takes it off, q back"
+        } else {
+            "Enter opens a body, x takes it off, q back"
+        };
+        let title = format!("#{number} on the board of {label} \u{2014} {keys}");
         if view.lines == lines && view.title == title {
             view.board_thread = Some(shown);
             return false;
@@ -150,8 +156,8 @@ impl App {
     }
 
     /// The keys of a thread's page: `j`/`k` and the keys that page move the
-    /// highlight, Enter opens the whole body of the post it is on and `x` takes
-    /// the thread off. `v` does nothing on it or on a body's page. Others fall
+    /// highlight, Enter opens the whole body of the post it is on, `x` takes the
+    /// thread off and `+` lets it go on. `v` does nothing on it or on a body's page. Others fall
     /// through to the pager's, and all but `v` while it selects.
     pub(in crate::app) fn handle_pager_thread(
         &mut self,
@@ -202,11 +208,15 @@ impl App {
                 self.open_body();
                 0
             }
-            KeyCode::Char('x') => {
+            KeyCode::Char(c @ ('x' | '+')) => {
                 let view = self.view.project().pager.as_ref()?;
                 let shown = view.board_thread.as_ref()?;
                 let (whose, root) = (shown.whose.clone(), shown.root);
-                self.ask_to_take_off(whose, root);
+                if c == 'x' {
+                    self.ask_to_take_off(whose, root);
+                } else {
+                    self.let_go_on(whose, root);
+                }
                 0
             }
             _ => return None,
@@ -316,6 +326,21 @@ impl App {
             self.view.needs_full_repaint = true;
         }
         Vec::new()
+    }
+
+    /// `+`: let the thread of `root` on `whose` board take more answers, if it has
+    /// stopped. Only this key does.
+    pub(super) fn let_go_on(&mut self, whose: Whose, root: u64) {
+        let thread = self.state.board_posts.thread(&whose, root);
+        let why = match thread.map(|thread| (thread.stopped, thread.posts[0].number)) {
+            None => GONE.to_owned(),
+            Some((false, number)) => format!("#{number} hasn't stopped: it takes answers"),
+            Some((true, _)) => match self.write_on_board(Write::GoOn(whose, root)) {
+                Ok(()) => return,
+                Err(why) => why,
+            },
+        };
+        self.set_active_pager_flash(why);
     }
 
     /// Say `what` of a board in the title of the one in view, or on the status

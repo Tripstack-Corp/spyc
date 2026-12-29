@@ -28,7 +28,8 @@
 //! `\n`, `\r` and `\t`, which don't. A `\u{` in a sentence or in
 //! `get_pane_info`'s view stays as it is, as what they quote may be escaped
 //! already. A search hit's [`LINE`] is a file's, no name: its tabs and its own
-//! `\u{` stay as the file has them (#2003).
+//! `\u{` stay as the file has them (#2003), and so do those of what an agent
+//! posted on a board, whose whole text keeps its line breaks too (#817).
 //!
 //! The paths and headers spyc writes around a file's bytes are cleaned:
 //! `git_diff`'s `diff --git`, `---`/`+++`, rename, copy, binary and
@@ -44,8 +45,12 @@
 use serde_json::Value;
 use spyc_jar::clean::seen_joined;
 
-/// The field a content search hit has its line in (`grep_matches_to_json`).
+/// The field a content search hit has its line in (`grep_matches_to_json`), and
+/// a post on a board its title.
 const LINE: &str = "text";
+/// The field a post on a board has its whole text in (`board_reads`): cleaned as
+/// it was posted, but for its lines and its tabs.
+const BODY: &str = "body";
 
 /// `answer` as it may leave: every string in it cleaned, keys included,
 /// when it is a JSON object or array, else the whole text: a sentence, whose
@@ -75,6 +80,12 @@ pub(super) fn cleaned_text(text: &str) -> String {
 fn cleaned_line(line: &str) -> String {
     let parts: Vec<String> = line.split('\t').map(seen_joined).collect();
     parts.join("\t")
+}
+
+/// A post's whole text as an answer carries it: [`cleaned_line`] of each line.
+fn cleaned_body(body: &str) -> String {
+    let lines: Vec<String> = body.split('\n').map(cleaned_line).collect();
+    lines.join("\n")
 }
 
 /// The one call to the cleaner.
@@ -186,6 +197,7 @@ fn clean_strings(data: &mut Value) {
                 .map(|(key, mut value)| {
                     match &mut value {
                         Value::String(line) if key == LINE => *line = cleaned_line(line),
+                        Value::String(body) if key == BODY => *body = cleaned_body(body),
                         value => clean_strings(value),
                     }
                     (clean(&key), value)

@@ -67,8 +67,16 @@ fn report_status_command(
     })
 }
 
-/// The tools whose command acts for the caller's own tab, each from its
-/// arguments. `None` for any other tool.
+/// The tools whose command acts for the caller's own tab.
+pub(super) const OWN_TAB: [&str; 5] = [
+    "report_status",
+    "register_scope",
+    "wait_for_scope_clear",
+    "post_to_board",
+    "read_board",
+];
+
+/// The command of a tool of [`OWN_TAB`] from its arguments. `None` for any other.
 pub(super) fn own_tab_command(
     tool: &str,
     args: &Value,
@@ -80,6 +88,7 @@ pub(super) fn own_tab_command(
         "register_scope" => register_scope_command(args, caller, tx),
         "wait_for_scope_clear" => wait_for_scope_clear_command(args, caller, tx),
         "post_to_board" => post_to_board_command(args, caller),
+        "read_board" => read_board_command(args, caller),
         _ => return None,
     })
 }
@@ -137,6 +146,32 @@ fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, St
         body,
         answers,
     })
+}
+
+/// `read_board`'s arguments: a post's number, or the one after which to read.
+/// Who reads is the connection's own tab, as for a post, and no argument names a
+/// project.
+fn read_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, String> {
+    let number = |name: &str| match &args[name] {
+        Value::Null => Ok(None),
+        given => given
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("read_board: `{name}` must be a post's number, as 38 for #38")),
+    };
+    let asked = crate::agent::board_reads::Asked {
+        id: number("id")?,
+        since: number("since")?,
+    };
+    if asked.id.is_some() && asked.since.is_some() {
+        return Err("read_board: give `id` or `since`, not both".to_owned());
+    }
+    let pane_id = caller.own_tab().map(String::from);
+    let pane_id = pane_id.ok_or(
+        "read_board: this connection has no tab in spyc, so there is no project whose board it \
+         could be",
+    )?;
+    Ok(McpCommand::ReadBoard { pane_id, asked })
 }
 
 /// `register_scope`'s arguments; its claim is the target tab's.

@@ -623,6 +623,74 @@ fn a_full_board_loses_the_threads_silent_the_longest() {
     assert_eq!(ino(), was, "rewritten for each post");
 }
 
+/// On a full board a tab that began more than 1 MB of threads loses its own
+/// first, though others are silent for longer, and goes by the name `^a R` gave it.
+/// The threads of the rest stay.
+#[test]
+fn a_tab_that_floods_a_board_loses_its_own() {
+    let place = Place::new();
+    let of = |n: u64, tab: &str, kib: usize| {
+        let mut line = line(n, NOW - 100 + n as i64);
+        line["tab"] = json!(tab);
+        line["body"] = json!("x".repeat(kib << 10));
+        line
+    };
+    let mut lines: Vec<Value> = (1..=3).map(|n| of(n, "quiet", 300)).collect();
+    lines.extend((4..=7).map(|n| of(n, "flood", 400)));
+    lines.push(json!({"was": "flood", "tab": "again", "at": NOW}));
+    lines.extend((8..=11).map(|n| of(n, "again", 400)));
+    place.holds(1, &lines);
+    assert!(fs::metadata(place.path()).unwrap().len() > CAP, "premise");
+    assert_eq!(post(&mut place.board(), "one more"), Ok(12));
+    let left = found(&place, NOW);
+    assert_eq!(left[..3], [1, 2, 3], "{left:?}");
+    assert!(!left.contains(&4) && left.ends_with(&[11, 12]), "{left:?}");
+}
+
+/// Two spycs answer in one thread: the seventh answer isn't written, whichever
+/// asks, until a line says that the user lets it go on. Then six more are. Both
+/// spycs show the same, and another thread is as it was.
+#[test]
+fn a_thread_stops_at_six_answers_in_the_file() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    post(&mut here, "one").unwrap();
+    post(&mut here, "another").unwrap();
+    let stopped = |root| {
+        let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+            panic!("a board to read");
+        };
+        let (mut posts, whose) = (Posts::default(), Whose::Home(place.dir.clone()));
+        posts.replace(&whose, said);
+        posts.thread(&whose, root).unwrap().stopped
+    };
+    let why = here.go_on(1, NOW).1.unwrap_err();
+    assert!(why.contains("has changed"), "it hasn't stopped: {why}");
+    for round in 0..2_u64 {
+        for n in 0..6_u64 {
+            assert!(!stopped(1), "{round} {n}");
+            let board = if n.is_multiple_of(2) {
+                &mut here
+            } else {
+                &mut there
+            };
+            // An answer to an answer counts too.
+            let to = if n == 0 { 1 } else { 2 + round * 6 + n };
+            assert_eq!(answer(board, "no", to), Ok(3 + round * 6 + n));
+        }
+        assert!(stopped(1) && !stopped(2));
+        let was = place.text();
+        for board in [&mut here, &mut there] {
+            let why = answer(board, "no", 3).unwrap_err();
+            assert!(why.contains("6 answers"), "{why}");
+        }
+        assert_eq!(place.text(), was);
+        there.go_on(3, NOW).1.unwrap();
+        assert!(!stopped(1));
+    }
+    assert_eq!(answer(&mut here, "yes", 2), Ok(15));
+}
+
 /// A clock that was set back a year for one post: the post stays as long as
 /// those before it, once the clock is right again too.
 #[test]
