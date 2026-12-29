@@ -4,6 +4,7 @@
 
 use super::super::closes::Waiting;
 use super::super::detach_window::{Stopped, listed};
+use super::super::saved_since::tabs_saved_by;
 use super::super::two_restores::session_file;
 use super::began_nothing::none_starts_beside;
 use super::chk_not_begun::{end_all, gated, marks, owns, r_with, refused, shown, waiting_with};
@@ -372,9 +373,15 @@ fn a_tab_started_by_hand_after_a_part_restore_isnt_started_by_a_later_restore() 
     left_ended(&world, 1, &k);
     start_ended(&k);
     started(&world, 2, &k);
-    marked_as_running(&world, world.starts()[1].0, &k);
     std::thread::sleep(Duration::from_secs(4));
     shown(&world, &name, "restored but for the project away");
+    // That save took the start's mark: it names the program itself.
+    let second = world.starts()[1].0;
+    let mine = tabs_saved_by(&world, &k);
+    assert!(
+        mine.len() == 1 && mine[0]["jar_program"]["pid"] == second,
+        "premise: its session names what runs: {mine:?}"
+    );
     let id = saved["projects"][0]["tabs"][0]["pane_id"].as_str().unwrap();
     let left = std::fs::read_to_string(&file).unwrap();
     assert!(!id.is_empty() && !left.contains(id), "still there: {left}");
