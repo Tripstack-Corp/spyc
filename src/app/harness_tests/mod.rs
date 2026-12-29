@@ -681,6 +681,8 @@ mod projects_reopen;
 mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
+#[cfg(target_os = "macos")]
+mod purge_flushed;
 #[cfg(target_os = "linux")]
 mod purge_trash;
 mod quick_select;
