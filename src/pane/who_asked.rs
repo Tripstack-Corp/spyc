@@ -76,8 +76,9 @@ pub(super) struct WhoAsked {
     a_shell: bool,
     /// And one that asks at each prompt.
     asks_always: bool,
-    /// How often that had asked as a line typed ahead of it was last sent.
-    typed_at: Option<u32>,
+    /// How often that will have asked at the prompt after the lines typed ahead
+    /// of it, once one was sent.
+    asks_after: Option<u32>,
 }
 
 impl WhoAsked {
@@ -205,20 +206,30 @@ impl WhoAsked {
         }
     }
 
-    /// A line typed as the tab started was sent just now, at a prompt of the
-    /// tab's own shell.
-    pub(super) fn sent_a_line_ahead(&mut self) {
-        if self.a_shell && self.pile.len() == 1 && self.pile[0].asks > 0 {
-            self.typed_at = Some(self.pile[0].asks);
+    /// The lines typed at the tab's own shell with its marks off.
+    pub(super) fn own_lines(&self) -> u32 {
+        self.pile.first().map_or(0, |own| own.lines)
+    }
+
+    /// `lines` line ends typed as the tab started were sent just now to its own
+    /// shell, which has asked: it asks once more for each. Before them it had
+    /// `earlier` ([`Self::own_lines`]) to read. One that a job read instead has
+    /// no asking of its own, and what waits then waits for the user.
+    pub(super) fn sent_lines_ahead(&mut self, lines: u32, earlier: u32) {
+        let own = self.pile.first().filter(|own| self.a_shell && own.asks > 0);
+        if let Some(own) = own.filter(|_| lines > 0) {
+            let at_least = own.asks.max(earlier.saturating_add(1));
+            let before = self.asks_after.unwrap_or(0).max(at_least);
+            self.asks_after = Some(before.saturating_add(lines));
         }
     }
 
-    /// Whether the tab's own shell is still to read or run that line: lines that
-    /// wait are for the prompt after it.
+    /// Whether the tab's own shell is still to read or run one of those lines:
+    /// lines that wait are for the prompt after the last.
     pub(super) fn runs_a_line(&self) -> bool {
         let own = self.pile.first();
-        self.typed_at
-            .is_some_and(|asks| own.is_some_and(|own| own.asks <= asks))
+        self.asks_after
+            .is_some_and(|asks| own.is_some_and(|own| own.asks < asks))
     }
 
     /// Whether the tab's own shell has yet to be at a prompt, so far as is known:

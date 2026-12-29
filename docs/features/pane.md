@@ -162,8 +162,8 @@ as `cat`, gets it at once, and spyc says that the terminal may have cut it.
 **When the lines go in by themselves:** once the shell asks for paste marks, and they go
 in marked.
 
-- If you had typed a command ahead, that is at the prompt after it. If something else
-  read what you typed, such as a question in a startup file, the lines wait for `^a >`.
+- If you had typed commands ahead, that is at the prompt after the last of them. If
+  something else read what you typed, such as a question in a startup file, the lines wait for `^a >`.
 - What you run from such a shell may ask for marks: vim, the editor of `git commit`, a
   zsh. That says nothing of the shell, so lines you paste once you are back wait again.
   They also do when that program left its marks on, as a lost `ssh`, an editor that was

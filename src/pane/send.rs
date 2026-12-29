@@ -519,6 +519,7 @@ impl Pane {
             let Some(next) = self.held_input.held.pop_front() else {
                 return;
             };
+            let earlier = self.pastes.own_lines();
             match self.send_held(&next) {
                 Err(e) if queue_full(&e) => {
                     self.stuck.get_or_insert_with(Instant::now);
@@ -528,8 +529,8 @@ impl Pane {
                 Err(e) => self.say_not_sent(&e),
                 Ok(()) => {
                     self.stuck = None;
-                    if self.early.is_some() && ends_a_line(&next) {
-                        self.pastes.sent_a_line_ahead();
+                    if self.early.is_some() {
+                        self.pastes.sent_lines_ahead(line_ends(&next), earlier);
                     }
                 }
             }
@@ -573,12 +574,18 @@ fn interrupts(key: crossterm::event::KeyEvent) -> bool {
     key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL
 }
 
-/// Whether `held` has a shell run what stands on its line.
-fn ends_a_line(held: &Held) -> bool {
+/// How often `held` has a shell run what stands on its line.
+fn line_ends(held: &Held) -> u32 {
+    use crossterm::event::{KeyCode, KeyEventKind};
     match held {
-        Held::Key(key) => key.code == crossterm::event::KeyCode::Enter,
-        Held::Bytes(bytes) | Held::Pipe(bytes) => bytes.iter().any(|b| matches!(b, b'\r' | b'\n')),
-        Held::Paste(..) | Held::Lines(..) => false,
+        Held::Key(key) => {
+            u32::from(key.code == KeyCode::Enter && key.kind != KeyEventKind::Release)
+        }
+        Held::Bytes(bytes) | Held::Pipe(bytes) => {
+            let ends = bytes.iter().filter(|b| matches!(b, b'\r' | b'\n'));
+            u32::try_from(ends.count()).unwrap_or(u32::MAX)
+        }
+        Held::Paste(..) | Held::Lines(..) => 0,
     }
 }
 
