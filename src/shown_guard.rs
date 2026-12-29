@@ -54,7 +54,9 @@ const SINKS: &[&str] = &[
     "write!(",
     "writeln!(",
     "println!(",
-    "eprintln!(",
+    "format_args!(",
+    "stderr_capture::say(",
+    "stderr_capture::say_text(",
     // Split, so the flash guard in `app::mod_tests` doesn't read these as calls.
     concat!(".flash", "_info("),
     concat!(".flash", "_error("),
