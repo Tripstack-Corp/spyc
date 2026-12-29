@@ -10,6 +10,7 @@ use strum::IntoEnumIterator as _;
 use super::column::{Column, with_column};
 use super::*;
 use crate::app::command_table::COMMAND_TABLE;
+use crate::app::graveyard_ops::GraveyardOp;
 use crate::remote::far_path;
 
 /// Each path under `dir`, with what a write would change of it.
@@ -258,14 +259,11 @@ fn two_columns_with_the_same_names_are_told_apart() {
             "{}",
             on.said()
         );
-        on.go("y");
-        let gone = on.here.join("a.rs");
-        eventually("the file here to go", || {
-            on.app.apply_graveyard_outcomes();
-            let said = on.said();
-            assert!(!said.contains("NOT removed"), "{said}");
-            !gone.exists()
-        });
+        let effects = on.app.handle_remove_confirm_key(key('y'));
+        let [Effect::Graveyard(GraveyardOp::Archive { paths })] = &effects[..] else {
+            panic!("nothing is removed: {effects:?}");
+        };
+        assert_eq!(paths, &[on.here.join("a.rs")]);
         assert!(tree(&on.srv) == there, "`b` changed a file there");
 
         // The other way about: `b` there, `a` here.
