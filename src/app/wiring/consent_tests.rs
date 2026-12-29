@@ -170,6 +170,17 @@ fn a_press_that_may_be_the_held_answer_is_no_key_of_the_lists() {
     });
 }
 
+/// Nor does it answer the agent's own question, where spyc knows of one.
+#[test]
+fn a_press_that_may_be_the_held_answer_answers_no_agent() {
+    asked(|app| {
+        assert!(typed(app, 'y').is_empty());
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_info_mut().activity = crate::pane::AgentActivity::Blocked;
+        assert!(held(app, 'y', KeyEventKind::Press).is_empty());
+    });
+}
+
 /// Nor does a key held at the agent since before the question answer it: its
 /// repeats stay the agent's, and the question stays up.
 #[test]

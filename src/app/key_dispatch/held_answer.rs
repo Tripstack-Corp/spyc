@@ -94,8 +94,8 @@ impl App {
         match route::route_input(self.route_snapshot(), route::InputKind::Key(key)) {
             route::InputSink::BottomPane => {
                 let tabs = self.runtime.project().pane_tabs.as_ref();
-                let says = tabs.and_then(|tabs| tabs.active_info().said_activity());
-                says != Some(crate::pane::AgentActivity::Blocked)
+                let is = tabs.map(|tabs| tabs.active_info().activity);
+                is != Some(crate::pane::AgentActivity::Blocked)
             }
             route::InputSink::Prompt => matches!(
                 &self.state.mode,
