@@ -829,6 +829,8 @@ fn no_click_on_a_body_acts_on_what_it_says() {
                 for (x, y) in (1..23).flat_map(|y| (0..60).step_by(3).map(move |x| (x, y))) {
                     t.app.state.mode = Mode::Normal;
                     t.app.view.project_mut().pager = None;
+                    // A click beside a page closes it, and the next is on the tab.
+                    t.app.state.active_project_mut().focus = state::Focus::FileList;
                     open_thread(t, 1);
                     if on_body {
                         press(t, KeyCode::Enter);
@@ -897,7 +899,8 @@ fn what_is_said_of_a_thread_has_the_number_it_was_shown_with() {
             json!({"post": 2, "at": 1, "kind": "note", "title": "n", "tab": "", "agent": "user", "place": ""}),
             json!({"post": 3, "at": 1, "kind": "result", "title": "yes", "tab": "", "agent": "x", "place": "", "answers": 2}),
         ] {
-            text += &format!("{line}\n");
+            text += &line.to_string();
+            text.push('\n');
         }
         std::fs::write(&files()[0], text).unwrap();
         t.app.look_at_boards();
@@ -943,5 +946,52 @@ fn a_board_with_threads_wakes_only_for_an_age() {
             assert_eq!(ctx.scheduler.next(), None, "{page}");
             assert!(!settle(t, 1, ctx), "{page}: a frame for nothing");
         }
+    });
+}
+
+/// What the loop does before a wait, until `said` is on the screen. Returns
+/// whether that pass asked for a frame.
+fn drawn_once(t: &mut Many, what: &str, said: impl Fn(&Many) -> bool) -> bool {
+    let now = t.at(1);
+    let ctx = &mut RunCtx::for_test();
+    let mut draws = false;
+    crate::patience::until(what, Duration::from_millis(5), || {
+        draws = t.app.settle_agent_activity(now, ctx).0;
+        draws |= t.app.settle_agent_board(now, ctx);
+        said(t)
+    });
+    draws
+}
+
+/// Why a thread stays, and that a board was cleared, come after the frame that
+/// the key drew: each asks for one of its own, or nobody would see it.
+#[test]
+fn what_a_board_says_is_drawn() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        posts(t, 0, tab, json!({"text": "one"}));
+        board(t);
+        highlight(t, " #1 ");
+        press(t, KeyCode::Char('x'));
+        posts(t, 0, tab, json!({"text": "late", "answers": 1}));
+        for _ in 0..5 {
+            settle(t, 1, &mut RunCtx::for_test());
+        }
+        press(t, KeyCode::Char('y'));
+        let flash = |t: &Many| t.app.view.project().pager.as_ref()?.flash.clone();
+        let drawn = drawn_once(t, "why it stays", |t| flash(t).is_some());
+        assert!(flash(t).unwrap().contains("#2 came in it since"));
+        assert!(drawn, "no frame shows why the thread stays");
+        press(t, KeyCode::Char('q'));
+        for _ in 0..5 {
+            settle(t, 1, &mut RunCtx::for_test());
+        }
+        t.app.dispatch_command("board clear");
+        press(t, KeyCode::Char('y'));
+        let drawn = drawn_once(t, "the board cleared", |t| t.app.state.flash.is_some());
+        assert!(drawn, "no frame shows that the board was cleared");
+        let now = t.at(1);
+        let again = t.app.settle_agent_activity(now, &mut RunCtx::for_test()).0;
+        assert!(!again, "one frame and no more");
     });
 }

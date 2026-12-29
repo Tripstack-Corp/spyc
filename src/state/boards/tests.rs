@@ -1118,6 +1118,22 @@ fn titled(place: &Place) -> Vec<(u64, Vec<(u64, String)>)> {
     posts.threads(&whose).iter().map(titled).collect()
 }
 
+/// Where a later spyc's note and a post have one number, an answer to it is in
+/// the thread of the one that is first in the file, on the screen too.
+#[test]
+fn an_answer_to_a_number_given_twice_is_in_one_thread() {
+    let place = Place::new();
+    let mut note = line(5, NOW);
+    note["kind"] = json!("note");
+    note["answers"] = json!(3);
+    let mut answer = line(6, NOW);
+    answer["answers"] = json!(5);
+    place.holds(1, &[line(3, NOW), note, line(5, NOW), answer]);
+    assert_eq!(threads(&place), [(3, vec![3, 6]), (5, vec![5])]);
+    assert_eq!(place.board().take_off(5, 5, NOW).1, Ok(1));
+    assert_eq!(threads(&place), [(3, vec![3, 6])]);
+}
+
 /// Whatever is in the file, `x` takes off the thread that was shown, all of it
 /// and nothing else: numbers given twice, a later spyc's notes, answers to posts
 /// that have gone, to themselves and to later ones.
@@ -1130,15 +1146,15 @@ fn any_thread_shown_is_the_thread_taken_off() {
     };
     let place = Place::new();
     for round in 0..400 {
-        let lines: Vec<Value> = (0..2 + roll(7))
+        let lines: Vec<Value> = (0..4 + roll(6))
             .map(|n| {
-                let number = 1 + roll(6);
+                let number = 1 + roll(5);
                 if roll(8) == 0 {
                     return json!({"go_on": number, "at": NOW});
                 }
                 let mut line = line(number, NOW);
                 line["title"] = json!(format!("line {n}"));
-                if roll(4) == 0 {
+                if roll(2) == 0 {
                     line["kind"] = json!("note");
                 }
                 if roll(3) > 0 {
