@@ -1,6 +1,7 @@
 //! What is typed far ahead of a slow jar, or pasted by a terminal that marks
 //! no paste, goes in whole; past the most that waits it stops at one place
-//! (#2645). The jar's slowness is a `SIGSTOP`, never timing.
+//! (#2645). The jar's slowness is a `SIGSTOP`, never timing. And a paste at a
+//! question that one key answers (#2796).
 
 use super::jar_paste::{deliver, paste};
 use super::jar_start::{
@@ -45,6 +46,15 @@ fn types(app: &mut App, text: &str) {
         };
         key(app, code, KeyModifiers::NONE);
     }
+}
+
+/// What a frame shows, row by row.
+fn drawn(app: &App) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let buf = terminal.backend().buffer();
+    let row = |y| (0..100).map(|x| buf[(x, y)].symbol()).collect::<String>();
+    (0..30).map(row).collect::<Vec<_>>().join("\n")
 }
 
 /// Wait until the program has read `last` at the end; the last `most` bytes read.
@@ -153,5 +163,49 @@ fn a_detach_asks_about_keys_that_wait_in_spycs_own_queue() {
         end(&mut app);
         assert!(asked.contains("hasn't read all its input"), "{asked:?}");
         assert!(!went, "it left");
+    });
+}
+
+/// A paste at a question that one key answers is no answer: the question stays
+/// and says that the paste was dropped.
+#[test]
+fn a_paste_at_a_one_key_question_is_said_to_be_dropped() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = App::test_app_in_jars(dir.path().to_path_buf(), &dir);
+        assert!(app.open_landed_tab_in("cat", dir.path()));
+        app.set_pane_focus(true);
+        key(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        let asks = app
+            .handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
+            .unwrap();
+        assert!(asks.is_empty());
+        assert!(
+            matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::ClosePane)),
+            "premise: it asks"
+        );
+        assert!(app.handle_paste("yes".into()).is_empty());
+        let shown = drawn(&app);
+        assert!(shown.contains("paste dropped"), "{shown}");
+        assert!(matches!(&app.state.mode, Mode::Prompting(p) if p.buffer.is_empty()));
+    });
+}
+
+/// A letter typed right behind the chord that moved to the pane is the
+/// program's, though it is the chord's own (#2796).
+#[test]
+fn a_letter_typed_right_behind_its_chord_reaches_the_pane() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = App::test_app_in_jars(dir.path().to_path_buf(), &dir);
+        assert!(app.open_landed_tab_in("cat", dir.path()));
+        app.set_pane_focus(false);
+        key(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        types(&mut app, "j");
+        assert!(app.state.pane_focused(), "premise: the chord");
+        types(&mut app, "jk");
+        shows(&mut app, "jk");
+        end(&mut app);
+        assert_eq!(app.state.active_project().pane.pane_prompt_buf, "jk");
     });
 }
