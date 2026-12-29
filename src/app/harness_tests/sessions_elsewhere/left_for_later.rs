@@ -180,9 +180,10 @@ fn labels_left_in_the_record(unsaved: bool, jars: bool) -> Vec<String> {
             let socket = dir.join(format!("{name}.sock"));
             crate::state::sessions::SavedTab {
                 label: name.into(),
-                // Its end was seen, so it starts again with jars off too.
+                // Its end was seen, so it starts again with jars off too, as
+                // a shell does.
                 program_state: crate::state::sessions::SavedProgramState::Ended,
-                ..elsewhere::tab("cat", crate_root(), &format!("{name}-pane"), &socket)
+                ..elsewhere::tab("sh", crate_root(), &format!("{name}-pane"), &socket)
             }
         };
         let unjarred = crate::state::sessions::SavedTab {

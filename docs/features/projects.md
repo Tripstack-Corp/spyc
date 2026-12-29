@@ -792,8 +792,9 @@ What doesn't:
 - the last screen of a tab whose program has ended, and how it ended. The tab shows
   `[exit unknown]`, or `[not started]` if its command would send an agent a prompt
   again. `^a R` starts it. The same goes for `:upgrade`, `:detach project` and
-  `:attach`. After a quit, `spyc -r` does start such a tab again, unless that would
-  [send a prompt again](#tabs-that-were-given-a-prompt).
+  `:attach`. After a quit, `spyc -r` does start a shell or an agent that had ended,
+  unless that would [send a prompt again](#tabs-that-were-given-a-prompt). A command
+  stays ended there too.
 
 ### When `^d` asks first
 

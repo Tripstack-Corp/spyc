@@ -123,7 +123,7 @@ const LEAVES_WHAT_RAN: bool = true;
 
 /// Whether a command saved as ended is left so, after a quit as after a crash:
 /// spyc saw it end, or its start ran nothing.
-const LEAVES_WHAT_HAD_ENDED: bool = false;
+const LEAVES_WHAT_HAD_ENDED: bool = true;
 
 /// Whether `tab` was saved with a program and no start of it under way: one
 /// that ran, or was told to end, by a start that failed or a refused `^a R`.

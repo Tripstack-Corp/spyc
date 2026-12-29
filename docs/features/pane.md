@@ -721,7 +721,9 @@ offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
   back. `^d` and `:upgrade` ask first, since it would be lost. If the program you pasted
   lines at has ended by then, [the lines wait](#paste-lines-into-a-shell) for its shell.
-- A tab that had ended before the crash starts again. After `spyc attach` it stays ended.
+- **A command that had ended before you quit, or before a crash, stays ended,** and so
+  does one that couldn't start. The tab reads `[exit unknown]`, and `^a R` runs it again.
+  A shell or an agent that had ended starts again, except after `spyc attach`.
 - If spyc can't tell whether the program read the last thing you sent, it doesn't send
   it twice. It says how much may be missing.
 - For a few seconds at most, your keys may wait until the jar says which program asked

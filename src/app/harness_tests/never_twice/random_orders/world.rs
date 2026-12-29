@@ -816,6 +816,12 @@ impl World {
                         slot.over = Some(slot.may);
                     }
                 }
+                // So is one that had ended, and says so in its save.
+                let had_ended = tab.program_state == SavedProgramState::Ended;
+                if had_ended && slot.runs().is_none() && slot.kind != Kind::Claude {
+                    slot.may = slot.starts().len();
+                    slot.over = Some(slot.may);
+                }
             }
             let fx = next.restore_session(&saved);
             jar_signals::run(&mut next, fx);
