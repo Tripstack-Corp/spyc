@@ -1041,22 +1041,24 @@ fn a_y_for_the_pane_the_user_went_to_is_no_answer() {
     });
 }
 
-/// A paste is no answer, and what it held isn't drawn as one, nor hides the word that a `y`
-/// after it was left out.
+/// A paste is no answer, and what it held isn't drawn as one: the question says that it was
+/// dropped, which doesn't hide the word that a `y` after it was left out.
 #[test]
-fn a_paste_leaves_the_question_as_it_was_drawn() {
+fn a_paste_leaves_the_question_up_and_is_said_to_be_dropped() {
     with_loop(|on| {
         two_of_one_name(on);
         on.keys("c../to\n");
         counted(on);
-        let asked = drawn(&mut on.app);
         seen(on);
-        on.send(Event::Paste("y".into()));
+        on.send(Event::Paste("yolk of an egg".into()));
         let pasted = drawn(&mut on.app);
         on.keys("y");
         let left_out = drawn(&mut on.app);
         assert!(
-            pasted == asked && left_out.contains("pause,"),
+            question(on).is_some()
+                && pasted.contains("dropped: one key answers this")
+                && !pasted.contains("yolk")
+                && left_out.contains("pause,"),
             "pasted:\n{pasted}\nthen a `y` too soon:\n{left_out}"
         );
     });
