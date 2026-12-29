@@ -133,3 +133,37 @@ fn a_crash_gives_up_a_write_that_never_lands() {
         drop(never);
     });
 }
+
+/// Two spycs that write the list at once leave one of the two, whole, and
+/// nothing beside it.
+#[test]
+fn two_lists_written_at_once_leave_one_whole() {
+    with_folders(|_, folders| {
+        let path = Frecency::disk_path().unwrap();
+        let lists = folders.map(|folder| {
+            let mut list = Frecency::default();
+            for n in 0..200 {
+                list.record(&folder.join(n.to_string()));
+            }
+            list
+        });
+        lists[0].save(&path).unwrap();
+        std::thread::scope(|spycs| {
+            let writers = lists.each_ref().map(|list| {
+                let path = &path;
+                spycs.spawn(move || (0..100).for_each(|_| list.save(path).unwrap()))
+            });
+            while writers.iter().any(|one| !one.is_finished()) {
+                let read = Frecency::load();
+                let of = folders.map(|f| read.search(&format!("{}/", f.display())).len());
+                assert!(of == [200, 0] || of == [0, 200], "half a list: {of:?}");
+            }
+        });
+        let left = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        let lists = left.filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().contains("frecency")
+        });
+        assert_eq!(lists.count(), 1, "a part is left beside it");
+    });
+}

@@ -284,6 +284,89 @@ fn a_session_that_keeps_changing_is_not_saved_in_a_row_without_end() {
     });
 }
 
+/// Changes, landed starts, passes, saves in place and a disk that fails and
+/// comes back, in any order: one autosave is in flight at a time, none puts an
+/// older session over a newer one, no more than two follow each other with no
+/// rest, and the last change is saved in the end, with nothing due after it.
+#[test]
+fn autosaves_in_any_order_keep_theirs_and_come_to_rest() {
+    for seed in 1..=12_u64 {
+        with_something_to_save(|app| {
+            let mut ctx = RunCtx::for_test();
+            let sessions = crate::state::sessions::sessions_dir().unwrap();
+            let aside = sessions.with_extension("aside");
+            let (mut secs, mut value, mut on_disk, mut in_a_row) = (0, 0_u64, 0, 0);
+            let mut fails = false;
+            let mut rng = seed;
+            let mut did = Vec::new();
+            let mend = |fails: &mut bool| {
+                if std::mem::take(fails) {
+                    std::fs::remove_file(&sessions).unwrap();
+                    std::fs::rename(&aside, &sessions).unwrap();
+                }
+            };
+            set(app, "0");
+            settle(app, &mut ctx);
+            app.finish_autosave();
+            for _ in 0..60 {
+                rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let step = (rng >> 33) % 9;
+                did.push(step);
+                match step {
+                    0..=2 => {
+                        value += 1;
+                        set(app, &value.to_string());
+                    }
+                    3 => app.runtime.autosave.start_landed = true,
+                    4 => {
+                        secs += 1;
+                        in_a_row = 0;
+                    }
+                    5 if !fails => {
+                        app.finish_autosave();
+                        std::fs::rename(&sessions, &aside).unwrap();
+                        std::fs::write(&sessions, "in the way").unwrap();
+                        fails = true;
+                    }
+                    5 => {
+                        app.finish_autosave();
+                        mend(&mut fails);
+                    }
+                    6 => {
+                        app.finish_autosave();
+                        assert_eq!(app.autosave_now(), !fails, "{seed}: {did:?}");
+                    }
+                    _ => app.finish_autosave(),
+                }
+                let before = app.runtime.autosaves.awaited();
+                // A start that landed is saved with no rest, each once.
+                let for_a_start = app.runtime.autosave.start_landed;
+                app.settle_autosave(app.view.started_at + Duration::from_secs(10 + secs), &mut ctx);
+                let out = app.runtime.autosaves.awaited();
+                assert!(out <= 1, "two at once, {seed}: {did:?}");
+                if !for_a_start {
+                    in_a_row += out - before;
+                }
+                assert!(in_a_row <= 2, "saved without a rest, {seed}: {did:?}");
+                if !fails && out == 0 {
+                    let now = saved().parse::<u64>().unwrap();
+                    assert!(now >= on_disk, "an older one last, {seed}: {did:?}");
+                    on_disk = now;
+                }
+            }
+            app.finish_autosave();
+            mend(&mut fails);
+            for later in [100, 200, 300] {
+                lands(app, &mut ctx, secs + later);
+            }
+            app.finish_autosave();
+            assert_eq!(saved(), value.to_string(), "{seed}: {did:?}");
+            assert!(!lands(app, &mut ctx, secs + 400), "{seed}: {did:?}");
+            assert!(ctx.scheduler.next().is_none(), "due with nothing to save");
+        });
+    }
+}
+
 /// A tab closed while an autosave reads is in what that one writes, as it was
 /// there when it was due, and the next one leaves it out.
 #[test]
