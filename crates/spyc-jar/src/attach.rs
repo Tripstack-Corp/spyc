@@ -106,7 +106,7 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     let ended = relay(socket, token);
     drop(given_back);
     let why = ended?;
-    eprintln!("[{why}]");
+    crate::said::say(format_args!("[{why}]"));
     Ok(())
 }
 
@@ -217,7 +217,7 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
         // The terminal is still raw here: a line ends in `\r\n`.
         let unsent = tx.close_and_wait(WRITE_STALL);
         if let Some(said) = said_unsent(unsent) {
-            eprint!("[{said}]\r\n");
+            crate::said::say_text(format_args!("[{said}]\r\n"));
         }
         match end {
             Ended::Leave(why) if left > 0 && why != EXITED => {
@@ -441,7 +441,9 @@ fn described(
         if say_at.is_some_and(|at| Instant::now() >= at) {
             say_at = None;
             // The terminal is still raw here: a line ends in `\r\n`.
-            eprint!("[the session doesn't answer: waiting for it; ^\\ leaves]\r\n");
+            crate::said::say_text(format_args!(
+                "[the session doesn't answer: waiting for it; ^\\ leaves]\r\n"
+            ));
         }
         std::thread::sleep(RECONNECT_RETRY);
     }

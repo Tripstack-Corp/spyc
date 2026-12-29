@@ -6,6 +6,9 @@
 //! which the `cargo-fuzz` targets in `fuzz/` link against (libFuzzer targets
 //! are separate binaries). Runtime behaviour is unchanged.
 
+// Standard error is written through `stderr_capture::say`.
+#![warn(clippy::print_stderr)]
+
 mod agent;
 /// Read-only, consumer-owned telemetry for one Antigravity (agy) session.
 pub use agent::agy_metrics;
@@ -471,7 +474,7 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
     // A wait for its own jar that the person stopped (#1923), or a jar of its
     // own that won't take it: spyc goes having started nothing.
     let own_jar = pane::jar::session::link_own().unwrap_or_else(|stopped| {
-        eprintln!("{}", stopped.line());
+        crate::stderr_capture::say(stopped.line());
         std::process::exit(stopped.status())
     });
     let probe = own_jar
@@ -539,7 +542,7 @@ pub fn run() -> Result<()> {
     // Before anything reads or writes spyc's state: a state directory, or a
     // folder in it, that isn't this user's stops spyc here.
     if let Err(e) = state::private::settle_root() {
-        eprintln!("spyc: {e:#}");
+        crate::stderr_capture::say(format_args!("spyc: {e:#}"));
         std::process::exit(1);
     }
 
@@ -606,10 +609,10 @@ pub fn run() -> Result<()> {
         let _ = merge_driver::ensure_installed(&cwd);
     }
     if let Some(p) = debug_log::init(cli.debug) {
-        eprintln!("spyc: debug log → {p}");
+        crate::stderr_capture::say(format_args!("spyc: debug log → {p}"));
     }
     if let Some(p) = key_trace::init(cli.key_trace) {
-        eprintln!("spyc: key trace → {p}");
+        crate::stderr_capture::say(format_args!("spyc: key trace → {p}"));
     }
     if let Some(pid) = cli.handed_over_by {
         pane::jar::took_over_from(pid);

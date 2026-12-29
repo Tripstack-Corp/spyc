@@ -803,11 +803,11 @@ fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> 
         if let Ok(status) = jar.wait()
             && !status.success()
         {
-            eprintln!(
+            crate::stderr_capture::say(format_args!(
                 "spyc: the jar at {} ended: {status}; its record: {} (spyc --jars lists it)",
                 socket.display(),
                 spyc_jar::record::path(&socket).display()
-            );
+            ));
         }
     });
     process

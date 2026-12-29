@@ -553,7 +553,7 @@ impl App {
             "attach: the handover to the spyc that asked wasn't confirmed ({why}): \
              spyc keeps its tabs{more}"
         );
-        eprintln!("spyc: {said}");
+        crate::stderr_capture::say(format_args!("spyc: {said}"));
         self.state.note_event(&said);
         self.state.flash_error(said);
     }

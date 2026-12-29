@@ -71,9 +71,9 @@ pub mod lenient {
     fn ignored<T>(what: &str, value: &Value) -> Option<T> {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
-            eprintln!(
+            crate::stderr_capture::say(format_args!(
                 "spyc: a saved process's exact {what} reads {value}, which is none: it is judged by its seconds"
-            );
+            ));
         });
         None
     }

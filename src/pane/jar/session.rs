@@ -208,7 +208,10 @@ impl OwnJar {
                             // `jar-client-rule`): no terminal is reached through it.
                             if let Some(met) = spyc_jar::client::met_in(&e) {
                                 attached.store(false, Ordering::SeqCst);
-                                eprintln!("spyc: own jar {}: {met}", socket.display());
+                                crate::stderr_capture::say(format_args!(
+                                    "spyc: own jar {}: {met}",
+                                    socket.display()
+                                ));
                                 wake();
                             }
                             return;
