@@ -116,9 +116,9 @@ impl Queue {
             batch.more = Some(Arc::new(Mutex::new(Some(Vec::new()))));
         }
         last.clone_from(&batch.more);
-        self.tx
-            .send(batch)
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "child input writer closed"))
+        let sent = self.tx.send(batch);
+        drop(last);
+        sent.map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "child input writer closed"))
     }
 }
 
@@ -142,13 +142,13 @@ struct Batch {
 }
 
 impl Batch {
-    fn new(bytes: Vec<u8>, outstanding: &Arc<Outstanding>) -> Self {
+    fn new(bytes: Vec<u8>, outstanding: &Arc<Outstanding>, done: Option<mpsc::Sender<()>>) -> Self {
         outstanding.batches.fetch_add(1, Ordering::AcqRel);
         Self {
             bytes,
             more: None,
             reply: false,
-            _done: None,
+            _done: done,
             confirmed: false,
             outstanding: Arc::clone(outstanding),
         }
@@ -387,8 +387,7 @@ impl InputWriter {
         };
         let until = Instant::now() + UNSENT_WAIT;
         let (done, tried) = mpsc::channel();
-        let mut last = Batch::new(Vec::new(), &self.outstanding);
-        last._done = Some(done);
+        let last = Batch::new(Vec::new(), &self.outstanding, Some(done));
         // It ends the tab's input, so no limit is asked of it.
         let _ = queue.tx.send(last);
         let left = until.saturating_duration_since(Instant::now());
@@ -459,7 +458,7 @@ fn send(
             }
         })
         .map_err(|_| queue_full())?;
-    let mut batch = Batch::new(bytes, outstanding);
+    let mut batch = Batch::new(bytes, outstanding, None);
     (batch.reply, batch.confirmed) = (reply, confirmed);
     queue.put(batch)
 }
