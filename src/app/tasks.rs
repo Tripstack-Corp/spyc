@@ -164,7 +164,7 @@ impl App {
         // command got here (`:!`, `:!!`).
         if let Some(why) = self
             .state
-            .mount_refusal(&crate::keymap::Action::ShellCapturedPrompt)
+            .place_refusal(&crate::keymap::Action::ShellCapturedPrompt)
         {
             self.state.flash_error(why);
             return;

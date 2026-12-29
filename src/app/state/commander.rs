@@ -81,6 +81,8 @@ pub struct Commander {
     /// The file a restore put the cursor on, which each rebuild puts it back
     /// on until the column's first git walk lands (`AppState::keep_restored_cursor`).
     pub restored_cursor: Option<RestoredCursor>,
+    /// The folder here it was last in, while it shows one on another host.
+    pub last_local: Option<PathBuf>,
     /// Its folder hasn't been read yet: `listing` only names it.
     pub unread: bool,
     /// Its folder was read before the watcher listened there, and hasn't been
@@ -151,6 +153,7 @@ impl Commander {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            last_local: None,
             unread: false,
             unwatched: false,
             heard: false,

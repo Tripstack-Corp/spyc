@@ -76,7 +76,9 @@ impl App {
             // to PROJECT_HOME / cwd inside `tool_root`), so `search_paths` /
             // `search_content` follow the column the user is working in — the
             // same root grep `F` / find / harpoon use.
-            search_root: Some(self.state.tool_root(self.state.focused_side())),
+            // On another host there is none: the tools read this machine.
+            search_root: (!cur.is_far()).then(|| self.state.tool_root(self.state.focused_side())),
+            on_another_host: crate::remote::far_path::shown(&cur.listing.dir),
             session_name: self.state.session_name.clone().unwrap_or_default(),
             // Identify the running instance: our PID (the process the writable
             // tools reach over the socket) + build (version + git SHA) so a

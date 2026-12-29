@@ -249,7 +249,7 @@ a short or an empty folder. `navigate::far_folder` asks on a worker, as any fold
 under `/dev/null/spyc-remote/<host>/`, and `/dev/null` is no folder: whatever takes such a path
 for one of this machine's finds nothing and changes nothing. Held as `/srv/app`, a key that
 forgot where the column is would delete the `/srv/app/a.rs` that is here. The user is told
-before that: `state::far` decides each key, command and binding by name, and `app::far_route`
+before that: `state::far` decides each key, command and binding by name, and `app::effect::far_route`
 looks at each effect before it runs. What needs a folder of this machine, the process, a save, a
 new tab, takes `Commander::local_dir`.
 

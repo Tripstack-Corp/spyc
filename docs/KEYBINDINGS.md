@@ -45,6 +45,7 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `^B` / `PageUp` | Previous page |
 | `^F` / `PageDown` | Next page |
 | `:cd [<path>]` | Go to a directory. Alone, go to your home directory |
+| `:cd <host>:[<path>]` | Show a folder [on another host](features/pane.md#folders-on-a-host), to look only. With no path, your home there |
 | `Enter` | Open the directory or archive, or the file in the pager. An image fills the screen |
 | `e` / `v` | Open the directory or archive, or the file in your editor (`$VISUAL`, then `$EDITOR`, then `vi`) |
 | `V` | Open the file in your editor, above the pane |

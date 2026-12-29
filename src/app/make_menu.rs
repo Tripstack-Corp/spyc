@@ -50,6 +50,12 @@ pub struct MakefileRead {
     request: u64,
 }
 
+impl MakefileRead {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// What a read found, back on the loop.
 pub struct MakefileLanded {
     origin: ProjectId,

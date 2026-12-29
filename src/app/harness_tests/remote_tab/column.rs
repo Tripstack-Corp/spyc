@@ -1,7 +1,7 @@
-//! `:cd <host>:<folder>` shows a folder on another host in the column (D12,
-//! #2182), and nothing done there reaches a file here. The host is this
-//! machine, so each far path is also one here: a key that forgot where the
-//! column is would find that file and act on it.
+//! `:cd <host>:<folder>` shows a folder on another host in the column (#2182),
+//! and nothing done there reaches a file here. The host is this machine, so
+//! each far path is also one here: a key that forgot where the column is would
+//! find that file and act on it.
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
@@ -26,7 +26,11 @@ impl<'a> Column<'a> {
     pub fn new(scene: &'a Scene) -> Self {
         let srv = scene.ssh.remote_dir().join("srv");
         std::fs::create_dir_all(srv.join("sub")).unwrap();
-        for (name, text) in [("sub/inner.txt", "in\n"), ("a.rs", "one\ntwo\n"), ("b.txt", "b\n")] {
+        for (name, text) in [
+            ("sub/inner.txt", "in\n"),
+            ("a.rs", "one\ntwo\n"),
+            ("b.txt", "b\n"),
+        ] {
             std::fs::write(srv.join(name), text).unwrap();
         }
         std::os::unix::fs::symlink("sub", srv.join("link")).unwrap();
@@ -197,7 +201,11 @@ fn a_column_browses_a_folder_on_a_host() {
         for _ in 0..40 {
             on.go("u");
         }
-        assert_eq!(on.title(), format!("{}:/", on.scene.name), "it stops at `/`");
+        assert_eq!(
+            on.title(),
+            format!("{}:/", on.scene.name),
+            "it stops at `/`"
+        );
     });
 }
 
@@ -208,14 +216,22 @@ fn a_local_folder_named_like_a_host_wins() {
     with_column("fc-names", |on| {
         on.go(":cd nowhere:/srv\n");
         let said = on.said();
-        assert!(said.contains("nowhere") && said.contains(":remote add"), "{said}");
+        assert!(
+            said.contains("nowhere") && said.contains(":remote add"),
+            "{said}"
+        );
         assert_eq!(on.app.state.cur().listing.dir, on.here);
 
         let own = on.here.join("fc-names:");
         std::fs::create_dir(&own).unwrap();
         for typed in ["fc-names:", "./fc-names:"] {
             on.go(&format!(":cd {typed}\n"));
-            assert_eq!(on.app.state.cur().listing.dir, own, "{typed}: {}", on.said());
+            assert_eq!(
+                on.app.state.cur().listing.dir,
+                own,
+                "{typed}: {}",
+                on.said()
+            );
             on.go("u");
         }
         assert!(
@@ -234,11 +250,48 @@ fn a_key_that_would_act_on_the_file_is_refused() {
         on.on("a.rs");
         let col = |on: &Column| on.app.state.cur().picks.len();
         for keys in [
-            "R", "dd", "M", "c", "O", "yy", "Y", "p", "z", "i", "yf", "yd", "t", "T", "+", "x",
-            "!", ";", "$", "V", "D", "L", "F", " m", "ma", "gd", "gb", "gM", "gw", "gP", "gS",
-            ":!touch ran\n", ":;touch ran\n", ":exec\n", ":grep one\n", ":make\n",
-            ":longlist\n", ":chmod 600\n", ":project .\n", ":startdir .\n",
-            ":archive a.tar b.txt\n", ":undo\n", ":diff\n",
+            "R",
+            "dd",
+            "M",
+            "c",
+            "O",
+            "yy",
+            "Y",
+            "p",
+            "z",
+            "i",
+            "yf",
+            "yd",
+            "t",
+            "T",
+            "+",
+            "!",
+            ";",
+            "$",
+            "V",
+            "D",
+            "L",
+            "F",
+            " m",
+            "ma",
+            "gd",
+            "gb",
+            "gM",
+            "gw",
+            "gP",
+            "gS",
+            ":!touch ran\n",
+            ":;touch ran\n",
+            ":exec\n",
+            ":grep one\n",
+            ":make\n",
+            ":longlist\n",
+            ":chmod 600\n",
+            ":project .\n",
+            ":startdir .\n",
+            ":archive a.tar b.txt\n",
+            ":undo\n",
+            ":diff\n",
         ] {
             on.app.state.flash = None;
             on.go(keys);
@@ -250,7 +303,10 @@ fn a_key_that_would_act_on_the_file_is_refused() {
             assert!(on.app.state.inventory.items().next().is_none(), "{keys:?}");
             on.keys("\u{1b}");
         }
-        assert_eq!(std::fs::read_to_string(on.srv.join("a.rs")).unwrap(), "one\ntwo\n");
+        assert_eq!(
+            std::fs::read_to_string(on.srv.join("a.rs")).unwrap(),
+            "one\ntwo\n"
+        );
         assert!(!on.srv.join("ran").exists() && !on.here.join("ran").exists());
         assert!(on.app.runtime.project().pane_tabs.is_none(), "a tab opened");
     });
@@ -264,14 +320,26 @@ fn a_far_folder_is_never_the_process_or_the_session_folder() {
         on.far();
         on.on("a.rs");
         assert_eq!(on.app.desired_process_cwd(), on.here);
-        assert_eq!(on.app.state.pane_cwd_for(crate::config::NewTabCwd::BrowseDir), on.here);
+        assert_eq!(
+            on.app
+                .state
+                .pane_cwd_for(crate::config::NewTabCwd::BrowseDir),
+            on.here
+        );
         let project = on.app.closed_snapshot(on.app.state.active).project;
         assert_eq!(project.left_cwd.as_deref(), Some(on.here.as_path()));
         assert!(project.left_column.is_none(), "a far cursor was saved");
         let context = on.app.snapshot_context();
-        assert!(!context.cwd.exists(), "an agent's read finds {:?}", context.cwd);
+        assert!(
+            !context.cwd.exists(),
+            "an agent's read finds {:?}",
+            context.cwd
+        );
         assert!(context.search_root.is_none(), "{:?}", context.search_root);
-        assert_eq!(on.app.state.tool_root(crate::app::state::Side::Left), on.here);
+        assert_eq!(
+            on.app.state.tool_root(crate::app::state::Side::Left),
+            on.here
+        );
 
         // Nothing that reads a folder again asks the host or empties the list.
         let rows = on.rows();
@@ -295,7 +363,11 @@ fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
         on.app.state.flash = None;
         on.keys("\n");
         held.wait_began(|| on.scene.ssh.said());
-        assert_eq!(on.title(), on.named("srv"), "it left before the host answered");
+        assert_eq!(
+            on.title(),
+            on.named("srv"),
+            "it left before the host answered"
+        );
         if let Some(opening) = on.app.state.cur_mut().opening.as_mut() {
             opening.shown = true;
         }
@@ -329,7 +401,11 @@ fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
         crate::remote::ssh::hosts().end(on.scene.name);
         on.on("sub/");
         on.go("\n");
-        assert!(on.said().contains(":remote connect fc-odd"), "{}", on.said());
+        assert!(
+            on.said().contains(":remote connect fc-odd"),
+            "{}",
+            on.said()
+        );
         assert_eq!(on.title(), on.named("srv"));
         assert!(crate::remote::ssh::hosts().connected("fc-odd").is_none());
         on.far();
@@ -348,19 +424,99 @@ fn a_name_that_is_a_trick_is_shown_as_what_it_is() {
         on.far();
         let rows = on.rows();
         assert_eq!(rows.len(), 9, "{rows:?}");
-        assert!(!rows.iter().any(|r| r.contains(['\u{1b}', '\n'])), "{rows:?}");
-        for at in 0..rows.len() {
+        assert!(
+            !rows.iter().any(|r| r.contains(['\u{1b}', '\n'])),
+            "{rows:?}"
+        );
+        for (at, named) in rows.iter().enumerate() {
             on.app.state.cur_mut().cursor.index = at;
             let row = &on.app.state.cur().rows[at];
             if row.kind != crate::fs::EntryKind::Dir || row.display == "sub/" {
                 continue;
             }
             on.go("\n");
-            assert_eq!(on.rows(), ["in"], "{:?}: {}", rows[at], on.said());
+            assert_eq!(on.rows(), ["in"], "{:?}: {}", named, on.said());
             assert!(!on.title().contains(['\u{1b}', '\n']), "{:?}", on.title());
             on.go("u");
-            assert_eq!(on.under(), rows[at]);
+            assert_eq!(on.under(), *named);
         }
         assert!(!on.srv.join("ran").exists(), "a shell there read a name");
+    });
+}
+
+/// The top line names the host's folder and says that it is only read, at both
+/// widths, a production host by its mark too. A refusal and a slow folder are
+/// said below the list.
+#[test]
+fn the_screen_says_where_the_column_is() {
+    with_column("box", |on| {
+        let width_of = |on: &mut Column, width: u16| {
+            let buf = super::super::projects_attention::draw(&mut on.app, width);
+            let row = |y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>();
+            (0..buf.area.height).map(row).collect::<Vec<_>>()
+        };
+        let shows = |on: &mut Column, what: &str, needles: &[&str]| {
+            for width in [80, 160] {
+                let rows = width_of(on, width);
+                println!("--- {what}, {width} wide");
+                for row in &rows {
+                    println!("{}", row.trim_end());
+                }
+                let all = rows.join("\n");
+                for needle in needles {
+                    assert!(
+                        all.contains(needle),
+                        "{what} at {width}: no {needle:?}\n{all}"
+                    );
+                }
+            }
+        };
+        on.far();
+        on.app.state.flash = None;
+        shows(on, "a far folder", &["box:/", "/srv", "read only", "a.rs"]);
+        on.on("a.rs");
+        on.go("dd");
+        shows(on, "a refusal", &["only looks at files"]);
+        let held = on.scene.ssh.hold_far("id", "");
+        on.on("sub/");
+        on.app.state.flash = None;
+        on.keys("\n");
+        held.wait_began(|| on.scene.ssh.said());
+        if let Some(opening) = on.app.state.cur_mut().opening.as_mut() {
+            opening.shown = true;
+        }
+        shows(on, "a slow folder", &["opening (Esc gives up)", "a.rs"]);
+        on.keys("\u{1b}");
+        held.go();
+        held.remove();
+        on.app.land_open_folders();
+        let remote = &mut on.app.state.active_project_mut().config.remote;
+        remote.production.insert("box".into());
+        shows(on, "a production host", &["PRODUCTION host, read only"]);
+    });
+}
+
+/// What isn't a key of the list is refused there too: a binding of the user's,
+/// and an agent is told where the user is.
+#[test]
+fn a_binding_and_an_agent_are_refused_there() {
+    use crate::keymap::BoundAction;
+    with_column("fc-others", |on| {
+        on.far();
+        for bound in [
+            BoundAction::UnixCmd("touch ran".into()),
+            BoundAction::PatternPick("*".into()),
+            BoundAction::Prompt("review".into()),
+            BoundAction::Command("!touch ran".into()),
+        ] {
+            on.app.state.flash = None;
+            let effects = on.app.apply_user(&bound).unwrap();
+            assert!(effects.is_empty(), "{bound:?}");
+            assert!(on.said().contains("fc-others:"), "{bound:?}: {}", on.said());
+        }
+        assert!(on.app.state.cur().picks.is_empty());
+
+        let context = on.app.snapshot_context();
+        assert_eq!(context.on_another_host, Some(on.named("srv")));
     });
 }

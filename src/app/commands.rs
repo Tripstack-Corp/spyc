@@ -32,7 +32,7 @@ impl App {
     /// the `;` key does: `:;` reaches here without that key's gate, and a
     /// mount's path is no directory to spawn in.
     pub(super) fn run_foreground_shell_overlay(&mut self, cmd: &str) {
-        if let Some(why) = self.state.mount_refusal(&Action::ShellForegroundPrompt) {
+        if let Some(why) = self.state.place_refusal(&Action::ShellForegroundPrompt) {
             self.state.flash_error(why);
             return;
         }
@@ -92,6 +92,15 @@ impl App {
             return effects;
         }
 
+        let (name, args) = command_table::split_name_args(input.trim());
+        if let Some(why) = self.state.command_refusal(name) {
+            self.state.flash_error(why);
+            return Vec::new();
+        }
+        if let ("cd", Some(want)) = (name, self.cd_to_a_host(args.trim())) {
+            let op = self.ask_for_folder(want);
+            return op.map(Effect::FileOp).into_iter().collect();
+        }
         if let ("limit", token) = command_table::split_name_args(input.trim()) {
             self.refresh_harpoon_for_limit(token);
         }

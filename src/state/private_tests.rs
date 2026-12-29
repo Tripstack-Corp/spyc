@@ -66,6 +66,7 @@ fn context(root: &Path) -> crate::context::SpycContext {
         git_branch: None,
         project_home: None,
         search_root: None,
+        on_another_host: None,
         session_name: "S".to_string(),
         pid: std::process::id(),
         version: String::new(),

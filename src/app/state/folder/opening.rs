@@ -265,6 +265,12 @@ impl FolderOpen {
                     ..Found::only(FolderRead::NotAFolder)
                 });
             }
+            Place::FarFolder { listing, row } => {
+                return Ok(Found {
+                    row,
+                    ..Found::only(FolderRead::Far(listing))
+                });
+            }
             Place::Project(found) => return Ok(Found::only(FolderRead::Project(found))),
         };
         let read = self.request.read()?;

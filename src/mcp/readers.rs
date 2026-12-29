@@ -44,7 +44,19 @@ pub(super) fn effective_root(args: &Value, ctx_path: &Path) -> Result<PathBuf, S
         }
         return Ok(p);
     }
+    if let Some(far) = on_another_host(ctx_path) {
+        return Err(format!(
+            "the user's list shows {far}, a folder on another host, which spyc's tools don't \
+             read: pass `root`, a folder here, to read there"
+        ));
+    }
     Ok(search_root(ctx_path))
+}
+
+/// The folder on another host that the user's list shows, `<host>:<path>`.
+fn on_another_host(ctx_path: &Path) -> Option<String> {
+    let v: Value = serde_json::from_str(&context_text(ctx_path).ok()?).ok()?;
+    v["on_another_host"].as_str().map(str::to_owned)
 }
 
 /// The roots an MCP read tool may be pointed at. Deliberately
@@ -1424,6 +1436,21 @@ mod tests {
         let err =
             effective_root(&json!({ "root": bogus.display().to_string() }), &ctx).unwrap_err();
         assert!(err.contains("not a directory"), "got {err}");
+    }
+
+    /// With the user on another host a read names its own root: it doesn't fall
+    /// back to a folder here the user isn't looking at.
+    #[test]
+    fn effective_root_is_the_callers_to_name_while_the_user_is_on_a_host() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().display().to_string();
+        let ctx = tmp.path().join("ctx.json");
+        let shown = json!({ "project_home": dir, "on_another_host": "box:/srv" });
+        std::fs::write(&ctx, shown.to_string()).unwrap();
+        let err = effective_root(&json!({}), &ctx).unwrap_err();
+        assert!(err.contains("box:/srv") && err.contains("`root`"), "{err}");
+        let own = effective_root(&json!({ "root": dir }), &ctx).unwrap();
+        assert_eq!(own, tmp.path());
     }
 
     #[test]
