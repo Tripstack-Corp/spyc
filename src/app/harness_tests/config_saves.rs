@@ -149,6 +149,132 @@ fn a_project_opened_again_has_its_file_read_anew() {
     });
 }
 
+/// Each way to save the file after the launch read it counts, whatever the time
+/// the file is given: the same second, one put over it, a link's target, a file
+/// that wasn't there, and a save under the launch's own read.
+#[test]
+fn an_edit_after_the_launch_counts_however_it_is_saved() {
+    const EDIT: &str = "[pager]\ntab_width = 3\n";
+    let mut missed = Vec::new();
+    for how in ["same time", "put over", "link", "new", "under the read"] {
+        with_three(|t| {
+            let rc = t.home.join(".spycrc.toml");
+            let target = t.home.join("dotfile");
+            if how == "link" {
+                std::fs::write(&target, hud("compact")).unwrap();
+                std::os::unix::fs::symlink(&target, &rc).unwrap();
+            } else if how != "new" {
+                std::fs::write(&rc, hud("compact")).unwrap();
+            }
+            let written = |rc: &Path| std::fs::metadata(rc).and_then(|m| m.modified());
+            let before = written(&rc).ok();
+            t.app.state.projects.retain(|p| p.id == t.x);
+            let mut spyc = launched(t);
+            match how {
+                "same time" => {
+                    std::fs::write(&rc, EDIT).unwrap();
+                    let file = std::fs::File::options().write(true).open(&rc).unwrap();
+                    file.set_modified(before.unwrap()).unwrap();
+                    assert_eq!(written(&rc).ok(), before, "premise");
+                }
+                "put over" => {
+                    std::fs::write(&target, EDIT).unwrap();
+                    std::fs::rename(&target, &rc).unwrap();
+                }
+                "link" => std::fs::write(&target, EDIT).unwrap(),
+                "new" => std::fs::write(&rc, EDIT).unwrap(),
+                _ => {
+                    let reads = crate::app::config::ConfigReads::at_launch(&t.x_home);
+                    std::fs::write(&rc, EDIT).unwrap();
+                    launched(t);
+                    t.app.view.config_reads = reads;
+                }
+            }
+            spyc.hears(&mut t.app);
+            spyc.runs_on(&mut t.app, |_| ());
+            let said = t.app.flash_text().unwrap_or_default().to_string();
+            let width = t.app.state.active_project().config.pager.tab_width;
+            if !said.starts_with("reloaded") || width != 3 {
+                missed.push((how, said, width));
+            }
+        });
+    }
+    assert_eq!(missed, []);
+}
+
+/// An edit of the file two projects share counts in both, and so does putting
+/// back what the launch read, by hand or as the very file it was.
+#[test]
+fn a_shared_file_edited_and_put_back_counts_in_each_project() {
+    for by_hand in [true, false] {
+        with_three(|t| {
+            let kept = t.home.join("kept");
+            std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
+            t.app.state.projects.retain(|p| p.id == t.x);
+            let mut spyc = launched(t);
+            t.app.open_project_now(&t.z_home);
+            let widths = |app: &App| -> Vec<_> {
+                let open = app.state.open_projects();
+                open.map(|p| p.config.pager.tab_width).collect()
+            };
+            let first = widths(&t.app);
+            assert!(!first.contains(&3), "premise");
+            std::fs::rename(&spyc.rc, &kept).unwrap();
+            std::fs::write(&spyc.rc, "[pager]\ntab_width = 3\n").unwrap();
+            spyc.hears(&mut t.app);
+            spyc.runs_on(&mut t.app, |_| ());
+            assert_eq!(widths(&t.app), [3; 2], "the edit");
+            if by_hand {
+                std::fs::write(&spyc.rc, hud("compact")).unwrap();
+            } else {
+                std::fs::rename(&kept, &spyc.rc).unwrap();
+            }
+            spyc.hears(&mut t.app);
+            spyc.runs_on(&mut t.app, |_| ());
+            assert_eq!(widths(&t.app), first, "put back, by hand: {by_hand}");
+        });
+    }
+}
+
+/// A project opens on an edit of the shared file that spyc hasn't read for the
+/// others, and the old file is put back: the new project has it as well.
+#[test]
+fn a_shared_file_put_back_after_a_project_opened_counts() {
+    with_three(|t| {
+        let kept = t.home.join("kept");
+        std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
+        t.app.state.projects.retain(|p| p.id == t.x);
+        let mut spyc = launched(t);
+        let width = |app: &App| app.state.active_project().config.pager.tab_width;
+        let first = width(&t.app);
+        std::fs::rename(&spyc.rc, &kept).unwrap();
+        std::fs::write(&spyc.rc, "[pager]\ntab_width = 3\n").unwrap();
+        t.app.open_project_now(&t.z_home);
+        assert_eq!(width(&t.app), 3, "premise");
+        std::fs::rename(&kept, &spyc.rc).unwrap();
+        spyc.hears(&mut t.app);
+        spyc.runs_on(&mut t.app, |_| ());
+        assert_eq!(width(&t.app), first);
+    });
+}
+
+/// `^R` on a file the launch read, then an edit: each is read.
+#[test]
+fn an_edit_after_a_reload_by_hand_counts() {
+    with_three(|t| {
+        std::fs::write(t.home.join(".spycrc.toml"), hud("compact")).unwrap();
+        t.app.state.projects.retain(|p| p.id == t.x);
+        let mut spyc = launched(t);
+        t.app.apply(&Action::ReloadConfig).unwrap();
+        let said = t.app.flash_text().unwrap_or_default().to_string();
+        assert!(said.starts_with("reloaded"), "{said:?}");
+        std::fs::write(&spyc.rc, "[pager]\ntab_width = 3\n").unwrap();
+        spyc.hears(&mut t.app);
+        spyc.runs_on(&mut t.app, |_| ());
+        assert_eq!(t.app.state.active_project().config.pager.tab_width, 3);
+    });
+}
+
 /// The file as each kind of save leaves it for a moment: gone, empty, or its
 /// first half.
 fn half_saved(rc: &Path, how: &str, whole: &str) {
