@@ -1102,3 +1102,166 @@ fn a_thread_that_stays_says_what_came() {
     let (read, failed) = disk::with(Fault::NoNewFile, || here.take_off(1, 3, NOW));
     assert!(failed.is_err() && matches!(read, Read::More(_)), "{read:?}");
 }
+
+/// The threads that a spyc which reads the file shows, by their roots, each with
+/// the number and the title of its posts.
+fn titled(place: &Place) -> Vec<(u64, Vec<(u64, String)>)> {
+    let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+        panic!("a board to read");
+    };
+    let (mut posts, whose) = (Posts::default(), Whose::Home(place.dir.clone()));
+    posts.replace(&whose, said);
+    let titled = |t: &Thread<'_>| {
+        let posts = t.posts.iter().map(|p| (p.number, p.text.clone()));
+        (t.root, posts.collect())
+    };
+    posts.threads(&whose).iter().map(titled).collect()
+}
+
+/// Whatever is in the file, `x` takes off the thread that was shown, all of it
+/// and nothing else: numbers given twice, a later spyc's notes, answers to posts
+/// that have gone, to themselves and to later ones.
+#[test]
+fn any_thread_shown_is_the_thread_taken_off() {
+    let mut seed = 817_u64;
+    let mut roll = move |sides: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % sides
+    };
+    let place = Place::new();
+    for round in 0..400 {
+        let lines: Vec<Value> = (0..2 + roll(7))
+            .map(|n| {
+                let number = 1 + roll(6);
+                if roll(8) == 0 {
+                    return json!({"go_on": number, "at": NOW});
+                }
+                let mut line = line(number, NOW);
+                line["title"] = json!(format!("line {n}"));
+                if roll(4) == 0 {
+                    line["kind"] = json!("note");
+                }
+                if roll(3) > 0 {
+                    line["answers"] = json!(1 + roll(7));
+                }
+                line
+            })
+            .collect();
+        place.holds(1, &lines);
+        let shown = titled(&place);
+        for (root, posts) in &shown {
+            place.holds(1, &lines);
+            let newest = posts.last().unwrap().0;
+            let gone = place.board().take_off(*root, newest, NOW).1;
+            assert_eq!(gone, Ok(posts.len()), "{round}: #{root} of {lines:#?}");
+            let mut left = shown.clone();
+            left.retain(|(other, _)| other != root);
+            assert_eq!(titled(&place), left, "{round}: #{root} of {lines:#?}");
+        }
+    }
+}
+
+/// A state folder that can't be written keeps every post, and says so.
+#[test]
+fn a_thread_in_a_folder_that_cant_be_written_stays() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let place = Place::new();
+    let mut board = place.board();
+    post(&mut board, "one").unwrap();
+    post(&mut board, "two").unwrap();
+    let was = place.text();
+    let mode = |mode| fs::set_permissions(&place.dir, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let (_, gone) = board.take_off(1, 1, NOW);
+    let text = place.text();
+    mode(0o700);
+    let why = gone.unwrap_err();
+    assert!(why.contains("can't be written"), "{why}");
+    assert_eq!(text, was);
+    assert_eq!(board.take_off(1, 1, NOW).1, Ok(1), "once it can be");
+    assert_eq!(found(&place, NOW), [2]);
+}
+
+/// A file cut off at any byte, as a crash leaves one, with what a rewrite cut
+/// off left beside it: `x` takes its thread and loses no other whole line.
+#[test]
+fn a_thread_is_taken_off_a_file_cut_anywhere() {
+    let place = Place::new();
+    let mut two = line(2, NOW);
+    two["body"] = json!("a \u{6f22}\n\tb");
+    let mut three = line(3, NOW);
+    three["answers"] = json!(1);
+    place.holds(1, &[line(1, NOW), two, three, line(4, NOW)]);
+    let whole = fs::read(place.path()).unwrap();
+    let head = whole.iter().position(|b| *b == b'\n').unwrap() + 1;
+    let first = whole[head..].iter().position(|b| *b == b'\n').unwrap() + 1 + head;
+    let name = place.path().file_name().unwrap().to_owned();
+    let left = place
+        .dir
+        .join(format!(".{}.77.tmp", name.to_str().unwrap()));
+    for cut in first..=whole.len() {
+        fs::write(place.path(), &whole[..cut]).unwrap();
+        fs::write(&left, &whole[..cut]).unwrap();
+        let mut there = found(&place, NOW);
+        let posts = there.len();
+        there.retain(|n| [2, 4].contains(n));
+        let gone = place.board().take_off(1, 4, NOW).1;
+        assert_eq!(gone, Ok(posts - there.len()), "{cut}");
+        assert_eq!(found(&place, NOW), there, "{cut}");
+        assert!(!left.exists(), "{cut}");
+        let next = post(&mut place.board(), "next").unwrap();
+        there.push(next);
+        assert_eq!(found(&place, NOW), there, "{cut}");
+    }
+}
+
+/// While one spyc takes threads off, another posts: each post that was answered
+/// is in the file, unless it was in a thread that went.
+#[test]
+fn a_thread_taken_off_loses_no_post_another_spyc_makes() {
+    fn again<T>(mut what: impl FnMut() -> Result<T, String>) -> T {
+        loop {
+            match what() {
+                Err(why) if why.contains("keeps the boards locked") => {}
+                done => return done.unwrap(),
+            }
+        }
+    }
+    let place = Place::new();
+    let (mut kept, mut answered) = (Vec::new(), 0);
+    std::thread::scope(|s| {
+        let posts = s.spawn(|| {
+            let mut there = place.board();
+            (0..150)
+                .map(|n| again(|| post(&mut there, &format!("kept {n}"))))
+                .collect::<Vec<u64>>()
+        });
+        let mut here = place.board();
+        for _ in 0..50 {
+            let root = again(|| post(&mut here, "to go"));
+            let last = again(|| answer(&mut here, "to go too", root));
+            answered += again(|| here.take_off(root, last, NOW).1);
+        }
+        kept = posts.join().unwrap();
+    });
+    assert_eq!(answered, 100, "both posts of each thread went");
+    assert_eq!(found(&place, NOW), kept);
+}
+
+/// A file of slice 2, whose posts have no body, is one whose threads go too, and
+/// a later spyc's is left as it is, with why.
+#[test]
+fn a_thread_goes_from_an_older_file_and_not_from_a_later() {
+    let place = Place::new();
+    place.holds(3, &[line(1, NOW), line(2, NOW)]);
+    assert_eq!(titled(&place).len(), 2);
+    assert_eq!(place.board().take_off(1, 1, NOW).1, Ok(1));
+    assert_eq!(found(&place, NOW), [2]);
+    let mut head = place.head(3);
+    head["board"] = json!(FORM + 1);
+    fs::write(place.path(), format!("{head}\n{}\n", line(2, NOW))).unwrap();
+    let was = place.text();
+    let why = place.board().take_off(2, 2, NOW).1.unwrap_err();
+    assert!(why.contains("a later spyc"), "{why}");
+    assert_eq!(place.text(), was);
+}

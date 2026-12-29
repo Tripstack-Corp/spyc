@@ -691,3 +691,257 @@ fn the_page_of_posts_says_which_have_more() {
         );
     });
 }
+
+/// What `effects` ask for beyond a copy, a file the user saved the text to and
+/// the count of keys learned.
+fn beyond_a_copy(effects: &[Effect]) -> Vec<&Effect> {
+    let copies = |effect: &&Effect| {
+        !matches!(
+            effect,
+            Effect::CopyToPagerClipboard { .. }
+                | Effect::CopyToClipboard { .. }
+                | Effect::SavePagerOutput { .. }
+                | Effect::SaveLearned(_)
+        )
+    };
+    effects.iter().filter(copies).collect()
+}
+
+/// Whether anything has been opened, started or asked for on the way: a program,
+/// a picture, a file's page or a tab.
+fn opened(t: &Many) -> Vec<&'static str> {
+    let project = t.app.runtime.project();
+    let mut out = Vec::new();
+    if project.top_overlay.is_some() || project.top_overlay_right.is_some() {
+        out.push("a program over the list");
+    }
+    if project.pane_tabs.as_ref().map(|tabs| tabs.tabs().len()) != Some(1) {
+        out.push("a tab");
+    }
+    let view = t.app.view.project();
+    let pagers = [&view.pager, &view.pager_right, &view.right_pager];
+    if pagers
+        .into_iter()
+        .flatten()
+        .any(|v| v.source_path.is_some())
+    {
+        out.push("a file");
+    }
+    out
+}
+
+/// Every key there is, alone, with Ctrl or Alt and after each key that starts a
+/// pair, on a thread's page and on a body's, with the text a selection too:
+/// none asks for more than a copy or a file to save the text in.
+#[test]
+fn no_key_on_a_body_acts_on_what_it_says() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        let title = "![x](/etc/passwd) /etc/passwd:1 http://x";
+        posts(t, 0, tab, json!({"text": title, "body": hostile()}));
+        let named = [
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Backspace,
+            KeyCode::Delete,
+            KeyCode::Insert,
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+        ];
+        let mut keys: Vec<KeyEvent> = Vec::new();
+        let codes = (' '..='~')
+            .map(KeyCode::Char)
+            .chain((1..=12).map(KeyCode::F))
+            .chain(named);
+        for code in codes {
+            keys.push(KeyEvent::new(code, KeyModifiers::NONE));
+            // ^A starts a pair of the pane's and ^Z puts spyc itself aside.
+            let own = matches!(code, KeyCode::Char('a' | 'w' | 'z' | 'c' | '\\'));
+            if !own {
+                keys.push(KeyEvent::new(code, KeyModifiers::CONTROL));
+            }
+            keys.push(KeyEvent::new(code, KeyModifiers::ALT));
+        }
+        let firsts = [None, Some('['), Some(']'), Some('z'), Some('g'), Some('V')];
+        for on_body in [false, true] {
+            for first in firsts {
+                for key in &keys {
+                    t.app.state.mode = Mode::Normal;
+                    t.app.view.project_mut().pager = None;
+                    open_thread(t, 1);
+                    if on_body {
+                        press(t, KeyCode::Enter);
+                        assert_eq!(page(t).len(), 14, "premise: the body");
+                    }
+                    if let Some(first) = first {
+                        press(t, KeyCode::Char(first));
+                    }
+                    let effects = t.app.handle_key(*key).unwrap();
+                    let what = format!("body {on_body}, {first:?} {key:?}");
+                    let beyond = beyond_a_copy(&effects);
+                    assert!(beyond.is_empty(), "{what}: {beyond:?}");
+                    settle(t, 1, &mut RunCtx::for_test());
+                    assert_eq!(opened(t), Vec::<&str>::new(), "{what}");
+                }
+            }
+        }
+    });
+}
+
+/// The pointer on a thread's page and on a body's: a click, two and three quick
+/// ones, a drag, each other button and the wheel, on every cell. None asks for
+/// more than a copy.
+#[test]
+fn no_click_on_a_body_acts_on_what_it_says() {
+    use super::clicks::mouse;
+    use crossterm::event::{MouseButton, MouseEventKind as Kind};
+    let _lock = crate::mouse_test_lock();
+    crate::set_mouse_capture_for_test(true);
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        t.app.view.term_size = (60, 24);
+        let title = "![x](/etc/passwd) /etc/passwd:1 http://x";
+        posts(t, 0, tab, json!({"text": title, "body": hostile()}));
+        let (left, right, middle) = (MouseButton::Left, MouseButton::Right, MouseButton::Middle);
+        let gestures: [&[Kind]; 5] = [
+            &[Kind::Down(left), Kind::Up(left)],
+            &[
+                Kind::Down(left),
+                Kind::Up(left),
+                Kind::Down(left),
+                Kind::Up(left),
+                Kind::Down(left),
+                Kind::Up(left),
+            ],
+            &[Kind::Down(right), Kind::Up(right)],
+            &[Kind::Down(middle), Kind::Up(middle)],
+            &[Kind::ScrollDown, Kind::ScrollUp],
+        ];
+        for on_body in [false, true] {
+            for gesture in gestures {
+                for (x, y) in (1..23).flat_map(|y| (0..60).step_by(3).map(move |x| (x, y))) {
+                    t.app.state.mode = Mode::Normal;
+                    t.app.view.project_mut().pager = None;
+                    open_thread(t, 1);
+                    if on_body {
+                        press(t, KeyCode::Enter);
+                    }
+                    settle(t, 1, &mut RunCtx::for_test());
+                    frame(t, 60, 24);
+                    let mut effects = Vec::new();
+                    for kind in gesture {
+                        effects.extend(mouse(&mut t.app, *kind, (x, y)));
+                    }
+                    // A paste of the user's own goes nowhere on a pager.
+                    effects.retain(|e| !matches!(e, Effect::PasteFromClipboard));
+                    let what = format!("body {on_body}, {gesture:?} at {x},{y}");
+                    let beyond = beyond_a_copy(&effects);
+                    assert!(beyond.is_empty(), "{what}: {beyond:?}");
+                    assert_eq!(opened(t), Vec::<&str>::new(), "{what}");
+                    press(t, KeyCode::Esc);
+                }
+            }
+        }
+    });
+    crate::set_mouse_capture_for_test(false);
+}
+
+/// A thread of the largest bodies there are, sixty-four of them, opens, scrolls
+/// and shows each whole.
+#[test]
+fn sixty_four_of_the_largest_bodies_are_read() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.app.settle_boards(&std::collections::HashSet::new());
+        let long = crate::agent::board_posts::body(&"\u{301}\u{202e}\t".repeat(5_900)).unwrap();
+        assert!(long.len() > 60_000, "premise: {}", long.len());
+        let said = (1..=64).map(|n| {
+            Said::Post(Post {
+                number: n,
+                text: format!("part {n}"),
+                body: format!("{n}{long}"),
+                answers: (n > 1).then_some(1),
+                ..Post::default()
+            })
+        });
+        let whose = Whose::Home(t.home(0));
+        t.app.state.board_posts.replace(&whose, said.collect());
+        let thread = open_thread(t, 1);
+        let heads = thread.iter().filter(|l| l.starts_with('#')).count();
+        assert_eq!(heads, 64);
+        frame(t, 80, 24);
+        press(t, KeyCode::Char('G'));
+        press(t, KeyCode::Enter);
+        assert_eq!(page(t).concat(), format!("64{long}"));
+        press(t, KeyCode::Char('G'));
+        frame(t, 80, 24);
+    });
+}
+
+/// A thread whose first post this spyc can't show, a later one's `note`, goes by
+/// the number that the row, the page and the question have.
+#[test]
+fn what_is_said_of_a_thread_has_the_number_it_was_shown_with() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        posts(t, 0, tab, json!({"text": "to be kept"}));
+        let mut text = std::fs::read_to_string(&files()[0]).unwrap();
+        for line in [
+            json!({"post": 2, "at": 1, "kind": "note", "title": "n", "tab": "", "agent": "user", "place": ""}),
+            json!({"post": 3, "at": 1, "kind": "result", "title": "yes", "tab": "", "agent": "x", "place": "", "answers": 2}),
+        ] {
+            text += &format!("{line}\n");
+        }
+        std::fs::write(&files()[0], text).unwrap();
+        t.app.look_at_boards();
+        until(t, "the note's answer", |t| {
+            let shown = board(t).concat().contains(" #3 ");
+            press(t, KeyCode::Char('q'));
+            shown
+        });
+        board(t);
+        highlight(t, " #3 ");
+        press(t, KeyCode::Char('x'));
+        assert!(asked(t).expect("a question").contains("#3"));
+        press(t, KeyCode::Char('y'));
+        let mut said = String::new();
+        until(t, "an answer to y", |t| {
+            let view = t.app.view.project().pager.as_ref().unwrap();
+            said = view.flash.clone().unwrap_or_default();
+            !said.is_empty()
+        });
+        assert!(said.contains("#3 taken off"), "{said}");
+    });
+}
+
+/// With threads on it an open board wakes the loop for the next age that reads
+/// differently and no sooner, a thread's page and a body's not at all.
+#[test]
+fn a_board_with_threads_wakes_only_for_an_age() {
+    with_projects(THREE, 0, |t| {
+        let tab = t.agent(0);
+        posts(t, 0, tab, json!({"text": "x", "body": "y"}));
+        let ctx = &mut RunCtx::for_test();
+        board(t);
+        settle(t, 1, ctx);
+        let next = ctx.scheduler.next().expect("an age");
+        assert!(next > t.at(30), "sooner than a minute on");
+        for _ in 0..50 {
+            assert!(!settle(t, 1, ctx), "a frame for nothing");
+        }
+        highlight(t, " #1 ");
+        for page in ["the thread", "the body"] {
+            press(t, KeyCode::Enter);
+            settle(t, 1, ctx);
+            assert_eq!(ctx.scheduler.next(), None, "{page}");
+            assert!(!settle(t, 1, ctx), "{page}: a frame for nothing");
+        }
+    });
+}
