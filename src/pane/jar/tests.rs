@@ -481,7 +481,7 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
                 let _ = done.send(
                     spawn_marking(&place, &mark)
                         .err()
-                        .map(|e| (format!("{e:#}"), no_usable_jar(&e).is_some())),
+                        .map(|e| (format!("{e:#}"), e.is::<NoUsableJar>())),
                 );
             });
         }

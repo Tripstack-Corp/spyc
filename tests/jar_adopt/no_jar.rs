@@ -27,7 +27,7 @@ impl Way {
             Self::Missing => ["thereisno", INSTALL],
             Self::AnotherBuild => ["isanotherbuild", INSTALL],
             Self::NotAllowed => ["can'trun", INSTALL],
-            Self::NoRuntimeDir => ["can'tbemade", "Set$XDG_RUNTIME_DIR"],
+            Self::NoRuntimeDir => ["can'tbemade", "set$XDG_RUNTIME_DIRtoadirectoryofyours"],
         }
     }
 }

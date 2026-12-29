@@ -218,7 +218,7 @@ impl App {
 
     /// Whether this session runs programs in jars.
     fn jars_wanted(&self) -> bool {
-        self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen
+        self.state.active_project().config.pane.jars
     }
 
     /// Whether a tab, capture or task of this spyc's is still starting or

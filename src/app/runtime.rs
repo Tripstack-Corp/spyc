@@ -547,9 +547,6 @@ pub(super) struct Runtime {
     /// The place every tab's jar starts in: this user's when `None`, a
     /// test's own otherwise.
     pub(super) jar_place: Option<crate::pane::jar::Place>,
-    /// Whether this session runs tabs without jars, there being no usable
-    /// one, and the tabs waiting on the user's answer (`app::jarless`).
-    pub(super) jarless: super::jarless::Jarless,
     /// The newest of each kind of request only the newest of which counts.
     pub(super) latest: Latest,
     /// The watcher's events a worker judges by the exclude files, and those
@@ -720,7 +717,6 @@ impl Runtime {
             released: false,
             release_on_quit: None,
             jar_place: None,
-            jarless: super::jarless::Jarless::default(),
             latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
             shell_looks: super::shell_agents::Looks::default(),

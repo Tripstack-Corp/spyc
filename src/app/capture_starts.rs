@@ -10,8 +10,8 @@
 //! A capture's jar keeps its output and exit until spyc collects them
 //! (`spyc_jar::cli::UNTIL_READ`): with spyc there, the jar ends as its
 //! program's exit is read; after a crash, it waits for a spyc to read it.
-//! One that can't start says why as the capture's output; for want of a
-//! usable jar, spyc offers to run without jars (`app::jarless`).
+//! One that can't start says why as the capture's output, and what to do for
+//! want of a usable jar.
 
 use std::path::Path;
 
@@ -67,7 +67,7 @@ impl App {
         dir: &Path,
         told: [(&str, &str); 3],
     ) -> anyhow::Result<(PtyHost, Option<u64>)> {
-        let jars = self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen;
+        let jars = self.state.active_project().config.pane.jars;
         let env = self.state.active_project().env.pairs();
         if !jars {
             #[cfg(test)]
@@ -208,9 +208,6 @@ impl App {
                 host
             }
             Err(e) => {
-                if let Some(why) = jar::no_usable_jar(&e) {
-                    self.capture_has_no_usable_jar(why);
-                }
                 let whose = self.whose_jar(id);
                 let why = e.downcast_ref::<jar::NoJarToTake>().map_or_else(
                     || format!("{e:#}").replace("this tab's", whose),

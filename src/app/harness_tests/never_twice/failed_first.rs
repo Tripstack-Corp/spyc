@@ -210,32 +210,6 @@ fn a_restart_after_a_restore_whose_worker_panicked_first_looks_for_the_program()
     });
 }
 
-/// `y` to running tabs without jars starts the failed tab again on a PTY of
-/// spyc's: it looks first too.
-#[test]
-fn the_offer_to_run_without_jars_looks_for_a_failed_tabs_program() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, saved) = outlived_its_spyc(&mut app, dir.path());
-        let _ends = Ends(vec![first]);
-        restore_stops(&mut app, dir.path(), &saved, first);
-        let tab = tabs(&mut app).active_info().id.clone();
-        app.tab_has_no_usable_jar(app.state.active, tab, (None, None), "none here");
-        app.handle_key(key('y')).unwrap();
-        app.run_tabs_without_jars();
-        eventually("the tab to start or refuse", || {
-            starts(dir.path()).len() > 1
-                || held_text(&mut app)
-                    .replace('\n', "")
-                    .contains("nothing was started")
-        });
-        let shown = held_text(&mut app).replace('\n', "");
-        still_one_copy(dir.path(), first, &shown);
-        looks_first(&mut app, dir.path(), first);
-    });
-}
-
 /// A save of the failed tab names the program, and a kill gone to it, so a
 /// restore of it looks.
 fn a_failed_tabs_save_names_its_program(state: SavedProgramState) {

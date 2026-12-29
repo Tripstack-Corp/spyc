@@ -14,7 +14,7 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 16] = [
+    const SOURCES: [&str; 15] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
         "src/app/pane_starts/far.rs",
@@ -25,7 +25,6 @@ mod checks {
         "src/app/capture_starts/left.rs",
         "src/app/jar_upgrades.rs",
         "src/app/orphan_jars.rs",
-        "src/app/jarless.rs",
         "src/app/jar_info.rs",
         "src/app/jarred_tasks.rs",
         "src/app/pager_handler/pager_action.rs",
@@ -657,8 +656,8 @@ mod checks {
                        fn ends(p: Pane) { p.shutdown_detached(Duration::from_millis(1)); }\n";
         let dir = super::super::test_dir::TestDir::new("jwg");
         std::fs::create_dir_all(dir.path().join("src/app")).unwrap();
-        std::fs::write(dir.path().join("src/app/jarless.rs"), planted).unwrap();
-        let seen = found(dir.path(), &["src/app/jarless.rs"]);
+        std::fs::write(dir.path().join("src/app/jar_info.rs"), planted).unwrap();
+        let seen = found(dir.path(), &["src/app/jar_info.rs"]);
         let listed = listed();
         let unlisted: Vec<_> = seen.difference(&listed).map(|(_, n)| n.as_str()).collect();
         assert_eq!(

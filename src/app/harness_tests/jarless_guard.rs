@@ -22,11 +22,8 @@ app::detach::tests::detach_is_refused_while_a_capture_runs_outside_a_jar
 app::detach::tests::detach_is_refused_while_a_tab_runs_outside_a_jar
 app::harness_tests::command_settings::a_capture_that_holds_up_a_handover_is_named_by_its_program
 app::harness_tests::detach_waits::a_tab_outside_a_jar_is_refused_without_a_wait
-app::harness_tests::held_keys::a_tab_started_again_without_a_jar_gets_what_was_typed
-app::harness_tests::held_keys::checker::a_checkers_random_orders_keep_every_key
 app::harness_tests::held_keys::what_is_typed_as_a_tab_restarts_goes_to_the_new_program
 app::harness_tests::jar_captures::an_upgrade_in_place_ends_a_task_outside_a_jar_not_one_whose_jar_starts
-app::harness_tests::jar_start::with_no_usable_jar_a_tab_opened_once_the_user_says_so_runs_without_one
 app::harness_tests::never_twice::earlier::a_jars_off_restart_whose_jar_dies_after_its_read_starts_no_second_copy
 app::harness_tests::never_twice::earlier::a_restore_beside_what_a_jarless_tab_left_names_no_jar
 app::harness_tests::never_twice::exited::a_restart_without_jars_right_after_its_programs_exit_asks_nothing
@@ -38,7 +35,6 @@ app::harness_tests::never_twice::failed_first::a_restart_after_a_restore_whose_w
 app::harness_tests::never_twice::failed_first::a_save_naming_no_program_whose_restore_failed_first_never_restarts
 app::harness_tests::never_twice::failed_first::a_save_of_a_tab_whose_start_failed_first_names_its_program
 app::harness_tests::never_twice::failed_first::a_save_of_a_told_tab_whose_start_failed_first_says_it_was_told
-app::harness_tests::never_twice::failed_first::the_offer_to_run_without_jars_looks_for_a_failed_tabs_program
 app::harness_tests::never_twice::looks_first::a_key_at_a_tab_that_cant_be_restarted_promises_no_restart
 app::harness_tests::never_twice::looks_first::a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run
 app::harness_tests::never_twice::looks_first::a_start_refused_for_its_long_directory_never_runs_a_second_copy
@@ -47,7 +43,6 @@ app::harness_tests::never_twice::nothing_left::a_closed_tabs_mark_with_jars_off_
 app::harness_tests::never_twice::nothing_left::a_restore_refused_beside_a_marked_program_leaves_its_mark
 app::harness_tests::never_twice::refuted::a_hooks_restart_while_a_jars_off_restart_starts_starts_no_copy_beside_it
 app::harness_tests::never_twice::refuted::a_second_restart_while_a_jars_off_restart_starts_starts_no_copy_beside_it
-app::harness_tests::never_twice::replaced::running_without_a_jar_beside_a_start_in_flight_lands_nothing_stale_on_the_tab
 app::harness_tests::never_twice::restarting_with_jars_off_ends_the_program_in_its_jar_first
 app::harness_tests::never_twice::starting::a_hooks_restart_with_jars_off_of_a_tab_still_starting_never_says_it_restarted
 app::harness_tests::never_twice::survivors::a_jarless_tab_restored_beside_what_it_left_starts_once_that_has_gone
@@ -82,12 +77,11 @@ app::harness_tests::unseen_ends::ctrl_a_shift_k_asks_about_a_program_that_may_st
 app::harness_tests::unseen_ends::pane_to_task_asks_about_a_program_that_may_still_run
 app::harness_tests::unseen_ends::the_first_press_of_a_quit_names_a_program_that_may_still_run
 app::harness_tests::upgrade_answers::an_upgrade_in_place_is_refused_for_what_runs_outside_a_jar
-app::jarless::tests::a_tab_whose_jar_may_still_run_is_not_started_without_one
 app::mouse::confirm_click_tests::a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run
 ";
 
 /// How many tests [`LIST`] names. Lower it with the list, never raise it.
-const STILL_OUTSIDE: usize = 69;
+const STILL_OUTSIDE: usize = 63;
 
 /// The tests [`LIST`] names, in its order.
 fn listed() -> impl Iterator<Item = &'static str> {

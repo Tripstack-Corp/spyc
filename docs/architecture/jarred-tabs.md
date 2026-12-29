@@ -124,17 +124,15 @@ decides what a build does by its version (`src/version_guard.rs`).
   `PtyHost::spawn` to one launch on a PTY of spyc's own, a start with no jar
   asked for, and `no_start_with_a_record_reaches_a_pty_around_its_jar` holds
   `src/app` to those starts: an overlay, and a tab or capture with jars off.
-- **No usable jar is the user's call** (the owner's decision of 2026-11-16,
-  `src/app/jarless.rs`). A `spyc-jar` missing from beside spyc, one that
-  can't run, one of another build, or one that doesn't speak spyc's wire
-  version fails the tab with `jar::NoUsableJar`: it ends `[not started]`,
-  saying to check spyc's installation, and spyc offers once a session, in a
-  pop-up, to run tabs without jars. Taken, each such tab starts again on a
-  PTY of spyc's, and so does every tab after until spyc quits; declined,
-  they stay `[not started]`. A restored tab whose jar may still run is never
-  started that way, since its program would run twice. Unit tests start
-  with jars off (`jar::BY_DEFAULT`), so none starts a jar in the
-  user's own runtime directory.
+- **A tab with no jar to run in says why and what to do** (#1612). A
+  `spyc-jar` missing from beside spyc, one that can't run, one of another
+  build, or one that doesn't speak spyc's wire version fails the tab with
+  `jar::NoUsableJar`: it ends `[not started]`, saying to check spyc's
+  installation. A runtime directory that can't be made, or isn't this user's
+  alone, fails it with what to set instead (`Place::prepare`). `^a R` starts
+  it once that is mended: a store that found no usable `spyc-jar` looks again
+  for the next start (`store::start`). No unit test starts a jar in the user's
+  own runtime directory (`pane_starts::this_users`).
 - **A jar knows what it holds** (R18, `src/app/jar_info.rs`). spyc tells
   each tab's jar `is`, `pane_id`, `label`, `agent`, `project` and
   `project_home` on the loop's pass before it waits, only what changed since
@@ -171,7 +169,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   `spyc_jar::cli::UNTIL_READ`): with spyc there, the jar ends as spyc
   acknowledges the exit, which it does as it reads it; after a crash, the
   jar waits for a spyc to read it. No usable jar fails the capture with
-  why, and offers to run without jars.
+  why and what to do.
 
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that

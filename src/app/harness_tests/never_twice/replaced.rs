@@ -218,8 +218,7 @@ fn arrives(
 }
 
 /// `^a R` again while a start is in flight, that start being `^a R`'s
-/// after a start that failed for want of a usable jar (declined to run
-/// without one). The earlier start's pane, landing late, finds nothing of
+/// after a start that failed for want of a usable jar. The earlier start's pane, landing late, finds nothing of
 /// the tab `^a R` made, and nothing says `^a R` starts it again while that
 /// pane's program runs.
 #[test]
@@ -230,11 +229,6 @@ fn restarting_again_after_a_failed_start_lands_nothing_stale_on_the_new_start() 
         let mut app = jar_app(dir.path(), missing, crate::pane::jar::place::HOLD);
         assert!(app.open_pane_tab_in(&marking(dir.path()), dir.path()));
         land(&mut app);
-        assert!(
-            crate::app::harness_tests::jar_start::offering(&app),
-            "premise: the first start failed for want of a usable jar"
-        );
-        app.handle_key(key('n')).unwrap();
         eventually("the failed start's tab to end", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
@@ -300,48 +294,6 @@ fn restarting_while_a_failed_starts_landing_waits_lands_nothing_on_the_new_start
             "^a R while a failed start's landing is outstanding",
             &before,
             Stale::KilledUnanswered,
-            program,
-        );
-    });
-}
-
-/// The fallback to running tabs without a jar (`start_without_jar` →
-/// `restart_tab_now`), taken from the offer while the tab's start is in
-/// flight. That start's pane, landing late, finds nothing of the tab the
-/// fallback made, and no second copy runs beside its program.
-#[test]
-fn running_without_a_jar_beside_a_start_in_flight_lands_nothing_stale_on_the_tab() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(
-            dir.path(),
-            numbered_jar(dir.path()),
-            crate::pane::jar::place::HOLD,
-        );
-        assert!(app.open_pane_tab_in(&marking(dir.path()), dir.path()));
-        let program = leave_outstanding(&mut app, dir.path(), 1, Stale::Ran);
-        let _ends = Ends(vec![program]);
-        let before = identity(&mut app);
-        let project = app.state.active;
-        app.tab_has_no_usable_jar(
-            project,
-            before.0.clone(),
-            (None, None),
-            "no usable spyc-jar here",
-        );
-        assert!(
-            crate::app::harness_tests::jar_start::offering(&app),
-            "premise: spyc offers to run tabs without jars"
-        );
-        let fx = app.handle_key(key('y')).unwrap();
-        assert!(matches!(fx.as_slice(), [Effect::RunTabsWithoutJars]));
-        app.run_tabs_without_jars();
-        arrives(
-            &mut app,
-            dir.path(),
-            "the fallback to a start without a jar",
-            &before,
-            Stale::Ran,
             program,
         );
     });

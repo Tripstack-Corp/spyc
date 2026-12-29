@@ -27,7 +27,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, bail};
@@ -43,8 +43,8 @@ pub enum Binary {
     /// couldn't hold a copy that runs (a state directory mounted `noexec`,
     /// say).
     Beside(PathBuf, String),
-    /// No usable jar this session: the `spyc-jar` beside spyc is missing,
-    /// can't run, or isn't this build's.
+    /// No usable jar: the `spyc-jar` beside spyc is missing, can't run, or
+    /// isn't this build's.
     None(String),
 }
 
@@ -157,7 +157,7 @@ fn beside(source: &Path, build: Build, why: String, wanted: &dyn Fn() -> bool) -
 
 fn another_build(source: &Path, (commit, built): &(String, String), build: Build) -> String {
     format!(
-        "{} is another build ({commit} {built}, not {} {}): was spyc upgraded while it started?",
+        "{} is another build ({commit} {built}, not {} {}): if spyc was upgraded since it started, start it again",
         source.display(),
         build.commit,
         build.built
@@ -442,18 +442,21 @@ static READY: Mutex<Option<Binary>> = Mutex::new(None);
 static READY_CV: Condvar = Condvar::new();
 /// Whether the worker was started, held while it is.
 static STARTED: Mutex<bool> = Mutex::new(false);
-/// When the worker was started.
-static SINCE: OnceLock<Instant> = OnceLock::new();
+/// When the worker was started, the last time.
+static SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 /// spyc is quitting: the worker waits for no binary ([`give_up`]).
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
-/// Start the store's worker, once a session: copy, check, then sweep. With no
-/// thread to be had it is an error, and the next to ask starts it.
+/// Start the store's worker: copy, check, then sweep. Once a session, but one
+/// that found no usable `spyc-jar` is started again by the next to ask, who may
+/// have mended that. With no thread to be had it is an error, and the next to
+/// ask starts it.
 pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) -> anyhow::Result<()> {
     start_unless(&STARTED, root, source, sockets)
 }
 
-/// [`start`], unless `started` says it was.
+/// [`start`], unless `started` says it was and its outcome is awaited or of
+/// use.
 pub(super) fn start_unless(
     started: &Mutex<bool>,
     root: PathBuf,
@@ -462,7 +465,16 @@ pub(super) fn start_unless(
 ) -> anyhow::Result<()> {
     let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
     if *started {
-        return Ok(());
+        let mut ready = READY.lock().unwrap_or_else(PoisonError::into_inner);
+        let found_none = !given_up() && matches!(*ready, Some(Binary::None(_)));
+        if found_none {
+            *ready = None;
+        }
+        drop(ready);
+        if !found_none {
+            return Ok(());
+        }
+        *started = false;
     }
     let since = Instant::now();
     crate::threads::refusable(std::thread::Builder::new())
@@ -476,7 +488,7 @@ pub(super) fn start_unless(
                     at.display()
                 ),
                 Binary::None(_) if !wanted() => {}
-                Binary::None(why) => eprintln!("spyc: no usable spyc-jar this session: {why}"),
+                Binary::None(why) => eprintln!("spyc: no usable spyc-jar: {why}"),
             }
             let ours = match &binary {
                 Binary::Entry(e) => e.clone(),
@@ -491,7 +503,7 @@ pub(super) fn start_unless(
             crate::spyc_debug!("jar store sweep: {} entries removed", removed.len());
         })
         .context("no thread could be started to ready spyc-jar")?;
-    let _ = SINCE.set(since);
+    *SINCE.lock().unwrap_or_else(PoisonError::into_inner) = Some(since);
     *started = true;
     drop(started);
     Ok(())
@@ -506,7 +518,8 @@ pub fn ready() -> Option<Binary> {
 /// Since when the worker [`start`]ed is at work; `None` once it is done, or
 /// before it starts.
 pub fn waited_on_since() -> Option<Instant> {
-    ready().is_none().then(|| SINCE.get().copied()).flatten()
+    let since = *SINCE.lock().unwrap_or_else(PoisonError::into_inner);
+    since.filter(|_| ready().is_none())
 }
 
 /// Wait for no binary any more, as spyc goes, by a quit or a handover: a `spyc-jar` still slow to

@@ -98,14 +98,6 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),
-        PromptKind::JarlessFallback => (
-            " spyc — no usable spyc-jar ",
-            76,
-            &[
-                ("[y] ", "run without jars     ", KeyCode::Char('y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
         _ => return None,
     })
 }

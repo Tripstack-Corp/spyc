@@ -25,12 +25,12 @@
 //! - `welcome`: why a new jar's start failed before it welcomed spyc.
 //! - `whose`: whose a jar is, as it tells an agent's MCP proxy.
 //!
-//! With jars on, a tab's program runs in a jar or not at all: a jar that
+//! A tab's program runs in a jar or not at all: a jar that
 //! can't be started, ends before it answers (one that doesn't speak this
 //! spyc's wire version exits with 75 first) or doesn't answer while it holds
 //! the program fails the tab, and nothing runs (SPYC-TRAP `jar-or-nothing`).
-//! One with no usable `spyc-jar` fails with [`NoUsableJar`], and spyc offers
-//! to run tabs without jars (`app::jarless`).
+//! One with no usable `spyc-jar` fails with [`NoUsableJar`], and one whose
+//! sockets' directory can't be readied says so, each with what to do.
 //! Every wait here blocks, so the loop never makes one: a tab's jar is
 //! started or taken back on a worker (`app::pane_starts`).
 //!
@@ -167,7 +167,7 @@ pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
-pub use not_started::{NoUsableJar, StillRuns, no_usable_jar};
+pub use not_started::{NoUsableJar, StillRuns};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
@@ -622,7 +622,7 @@ fn start_bytes(start: &spyc_jar::cli::Start, told: &spyc_jar::cli::Info) -> Vec<
 /// Start a jar running `argv` in `cwd` at `rows` x `cols`, with `env` added
 /// to spyc's own, and take it as its owner.
 ///
-/// SPYC-TRAP(jar-or-nothing): with jars on, a tab's program runs in a jar or
+/// SPYC-TRAP(jar-or-nothing): a tab's program runs in a jar or
 /// not at all. A jar that can't be started is the tab's failure, said in the
 /// error, never a program run another way that would die with spyc.
 pub fn spawn(

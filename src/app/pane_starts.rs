@@ -329,6 +329,7 @@ pub(super) fn place_while(
     place.map_or_else(|| this_users(watch), |place| Ok(place.clone()))
 }
 
+/// This user's place, where no unit test starts a jar.
 fn this_users(watch: &jar::Watch) -> anyhow::Result<jar::Place> {
     if cfg!(test) {
         anyhow::bail!("this test gave its jars no place: make its app with `App::test_app_in_jars`")
@@ -393,10 +394,9 @@ impl JarredLaunch {
 }
 
 impl App {
-    /// A tab's pane: with jars on, a stand-in, its own pane launched on a
-    /// worker; otherwise, or once the user chose to run tabs without a
-    /// usable jar (`app::jarless`), `launch`'s, its program on a PTY of
-    /// spyc's. Either way, a jar the tab's `record` names is asked first.
+    /// A tab's pane: with `jars`, a stand-in, its own pane launched on a
+    /// worker; otherwise `launch`'s, its program on a PTY of spyc's. Either
+    /// way, a jar the tab's `record` names is asked first.
     pub(super) fn launch_tab_pane(
         &self,
         launch: crate::pane::Launch,
@@ -405,7 +405,7 @@ impl App {
         record: Record,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
-        let jarred = jars && !self.runtime.jarless.chosen;
+        let jarred = jars;
         // SPYC-TRAP(jar-never-twice): the jar the record names, asked before
         // any program starts.
         let held = jar::held(record.socket(), record.process())
@@ -485,7 +485,7 @@ impl App {
                 | Record::None
                 | Record::Lost(..),
             ) => {
-                let why = self.left_in_its_jar(jars, &socket, record.told());
+                let why = Self::left_in_its_jar(&socket, record.told());
                 let left = jar::detached(&socket, &why, size).or_process(record.process());
                 let mut pane = Pane::standing_in(left, false, size, wake)?;
                 pane.host.set_told_to_end(record.told());
@@ -520,12 +520,8 @@ impl App {
     /// What a restored tab whose jar at `socket` runs says when this spyc
     /// runs tabs without jars: why it wasn't started, and what to do; `told`
     /// once a kill went to its program, its end unseen (#1792).
-    fn left_in_its_jar(&self, jars: bool, socket: &Path, told: bool) -> String {
-        let cause = if jars {
-            "this session runs tabs without jars, as you chose"
-        } else {
-            "`[pane] jars = false` runs tabs without jars"
-        };
+    fn left_in_its_jar(socket: &Path, told: bool) -> String {
+        let cause = "`[pane] jars = false` runs tabs without jars";
         let ends = if told { " if it hasn't ended," } else { "" };
         format!(
             "{}, so it wasn't started again here: {cause}.\n^a R ends it in its jar{ends} and \
@@ -801,13 +797,12 @@ impl App {
     }
 
     /// `pane` in the place of the tab `tab`'s stand-in, or, when it never
-    /// started its program, a stand-in saying why; one for want of a usable
-    /// jar is offered to run without one (`app::jarless`). It lands only on
+    /// started its program, a stand-in saying why. It lands only on
     /// the stand-in of the start that launched it: one that finds none, its
     /// tab closed, restarted or put back by a restore since, is ended.
     fn land_pane_start(&mut self, start: PaneStart) {
         let PaneStart {
-            project,
+            project: _,
             tab,
             start,
             pane,
@@ -820,7 +815,6 @@ impl App {
         } = start;
         let wake = self.make_pane_wake();
         let exit_wake = wake.clone();
-        let jarless = self.runtime.jarless.chosen;
         let tokenless = self.tokenless_at_its_own(pane.as_ref().ok(), socket.as_deref());
         let Some(entry) = self
             .runtime
@@ -834,11 +828,6 @@ impl App {
         };
         let size = entry.pane.host.last_size;
         let started = pane.is_ok();
-        let unusable = pane
-            .as_ref()
-            .err()
-            .and_then(jar::no_usable_jar)
-            .map(str::to_string);
         let mut pane = match pane {
             // A tab left detached runs nothing here: what its start started,
             // nothing named.
@@ -885,9 +874,6 @@ impl App {
         }
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
-        // Started again below, without a jar: the same start to whoever typed.
-        let again =
-            (unusable.is_some() && !retake && jarless).then(|| entry.pane.take_held_input());
         if let Some(said) = typed::hand_on(entry, &mut pane, started) {
             self.state.flash_error(said);
         }
@@ -902,13 +888,7 @@ impl App {
         if ran {
             self.say_started(&tab, notes, last.as_ref());
         }
-        if let Some(why) = unusable
-            && !retake
-        {
-            self.hand_to_the_next_start(&tab, again.unwrap_or_default(), |app| {
-                app.tab_has_no_usable_jar(project, tab.clone(), (socket, process), &why);
-            });
-        } else if start.owes_a_restart() {
+        if start.owes_a_restart() {
             self.restart_as_asked(&tab);
         }
     }

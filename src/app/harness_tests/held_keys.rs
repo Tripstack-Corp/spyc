@@ -624,27 +624,6 @@ fn what_a_tab_out_of_view_never_had_is_said_of_that_tab() {
     });
 }
 
-/// A tab started again without a jar, the user having chosen that, is still
-/// the start that was typed into: its program has it all.
-#[test]
-fn a_tab_started_again_without_a_jar_gets_what_was_typed() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), dir.path().join("no-such-jar"), HOLD);
-        go(dir.path(), "a");
-        let program = reader(dir.path(), "a", "\\033[?2004h");
-        assert!(app.open_pane_tab_in(&program, dir.path()));
-        assert!(tabs(&mut app).active().starting(), "premise: it starts");
-        types(&mut app, "typed.");
-        // The answer to another tab's offer, this start under way.
-        app.runtime.jarless.chosen = true;
-        let read = read_to(&mut app, dir.path(), "a", b".");
-        end(&mut app);
-        assert_eq!(read, "typed.");
-        assert!(!said(&app).contains("wasn't sent"), "{}", said(&app));
-    });
-}
-
 /// A project closed while a tab of it starts says what that tab held, as that
 /// tab's.
 #[test]

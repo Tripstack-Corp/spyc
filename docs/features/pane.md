@@ -667,10 +667,9 @@ run:
   That is so when the program, or the shell that started it, opened `/dev/tty`, as bash
   does when it starts.
 
-Closing the tab ends that program too. Without a jar, spyc sends it a hangup, then kills
-it if it still runs two seconds later. If you quit or detach in those two seconds, spyc
-waits. Only when spyc itself is killed then does a program that ignores the hangup run
-on.
+Closing the tab ends that program too. It gets a hangup and a kill two seconds later if it
+still runs. If you quit or detach in those two seconds, spyc waits. Only when spyc itself
+is killed then can a program that ignores the hangup run on.
 
 ### Codex's own directory
 
@@ -829,7 +828,7 @@ tab may still run, or nothing names it, the label can be `[detached]`, `[jar los
 before:
 
 - **It had none, or spyc saw it end.** `^a R` starts the tab.
-- **It may still run,** as when the restored tab ran without a jar. `^a R` looks for it
+- **It may still run,** as when a spyc before 3.1 ran the tab without a jar. `^a R` looks for it
   first. While it runs, spyc starts nothing and gives the `kill` that ends it. Once it
   has ended, `^a R` starts the tab. That also holds in a later session.
 - **Nothing says which program it was.** `^a R` never starts the tab, and the tab says
@@ -878,7 +877,6 @@ program running.
 | This spyc has no token for the jar. The token is a small file that lets spyc talk to it | `spyc --jars` lists the jar and its pid. `^a R` starts nothing |
 | Nothing can tell whether the jar still runs | `^a R` starts nothing while that is so |
 | The jar runs but can't be reached. Its socket went with the runtime directory, as when you log out and in again within a minute | Wait up to a minute for the jar to put the socket back. Then `^a R` takes the tab back with its program untouched. If the jar ends first, the tab becomes `[jar lost]` |
-| This spyc runs tabs without jars, and doesn't start the program a second time | To take the program back, run `spyc -r` again, without `[pane] jars = false` in your config. `^a R` asks, then ends the program and starts it here |
 | The jar sent a message that this spyc doesn't know, as the jar of a newer spyc can | See [below](#a-jar-from-a-newer-spyc) |
 | The program outlived its jar | See [When a jar is lost](#when-a-jar-is-lost) |
 
@@ -989,8 +987,14 @@ A path is cut at its front, so you see its end.
 
 ### If spyc can't start a jar
 
-- When no `spyc-jar` beside spyc works, spyc says to check your installation. Once in a
-  session it offers to run tabs without jars.
+A tab whose jar can't start is `[not started]`, and its screen says why and what to do.
+spyc never runs its program outside a jar. Put it right, then press `^a R` in the tab.
+
+- **No `spyc-jar` beside spyc works:** it isn't there, may not run or is another build's.
+  Install spyc again, `spyc-jar` with it. If you upgraded spyc while it ran, start it
+  again.
+- **The directory for jars can't be made, or isn't yours alone.** Set `$XDG_RUNTIME_DIR`
+  to a directory of yours, or `$TMPDIR` where that isn't set, and start spyc again.
 - When spyc's own copy of `spyc-jar` can't run, spyc uses the one beside it for the
   session, and says so once.
 - When `spyc-jar` is only slow to start, tabs and `!` commands wait for it. After a

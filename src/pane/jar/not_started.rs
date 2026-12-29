@@ -5,8 +5,7 @@
 use std::path::PathBuf;
 
 /// No `spyc-jar` this session can start: none beside spyc, one that can't
-/// run, or another build's. Jars on, a tab fails with it, and spyc offers to
-/// run tabs without jars (`app::jarless`).
+/// run, or another build's. A tab or capture fails with it, saying what to do.
 #[derive(Debug)]
 pub struct NoUsableJar(pub String);
 
@@ -35,8 +34,3 @@ impl std::fmt::Display for StillRuns {
 }
 
 impl std::error::Error for StillRuns {}
-
-/// Why a tab's start failed for no usable jar, when it did.
-pub fn no_usable_jar(e: &anyhow::Error) -> Option<&str> {
-    e.downcast_ref::<NoUsableJar>().map(|n| n.0.as_str())
-}

@@ -234,11 +234,6 @@ pub enum PromptKind {
     /// other key) requests the abort. Raised from the runaway watchdog
     /// (`settle_lua_runaway`); the worker's hard ceiling is the backstop.
     LuaRunaway,
-    /// Jars are on, and no `spyc-jar` this session can start is usable
-    /// (`app::jarless`): run tabs without jars this session? `y` does, and
-    /// starts again each tab that failed for it; `n` or `Esc` leaves them
-    /// `[not started]`; any other key re-raises it.
-    JarlessFallback,
     /// `:upgrade` found an older spyc installed (`detach::upgrade_ask`): move
     /// the session to it? Only `y` does; any other key stays.
     OlderUpgrade,
@@ -294,7 +289,6 @@ impl PromptKind {
             self,
             Self::HookConsent { .. }
                 | Self::ProjectTabsConsent { .. }
-                | Self::JarlessFallback
                 | Self::OlderUpgrade
                 | Self::TakeSession
                 | Self::StartHeld { .. }

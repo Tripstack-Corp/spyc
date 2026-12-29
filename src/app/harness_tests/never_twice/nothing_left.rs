@@ -131,7 +131,7 @@ fn an_exited_tab_whose_restart_failed_beside_its_jar_starts_again() {
     });
 }
 
-/// #2563: `^a R` with no `spyc-jar` to run, and `n` to running without jars:
+/// #2563: `^a R` with no `spyc-jar` to run:
 /// the restart ended the program, so once `spyc-jar` is back `^a R` starts the
 /// tab.
 #[test]
@@ -148,12 +148,7 @@ fn a_restart_with_no_spyc_jar_starts_again_once_it_is_back() {
         assert!(restart_asked(&app), "premise: ^a R asks");
         app.handle_key(key('y')).unwrap();
         lands(&mut app);
-        assert!(
-            matches!(&app.state.mode, Mode::Prompting(p)
-                if matches!(p.kind, PromptKind::JarlessFallback)),
-            "premise: it offers to run without jars"
-        );
-        app.handle_key(key('n')).unwrap();
+        assert!(matches!(app.state.mode, Mode::Normal), "it asks nothing");
         app.runtime.jar_place.as_mut().unwrap().binary = binary;
         starts_one_copy(&mut app, dir.path(), first);
     });

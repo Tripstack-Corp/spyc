@@ -5,7 +5,7 @@
 //! jars; one sent to the background while its jar starts gets its jar in its
 //! task, and one closed meanwhile leaves nothing running.
 
-use super::jar_start::{built_jar, eventually, gated_jar, jar_app, jar_says, offering, short_dir};
+use super::jar_start::{built_jar, eventually, gated_jar, jar_app, jar_says, short_dir};
 use super::*;
 
 /// Land the capture's host as the loop's drain does, through
@@ -96,10 +96,9 @@ fn a_capture_runs_in_a_jar_that_ends_once_its_exit_is_read() {
     });
 }
 
-/// No usable jar: the capture says why, and spyc offers to run without
-/// jars.
+/// No usable jar: the capture says why, and runs nothing.
 #[test]
-fn a_capture_with_no_usable_jar_says_why_and_offers_to_run_without() {
+fn a_capture_with_no_usable_jar_says_why_and_runs_nothing() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let missing = dir.path().join("missing").join("spyc-jar");
@@ -107,7 +106,7 @@ fn a_capture_with_no_usable_jar_says_why_and_offers_to_run_without() {
         let ran = dir.path().join("ran");
         app.start_capture(&format!("touch {}", ran.display()), "x", "x");
         land(&mut app);
-        assert!(offering(&app), "spyc offers to run without jars");
+        assert!(matches!(app.state.mode, Mode::Normal), "spyc asks nothing");
         eventually("the capture says why", || {
             shown(&mut app).contains("installation")
         });
@@ -643,7 +642,7 @@ fn an_upgrade_in_place_ends_a_task_outside_a_jar_not_one_whose_jar_starts() {
         };
         task(&mut app);
         assert_eq!(app.ends_in_place(), None);
-        app.runtime.jarless.chosen = true;
+        app.state.active_project_mut().config.pane.jars = false;
         task(&mut app);
         let said = |what: Option<crate::app::detach::Unjarred>| what.map(|u| u.said("", ""));
         assert_eq!(
