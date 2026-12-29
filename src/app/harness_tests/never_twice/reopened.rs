@@ -26,7 +26,6 @@ fn reopened_as_its_jar_goes(
 ) {
     with_three(|t| {
         let dir = short_dir();
-        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
         let Three { app, y, y_home, .. } = t;
         let place = app.runtime.jar_place.as_mut().unwrap();
         place.binary = pausing_at(dir.path(), "files-gone");

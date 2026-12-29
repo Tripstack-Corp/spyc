@@ -22,8 +22,8 @@
 //! jar, so until a save lists them the session on disk names the program the
 //! restart ended. A mark is on disk before its program can run, so reading a
 //! session finds what a spyc that crashed there had started ([`left_beside`],
-//! `state::sessions::started_since`). A restart with jars off is marked the
-//! same way, beside no token ([`mark_native`]).
+//! `state::sessions::started_since`). A spyc before 3.1 marked a restart outside
+//! a jar the same way, beside no token, and such a mark is still read.
 //!
 //! A jar holds its program until an owner's first hello, and one no owner
 //! asks goes with nothing run, so its start's mark says so until one does
@@ -148,7 +148,8 @@ pub struct Start {
     /// still name it by.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<String>,
-    /// The jar's socket: none with jars off, or where its path isn't text.
+    /// The jar's socket: none for a start outside a jar, as a spyc before 3.1
+    /// made one, or where its path isn't text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket: Option<PathBuf>,
     /// The jar as a process, once it has started.
@@ -510,47 +511,24 @@ pub(super) fn mark_taken(place: &Place, socket: &Path) -> Marked {
     marked
 }
 
-/// Mark a start whose program runs on a PTY of spyc's, by its tab's id: a
-/// restart, or one in the place of a start marked before. `None` for any other,
-/// which the session on disk already names, or never did.
-///
-/// SPYC-TRAP(jar-start-marked-first): a mark there may be the last word of a
-/// program that runs, so a start that is refused or fails puts it back, and one
-/// that can't replace it doesn't go ahead: read as it is, it would tell of the
-/// start before this one.
-pub(in crate::pane) fn mark_native(forget: &Forget) -> anyhow::Result<Option<Marked>> {
-    let (Some(tab), Ok(dir)) = (forget.tab(), super::place::tokens_dir()) else {
-        return Ok(None);
-    };
-    let path = path_of_tab(&dir, tab);
-    let before = super::tokens::read_own(&path);
-    let said = before.as_deref().and_then(starter_in);
-    let mut replaces = forget.replaced();
-    also(
-        &mut replaces,
-        said.map_or_else(Vec::new, |s| s.start.replaces),
-    );
-    // So may one of a tab this one replaces, which a save may still name.
-    let marked = |id: &String| path_of_tab(&dir, id).symlink_metadata().is_ok();
-    let replacing = before.is_some() || replaces.iter().any(marked);
-    if replaces.is_empty() && !replacing {
-        return Ok(None);
-    }
-    let start = Start {
-        tab: tab.to_string(),
-        replaces,
-        ..Start::default()
-    };
-    let mut marked = Marked::new(Some(path), start, before);
-    if let Err(e) = marked.written()
-        && replacing
-    {
-        // The mark there now is the earlier start's still.
-        marked.before = None;
+#[cfg(test)]
+pub mod before_3_1 {
+    use super::{JarProcess, Marked, Start, path_of_tab};
+
+    /// The mark a spyc before 3.1 left of a start outside a jar, of `tab`,
+    /// which had the ids `replaces` before: beside no token, and it names
+    /// `program`.
+    pub fn mark_outside_a_jar(tab: &str, replaces: Vec<String>, program: Option<JarProcess>) {
+        let dir = crate::pane::jar::place::tokens_dir().expect("a tokens directory");
+        let start = Start {
+            tab: tab.to_string(),
+            replaces,
+            ..Start::default()
+        };
+        let mut marked = Marked::new(Some(path_of_tab(&dir, tab)), start, None);
+        marked.runs(program);
         marked.keep();
-        return Err(e.context("the tab wasn't started, as spyc can't note that it is"));
     }
-    Ok(Some(marked))
 }
 
 /// Note in `forget` the ids its tab had before, as the marks of its last jar,
@@ -1215,43 +1193,6 @@ mod tests {
         std::fs::remove_dir_all(&place.tokens).unwrap();
         std::fs::write(&place.tokens, "in the way").unwrap();
         assert!(waits().is_none(), "nothing could be written");
-    }
-
-    /// #2563: a restart with jars off goes on where it can't be marked, but not
-    /// in the place of a tab with a mark, which would then speak for this start.
-    #[test]
-    fn a_restart_with_jars_off_is_marked_in_the_place_of_a_marked_tab() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let tmp = tempfile::tempdir().unwrap();
-        crate::state::with_state_root(tmp.path(), || {
-            let of_tab = |tab: &str| {
-                let forget = crate::pane::earlier::Forget::default();
-                forget.of_tab(tab);
-                forget
-            };
-            let restart = || {
-                let forget = of_tab("new");
-                forget.replacing(["old".to_string()]);
-                super::mark_native(&forget)
-            };
-            let dir = super::super::place::tokens_dir().unwrap();
-            let waiting = super::mark_waiting(None, &of_tab("old"), None).expect("a mark");
-            assert!(restart().is_ok(), "one that can be marked");
-            let mode = |mode| {
-                let mode = std::fs::Permissions::from_mode(mode);
-                std::fs::set_permissions(&dir, mode).unwrap();
-            };
-            mode(0o500);
-            let beside_a_mark = restart().map(drop);
-            mode(0o700);
-            drop(waiting);
-            mode(0o500);
-            let beside_none = restart().map(drop);
-            mode(0o700);
-            let e = beside_a_mark.expect_err("a start nothing says");
-            assert!(format!("{e:#}").contains("can't note that it is"), "{e:#}");
-            assert!(beside_none.is_ok(), "one nothing on disk speaks for");
-        });
     }
 
     /// SPYC-TRAP `jar-asked-on-disk-first`: an owner's hello goes only once the

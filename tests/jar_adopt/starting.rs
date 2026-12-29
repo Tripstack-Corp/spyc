@@ -59,7 +59,7 @@ fn the_look_leaves_a_jar_another_running_spyc_is_starting() {
     }
 
     // Another spyc, with no tab of its own, looks once.
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let logs = dirs.state.join("spyc");
     let looked = || -> bool {
         std::fs::read_dir(&logs)
@@ -175,7 +175,7 @@ fn the_look_shows_a_stopped_spycs_jar_as_held_by_it() {
     });
 
     // Another spyc, with no tab of its own, looks once.
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let other = Spyc::start(&dirs, &[]);
     left.0.push(other.pid());
     let held_by = format!("spyc {}", first.pid());
@@ -233,7 +233,7 @@ fn a_jar_taken_back_then_stopped_again_is_shown_held_by_its_spyc() {
     // Stopped past its lease again, another spyc looks once.
     kill_process(stopped, Signal::STOP).unwrap();
     eventually("its jar's lease lapsed again", lapsed);
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let other = Spyc::start(&dirs, &[]);
     left.0.push(other.pid());
     let held_by = format!("spyc {}", first.pid());
@@ -271,7 +271,7 @@ fn a_stopped_spyc_that_dies_leaves_its_jar_to_the_next_spycs_offer() {
     eventually("its jar's lease lapsed, no spyc its owner", || {
         described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
     });
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let held_by = format!("spyc {}", first.pid());
     let other = Spyc::start(&dirs, &[]);
     left.0.push(other.pid());
@@ -324,7 +324,7 @@ fn a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar() {
     let mut left = Leftovers(Vec::new());
     let pauses = pause_dir(&dirs, &["jar-spawned", "autosave"]);
     let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
     left.0.push(other.pid());
     other.eventually("the look, done", || {
@@ -362,7 +362,7 @@ fn a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar() {
             .iter()
             .any(|s| Path::new(s).file_name() == socket.file_name())
     });
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
     left.0.push(other.pid());
     other.eventually("the look, done", || {
@@ -409,7 +409,7 @@ fn a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar() 
     // Its first save is held too: made before the look, it would list the
     // jar the look is to find unlisted.
     let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let env = [
         ("SPYC_DEBUG", "1".as_ref()),
         ("SPYC_PAUSE", "orphans-between-reads".as_ref()),
@@ -446,118 +446,108 @@ fn a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar() 
 /// The owner's condition on spyc's pause points (#1793): `SPYC_PAUSE` and
 /// `SPYC_PAUSE_DIR` are a spyc's own, passed on to nothing it starts. A spyc
 /// started with both runs a tab whose program writes its environment to a
-/// file, once in a jar and once without one: neither environment has them.
+/// file, which has neither.
 #[test]
 fn a_spycs_pause_variables_reach_nothing_it_starts() {
-    for jars in [true, false] {
-        let dirs = dirs();
-        let seen = dirs.root.path().join("env");
-        std::fs::write(
-            dirs.home.join(".spycrc.toml"),
-            format!(
-                "[pane]\njars = {jars}\ntabs = [\"sh -c 'env > {0}.new; mv {0}.new {0}; exec cat'\"]\n",
-                seen.display()
-            ),
-        )
-        .unwrap();
-        let pauses = pause_dir(&dirs, &[]);
-        let env = [
-            ("SPYC_PAUSE", "jar-spawned,orphans-between-reads".as_ref()),
-            ("SPYC_PAUSE_DIR", pauses.as_os_str()),
-        ];
-        let mut left = Leftovers(Vec::new());
-        let spyc = Spyc::start_env(&dirs, &[], &env);
-        left.0.push(spyc.pid());
-        spyc.eventually("the tab's program writes its environment", || seen.exists());
-        let got = std::fs::read_to_string(&seen).unwrap();
+    let dirs = dirs();
+    let seen = dirs.root.path().join("env");
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        format!(
+            "[pane]\ntabs = [\"sh -c 'env > {0}.new; mv {0}.new {0}; exec cat'\"]\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    let pauses = pause_dir(&dirs, &[]);
+    let env = [
+        ("SPYC_PAUSE", "jar-spawned,orphans-between-reads".as_ref()),
+        ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+    ];
+    let mut left = Leftovers(Vec::new());
+    let spyc = Spyc::start_env(&dirs, &[], &env);
+    left.0.push(spyc.pid());
+    spyc.eventually("the tab's program writes its environment", || seen.exists());
+    let got = std::fs::read_to_string(&seen).unwrap();
+    assert!(
+        got.lines().any(|l| l.starts_with("HOME=")),
+        "premise: the program's environment is read: {got}"
+    );
+    for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
         assert!(
-            got.lines().any(|l| l.starts_with("HOME=")),
-            "premise: the program's environment is read: {got}"
+            !got.lines().any(|l| l.starts_with(var)),
+            "spyc passed {var}… on to its tab's program: {got}"
         );
-        for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
-            assert!(
-                !got.lines().any(|l| l.starts_with(var)),
-                "with jars = {jars}, spyc passed {var}… on to its tab's program: {got}"
-            );
-        }
-        spyc.crash();
     }
+    spyc.crash();
 }
 
 /// The same condition for a `!` capture, and so for a task, which is a
 /// capture sent to the background (`spawn_capture` starts both), and for the
 /// jar that runs it (#1793). A spyc started with `SPYC_PAUSE` and
-/// `SPYC_PAUSE_DIR` runs a capture that writes its environment, in a jar
-/// and without one: the program's environment has neither, and on Linux
+/// `SPYC_PAUSE_DIR` runs a capture that writes its environment: the program's environment has neither, and on Linux
 /// neither has the jar's own, read from `/proc`. Elsewhere the program's
 /// stands for its jar's, which it inherits whole.
 #[test]
 fn a_spycs_pause_variables_reach_no_capture_and_no_jar() {
-    for jars in [true, false] {
-        let dirs = dirs();
-        std::fs::write(
-            dirs.home.join(".spycrc.toml"),
-            format!("[pane]\njars = {jars}\n"),
-        )
-        .unwrap();
-        let seen = dirs.root.path().join("env");
-        let capture = format!("!env > {0}.new; mv {0}.new {0}; exec cat", seen.display());
-        let pauses = pause_dir(&dirs, &[]);
-        let env = [
-            (
-                "SPYC_PAUSE",
-                "jar-spawned,orphans-between-reads,take-back-between-tries".as_ref(),
-            ),
-            ("SPYC_PAUSE_DIR", pauses.as_os_str()),
-        ];
-        let mut left = Leftovers(Vec::new());
-        let spyc = Spyc::start_env(&dirs, &["-c", &capture], &env);
-        left.0.push(spyc.pid());
-        spyc.eventually("the capture's program writes its environment", || {
-            seen.exists()
+    let dirs = dirs();
+    let seen = dirs.root.path().join("env");
+    let capture = format!("!env > {0}.new; mv {0}.new {0}; exec cat", seen.display());
+    let pauses = pause_dir(&dirs, &[]);
+    let env = [
+        (
+            "SPYC_PAUSE",
+            "jar-spawned,orphans-between-reads,take-back-between-tries".as_ref(),
+        ),
+        ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+    ];
+    let mut left = Leftovers(Vec::new());
+    let spyc = Spyc::start_env(&dirs, &["-c", &capture], &env);
+    left.0.push(spyc.pid());
+    spyc.eventually("the capture's program writes its environment", || {
+        seen.exists()
+    });
+    #[cfg(target_os = "linux")]
+    {
+        let mut socket = None;
+        spyc.eventually("the session records the capture's jar", || {
+            socket = saved_task_socket(&dirs.state);
+            socket.is_some()
         });
-        #[cfg(target_os = "linux")]
-        if jars {
-            let mut socket = None;
-            spyc.eventually("the session records the capture's jar", || {
-                socket = saved_task_socket(&dirs.state);
-                socket.is_some()
-            });
-            let jar: i32 = socket
-                .as_deref()
-                .and_then(|s| described(s, "pid"))
-                .and_then(|p| p.parse().ok())
-                .expect("the capture's jar says its pid");
-            left.0.push(jar);
-            let environ = std::fs::read(format!("/proc/{jar}/environ")).unwrap();
-            let vars: Vec<String> = environ
-                .split(|b| *b == 0)
-                .map(|v| String::from_utf8_lossy(v).into_owned())
-                .collect();
-            assert!(
-                vars.iter().any(|v| v.starts_with("HOME=")),
-                "premise: the jar's environment is read: {vars:?}"
-            );
-            for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
-                assert!(
-                    !vars.iter().any(|v| v.starts_with(var)),
-                    "spyc passed {var}… on to its capture's jar: {vars:?}"
-                );
-            }
-        }
-        let got = std::fs::read_to_string(&seen).unwrap();
+        let jar: i32 = socket
+            .as_deref()
+            .and_then(|s| described(s, "pid"))
+            .and_then(|p| p.parse().ok())
+            .expect("the capture's jar says its pid");
+        left.0.push(jar);
+        let environ = std::fs::read(format!("/proc/{jar}/environ")).unwrap();
+        let vars: Vec<String> = environ
+            .split(|b| *b == 0)
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+            .collect();
         assert!(
-            got.lines().any(|l| l.starts_with("HOME=")),
-            "premise: the program's environment is read: {got}"
+            vars.iter().any(|v| v.starts_with("HOME=")),
+            "premise: the jar's environment is read: {vars:?}"
         );
         for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
             assert!(
-                !got.lines().any(|l| l.starts_with(var)),
-                "with jars = {jars}, spyc passed {var}… on to its capture's program: {got}"
+                !vars.iter().any(|v| v.starts_with(var)),
+                "spyc passed {var}… on to its capture's jar: {vars:?}"
             );
         }
-        spyc.crash();
     }
+    let got = std::fs::read_to_string(&seen).unwrap();
+    assert!(
+        got.lines().any(|l| l.starts_with("HOME=")),
+        "premise: the program's environment is read: {got}"
+    );
+    for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
+        assert!(
+            !got.lines().any(|l| l.starts_with(var)),
+            "spyc passed {var}… on to its capture's program: {got}"
+        );
+    }
+    spyc.crash();
 }
 
 /// The same condition for a program spyc runs in the foreground, handing it
@@ -567,7 +557,7 @@ fn a_spycs_pause_variables_reach_no_capture_and_no_jar() {
 #[test]
 fn a_spycs_pause_variables_reach_no_foreground_program() {
     let dirs = dirs();
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     std::fs::write(dirs.project.join("listed-mark"), "").unwrap();
     let seen = dirs.root.path().join("env");
     let shell = dirs.root.path().join("shell");
@@ -921,7 +911,7 @@ fn a_jar_one_listing_spyc_gives_up_stays_held_by_another_that_doesnt_answer() {
         }
     }
     assert_eq!(edited, 1, "premise: the second spyc's one save edited");
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
     left.0.push(other.pid());
     other.eventually("the look", || {
@@ -998,7 +988,7 @@ fn held_between_tries(dirs: &Dirs, left: &mut Leftovers, first: &[&str]) -> Betw
     // A spyc is offered the jar and takes it back. The jar takes no
     // connection from now until the test lets it, so the first try goes
     // unanswered, and the spyc is held before its next.
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "").unwrap();
     let logs = dirs.state.join("spyc");
     let mut points = first.to_vec();
     points.push("take-back-between-tries");

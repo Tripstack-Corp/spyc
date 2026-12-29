@@ -193,13 +193,11 @@ impl App {
         true
     }
 
-    /// Whether this session runs programs in jars, and startup has settled:
-    /// no session waits to be restored, or on the question whether to take
-    /// it over, no startup command or Lua startup is pending, and no jar of
-    /// this spyc's is still being started or taken back.
+    /// Whether startup has settled: no session waits to be restored, or on the
+    /// question whether to take it over, no startup command or Lua startup is
+    /// pending, and no jar of this spyc's is still being started or taken back.
     pub(super) fn startup_settled_for_jars(&self) -> bool {
-        self.jars_wanted()
-            && self.state.pending_sessions.is_none()
+        self.state.pending_sessions.is_none()
             && !self.asking_to_take_over()
             && self.state.startup_commands.is_empty()
             && self.runtime.lua_events.loads_pending == 0
@@ -214,11 +212,6 @@ impl App {
             &self.state.mode,
             Mode::Prompting(p) if matches!(p.kind, PromptKind::RestoreElsewhere(..))
         )
-    }
-
-    /// Whether this session runs programs in jars.
-    fn jars_wanted(&self) -> bool {
-        self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen
     }
 
     /// Whether a tab, capture or task of this spyc's is still starting or

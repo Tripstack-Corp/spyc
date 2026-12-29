@@ -181,16 +181,18 @@ impl Place {
     }
 
     /// Make the socket directories this user's alone, or say why they can't
-    /// be trusted.
+    /// be made or trusted, and what to do.
     pub fn prepare(&self) -> anyhow::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
+        const INSTEAD: &str = "Mend that, or set $XDG_RUNTIME_DIR to a directory of yours, or \
+                               $TMPDIR where that isn't set, and start spyc again";
         for dir in &self.dirs {
             match std::fs::DirBuilder::new().mode(0o700).create(dir) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
+                Err(e) => anyhow::bail!("{} can't be made: {e}. {INSTEAD}", dir.display()),
             }
-            private_dir(dir)?;
+            private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
         }
         Ok(())
     }

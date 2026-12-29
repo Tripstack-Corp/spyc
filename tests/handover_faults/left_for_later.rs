@@ -29,8 +29,6 @@ enum Went {
     Crashed,
     /// Quit: its programs and jars have ended.
     Quit,
-    /// Quit, no spyc here running a tab in a jar.
-    QuitNoJars,
 }
 
 /// A session of two projects, `alpha` and `beta`, each a program and a
@@ -58,8 +56,7 @@ fn jars_of_project(file: &Path, n: usize) -> Vec<PathBuf> {
 }
 
 fn with_beta_away(world: &World, went: Went) -> Away {
-    let jars = went != Went::QuitNoJars;
-    let (mut owner, name, file) = running(world, jars);
+    let (mut owner, name, file) = running(world);
     let beta = world.project("beta");
     owner.type_keys(b" n\x15");
     owner.type_keys(format!("{}\r", beta.display()).as_bytes());
@@ -70,7 +67,7 @@ fn with_beta_away(world: &World, went: Went) -> Away {
             let whole = |m: &Saved| {
                 m.name == name
                     && m.held == 2 * TABS
-                    && m.jars.len() == if jars { 2 * TABS } else { 0 }
+                    && m.jars.len() == 2 * TABS
                     && m.unnamed.is_empty()
             };
             world.saved().iter().any(whole)
@@ -85,7 +82,7 @@ fn with_beta_away(world: &World, went: Went) -> Away {
         .collect();
     match went {
         Went::Crashed => gone_from_its_jars(&mut owner, &[alphas.clone(), betas.clone()].concat()),
-        Went::Quit | Went::QuitNoJars => {
+        Went::Quit => {
             quit(world, &mut owner);
             conversations_known(&file);
         }
@@ -115,12 +112,9 @@ fn gone_from_its_jars(owner: &mut Spyc, jars: &[PathBuf]) {
 
 /// A `-r` spyc, its home `home`, held at each of `points` by the FIFO this
 /// returns the directory of.
-fn held_at(world: &World, away: &Away, home: &str, points: &[&str]) -> (Spyc, PathBuf) {
+fn held_at(world: &World, home: &str, points: &[&str]) -> (Spyc, PathBuf) {
     let pauses = fifos(world, &format!("p{home}"), points);
     let home = world.home(home, 0);
-    if away.went == Went::QuitNoJars {
-        std::fs::write(home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
-    }
     let spyc = Spyc::start_with(
         world,
         Path::new(env!("CARGO_BIN_EXE_spyc")),
@@ -163,9 +157,7 @@ fn x_has_alpha(world: &World, away: &Away, x: &Spyc) {
 
 /// Y restored the session: `beta`'s tabs are Y's, taken back or started
 /// again in their conversations, and `alpha`'s stay X's: Y opens none of
-/// them, not even an agent of its own. With no jar to say that X has them, Y
-/// starts them again, the agent in a conversation of its own, as any later
-/// `spyc -r` does.
+/// them, not even an agent of its own.
 fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     let restored = restore_noted(world, y);
     assert!(
@@ -175,17 +167,12 @@ fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     );
     // Each tab Y opened is in its file, one still starting too.
     let tabs = tabs_saved_by(world, y);
-    let again = if away.went == Went::QuitNoJars {
-        TABS
-    } else {
-        0
-    };
     let is_betas = |t: &serde_json::Value| {
         let socket = t["jar_socket"].as_str().map(Path::new);
-        away.went == Went::QuitNoJars || away.betas.iter().any(|j| socket == Some(j))
+        away.betas.iter().any(|j| socket == Some(j))
     };
     assert!(
-        tabs.len() == TABS + again && tabs.iter().all(is_betas),
+        tabs.len() == TABS && tabs.iter().all(is_betas),
         "Y opened other tabs than its own, started {:?}: {restored}: {tabs:#?}",
         started(world)
     );
@@ -202,7 +189,7 @@ fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     let times = if away.went == Went::Crashed { 1 } else { 2 };
     eventually(
         "each program has started as often as it was restored",
-        || world.starts().len() >= times * 2 * TABS + again,
+        || world.starts().len() >= times * 2 * TABS,
         || format!("started {:?}; {}", started(world), y.tail()),
     );
     assert_eq!(
@@ -211,7 +198,7 @@ fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
             starts_of(world, "codex", true),
             starts_of(world, "codex", false)
         ),
-        (times * 2 + again / 2, (times - 1) * 2, 2 + again / 2),
+        (times * 2, (times - 1) * 2, 2),
         "a program started twice, or an agent didn't resume: {:?}",
         started(world)
     );
@@ -250,7 +237,7 @@ fn two_restores_in(order: &str, went: Went) {
         eprintln!("{order}, {went:?}: {step}");
         match step {
             'R' => {
-                let (spyc, pauses) = held_at(&world, &away, "hy", &[ASKING, READ]);
+                let (spyc, pauses) = held_at(&world, "hy", &[ASKING, READ]);
                 asking = Some(hold(&pauses.join(ASKING), "Y stands with the record read"));
                 y = Some((spyc, pauses));
             }
@@ -261,7 +248,7 @@ fn two_restores_in(order: &str, went: Went) {
                 read = Some(hold(&pauses.join(READ), "Y stands with its jars asked"));
             }
             'S' => {
-                let (spyc, pauses) = held_at(&world, &away, "hx", &[SAVED]);
+                let (spyc, pauses) = held_at(&world, "hx", &[SAVED]);
                 pick(&away, &spyc);
                 saved = Some(hold(&pauses.join(SAVED), "X stands with its copy saved"));
                 x = Some(spyc);
@@ -309,14 +296,6 @@ fn a_restore_leaves_an_earlier_copys_tabs_to_it_after_a_quit() {
 }
 
 #[test]
-fn without_jars_a_restore_beside_an_earlier_copy_goes_as_a_later_one() {
-    let _turn = Turn::take();
-    for order in X_FIRST {
-        two_restores_in(order, Went::QuitNoJars);
-    }
-}
-
-#[test]
 fn a_restore_beside_a_copy_that_holds_its_claim_is_a_copy_too() {
     let _turn = Turn::take();
     for order in X_HOLDS {
@@ -334,11 +313,11 @@ fn a_later_restore_takes_beta(went: Went) {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let away = with_beta_away(&world, went);
-    let (x, _) = held_at(&world, &away, "hx", &[]);
+    let (x, _) = held_at(&world, "hx", &[]);
     pick(&away, &x);
     x_has_alpha(&world, &away, &x);
     std::fs::rename(&away.moved_to, &away.beta).unwrap();
-    let (y, _) = held_at(&world, &away, "hy", &[]);
+    let (y, _) = held_at(&world, "hy", &[]);
     pick(&away, &y);
     y_has_beta(&world, &away, (&x, &y));
 }
@@ -353,11 +332,6 @@ fn a_project_away_when_a_quit_session_was_restored_comes_back_to_a_later_restore
     a_later_restore_takes_beta(Went::Quit);
 }
 
-#[test]
-fn a_project_away_when_a_session_without_jars_was_restored_comes_back_to_a_later_restore() {
-    a_later_restore_takes_beta(Went::QuitNoJars);
-}
-
 /// X restores `alpha`, `beta` being away, and is killed with its own session
 /// saved and the first session's record not yet cut down to what X left. Both
 /// records then name `alpha`'s tabs, and a later restore of the session takes
@@ -368,14 +342,14 @@ fn a_part_restore_killed_between_its_two_saves_loses_no_tab() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let away = with_beta_away(&world, Went::Crashed);
-    let (mut x, pauses) = held_at(&world, &away, "hx", &[SAVED]);
+    let (mut x, pauses) = held_at(&world, "hx", &[SAVED]);
     pick(&away, &x);
     let gate = hold(&pauses.join(SAVED), "X stands with its copy saved");
     wait_owned(&world, &away.alphas, x.pid());
     gone_from_its_jars(&mut x, &away.alphas);
     drop(gate);
     std::fs::rename(&away.moved_to, &away.beta).unwrap();
-    let (y, _) = held_at(&world, &away, "hy", &[]);
+    let (y, _) = held_at(&world, "hy", &[]);
     pick(&away, &y);
     let restored = restore_noted(&world, &y);
     assert!(
@@ -404,7 +378,7 @@ fn a_jar_silent_when_a_session_was_restored_is_taken_back_by_a_later_restore() {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut owner, name, file) = running(&world, true);
+    let (mut owner, name, file) = running(&world);
     let jars = jars_of_project(&file, 0);
     let programs: Vec<i32> = (jars.iter())
         .map(|j| answered_pid(j, "program_pid"))

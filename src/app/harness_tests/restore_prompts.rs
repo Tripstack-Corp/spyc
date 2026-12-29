@@ -213,25 +213,19 @@ fn a_tab_only_taken_back_starts_nothing_once_its_jar_has_gone() {
         saved.pane_id = "gone".into();
         saved.program_state = crate::state::sessions::SavedProgramState::Ended;
         saved.jar_socket = Some(dir.path().join("spyc").join("jars").join("gone.sock"));
-        for jars in [true, false] {
-            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-            app.state.active_project_mut().config.pane.jars = jars;
-            let opened = app.spawn_tab_for(
-                &saved.command,
-                dir.path(),
-                TabSlot::Append,
-                None,
-                Record::TakingBack(&saved),
-                None,
-                crate::pane::tabs::StartEnv::Project,
-            );
-            assert_eq!(opened, jars, "without jars there is none to ask");
-            if jars {
-                land(&mut app);
-                assert!(unstarted(&mut app, 0), "a program was started");
-            }
-            assert!(!dir.path().join("claude.argv").exists());
-        }
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.spawn_tab_for(
+            &saved.command,
+            dir.path(),
+            TabSlot::Append,
+            None,
+            Record::TakingBack(&saved),
+            None,
+            crate::pane::tabs::StartEnv::Project,
+        ));
+        land(&mut app);
+        assert!(unstarted(&mut app, 0), "a program was started");
+        assert!(!dir.path().join("claude.argv").exists());
         // The same record is started by an ordinary restore.
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         assert!(app.spawn_pane_tab(

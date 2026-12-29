@@ -142,13 +142,11 @@ fn a_kept_program_is_a_change_the_autosave_notices() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        app.state.active_project_mut().config.pane.jars = false;
-        assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
+        app.open_tab_outside_a_jar(&hup_ignoring(dir.path()), dir.path());
         eventually("its program started", || !starts(dir.path()).is_empty());
         let first = starts(dir.path())[0];
         let _ends = Ends(vec![first]);
         let saved = saved_and_crashed(&mut app);
-        app.state.active_project_mut().config.pane.jars = true;
         assert!(app.spawn_pane_tab(
             &saved.command,
             dir.path(),
