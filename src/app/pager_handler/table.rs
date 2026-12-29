@@ -83,7 +83,7 @@ impl App {
         let view = active_pager_mut!(self)?;
         let ours = is_table_file(view);
         if key.code == KeyCode::Esc && ours && self.is_turning() {
-            self.give_up_beside();
+            self.give_up_turning();
             return Some(Vec::new());
         }
         let view = active_pager_mut!(self)?;

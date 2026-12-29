@@ -190,9 +190,7 @@ impl App {
     pub(super) fn close_vsplit(&mut self) {
         self.state.active_project_mut().vsplit = None;
         self.view.project_mut().right_pager = None;
-        if self.split_waits() {
-            self.view.project_mut().beside = None;
-        }
+        self.view.project_mut().beside = None;
         self.view.needs_full_repaint = true;
         self.state.flash_info("vsplit: off");
     }

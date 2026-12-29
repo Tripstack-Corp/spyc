@@ -214,6 +214,8 @@ impl App {
             project.focus = before.focus;
         }
         self.view.project_mut().right_pager = before.preview;
+        // A restored split's file may have come meanwhile, with no place for it.
+        self.drop_blank_split();
         self.view.needs_full_repaint = true;
         // The preview's file may have changed while nothing showed it.
         self.kick_preview_reload();

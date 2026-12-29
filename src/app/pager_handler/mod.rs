@@ -100,6 +100,8 @@ impl App {
         self.view.input_went_to_pager = true;
         let effects = self.dispatch_pager_key(key);
         self.relocate_flash_into_pager();
+        // The key took the notice away, and `Esc` still gives the file up.
+        self.say_turning();
         effects
     }
 

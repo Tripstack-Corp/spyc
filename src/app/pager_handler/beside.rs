@@ -1,7 +1,7 @@
 //! A file being read for a view beside the one that has the keys (#2837): the
 //! split's preview (`^s |`), whose list goes on, and the other side of a table
-//! (`m`), whose table does. One at a time: another takes its place. `Esc` gives
-//! it up, and what lands for one that has ended is dropped.
+//! (`m`), whose table does. One of each at a time: another takes its place. `Esc`
+//! gives it up, and what lands for one that has ended is dropped.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -50,13 +50,17 @@ impl Beside {
         }
     }
 
-    const fn is_split(&self) -> bool {
-        matches!(self.place, Place::Split { .. })
+    /// Whether `view` is the one that is to turn.
+    fn turns(&self, view: &PagerView) -> bool {
+        let Place::Turned { to_table } = self.place else {
+            return false;
+        };
+        view.source_path.as_deref() == Some(self.path.as_path()) && view.table.is_some() != to_table
     }
 
     /// What the prompt row says of it, once it has been a while.
     pub(in crate::app) fn notice(&self) -> Option<String> {
-        (self.shown && self.is_split()).then(|| waits_for(&self.path, self.to_download))
+        self.shown.then(|| waits_for(&self.path, self.to_download))
     }
 }
 
@@ -87,9 +91,12 @@ impl App {
         self.state.has_col(Side::Right) || self.view.project().before_b.is_some()
     }
 
-    /// Close a restored split whose file didn't come.
-    fn drop_blank_split(&mut self) {
-        if !self.split_is_taken() && self.view.project().right_pager.is_none() {
+    /// Close a restored split whose file isn't to come.
+    pub(in crate::app) fn drop_blank_split(&mut self) {
+        if !self.split_waits()
+            && !self.split_is_taken()
+            && self.view.project().right_pager.is_none()
+        {
             self.state.active_project_mut().vsplit = None;
             self.view.needs_full_repaint = true;
         }
@@ -98,7 +105,7 @@ impl App {
     /// Whether the split is waiting for `path`.
     pub(in crate::app) fn split_waits_for(&self, path: &Path) -> bool {
         let beside = self.view.project().beside.as_ref();
-        beside.is_some_and(|beside| beside.is_split() && beside.path == path)
+        beside.is_some_and(|beside| beside.path == path)
     }
 
     /// Have the open view of `path` give way to the file's text, or its table.
@@ -115,7 +122,8 @@ impl App {
         let open = self
             .state
             .read_beside(side, path, Seek::File(Box::new(seek)));
-        self.view.project_mut().beside = Some(Beside {
+        let turns = matches!(place, Place::Turned { .. });
+        let beside = Some(Beside {
             number: open.number,
             path: path.to_path_buf(),
             asked: Instant::now(),
@@ -123,28 +131,45 @@ impl App {
             to_download: None,
             place,
         });
+        let project = self.view.project_mut();
+        if turns {
+            project.turning = beside;
+        } else {
+            project.beside = beside;
+        }
         self.spawn_file_op(crate::app::file_ops::FileOp::OpenFolder(Box::new(open)));
     }
 
-    /// Whether a table is being turned.
+    /// Whether the view that has the keys is a table being turned.
     pub(super) fn is_turning(&self) -> bool {
-        let beside = self.view.project().beside.as_ref();
-        beside.is_some_and(|beside| !beside.is_split())
+        let turning = self.view.project().turning.as_ref();
+        let view = self.active_pager_ref();
+        turning
+            .zip(view)
+            .is_some_and(|(turning, view)| turning.turns(view))
     }
 
     /// Whether the split waits for a file.
     pub(in crate::app) fn split_waits(&self) -> bool {
-        let beside = self.view.project().beside.as_ref();
-        beside.is_some_and(Beside::is_split)
+        self.view.project().beside.is_some()
     }
 
-    /// Leave what is beside as it is. The read may never end: what it lands is
+    /// Leave the split as it is. The read may never end: what it lands is
     /// dropped.
     pub(in crate::app) fn give_up_beside(&mut self) {
-        let Some(beside) = self.view.project_mut().beside.take() else {
-            return;
-        };
+        let given_up = self.view.project_mut().beside.take();
         self.drop_blank_split();
+        self.say_given_up(given_up);
+    }
+
+    /// [`Self::give_up_beside`] for a table's other side.
+    pub(super) fn give_up_turning(&mut self) {
+        let given_up = self.view.project_mut().turning.take();
+        self.say_given_up(given_up);
+    }
+
+    fn say_given_up(&mut self, given_up: Option<Beside>) {
+        let Some(beside) = given_up else { return };
         let file = crate::paths::display_tilde(&beside.path);
         self.state.flash_info(format!("gave up opening {file}"));
     }
@@ -155,8 +180,10 @@ impl App {
         number: u64,
         read: Result<Found, String>,
     ) -> Vec<Effect> {
-        let waiting = &mut self.view.project_mut().beside;
-        let Some(beside) = waiting.take_if(|beside| beside.is(number)) else {
+        let project = self.view.project_mut();
+        let its = |beside: &mut Beside| beside.is(number);
+        let beside = project.beside.take_if(its);
+        let Some(beside) = beside.or_else(|| project.turning.take_if(its)) else {
             return Vec::new();
         };
         if self.is_leaving() {
@@ -168,7 +195,14 @@ impl App {
             // The file a session's split was on has gone: it says enough else.
             Err(_) if matches!(beside.place, Place::Split { restored: true, .. }) => None,
             Err(why) => {
-                self.state.flash_error(why);
+                match beside.place {
+                    Place::Split { .. } => self.state.flash_error(why),
+                    Place::Turned { .. } => {
+                        if let Some(view) = self.view_to_turn(&beside) {
+                            view.flash = Some(why);
+                        }
+                    }
+                }
                 None
             }
         };
@@ -176,7 +210,7 @@ impl App {
         if let Some(view) = view {
             match beside.place {
                 Place::Split { opens, restored } => self.show_preview(view, opens, restored),
-                Place::Turned { to_table } => self.show_turned(&beside.path, view, to_table),
+                Place::Turned { .. } => self.show_turned(&beside, view),
             }
         }
         self.drop_blank_split();
@@ -214,26 +248,28 @@ impl App {
         }
     }
 
-    /// Put `new` where the view of `path` is, on the same line of the file.
-    fn show_turned(&mut self, path: &Path, mut new: PagerView, to_table: bool) {
-        let is_it = |view: &PagerView| {
-            view.source_path.as_deref() == Some(path) && view.table.is_some() != to_table
+    /// The view that waits for `turning`, wherever it is by now.
+    fn view_to_turn(&mut self, turning: &Beside) -> Option<&mut PagerView> {
+        if active_pager_mut!(self).is_some_and(|view| turning.turns(view)) {
+            return active_pager_mut!(self);
+        }
+        let project = self.view.project_mut();
+        [
+            &mut project.pager,
+            &mut project.pager_right,
+            &mut project.right_pager,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|view| turning.turns(view))
+    }
+
+    /// Put `new` where the view that waits for `turning` is, on the same line of
+    /// the file.
+    fn show_turned(&mut self, turning: &Beside, mut new: PagerView) {
+        let Some(old) = self.view_to_turn(turning) else {
+            return;
         };
-        let active = active_pager_mut!(self).is_some_and(|view| is_it(view));
-        let old = if active {
-            active_pager_mut!(self)
-        } else {
-            let project = self.view.project_mut();
-            [
-                &mut project.pager,
-                &mut project.pager_right,
-                &mut project.right_pager,
-            ]
-            .into_iter()
-            .flatten()
-            .find(|view| is_it(view))
-        };
-        let Some(old) = old else { return };
         let line = old.reading_line();
         new.look_like(old);
         new.no_history = old.no_history;
@@ -255,15 +291,22 @@ impl App {
         self.view.project_mut().right_pager = Some(view);
     }
 
-    /// Say in the table that its file is slow to be read.
+    /// Say in the table that its file is slow to be read, unless it says
+    /// something else.
     pub(in crate::app) fn say_turning(&mut self) {
-        let project = self.view.project();
-        let Some(beside) = project.beside.as_ref().filter(|b| b.shown && !b.is_split()) else {
+        let Some(turning) = self.view.project_mut().turning.take() else {
             return;
         };
-        let words = waits_for(&beside.path, beside.to_download);
-        if let Some(view) = active_pager_mut!(self) {
-            view.flash = Some(words);
+        let words = waits_for(&turning.path, turning.to_download);
+        if turning.shown
+            && let Some(view) = self.view_to_turn(&turning)
+        {
+            let without_size = waits_for(&turning.path, None);
+            let says = view.flash.get_or_insert_with(|| words.clone());
+            if *says == without_size {
+                *says = words;
+            }
         }
+        self.view.project_mut().turning = Some(turning);
     }
 }

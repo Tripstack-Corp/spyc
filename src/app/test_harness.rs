@@ -275,7 +275,8 @@ impl App {
         loop {
             self.settle_gone_columns();
             let looking = |p: &runtime::ProjectRuntime| !p.gone_looks.is_empty();
-            let beside = self.view.projects.values().any(|v| v.beside.is_some());
+            let mut views = self.view.projects.values();
+            let beside = views.any(|v| v.beside.is_some() || v.turning.is_some());
             if !beside
                 && !self.state.a_folder_is_opening()
                 && !self.runtime.projects.values().any(looking)

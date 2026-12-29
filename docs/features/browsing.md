@@ -791,8 +791,9 @@ size, or `reading` for a file on a slow disk, and the file opens once it is all 
 
 - **`Esc`** gives up at once, and the file then stays closed. macOS may still finish the
   download.
-- **What you type meanwhile** is for the file: `Enter` and then `G` goes to its end. If you
-  go to the pane, the other column or another project first, the file stays closed.
+- **What you type meanwhile** is for the file: `Enter` and then `G` goes to its end. An image
+  takes no keys until it shows. If you go to the pane, the other column or another project
+  first, the file stays closed.
 - **`^s |`** leaves the list's keys to the list. The split opens once its file is there, and
   the same key on the same file gives up too.
 

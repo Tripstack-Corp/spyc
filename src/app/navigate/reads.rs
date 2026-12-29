@@ -109,8 +109,10 @@ impl App {
     /// Whether opening `number` of `project`, or a file beside, still waits.
     fn is_awaited(&self, project: ProjectId, number: u64) -> bool {
         let views = self.view.projects.get(&project);
-        let beside = views.and_then(|views| views.beside.as_ref());
-        self.state.is_opening(project, number) || beside.is_some_and(|beside| beside.is(number))
+        let mut beside = views
+            .into_iter()
+            .flat_map(|v| v.beside.iter().chain(&v.turning));
+        self.state.is_opening(project, number) || beside.any(|beside| beside.is(number))
     }
 
     /// The read `number` is of a file to be downloaded: what waits on it says so.
@@ -130,13 +132,13 @@ impl App {
                 opening.to_download = Some(size);
             }
         }
-        let beside = self.view.project_mut().beside.as_mut();
-        if let Some(beside) = beside.filter(|beside| beside.is(number)) {
-            beside.to_download = Some(size);
-            if beside.shown {
-                self.say_turning();
+        let project = self.view.project_mut();
+        for beside in project.beside.iter_mut().chain(&mut project.turning) {
+            if beside.is(number) {
+                beside.to_download = Some(size);
             }
         }
+        self.say_turning();
     }
 
     /// Whether opening `number` of the project in hand is an agent's.

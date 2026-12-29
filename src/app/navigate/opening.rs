@@ -399,7 +399,8 @@ impl App {
             After::Shows(dest) => {
                 let file = file.filter(|_| here && self.may_show(dest, from_lua));
                 if let Some(file) = file {
-                    let shown = self.file_landed(&want.path, *file, dest, want.on_ok.take());
+                    let said = want.on_ok.take();
+                    let shown = self.file_landed(&want.path, *file, dest, said, &mut typed);
                     to = shown.1;
                     shown.0.into_iter().collect()
                 } else {
@@ -498,19 +499,25 @@ impl App {
     }
 
     /// Show the file that landed, and `said` of it: what is to follow, and what
-    /// takes the keys typed meanwhile. An image's are the list's until it shows.
+    /// takes the keys `typed` meanwhile. An image takes none, since it shows
+    /// later, and the list isn't what they were for.
     fn file_landed(
         &mut self,
         path: &Path,
         file: FoundFile,
         dest: PagerDest,
         said: Option<String>,
+        typed: &mut Vec<Event>,
     ) -> (Option<Effect>, InputSink) {
         let shown = self.show_file(path, file, dest);
         if let Some(said) = said
             && let Some(pager) = self.view.project_mut().pager.as_mut()
         {
             pager.flash = Some(said);
+        }
+        if shown.is_some() && !typed.is_empty() {
+            typed.clear();
+            self.say_dropped();
         }
         let to = match self.keys_go_to() {
             // Nothing could show it: they aren't for the list.
@@ -816,7 +823,8 @@ impl App {
     pub(in crate::app) fn settle_folder_notice(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
         let opening = self.state.cur_mut().opening.as_mut();
         let opening = opening.map(|opening| (opening.asked, &mut opening.shown));
-        let beside = self.view.project_mut().beside.as_mut();
+        let project = self.view.project_mut();
+        let beside = project.beside.iter_mut().chain(&mut project.turning);
         let beside = beside.map(|beside| (beside.asked, &mut beside.shown));
         let waiting = opening.into_iter().chain(beside);
         let first = waiting
@@ -857,13 +865,14 @@ impl App {
         })
     }
 
-    /// What tells whether the prompt row's notice has changed.
-    pub(in crate::app) fn notice_shown(&self) -> Option<(bool, Option<u64>)> {
+    /// What tells whether a notice, the prompt row's or a table's, has changed.
+    pub(in crate::app) fn notice_shown(&self) -> [Option<(bool, Option<u64>)>; 2] {
         let opening = self.state.cur().opening.as_ref();
-        let beside = || self.view.project().beside.as_ref();
-        opening
+        let project = self.view.project();
+        let of = |beside: &Beside| (beside.shown, beside.to_download);
+        let row = opening
             .map(|opening| (opening.shown, opening.to_download))
-            .or_else(|| beside().map(|beside| (beside.shown, beside.to_download)))
-            .filter(|(shown, _)| *shown)
+            .or_else(|| project.beside.as_ref().map(of));
+        [row, project.turning.as_ref().map(of)].map(|notice| notice.filter(|(shown, _)| *shown))
     }
 }
