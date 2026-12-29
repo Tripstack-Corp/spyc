@@ -140,7 +140,7 @@ fn two_removals_at_once_lose_nothing() {
             let one = || crate::state::on_this_root(|| removed(repo, tree));
             let both = std::thread::scope(|s| {
                 let (a, b) = (s.spawn(one()), s.spawn(one()));
-                [a, b].map(|t| t.join().unwrap())
+                [a.join().unwrap(), b.join().unwrap()]
             });
             println!("{both:?}");
             let kept: usize = both.iter().flatten().map(|r| r.archived).sum();

@@ -298,26 +298,35 @@ struct Walked {
     unlisted: bool,
 }
 
+/// The platform of [`walk`]. With an `index` it has the walk that finds
+/// untracked files, which gix leaves out where `repo` is set to show none.
+fn platform_by<'repo>(
+    repo: &'repo Opened,
+    index: Option<&gix::index::File>,
+) -> anyhow::Result<gix::status::Platform<'repo, gix::progress::Discard>> {
+    let platform = make_status_platform(repo, gix::status::UntrackedFiles::Collapsed)?;
+    let Some(index) = index else {
+        return Ok(platform);
+    };
+    let collapsed = gix::dir::walk::EmissionMode::CollapseDirectory;
+    let all = repo.dirwalk_options()?.emit_untracked(collapsed);
+    Ok((platform.index(index.clone().into()))
+        .index_worktree_options_mut(|options| options.dirwalk_options = Some(all)))
+}
+
 /// The walk of [`status_of`].
 fn walk(repo: &Opened, index: Option<&gix::index::File>) -> anyhow::Result<Walked> {
     use gix::bstr::ByteSlice;
     use gix::diff::index::ChangeRef;
+    use gix::status::Item;
     use gix::status::index_worktree::Item as IwItem;
     use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
-    use gix::status::{Item, UntrackedFiles};
 
     // `-unormal`: collapse a fully-untracked dir to one `dir/` entry, but list
     // an untracked file inside a tracked dir individually. See the doc comment
     // above for why this is `Collapsed`, not `Files`. Rename-detection config
     // is shared with `collect_worktree_plan` via `make_status_platform`.
-    let mut platform = make_status_platform(repo, UntrackedFiles::Collapsed)?;
-    if let Some(index) = index {
-        // Set to show none, gix leaves out the walk that would find them.
-        let all = (repo.dirwalk_options()?)
-            .emit_untracked(gix::dir::walk::EmissionMode::CollapseDirectory);
-        platform = (platform.index(index.clone().into()))
-            .index_worktree_options_mut(|options| options.dirwalk_options = Some(all));
-    }
+    let platform = platform_by(repo, index)?;
 
     // Accumulate per repo-relative path: the staged column (TreeIndex) and the
     // unstaged/untracked column (IndexWorktree) for the same path merge into

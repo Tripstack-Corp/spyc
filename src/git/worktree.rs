@@ -765,14 +765,14 @@ pub fn refuse_unless_its_own(path: &Path) -> std::io::Result<()> {
 /// that it can be looked at. A link there that leads nowhere is an error, as
 /// the file would be made where it leads.
 pub fn restore_git_file(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
-    use std::io::Write as _;
     let git_file = path.join(".git");
-    let named = |e: std::io::Error| {
-        std::io::Error::new(e.kind(), format!("making {}: {e}", git_file.display()))
-    };
-    let mut file = std::fs::File::create_new(&git_file).map_err(named)?;
-    file.write_all(format!("gitdir: {}\n", admin_dir.display()).as_bytes())
-        .map_err(named)
+    if git_file.is_symlink() {
+        return Err(std::io::Error::other(format!(
+            "{} is a link that leads nowhere",
+            git_file.display()
+        )));
+    }
+    std::fs::write(git_file, format!("gitdir: {}\n", admin_dir.display()))
 }
 
 /// SAFETY (always, even under force): refuse a locked worktree, as git does.
