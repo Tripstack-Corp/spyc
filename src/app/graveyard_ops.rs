@@ -261,11 +261,8 @@ impl App {
             _ => None,
         };
         let origin = self.state.active;
-        let results = self
-            .runtime
-            .graveyard
-            .results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::Graveyard);
+        let wake = self.loop_waker(Wake::Graveyard);
+        let results = self.runtime.graveyard.results.sender_awaited(wake);
         let what = match &op {
             GraveyardOp::Archive { paths } => {
                 Some(format!("the removal of {}", items(paths.len())))
@@ -297,10 +294,10 @@ impl App {
             _ => (None, Vec::new()),
         };
         let at_a_stop = picks.clone();
-        let work = move || {
+        let work = crate::state::on_this_root(move || {
             let _cooking = cooking;
             (origin, run_for(op, picks))
-        };
+        });
         if let Some(ask) = counts {
             // One that panics, or gets no thread, lands too, or it would keep its place.
             let stopped = GraveyardOutcome::Counted { ask, removal: None };

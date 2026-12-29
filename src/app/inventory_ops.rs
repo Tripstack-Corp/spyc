@@ -235,10 +235,8 @@ impl App {
     /// `apply_inventory_outcomes` takes what it lands.
     pub(crate) fn spawn_inventory_op(&self, op: InventoryOp) {
         let origin = self.state.active;
-        let results = self
-            .runtime
-            .inventory_results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
+        let wake = self.loop_waker(Wake::Inventory);
+        let results = self.runtime.inventory_results.sender_awaited(wake);
         let cooking = self.start_file_work(self.named_inventory_op(&op));
         let what = match &op {
             InventoryOp::Yank { .. } => "yank",
@@ -248,10 +246,10 @@ impl App {
         let work = self.inventory_work(op);
         spawn_worker(
             results,
-            move || {
+            crate::state::on_this_root(move || {
                 let _cooking = cooking;
                 (origin, work())
-            },
+            }),
             move |why| (origin, InventoryOutcome::Failed(format!("{what}: {why}"))),
         );
     }
