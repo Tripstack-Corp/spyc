@@ -803,6 +803,7 @@ mod check10;
 mod dead;
 mod empty;
 mod ends;
+mod files;
 mod gap;
 mod gone;
 mod joined;

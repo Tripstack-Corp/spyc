@@ -324,7 +324,7 @@ impl App {
     /// `$EDITOR` through `$`): if a pager buffer was closed for the child to
     /// edit the same file, reopen it now that the child has exited. Moved
     /// out of `run_effects` to keep that function under its size pin.
-    fn restore_pending_pager_return(&mut self) {
+    pub(in crate::app) fn restore_pending_pager_return(&mut self) {
         // An editor handed a member's private copy has exited: what it saved
         // goes back in the staged copy before a pager shows it again.
         self.put_back_edits();

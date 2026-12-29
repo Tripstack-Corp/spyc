@@ -1091,7 +1091,7 @@ fn a_member_edited_in_the_pane_from_x_opens_no_overlay() {
 use crate::app::image_ops::{self, ImageOutcome};
 
 /// A 2×3 PNG in `dir`, encoded at test time.
-fn write_png(dir: &Path) -> PathBuf {
+pub(super) fn write_png(dir: &Path) -> PathBuf {
     let mut buf = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(2, 3)
         .write_to(&mut buf, image::ImageFormat::Png)

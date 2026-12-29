@@ -850,6 +850,8 @@ pub fn is_decodable_image(path: &Path) -> bool {
 
 fn read_head(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
     use std::io::Read as _;
+    #[cfg(test)]
+    super::read_watch::on_read(path);
     let mut f = fs::File::open(path)?;
     let mut buf = vec![0u8; cap];
     let n = f.read(&mut buf)?;
