@@ -123,3 +123,30 @@ fn with_a_spyc_jar_that_may_not_run_a_tab_says_why_and_starts_once_it_may() {
 fn with_no_runtime_directory_a_tab_says_why_and_starts_once_there_is_one() {
     says_why_and_starts_once_mended(Way::NoRuntimeDir);
 }
+
+/// spyc's own copy of `spyc-jar` gone while spyc runs, as when its state
+/// directory is cleaned: the next tab's start makes it again.
+#[test]
+fn a_tab_opened_once_spycs_copy_of_spyc_jar_has_gone_starts() {
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let a = Spyc::start(&dirs, &[]);
+    left.0.push(a.pid());
+    a.eventually("the first tab's program runs", || a.shows("ready-mark"));
+    left.0.extend(noted(&dirs.pidfile));
+    let copies = dirs.state.join("spyc").join("jar-bin");
+    std::fs::remove_dir_all(&copies).expect("premise: spyc keeps its copy there");
+    let ran = dirs.root.path().join("ran");
+    let from = a.printed();
+    a.type_keys(format!("\x01c\x15sh -c 'echo $$ > {}; exec cat'\r", ran.display()).as_bytes());
+    let failed = || {
+        let seen = String::from_utf8_lossy(&a.seen.lock().unwrap()[from..]).into_owned();
+        squeezed(&seen).contains("[notstarted]")
+    };
+    a.eventually("the tab to start, or say that it didn't", || {
+        !noted(&ran).is_empty() || failed()
+    });
+    left.0.extend(noted(&ran));
+    assert!(!noted(&ran).is_empty(), "the tab didn't start");
+    a.crash();
+}

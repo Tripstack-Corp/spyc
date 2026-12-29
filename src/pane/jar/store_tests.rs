@@ -288,4 +288,20 @@ mod checks {
         assert!(said.contains("no thread"), "{said}");
         assert!(!*started.lock().unwrap(), "marked as started");
     }
+
+    /// #1612: a tab waits on the outcome while another asks for a new look. With
+    /// no thread to be had for that look, the last outcome stands: the tab that
+    /// waits hears why, rather than wait for a worker that never was.
+    #[test]
+    fn a_new_look_no_thread_could_be_had_for_leaves_the_last_outcome() {
+        let dir = TestDir::new("jst");
+        let at = |name: &str| dir.path().join(name);
+        let started = std::sync::Mutex::new(false);
+        let look = || store::start_unless(&started, at("jar-bin"), at("spyc-jar"), at("jars"));
+        look().expect("a first look");
+        let none = |got: Option<store::Binary>| matches!(got, Some(store::Binary::None(_)));
+        assert!(none(store::binary_while(|| true)), "premise: there is none");
+        assert!(crate::threads::with_no_threads(look).is_err(), "premise");
+        assert!(none(store::ready()), "who waits on it would wait for good");
+    }
 }
