@@ -602,11 +602,24 @@ impl App {
             )
         });
         self.ask_about_unwritten()
-            .or_else(|| match (self.what_is_open_in_front(), running) {
-                (Some(open), Some(running)) => Some(format!("{open} is still open; {running}")),
-                (Some(open), None) => Some(format!("{open} is still open")),
-                (None, running) => running,
+            .or_else(|| match (self.still_open(), running) {
+                (Some(open), Some(running)) => Some(format!("{open}; {running}")),
+                (open, running) => open.or(running),
             })
+    }
+
+    /// The editor, or other program, open over a file list, as a quit's question
+    /// says it.
+    fn still_open(&self) -> Option<String> {
+        let open = self.what_is_open_in_front()?;
+        Some(format!("{open} is still open"))
+    }
+
+    /// What isn't finished and ends with spyc, for `spyc shutdown`'s question, in
+    /// the words of a quit's.
+    pub(super) fn unfinished(&self) -> Vec<String> {
+        let what = [self.still_open(), self.work_cut_short()];
+        what.into_iter().flatten().collect()
     }
 
     /// `Q` and `ZZ`: the first press arms a 2-second window and flashes what

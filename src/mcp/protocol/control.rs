@@ -36,9 +36,11 @@ pub(in crate::mcp) const UPGRADE_METHOD: &str = "spyc/upgrade";
 pub(in crate::mcp) const SHUTDOWN_METHOD: &str = "spyc/shutdown";
 
 /// The request `spyc shutdown` sends before it asks its user: which archives
-/// have unwritten changes, `{"archives": [{"path": …, "state": …}, …]}`
-/// ([`UnwrittenArchive`]). Its `params.token` is
-/// the session's (`control`).
+/// have unwritten changes, and what else isn't finished, in words:
+/// `{"archives": [{"path": …, "state": …}, …], "unfinished": ["…", …]}`
+/// ([`WouldEnd`]). A spyc from before #2785 sends no `unfinished`, and a
+/// `spyc shutdown` from before it reads `archives` alone, so both keep their
+/// shape. Its `params.token` is the session's (`control`).
 pub(in crate::mcp) const UNWRITTEN_METHOD: &str = "spyc/unwritten";
 
 /// The request `:attach project` sends another session's spyc to have it let

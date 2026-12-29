@@ -1185,10 +1185,12 @@ If there are several, it asks which, and lists those open in another terminal to
 - It lists the tabs and tasks that will end, and the archives whose pending changes will
   be lost, then asks. Only a yes ends the session. An archive that changed after the
   question is kept ([Archives](archives.md)).
-- **It doesn't warn you about a copy, a move, other work on files or a Lua script that is
-  still running,** which it cuts short, or about an open editor.
-- With `-y` it doesn't ask, and says afterwards which changes it dropped. With several
-  sessions, give the name too, or it still asks which.
+- It also names a copy, a move, other work on files or a Lua script that is still
+  running, which it cuts short, and an editor that is open over the file list. If the
+  session's spyc is older and can't tell, the question says so.
+- With `-y` it doesn't ask. It still names the work it cuts short, and says afterwards
+  which changes it dropped. With several sessions, give the name too, or it still asks
+  which.
 - It refuses inside spyc, in a pane or in a shell that spyc started. Use a terminal
   outside spyc.
 - While the session's spyc restarts for an `:upgrade`, `spyc shutdown` says that it

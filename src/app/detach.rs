@@ -889,7 +889,11 @@ impl App {
                 message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
             },
             McpCommand::UnwrittenArchives => McpResponse::Ok {
-                message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
+                message: serde_json::json!({
+                    "archives": self.unwritten_named(),
+                    "unfinished": self.unfinished(),
+                })
+                .to_string(),
             },
             McpCommand::Upgrade { ask } => self.accept_upgrade(ask),
             McpCommand::Detach { ask } => self.accept_detach(ask),

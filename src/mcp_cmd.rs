@@ -441,9 +441,9 @@ pub enum McpCommand {
         drop: Vec<UnwrittenArchive>,
         unanswered: Option<String>,
     },
-    /// `spyc shutdown` asks which archives have unwritten changes, for its
-    /// question to name (`spyc/unwritten`):
-    /// `{"archives": [{"path": …, "state": …}, …]}` ([`UnwrittenArchive`]).
+    /// `spyc shutdown` asks which archives have unwritten changes and what isn't
+    /// finished, for its question to name (`spyc/unwritten`): `{"archives":
+    /// [{"path": …, "state": …}, …], "unfinished": ["…", …]}` ([`WouldEnd`]).
     UnwrittenArchives,
     /// `spyc attach -d` asks this spyc, in no session jar, to hand its session
     /// to one (`spyc/detach`), as `^d` does: answered once the handover is

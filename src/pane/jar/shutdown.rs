@@ -1,8 +1,9 @@
 //! `spyc shutdown [NAME]`: end a session that runs in its own jar, as `:q`
 //! in it would, from outside it. The session is chosen as `spyc attach`
 //! chooses one. It names the tabs that end with it, the pane jars whose owner
-//! is the session's spyc, and the archives whose unwritten changes it would
-//! drop, which that spyc is asked for (`spyc/unwritten`), and asks first
+//! is the session's spyc, and what that spyc says of itself (`spyc/unwritten`):
+//! the archives whose unwritten changes it would drop, and what isn't finished,
+//! such as a copy or an open editor, in `:q`'s words (#2785). It asks first
 //! unless `-y`. The session's spyc is asked on its MCP socket
 //! (`spyc/shutdown`), and one too old to know the
 //! request says so rather than nothing. It drops the changes there were when it
@@ -80,7 +81,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         answer => Unwritten::from(answer),
     };
     if yes {
-        eprint!("{}", unwritten.unsaid());
+        eprint!("{}{}", unwritten.unfinished(), unwritten.unsaid());
     } else if !confirmed(
         &chosen,
         &tabs,
@@ -186,10 +187,11 @@ fn restarting(session: &Running) -> anyhow::Error {
     )
 }
 
-/// What the session's spyc said of its archives' unwritten changes.
+/// What the session's spyc said of its archives' unwritten changes, and of
+/// what isn't finished in it.
 #[derive(Debug)]
 enum Unwritten {
-    /// The archives that have some, which the shutdown drops.
+    /// The archives that have some, which the shutdown drops, and the rest.
     Named(WouldEnd),
     /// It predates the question, and drops any there are.
     CantSay,
@@ -215,10 +217,25 @@ impl Unwritten {
         }
     }
 
-    /// What becomes of changes the session's spyc didn't name; empty when it
+    /// The lines that name what isn't finished; empty when nothing was named.
+    fn unfinished(&self) -> String {
+        match self {
+            Self::Named(WouldEnd {
+                unfinished: Some(what),
+                ..
+            }) if !what.is_empty() => {
+                let what = lines(what.iter().map(String::as_str));
+                format!("It ends what isn't finished:\n{what}")
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// What becomes of what the session's spyc didn't name; empty when it
     /// named what there is.
     fn unsaid(&self) -> String {
-        match self {
+        let archives = match self {
+            Self::Named(ends) if ends.unfinished.is_some() => return String::new(),
             Self::Named(_) => String::new(),
             Self::CantSay => "spyc: its spyc is too old to say whether an archive has unwritten \
                  changes; a shutdown drops any there are\n"
@@ -228,17 +245,23 @@ impl Unwritten {
                  any there are will be kept, and the next spyc you start says where\n",
                 spyc_jar::clean::seen(why)
             ),
-        }
+        };
+        archives
+            + "spyc: its spyc didn't say whether a copy, a move, other work on files or a Lua \
+               script is still running, or an editor open; a shutdown cuts short any there is\n"
     }
 }
 
 /// One line for each of `archives`, indented, as text a terminal can be sent.
 fn listed(archives: &[UnwrittenArchive]) -> String {
-    let lines: Vec<String> = archives
-        .iter()
-        .map(|archive| format!("  {}", spyc_jar::clean::seen(&archive.path)))
-        .collect();
-    lines.join("\n") + "\n"
+    lines(archives.iter().map(|archive| archive.path.as_str()))
+}
+
+/// Each of `texts` on a line of its own, indented, as a terminal can be sent it.
+fn lines<'a>(texts: impl Iterator<Item = &'a str>) -> String {
+    texts
+        .map(|text| format!("  {}\n", spyc_jar::clean::seen(text)))
+        .collect()
 }
 
 /// The session a shutdown asked to end: its spyc, and the pid of the jar that
@@ -403,6 +426,7 @@ fn what_ends(session: &Running, tabs: &[String], unwritten: &Unwritten) -> Strin
         out.push_str(&listed(unwritten.named()));
         out.push_str("(`:archive write` in it writes them)\n");
     }
+    out.push_str(&unwritten.unfinished());
     out.push_str(&unwritten.unsaid());
     out
 }
@@ -672,7 +696,7 @@ mod tests {
             "{named}"
         );
         assert!(!named.contains('\u{1b}'), "a name reached the terminal raw");
-        assert!(!named.contains("doesn't say"), "{named}");
+        assert!(!named.contains("didn't say"), "{named}");
         let silent = Unwritten::from(Err(anyhow::anyhow!("no answer")));
         for unsaid in [ends(None), Unwritten::from(Ok(None)), silent] {
             let said = said(&unsaid);
