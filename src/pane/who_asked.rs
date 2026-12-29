@@ -15,7 +15,10 @@
 //! An asking with the marks off again may have been another's, a program come
 //! and gone before a look, so it lets in what its group runs but not the group
 //! itself. Something sent to the group with its marks on settles it: a shell
-//! reads its next command that way before it runs anything.
+//! reads its next command that way before it runs anything. Output can be read
+//! late, with the next program of the line in front already. That one is let in
+//! by it only in the tab of a shell that is known to ask at each prompt: macOS's
+//! bash ran a paste that way.
 //!
 //! A shell that asks does so once for each line it reads. So the lines typed
 //! at the tab's own shell with its marks off are counted: until it has asked
@@ -71,14 +74,18 @@ pub(super) struct WhoAsked {
     marks_of: Option<u32>,
     /// The tab's own program is a shell that runs here.
     a_shell: bool,
+    /// And one that asks at each prompt.
+    asks_always: bool,
     /// How often that had asked as a line typed ahead of it was last sent.
     typed_at: Option<u32>,
 }
 
 impl WhoAsked {
-    /// Whether the tab's own program is a shell that runs here.
-    pub(super) const fn runs_a_shell(&mut self, a_shell: bool) {
+    /// Whether the tab's own program is a shell that runs here, and one that asks
+    /// at each prompt.
+    pub(super) const fn runs_a_shell(&mut self, a_shell: bool, asks_always: bool) {
         self.a_shell = a_shell;
+        self.asks_always = asks_always;
     }
 
     /// The terminal as of now: `front`, if known, is in front, the marks are
@@ -111,8 +118,10 @@ impl WhoAsked {
         }
         self.drop_gone(&runs);
         // Marks come and gone as the group was first seen: the shell's, for a
-        // command typed ahead that is in front by now.
+        // command typed ahead that is in front by now. Below a shell that may
+        // never ask they are as likely those of a program that is over.
         if let Some(seen) = self.pile.last_mut()
+            && self.asks_always
             && !on
             && came_asking == Some(seen.group)
         {
@@ -233,6 +242,7 @@ impl WhoAsked {
         if !earlier.pile.is_empty() {
             *self = Self {
                 a_shell: self.a_shell,
+                asks_always: self.asks_always,
                 ..earlier
             };
         }
@@ -399,7 +409,7 @@ mod tests {
         who.take_over(WhoAsked::default());
         assert!(who.lets_in());
         let mut later = WhoAsked::default();
-        later.runs_a_shell(true);
+        later.runs_a_shell(true, false);
         later.take_over(who);
         assert!(later.lets_in() && later.a_shell);
     }

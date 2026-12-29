@@ -117,15 +117,24 @@ pub(super) fn runs_its_input(command: &str) -> bool {
 /// typed first is that shell's to read: not at the far end of `ssh`, nor behind
 /// `sudo`, which may ask for a password.
 pub(super) fn runs_a_shell_here(command: &str) -> bool {
-    if command.trim().is_empty() {
-        return true;
-    }
-    let last = simple_commands(command).and_then(|all| all.into_iter().rfind(|w| !w.is_empty()));
-    last.is_some_and(|words| {
-        let own = |w: &&String| is_assignment(w) || w.as_str() == "exec";
-        let words = &words[words.iter().take_while(own).count()..];
-        (words.first()).is_some_and(|first| SHELLS.contains(&program(first))) && runs(words)
-    })
+    command.trim().is_empty() || shell_here(command).is_some()
+}
+
+/// Whether that shell is one that asks for paste marks at each prompt. bash
+/// isn't: macOS's own never does. Nor is one that `command` doesn't name.
+pub(super) fn asks_at_each_prompt(command: &str) -> bool {
+    shell_here(command).is_some_and(|shell| matches!(shell.as_str(), "zsh" | "fish"))
+}
+
+/// The shell that `command` names and leaves its tab to.
+fn shell_here(command: &str) -> Option<String> {
+    let last = simple_commands(command)?
+        .into_iter()
+        .rfind(|w| !w.is_empty())?;
+    let own = |w: &&String| is_assignment(w) || w.as_str() == "exec";
+    let words = &last[last.iter().take_while(own).count()..];
+    let shell = program(words.first()?);
+    (SHELLS.contains(&shell) && runs(words)).then(|| shell.to_owned())
 }
 
 /// The simple commands of `line` that read the terminal, each as its words
@@ -372,7 +381,7 @@ fn agent_runs(words: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{runs_a_shell_here, runs_its_input};
+    use super::{asks_at_each_prompt, runs_a_shell_here, runs_its_input};
 
     #[test]
     fn a_line_typed_first_is_read_by_a_shell_that_runs_here() {
@@ -388,6 +397,21 @@ mod tests {
             ("zsh; ssh far", false),
         ] {
             assert_eq!(runs_a_shell_here(command), here, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn a_shell_asks_at_each_prompt_only_if_it_is_known_to() {
+        for (command, asks) in [
+            ("zsh", true),
+            ("cd /tmp && exec /opt/homebrew/bin/fish", true),
+            ("/bin/bash --norc", false),
+            ("", false),
+            ("$SHELL", false),
+            ("zsh -c cat", false),
+            ("ssh far", false),
+        ] {
+            assert_eq!(asks_at_each_prompt(command), asks, "{command:?}");
         }
     }
 
