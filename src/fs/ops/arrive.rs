@@ -4,7 +4,7 @@
 //! at the name meanwhile.
 
 use super::again::is_restored;
-use super::apart::{Apart, There,UntilEnding, is_beside_a_file, reached};
+use super::apart::{Apart, There, UntilEnding, is_beside_a_file, reached};
 #[cfg(any(not(target_os = "macos"), test))]
 use super::{Copies, copy_tree_by, remove_tree};
 use super::{atomic, kept};

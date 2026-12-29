@@ -88,9 +88,13 @@ fn hdiutil(args: &[&str], on: &Path) {
     assert!(done.unwrap().success(), "hdiutil {args:?}");
 }
 
-/// `tmp` with a folder `d`, which has an attribute and the files `a` and `b`.
+/// `tmp` with a folder `d`, which has an attribute, the files `a` and `b` and a pipe.
 fn with_an_attribute(tmp: &Path) {
     std::fs::create_dir(tmp.join("d")).unwrap();
+    let mkfifo = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(tmp.join("d/pipe"))
+        .fork_status();
+    assert!(mkfifo.unwrap().success(), "mkfifo");
     for name in ["a", "b"] {
         std::fs::write(tmp.join("d").join(name), name).unwrap();
     }
@@ -112,7 +116,7 @@ fn a_move_says_what_it_couldnt_give_in_one_line() {
     let (_, without) = said.split_once("; not kept: ").expect(&said);
     let (group, attributes) = without.split_once(", ").expect(&said);
     assert!(group.starts_with("the group of "), "{said}");
-    assert!(group.ends_with(" and 2 more"), "{said}");
+    assert!(group.ends_with(" and 3 more"), "{said}");
     assert!(attributes.starts_with("the attributes of "), "{said}");
     assert!(attributes.ends_with("/d"), "{said}");
     assert!(!tmp.path().join("d").exists(), "it is moved all the same");

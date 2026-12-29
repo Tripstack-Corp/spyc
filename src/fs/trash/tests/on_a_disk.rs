@@ -241,6 +241,24 @@ fn what_is_unpacked_on_a_disk_with_no_attributes_goes_whole() {
     assert!(moved.is_ok(), "{moved:?} of {listed:?}");
 }
 
+/// A restore that was cut short goes on there too, past those that macOS made anew.
+#[test]
+fn a_restore_goes_on_from_one_cut_short_on_a_disk_with_no_attributes() {
+    let disk = Disk::new("ExFAT");
+    let packed = disk.place.file("a", "alpha");
+    let mut tar = tar::Builder::new(Vec::new());
+    for name in ["d/a", "d/sub/b"] {
+        tar.append_path_with_name(&packed, name).unwrap();
+    }
+    let tar = tar.into_inner().unwrap();
+    ops::unpack_new(&tar[..], "d", &disk.at).unwrap();
+    let last = disk.at.join("d/sub/b");
+    fs::remove_file(&last).unwrap();
+    let again = ops::unpack_new(&tar[..], "d", &disk.at);
+    assert!(again.is_ok(), "{again:?}");
+    assert_eq!(fs::read_to_string(last).unwrap(), "alpha");
+}
+
 #[test]
 fn a_file_on_another_disk_goes_to_a_trash_there_or_home_as_a_copy() {
     let disk = Disk::new("APFS");

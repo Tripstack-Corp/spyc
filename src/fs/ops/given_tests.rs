@@ -30,6 +30,23 @@ fn shut(at: &Path, shut: bool) {
     mode(at, if shut { 0o555 } else { 0o755 });
 }
 
+/// The first failed on another file, and nothing replaces a read-only one: its source goes
+/// now, so what the copy there is without is said now.
+#[test]
+fn a_move_made_again_says_what_the_first_couldnt_give() {
+    let tmp = tempdir().unwrap();
+    let (from, to) = (tmp.path().join("from"), tmp.path().join("to"));
+    for at in [&from, &to] {
+        fs::write(at, NEW).unwrap();
+        mode(at, 0o444);
+    }
+    let mut copies = Copies::of(&[&from], Apart::default(), "move");
+    nothing_is_given(|| move_by_copying(&from, &to, &mut copies)).unwrap();
+    assert!(!from.exists());
+    let said = copies.take_not_kept().in_words().unwrap_or_default();
+    assert!(said.starts_with("not kept: the group of "), "{said:?}");
+}
+
 /// A folder closed to writing in the middle of a copy keeps the copy's folder, which
 /// keeps its mark.
 #[test]
