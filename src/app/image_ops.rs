@@ -212,6 +212,8 @@ pub enum ImageOutcome {
     /// capture — a distinct variant so the drain can stay completely silent
     /// (and skip the redraw) rather than flashing a non-event on every paste.
     NothingCaptured,
+    /// The small preview of an unsent image (`paste_preview`).
+    Previewed(super::paste_preview::BuiltPreview),
     /// Handed to the OS viewer (mermaid's `o`); nothing to install.
     Opened,
     /// Complete, user-facing failure reason — flashed verbatim, so the producer
@@ -503,6 +505,16 @@ impl super::App {
         &self,
         work: impl FnOnce(Option<Picker>) -> ImageOutcome + Send + 'static,
     ) {
+        self.spawn_image_work_or(work, |why| ImageOutcome::Failed(format!("image: {why}")));
+    }
+
+    /// [`Self::spawn_image_work`], with `failed` as what lands if `work`
+    /// panics or gets no thread.
+    pub(super) fn spawn_image_work_or(
+        &self,
+        work: impl FnOnce(Option<Picker>) -> ImageOutcome + Send + 'static,
+        failed: impl FnOnce(String) -> ImageOutcome + Send + 'static,
+    ) {
         let origin = self.state.active;
         let results = self
             .runtime
@@ -516,7 +528,7 @@ impl super::App {
                 let _cooking = cooking;
                 (origin, work(picker))
             },
-            move |why| (origin, ImageOutcome::Failed(format!("image: {why}"))),
+            move |why| (origin, failed(why)),
         );
     }
 
@@ -567,6 +579,7 @@ impl super::App {
                 });
             }
             ImageOutcome::NothingCaptured => {}
+            ImageOutcome::Previewed(built) => self.apply_built_preview(built),
             ImageOutcome::Opened => {
                 self.land_in(origin, |app| {
                     app.state.flash_error("opened in external viewer");
@@ -612,6 +625,7 @@ impl super::App {
             // frame per press would be a self-inflicted repaint storm at
             // the exact moment the user is typing.
             ImageOutcome::NothingCaptured => {}
+            ImageOutcome::Previewed(built) => self.apply_built_preview(built),
             ImageOutcome::Opened => self.flash_image_status("opened in external viewer"),
             ImageOutcome::Failed(reason) => self.flash_image_status(&reason),
         }
@@ -657,7 +671,7 @@ impl super::App {
         let seq = ring.last().map_or(1, |p| p.seq + 1);
         ring.push(crate::app::state::PendingImage {
             seq,
-            encoded,
+            encoded: std::sync::Arc::new(encoded),
             dims,
             captured_at: crate::sysinfo::epoch_secs(),
         });

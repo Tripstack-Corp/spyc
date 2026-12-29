@@ -552,10 +552,29 @@ also `Ctrl+Alt+V` for Codex and `Alt+V` for Antigravity, on a terminal that pass
 spyc reads the clipboard at the same moment and keeps a copy. The agent's paste isn't
 changed. In a shell tab, spyc doesn't look.
 
+While an image waits to be sent, a small preview of it shows in the bottom right corner of
+the tab's pane, above the agent's prompt:
+
+```
+ ⏺ Done. What next?                                           ┌──────────────┐
+                                                              │              │
+                                                              │  (the image) │
+                                                              │              │
+                                                              └──────────────┘
+ ─────────────────────────────────────────────────────────────────────────────
+ ❯ what is wrong in this one? [Image #1]
+```
+
+With several unsent images it is the newest, and its border says `2 of 2`. It goes when you
+send the message. It hides while another tab, a menu, a pager or the tab's scrollback is in
+front, and where the pane has no room for it: under 45 columns, or with fewer than five
+rows above the prompt. On a terminal that can't show images it is drawn in blocks of colour,
+which is enough to tell one screenshot from another but not to read it.
+
 These copies are only in memory, unless you save one or open it with `o`. They go when you
 press `Enter` in the tab, even an `Enter` that doesn't send the message. Once it is sent,
-the image is in the agent's record. To turn this off, set `preview_pasted_images = false`
-under `[pane]`.
+the image is in the agent's record. To turn off both the copies and the preview, set
+`preview_pasted_images = false` under `[pane]`.
 
 ### Labels and repeats
 

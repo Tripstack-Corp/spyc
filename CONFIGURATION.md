@@ -125,7 +125,7 @@ agy_transcript_scrollback = true     # the same for Antigravity. In `^a v`, `T` 
 codex_mcp = true               # give codex spyc's MCP tools (~/.spycrc.toml only)
 codex_daemon = false           # true: codex tabs share codex's background server, and their dots and
                                # spyc's tools can go wrong; false: they run with `--no-daemon`
-preview_pasted_images = true   # keep a copy of an image you paste to an agent, for `^a g`
+preview_pasted_images = true   # keep a copy of an image you paste to an agent, for its preview and `^a g`
 claude_esc_guard = true        # with Claude's `/vim` on, stop an `Esc` that would interrupt a working
                                # Claude in NORMAL mode (`^a Esc` still sends one)
 ctrl_w_prefix = true           # `^w` works as `^a` does, and `^w ^w` sends one to the program;

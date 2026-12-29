@@ -11,7 +11,8 @@ pub struct PendingImage {
     pub seq: usize,
     /// PNG. `arboard` returns RGBA, so this was encoded once on the worker
     /// rather than kept raw — a 4K screenshot is 33 MB unencoded.
-    pub encoded: Vec<u8>,
+    /// Shared with the worker that builds its preview.
+    pub encoded: std::sync::Arc<Vec<u8>>,
     pub dims: (u32, u32),
     pub captured_at: u64,
 }

@@ -222,7 +222,7 @@ impl App {
                 .and_then(|ring| ring.get(n))
                 .map(|p| {
                     vec![Effect::ShowImageBytes(image_ops::ImageBytesOp {
-                        bytes: p.encoded.clone(),
+                        bytes: p.encoded.to_vec(),
                         origin: image_ops::ImageOrigin::Pending { seq: p.seq },
                         cols,
                         rows,

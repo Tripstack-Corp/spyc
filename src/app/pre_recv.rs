@@ -187,6 +187,8 @@ impl App {
         if self.apply_image_outcomes() | self.apply_away_recaps() | self.apply_watch_notes() {
             ctx.draw.mark(3);
         }
+        // Whatever changed the tab, the image or the size came before this.
+        self.kick_paste_preview();
 
         // Vsplit preview reloads (woke us via `Message::Wake(Wake::PreviewReload)`) —
         // install the rebuilt right-column view, preserving scroll. Always

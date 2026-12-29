@@ -575,6 +575,19 @@ impl super::App {
         }
     }
 
+    /// Which transient modal owns the input, if any.
+    pub(super) fn modal_now(&self) -> Option<super::modal::Modal> {
+        active_modal(ModalSnapshot {
+            has_find_picker: self.runtime.find_picker.is_some(),
+            has_capture: self.runtime.pending_capture.is_some(),
+            overlay_awaiting_dismiss: self.view.project().overlay_awaiting_dismiss,
+            has_quick_select: self.view.quick_select.is_some(),
+            has_harpoon: self.view.harpoon_menu.is_some(),
+            has_image_gallery: self.view.image_gallery.is_some(),
+            has_image_view: self.view.image_view.is_some(),
+        })
+    }
+
     /// What [`route_mouse`] decides from, for `ev` over `region` of `layout`.
     fn mouse_snapshot(
         &self,
@@ -588,15 +601,7 @@ impl super::App {
         MouseSnapshot {
             // Same precedence the keyboard uses — one owner for "which modal
             // wins", so mouse and keys can't disagree about it.
-            modal: active_modal(ModalSnapshot {
-                has_find_picker: self.runtime.find_picker.is_some(),
-                has_capture: self.runtime.pending_capture.is_some(),
-                overlay_awaiting_dismiss: self.view.project().overlay_awaiting_dismiss,
-                has_quick_select: self.view.quick_select.is_some(),
-                has_harpoon: self.view.harpoon_menu.is_some(),
-                has_image_gallery: self.view.image_gallery.is_some(),
-                has_image_view: self.view.image_view.is_some(),
-            }),
+            modal: self.modal_now(),
             region,
             pager_mount: self.focused_top_pager_mount(),
             covering_pager: self.pager_slot_at(ev.column, ev.row),
