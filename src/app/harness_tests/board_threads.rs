@@ -203,7 +203,6 @@ fn x_takes_a_thread_off_after_a_question() {
             tab,
             json!({"text": "a secret", "body": "the secret itself"}),
         );
-        posts(t, 0, tab, json!({"text": "to be kept"}));
         posts(
             t,
             0,
@@ -218,7 +217,7 @@ fn x_takes_a_thread_off_after_a_question() {
             }
             page.len()
         };
-        until(&mut other, "the other spyc's look", |o| there(o) == 3);
+        until(&mut other, "the other spyc's look", |o| there(o) == 2);
         board(t);
         highlight(t, " #1 ");
         press(t, KeyCode::Char('x'));
@@ -229,6 +228,11 @@ fn x_takes_a_thread_off_after_a_question() {
         assert!(!question.contains("secret"), "{question}");
         press(t, KeyCode::Char('n'));
         assert!(asked(t).is_none());
+        // The boards' thread does what it was told in order, so with this one
+        // in the file nothing told before it is still to come.
+        posts(t, 0, tab, json!({"text": "to be kept"}));
+        let text = std::fs::read_to_string(&files()[0]).unwrap();
+        assert!(text.contains("the secret itself"), "n leaves it: {text}");
         settle(t, 1, &mut RunCtx::for_test());
         assert!(highlighted(t).contains(" #1 "), "the board is still there");
         press(t, KeyCode::Enter);
