@@ -86,8 +86,8 @@ it, one setting at a time:
 A mistake in one setting or key binding costs you only that one, and spyc warns
 you: see [If a file has a mistake](../../CONFIGURATION.md#if-a-file-has-a-mistake).
 
-If spyc can't load the repo's file at all, because it isn't TOML, it skips all of
-it and warns you. The other two still apply. As the file may have said that agents don't
+If spyc can't load the repo's file at all, because it isn't TOML or is a link to a
+file that isn't there, it skips all of it and warns you. The other two still apply. As the file may have said that agents don't
 [read the project's board](../features/projects.md#agents-read-each-others-posts), none does
 until you mend it, unless this project's own file says `agents_read = true`.
 

@@ -174,6 +174,10 @@ impl Config {
         cfg.warnings.extend(found.warnings);
         if let Some((file, text)) = own {
             cfg.load_text(&text, &file.path, Trust::Trusted, true, &[])?;
+            if cfg.board.agents_read {
+                // This file has the last word.
+                cfg.warnings.retain(|w| w != super::board::KEPT_OFF);
+            }
             cfg.project = Some(file);
         }
         Ok(cfg)
@@ -274,8 +278,19 @@ impl Config {
         let asks = cfg.delete.confirm;
         if !user.is_some_and(|u| same_file(u, project)) {
             // One that fails has set nothing: it is merged once all of it is read.
-            if let Err(e) = cfg.load_file(project, Trust::Project, false, but) {
-                cfg.warnings.push(format!("skipped: {e:#}"));
+            let unread = match (
+                cfg.load_file(project, Trust::Project, false, but),
+                out_of_reach(project),
+            ) {
+                (Err(e), _) => Some(format!("skipped: {e:#}")),
+                (Ok(()), Some(why)) => {
+                    let at = crate::paths::display_tilde(project);
+                    Some(format!("{at} is skipped: reading it: {why}"))
+                }
+                (Ok(()), None) => None,
+            };
+            if let Some(why) = unread {
+                cfg.warnings.push(why);
                 // It may have said that they don't.
                 cfg.board.agents_read = false;
                 cfg.warnings.push(super::board::KEPT_OFF.to_owned());
