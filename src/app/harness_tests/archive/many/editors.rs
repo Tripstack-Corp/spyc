@@ -89,7 +89,10 @@ fn an_archive_whose_editors_save_cant_be_put_back_isnt_closed_to_make_room() {
         for n in [NINTH, NINTH + 1] {
             t.enter(n);
             let said = t.app.flash_text().unwrap_or_default();
-            assert!(copy.exists(), "z{n}: the only copy of the save went: {said:?}");
+            assert!(
+                copy.exists(),
+                "z{n}: the only copy of the save went: {said:?}"
+            );
             assert!(t.open().contains(&0), "z{n}: {said:?}");
         }
     });
