@@ -41,6 +41,9 @@ pub(super) struct Elsewhere {
     /// Which look that was, so an older one that lands late is dropped.
     look: u64,
     landed: bool,
+    /// No look at this folder has landed since the column showed another. The
+    /// marks may be of what was found here before that.
+    is_new: bool,
     /// Those that lead elsewhere. Until a look at the same folder lands, what
     /// the last one found.
     pub(super) places: HashMap<PathBuf, Place>,
@@ -236,7 +239,7 @@ impl ClaimedFiles {
     }
 
     /// Take the look `look` at the rows of `side`. An older one is dropped.
-    /// Returns whether it found anything new.
+    /// Returns whether the marks may change.
     pub(super) fn found_elsewhere(
         &mut self,
         side: Side,
@@ -248,7 +251,7 @@ impl ClaimedFiles {
             return false;
         }
         known.landed = true;
-        let changed = known.places != places;
+        let changed = std::mem::take(&mut known.is_new) || known.places != places;
         known.places = places;
         changed
     }
@@ -281,6 +284,7 @@ impl App {
             known.rows = Some((project, dir.clone(), c.list_generation));
             if !was_here {
                 known.places.clear();
+                known.is_new = true;
             }
             if !same_rows {
                 known.asked = Arc::new(paths().cloned().collect());

@@ -168,14 +168,13 @@ pub(super) struct Covers {
     folders: Vec<PathBuf>,
 }
 
-/// `path` with every link followed, as far as it exists.
+/// `path` with every link followed, as far as it exists. The rest has no `//` or
+/// `/./` left: a glob is matched with the text of a path.
 fn real(path: &Path) -> PathBuf {
     let whole = path.ancestors().find_map(|at| {
         let known = std::fs::canonicalize(at).ok()?;
         let rest = path.strip_prefix(at).ok()?;
-        // Joining nothing would end the path in a separator.
-        let nothing = rest.as_os_str().is_empty();
-        Some(if nothing { known } else { known.join(rest) })
+        Some(known.components().chain(rest.components()).collect())
     });
     whole.unwrap_or_else(|| path.to_path_buf())
 }
