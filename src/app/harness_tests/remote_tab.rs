@@ -23,6 +23,7 @@ use ssh_host::{Setup, SshHost};
 
 mod back;
 mod checker;
+mod column;
 mod copies;
 mod dropped;
 mod files;
