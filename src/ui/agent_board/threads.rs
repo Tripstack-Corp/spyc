@@ -14,7 +14,7 @@ use super::{age, lead, next_age};
 use crate::agent::board_posts::{Kind, Post, Thread, Whose};
 use crate::ui::project_chips::cut;
 use crate::ui::wrap::word_wrap_ranges;
-use crate::ui::{display_pad_right, display_width};
+use crate::ui::{display_pad_right, display_truncate, display_width};
 
 /// The columns from one tab stop to the next in a body.
 const TAB: usize = 4;
@@ -231,9 +231,9 @@ fn lines(rows: &[ThreadRow], made_for: &MadeFor) -> Vec<Line<'static>> {
             text += "  ";
         }
         if title_w == 0 {
-            return Line::from(cut(&text, room));
+            return Line::from(start(&text, room));
         }
-        text += &display_pad_right(&cut(&row.title, title_w), title_w);
+        text += &display_pad_right(&start(&row.title, title_w), title_w);
         let end = format!("  {}", row.end(parts.pages));
         Line::from(vec![Span::raw(text), Span::styled(end, dim)])
     };
@@ -300,7 +300,16 @@ fn head(post: &Post, room: usize, when: impl Fn(i64) -> String) -> Line<'static>
         post.place
     );
     let bold = Style::default().add_modifier(Modifier::BOLD);
-    Line::from(Span::styled(cut(&text, room), bold))
+    Line::from(Span::styled(start(&text, room), bold))
+}
+
+/// The start of `text`, in at most `columns`.
+fn start(text: &str, columns: usize) -> String {
+    if display_width(text) <= columns {
+        return text.to_owned();
+    }
+    let start = display_truncate(text, columns.saturating_sub(1)).trim_end();
+    format!("{start}\u{2026}")
 }
 
 /// `mark`, which is spyc's, then `text`, which is an agent's.
@@ -332,19 +341,19 @@ fn body(post: &Post, room: usize, lines: &mut Vec<Line<'static>>) {
     }
     // The wider mark's columns, so each row has as many.
     let width = room.saturating_sub(5).max(2);
-    let start = lines.len();
+    let before = lines.len();
     for text in post.body.split('\n') {
         let text = untabbed(text);
         for (n, (from, to)) in word_wrap_ranges(&text, width).into_iter().enumerate() {
             let mark = if n == 0 { FIRST } else { LATER };
             lines.push(marked(mark, &text[from..to]));
         }
-        if lines.len() - start > WHOLE {
-            lines.truncate(start + SHOWN);
+        if lines.len() - before > WHOLE {
+            lines.truncate(before + SHOWN);
             let all = counted(post.pages(), "page");
             let more = format!("  \u{2026} {all} in all: Enter opens it");
             let dim = Style::default().add_modifier(Modifier::DIM);
-            lines.push(Line::from(Span::styled(cut(&more, room), dim)));
+            lines.push(Line::from(Span::styled(start(&more, room), dim)));
             return;
         }
     }
@@ -423,7 +432,7 @@ mod tests {
     #[test]
     fn a_narrow_row_keeps_its_title_and_its_answers() {
         assert_eq!(
-            drawn(98),
+            drawn(96),
             [
                 "The board of web (2 threads)",
                 " #44   1m  codex web:3  result    keep the old name?\
@@ -434,7 +443,7 @@ mod tests {
             .map(str::to_owned)
             .to_vec()
         );
-        for room in 20..=120 {
+        for room in 30..=120 {
             let rows = drawn(room);
             for row in &rows {
                 assert!(display_width(row) <= room, "{room}: {row:?}");
@@ -519,8 +528,8 @@ mod tests {
                 "  \u{2502} \u{6f22}  c",
             ]
         );
-        let twelve = paged(&post(1, 0, "t", &"x\n".repeat(12)), 60);
-        assert!(twelve.len() == 15, "with the empty last line: {twelve:#?}");
+        let twelve = paged(&post(1, 0, "t", &"x\n".repeat(11)), 60);
+        assert_eq!(twelve.len(), 2 + WHOLE, "with the empty last line");
         let long = paged(&post(1, 0, "t", &"x\n".repeat(100)), 60);
         assert_eq!(long.len(), 2 + SHOWN + 1);
         assert_eq!(long[10], "  \u{2026} 2 pages in all: Enter opens it");

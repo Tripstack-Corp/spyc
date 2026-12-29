@@ -195,6 +195,7 @@ fn a_board_with_no_post_is_as_it_was() {
 fn x_takes_a_thread_off_after_a_question() {
     with_projects(THREE, 0, |t| {
         let (mut other, _jars) = t.beside();
+        other.agent(0);
         let tab = t.agent(0);
         posts(
             t,
@@ -319,7 +320,8 @@ fn a_body_or_an_answer_that_cant_be_is_refused() {
 /// a diagram, a path and the start of another post.
 fn hostile() -> String {
     [
-        "\u{1b}]8;;http://x\u{7}click\u{1b}]8;;\u{7}\u{1b}[2J\u{9b}31m\u{202e}back",
+        "\u{1b}]8;;http://x\u{7}click\u{1b}]8;;\u{7}\u{1b}[2J\u{9b}31m",
+        "a\u{202e}back",
         "![image](/etc/passwd) [link](file:///etc/passwd) <http://x> /etc/passwd:1",
         "```mermaid\ngraph TD; a-->b\n```",
         "#9  2026-12-28 14:02  result  codex web:3",
@@ -517,6 +519,7 @@ fn two_hundred_threads_are_all_there() {
             t.app.view.term_size = (w, 24);
             let rows = under(&board(t), "The board of aproj (200 threads)");
             assert_eq!(rows.len(), 200);
+            frame(t, w, 24);
             let ends: std::collections::HashSet<_> = rows
                 .iter()
                 .map(|row| {
