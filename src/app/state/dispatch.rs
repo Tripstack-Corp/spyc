@@ -279,6 +279,31 @@ impl AppState {
         CommandResult::Handled
     }
 
+    /// Pick each entry of the list whose name the glob `pattern` matches.
+    fn pick_matching(&mut self, pattern: &str) {
+        match glob::Pattern::new(pattern) {
+            Ok(pat) => {
+                // Collect first: the entries read borrows `cur()`, which
+                // would clash with the `cur_mut()` insert in the loop body.
+                let matched: Vec<std::path::PathBuf> = self
+                    .cur()
+                    .listing
+                    .entries
+                    .iter()
+                    .filter(|e| pat.matches(&e.name))
+                    .map(|e| e.path.clone())
+                    .collect();
+                for path in &matched {
+                    self.cur_mut().picks.insert(path);
+                }
+                self.cur_mut().list_generation = self.cur().list_generation.wrapping_add(1);
+            }
+            // Don't swallow an invalid glob — tell the user why nothing
+            // got picked instead of silently no-op'ing.
+            Err(e) => self.flash_error(format!("bad pattern: {e:#}")),
+        }
+    }
+
     /// Handle the pure-domain arms of prompt submission.
     ///
     /// Returns `PromptResult::Handled` when fully processed, or
@@ -290,27 +315,7 @@ impl AppState {
                 PromptResult::Handled
             }
             PromptKind::PatternPick => {
-                match glob::Pattern::new(buffer) {
-                    Ok(pat) => {
-                        // Collect first: the entries read borrows `cur()`, which
-                        // would clash with the `cur_mut()` insert in the loop body.
-                        let matched: Vec<std::path::PathBuf> = self
-                            .cur()
-                            .listing
-                            .entries
-                            .iter()
-                            .filter(|e| pat.matches(&e.name))
-                            .map(|e| e.path.clone())
-                            .collect();
-                        for path in &matched {
-                            self.cur_mut().picks.insert(path);
-                        }
-                        self.cur_mut().list_generation = self.cur().list_generation.wrapping_add(1);
-                    }
-                    // Don't swallow an invalid glob — tell the user why nothing
-                    // got picked instead of silently no-op'ing.
-                    Err(e) => self.flash_error(format!("bad pattern: {e:#}")),
-                }
+                self.pick_matching(buffer);
                 PromptResult::Handled
             }
             PromptKind::Search { .. } => {
