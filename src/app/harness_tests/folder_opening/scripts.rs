@@ -140,3 +140,40 @@ fn a_d_typed_before_an_agents_picks_removes_none_of_them() {
         });
     }
 }
+
+/// What follows is about what the pattern would have picked, not `y.txt`, picked before.
+#[test]
+fn a_script_ends_at_a_pattern_that_isnt_valid() {
+    let init = "spyc.command('mine', function()
+        spyc.pick('z*', '[')
+        spyc.cmd('chmod')
+        spyc.notify('all done')
+    end)";
+    with_script(init, |on| {
+        pick_y(on);
+        on.keys(":mine\n");
+        ended(on);
+        assert!(!is_executable(on, "y.txt"), "{:?}", on.said());
+        let said = on.said();
+        assert!(said.contains('[') && said.contains("dropped"), "{said:?}");
+        let picks = on.app.state.cur().picks.sorted();
+        assert_eq!(picks, [on.here.join("y.txt")]);
+    });
+}
+
+/// The one it asks for in the folder it opens, too.
+#[test]
+fn a_script_ends_at_a_pattern_that_isnt_valid_in_a_folder_it_opened() {
+    let init = "spyc.command('mine', function()
+        spyc.navigate(spyc.cwd() .. '/sub')
+        spyc.pick('[')
+        spyc.cmd('chmod')
+    end)";
+    with_script(init, |on| {
+        on.keys(":mine\n");
+        ended(on);
+        land_all(on);
+        assert_eq!(on.dir(), on.sub, "premise: {:?}", on.said());
+        assert!(!is_executable(on, "sub/inner.txt"), "{:?}", on.said());
+    });
+}
