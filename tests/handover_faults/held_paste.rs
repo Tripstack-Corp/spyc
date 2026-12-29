@@ -493,3 +493,63 @@ fn macoss_bash_holds_a_paste_before_it_has_printed() {
     sh.a.type_keys(b"exit\r");
     sh.quit();
 }
+
+/// The program last said to be in front printed, then ended, and the next of its
+/// line is macOS's bash, in its startup file still: only the terminal says so.
+#[test]
+fn macoss_bash_holds_a_paste_with_the_program_before_it_gone() {
+    let _turn = Turn::take();
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
+    let starts = sh.world.root.join("bin/starts");
+    std::fs::write(starts, "echo x > $BEGAN\n: < $ON\n").unwrap();
+    sh.shows("P1%");
+    let line = "sh -c 'echo said-$((1+1)); read x < $GO'; /bin/bash --rcfile $BIN/starts\r";
+    sh.a.type_keys(line.as_bytes());
+    sh.shows("said-2");
+    sh.lets_go("go");
+    sh.wrote("began", "x\n");
+    sh.holds("a bash that starts behind a program that has gone");
+    sh.lets_go("on");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// Marks that a killed program left on aren't those of what the prompt runs next.
+#[test]
+fn macoss_bash_holds_a_paste_while_its_prompt_is_made_with_marks_left_on() {
+    let _turn = Turn::take();
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    let made = "PROMPT_COMMAND='n=$((n+1)); x=$(echo made-$n >&2; cat $GO)' /bin/bash --norc\r";
+    sh.a.type_keys(made.as_bytes());
+    sh.shows("made-1");
+    sh.lets_go("go");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"$BIN/killed\r");
+    sh.shows("made-2");
+    sh.holds("a program its prompt runs, with marks left on");
+    sh.lets_go("go");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// `x=$(fzf)`: what asks there is in the bash's own group, and has its paste.
+#[test]
+fn what_asked_for_marks_in_macoss_bashs_own_group_has_its_paste() {
+    let _turn = Turn::take();
+    let sh = Shell::open("zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    // The last `read` takes the mark that ends the paste.
+    let asks = "x=$(printf '\\033[?2004hup-'$((1+1)) >&2; read a; read b; read -n 6 c; \
+                printf '\\033[?2004l'\"got-$b-1\" >&2)\r";
+    sh.a.type_keys(asks.as_bytes());
+    sh.shows("up-2");
+    sh.a.type_keys(b"\x1b[200~three\nfour\n\x1b[201~");
+    sh.shows("got-four-1");
+    assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
