@@ -1,7 +1,8 @@
-//! What spyc and a jar say on standard error: never with `eprintln!`, which
-//! panics where the write fails (a full disk under spyc's log, a terminal that
-//! has gone), and so ends a thread that may owe an answer (#1612, #2529).
-//! `clippy::print_stderr`, on in both crates, holds the code to it.
+//! What spyc and a jar say on standard error.
+//!
+//! Never with `eprintln!`, which panics where the write fails (a full disk
+//! under spyc's log, a terminal that has gone), and so ends a thread that may
+//! owe an answer (#1612, #2529). `clippy::print_stderr`, on in both crates, holds the code to it.
 
 use std::io::Write as _;
 

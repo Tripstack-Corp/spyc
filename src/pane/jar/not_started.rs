@@ -2,6 +2,8 @@
 //! ([`NoUsableJar`]), which callers know by its type, a machine out of the
 //! means to ([`short`]), or a state directory that keeps nothing ([`unkept`]).
 
+use super::place::{INSTEAD, Place, private_dir};
+
 /// No `spyc-jar` this session can start: none beside spyc, one that can't
 /// run, or another build's. A tab or capture fails with it, saying what to do.
 #[derive(Debug)]
@@ -15,6 +17,26 @@ impl std::fmt::Display for NoUsableJar {
 }
 
 impl std::error::Error for NoUsableJar {}
+
+/// Refused where `place`'s socket directories are there and aren't this user's
+/// alone, or can't be written, so no jar could start: asked before a restart
+/// ends the program it replaces. Whatever else is wrong the start itself says.
+pub fn takes_a_socket(place: &Place) -> anyhow::Result<()> {
+    use rustix::fs::{Access, access};
+    use rustix::io::Errno;
+    for dir in (place.dirs.iter()).filter(|d| d.symlink_metadata().is_ok()) {
+        private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
+    }
+    let dir = place.sockets();
+    match access(dir, Access::WRITE_OK | Access::EXEC_OK) {
+        Err(e @ (Errno::ACCESS | Errno::PERM | Errno::ROFS)) => anyhow::bail!(
+            "no jar can start in {}: {}. {INSTEAD}",
+            dir.display(),
+            std::io::Error::from(e)
+        ),
+        _ => Ok(()),
+    }
+}
 
 /// The error of the OS under `e`, when one is.
 fn os_error(e: &anyhow::Error) -> Option<i32> {

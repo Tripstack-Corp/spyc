@@ -199,26 +199,6 @@ impl Place {
         }
         Ok(())
     }
-
-    /// Refused where the socket directories are there and aren't this user's
-    /// alone, or can't be written, so no jar could start: asked before a restart
-    /// ends the program it replaces. Whatever else is wrong the start itself says.
-    pub fn takes_a_socket(&self) -> anyhow::Result<()> {
-        use rustix::fs::{Access, access};
-        use rustix::io::Errno;
-        for dir in self.dirs.iter().filter(|d| d.symlink_metadata().is_ok()) {
-            private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
-        }
-        let dir = self.sockets();
-        match access(dir, Access::WRITE_OK | Access::EXEC_OK) {
-            Err(e @ (Errno::ACCESS | Errno::PERM | Errno::ROFS)) => anyhow::bail!(
-                "no jar can start in {}: {}. {INSTEAD}",
-                dir.display(),
-                std::io::Error::from(e)
-            ),
-            _ => Ok(()),
-        }
-    }
 }
 
 /// Where this user's jars' tokens are kept, by their sockets' names.
