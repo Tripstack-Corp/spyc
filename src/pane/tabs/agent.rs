@@ -1,7 +1,15 @@
 //! Which agent a tab runs, as itself or behind a wrapper, and whether a
 //! restore left it unstarted.
 
-use super::TabInfo;
+use super::{TabEntry, TabInfo};
+
+impl TabEntry {
+    /// Whether a restore left this tab ended. It is the user's to start, as one
+    /// [`TabInfo::held`] is.
+    pub const fn came_back_ended(&self) -> bool {
+        self.info.came_back_ended
+    }
+}
 
 impl TabInfo {
     /// Whether a restore left this tab unstarted, for the user alone to start: `^a R`

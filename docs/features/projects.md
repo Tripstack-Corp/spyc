@@ -548,6 +548,20 @@ all such tabs of the project in view, also once you press `y`.
 - **An agent on another host** has no conversation that spyc knows. Its tab is held
   whenever its command gives it a prompt, for Codex too.
 
+### Start the tabs that a restore left
+
+`:start-held` starts, in one go, the tabs of the project in view that a restore didn't
+start:
+
+- a tab held [for its prompt](#tabs-that-were-given-a-prompt)
+- a tab held in [a copy of another machine's
+  session](#a-session-saved-on-another-machine)
+- a tab that came back ended, such as `[exit unknown]`
+
+It names each command and asks first, since each may do again what it did. `y` starts
+them, and any other key starts none. A tab whose program may still run is left out, and
+the message counts it.
+
 ### Projects and tabs that don't come back
 
 **A project stays shut** when its directory has gone, such as a worktree you removed, or
