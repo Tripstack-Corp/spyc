@@ -116,6 +116,9 @@ If you have gone to the other column by then:
 - A folder it opens after another request opens in its own column, and spyc
   drops the rest.
 
+If a pattern that a script picks by isn't valid, spyc picks nothing, says so and drops
+the rest of what the script asked for. What was picked before stays picked.
+
 spyc drops all of what the script asked for if:
 
 - The column it started in has closed.
