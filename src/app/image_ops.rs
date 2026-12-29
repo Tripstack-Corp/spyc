@@ -170,6 +170,8 @@ pub struct ImageBytesOp {
 pub struct ClipboardCaptureOp {
     pub tab_id: String,
     pub epoch: u64,
+    /// [`PendingImage::others`](super::state::PendingImage::others).
+    pub others: Option<std::collections::BTreeSet<u32>>,
 }
 
 /// Open one already-indexed transcript image: re-read its record, decode the
@@ -205,6 +207,7 @@ pub enum ImageOutcome {
     Captured {
         tab_id: String,
         epoch: u64,
+        others: Option<std::collections::BTreeSet<u32>>,
         encoded: Vec<u8>,
         dims: (u32, u32),
     },
@@ -288,6 +291,7 @@ pub fn capture_clipboard_image(op: ClipboardCaptureOp) -> ImageOutcome {
         Ok(Some((encoded, dims))) => ImageOutcome::Captured {
             tab_id: op.tab_id,
             epoch: op.epoch,
+            others: op.others,
             encoded,
             dims,
         },
@@ -571,11 +575,12 @@ impl super::App {
             ImageOutcome::Captured {
                 tab_id,
                 epoch,
+                others,
                 encoded,
                 dims,
             } => {
                 self.land_in(origin, |app| {
-                    app.stash_pending_image(tab_id, epoch, encoded, dims);
+                    app.stash_pending_image(tab_id, epoch, others, encoded, dims);
                 });
             }
             ImageOutcome::NothingCaptured => {}
@@ -617,9 +622,10 @@ impl super::App {
             ImageOutcome::Captured {
                 tab_id,
                 epoch,
+                others,
                 encoded,
                 dims,
-            } => self.stash_pending_image(tab_id, epoch, encoded, dims),
+            } => self.stash_pending_image(tab_id, epoch, others, encoded, dims),
             // Nothing on the clipboard: stay silent. The redraw is already
             // suppressed by the drain — this fires on every paste keystroke, so a
             // frame per press would be a self-inflicted repaint storm at
@@ -641,6 +647,7 @@ impl super::App {
         &mut self,
         tab_id: String,
         epoch: u64,
+        others: Option<std::collections::BTreeSet<u32>>,
         encoded: Vec<u8>,
         dims: (u32, u32),
     ) {
@@ -674,6 +681,7 @@ impl super::App {
             encoded: std::sync::Arc::new(encoded),
             dims,
             captured_at: crate::sysinfo::epoch_secs(),
+            others,
             label: None,
             taken_out: false,
         });

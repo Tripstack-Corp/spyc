@@ -17,7 +17,8 @@
 //!
 //! An image taken out of the message takes its preview along where the agent's
 //! screen says so for sure: its label was seen in the message, and the message,
-//! shown whole, no longer has it (`settle_labels`). Otherwise the preview stays
+//! shown whole, no longer has it, or for an agent that renumbers its images no
+//! longer has any (`settle_labels`). Otherwise the preview stays
 //! till the message is sent. The image stays in `^a g` either way.
 //!
 //! A preview that goes needs no full repaint. The cells iTerm2 and Sixel paint
@@ -113,13 +114,14 @@ impl PastePreviews {
 }
 
 /// The most cells an image may take in a pane of this size: an eighth of its
-/// width, half its height at most. `None` in a pane too small for a preview.
+/// width, half its height at most, and what [`PROMPT_ROWS`] leaves of it. `None` in a pane too small for a preview.
 fn room_in(pane: Rect) -> Option<Size> {
     if pane.width < MIN_PANE_COLS {
         return None;
     }
     let cols = (pane.width / 8).clamp(COLS.0, COLS.1);
-    let rows = (pane.height / 2).clamp(ROWS.0, ROWS.1);
+    let free = pane.height.saturating_sub(PROMPT_ROWS);
+    let rows = (pane.height / 2).min(free).clamp(ROWS.0, ROWS.1);
     Some(Size::new(cols - 2, rows - 2))
 }
 
@@ -182,7 +184,7 @@ impl App {
 
     /// The numbers of the images named in the active tab's message, if all of
     /// it is on the screen.
-    fn typed_image_labels(&self) -> Option<BTreeSet<u32>> {
+    pub(super) fn typed_image_labels(&self) -> Option<BTreeSet<u32>> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let tab = tabs.active();
         if tab.is_scrolling() || tab.is_closed() {
@@ -193,23 +195,20 @@ impl App {
             .typed_image_labels(&tab.visible_lines())
     }
 
-    /// An image is being pasted: what the message names now isn't it. Called
-    /// before the agent gets the key.
-    pub(super) fn note_labels_before_paste(&mut self) {
-        let Some(named) = self.typed_image_labels() else {
-            return;
-        };
-        let ours: BTreeSet<u32> = (self.active_unsent_images().iter())
-            .filter_map(|image| image.label)
-            .collect();
+    /// An image is being pasted: settle the ones before it while the message
+    /// is still without it.
+    pub(super) fn settle_images_before_paste(&mut self) {
+        self.settle_taken_out_images();
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return;
         };
+        let info = tabs.active_info();
         let pane = &mut self.state.active_project_mut().pane;
-        pane.image_labels_before
-            .entry(tabs.active_info().id.clone())
-            .or_default()
-            .extend(named.difference(&ours));
+        if info.agent().renumbers_images()
+            && let Some(images) = pane.pending_images.get_mut(&info.id)
+        {
+            super::state::forget_labels_of_taken_out(images);
+        }
     }
 
     /// Settle which unsent images the active tab's message still names. A
@@ -224,12 +223,10 @@ impl App {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return;
         };
-        let id = &tabs.active_info().id;
+        let info = tabs.active_info();
         let pane = &mut self.state.active_project_mut().pane;
-        let none = BTreeSet::new();
-        let before = pane.image_labels_before.get(id).unwrap_or(&none);
-        if let Some(images) = pane.pending_images.get_mut(id) {
-            super::state::settle_labels(images, before, &seen);
+        if let Some(images) = pane.pending_images.get_mut(&info.id) {
+            super::state::settle_labels(images, &seen, info.agent().renumbers_images());
         }
     }
 
@@ -406,7 +403,7 @@ mod tests {
     #[test]
     fn the_room_is_an_eighth_of_the_pane_within_its_bounds() {
         let room = |w, h| room_in(Rect::new(0, 0, w, h)).map(|s| (s.width + 2, s.height + 2));
-        assert_eq!(room(80, 14), Some((16, 7)));
+        assert_eq!(room(80, 14), Some((16, 6)));
         assert_eq!(room(200, 30), Some((25, 12)));
         assert_eq!(room(400, 60), Some((40, 12)));
         assert_eq!(room(120, 8), Some((16, 5)));
@@ -446,7 +443,6 @@ mod tests {
         assert!(build(b"no image", &picker, room).is_none());
     }
 
-    /// The frame after a clear sends the image again, outside a sync wrap.
     #[test]
     fn only_an_image_sent_as_one_escape_asks_for_no_sync_wrap() {
         let key = |protocol| PreviewKey {

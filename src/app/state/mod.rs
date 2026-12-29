@@ -47,7 +47,9 @@ mod listing;
 mod moved;
 mod navigation;
 mod pending_images;
-pub use pending_images::{MAX_PENDING_IMAGES_PER_TAB, PendingImage, settle_labels};
+pub use pending_images::{
+    MAX_PENDING_IMAGES_PER_TAB, PendingImage, forget_labels_of_taken_out, settle_labels,
+};
 mod project;
 pub use project::{Project, ProjectId};
 pub mod removal;

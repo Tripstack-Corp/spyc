@@ -1202,6 +1202,7 @@ fn a_paste_captured_in_x_is_kept_for_xs_tab() {
         app.file_image_outcome(ImageOutcome::Captured {
             tab_id: tab.clone(),
             epoch,
+            others: None,
             encoded: vec![1, 2, 3],
             dims: (1, 1),
         });

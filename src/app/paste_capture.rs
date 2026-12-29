@@ -74,8 +74,16 @@ impl App {
                     .get(&info.id)
                     .copied()
                     .unwrap_or(0),
+                others: self.typed_image_labels(),
             },
         )]
+    }
+
+    /// Forget the unsent images of the tab `id`, which is gone.
+    pub(super) fn forget_unsent_images(&mut self, id: &str) {
+        let pane = &mut self.state.active_project_mut().pane;
+        pane.pending_images.remove(id);
+        pane.image_capture_epochs.remove(id);
     }
 
     /// Drop the focused tab's uncommitted images — its prompt was submitted, so
@@ -94,11 +102,6 @@ impl App {
             .active_project_mut()
             .pane
             .pending_images
-            .remove(&id);
-        self.state
-            .active_project_mut()
-            .pane
-            .image_labels_before
             .remove(&id);
         let epoch = self
             .state

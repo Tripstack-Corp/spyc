@@ -237,6 +237,7 @@ impl Spyc {
         self.app.file_image_outcome(ImageOutcome::Captured {
             tab_id: asked.tab_id,
             epoch: asked.epoch,
+            others: asked.others,
             encoded: clipboard,
             dims: (read.width(), read.height()),
         });
@@ -457,6 +458,7 @@ fn only_the_frame_that_sends_iterm2_the_image_has_no_sync_wrap() {
         spyc.app.file_image_outcome(ImageOutcome::Captured {
             tab_id,
             epoch: 0,
+            others: None,
             encoded: png(800, 400),
             dims: (800, 400),
         });
@@ -750,7 +752,9 @@ fn a_small_pane_with_no_prompt_to_find_has_a_small_preview() {
         spyc.print(b"\x1b[2J\x1b[Hno prompt here");
         spyc.until_pane_shows("no prompt here");
         spyc.paste(png(300, 600));
-        let shown = spyc.preview().unwrap_or_else(|| panic!("{}", spyc.screen()));
+        let shown = spyc
+            .preview()
+            .unwrap_or_else(|| panic!("{}", spyc.screen()));
         assert_eq!(shown.bottom(), spyc.pane().bottom() - 8);
     });
 }

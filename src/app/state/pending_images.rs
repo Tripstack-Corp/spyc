@@ -17,6 +17,9 @@ pub struct PendingImage {
     pub encoded: std::sync::Arc<Vec<u8>>,
     pub dims: (u32, u32),
     pub captured_at: u64,
+    /// The images the message named as this one was pasted, none of them this
+    /// one. `None` if the message couldn't be read.
+    pub others: Option<BTreeSet<u32>>,
     /// The agent's own number for it, `[Image #N]`, once that is known.
     pub label: Option<u32>,
     /// Its label has gone from the message, so it isn't about to be sent. An
@@ -25,24 +28,47 @@ pub struct PendingImage {
 }
 
 /// Settle which of `images`, oldest first, are in a message that names `seen`.
-/// `before` are the numbers named before an image was pasted, so none of these.
 ///
-/// An agent counts up and spyc keeps images in the order they were pasted, so
-/// new numbers go to the images without one, in order, when there are as many.
-/// Otherwise nothing is known, and an image without a number stays in.
-pub fn settle_labels(images: &mut [PendingImage], before: &BTreeSet<u32>, seen: &BTreeSet<u32>) {
+/// spyc keeps images in the order they were pasted, which is the order of
+/// their numbers, so the new numbers go to the images without one when there
+/// are as many. Otherwise nothing is known, and an image without one stays in.
+///
+/// With `renumbers`, a number that has gone doesn't say which image has, so
+/// only a message that names none has lost any.
+pub fn settle_labels(images: &mut [PendingImage], seen: &BTreeSet<u32>, renumbers: bool) {
     let known: BTreeSet<u32> = images.iter().filter_map(|image| image.label).collect();
-    let new: Vec<u32> = (seen.iter().copied())
-        .filter(|n| !known.contains(n) && !before.contains(n))
+    let mut unnamed: Vec<_> = (images.iter_mut())
+        .filter(|image| image.label.is_none() && !image.taken_out)
         .collect();
-    let mut unnamed: Vec<_> = images.iter_mut().filter(|i| i.label.is_none()).collect();
-    if unnamed.len() == new.len() {
+    // The first pasted has the fewest others.
+    let others = unnamed.first().and_then(|image| image.others.clone());
+    let new: Vec<u32> = (seen.iter().copied())
+        .filter(|n| !known.contains(n) && others.as_ref().is_some_and(|o| !o.contains(n)))
+        .collect();
+    let fits = |(image, n): (&&mut PendingImage, &u32)| {
+        (image.others.as_ref()).is_some_and(|others| !others.contains(n))
+    };
+    if unnamed.len() == new.len() && unnamed.iter().zip(&new).all(fits) {
         for (image, number) in unnamed.iter_mut().zip(new) {
             image.label = Some(number);
         }
     }
     for image in images {
-        image.taken_out = image.label.is_some_and(|number| !seen.contains(&number));
+        if let Some(number) = image.label {
+            image.taken_out = if renumbers {
+                seen.is_empty()
+            } else {
+                !seen.contains(&number)
+            };
+        }
+    }
+}
+
+/// An image is being pasted: with an agent that renumbers, the numbers of
+/// those taken out before may now be other images', so they stay out.
+pub fn forget_labels_of_taken_out(images: &mut [PendingImage]) {
+    for image in images.iter_mut().filter(|image| image.taken_out) {
+        image.label = None;
     }
 }
 

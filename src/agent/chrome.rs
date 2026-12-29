@@ -125,7 +125,13 @@ pub fn whole_prompt(lines: &[String], start: usize) -> Option<String> {
         &inside[..inside.iter().position(|row| is_box_rule(row))?]
     } else {
         let below = &lines[start..];
-        &below[..below.iter().position(|row| row.trim().is_empty())?]
+        let (rows, under) = below.split_at(below.iter().position(|row| row.trim().is_empty())?);
+        // An empty line of the message looks like the one under it, so more
+        // than a line of status there may be the rest of the message.
+        if under.iter().filter(|row| !row.trim().is_empty()).count() > 1 {
+            return None;
+        }
+        rows
     };
     let is_prompt = rows.first()?.starts_with(['❯', '>', '›', '»']);
     (is_prompt && rows.len() <= WHOLE_PROMPT_ROWS)
@@ -234,6 +240,9 @@ mod tests {
         assert_eq!(read(&["❯ one", "  two", "  three"]), None);
         assert_eq!(read(&["  the end of a long one"]), None);
         assert_eq!(whole_prompt(&lines(&["said", "so"]), 2), None);
+        let open = |rows: &[&str]| whole_prompt(&lines(rows), 0);
+        assert_eq!(open(&["› a b", "", "  footer"]).as_deref(), Some("›ab"));
+        assert_eq!(open(&["› a", "", "  [Image #1]", "", "  footer"]), None);
     }
 
     #[test]

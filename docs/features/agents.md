@@ -570,10 +570,12 @@ its border says `2 of 2`.
 
 It goes when you send the message, or when you take the image out of the message again. spyc
 sees the second by the image's label, while your message is one or two lines long. In a
-longer message the preview stays till you send it.
+longer message the preview stays till you send it. Codex gives the images that are left new
+numbers, so with Codex or agy the previews go once the message has no image at all.
 
 It hides while another tab, a menu, a pager or the tab's scrollback is in front, and where
-the pane has no room for it: under 45 columns, or with fewer than five rows above the prompt.
+the pane has no room for it: in a pane under 45 columns, or one without some 5 to 12 rows
+above the prompt, as the size of the pane and the shape of the image have it.
 On a terminal that can't show images it is drawn in blocks of colour, which is enough to tell
 one screenshot from another but not to read it.
 

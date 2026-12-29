@@ -338,6 +338,12 @@ pub trait AgentProfile: Sync {
         Some(chrome::image_labels(&prompt))
     }
 
+    /// Whether the images left in a message get new numbers when one is taken
+    /// out, as Codex's do, or may.
+    fn renumbers_images(&self) -> bool {
+        true
+    }
+
     /// Which keypresses scroll this agent's own view, for an agent that does
     /// **not** speak mouse.
     ///
