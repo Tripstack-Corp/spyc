@@ -594,6 +594,68 @@ mod tests {
         });
     }
 
+    /// #2744: a spyc saves twice in one second, its closed project another one
+    /// the second time, and crashes. A restore that read the first save doesn't
+    /// take the second for it, or it would write the project it read over the
+    /// one closed since, and that one's program would be named nowhere.
+    #[test]
+    fn a_record_whose_closed_project_changed_since_it_was_read_isnt_the_one_read() {
+        let dir = tempfile::tempdir().expect("a directory for the state");
+        let session = |closed: &str| {
+            let tab = serde_json::json!({
+                "command": "sh", "label": closed, "cwd": "/", "pane_id": closed,
+                "jar_socket": dir.path().join(closed), "program_state": "running",
+            });
+            let tab: SavedTab = serde_json::from_value(tab).expect("fixture");
+            let mut other = Manifest::one_project(2, 1, "SAGE", dir.path(), vec![tab]);
+            let mut session = Manifest::one_project(1, 1, "SAGE", dir.path(), Vec::new());
+            (session.closed_projects).push(crate::state::sessions::ClosedProject {
+                closed_secs: 1,
+                project: other.projects.remove(0),
+            });
+            session
+        };
+        crate::state::with_state_root(&dir.path().join("state"), || {
+            let save = |closed: &str| {
+                crate::state::sessions::save_session(&session(closed)).expect("save the session");
+                crate::state::sessions::load_manifests().remove(0)
+            };
+            let read = save("first");
+            save("second");
+            let closed_since = match claim_to_restore(&read) {
+                Claiming::Won(mut held) => {
+                    let record = *held.record.take().expect("the file");
+                    App::test_app(dir.path().to_path_buf()).names_what_runs(record, &read);
+                    None
+                }
+                Claiming::SavedSince(now) => Some(*now),
+                Claiming::Lost(why) | Claiming::Failed(why) => panic!("premise: {why}"),
+            };
+            let names = |m: &Manifest| tabs(m).map(|t| t.label.clone()).collect::<Vec<_>>();
+            let left = crate::state::sessions::saved(1).expect("the record");
+            assert_eq!(names(&left), ["second"], "one was written over the other");
+            assert_eq!(
+                closed_since.as_ref().map(names),
+                Some(vec!["second".into()])
+            );
+        });
+    }
+
+    /// The same record read twice is one save of it, whatever its version: one
+    /// of spyc 1's has its project's id made up at each read.
+    #[test]
+    fn two_reads_of_a_record_with_a_made_up_project_id_are_of_one_save() {
+        let read = || {
+            crate::state::sessions::parse_manifest(serde_json::json!({
+                "id": 7, "epoch_secs": 100, "saved_at": "then", "cwd": "/w", "tabs": [],
+                "active_tab": 0, "pane_height_pct": 45, "pane_focused": true,
+            }))
+            .expect("a session")
+        };
+        assert_ne!(read().projects[0].id, read().projects[0].id, "premise");
+        assert!(same_save(&read(), &read()));
+    }
+
     /// SPYC-TRAP `marks-into-the-record-first`: a restore of part of a session
     /// has the record name what a mark says runs before its own save takes that
     /// mark, and never that a start began nothing.
