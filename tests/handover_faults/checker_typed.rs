@@ -159,7 +159,10 @@ fn checker_lines_pasted() {
             t.types(first);
             pause(wait);
             t.types("\x1b[200~touch p1\ntouch p2\x1b[201~");
-            t.sees("the shell's prompt", || t.a.text().contains("READY>"));
+            // By the screen: a prompt read in two pieces is drawn in two.
+            t.sees("the shell's prompt", || {
+                screen::shown(&t.a.text(), (30, 120)).contains("READY>")
+            });
             pause(2000);
             assert!(!t.there("p1"), "{what}: a line ran unasked\n{}", t.a.tail());
             t.types(if run == ZSH { "\r" } else { "\x01>\r" });
